@@ -1,7 +1,7 @@
 {
   "name": "w50-21c-small-mushrooms-gentle",
   "channel": "beta",
-  "about": "Set 1 plants couplet, hero beat: the player's buggy runs through three small mushrooms on alpine 7 at (461 to 469, -243 to -248); each stalk bends about 69 degrees as the body pushes through (measured on v26.12.1012), the buggy is popped upward, and the stalks spring back with one back-swing. The spiral skydeck stands behind. Real slow motion (0.3) through the contact. Low camera.",
+  "about": "Set 1 plants couplet, hero beat: the player's buggy rolls at walking pace through two small mushrooms on alpine 7 at (465.8, -251.7) and (469.3, -248.3), clear of the giant stalks; each stalk bends about 69 degrees as the body pushes through (measured on v26.12.1012), the buggy is popped upward, and the stalks spring back with one back-swing. The spiral skydeck stands behind. Real slow motion (0.3) through the contact. Low camera.",
   "world": {
     "planet": "alpine",
     "seed": 7,
@@ -27,7 +27,7 @@
       "down": true
     },
     {
-      "at": 1.4,
+      "at": 1.0,
       "code": "KeyW",
       "down": false
     }
@@ -38,19 +38,19 @@
       "scale": 1
     },
     {
-      "at": 2.2,
+      "at": 2.3,
       "scale": 1
     },
     {
-      "at": 2.7,
-      "scale": 0.3
+      "at": 2.8,
+      "scale": 0.35
     },
     {
       "at": 7.6,
-      "scale": 0.3
+      "scale": 0.35
     },
     {
-      "at": 8.4,
+      "at": 8.3,
       "scale": 1
     }
   ],
@@ -64,14 +64,14 @@
         "bot": "player",
         "place": {
           "at": [
-            440.2,
-            -229.2
+            451.5,
+            -265.7
           ],
           "face": [
-            480,
-            -255.4
+            480.1,
+            -237.7
           ],
-          "speed": 9
+          "speed": 6
         }
       }
     ]
@@ -83,9 +83,9 @@
       {
         "t": 0,
         "position": {
-          "x": 457.5,
-          "z": -248.5,
-          "up": 0.45
+          "x": 463.5,
+          "z": -246.3,
+          "up": 0.5
         },
         "aim": [
           0,
@@ -96,11 +96,11 @@
         "ease": "inOut"
       },
       {
-        "t": 4,
+        "t": 5,
         "position": {
-          "x": 458.5,
-          "z": -249,
-          "up": 0.4
+          "x": 464.2,
+          "z": -245.8,
+          "up": 0.45
         },
         "aim": [
           0,
