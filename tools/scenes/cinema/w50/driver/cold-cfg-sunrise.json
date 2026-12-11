@@ -1,0 +1,44 @@
+{
+ "planet": "alpine",
+ "seed": 7,
+ "timeOfDay": 23.8,
+ "roll": 19.29,
+ "dive": 24.65,
+ "end": 28.19,
+ "start": [
+  640,
+  800,
+  845
+ ],
+ "heading": 0,
+ "speed": 70,
+ "target": [
+  614,
+  30,
+  -219
+ ],
+ "trace": null,
+ "landmark": "the spiral skydeck",
+ "out": "/private/tmp/mira-535-scenes/tools/scenes/cinema/w50/18b-cold-open-sunrise.json",
+ "traceShift": [
+  0,
+  0,
+  0
+ ],
+ "pullLead": 0.9,
+ "release": -0.2,
+ "diveThrottle": 0.4,
+ "pullOut": 1.0,
+ "diveHold": 0.9,
+ "pullHold": 1.1,
+ "levelIn": 0.6,
+ "levelTrim": 0.6,
+ "endFov": 40,
+ "glideThrottle": 0.25,
+ "throttleLead": 4.2,
+ "slant": true,
+ "slantLead": 0.3,
+ "slantPush": 0.35,
+ "slantHold": -0.2,
+ "slantTrim": 0.0
+}
