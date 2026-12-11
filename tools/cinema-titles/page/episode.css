@@ -41,7 +41,13 @@ body.portrait .block { max-width: 100%; }
    by focus, scale about its own centre and a band of light (episode.js); nothing slides. */
 .opening .wm { width: calc(var(--u) * 18); margin-bottom: calc(var(--u) * 2); overflow: visible; transform-origin: 50% 50%; opacity: 0; }
 .opening .wm .glint { mix-blend-mode: screen; }
-/* Without its sentence (opening.sentence: false) the opening is the wordmark and the marker beneath it. */
+/* Without its sentence (opening.sentence: false) the opening is the wordmark and the marker beneath it.
+   Over white cloud (the cold open of 11 December 2026) the usual shade read as a dark oval with the
+   marker on its pale rim: here it is wider, reaches well below the marker and falls away gently,
+   and the marker's own halo is a little stronger. Over dark footage neither shows. */
+.opening.bare .block::before { inset: -70% -55% -95% -55%;
+  background: radial-gradient(closest-side, rgb(0 0 0 / .4), rgb(0 0 0 / .33) 35%, rgb(0 0 0 / .16) 68%, rgb(0 0 0 / .05) 88%, transparent); }
+.opening.bare .marker { text-shadow: 0 0 .1em rgb(0 0 0 / .7), 0 0 .5em rgb(0 0 0 / .62), 0 0 1.1em rgb(0 0 0 / .4), 0 .05em .18em rgb(0 0 0 / .55); }
 .opening.bare .wm { width: calc(var(--u) * 20); margin-bottom: 0; }
 .opening.bare .marker { margin-top: calc(var(--u) * 1.5); font-size: calc(var(--u) * 2.5); letter-spacing: .2em; margin-right: -.2em; }
 body.portrait .opening .wm { width: calc(var(--u) * 22); }

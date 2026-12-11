@@ -493,7 +493,8 @@ function poseSignal(it, t) {
     const shows = it.words.length ? Math.max(...it.words.map((w) => w.at)) + beat : it.item.in + WM_IN * 0.75
     it.marker.style.opacity = gone ? '0' : String(0.92 * (it.words.length ? +(t > shows) : easeOut(ramp(t, shows, 0.5))))
   }
-  it.box.style.setProperty('--scrim', gone ? '0' : '1')
+  // The shade is there with the words; behind an opening it comes up with the wordmark, so it never stands alone.
+  it.box.style.setProperty('--scrim', gone ? '0' : it.item.kind === 'opening' ? String(easeOut(ramp(local, 0, WM_IN * 0.7))) : '1')
 }
 
 // A, Letter, for the closing card: the wordmark draws on, the closing words come into focus a
@@ -541,14 +542,15 @@ function boxOf(rects, pad) {
 }
 /**
  * Where each item can put ink, per layer: its block with room for the shade behind it (episode.css
- * .block::before reaches 45% of the block's height above and below and 22% of its width to each
- * side), a word's punch and light, and the card's shadows; and the credits. `live` is the domain
+ * .block::before, which reaches outside the block), a word's punch and light, and the card's shadows; and the credits. `live` is the domain
  * with room for its shadow, or null.
  */
 function layerRects() {
   return ITEMS.map((it) => {
     const b = it.block.getBoundingClientRect(), type = parseFloat(getComputedStyle(it.line ?? it.close ?? it.marker ?? it.block).fontSize)
-    const shade = { left: b.left - 0.22 * b.width, right: b.right + 0.22 * b.width, top: b.top - 0.45 * b.height, bottom: b.bottom + 0.45 * b.height }
+    // The shade's reach is read from its own style (its insets are negative: it stands outside the block).
+    const reach = getComputedStyle(it.block, '::before'), out = (side) => -(parseFloat(reach[side]) || 0)
+    const shade = { left: b.left - out('left'), right: b.right + out('right'), top: b.top - out('top'), bottom: b.bottom + out('bottom') }
     const rects = [[shade, 4], [b, 1.6 * type]]
     if (it.wm) rects.push([it.wm.svg.getBoundingClientRect(), 2 * it.wm.svg.getBoundingClientRect().height])
     if (it.credits) rects.push([it.credits.getBoundingClientRect(), 0.5 * type])
