@@ -1,0 +1,227 @@
+{
+  "channel": "beta",
+  "name": "w50-18b-cold-open-sunrise",
+  "about": "Cold open, prepared for the beta with the sky fixes: the player's jet glides high (from 800 m) along the north-south line at alpine 7 sunrise, sun low in the east on its right and in frame, eases its throttle up, rolls on 'roll' (19.29 s), pulls into a vertical dive on 'dive' (24.65 s) at the spiral skydeck and is still diving at the cut (28.19 s). Not yet flown: start, alignment and camera aims to be set from a trace on the new beta.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "jet",
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 23.8,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 28.19,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 0.05,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 0.15,
+      "code": "Space",
+      "down": false
+    }
+  ],
+  "axes": [
+    {
+      "at": 0.0,
+      "z": 0.5
+    },
+    {
+      "at": 0.5,
+      "z": 0.25
+    },
+    {
+      "at": 15.09,
+      "z": 0.25
+    },
+    {
+      "at": 18.49,
+      "z": 1.0
+    },
+    {
+      "at": 19.29,
+      "x": 0.0,
+      "ease": "in"
+    },
+    {
+      "at": 21.09,
+      "x": 0.55
+    },
+    {
+      "at": 22.29,
+      "x": 0.55,
+      "y": 0.0,
+      "ease": "in"
+    },
+    {
+      "at": 23.09,
+      "x": 0.0,
+      "y": -0.3
+    },
+    {
+      "at": 23.75,
+      "y": -1.0
+    },
+    {
+      "at": 24.45,
+      "y": -1.0,
+      "ease": "inOut"
+    },
+    {
+      "at": 24.75,
+      "y": 0.0
+    },
+    {
+      "at": 28.19,
+      "y": 0.0
+    },
+    {
+      "at": 24.049999999999997,
+      "z": 1.0
+    },
+    {
+      "at": 25.45,
+      "z": 0.4
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            640,
+            800,
+            845
+          ],
+          "heading": 0,
+          "speed": 70
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "world",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          6.0,
+          10,
+          12.0
+        ],
+        "aim": [
+          0.0,
+          -10,
+          -14.0
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 15.29,
+        "offset": [
+          7.0,
+          8,
+          9.0
+        ],
+        "aim": [
+          0.0,
+          -9,
+          -14.0
+        ],
+        "fov": 40
+      },
+      {
+        "t": 18.79,
+        "offset": [
+          5.0,
+          8,
+          16.0
+        ],
+        "aim": [
+          0.0,
+          -8,
+          -9.8
+        ],
+        "roll": 0,
+        "fov": 40
+      },
+      {
+        "t": 20.689999999999998,
+        "offset": [
+          10.0,
+          9,
+          14.0
+        ],
+        "aim": [
+          0.0,
+          -6,
+          -6.0
+        ],
+        "roll": -20,
+        "fov": 42
+      },
+      {
+        "t": 24.25,
+        "offset": [
+          6.0,
+          14,
+          3.0
+        ],
+        "aim": [
+          0.0,
+          -12,
+          4.0
+        ],
+        "roll": -30,
+        "fov": 44
+      },
+      {
+        "t": 26.65,
+        "offset": [
+          1.0,
+          12,
+          -4.0
+        ],
+        "aim": [
+          0.0,
+          -12,
+          4.0
+        ],
+        "roll": -8,
+        "fov": 46
+      },
+      {
+        "t": 28.19,
+        "offset": [
+          -1.0,
+          9,
+          -8.0
+        ],
+        "aim": [
+          0.0,
+          -17,
+          10.0
+        ],
+        "roll": 0,
+        "fov": 40
+      }
+    ]
+  }
+}
