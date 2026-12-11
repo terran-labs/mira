@@ -1,0 +1,94 @@
+{
+  "name": "w50-22e-omega-surf-sample",
+  "channel": "beta",
+  "about": "Sample for the owner (he lifted the no-surf rule for this one preview): a bright sunny archipelago 7 beach by the new surf break, the Stock Omega charging off the dune into the breaking waves as a cheerful experiment gone wet; low sun-side camera along the shore. Beta v26.12.1012.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "vehicle": "omega",
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "playerChoice": {
+    "vehicleKind": "omega",
+    "bodyColor": "#f1c40f",
+    "accentColor": "#1b1b1b"
+  },
+  "timeOfDay": 3.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 11.07,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 0.0,
+      "code": "KeyW",
+      "down": true
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            588,
+            30
+          ],
+          "face": [
+            652,
+            -8
+          ],
+          "speed": 9
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "safety": {
+      "liquid": true,
+      "ground": true,
+      "clearance": 0.6
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 618,
+          "z": 34,
+          "up": 1.4
+        },
+        "aim": [
+          0,
+          1.2,
+          0
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 11.07,
+        "position": {
+          "x": 622,
+          "z": 30,
+          "up": 2.2
+        },
+        "aim": [
+          0,
+          1.0,
+          0
+        ],
+        "fov": 38
+      }
+    ]
+  }
+}
