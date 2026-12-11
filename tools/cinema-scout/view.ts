@@ -10,8 +10,15 @@ export interface Camera {
   x: number; y: number; z: number
   /** Look target. */
   tx: number; ty: number; tz: number
-  /** Horizontal field of view, degrees. */
-  hfov: number
+  /** Vertical field of view, degrees: a scene's `fov`, which is three.js PerspectiveCamera.fov. */
+  fov: number
+  /** Frame width over height (16:9 by default; 9:16 for a vertical scene). */
+  aspect?: number
+}
+
+/** Horizontal field of view, degrees, of a camera whose vertical one is `fov`. */
+export function horizontalFov(fov: number, aspect = 16 / 9): number {
+  return 2 * Math.atan(Math.tan(fov * Math.PI / 360) * aspect) * 180 / Math.PI
 }
 
 /** True when the straight line from a to b clears the ground (and stays above it by `margin`). */
@@ -75,7 +82,7 @@ export function structuresInView(w: World, cam: Camera, list: Structure[], reach
     const cos = (sx * fx + sz * fz) / (d * fl)
     const ang = Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI
     const half = Math.asin(Math.min(1, s.radius / d)) * 180 / Math.PI
-    if (ang - half > cam.hfov / 2) continue
+    if (ang - half > horizontalFov(cam.fov, cam.aspect) / 2) continue
     const top = s.y + (s.height ?? 12)
     const ex = cam.x + sx, ez = cam.z + sz
     if ([s.y + 1, (s.y + top) / 2, top].some(y => lineOfSight(w, cam.x, cam.y, cam.z, ex, y, ez, 0, 4))) out.push(s)

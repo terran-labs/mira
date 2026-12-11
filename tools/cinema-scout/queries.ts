@@ -33,8 +33,10 @@ export interface QueryOptions {
   /** Local hour wanted at the camera. */
   hour?: number
   top?: number
-  /** Horizontal field of view for frame checks, degrees. */
+  /** The scene's (vertical) field of view for frame checks, degrees. */
   fov?: number
+  /** Frame width over height, 16:9 by default (0.5625 for a vertical scene). */
+  aspect?: number
   [k: string]: unknown
 }
 
@@ -72,8 +74,9 @@ function suppress(w: World, list: Omit<Candidate, 'rank'>[], spacing: number, to
   return kept
 }
 
+let frameAspect = 16 / 9
 function cameraFrom(w: World, cx: number, cy: number, cz: number, tx: number, ty: number, tz: number, fov: number): Camera {
-  return { x: cx, y: cy, z: cz, tx, ty, tz, hfov: fov }
+  return { x: cx, y: cy, z: cz, tx, ty, tz, fov, aspect: frameAspect }
 }
 
 function surfaceY(w: World, x: number, z: number) { return Math.max(w.ground(x, z), w.depth(x, z) > 0 ? w.liquid(x, z) : -Infinity) }
@@ -89,6 +92,7 @@ function sunFields(w: World, x: number, z: number, hour: number) {
 // ---------------------------------------------------------------------------------------------
 export function shelfChannel(w: World, o: QueryOptions = {}): Candidate[] {
   activate(w)
+  frameAspect = Number(o.aspect ?? 16 / 9)
   const hour = o.hour ?? 12.5, fov = o.fov ?? 55, top = o.top ?? 5
   const dMin = Number(o.minDepth ?? 3), dMax = Number(o.maxDepth ?? 6), width = Number(o.width ?? 6), len = Number(o.length ?? 50)
   const sc = scenery(w), list = structures(w)
@@ -190,6 +194,7 @@ function trees(w: World) {
 // ---------------------------------------------------------------------------------------------
 export function riseRunout(w: World, o: QueryOptions = {}): Candidate[] {
   activate(w)
+  frameAspect = Number(o.aspect ?? 16 / 9)
   const hour = o.hour ?? 9, fov = o.fov ?? 50, top = o.top ?? 5, v = Number(o.speed ?? 24)
   const riseMin = Number(o.riseMin ?? 1.5), riseMax = Number(o.riseMax ?? 4), runout = Number(o.runout ?? 40)
   const list = structures(w), sc = scenery(w), tr = trees(w)
@@ -241,6 +246,7 @@ export function riseRunout(w: World, o: QueryOptions = {}): Candidate[] {
       if (w.depth(mx, mz) > 0) continue
       const cy = w.ground(mx, mz) + 1.8
       const ty = w.ground(sx, sz) + 0.8
+      if (Math.abs(cy - ty) > Number(o.cameraRise ?? 10)) continue
       const cam = cameraFrom(w, mx, cy, mz, sx, ty, sz, fov)
       if (!lineOfSight(w, cam.x, cam.y, cam.z, sx, ty, sz, 0.1) || !lineOfSight(w, cam.x, cam.y, cam.z, x, g0 + 1, z, 0.1)) continue
       const seen = structuresInView(w, cam, list)
@@ -272,6 +278,7 @@ export function riseRunout(w: World, o: QueryOptions = {}): Candidate[] {
 // ---------------------------------------------------------------------------------------------
 export function rampLanding(w: World, o: QueryOptions = {}): Candidate[] {
   activate(w)
+  frameAspect = Number(o.aspect ?? 16 / 9)
   const hour = o.hour ?? 14, fov = o.fov ?? 55, top = o.top ?? 5
   const speeds = (o.speeds as number[] | undefined) ?? [16, 20, 24, 28]
   const list = structures(w)
@@ -323,6 +330,7 @@ export function rampLanding(w: World, o: QueryOptions = {}): Candidate[] {
 // ---------------------------------------------------------------------------------------------
 export function meadow(w: World, o: QueryOptions = {}): Candidate[] {
   activate(w)
+  frameAspect = Number(o.aspect ?? 16 / 9)
   const hour = o.hour ?? 15, fov = o.fov ?? 55, top = o.top ?? 5, clearR = Number(o.clear ?? 300)
   const list = structures(w), dens = meadowDensity(w)
   const out: Omit<Candidate, 'rank'>[] = []
@@ -369,6 +377,7 @@ export function meadow(w: World, o: QueryOptions = {}): Candidate[] {
 // ---------------------------------------------------------------------------------------------
 export function mushroomHop(w: World, o: QueryOptions = {}): Candidate[] {
   activate(w)
+  frameAspect = Number(o.aspect ?? 16 / 9)
   const hour = o.hour ?? 14, fov = o.fov ?? 50, top = o.top ?? 5, vMax = Number(o.maxSpeed ?? 26)
   const sc = scenery(w), list = structures(w), tr = trees(w), caps = new PointGrid(sc.mushrooms, 16)
   const out: Omit<Candidate, 'rank'>[] = []

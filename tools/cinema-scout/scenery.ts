@@ -58,6 +58,8 @@ export interface Mushroom extends Point {
   species: number
   girth: number
   tall: number
+  /** The cap's contact profile (grottoShapes.ts), unscaled, as the colliders are built from. */
+  profile: ReturnType<typeof buildGrottoContactShape>['profile']
 }
 
 export interface Scenery {
@@ -103,7 +105,7 @@ export function scenery(w: World): Scenery {
       const hs = p.scale * kind.girth, vs = p.scale * kind.tall
       mushrooms.push({
         x: p.x, y: p.y, z: p.z, giant: p.scale > 0.9, scale: p.scale, yaw: p.yaw, style: site.style, variant: p.variant, species: site.species,
-        girth: kind.girth, tall: kind.tall,
+        girth: kind.girth, tall: kind.tall, profile: prof,
         height: GROTTO_HEIGHT * vs, cap: prof.capRadius * hs, neck: prof.neck[1] * vs, stem: prof.stemRadius * hs,
       })
     }
