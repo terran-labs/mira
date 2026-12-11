@@ -20,6 +20,7 @@ import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
 import { OmegaRoof, type RoofOpening } from './omegaRoof'
+import { stockDraws } from './stockDraws'
 import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import {
@@ -424,7 +425,7 @@ export class OmegaBody {
   get sculptedParts(): OmegaSculptedParts | null { return this.glb }
 
   /**
-   * Draw the sculpted modular meshes (`omega-base.glb` + optional config-delta GLB) in place of
+   * Draw the sculpted meshes (generated base and optional configuration delta) in place of
    * the box build: the close build (composed Class-A exterior shell + shared cabin/hardware,
    * drop glass, roof, steering wheel) and the two distant ones. The driver stays. The box build's
    * shapes are disposed; its materials the sculpted ones share are kept. Call with the showroom detached.
@@ -438,12 +439,15 @@ export class OmegaBody {
     const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber])
     const shade = (root: T.Object3D, on: boolean) => root.traverse(o => { if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = on && !unlit.has(o.material as T.Material) })
 
-    const body = bakeGlbNode(nodes.body, map, 'omega-body')
-    if (nodes.sharedFront) body.add(bakeGlbNode(nodes.sharedFront, map, 'omega-shared-front'))
-    if (nodes.sharedRear) body.add(bakeGlbNode(nodes.sharedRear, map, 'omega-shared-rear', rearShiftZ))
-    // The spare is part of the body's own mesh: the tyre's edge under a hard cover in the body's colour.
-    shade(body, true)
-    mergeStatic(body, true)
+    const body = stockDraws(baseScene, nodes.body, `body:${rearShiftZ}`, this.palette!, () => {
+      const parts = bakeGlbNode(nodes.body, map, 'omega-body')
+      if (nodes.sharedFront) parts.add(bakeGlbNode(nodes.sharedFront, map, 'omega-shared-front'))
+      if (nodes.sharedRear) parts.add(bakeGlbNode(nodes.sharedRear, map, 'omega-shared-rear', rearShiftZ))
+      shade(parts, true)
+      mergeStatic(parts, true)
+      return parts
+    })
+    body.name = 'omega-body'
 
     // The door and tailgate glass: one pane group a side and the tailgate's, each hung from its foot so it
     // can swing upright as it drops (omegaGlb.ts omegaGlassPose), all in one group that drops.
@@ -492,12 +496,20 @@ export class OmegaBody {
     // From the seat the ride camera hides the glass as well as the driver, so the view out is clear (ChaseCamera hideInRide).
     close.traverse(o => { if (o instanceof T.Mesh && o.material === this.glass) o.userData.hideInRide = true })
 
-    const lod1 = bakeGlbNode(nodes.lod1, map, `${this.object.name}-lod1`), lod2 = bakeGlbNode(nodes.lod2, map, `${this.object.name}-lod2`)
-    shade(lod1, true); shade(lod2, false)
-    // The far build casts no shadow, but takes the world's as the closer ones do (as Cyber's far
-    // model does): and with their palette, their shader (CyberSkin.ts).
-    lod2.traverse(o => { if (o instanceof T.Mesh && !unlit.has(o.material as T.Material)) o.receiveShadow = true })
-    mergeStatic(lod1, true); mergeStatic(lod2, true)
+    const distant = (node: T.Object3D, level: 1 | 2) => {
+      const part = stockDraws(baseScene, node, `lod${level}`, this.palette!, () => {
+        const group = bakeGlbNode(node, map, 'omega-lod')
+        shade(group, level === 1)
+        if (level === 2) group.traverse(o => {
+          if (o instanceof T.Mesh && !unlit.has(o.material as T.Material)) o.receiveShadow = true
+        })
+        mergeStatic(group, true)
+        return group
+      })
+      part.name = `${this.object.name}-lod${level}`
+      return part
+    }
+    const lod1 = distant(nodes.lod1, 1), lod2 = distant(nodes.lod2, 2)
     markReducedShowroomDetail(lod1); markReducedShowroomDetail(lod2)
 
     // Retire the box build, keeping the driver and every material the sculpted meshes still draw with.

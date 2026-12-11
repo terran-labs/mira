@@ -13,11 +13,12 @@ import { initPhysics } from '../../src/core/physics'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import {
-  DROP_GLASS, GLASS_SWING, OMEGA_6X6_REAR_SHIFT_Z, OMEGA_BASE_GLB, OMEGA_DELTA_GLBS, OMEGA_GLBS, OMEGA_GLB_MATERIALS,
+  DROP_GLASS, GLASS_SWING, OMEGA_6X6_REAR_SHIFT_Z, OMEGA_DELTA_GLBS, OMEGA_GLB_MATERIALS,
   ROOF_BAY_PITCH, ROOF_BAY_Z, omegaGlassPose, omegaRoofCrown, omegaRoofPanelPose,
 } from '../../src/vehicles/omega/omegaGlb'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { stockOmegaBase } from '../../src/vehicles/omega/stockBase'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
@@ -32,7 +33,12 @@ const DELTA_NODES: Readonly<Record<number, readonly string[]>> = {
   2: ['omega-body', 'omega-lod1', 'omega-lod2'],
   3: ['omega-body', 'omega-lod1', 'omega-lod2'],
 }
-const FILES = OMEGA_BUILDS.map(b => [b.name, b.id, OMEGA_GLBS[b.id]] as const)
+const BUILDS = OMEGA_BUILDS.map(b => [b.name, b.id, OMEGA_DELTA_GLBS[b.id]] as const)
+
+const DELTAS = OMEGA_BUILDS.flatMap(build => {
+  const url = OMEGA_DELTA_GLBS[build.id]
+  return url ? [[build.name, build.id, url] as const] : []
+})
 
 function fileOf(url: string): string { return path.join(PUBLIC_ROOT, url.replace(/^\//, '')) }
 function glbJson(url: string): { images?: unknown[]; textures?: unknown[]; extensionsRequired?: string[]; nodes: { name: string; rotation?: number[]; scale?: number[] }[] } {
@@ -71,8 +77,8 @@ function meanZ(root: THREE.Object3D, material: THREE.Material): number {
   return sum / count
 }
 
-describe('Omega sculpted meshes on disk', () => {
-  it.each(FILES)('%s: no images, textures or Draco', (_name, _id, url) => {
+describe('Omega procedural base and authored deltas', () => {
+  it.each(DELTAS)('%s: no images, textures or Draco', (_name, _id, url) => {
     // Bug caught: a re-export embeds a bitmap or needs the Draco decoder, an extra request on every phone.
     const json = glbJson(url)
     expect(json.images ?? []).toHaveLength(0)
@@ -80,9 +86,11 @@ describe('Omega sculpted meshes on disk', () => {
     expect(json.extensionsRequired ?? []).not.toContain('KHR_draco_mesh_compression')
   })
 
-  it.each(FILES)('%s: every node the game mounts is there, unrotated and unscaled', (_name, id, url) => {
+  it.each(BUILDS)('%s: every node the game mounts is there, unrotated and unscaled', (_name, id, url) => {
     // Bug caught: an export leaves Blender's axis turn or a scale on a node, and the truck mounts on its side or the wrong size.
-    const json = glbJson(url)
+    const json = url ? glbJson(url) : { nodes: stockOmegaBase().children.map(n => ({
+      name: n.name, rotation: n.quaternion.toArray(), scale: n.scale.toArray(),
+    })) }
     const names = json.nodes.map(n => n.name)
     const required = id === 0 ? BASE_NODES : DELTA_NODES[id]
     for (const name of required) expect(names, name).toContain(name)
@@ -92,8 +100,8 @@ describe('Omega sculpted meshes on disk', () => {
     }
   })
 
-  it.each(FILES)('%s: distant levels within budget, every material mapped', async (_name, _id, url) => {
-    const scene = (await parse(url)).scene
+  it.each(BUILDS)('%s: distant levels within budget, every material mapped', async (_name, _id, url) => {
+    const scene = url ? (await parse(url)).scene : stockOmegaBase()
     // Bug caught: a distant level exported at full detail, paid for by every far-off truck (PERFORMANCE-STANDARDS).
     expect(triangles(scene.getObjectByName('omega-lod1')!)).toBeLessThanOrEqual(3000)
     expect(triangles(scene.getObjectByName('omega-lod2')!)).toBeLessThanOrEqual(750)
@@ -110,8 +118,33 @@ describe('Omega sculpted meshes on disk', () => {
 })
 
 describe('Omega sculpted meshes mounted', () => {
-  it.each(FILES)('%s: faces forward, takes the roof off and puts it back, turns its wheel', async (_name, id) => {
-    const baseScene = (await parse(OMEGA_BASE_GLB)).scene
+  it('keeps a second truck drawn and independently paintable when the first leaves', () => {
+    const h = harness()
+    const spawn = () => {
+      const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, 0)
+      truck.mountSculpted(stockOmegaBase())
+      return truck
+    }
+    const first = spawn(), second = spawn()
+    const bodyDraw = (truck: Omega) => truck.craft.object.getObjectByName('omega-body')!
+      .getObjectByName('Merged static surfaces') as THREE.Mesh
+    const geometry = bodyDraw(first).geometry
+    expect(bodyDraw(second).geometry).toBe(geometry)
+    expect(first.craft.glbMaterial('paint')).not.toBe(second.craft.glbMaterial('paint'))
+    let disposed = false
+    const onDispose = () => { disposed = true }
+    geometry.addEventListener('dispose', onDispose)
+    first.dispose()
+    expect(disposed).toBe(false)
+    second.craft.setRoofOpen(1)
+    expect(second.craft.sculptedParts!.drop.position.y).toBeCloseTo(-DROP_GLASS)
+    second.dispose()
+    expect(disposed).toBe(true)
+    geometry.removeEventListener('dispose', onDispose)
+  })
+
+  it.each(BUILDS)('%s: faces forward, takes the roof off and puts it back, turns its wheel', async (_name, id) => {
+    const baseScene = stockOmegaBase()
     const deltaUrl = OMEGA_DELTA_GLBS[id]
     const deltaScene = deltaUrl ? (await parse(deltaUrl)).scene : null
     const h = harness()

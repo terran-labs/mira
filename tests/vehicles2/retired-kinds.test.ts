@@ -60,7 +60,7 @@ describe('the retired classic buggy',()=>{
   // material in tools/models. Only owner-authorized geometry-only Cyber/Omega GLBs (8 Dec 2026;
   // zero-texture invariant held by tests/ops/runtime-assets.test.ts) are permitted under public/.
   const walk=(dir:URL):string[]=>existsSync(dir)?readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(new URL(`${e.name}/`,dir)):[new URL(e.name,dir).pathname]):[]
-  const allowed=/\/public\/models\/vehicles\/(cyber|omega)[^/]*\.glb$/
+  const allowed=/\/public\/models\/vehicles\/(?:cyber[^/]*|omega-delta-(?:offroad|tracks|6x6))\.glb$/
   expect(walk(new URL('public/',root)).filter(f=>/\.(glb|gltf|fbx|obj|blend|bin)$/i.test(f)&&!allowed.test(f))).toEqual([])
  })
 })

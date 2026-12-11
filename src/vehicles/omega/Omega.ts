@@ -71,7 +71,7 @@ import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, wheelZ, type OmegaBuild } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
-import { OMEGA_BASE_GLB, loadOmegaGlb, omegaDeltaGlbUrl } from './omegaGlb'
+import { loadOmegaGlb, omegaDeltaGlbUrl } from './omegaGlb'
 import { SHARED_TRACK_POD_GLB } from '../trackPod'
 
 /** The standard build's weight in the game's mass units (the buggy is 30, the tank 241), and in kilograms. */
@@ -357,7 +357,7 @@ export class Omega extends Vehicle {
     this.sculpting = typeof window === 'undefined'
       ? Promise.resolve(false)
       : Promise.all([
-        loadOmegaGlb(OMEGA_BASE_GLB),
+        import('./stockBase').then(module => module.stockOmegaBase()),
         deltaUrl ? loadOmegaGlb(deltaUrl) : Promise.resolve(null),
         build.gear === 'tracks'
           ? loadOmegaGlb(SHARED_TRACK_POD_GLB).catch(err => {
@@ -365,10 +365,10 @@ export class Omega extends Vehicle {
             return null
           })
           : Promise.resolve(null),
-      ]).then(([baseGltf, deltaGltf, podGltf]) => {
+      ]).then(([baseScene, deltaGltf, podGltf]) => {
         if (this.gone) return false
         // A file missing a node throws before anything is changed, so the box build stays whole.
-        this.mountSculpted(baseGltf.scene, podGltf?.scene, deltaGltf?.scene)
+        this.mountSculpted(baseScene, podGltf?.scene, deltaGltf?.scene)
         return true
       }).catch(err => {
         console.warn('Omega mesh failed to load or mount; keeping the box build', err)
@@ -377,7 +377,7 @@ export class Omega extends Vehicle {
   }
 
   /**
-   * Mount parsed modular `omega-base.glb` (+ optional config-delta GLB) over the box build: the
+   * Mount the procedural base and optional configuration delta over the box build: the
    * body's close and distant builds, road/offroad wheels, and (for Tracks) the shared industrial
    * track-pod GLB when supplied. The showroom comes off first and goes back on after, so every
    * new surface gets its look. Public so tests can mount files read from disk.
