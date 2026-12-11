@@ -254,3 +254,24 @@ holds `[x, y, width, height]` in the master (`master`) and in each crop's own pi
 `4x5`, `9x16`, and `composed` for an open gate), or null where the subject is outside that crop.
 Ids are `player`, `bot0`, `bot1`... and the creature batches by name. Post-pass fog and cloud do
 not hide a subject in the matte; see-through things (water, smoke, glass) do not either.
+
+## Filming many shots, skipping and resuming (issue 619)
+
+`tools/cinema-batch.mjs` films a list of scenes, a film file (`{ "shots": ["a.json", ...] }`,
+paths from the file) or a folder, up to `--jobs` at once (default 1). Each shot is its own
+`tools/heavy.sh` job, so it waits for a free slot like any other lane's work; run the batch tool
+itself directly, not through `heavy.sh`. Other options go to every shot.
+
+```
+node tools/cinema-batch.mjs --jobs 2 --draft --out ~/Movies/MiraWeekly/w50 tools/scenes/cinema/w50
+```
+
+A shot whose scene (as filmed, options applied), encoder, channel, game source and filming tool
+are all unchanged since a clip in `--out` is skipped: the clip record's `contentHash` says so.
+`--force` films it again. Tracing and comparing runs are never skipped.
+
+A take is written in parts of `--segment` frames (default 60) in `.parts-<name>-<hash>` beside
+the film. Stop it, or lose the machine, and the finished parts stay: the next run of the same shot
+steps the capture through those frames without reading them back and records from the first
+missing one, then joins the parts by stream copy. A run of the same shot that changed anything
+starts afresh and clears the old parts.
