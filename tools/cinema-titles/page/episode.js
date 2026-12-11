@@ -26,14 +26,21 @@ function wordmarkSvg(cls) {
   svg.append(p)
   return { svg, path: p }
 }
-/** Words as spans, with a line break wherever the text has `\n`. */
+/**
+ * Words as spans, with a line break wherever the text has `\n`. Glued words (the copy's ` | `
+ * marks) go inside one no-wrap phrase, so the line breaks only between phrases.
+ */
 function wordSpans(container, words) {
   const spans = []
+  let into = container
   words.forEach((w, i) => {
-    if (w.br) { container.append(document.createElement('br')); return }
+    if (w.br) { container.append(document.createElement('br')); into = container; return }
+    if (w.glue && into === container) { into = el('span', 'ph'); container.append(into) }
     const s = el('span', `w${w.emph ? ' emph' : ''}`, w.text)
-    container.append(s)
-    if (i < words.length - 1 && !words[i + 1].br) container.append(document.createTextNode(' '))
+    into.append(s)
+    const next = words[i + 1]
+    if (!w.glue) into = container
+    if (next && !next.br) into.append(document.createTextNode(' '))
     spans.push({ el: s, at: w.at, emph: Boolean(w.emph) })
   })
   return spans
@@ -113,7 +120,7 @@ function fitSize(it, rows) {
 function rowsOf(it) {
   const rows = []
   let part = 0, last = null
-  for (const node of it.line.childNodes) {
+  for (const node of it.line.querySelectorAll('.w, br')) {
     if (node.nodeName === 'BR') { part++; continue }
     if (!(node instanceof HTMLElement)) continue
     const top = Math.round(node.offsetTop)
@@ -151,6 +158,23 @@ function unorphan(it, maxRows) {
   return false
 }
 
+/**
+ * The credit row keeps clear of the centred block. If the logo and the credit will not both fit on
+ * one row, or the row would touch the block, they stack centred, logo above the credit, at the foot
+ * of the safe area; if even that touches the block, a warning is returned.
+ */
+function fitCredits(it) {
+  it.box.style.visibility = 'visible'
+  const row = it.credits, [mark, credit] = row.children
+  const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+  const block = it.block.getBoundingClientRect()
+  const tight = mark.getBoundingClientRect().width + credit.getBoundingClientRect().width + 0.06 * row.getBoundingClientRect().width > row.getBoundingClientRect().width
+  if (tight || hit(row.getBoundingClientRect(), block)) row.classList.add('stacked')
+  it.creditsLayout = row.classList.contains('stacked') ? 'stacked' : 'corners'
+  it.creditsClear = !hit(row.getBoundingClientRect(), block)
+  it.box.style.visibility = 'hidden'
+}
+
 // --- building -------------------------------------------------------------------------------
 
 function buildEpisode(model) {
@@ -170,6 +194,15 @@ function buildEpisode(model) {
       const url = el('div', 'url', item.url); it.url = url
       const small = el('div', 'small', item.small); it.small = small
       block.append(wm.svg, close, url, small)
+      // The credit row, quiet and outside the centred block so the centre stays where it was: the
+      // owner's falcon lower left, "An Aubrey Falconer project" lower right, on one baseline.
+      if (item.logo || item.credit) {
+        const row = el('div', 'credits'); it.credits = row
+        const mark = document.createElement('img'); mark.className = 'logo'; mark.alt = ''
+        if (item.logo) mark.src = item.logo; else mark.style.visibility = 'hidden'
+        row.append(mark, el('div', 'credit', item.credit ?? ''))
+        box.append(row)
+      }
     } else {
       // C: opening, feature line or sung line.
       if (item.kind === 'opening') { const wm = wordmarkSvg('wm'); it.wm = wm; block.append(wm.svg) }
@@ -204,9 +237,11 @@ function buildEpisode(model) {
     place(it)
     it.box.style.visibility = 'hidden'
     if (it.wm) { it.wm.len = it.wm.path.getTotalLength(); it.wm.path.style.strokeDasharray = String(it.wm.len) }
+    if (it.credits) fitCredits(it)
   }
   return ITEMS.map((it) => ({ kind: it.item.kind, anchor: it.box.dataset.anchor ?? 'center',
-    rows: it.line ? rowsOf(it).map((row) => row.map((w) => w.text)) : null, orphanFree: it.orphanFree ?? true }))
+    rows: it.line ? rowsOf(it).map((row) => row.map((w) => w.text)) : null, orphanFree: it.orphanFree ?? true,
+    credits: it.creditsLayout ?? null, creditsClear: it.creditsClear ?? true }))
 }
 
 // --- posing ---------------------------------------------------------------------------------
@@ -284,6 +319,8 @@ function poseLetterEnd(it, local) {
   const after = 0.6 + it.words.length * step + 0.3
   it.url.style.opacity = String(easeOut(ramp(local, after, 0.6)))
   it.small.style.opacity = String(0.92 * easeOut(ramp(local, after + 0.35, 0.6)))
+  // The credits once the centre has settled: a plain fade, no movement.
+  if (it.credits) it.credits.style.opacity = String(0.72 * easeOut(ramp(local, after + 1.4, 0.9)))
   it.box.style.setProperty('--scrim', String(easeOut(ramp(local, 0, 0.8))))
 }
 

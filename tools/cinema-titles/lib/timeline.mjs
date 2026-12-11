@@ -49,9 +49,15 @@ export function wordsOf(text) {
   const out = []
   String(text).split('\n').forEach((line, i) => {
     if (i > 0) out.push({ br: true })
-    for (const raw of line.trim().split(/\s+/).filter(Boolean)) {
-      const emph = /^\*.+\*[.,!?;:]*$/.test(raw)
-      out.push({ text: emph ? raw.replace(/\*/g, '') : raw, emph })
+    // A line marked with ` | ` may break only there: the words between the marks stay on one row
+    // (glue: no break after the word). Without marks a line breaks between any words.
+    const phrases = line.includes('|') ? line.split('|') : null
+    for (const phrase of phrases ?? [line]) {
+      const raws = phrase.trim().split(/\s+/).filter(Boolean)
+      raws.forEach((raw, k) => {
+        const emph = /^\*.+\*[.,!?;:]*$/.test(raw)
+        out.push({ text: emph ? raw.replace(/\*/g, '') : raw, emph, ...(phrases && k < raws.length - 1 ? { glue: true } : {}) })
+      })
     }
   })
   return out
@@ -213,7 +219,10 @@ export function episodeItems(ep, copy, grid, format, lyrics = null) {
     // Centred unless the episode asks otherwise; `avoid` keeps it off a subject in the middle, as for lines.
     const req = placementFor(e, format)
     items.push({ kind: 'end', in: timeOf(e.in, grid), out: timeOf(e.out ?? ep.duration, grid), words: wordsOf(e.close ?? copy.close), url, small: rest.join(' · '),
-      anchor: req.anchor ?? 'center', avoid: req.avoid })
+      anchor: req.anchor ?? 'center', avoid: req.avoid,
+      // The credit, quiet in the lower right (the logo, lower left, is added by episode.mjs). The
+      // only place a name appears. end.credit: false leaves it off.
+      credit: e.credit === false ? null : (e.credit ?? copy.credit ?? null) })
   }
   return items
 }

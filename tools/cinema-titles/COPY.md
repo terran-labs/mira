@@ -1,14 +1,16 @@
 # Episode 1 copy: three sets for the owner to choose from
 
-**Chosen: Set 3, most playful (the owner, 10 December 2026), throughout. No name on screen (the
-owner, 10 December 2026): no signature and no typed name.** Set 3 is the renderer's default copy
+**Chosen: Set 3, most playful (the owner, 10 December 2026), throughout, with two later changes
+the same day: the opening is now "This week I built caverns, a submarine and Mars." and the marker
+"Four weeks in" (markers count weeks since 14 November 2026). No name in the titles; the closing
+card alone carries his credit (VOICE.md).** Set 3 is the renderer's default copy
 (copy/set3.json). Sets 1 and 2 stay below as the record of what he chose between.
 
 All three are in his voice (VOICE.md), first person singular, and every claim is checked against
 release-notes/days/2026-12-02.md to 2026-12-09.md (the source for each is listed once, below the
 sets). None contains a banned word, an em dash, an en dash or a double hyphen.
 
-Quiet marker on every set, under the opening line:
+Quiet marker on every set, under the opening line, as proposed (now "Four weeks in", above):
 
     Episode 1 · 2 to 9 December 2026
 

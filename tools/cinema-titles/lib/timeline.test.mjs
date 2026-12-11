@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { beatGrid, episodeItems, parseLyrics, readWordTimings, splitLine, sungLines, timeOf } from './timeline.mjs'
+import { beatGrid, episodeItems, parseLyrics, readWordTimings, splitLine, sungLines, timeOf, wordsOf } from './timeline.mjs'
 
 // Bugs caught: titles off the music (beats not shifted to the cut, a bar reference that lands
 // wrong); a sung line shown before or after it is sung, or over the closing card; a missing timing
@@ -52,15 +52,18 @@ test('a missing timing file falls back to the section start, on the beat', () =>
   for (let i = 1; i < lines.length; i++) assert.ok(lines[i - 1].out <= lines[i].in)
 })
 
-test('an episode has its opening, its lines and the closing card, with no name on screen', () => {
+// Bug caught: the owner's name anywhere but the closing card's credit (his choice, 10 December 2026).
+test('an episode has its opening, its lines and the closing card, with a name only in the credit', () => {
   const g = beatGrid({ bpm: 120 }, null, 20)
-  const copy = { opening: 'Hello there', marker: 'Episode 1', features: { caverns: 'Caverns.' }, close: 'That is the week.', small: 'mira.cc · Free' }
+  const copy = { opening: 'Hello there', marker: 'Four weeks in', features: { caverns: 'Caverns.' }, close: 'That is the week.', small: 'mira.cc · Free', credit: 'An Aubrey Falconer project' }
   const items = episodeItems({ duration: 20, opening: { in: 0, out: 2 }, lines: [{ feature: 'caverns', in: 2, out: 6, avoid: { '9x16': [0, 0, 1, 0.5] } }], end: { in: { bar: 3 } } },
     copy, g, { name: '9x16' })
   assert.deepEqual(items.map((i) => i.kind), ['opening', 'label', 'end'])
   assert.deepEqual(items[1].avoid, [0, 0, 1, 0.5])
   assert.equal(items[2].url, 'mira.cc'); assert.equal(items[2].small, 'Free'); assert.equal(items[2].out, 20)
-  assert.ok(!JSON.stringify(items).match(/signature|Aubrey/i))
+  assert.equal(items[2].credit, 'An Aubrey Falconer project')
+  assert.ok(!JSON.stringify(items.map((i) => ({ ...i, credit: undefined }))).match(/signature|Aubrey|Falconer/i))
+  assert.equal(episodeItems({ duration: 20, opening: false, end: { in: 10, credit: false } }, copy, g, { name: '16x9' })[0].credit, null)
 })
 
 test('a section picked on its own finds its words in the whole song\'s timings', () => {
@@ -97,4 +100,12 @@ test('a long sung line is split in two for 9:16, one half after the other', () =
   assert.ok(parts[0].out <= parts[1].in, 'never both halves at once')
   assert.equal(parts[1].out, 14)
   assert.equal(splitLine(words.slice(0, 6), 7, 9.9, 14).length, 1)
+})
+
+// Bug caught: the chosen opening breaking mid-phrase ("caverns, a / submarine").
+test('a line marked with | breaks only at its marks', () => {
+  const w = wordsOf('This week I built caverns, | a submarine | and Mars.')
+  assert.deepEqual(w.map((x) => x.text).join(' '), 'This week I built caverns, a submarine and Mars.')
+  assert.deepEqual(w.filter((x) => !x.glue).map((x) => x.text), ['caverns,', 'submarine', 'Mars.'])
+  assert.ok(wordsOf('Plain words here').every((x) => !x.glue))
 })

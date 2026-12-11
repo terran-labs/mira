@@ -61,6 +61,17 @@ if ((ep.mode ?? 'titles') === 'sung') {
   console.log(`sung lines: ${lyrics.length}, ${lyrics.length - fallback} with word timings, ${fallback} at their section start`)
 }
 
+// The owner's falcon for the closing card, lower left: his own file, kept in the media folder's
+// brand directory (brand/SOURCE.txt says where it came from), never in this repository. end.logo
+// names another file (relative to the media folder) or false to leave it off. Absent: a warning,
+// and the card goes without it.
+let logo = null
+if (ep.end !== false && ep.end?.logo !== false) {
+  const file = resolve(media, ep.end?.logo ?? 'brand/vantage-mark-snow.svg')
+  if (existsSync(file)) logo = `data:image/svg+xml;base64,${readFileSync(file).toString('base64')}`
+  else console.log(`warning: no logo at ${file}: the closing card goes without it`)
+}
+
 // --- rendering ----------------------------------------------------------------------------------
 const pageUrl = writePage()
 
@@ -88,7 +99,7 @@ function background(segments, W, H, fps) {
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
   for (const format of formats) {
-    const items = episodeItems(ep, copy, grid, format, lyrics)
+    const items = episodeItems(ep, copy, grid, format, lyrics).map((i) => i.kind === 'end' ? { ...i, logo } : i)
     const jobs = []
     if (!opt['preview-only']) jobs.push({ kind: 'overlay', W: format.width, H: format.height, fps: ep.fps ?? 60 })
     if (!opt['no-preview']) jobs.push({ kind: 'preview', W: format.preview[0], H: format.preview[1], fps: 30 })
@@ -98,6 +109,7 @@ try {
       await page.evaluate(() => window.loadFonts())
       const placed = await page.evaluate((m) => window.buildEpisode(m), { width: job.W, height: job.H, fps: job.fps, beat: grid.beat, beats: grid.beats, items })
       if (job.kind === 'preview') console.log(`${format.name} placement: ${placed.map((p) => `${p.kind} ${p.anchor}`).join(', ')}`)
+      for (const p of placed) if (p.credits && job.kind === 'preview') console.log(`${format.name} credits: ${p.credits}${p.creditsClear ? '' : ' (warning: they touch the centre of the card)'}`)
       for (const p of placed) if (!p.orphanFree) console.log(`warning (${format.name}): could not keep "${p.rows.flat().join(' ')}" free of a lone word within its rows: ${p.rows.map((r) => r.join(' ')).join(' / ')}`)
       const first = Math.round(range[0] * job.fps), last = Math.round(Math.min(range[1], ep.duration) * job.fps)
       const file = join(outDir, `${name}-${format.name}${job.kind === 'overlay' ? '-alpha.mov' : '-preview.mp4'}`)

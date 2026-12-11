@@ -33,7 +33,8 @@ leave on a bar line, and the light across the letters pulses on the beat. Nothin
 brightness, focus, letter spacing and strokes drawing on.
 
 **Constant across the series**: the opening pattern, the episode marker, the end card as the end
-of a letter with the wordmark, mira.cc and "free in your browser", no name, type sizes and positions in
+of a letter with the wordmark, mira.cc and "free in your browser", with the owner's credit and falcon quiet
+in its lower corners and his name nowhere else (his choice, 10 December 2026), type sizes and positions in
 16:9 and 9:16, and the voice. Weekly: the feature lines, perhaps an accent colour from the footage.
 
 **Costs and risks.** The chosen sample as the series renderer, with 9:16 and 4K alpha export:

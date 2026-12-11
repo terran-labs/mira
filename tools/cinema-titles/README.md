@@ -2,7 +2,7 @@
 
 The words on screen in each weekly episode, made from one JSON file per episode. The owner's
 choices (10 and 11 December 2026): the most playful copy (COPY.md Set 3, the default in
-`copy/set3.json`), no name on screen, the opening line and feature lines in style C (Signal:
+`copy/set3.json`), his name only in the closing card's credit, the opening line and feature lines in style C (Signal:
 condensed capitals that cut in on the beat with a short punch of scale and light), and the
 closing card in style A (Letter: the wordmark draws on and the words come into focus). Nothing
 slides. The voice is in VOICE.md; the plan is PROPOSAL.md.
@@ -68,7 +68,10 @@ same downbeats as the cuts.
   `musicIn`). Without an analysis, `"beats"` and `"downbeats"` lists, or a steady `"bpm"`,
   `"beatsPerBar"` and `"offset"`.
 - **opening**: words default to the chosen copy's opening; `marker` defaults to the episode marker
-  in `copy/set3.json` (change it each week). `text` takes `\n` for a deliberate break.
+  in `copy/set3.json` (change it each week: it counts weeks since 14 November 2026, "Four weeks
+  in", "Five weeks in"). `text` takes `\n` for a deliberate break, or ` | ` marks for the only
+  places it may break when it needs more than one row ("This week I built caverns, | a submarine |
+  and Mars."); the words between marks stay on one row.
 - **lines** (title mode): a feature line each, by `feature` (caverns, vegetation, ramp-bots,
   hovercraft, new-vehicles, mars, high-orbit, auroras-wildflowers) or by `text`. A line promises
   only what its clip shows: check every week.
@@ -77,6 +80,13 @@ same downbeats as the cuts.
   centred unless `anchor` says otherwise, and takes `avoid` like a line: on a closing clip whose
   subject sits in the middle or lower middle, give its rectangle and the card moves clear, trying
   above and below the subject before any corner (placed once, so nothing moves on screen).
+  **Credits**: the owner's falcon lower left and "An Aubrey Falconer project" (`copy.credit`)
+  lower right, quiet, on one baseline at the foot of the safe area, fading in after the centre
+  has settled. The logo is read from the media folder's `brand/vantage-mark-snow.svg` (where it
+  came from is in `brand/SOURCE.txt`; it is never committed here); `end.logo` names another file
+  there, or `false`. If the file is absent the command warns and the card goes without it.
+  `end.credit: false` drops the words. If the two will not fit on one row, or would touch the
+  centre, they stack centred; the command prints which.
 - **No lone words**: no row of the opening, a feature line or a sung line holds one word by itself.
   After sizing, the renderer reads where each word landed; if a row is orphaned, it narrows the line
   so the rows rebalance, and only if that fails sets the type a little smaller (to 82%). The opening
@@ -127,4 +137,5 @@ The opening and the closing card are the same in both modes.
 ## Checks
 
 `node --test lib/timeline.test.mjs` checks the beat grid, the lyric alignment and its fallback, one
-sung line at a time, and that no name is on screen.
+sung line at a time, that the copy's break marks hold, and that a name appears only in the
+closing card's credit.

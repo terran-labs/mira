@@ -10,8 +10,22 @@ are not quoted are proposals for his approval, never words put in his mouth.
 - **The most playful register** (COPY.md Set 3). Write every future week that way: still dry,
   still true, with the joke in the plain fact ("The hovercraft is also a submarine.", "Bots jump
   the ramps in pairs, which is as good as it sounds.").
-- **No name on screen.** No signature and no typed name anywhere in the titles or the end card.
-  The first person voice carries it alone.
+- **No name in the titles.** No signature and no typed name in the opening, the feature lines or
+  the sung captions. The first person voice carries it alone. (For the closing card this was
+  replaced the same day; see below.)
+
+## His choices, 10 December 2026 (later)
+
+- **A credit on the closing card only.** "An Aubrey Falconer project" in small letters, lower
+  right, and his falcon silhouette (his own file from his site, kept in the media folder's
+  `brand/`), lower left: quiet, on one baseline, after the centre has settled. This replaces "no
+  name on screen" for the closing card and nowhere else.
+- **A concrete, deadpan opening that names what was built**, over a line about shipping. His
+  choice for this episode: "This week I built caverns, a submarine and Mars." He called the
+  earlier "I shipped a lot this week. Here are the parts you can drive into." super weak. Each
+  week, name two or three things that were built, flatly, in one sentence.
+- **Markers count weeks since 14 November 2026**, the day the series counts from: "Four weeks
+  in" for the week to 9 December 2026, then "Five weeks in". Words, not digits, and no dates.
 
 ## Sources
 

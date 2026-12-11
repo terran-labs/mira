@@ -22,6 +22,8 @@ body.portrait .block { max-width: 100%; }
 .w { display: inline-block; opacity: 0; transform-origin: 0 62%; }
 .end .close .w { transform-origin: 50% 62%; }
 .wm { display: block; }
+/* A phrase the copy keeps on one row (its ` | ` marks). */
+.ph { white-space: nowrap; }
 .wm path { fill: var(--ink); stroke: var(--ink); stroke-width: 6; fill-opacity: 0; }
 /* A tight dark halo hugs every letter, so a line holds its contrast over the brightest sky, with the soft shade behind. */
 .line, .close, .marker, .url, .small { text-shadow: 0 0 .1em rgb(0 0 0 / .55), 0 0 .55em rgb(0 0 0 / .55), 0 .05em .18em rgb(0 0 0 / .5); }
@@ -56,3 +58,14 @@ body.portrait .marker { font-size: calc(var(--u) * 2.2); }
 .end .small { margin-top: calc(var(--u) * 1.2); font-family: 'Barlow Condensed'; font-weight: 600; font-size: calc(var(--u) * 2.0); letter-spacing: .12em; line-height: 1.3; text-transform: uppercase; opacity: 0; }
 body.portrait .end .close { font-size: calc(var(--u) * 4.2); }
 body.portrait .end .small { font-size: calc(var(--u) * 2.2); }
+
+/* The credits on the closing card (owner, 10 December 2026): his falcon lower left, "An Aubrey
+   Falconer project" lower right, in sentence case and Barlow as his site sets his name, on one
+   baseline at the foot of the safe area (at 9:16 that is above the bottom 320 px). Quieter than the
+   centre: smaller, and faded to about 70%. */
+.end .credits { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: last baseline; opacity: 0; }
+.end .credits .logo { display: block; height: calc(var(--u) * 4.4); width: auto; filter: drop-shadow(0 0 .25em rgb(0 0 0 / .55)); }
+.end .credit { font-weight: 500; font-size: calc(var(--u) * 1.55); letter-spacing: .01em; line-height: 1; text-shadow: 0 0 .1em rgb(0 0 0 / .55), 0 0 .55em rgb(0 0 0 / .55); }
+body.portrait .end .credits .logo { height: calc(var(--u) * 5.2); }
+body.portrait .end .credit { font-size: calc(var(--u) * 2.0); }
+.end .credits.stacked { flex-direction: column; align-items: center; justify-content: flex-end; gap: calc(var(--u) * 1.0); }

@@ -41,6 +41,13 @@ test('no title line leaves a word on its own, and every line keeps to its rows',
         const words = items[i].words.filter((w) => !w.br).length
         const lone = p.rows.some((row) => row.length === 1) && words >= 3 && !items[i].words.some((w) => w.br)
         if (p.rows.length > limit || !p.orphanFree || lone) problems.push(`${width}x${height} ${items[i].kind}: ${p.rows.map((r) => r.join(' ')).join(' / ')}`)
+        // The chosen opening breaks where it reads naturally (the owner, 10 December 2026): after
+        // "caverns," or before "and Mars".
+        if (i === OPENINGS.length - 1 && p.rows.length > 1) {
+          const ends = p.rows.slice(0, -1).map((r) => r.at(-1).toLowerCase())
+          if (!ends.every((w) => w === 'caverns,' || w === 'submarine')) problems.push(`${width}x${height} chosen opening breaks badly: ${p.rows.map((r) => r.join(' ')).join(' / ')}`)
+          else console.log(`${width}x${height} chosen opening: ${p.rows.map((r) => r.join(' ')).join(' / ')}`)
+        }
       })
       await page.context().close()
     }
