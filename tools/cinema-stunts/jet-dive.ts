@@ -20,7 +20,7 @@ const D2R = Math.PI / 180
 const smooth = (u: number) => { const c = Math.min(1, Math.max(0, u)); return c * c * (3 - 2 * c) }
 
 export interface Cues { throttleAt: number; throttleRamp: number; rollAt: number; rollTime: number; pullTime: number; rollBackTime: number; diveAt: number; cut: number }
-export interface JetPlan { lead: number; fps: number; glideThrottle: number; diveDeg: number; diveThrottle?: number; target: [number, number, number]; x0: number; cues: Cues }
+export interface JetPlan { heading: number; alongZ: boolean; lead: number; fps: number; glideThrottle: number; diveDeg: number; diveThrottle?: number; target: [number, number, number]; x0: number; cues: Cues }
 
 /** Fly the shot closed-loop from `place`; returns samples and the per-frame commands. */
 function fly(stage: Awaited<ReturnType<typeof makeStage>>, w: World, p: JetPlan, placeZ: number, placeY: number, speed: number) {
@@ -29,8 +29,8 @@ function fly(stage: Awaited<ReturnType<typeof makeStage>>, w: World, p: JetPlan,
   let lastFrame = -1, cmd = { x: 0, y: 0, z: p.glideThrottle }, prevPhi = 0, phiUnwrap = 0, prevPitchErr = 0, prevPhiT = 0
   const rec: { t: number; x: number; y: number; z: number }[] = []
   const spec: RunSpec = {
-    kind: 'jet', start: { x: p.x0, z: placeZ, heading: 0 }, startY: placeY, settle: 1, fps: p.fps,
-    place: { at: [p.x0, placeY, placeZ], headingDeg: 0, speed },
+    kind: 'jet', start: { x: p.x0, z: placeZ, heading: p.heading * D2R }, startY: placeY, settle: 1, fps: p.fps,
+    place: { at: [p.x0, placeY, placeZ], headingDeg: p.heading, speed },
     axes: [], input: [{ at: 0.05, code: 'Space', down: true }, { at: 0.15, code: 'Space', down: false }], duration: p.lead + c.cut + 0.2,
   }
   const samples = stage.run(spec, undefined, (t, v, st) => {
@@ -51,8 +51,14 @@ function fly(stage: Awaited<ReturnType<typeof makeStage>>, w: World, p: JetPlan,
       let pitchT = Math.atan2(F.y, Math.hypot(F.x, F.z)) * 0 // level by default
       const pullStart = c.rollAt + c.rollTime
       if (f >= pullStart) pitchT = -p.diveDeg * D2R * smooth((f - pullStart) / c.pullTime)
-      const courseX = -Math.max(-0.25, Math.min(0.25, (pos.x - p.x0) * 0.004)) // small heading to come back to x0
-      D.set(Math.sin(courseX) * Math.cos(pitchT), Math.sin(pitchT), -Math.cos(courseX) * Math.cos(pitchT))
+      // The course: along the heading, with a small correction back to x0 (courses run along z).
+      // The course: the line along the heading through the target (or x = x0 for courses along z),
+      // with a small correction back onto it.
+      const ux = -Math.sin(p.heading * D2R), uz = -Math.cos(p.heading * D2R), nx = -uz, nz = ux
+      const lateral = p.alongZ ? (pos.x - p.x0) * Math.sign(nx || 1) : (pos.x - p.target[0]) * nx + (pos.z - p.target[2]) * nz
+      const corr = Math.max(-0.25, Math.min(0.25, lateral * 0.004))
+      const hx = ux - corr * nx, hz = uz - corr * nz, hl = Math.hypot(hx, hz)
+      D.set(hx / hl * Math.cos(pitchT), Math.sin(pitchT), hz / hl * Math.cos(pitchT))
       if (f >= c.diveAt - 0.8) {
         const k = smooth((f - (c.diveAt - 0.8)) / 0.8)
         D.lerp(toT, k).normalize()
@@ -109,8 +115,9 @@ function measure(w: World, s: Sample[], p: JetPlan) {
   const pitchOf = (x: Sample) => Math.atan2(x.vy, Math.hypot(x.vx, x.vz)) / D2R
   const bearingTo = (x: Sample) => { const dx = p.target[0] - x.x, dz = p.target[2] - x.z; return Math.atan2(-dx, -dz) / D2R }
   const aimErr = (x: Sample) => { const v = new THREE.Vector3(x.vx, x.vy, x.vz).normalize(), d = new THREE.Vector3(p.target[0] - x.x, p.target[1] - x.y, p.target[2] - x.z).normalize(); return Math.acos(Math.min(1, v.dot(d))) / D2R }
-  const headings = film.map(x => x.heading / D2R)
-  const reversed = film.some(x => Math.abs(((x.heading / D2R) + 540) % 360 - 180) > 120)
+  const headings = film.map(x => ((x.heading / D2R - p.heading) % 360 + 540) % 360 - 180)
+  const rel = (x: Sample) => ((x.heading / D2R - p.heading) % 360 + 540) % 360 - 180
+  const reversed = film.some(x => Math.abs(rel(x)) > 120)
   return {
     speedFrame0: +Math.hypot(at(0).vx, at(0).vy, at(0).vz).toFixed(1),
     maxAltitude: +maxY.toFixed(0), minAglRoll: +minAglRoll.toFixed(0), minAglTo26: +minAglTo26.toFixed(0), minAgl: +minAgl.toFixed(0), lowest: { film: +(low.t - p.lead).toFixed(2), x: +low.x.toFixed(0), y: +low.y.toFixed(0), z: +low.z.toFixed(0) },
@@ -128,7 +135,7 @@ async function main() {
   const w = loadWorld({ kind, seed, channel, params })
   const target = String(opt.target ?? '614,40,-219').split(',').map(Number) as [number, number, number]
   const p: JetPlan = {
-    lead: Number(opt.lead ?? 2), fps: Number(opt.fps ?? 30), glideThrottle: Number(opt.glide ?? 0.3), diveThrottle: opt.diveThrottle !== undefined ? Number(opt.diveThrottle) : undefined, diveDeg: Number(opt.diveDeg ?? 40), target, x0: Number(opt.x ?? 640),
+    heading: Number(opt.heading ?? 0), alongZ: !opt.line, lead: Number(opt.lead ?? 2), fps: Number(opt.fps ?? 30), glideThrottle: Number(opt.glide ?? 0.3), diveThrottle: opt.diveThrottle !== undefined ? Number(opt.diveThrottle) : undefined, diveDeg: Number(opt.diveDeg ?? 40), target, x0: Number(opt.x ?? 640),
     cues: { throttleAt: 10.76, throttleRamp: 1.5, rollAt: 19.29, rollTime: Number(opt.rollTime ?? 1.75), pullTime: Number(opt.pullTime ?? 1.6), rollBackTime: Number(opt.rollBackTime ?? 1.6), diveAt: 24.65, cut: 28.19 },
   }
   let y0 = Number(opt.y ?? 520)
@@ -139,19 +146,20 @@ async function main() {
   const solveY = Boolean(opt.solveY)
   // With --ceiling, start as high as keeps the whole flight under it (the sky darkens above it).
   const ceiling = opt.ceiling !== undefined ? Number(opt.ceiling) : 0, aglRoll = Number(opt.aglRoll ?? 200)
-  let speed = speed0 + 8, z = Number(opt.z ?? 1300)
-  let flown = fly(stage, w, p, z, y0, speed), m = measure(w, flown.samples, p)
+  let speed = speed0 + 8, z = Number(opt.z ?? 1300), xStart = p.x0
+  let flown = fly(stage, w, { ...p, x0: xStart }, z, y0, speed), m = measure(w, flown.samples, p)
   for (let attempt = 0; attempt < (solveY || ceiling ? 30 : 1); attempt++) {
   // Search: the place speed for `speed0` on frame 0, then the start z for the dive angle at `diveAt`.
-  flown = fly(stage, w, p, z, y0, speed); m = measure(w, flown.samples, p)
-  for (let i = 0; i < 3; i++) { speed += speed0 - m.speedFrame0; flown = fly(stage, w, p, z, y0, speed); m = measure(w, flown.samples, p) }
+  flown = fly(stage, w, { ...p, x0: xStart }, z, y0, speed); m = measure(w, flown.samples, p)
+  for (let i = 0; i < 3; i++) { speed += speed0 - m.speedFrame0; flown = fly(stage, w, { ...p, x0: xStart }, z, y0, speed); m = measure(w, flown.samples, p) }
   if (opt.z === undefined) {
     // The dive aims at the target, so its angle at diveAt follows from how far short of it the jet is then.
     let lo = 300, hi = 2600
     for (let i = 0; i < 14; i++) {
       const mid = (lo + hi) / 2
-      z = target[2] + mid
-      flown = fly(stage, w, p, z, y0, speed); m = measure(w, flown.samples, p)
+      if (p.alongZ) z = target[2] + (p.heading === 180 ? -mid : mid)
+      else { xStart = target[0] - (-Math.sin(p.heading * D2R)) * mid; z = target[2] - (-Math.cos(p.heading * D2R)) * mid }
+      flown = fly(stage, w, { ...p, x0: xStart }, z, y0, speed); m = measure(w, flown.samples, p)
       const ang = -m.diveAt.pathPitchDeg
       if (ang > p.diveDeg) lo = mid; else hi = mid
     }
@@ -174,9 +182,9 @@ async function main() {
   const fragment = {
     channel, world: { planet: kind, seed, vehicle: 'jet', params: { 'bots.count': 0, ...params } }, fps: p.fps, duration: p.cues.cut, preroll: p.lead + 1, lead: p.lead,
     input: spec.input, axes,
-    bots: { bots: 0, player: true, end: 2.5, cues: [{ t: 0, bot: 'player', place: { at: [p.x0, y0, +z.toFixed(1)], heading: 0, speed: +speed.toFixed(2) } }] },
+    bots: { bots: 0, player: true, end: 2.5, cues: [{ t: 0, bot: 'player', place: { at: [+xStart.toFixed(1), y0, +z.toFixed(1)], heading: p.heading, speed: +speed.toFixed(2) } }] },
   }
-  const report = { timeline: `timeline = film + ${p.lead}; Space at timeline 0.05 (flight mode); axes keyed once a frame at ${p.fps} fps (${axes.length} keys)`, cues: p.cues, start: { x: p.x0, y: y0, z: +z.toFixed(1), placeSpeed: +speed.toFixed(2) }, closedLoop: closed, bakedOpenLoop: open,
+  const report = { timeline: `timeline = film + ${p.lead}; Space at timeline 0.05 (flight mode); axes keyed once a frame at ${p.fps} fps (${axes.length} keys)`, cues: p.cues, start: { x: +xStart.toFixed(1), y: y0, z: +z.toFixed(1), placeSpeed: +speed.toFixed(2) }, closedLoop: closed, bakedOpenLoop: open,
     limits: 'Headless: no wind or weather forces; the jet is placed at timeline 0 one step early, as the capture does.' }
   console.log(JSON.stringify(report, null, 1))
   if (opt.out) writeFileSync(String(opt.out), JSON.stringify({ fragment, report }, null, 2))
