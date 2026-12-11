@@ -22,11 +22,11 @@ import { hoverSubMode } from '../../../shared/previewParams'
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { worldLavaAltitude } from '../../../shared/params'
 import { liveBots } from '../../net/bots'
-import type { ChatChannel } from '../../net/chat'
+import type { ChatChannel, ChatLine } from '../../net/chat'
 import type { BotBrain, BotTerrain } from '../BotBrain'
 import { canDrive, followYou, topThrottle } from '../params'
 import { pointsOfInterest, type PointOfInterest } from '../nav'
-import { BanterDirector, type BanterBot, type BanterPlayer, type Directive } from './Director'
+import type { BanterDirector, BanterBot, BanterPlayer, Directive } from './Director'
 import { shortName } from './voices'
 import { cloudCoverage } from '../../world/sky/skyParams'
 import { terrainLook } from '../../world/terrain/settings'
@@ -37,6 +37,7 @@ import { params } from '../../../shared/params'
 
 /** What the bridge needs from networking. NetClient satisfies it. */
 export interface BanterNet {
+  readonly hostTerm: number
   readonly isHost: boolean
   readonly connected: boolean
   readonly id: number
@@ -105,6 +106,12 @@ export function invertedTime(previous: number, dt: number, zorbed: boolean, upY:
 }
 
 export class HostBanter implements System {
+  private Director?: typeof BanterDirector
+  private loading = false
+  private retryAt = 0
+  private term: number | null = null
+  // Mark lines in the bounded room scrollback so a slow or failed fetch retains no extra history.
+  private waiting?: WeakSet<ChatLine>
   director: BanterDirector | null = null
   /** Bots rescuing each other (src/bots/rescue); runs with chatter on or off. */
   rescue: HostRescue | null = null
@@ -145,15 +152,54 @@ export class HostBanter implements System {
     terrain.onRegenerate?.(() => { this.pois = null; this.structures.clear() })
     // People's lines reach the director; it decides whether the bots answer or act.
     this.unsubscribe = net.chat.onHear((line) => {
-      // A stop about play is answered once, by the play's own kind line; campfire ghost story requests trigger campfire tales.
-      if (!line.bot && !line.system && this.director && this.net.isHost && !this.play?.hear(line.from, line.text) && !this.solarCampfire?.hear(line.from, line.text)) this.director.hear(line.from, line.text)
+      if (line.bot || line.system || !this.syncHost()) return
+      if (this.play?.hear(line.from, line.text) || this.solarCampfire?.hear(line.from, line.text)) return
+      if (this.director && this.botViews.length) this.director.hear(line.from, line.text)
+      else if (!this.director || [...net.players.values()].some(p => p.bot)) {
+        (this.waiting ??= new WeakSet()).add(line)
+      }
     })
   }
 
+  private clearHost(): void {
+    this.structures.clear()
+    this.solarCampfire?.dispose(); this.solarCampfire = null
+    this.skyTow?.dispose(); this.skyTow = null
+    this.podBreach?.dispose(); this.podBreach = null
+    this.grappleRide?.dispose(); this.grappleRide = null
+    this.play?.dispose(); this.play = null
+    this.rescue?.dispose(); this.rescue = null
+    this.director = null
+    this.net.onBotUnhooked = undefined
+    this.tracks.clear()
+    this.grappleTargets.clear()
+    this.waiting = undefined
+    this.botViews.length = this.playerViews.length = 0
+  }
+
+  private syncHost(): boolean {
+    const term = this.net.connected && this.net.isHost ? this.net.hostTerm : null
+    if (term !== this.term) {
+      if (this.term !== null) this.clearHost()
+      this.term = term
+    }
+    if (term === null) return false
+    if (!this.Director && !this.loading && performance.now() >= this.retryAt) {
+      this.loading = true
+      // Cache only the code. A welcome, departure or handover during the fetch
+      // must never install a director or replay another host's pending requests.
+      import('./Director').then(module => { this.Director = module.BanterDirector })
+        .catch(error => { this.retryAt = performance.now() + 5000; console.error('Mira: could not load bot dialogue', error) })
+        .finally(() => { this.loading = false })
+    }
+    return true
+  }
+
   update(dt: number): void {
+    const host = this.syncHost()
     this.sampleTime += dt; this.thinkTime += dt
     if (this.sampleTime < SAMPLE) {
-      if (this.grappleRide && this.net.connected && this.net.isHost) {
+      if (this.grappleRide && host) {
         for (const person of this.net.players.values()) {
           if (person.bot) continue
           const cord = this.net.bungee?.cordOf(person.id)
@@ -170,8 +216,8 @@ export class HostBanter implements System {
     const elapsed = this.sampleTime
     this.sampleTime = 0
     const net = this.net
-    if (!this.net.connected || !this.net.isHost) { this.structures.clear(); this.solarCampfire?.dispose(); this.solarCampfire = null; this.skyTow?.dispose(); this.skyTow = null; this.podBreach?.dispose(); this.podBreach = null; this.grappleRide?.dispose(); this.grappleRide = null; this.play?.dispose(); this.play = null; this.director = null; this.rescue?.dispose(); this.rescue = null; this.tracks.clear(); this.grappleTargets.clear(); return }
-    this.director ??= new BanterDirector(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
+    if (!host) return
+    if (this.Director) this.director ??= new this.Director(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
     this.rescue ??= new HostRescue(this.terrain, {
       get isHost() { return net.isHost }, get connected() { return net.connected }, get mode() { return net.mode },
       vehicleOf: (id) => net.vehicleOf(id), get botGearHooks() { return net.botGearHooks }, botCord: (id) => net.botCord(id),
@@ -185,7 +231,7 @@ export class HostBanter implements System {
     this.rescue.update(elapsed)
     this.sample(elapsed)
     if (!this.play) {
-      const rescue = this.rescue, director = this.director
+      const rescue = this.rescue
       this.play = new PlayDirector({
         now: () => this.game.time,
         explore: () => net.mode === MODE_EXPLORE && !this.bots.brainList.some(b => b.raceGoal),
@@ -193,7 +239,7 @@ export class HostBanter implements System {
         bots: () => this.bots.brainList.map((b, i) => ({ id: BOT_ID_BASE + i, vehicle: b.vehicle, free: b.vehicle.body.isValid() && !b.directive && !b.raceGoal })),
         tug: (bot, target, pull, hold) => rescue.tug(bot, target, pull, hold),
         attached: (bot, person) => { const c = net.botCord(bot); return !!c && !c.flying && c.to === person },
-        say: (bot, text, exempt) => director.announce(bot, text, exempt),
+        say: (bot, text, exempt) => this.director?.announce(bot, text, exempt) ?? false,
         distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; if (w) return wrapDistance(p.x, p.z, q.x, q.z, w); const dx = p.x - q.x, dz = p.z - q.z; return Math.sqrt(dx * dx + dz * dz) },
       }, `${this.net.id}:${Date.now()}`)
       net.onBotUnhooked = (by, bot) => { this.play?.unhooked(by, bot); this.solarCampfire?.unhooked(by, bot) }
@@ -281,11 +327,19 @@ export class HostBanter implements System {
       sayTemplate: (botId, template, ctx, exempt) => this.director?.sayTemplate(botId, template, ctx, exempt) ?? false,
     }, { seed: `${this.net.id}:${Date.now()}` })
     this.solarCampfire.update()
-    if (this.thinkTime >= THINK) { this.thinkTime = 0; this.director.tick() }
+    if (this.director && this.waiting) {
+      if (this.botViews.length) {
+        for (const line of net.chat.lines) {
+          if (this.waiting.has(line)) this.director.hear(line.from, line.text)
+        }
+        this.waiting = undefined
+      } else if (![...net.players.values()].some(p => p.bot)) this.waiting = undefined
+    }
+    if (this.thinkTime >= THINK) { this.thinkTime = 0; this.director?.tick() }
     this.cost.calls++; this.cost.ms += performance.now() - t0
   }
 
-  dispose(): void { this.structures.clear(); this.unsubscribe(); this.solarCampfire?.dispose(); this.skyTow?.dispose(); this.podBreach?.dispose(); this.grappleRide?.dispose(); this.play?.dispose(); this.rescue?.dispose() }
+  dispose(): void { this.unsubscribe(); this.clearHost() }
 
   /**
    * The people the bots may play with, and whether each is busy or struggling right now: fast,
