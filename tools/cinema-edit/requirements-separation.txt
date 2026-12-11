@@ -1,0 +1,6 @@
+# Optional: vocal separation for the song checks (py/sep.py, then py/pitch.py on the vocal stem).
+# Installs into the tool's own environment after requirements.txt, never system-wide:
+#   tools/cinema-edit/.venv/bin/python -m pip install -r tools/cinema-edit/requirements-separation.txt
+# Demucs (htdemucs, MIT licence) fetches its model once into TORCH_HOME (tools/cinema-edit/.cache).
+# The local pitch edit also uses the Rubber Band command-line tool: `brew install rubberband`.
+demucs==4.0.1

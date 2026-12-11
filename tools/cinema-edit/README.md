@@ -158,6 +158,27 @@ afterglow) for every second, to find the rise, the peak and a resolved ending.
     integrated loudness, true peak, and black or silent stretches outside the planned fade in and end
     card. Any miss fails the run with a non-zero exit.
 
+## Songs with vocals: checks and edits
+
+A sung track is checked by measurement, never by description of how it sounds.
+
+- **Word timings.** Eleven Music returns word timings on `/v1/music/detailed`; `py/lyrics_align.py`
+  matches them to the lyric sheet and reports the match rate, words listed but not sung (no
+  duration), and the gap at every join (sections at least 0.5 s apart, no overlaps).
+- **Editing one line of a take.** `bin/inpaint.mjs` uploads a take once and sends a plan that keeps
+  time ranges of it and generates new chunks only where the spec says. The service re-renders the
+  kept audio (it sounds the same: log-mel correlation 0.93 to 0.97 against the take, against 0.45
+  to 0.57 for a different take), so the deliverable is made with `py/splice.py`: the take
+  everywhere, the edited span spliced in with 30 ms crossfades, and an identity check on both sides.
+  `py/inpaint_check.py` and `py/kept_similarity.py` measure kept spans and seams.
+- **Pitch.** `py/sep.py` separates the vocal (Demucs), and `py/pitch.py` tracks each word's pitch
+  with pYIN in semitones, against the word before. Pitch on the full mix is unreliable. pYIN can
+  slip an octave, so confirm a surprising reading with the vocal stem's spectrum.
+- **Setup for separation (optional).** After the main setup:
+  `tools/cinema-edit/.venv/bin/python -m pip install -r tools/cinema-edit/requirements-separation.txt`
+  (Demucs 4.0.1; its model is fetched once into `.cache`). The local pitch edit also needs
+  `brew install rubberband` (formant-preserving shift, `rubberband -3 -F --pitchmap`).
+
 ## Choices
 
 - **Titles: SVG rendered by resvg, laid over by ffmpeg.** This machine's ffmpeg (Homebrew 9.0.2) is
