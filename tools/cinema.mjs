@@ -27,6 +27,8 @@
  *               with is held, with more picture above and below, so scene files need no edits.
  *               Or --open-gate 16x9 with the scene's resolution already the master's size. The
  *               clip's record gives the master size and the 16:9, 4:5 and 9:16 crops (`crops`)
+ *   --film      the film look: Ultra with its ranges and steps raised to the registry's maxima
+ *               (FILM_PARAMS in tools/lib/cinema-scene.mjs); the scene's own params still win
  *   --no-blur   one draw a frame, whatever the scene says about motion blur
  *   --subframes N   sub-frames a frame for motion blur (overrides the scene)
  *   --frames N  record only the first N frames
@@ -87,12 +89,13 @@ function within(promise, ms, what) {
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
 const rawScene = JSON.parse(await readFile(scenePath, 'utf8'))
 if (options['open-gate'] !== undefined) rawScene.openGate = options['open-gate']
+if (options.film) rawScene.film = true
 let scene = readScene(rawScene)
 // The hour the scene sets, by either field, is set again on the capture's clock (beginShot).
 scene.timeOfDay ??= typeof scene.params['sun.timeOfDay'] === 'number' ? scene.params['sun.timeOfDay'] : null
