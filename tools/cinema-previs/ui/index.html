@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mira cinema previs</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/__previs/style.css">
+</head>
+<body>
+<header>
+  <div class="group">
+    <button data-mode="scene" class="mode on">Scene</button>
+    <button data-mode="film" class="mode">Film</button>
+  </div>
+  <label>Scene <select id="scene"></select></label>
+  <label>Film <select id="film"><option value="">(none)</option></select></label>
+  <label>Quality <select id="quality">
+    <option value="0">0 Minimal</option><option value="1">1 Low</option><option value="2" selected>2 Medium</option>
+    <option value="3">3 High</option><option value="4">4 Very high</option><option value="5">5 Ultra</option>
+  </select></label>
+  <div class="group">
+    <button id="play" title="Run the timeline from 0, exactly as filmed (Space)">Play</button>
+    <button id="playIn" title="Jump to the shot's in point (approximate action)">From in</button>
+    <button id="stop">Stop</button>
+    <label class="check"><input type="checkbox" id="loop"> Loop</label>
+  </div>
+  <div class="group guides">
+    <label class="check"><input type="checkbox" data-guide="16x9" checked> 16:9</label>
+    <label class="check"><input type="checkbox" data-guide="9x16" checked> 9:16</label>
+    <label class="check"><input type="checkbox" data-guide="4x5"> 4:5</label>
+    <label class="check"><input type="checkbox" data-guide="safe" checked> Phone safe</label>
+    <label class="check"><input type="checkbox" data-guide="captions" checked> Captions</label>
+    <label class="check"><input type="checkbox" data-guide="shade" checked> Shade outside</label>
+  </div>
+  <label class="check"><input type="checkbox" id="gameSound"> Game sound</label>
+  <button id="undo" disabled title="Put back the scene file as it was before the last drag">Undo</button>
+</header>
+<main>
+  <section class="stage-wrap">
+    <div class="stage" id="stage">
+      <iframe id="viewA" title="game A" allow="autoplay; fullscreen"></iframe>
+      <iframe id="viewB" title="game B" allow="autoplay; fullscreen"></iframe>
+      <div class="overlay" id="overlay"></div>
+      <div class="card" id="card" hidden></div>
+    </div>
+  </section>
+  <aside id="side">
+    <div id="placement">
+      <h3>Place in the film</h3>
+      <label>Song at <input type="number" step="0.01" id="songAt" value="0"> s</label>
+      <label>Clip in <input type="number" step="0.01" id="clipIn" value="0"> s</label>
+      <label>Speed <input type="number" step="0.001" id="speed" value="1"></label>
+      <label>Song out <input type="number" step="0.01" id="songOut" value="0"> s</label>
+      <p class="note" id="placementNote"></p>
+    </div>
+    <div id="filmList" hidden><h3>Shots</h3><ol id="entries"></ol></div>
+    <div id="about"></div>
+  </aside>
+</main>
+<footer>
+  <canvas id="scrub" height="34"></canvas>
+  <canvas id="timeline"></canvas>
+  <div id="status"><span id="clock"></span> <span id="message"></span> <span id="hover"></span></div>
+</footer>
+<script type="module" src="/__previs/app.mjs"></script>
+</body>
+</html>
