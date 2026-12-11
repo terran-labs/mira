@@ -26,7 +26,7 @@ export const FORMATS = {
 
 /**
  * A crop rectangle a clip's manifest records for one shape (e.g. its master.crops), as shares of the
- * frame { x, y, w, h }: any object under a key matching `keyRe` with x, y and w, h (or width, height),
+ * frame { x, y, w, h }: an [x, y, w, h] array, or an object with x, y and w, h (or width, height), under a key matching `keyRe`,
  * in pixels (with the frame size beside them or at the top) or already as shares. Null when absent.
  */
 export function manifestRect(clipPath, keyRe) {
@@ -40,6 +40,12 @@ export function manifestRect(clipPath, keyRe) {
     if (!o || typeof o !== 'object' || seen.has(o)) return null
     seen.add(o)
     W = o.width && !('x' in o) ? o.width : W; H = o.height && !('y' in o) ? o.height : H
+    // The capture tool's form: "9x16": [x, y, w, h] in pixels of master.width x master.height.
+    if (hit && Array.isArray(o) && o.length === 4 && o.every(n => typeof n === 'number')) {
+      const [x, y, w, h] = o
+      if (w <= 1 && h <= 1) return { x, y, w, h }
+      return W && H ? { x: x / W, y: y / H, w: w / W, h: h / H } : null
+    }
     if (hit && typeof o.x === 'number' && typeof o.y === 'number') {
       const w = o.w ?? o.width, h = o.h ?? o.height
       if (typeof w === 'number' && typeof h === 'number') {

@@ -172,3 +172,12 @@ test('the recorded 16:9 rectangle of a 4:3 master is read as shares, from pixels
     assert.equal(manifestRect(pjoin(d, 'missing.mov'), /^wide$/), null)
   } finally { rmSync(d, { recursive: true, force: true }) }
 })
+
+test('the capture tool crop arrays in master.crops are read against master.width and height', () => {
+  const d = mkdtempSync(pjoin(tmpdir(), 'cinema-edit-'))
+  try {
+    writeFileSync(pjoin(d, 'c.json'), JSON.stringify({ scene: { width: 1920, height: 1440 }, master: { width: 1920, height: 1440, crops: { '16x9': [0, 180, 1920, 1080], '4x5': [384, 0, 1152, 1440], '9x16': [555, 0, 810, 1440], composed: [0, 180, 1920, 1080] } } }))
+    assert.deepEqual(manifestRect(pjoin(d, 'c.mp4'), /^(16\s*[x:]\s*9|wide)$/i), { x: 0, y: 0.125, w: 1, h: 0.75 })
+    assert.ok(Math.abs(manifestCropCentre(pjoin(d, 'c.mp4')) - (555 + 405) / 1920) < 1e-9)
+  } finally { rmSync(d, { recursive: true, force: true }) }
+})
