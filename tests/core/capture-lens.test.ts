@@ -35,7 +35,7 @@ describe('capture lens', () => {
     const onPlane = camera.position.clone().addScaledVector(forward, focus).addScaledVector(right, 2.5).addScaledVector(up, -1.2)
     const far = camera.position.clone().addScaledVector(forward, 200)
     const sharp = project(camera, onPlane, w, h), still = project(camera, far, w, h)
-    let moved = 0
+    let moved = 0, expected = 0
     for (const sample of [[1, 0], [0, 1], [-0.6, 0.7], [0.3, -0.9]] as const) {
       const view = applyLens(camera, { sample, fStop: 1.4, sensorMm: 24.89, focus: focus }, w, h)
       const a = project(camera, onPlane, w, h, view.offsetX, view.offsetY)
@@ -43,10 +43,13 @@ describe('capture lens', () => {
       expect(Math.abs(a[1] - sharp[1])).toBeLessThan(1e-3)
       const b = project(camera, far, w, h, view.offsetX, view.offsetY)
       moved = Math.max(moved, Math.hypot(b[0] - still[0], b[1] - still[1]))
+      // A point at depth d moves f * offset * (1 / F - 1 / d) pixels: half the blur's width from the rim.
+      expected = Math.max(expected, view.focalMm / 24.89 * w * view.pupilM / 2 * Math.hypot(...sample) * (1 / focus - 1 / 200))
       view.restore()
     }
-    // A far point is drawn apart: about half the blur at infinity from the lens's edge.
-    expect(moved).toBeGreaterThan(5)
+    // A far point is drawn apart, by what a real lens of that focal length and f-number would do.
+    expect(moved).toBeGreaterThan(0.3)
+    expect(Math.abs(moved - expected) / expected).toBeLessThan(0.02)
     expect(camera.position.toArray()).toEqual([3, 2, 5])
   })
 
