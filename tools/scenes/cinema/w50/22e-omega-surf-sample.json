@@ -8,6 +8,9 @@
     "vehicle": "omega",
     "params": {
       "bots.count": 0
+    },
+    "query": {
+      "weather": "0"
     }
   },
   "playerChoice": {
