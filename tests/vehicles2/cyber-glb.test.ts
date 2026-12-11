@@ -1,24 +1,13 @@
-/**
- * Blocking invariants for the owner-authorized Cyber geometry-only GLBs (#450):
- *   - Every shipped public/models/vehicles/cyber-*.glb parses cleanly via Three.js GLTFLoader
- *     without Draco WASM and contains ZERO embedded images or bitmap textures.
- *   - Every body GLB carries LOD0, LOD1, LOD2 in Mira coordinates (+Y up, -Z nose forward) inside
- *     its triangle budget, with finite vertices/normals and known showroom PBR material names.
- *   - CyberGlass maps to realistic dark-tinted armored automotive glass (MeshPhysicalMaterial,
- *     role 'trim', userData.glass = true) so showroom.ts NEVER applies the force-field hex shader.
- *   - CyberSkin.attachGlbAssets mounts all 4 live configurations cleanly with spinning wheels,
- *     articulated track pods (podRock + scrolling tread relief), lights, and warmup coverage.
- */
+/** Cyber configuration geometry, showroom materials, moving gear and shared resource ownership. */
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
-import {
-  CYBER_DELTA_GLBS, CYBER_WHEEL_GLBS, CyberSkin, cyberDeltaGlbUrl, cyberWheelGlbUrl,
-} from '../../src/vehicles/cyber/CyberSkin'
-import { stockCyberBase } from '../../src/vehicles/cyber/stockBase'
+import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
+import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
+import { SHARED_TRACK_POD_GLB } from '../../src/vehicles/trackPod'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import { roleOf } from '../../src/vehicles/skins/showroom'
@@ -86,10 +75,8 @@ function mountedZRange(root: THREE.Object3D, material: THREE.Material): { min: n
 }
 
 describe('Cyber procedural base and configuration meshes', () => {
-  const allUrls = [...new Set([...Object.values(CYBER_DELTA_GLBS), ...Object.values(CYBER_WHEEL_GLBS)])].filter((url): url is string => url !== null)
-
-  it.each(allUrls)('%s has zero embedded images/textures and zero Draco WASM requirement', url => {
-    const filePath = path.join(PUBLIC_ROOT, url.replace(/^\//, ''))
+  it('keeps the shared track pod free of embedded images, textures and Draco', () => {
+    const filePath = path.join(PUBLIC_ROOT, SHARED_TRACK_POD_GLB)
     expect(fs.existsSync(filePath)).toBe(true)
     const json = readGlbJson(filePath)
     expect((json.images as unknown[] | undefined) ?? []).toHaveLength(0)
@@ -98,62 +85,62 @@ describe('Cyber procedural base and configuration meshes', () => {
     expect(exts).not.toContain('KHR_draco_mesh_compression')
   })
 
-  it('keeps the other truck drawn when a Cyber leaves the room', () => {
-    const base = stockCyberBase()
-    const spawn = () => {
-      const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
-      skin.attachGlbAssets(base, base)
-      return skin
-    }
-    const first = spawn(), second = spawn()
-    const body = (skin: CyberSkin) => skin.object.getObjectByName('cyber-lod0')!
-      .getObjectByName('Merged static surfaces') as THREE.Mesh
-    const spin = (skin: CyberSkin) => skin.object.getObjectByName('cyber-wheel-spin')!.children[0] as THREE.Mesh
-    const shared = [body(first).geometry, spin(first).geometry]
-    expect(body(second).geometry).toBe(shared[0])
-    expect(spin(second).geometry).toBe(shared[1])
-    expect(body(second).material).not.toBe(body(first).material)
-    expect(spin(second).parent).not.toBe(spin(first).parent)
-    let releases = 0
-    const countRelease = () => { releases++ }
-    for (const geometry of shared) geometry.addEventListener('dispose', countRelease)
-    first.dispose()
-    expect(releases).toBe(0)
-    second.dispose()
-    expect(releases).toBe(2)
-    for (const geometry of shared) geometry.removeEventListener('dispose', countRelease)
-  })
+  it.each([CYBER_CONFIG.standard, CYBER_CONFIG.knobby, CYBER_CONFIG.leviathan])(
+    'keeps another truck drawn and independently painted after a configuration %i truck leaves', async cfg => {
+      const six = cfg === CYBER_CONFIG.leviathan
+      const spawn = async () => {
+        const [base, delta, wheels] = await loadCyberShape(cfg)
+        const skin = new CyberSkin(six ? LEVIATHAN_WHEELS : CYBER_WHEELS, six ? LEVIATHAN_SHAPE : CYBER_SHAPE, cfg)
+        skin.attachGlbAssets(base, wheels!, delta)
+        return skin
+      }
+      const [first, second] = await Promise.all([spawn(), spawn()])
+      const body = (skin: CyberSkin) => skin.object.getObjectByName('cyber-lod0')!
+        .getObjectByName('Merged static surfaces') as THREE.Mesh
+      const spin = (skin: CyberSkin) => skin.object.getObjectByName('cyber-wheel-spin')!.children[0] as THREE.Mesh
+      const shared = [body(first).geometry, spin(first).geometry]
+      expect(body(second).geometry).toBe(shared[0])
+      expect(spin(second).geometry).toBe(shared[1])
+      expect(body(second).material).not.toBe(body(first).material)
+      expect(spin(second).parent).not.toBe(spin(first).parent)
+      let releases = 0
+      const countRelease = () => { releases++ }
+      for (const geometry of shared) geometry.addEventListener('dispose', countRelease)
+      first.dispose()
+      expect(releases).toBe(0)
+      second.dispose()
+      expect(releases).toBe(2)
+      for (const geometry of shared) geometry.removeEventListener('dispose', countRelease)
+    },
+  )
 
   it.each([
     ['Standard', CYBER_CONFIG.standard, CYBER_WHEELS, CYBER_SHAPE, 35000],
     ['Behemoth', CYBER_CONFIG.knobby, CYBER_WHEELS, CYBER_SHAPE, 35000],
     ['Tracks', CYBER_CONFIG.tracks, CYBER_WHEELS, CYBER_SHAPE, 35000],
     ['Leviathan 6x6', CYBER_CONFIG.leviathan, LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, 40000],
-  ])('mounts %s modular GLB with Mira orientation, procedural showroom PBR, dark automotive glass, and LOD budgets', async (_label, cfg, layout, shape, maxLod0Tris) => {
-    const deltaUrl = cyberDeltaGlbUrl(cfg)
-    const wheelUrl = cyberWheelGlbUrl(cfg)
-    const [baseGltf, deltaGltf, wheelGltf] = await Promise.all([
-      { scene: stockCyberBase() },
-      deltaUrl ? parseGlb(deltaUrl) : Promise.resolve(null),
-      !wheelUrl || wheelUrl === deltaUrl ? Promise.resolve(null) : parseGlb(wheelUrl),
+  ])('mounts the generated %s with Mira orientation, procedural showroom PBR, dark automotive glass, and LOD budgets', async (_label, cfg, layout, shape, maxLod0Tris) => {
+    const [[base, delta, wheelSource], pod] = await Promise.all([
+      loadCyberShape(cfg),
+      cfg === CYBER_CONFIG.tracks ? parseGlb(SHARED_TRACK_POD_GLB) : null,
     ])
-    const bodyGltf = deltaGltf ?? baseGltf
-    const resolvedWheelGltf = !wheelUrl ? baseGltf : wheelUrl === deltaUrl && deltaGltf ? deltaGltf : wheelGltf!
-    baseGltf.scene.updateMatrixWorld(true)
-    bodyGltf.scene.updateMatrixWorld(true)
+    const body = delta ?? base
+    const wheels = pod?.scene ?? wheelSource!
+    base.updateMatrixWorld(true)
+    body.updateMatrixWorld(true)
 
     // Verify canonical modular nodes and discrete LOD1/LOD2 budgets.
-    expect(bodyGltf.scene.getObjectByName('LOD0_Steel')).toBeDefined()
-    expect(bodyGltf.scene.getObjectByName('LOD0_Cladding')).toBeDefined()
-    const lod1 = bodyGltf.scene.getObjectByName('LOD1')
-    const lod2 = bodyGltf.scene.getObjectByName('LOD2')
+    expect(body.getObjectByName('LOD0_Steel')).toBeDefined()
+    expect(body.getObjectByName('LOD0_Cladding')).toBeDefined()
+    const lod1 = body.getObjectByName('LOD1')
+    const lod2 = body.getObjectByName('LOD2')
     expect(lod1).toBeDefined()
     expect(lod2).toBeDefined()
     expect(countTriangles(lod1!)).toBeLessThanOrEqual(3000)
     expect(countTriangles(lod2!)).toBeLessThanOrEqual(750)
 
-    const frontLight = baseGltf.scene.getObjectByName('Shared_FrontLight')
-    const rearLight = baseGltf.scene.getObjectByName('Shared_RearLight')
+    const frontLight = base.getObjectByName('Shared_FrontLight')
+    const rearLight = base.getObjectByName('Shared_RearLight')
     expect(frontLight).toBeDefined()
     expect(rearLight).toBeDefined()
     const frontCenter = new THREE.Box3().setFromObject(frontLight!).getCenter(new THREE.Vector3())
@@ -161,8 +148,8 @@ describe('Cyber procedural base and configuration meshes', () => {
     expect(frontCenter.z).toBeLessThan(-2)
     expect(rearCenter.z).toBeGreaterThan(2)
 
-    // Every source material name in every GLB must be mapped explicitly.
-    for (const root of [baseGltf.scene, bodyGltf.scene, resolvedWheelGltf.scene]) {
+    // Every source material name must be mapped explicitly.
+    for (const root of [base, body, wheels]) {
       root.traverse(o => {
         if (!(o instanceof THREE.Mesh)) return
         const pos = o.geometry.attributes.position.array
@@ -174,7 +161,7 @@ describe('Cyber procedural base and configuration meshes', () => {
 
     // Mount into CyberSkin and verify procedural PBR, dark automotive glass (no force-field hex), and animations.
     const skin = new CyberSkin(layout, shape, cfg)
-    skin.attachGlbAssets(baseGltf.scene, resolvedWheelGltf.scene, deltaGltf?.scene)
+    skin.attachGlbAssets(base, wheels, delta)
 
     const glassMat = skin.mapGlbMaterial('CyberGlass')
     expect(glassMat).toBeInstanceOf(THREE.MeshPhysicalMaterial)

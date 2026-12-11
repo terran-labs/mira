@@ -39,11 +39,11 @@ describe('allowlist', () => {
       expect(entry.pattern).toBeInstanceOf(RegExp)
     }
   })
-  it('accepts the Barlow weights, Cyber deltas and the shared pod, and no other model', () => {
+  it('accepts the Barlow weights and the shared pod, and no other model', () => {
     expect(allowed({ kind: 'font', path: '/fonts/barlow-400-latin.woff2' })).toBeTruthy()
     expect(allowed({ kind: 'font', path: '/fonts/barlow-condensed-600-latin.woff2' })).toBeTruthy()
     expect(allowed({ kind: 'font', path: '/fonts/lato-thin.woff2' })).toBeNull()
-    expect(allowed({ kind: 'model', path: '/models/vehicles/cyber-delta-behemoth.glb' })).toBeTruthy()
+    for (const build of ['behemoth', 'tracks', 'leviathan']) expect(allowed({ kind: 'model', path: `/models/vehicles/cyber-delta-${build}.glb` })).toBeNull()
     for (const build of ['offroad', 'tracks', '6x6']) expect(allowed({ kind: 'model', path: `/models/vehicles/omega-delta-${build}.glb` })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/vehicles/cyber-base.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/vehicles/omega-base.glb' })).toBeNull()

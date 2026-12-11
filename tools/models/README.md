@@ -102,3 +102,4 @@ It contains the stock body, front and rear hardware, glass, roof, steering, road
 The three `omega-delta-*.glb` originals are controls for the generated Behemoth, Tracks and Leviathan configurations.
 
 The authored `cyber-base.glb` is the comparison control for Cyber’s procedural stock body, cabin, wheels and distant meshes.
+The three `cyber-delta-*.glb` originals preserve the authored Behemoth, Tracks and Leviathan configurations.

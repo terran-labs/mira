@@ -19,8 +19,8 @@ import {
 import { Cyber, CYBER_TRACKS_CHASSIS, CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE } from '../../src/vehicles/cyber/shape'
-import { stockCyberBase } from '../../src/vehicles/cyber/stockBase'
-import { CyberSkin, cyberDeltaGlbUrl } from '../../src/vehicles/cyber/CyberSkin'
+import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
+import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CRAB } from '../../src/vehicles/accessories'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA } from '../../src/vehicles/omega/omegaBody'
@@ -88,17 +88,15 @@ describe('Procedural 3D Kevlar chevron track tread shader', () => {
 
 describe('Shared GLB track pod mounting across Cyber and Omega', () => {
   it('mounts cyber-wheel-track.glb at exact 1.65 m chamfer-a length and ground contact on BOTH Cyber and Omega with matched left/right scroll', async () => {
-    const [cyberBase, cyberTracksDelta, omegaBase, omegaTracksDelta, trackPod] = await Promise.all([
-      { scene: stockCyberBase() },
-      parseGlb(cyberDeltaGlbUrl(CYBER_CONFIG.tracks)!),
-      { scene: stockOmegaBase() },
-      omegaVariant(2),
+    const [[cyberBase, cyberTracksDelta, cyberWheelsSource], trackPod] = await Promise.all([
+      loadCyberShape(CYBER_CONFIG.tracks),
       parseGlb(SHARED_TRACK_POD_GLB),
     ])
+    expect(cyberWheelsSource).toBeNull()
 
     // 1. Cyber Tracks
     const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.tracks)
-    skin.attachGlbAssets(cyberBase.scene, trackPod.scene, cyberTracksDelta.scene)
+    skin.attachGlbAssets(cyberBase, trackPod.scene, cyberTracksDelta)
     const cyberWheels = skin.object.getObjectByName('cyber-wheels')!
     expect(cyberWheels.children).toHaveLength(4)
     skin.setWheel(0, new THREE.Vector3(-0.955, 0, -1.924), 0, -2.0) // left (-X), forward roll (spin < 0)
@@ -122,7 +120,7 @@ describe('Shared GLB track pod mounting across Cyber and Omega', () => {
     const h = harness()
     const omega = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, 2)
     expect(omega.gear.hasGlbPods).toBe(false) // Headless fallback intact before mountSculpted
-    omega.mountSculpted(omegaBase.scene, trackPod.scene, omegaTracksDelta)
+    omega.mountSculpted(stockOmegaBase(), trackPod.scene, omegaVariant(2))
     expect(omega.gear.hasGlbPods).toBe(true)
     expect(omega.gear.meshes).toHaveLength(0)
 
