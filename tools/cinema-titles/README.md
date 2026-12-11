@@ -75,22 +75,39 @@ same downbeats as the cuts.
 - **lines** (title mode): a feature line each, by `feature` (caverns, vegetation, ramp-bots,
   hovercraft, new-vehicles, mars, high-orbit, auroras-wildflowers) or by `text`. A line promises
   only what its clip shows: check every week.
-- **end**: the closing card: the wordmark, "That is the week. Thanks for playing.", mira.cc and
-  "Free in your browser · No install · Captured in-engine". It lasts to the end of the cut. It is
-  centred unless `anchor` says otherwise, and takes `avoid` like a line: on a closing clip whose
-  subject sits in the middle or lower middle, give its rectangle and the card moves clear, trying
-  above and below the subject before any corner (placed once, so nothing moves on screen).
-  **Credits**: the owner's falcon lower left and "An Aubrey Falconer project" (`copy.credit`)
-  lower right, quiet, on one baseline at the foot of the safe area, fading in after the centre
-  has settled. The logo is read from the media folder's `brand/vantage-mark-snow.svg` (where it
-  came from is in `brand/SOURCE.txt`; it is never committed here); `end.logo` names another file
+- **end**: the closing card, as the owner revised it on 11 December 2026: the wordmark, "That is the
+  week. Thanks for playing.", directly beneath it the small line "Free · In your browser · No
+  install · Captured in-engine", then the domain, "Mira.cc", with a small globe so it reads as an
+  address. The copy's `small` holds the domain first and then the small line. It lasts to the end
+  of the cut. It is centred unless `anchor` says otherwise, and takes `avoid` like a line: on a
+  closing clip whose subject sits in the middle or lower middle, give its rectangle and the card
+  moves clear, trying above and below the subject before any corner (placed once, so nothing moves
+  on screen).
+  **Raise**: a centred card sits above the middle, in the sky and clear of a horizon: up by
+  `end.raise` heights of its wordmark, 1 by default, `0` for dead centre, per format
+  (`{ "16x9": 1, "9x16": 0.5 }`) or one number for both. It never leaves the safe area.
+  **Domain**: `end.domainStyle` dresses the domain. All take their colours from the lobby's planet
+  card (`src/ui/galaxy/planet-tooltip.css`) and the planets' swatches (`src/world/planetRecipes.ts`),
+  and the colours drift slowly: `glass-glow` (the default until the owner picks: a smoked glass
+  pill with a faint iridescent glow inside its edge), `glass-hairline` (the glass pill with a thin
+  spectral border), `underline` (no pill, a thin spectral line beneath), `globe` (no pill, only the
+  globe coloured), `pastel` (no pill, the lettering in a pale run of the colours), `rainbow` (the
+  first version, a pill filled with the whole run, which the owner found too much).
+  **Shadow**: every element of the card carries one shadow, `CARD_SHADOW` in `page/episode.js`,
+  scaled to the element's size; nothing on the card sets another.
+  **Credits**: the owner's falcon with the AF letters lower left and "An Aubrey Falconer project"
+  (`copy.credit`) lower right, quiet, on one baseline at the foot of the safe area, fading in after
+  the centre has settled, both in one gray (`--credit-ink` in `page/episode.css`): the mark is
+  painted in it through the owner's file as a mask, so its shapes are his and its colour is the
+  credit's. The logo is read from the media folder's `brand/cutline-vantage-closer-snow.svg` (where
+  it came from is in `brand/SOURCE.txt`; it is never committed here); `end.logo` names another SVG
   there, or `false`. If the file is absent the command warns and the card goes without it.
   `end.credit: false` drops the words. If the two will not fit on one row, or would touch the
   centre, they stack centred; the command prints which.
 - **No lone words**: no row of the opening, a feature line or a sung line holds one word by itself.
   After sizing, the renderer reads where each word landed; if a row is orphaned, it narrows the line
   so the rows rebalance, and only if that fails sets the type a little smaller (to 82%). The opening
-  keeps to three rows, lines to two. The closing card's small line breaks only at its dots.
+  keeps to three rows, lines to two. The closing card's small line breaks only at its dots, and no row ends on one.
   `node --test lib/layout.test.mjs` (needs Chrome) checks every opening of the three copy sets and
   every feature line at 3840x2160, 1280x720, 960x540 and their 9:16 counterparts.
 - **Size**: each feature or sung line sets at the largest size that keeps it on two rows, so a short

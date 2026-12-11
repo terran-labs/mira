@@ -26,6 +26,88 @@ function wordmarkSvg(cls) {
   svg.append(p)
   return { svg, path: p }
 }
+
+// The closing card's one shadow.
+// Every element of the closing card (wordmark, sentence, small line, the domain button and its
+// label, the owner's mark, the credit) carries this one shadow and no other (the owner, 11
+// December 2026). Two layers of black: a contact shadow just below the shape and a soft halo round
+// it. Lengths are in em, where an element's em is its type size, or for a drawing its cap height
+// over 0.7 (Barlow's capitals are 0.7 em tall), so a large element's shadow is the same shadow, larger.
+const CARD_SHADOW = [
+  { dy: 0.05, blur: 0.09, alpha: 0.5 },   // contact: offset down, tight
+  { dy: 0, blur: 0.28, alpha: 0.5 },      // halo: no offset, soft
+]
+let shadowCount = 0
+/**
+ * Give `node` the card's shadow at the scale `em` (pixels). `ink` is the alpha its own colour is
+ * painted at (the credits are faded): the shadow is cast from the shape as if solid, so a faded
+ * element's shadow is as strong as any other's, and it is cut away under the shape itself, so a
+ * faded shape is not darkened by its own shadow (a broad shape would darken more than a thin one).
+ */
+function cardShadow(node, em, ink = 1) {
+  const ns = 'http://www.w3.org/2000/svg'
+  let defs = document.getElementById('card-shadows')
+  if (!defs) {
+    const svg = document.createElementNS(ns, 'svg')
+    svg.setAttribute('width', '0'); svg.setAttribute('height', '0'); svg.style.position = 'absolute'
+    defs = document.createElementNS(ns, 'defs'); defs.id = 'card-shadows'
+    svg.append(defs); document.body.append(svg)
+  }
+  const make = (tag, attrs, into) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); into.append(e); return e }
+  const r = node.getBoundingClientRect(), pad = 1.3 * em
+  const id = `card-shadow-${++shadowCount}`
+  const f = make('filter', { id, x: -pad / r.width, y: -pad / r.height, width: 1 + 2 * pad / r.width, height: 1 + 2 * pad / r.height, 'color-interpolation-filters': 'sRGB' }, defs)
+  make('feFuncA', { type: 'linear', slope: 1 / ink }, make('feComponentTransfer', { in: 'SourceAlpha', result: 'shape' }, f))
+  CARD_SHADOW.forEach((layer, i) => {
+    make('feGaussianBlur', { in: 'shape', stdDeviation: layer.blur * em, result: `blur${i}` }, f)
+    make('feOffset', { in: `blur${i}`, dy: layer.dy * em, result: `moved${i}` }, f)
+    make('feFuncA', { type: 'linear', slope: layer.alpha }, make('feComponentTransfer', { in: `moved${i}`, result: `layer${i}` }, f))
+  })
+  const merged = make('feMerge', { result: 'shadow' }, f)
+  CARD_SHADOW.forEach((_, i) => make('feMergeNode', { in: `layer${CARD_SHADOW.length - 1 - i}` }, merged))
+  make('feComposite', { in: 'shadow', in2: 'shape', operator: 'out', result: 'outside' }, f)
+  const out = make('feMerge', {}, f)
+  make('feMergeNode', { in: 'outside' }, out); make('feMergeNode', { in: 'SourceGraphic' }, out)
+  node.style.filter = `url(#${id})`
+}
+/** The alpha of a CSS colour as computed ("rgba(244, 244, 244, 0.58)"), 1 when it has none. */
+function alphaOf(colour) { const m = /^rgba\(.*[,/]\s*([\d.]+)\s*\)$/.exec(colour); return m ? +m[1] : 1 }
+
+/** A small globe, drawn here as paths (no image, no icon font): a circle, its equator and one meridian. */
+function globeSvg() {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'globe')
+  // A gradient for the one treatment that colours the globe (its stops are coloured in episode.css).
+  const run = document.createElementNS(ns, 'linearGradient')
+  run.id = `globe-run-${++shadowCount}`; run.setAttribute('gradientUnits', 'userSpaceOnUse')
+  for (const [k, v] of Object.entries({ x1: 3, y1: 4, x2: 21, y2: 20 })) run.setAttribute(k, v)
+  for (let i = 0; i < 5; i++) { const stop = document.createElementNS(ns, 'stop'); stop.setAttribute('offset', String(i / 4)); stop.setAttribute('class', `s${i}`); run.append(stop) }
+  svg.append(run); svg.style.setProperty('--globe-run', `url(#${run.id})`); svg.run = run
+  for (const d of ['M12 2.6a9.4 9.4 0 1 0 0 18.8a9.4 9.4 0 1 0 0-18.8z', 'M2.6 12h18.8', 'M12 2.6c2.7 2.7 4.1 5.8 4.1 9.4s-1.4 6.7-4.1 9.4c-2.7-2.7-4.1-5.8-4.1-9.4s1.4-6.7 4.1-9.4z']) {
+    const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); svg.append(p)
+  }
+  return svg
+}/** The domain's treatments (end.domainStyle), and which of them are pills. README.md describes each. */
+const DOMAIN_STYLES = { 'glass-hairline': 'pill', 'glass-glow': 'pill', rainbow: 'pill', underline: 'bare', globe: 'bare', pastel: 'bare' }
+/** The alpha of the smoked glass (episode.css --glass), for the shadow under a glass pill. */
+const GLASS_ALPHA = 0.74
+
+/**
+ * The closing card's small line: its phrases, with a dot between neighbours on one row. Called once
+ * with every break allowed, then again with the breaks the browser chose, so no row ends on a dot.
+ */
+function smallLine(node, text, breaks = []) {
+  node.textContent = ''
+  const phrases = text.split(' · ').map((p) => el('span', 'ph', p))
+  phrases.forEach((p, i) => {
+    if (i > 0) node.append(breaks.includes(i) ? document.createElement('br') : el('span', 'sep', ' · '))
+    if (i > 0 && !breaks.includes(i)) node.append(document.createElement('wbr'))
+    node.append(p)
+  })
+  return phrases
+}
+
 /**
  * Words as spans, with a line break wherever the text has `\n`. Glued words (the copy's ` | `
  * marks) go inside one no-wrap phrase, so the line breaks only between phrases.
@@ -175,6 +257,38 @@ function fitCredits(it) {
   it.box.style.visibility = 'hidden'
 }
 
+/**
+ * A centred closing card sits above the middle, in the sky and clear of a horizon: up by
+ * `item.raise` wordmark heights (1 unless the episode's end.raise says otherwise), never past the
+ * top of the safe area. Decided once, before anything shows; an anchored card stays at its anchor.
+ */
+function raise(it) {
+  if (it.box.dataset.anchor !== 'center' || !it.item.raise) return
+  const room = it.block.getBoundingClientRect().top - it.box.getBoundingClientRect().top
+  const up = Math.min(Math.max(0, room), it.item.raise * it.wm.svg.getBoundingClientRect().height)
+  it.block.style.top = `${-up}px`
+}
+/** The one shadow on every element of the closing card, each at its own scale (CARD_SHADOW). */
+function shadeCard(it) {
+  it.box.style.visibility = 'visible'
+  const type = (node) => parseFloat(getComputedStyle(node).fontSize)
+  cardShadow(it.wm.svg, it.wm.svg.getBoundingClientRect().height / 0.7)
+  cardShadow(it.close, type(it.close))
+  cardShadow(it.small, type(it.small))
+  // A pill casts the shadow and so does the label on it; without a pill the domain casts it once.
+  cardShadow(it.domain, type(it.domain), it.domainStyle.startsWith('glass') ? GLASS_ALPHA : 1)
+  if (DOMAIN_STYLES[it.domainStyle] === 'pill') cardShadow(it.label, type(it.domain))
+  if (it.credits) {
+    const ink = alphaOf(getComputedStyle(it.credit).color)
+    if (it.item.logo) cardShadow(it.mark, it.mark.getBoundingClientRect().height / 0.7, ink)
+    cardShadow(it.credit, type(it.credit), ink)
+  }
+  // The colour run is 1.7 times the domain's width, so over half the spectrum shows at any moment.
+  it.runWidth = 1.7 * it.domain.getBoundingClientRect().width
+  it.domain.style.setProperty('--run-width', `${it.runWidth}px`)
+  it.box.style.visibility = 'hidden'
+}
+
 // --- building -------------------------------------------------------------------------------
 
 function buildEpisode(model) {
@@ -188,19 +302,27 @@ function buildEpisode(model) {
     const it = { item, box, block }
     box.append(block)
     if (item.kind === 'end') {
-      // A: the wordmark, the closing line, mira.cc, the small line.
+      // A: the wordmark, the closing line, the small line directly beneath it, then the domain.
       const wm = wordmarkSvg('wm'); it.wm = wm
-      const close = el('div', 'close'); it.words = wordSpans(close, item.words)
-      const url = el('div', 'url', item.url); it.url = url
-      const small = el('div', 'small', item.small); it.small = small
-      block.append(wm.svg, close, url, small)
+      const close = el('div', 'close'); it.words = wordSpans(close, item.words); it.close = close
+      const small = el('div', 'small'); it.small = small; smallLine(small, item.small)
+      const style = item.domainStyle ?? 'glass-glow'
+      if (!DOMAIN_STYLES[style]) throw new Error(`end.domainStyle "${style}": one of ${Object.keys(DOMAIN_STYLES).join(', ')}`)
+      const domain = el('div', `domain ${style === 'globe' ? 'globe-only' : style}`), label = el('span', 'label'), globe = globeSvg()
+      it.domain = domain; it.label = label; it.globe = globe; it.domainStyle = style
+      label.append(globe, el('span', 'name', item.url)); domain.append(label)
+      block.append(wm.svg, close, small, domain)
       // The credit row, quiet and outside the centred block so the centre stays where it was: the
-      // owner's falcon lower left, "An Aubrey Falconer project" lower right, on one baseline.
+      // owner's mark lower left, "An Aubrey Falconer project" lower right, on one baseline. The mark
+      // is his file used as a mask and painted in the credit's own gray.
       if (item.logo || item.credit) {
         const row = el('div', 'credits'); it.credits = row
-        const mark = document.createElement('img'); mark.className = 'logo'; mark.alt = ''
-        if (item.logo) mark.src = item.logo; else mark.style.visibility = 'hidden'
-        row.append(mark, el('div', 'credit', item.credit ?? ''))
+        const mark = el('div', 'mark'), logo = el('div', 'logo'); it.mark = mark; it.logo = logo
+        if (item.logo) { logo.style.setProperty('--logo', `url("${item.logo.src}")`); logo.style.setProperty('--logo-aspect', String(item.logo.aspect)) }
+        else mark.style.visibility = 'hidden'
+        mark.append(logo)
+        const credit = el('div', 'credit', item.credit ?? ''); it.credit = credit
+        row.append(mark, credit)
         box.append(row)
       }
     } else {
@@ -234,10 +356,18 @@ function buildEpisode(model) {
   }
   for (const it of ITEMS) {
     it.box.style.visibility = 'visible'
+    if (it.small) {
+      // The small line breaks only between phrases; where the browser broke it, the dot goes.
+      const phrases = smallLine(it.small, it.item.small)
+      const breaks = phrases.map((p, i) => i > 0 && p.offsetTop > phrases[i - 1].offsetTop + 2 ? i : -1).filter((i) => i > 0)
+      if (breaks.length) smallLine(it.small, it.item.small, breaks)
+    }
     place(it)
+    if (it.item.kind === 'end') raise(it)
     it.box.style.visibility = 'hidden'
     if (it.wm) { it.wm.len = it.wm.path.getTotalLength(); it.wm.path.style.strokeDasharray = String(it.wm.len) }
     if (it.credits) fitCredits(it)
+    if (it.item.kind === 'end') shadeCard(it)
   }
   return ITEMS.map((it) => ({ kind: it.item.kind, anchor: it.box.dataset.anchor ?? 'center',
     rows: it.line ? rowsOf(it).map((row) => row.map((w) => w.text)) : null, orphanFree: it.orphanFree ?? true,
@@ -304,7 +434,7 @@ function poseSignal(it, t) {
 }
 
 // A, Letter, for the closing card: the wordmark draws on, the closing words come into focus a
-// quarter beat apart, then mira.cc and the small line. It stays to the end of the cut.
+// quarter beat apart, then the small line and the domain. It stays to the end of the cut.
 function poseLetterEnd(it, local) {
   const beat = MODEL.beat
   it.wm.path.style.strokeDashoffset = String(it.wm.len * (1 - easeOut(ramp(local, 0.05, 1.1))))
@@ -317,10 +447,14 @@ function poseLetterEnd(it, local) {
     w.el.style.transform = `scale(${(1.035 - 0.035 * x).toFixed(4)})`
   })
   const after = 0.6 + it.words.length * step + 0.3
-  it.url.style.opacity = String(easeOut(ramp(local, after, 0.6)))
-  it.small.style.opacity = String(0.92 * easeOut(ramp(local, after + 0.35, 0.6)))
-  // The credits once the centre has settled: a plain fade, no movement.
-  if (it.credits) it.credits.style.opacity = String(0.72 * easeOut(ramp(local, after + 1.4, 0.9)))
+  it.small.style.opacity = String(0.92 * easeOut(ramp(local, after, 0.6)))
+  it.domain.style.opacity = String(easeOut(ramp(local, after + 0.35, 0.6)))
+  // The domain's colours drift along it, one full run in 36 seconds (the globe's turn once in that
+  // time); the domain itself is still.
+  it.domain.style.setProperty('--run-x', `${(-(local / 36) * it.runWidth).toFixed(2)}px`)
+  it.globe.run.setAttribute('gradientTransform', `rotate(${(local * 10).toFixed(2)} 12 12)`)
+  // The credits once the centre has settled: a plain fade, no movement. Their gray is --credit-ink.
+  if (it.credits) it.credits.style.opacity = String(easeOut(ramp(local, after + 1.4, 0.9)))
   it.box.style.setProperty('--scrim', String(easeOut(ramp(local, 0, 0.8))))
 }
 

@@ -61,15 +61,22 @@ if ((ep.mode ?? 'titles') === 'sung') {
   console.log(`sung lines: ${lyrics.length}, ${lyrics.length - fallback} with word timings, ${fallback} at their section start`)
 }
 
-// The owner's falcon for the closing card, lower left: his own file, kept in the media folder's
-// brand directory (brand/SOURCE.txt says where it came from), never in this repository. end.logo
-// names another file (relative to the media folder) or false to leave it off. Absent: a warning,
-// and the card goes without it.
+// The owner's mark for the closing card, lower left: his falcon with the AF letters (his choice,
+// 11 December 2026), his own file, kept in the media folder's brand directory (brand/SOURCE.txt
+// says where it came from), never in this repository. Its shapes are used exactly as the file
+// draws them: the page paints through the file as a mask, so the mark takes the credit's own gray.
+// end.logo names another SVG (relative to the media folder) or false to leave it off. Absent: a
+// warning, and the card goes without it.
 let logo = null
 if (ep.end !== false && ep.end?.logo !== false) {
-  const file = resolve(media, ep.end?.logo ?? 'brand/vantage-mark-snow.svg')
-  if (existsSync(file)) logo = `data:image/svg+xml;base64,${readFileSync(file).toString('base64')}`
-  else console.log(`warning: no logo at ${file}: the closing card goes without it`)
+  const file = resolve(media, ep.end?.logo ?? 'brand/cutline-vantage-closer-snow.svg')
+  if (!existsSync(file)) console.log(`warning: no logo at ${file}: the closing card goes without it`)
+  else {
+    const svg = readFileSync(file)
+    const box = /viewBox="([^"]+)"/.exec(svg.toString('utf8'))?.[1].trim().split(/[\s,]+/).map(Number)
+    if (box?.length === 4 && box[2] > 0 && box[3] > 0) logo = { src: `data:image/svg+xml;base64,${svg.toString('base64')}`, aspect: box[2] / box[3] }
+    else console.log(`warning: ${file} is not an SVG with a viewBox: the closing card goes without it`)
+  }
 }
 
 // --- rendering ----------------------------------------------------------------------------------

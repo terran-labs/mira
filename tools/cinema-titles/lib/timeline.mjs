@@ -214,12 +214,18 @@ export function episodeItems(ep, copy, grid, format, lyrics = null) {
   }
   const e = ep.end ?? {}
   if (e !== false) {
-    // The small line breaks only at its dots: each phrase between them is kept whole ("No install").
+    // The copy's small line starts with the domain; the rest is the small line itself, which breaks
+    // only at its dots: each phrase between them is kept whole ("No install").
     const small = e.small ?? copy.small, [url, ...rest] = small.split(' · ').map((p) => p.replace(/ /g, '\u00a0'))
     // Centred unless the episode asks otherwise; `avoid` keeps it off a subject in the middle, as for lines.
     const req = placementFor(e, format)
     items.push({ kind: 'end', in: timeOf(e.in, grid), out: timeOf(e.out ?? ep.duration, grid), words: wordsOf(e.close ?? copy.close), url, small: rest.join(' · '),
       anchor: req.anchor ?? 'center', avoid: req.avoid,
+      // A centred card sits above the middle, in the sky and clear of a horizon: raised by this many
+      // wordmark heights (the owner, 11 December 2026: about one). end.raise changes it, per format or for both; 0 is dead centre.
+      // How the domain is dressed (README.md lists the treatments); the page's default when absent.
+      domainStyle: e.domainStyle ?? undefined,
+      raise: ((v) => (v && typeof v === 'object' ? v[format.name] : v) ?? 1)(e.raise),
       // The credit, quiet in the lower right (the logo, lower left, is added by episode.mjs). The
       // only place a name appears. end.credit: false leaves it off.
       credit: e.credit === false ? null : (e.credit ?? copy.credit ?? null) })

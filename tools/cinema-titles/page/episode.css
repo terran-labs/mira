@@ -26,7 +26,7 @@ body.portrait .block { max-width: 100%; }
 .ph { white-space: nowrap; }
 .wm path { fill: var(--ink); stroke: var(--ink); stroke-width: 6; fill-opacity: 0; }
 /* A tight dark halo hugs every letter, so a line holds its contrast over the brightest sky, with the soft shade behind. */
-.line, .close, .marker, .url, .small { text-shadow: 0 0 .1em rgb(0 0 0 / .55), 0 0 .55em rgb(0 0 0 / .55), 0 .05em .18em rgb(0 0 0 / .5); }
+.line, .marker { text-shadow: 0 0 .1em rgb(0 0 0 / .55), 0 0 .55em rgb(0 0 0 / .55), 0 .05em .18em rgb(0 0 0 / .5); }
 
 /* --- C: opening, feature lines, sung lines --- */
 .line .w { filter: brightness(calc(1 + var(--flash, 0) * 1.4)); text-shadow: 0 0 calc(var(--flash, 0) * .6em) rgb(255 255 255 / .8), 0 0 .1em rgb(0 0 0 / .6), 0 0 .5em rgb(0 0 0 / .55), 0 .05em .18em rgb(0 0 0 / .5); }
@@ -47,25 +47,122 @@ body.portrait .marker { font-size: calc(var(--u) * 2.2); }
 /* --- A: the closing card --- */
 /* Rows are balanced by episode.js (unorphan), which sets each line's width after measuring it. The
    browser's own text-wrap: balance was not used: it re-broke lines once their words were posed. */
-/* The closing card is centred unless the episode anchors it elsewhere (end.anchor); its text follows the anchor. */
+/* The closing card is centred unless the episode anchors it elsewhere (end.anchor); its text follows the anchor.
+   Order (the owner, 11 December 2026): the wordmark, the closing sentence, the small line directly
+   beneath it, then the domain. Every element on the card carries one shadow, built by
+   episode.js (CARD_SHADOW); nothing here sets a text-shadow or drop-shadow of its own. */
 .end .block { max-width: 84%; }
-.end .wm { width: calc(var(--u) * 14); margin-bottom: calc(var(--u) * 2.6); }
+.end .wm { width: calc(var(--u) * 19); margin-bottom: calc(var(--u) * 2.4); overflow: visible; }
 .end .close { font-weight: 500; font-size: calc(var(--u) * 3.8); line-height: 1.18; }
-.end .small { text-wrap: balance; }
 .end .close .w { opacity: 0; }
-.end .url { margin-top: calc(var(--u) * 2.4); font-weight: 600; font-size: calc(var(--u) * 3.0); letter-spacing: .02em; opacity: 0; }
-/* The small line, sized to read on a phone (checked at 960 and 540 px wide); it wraps rather than shrinks. */
-.end .small { margin-top: calc(var(--u) * 1.2); font-family: 'Barlow Condensed'; font-weight: 600; font-size: calc(var(--u) * 2.0); letter-spacing: .12em; line-height: 1.3; text-transform: uppercase; opacity: 0; }
+/* The small line, sized to read on a phone (checked at 960 and 540 px wide); it wraps rather than
+   shrinks, only at its dots (episode.js drops the dot at a row's end). */
+.end .small { margin-top: calc(var(--u) * 1.0); font-family: 'Barlow Condensed'; font-weight: 600; font-size: calc(var(--u) * 2.0); letter-spacing: .12em; line-height: 1.3; text-transform: uppercase; text-wrap: balance; opacity: 0; }
+.end .small .ph, .end .small .sep { white-space: pre; }
+body.portrait .end .wm { width: calc(var(--u) * 21); }
 body.portrait .end .close { font-size: calc(var(--u) * 4.2); }
 body.portrait .end .small { font-size: calc(var(--u) * 2.2); }
 
-/* The credits on the closing card (owner, 10 December 2026): his falcon lower left, "An Aubrey
-   Falconer project" lower right, in sentence case and Barlow as his site sets his name, on one
-   baseline at the foot of the safe area (at 9:16 that is above the bottom 320 px). Quieter than the
-   centre: smaller, and faded to about 70%. */
-.end .credits { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: last baseline; opacity: 0; }
-.end .credits .logo { display: block; height: calc(var(--u) * 4.4); width: auto; filter: drop-shadow(0 0 .25em rgb(0 0 0 / .55)); }
-.end .credit { font-weight: 500; font-size: calc(var(--u) * 1.55); letter-spacing: .01em; line-height: 1; text-shadow: 0 0 .1em rgb(0 0 0 / .55), 0 0 .55em rgb(0 0 0 / .55); }
-body.portrait .end .credits .logo { height: calc(var(--u) * 5.2); }
+/* The domain, with a globe so it reads as an address, in one of six treatments (end.domainStyle;
+   the owner, 11 December 2026, asked for "a rainbow button style effect of like our buttons for
+   the individual planets in the lobby", found the first, all-rainbow button "way way too much
+   rainbow", and chooses among these). All take their look from the lobby's planet card,
+   src/ui/galaxy/planet-tooltip.css: its smoked glass (.planet-card: rgb(12 15 20 / .74) under a
+   160 degree white sheen), its iridescent 1 px edge drawn through a mask (.planet-card::before,
+   each colour mixed 78% with white), and its Enter button (button.pc-enter: a specular band over
+   a colour run mixed with rgb(20 24 32), a light border, inset top and bottom lines, one glint).
+   There the colours are one planet's land and sea (--pc-land, --pc-sea); here they are the
+   planets' own swatches in spectral order, from src/world/planetRecipes.ts: Mars #ff7a1a, the
+   dunes #e6b866, the meadow #a6c95e and #58ecd8, the alpine sea #1c5f9a, and round to Mars again
+   by way of violet. episode.js drifts the run slowly (--run-x); nothing else about it moves. */
+.end .domain {
+  --p0: #ff7a1a; --p1: #e6b866; --p2: #a6c95e; --p3: #58ecd8; --p4: #1c5f9a;
+  /* The run three ways: deep (the Enter button's mix with dark), bright (the card edge's mix with white), pastel. */
+  --deep: rgb(20 24 32); --deep-mix: 80%; --bright-mix: 78%; --pastel-mix: 34%;
+  --run-deep: linear-gradient(90deg in oklch,
+    color-mix(in srgb, var(--p0) var(--deep-mix), var(--deep)) 0%, color-mix(in srgb, var(--p1) var(--deep-mix), var(--deep)) 13%,
+    color-mix(in srgb, var(--p2) var(--deep-mix), var(--deep)) 28%, color-mix(in srgb, var(--p3) var(--deep-mix), var(--deep)) 44%,
+    color-mix(in srgb, var(--p4) var(--deep-mix), var(--deep)) 62%, color-mix(in srgb, var(--p0) var(--deep-mix), var(--deep)) 100%);
+  --run-bright: linear-gradient(90deg in oklch,
+    color-mix(in srgb, var(--p0) var(--bright-mix), white) 0%, color-mix(in srgb, var(--p1) var(--bright-mix), white) 13%,
+    color-mix(in srgb, var(--p2) var(--bright-mix), white) 28%, color-mix(in srgb, var(--p3) var(--bright-mix), white) 44%,
+    color-mix(in srgb, var(--p4) var(--bright-mix), white) 62%, color-mix(in srgb, var(--p0) var(--bright-mix), white) 100%);
+  --run-pastel: linear-gradient(90deg in oklch,
+    color-mix(in srgb, var(--p0) var(--pastel-mix), white) 0%, color-mix(in srgb, var(--p1) var(--pastel-mix), white) 13%,
+    color-mix(in srgb, var(--p2) var(--pastel-mix), white) 28%, color-mix(in srgb, var(--p3) var(--pastel-mix), white) 44%,
+    color-mix(in srgb, var(--p4) var(--pastel-mix), white) 62%, color-mix(in srgb, var(--p0) var(--pastel-mix), white) 100%);
+  --glass: linear-gradient(160deg, rgb(255 255 255 / .075), rgb(255 255 255 / 0) 42%), rgb(12 15 20 / .74);
+  --hair: max(1.5px, .034em);
+  position: relative; box-sizing: border-box; margin-top: calc(var(--u) * 2.3);
+  font-weight: 600; font-size: calc(var(--u) * 3.0); letter-spacing: .02em; line-height: 1; color: #fff; opacity: 0;
+}
+.end .domain .label { position: relative; z-index: 1; display: flex; align-items: center; gap: .3em; white-space: nowrap; }
+/* The globe that says "this is an address": drawn as paths by episode.js, stroked in the label's white. */
+.end .domain .globe { width: .86em; height: .86em; flex: none; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.end .domain .globe .s0 { stop-color: color-mix(in srgb, var(--p0) var(--bright-mix), white); }
+.end .domain .globe .s1 { stop-color: color-mix(in srgb, var(--p1) var(--bright-mix), white); }
+.end .domain .globe .s2 { stop-color: color-mix(in srgb, var(--p2) var(--bright-mix), white); }
+.end .domain .globe .s3 { stop-color: color-mix(in srgb, var(--p3) var(--bright-mix), white); }
+.end .domain .globe .s4 { stop-color: color-mix(in srgb, var(--p4) var(--bright-mix), white); }
+body.portrait .end .domain { font-size: calc(var(--u) * 3.4); }
+
+/* The three pills share a shape. */
+.end .domain:is(.glass-hairline, .glass-glow, .rainbow) { overflow: hidden; padding: .4em .95em .44em .78em; border-radius: .46em; }
+/* A band of the run round the pill's edge, drawn through a mask as the planet card's edge is. */
+.end .domain:is(.glass-hairline, .glass-glow)::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: var(--run-bright) var(--run-x, 0px) 0 / var(--run-width, 200%) 100% repeat-x;
+  -webkit-mask: linear-gradient(#000 0 0) border-box, linear-gradient(#000 0 0) content-box; -webkit-mask-composite: source-out;
+  mask: linear-gradient(#000 0 0) border-box subtract, linear-gradient(#000 0 0) content-box; }
+
+/* glass-hairline: smoked glass, and the run only as a hairline border. */
+.end .domain.glass-hairline { background: var(--glass); }
+.end .domain.glass-hairline::before { padding: var(--hair); opacity: .95; }
+
+/* glass-glow, the quietest pill: smoked glass with a soft white border and, just inside it, a
+   faint blurred band of the run. No solid colour anywhere. */
+.end .domain.glass-glow { background: var(--glass); border: var(--hair) solid rgb(255 255 255 / .22); }
+.end .domain.glass-glow::before { inset: -.06em; padding: .16em; filter: blur(.11em); opacity: .5; }
+
+/* underline: no pill; white lettering over a thin line of the run. */
+.end .domain.underline { padding-bottom: .26em; }
+.end .domain.underline::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: max(2px, .055em); border-radius: 1em;
+  background: var(--run-bright) var(--run-x, 0px) 0 / var(--run-width, 200%) 100% repeat-x; }
+
+/* globe: no pill; white lettering, and only the globe carries the run (its strokes take the
+   gradient episode.js puts inside the drawing, coloured by the .s0 to .s4 rules above). */
+.end .domain.globe-only .globe { stroke: var(--globe-run); stroke-width: 2.1; }
+
+/* pastel: no pill; the lettering filled with a pale run, the globe white. */
+.end .domain.pastel .name { color: transparent; -webkit-background-clip: text; background-clip: text;
+  background-image: var(--run-pastel); background-size: var(--run-width, 200%) 100%; background-position: var(--run-x, 0px) 0; background-repeat: repeat-x; }
+
+/* The lettering stands a little larger without a pill round it. */
+.end .domain:is(.underline, .globe-only, .pastel) { font-size: calc(var(--u) * 3.3); }
+body.portrait .end .domain:is(.underline, .globe-only, .pastel) { font-size: calc(var(--u) * 3.7); }
+
+/* rainbow: the first version, the Enter button's recipe with the whole run as its fill. */
+.end .domain.rainbow { border: max(1px, .03em) solid rgb(255 255 255 / .5);
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / .34) 0%, rgb(255 255 255 / .10) 44%, transparent 50%, rgb(0 0 0 / .20) 100%),
+    var(--run-deep);
+  background-size: 100% 100%, var(--run-width, 200%) 100%;
+  background-position: 0 0, var(--run-x, 0px) 0;
+  background-repeat: no-repeat, repeat-x;
+  box-shadow: inset 0 max(1px, .03em) 0 rgb(255 255 255 / .58), inset 0 calc(-1 * max(1px, .03em)) 0 rgb(0 0 0 / .28); }
+.end .domain.rainbow::after { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: .78;
+  background: linear-gradient(112deg, transparent 0 26%, rgb(255 255 255 / .34) 44%, rgb(255 255 255 / .08) 52%, transparent 64% 100%); }
+
+/* The credits on the closing card (the owner, 10 and 11 December 2026): his falcon with the AF
+   letters lower left, "An Aubrey Falconer project" lower right, in sentence case and Barlow as his
+   site sets his name, on one baseline at the foot of the safe area (at 9:16 that is above the
+   bottom 320 px). Quieter than the centre: smaller, and both in one gray, --credit-ink: the mark
+   is painted in it through the owner's file as a mask, the words are set in it, so the two cannot
+   differ. The whole mark is about the size the falcon alone was. */
+.end .credits { --credit-ink: rgb(244 244 244 / .58); position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: last baseline; opacity: 0; }
+.end .credits .mark { flex: none; }
+.end .credits .logo { display: block; height: calc(var(--u) * 2.5); aspect-ratio: var(--logo-aspect, 1); background: var(--credit-ink);
+  -webkit-mask: var(--logo) center / 100% 100% no-repeat; mask: var(--logo) center / 100% 100% no-repeat; }
+.end .credit { font-weight: 500; font-size: calc(var(--u) * 1.55); letter-spacing: .01em; line-height: 1; color: var(--credit-ink); }
+body.portrait .end .credits .logo { height: calc(var(--u) * 2.9); }
 body.portrait .end .credit { font-size: calc(var(--u) * 2.0); }
 .end .credits.stacked { flex-direction: column; align-items: center; justify-content: flex-end; gap: calc(var(--u) * 1.0); }

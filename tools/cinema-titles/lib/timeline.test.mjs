@@ -87,6 +87,10 @@ test('the closing card is centred by default and takes an anchor and a rectangle
   assert.equal(plain[0].anchor, 'center'); assert.equal(plain[0].avoid, null)
   const moved = episodeItems({ duration: 20, opening: false, end: { in: 10, anchor: { '9x16': 'top' }, avoid: { '9x16': [0.1, 0.5, 0.8, 0.4] } } }, copy, g, { name: '9x16' })
   assert.equal(moved[0].anchor, 'top'); assert.deepEqual(moved[0].avoid, [0.1, 0.5, 0.8, 0.4])
+  // Bug caught: a centred card back on the horizon (the owner raised it by a wordmark height, 11 December 2026).
+  assert.equal(plain[0].raise, 1)
+  assert.equal(episodeItems({ duration: 20, opening: false, end: { in: 10, raise: { '9x16': 0.5 } } }, copy, g, { name: '9x16' })[0].raise, 0.5)
+  assert.equal(episodeItems({ duration: 20, opening: false, end: { in: 10, raise: 0 } }, copy, g, { name: '16x9' })[0].raise, 0)
 })
 
 // Bug caught: a long sung line set small in the narrow 9:16 frame; or its halves on screen together.
