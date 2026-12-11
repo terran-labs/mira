@@ -27,7 +27,7 @@ for (const [f, g] of [...game.entries()].sort((a, b) => a[0] - b[0])) {
   // The body a frame shows is the last physics step at or before its time.
   let k = 0
   while (k + 1 < s.length && s[k + 1].t <= t - 0.02 + 1e-9) k++
-  const h = s[k], d = Math.hypot(g[0] - h.x, g[1] - h.y, g[2] - h.z)
+  const h = s[k], d = Math.hypot(w.delta(h.x, g[0]), g[1] - h.y, w.delta(h.z, g[2]))  // across the wrap: the game wraps positions at the tile seam
   if (d > worst) { worst = d; worstT = t }
   if (f % 60 === 0 || f === Math.max(...game.keys())) rows.push(`t ${t.toFixed(2)}  game ${g.map(v => v.toFixed(2)).join(' ')}  headless ${h.x.toFixed(2)} ${h.y.toFixed(2)} ${h.z.toFixed(2)}  apart ${d.toFixed(2)} m`)
 }

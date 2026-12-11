@@ -8,6 +8,7 @@ import { nearestStructure, ramps, structures, type Structure } from './structure
 import { PointGrid, scenery, sunAt, timeOfDayFor, type Mushroom } from './scenery'
 import { backdrop, lineOfSight, structuresInView, sunlit, viewDistance, type Camera } from './view'
 import { meadowDensity } from './meadow'
+import { terrainSnowHeight } from '../../src/world/terrain/alpineIce'
 import { orbitPullAway, ridge, sunriseDive } from './queries-sky'
 
 export interface Candidate {
@@ -252,9 +253,16 @@ export function riseRunout(w: World, o: QueryOptions = {}): Candidate[] {
       if (!lineOfSight(w, cam.x, cam.y, cam.z, sx, ty, sz, 0.1) || !lineOfSight(w, cam.x, cam.y, cam.z, x, g0 + 1, z, 0.1)) continue
       const seen = structuresInView(w, cam, list)
       if (seen.length && !o.allowStructures) continue
-      const back = backdrop(w, cam)
+      // Backdrop: the tallest ground in sight behind the stop. With --backdropNear only within that
+      // range counts (distant peaks fade in the fog); with --snow it must rise above the snow line.
+      const near = Number(o.backdropNear ?? 0)
+      const back = backdrop(w, cam, near > 0 ? near : 1500)
+      const snowLine = terrainSnowHeight(w.data)
+      const snowy = back.height >= snowLine
+      if (o.snow && !snowy) continue
       const open = viewDistance(w, sx, ty + 1, sz, -nx * side, -nz * side, 1500, 0.02)
-      const score = Math.min(back.distance, 1500) / 150 + Math.max(0, back.height - cy) / 40 + Math.min(open, 1500) / 300 - Math.abs(rise - 2.5) - maxSeg * 20
+      const riseWant = Number(o.riseWant ?? 2.5)
+      const score = (near > 0 ? 0 : Math.min(back.distance, 1500) / 150) + Math.max(0, back.height - cy) / 40 + (snowy ? 4 : 0) + Math.min(open, 1500) / 300 - Math.abs(rise - riseWant) - maxSeg * 20 + (f.t - 0.45) * 4
       out.push({
         score, place: { x: r1(x), y: r1(g0), z: r1(z) }, heading: h, bearingDeg: bearing(h),
         camera: { position: [r1(cam.x), r1(cam.y), r1(cam.z)], aim: [r1(sx), r1(ty), r1(sz)], fov },
@@ -263,7 +271,7 @@ export function riseRunout(w: World, o: QueryOptions = {}): Candidate[] {
           `crest ${r1(rise)} m over the approach floor, lip pitch ${r1(alpha)} deg, approach dry and under 14 deg for 60 m`,
           `at ${v} m/s: ${r1(f.t)} s in the air, peak ${r1(f.peak - g0)} m over the crest, lands ${r1(f.s)} m on`,
           `run-out ${runout} m: steepest 4 m step ${r1(Math.atan(maxSeg) * R2D)} deg, cross-fall ${r1(Math.atan(lat) * R2D)} deg, sunlit end to end`,
-          `backdrop: ground ${r1(back.height)} m high, ${Math.round(back.distance)} m behind the stop; open view ${Math.round(open)} m`,
+          `backdrop: ground ${r1(back.height)} m high, ${Math.round(back.distance)} m behind the stop${snowy ? ', above the snow line (' + Math.round(snowLine) + ' m)' : ''}; open view ${Math.round(open)} m`,
           `nearest structure ${Math.round(clear)} m from the stop; ${seen.length ? 'in frame: ' + seen.map(t => t.kind).join(', ') : 'none in frame'}`,
         ],
         metrics: { rise: r1(rise), lipPitch: r1(alpha), airtime: r1(f.t), landX: r1(f.x), landZ: r1(f.z), stopX: r1(sx), stopZ: r1(sz), backdropHeight: r1(back.height), backdropDistance: Math.round(back.distance), structuresInView: seen.length },

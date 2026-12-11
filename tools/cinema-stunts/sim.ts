@@ -73,6 +73,9 @@ export interface Sample {
   onCap: boolean
   /** Largest tilt of any mushroom's spring hinge this step, degrees: how far the caps sway. */
   capTilt: number
+  /** Wheels on the ground (Vehicle.wheelsGrounded), and the nose's pitch (forward.y). */
+  wheels: number
+  noseY: number
 }
 
 /** The surface kind as ProceduralTerrain.surfaceAt reads it (without inland ice). */
@@ -232,7 +235,7 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
           }
           const s: Sample = {
             t, x: p.x, y: p.y, z: p.z, vx: lv.x, vy: lv.y, vz: lv.z, upY: up.y, heading: Math.atan2(-fwd.x, -fwd.z),
-            clear: p.y - Math.max(w.ground(p.x, p.z), liquidKind(p.x, p.z) ? w.liquid(p.x, p.z) : -Infinity), onCap, capTilt,
+            clear: p.y - Math.max(w.ground(p.x, p.z), liquidKind(p.x, p.z) ? w.liquid(p.x, p.z) : -Infinity), onCap, capTilt, wheels: (v as unknown as { wheelsGrounded?: number }).wheelsGrounded ?? NaN, noseY: fwd.y,
           }
           if (!Number.isFinite(s.x + s.y + s.z)) break
           out.push(s)
