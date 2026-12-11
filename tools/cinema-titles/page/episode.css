@@ -25,6 +25,8 @@ body.portrait .block { max-width: 100%; }
 /* A phrase the copy keeps on one row (its ` | ` marks). */
 .ph { white-space: nowrap; }
 .wm path { fill: var(--ink); stroke: var(--ink); stroke-width: 6; fill-opacity: 0; }
+/* The band of light that can cross a wordmark; unseen unless episode.js runs it (the opening). */
+.wm path.glint { stroke: none; fill-opacity: 1; opacity: 0; }
 /* A tight dark halo hugs every letter, so a line holds its contrast over the brightest sky, with the soft shade behind. */
 .line, .marker { text-shadow: 0 0 .1em rgb(0 0 0 / .55), 0 0 .55em rgb(0 0 0 / .55), 0 .05em .18em rgb(0 0 0 / .5); }
 
@@ -33,7 +35,14 @@ body.portrait .block { max-width: 100%; }
 /* Feature and sung lines often sit over open sky: a stronger shade behind them. */
 .label .block::before, .lyric .block::before { background: radial-gradient(closest-side, rgb(0 0 0 / .6), rgb(0 0 0 / .32) 55%, transparent); }
 .line { font-family: 'Barlow Condensed'; font-weight: 600; text-transform: uppercase; letter-spacing: .005em; }
-.opening .wm { width: calc(var(--u) * 10); margin-bottom: calc(var(--u) * 2); }
+/* The opening's wordmark, large (the owner, 11 December 2026; the closing card's is 19). It arrives
+   by focus, scale about its own centre and a band of light (episode.js); nothing slides. */
+.opening .wm { width: calc(var(--u) * 18); margin-bottom: calc(var(--u) * 2); overflow: visible; transform-origin: 50% 50%; opacity: 0; }
+.opening .wm .glint { mix-blend-mode: screen; }
+/* Without its sentence (opening.sentence: false) the opening is the wordmark and the marker beneath it. */
+.opening.bare .wm { width: calc(var(--u) * 20); margin-bottom: 0; }
+.opening.bare .marker { margin-top: calc(var(--u) * 1.5); font-size: calc(var(--u) * 2.5); letter-spacing: .2em; margin-right: -.2em; }
+body.portrait .opening.bare .marker { font-size: calc(var(--u) * 2.6); }
 .opening .line { font-size: calc(var(--u) * 6.6); line-height: .98; }
 .opening.long .line { font-size: calc(var(--u) * 4.8); line-height: 1.02; }
 .label .line, .lyric .line { font-size: calc(var(--u) * 4.9); line-height: 1.0; }

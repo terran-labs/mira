@@ -93,6 +93,20 @@ test('the closing card is centred by default and takes an anchor and a rectangle
   assert.equal(episodeItems({ duration: 20, opening: false, end: { in: 10, raise: 0 } }, copy, g, { name: '16x9' })[0].raise, 0)
 })
 
+// Bugs caught: a caption showing the lyric sheet's pause marks ("TAKING IT ALL... SLOW"); an opening
+// that cannot go without its sentence; a closing card that cannot be centred in the sky of its shot.
+test('captions carry no ellipsis; the opening sentence and the closing band are settings', () => {
+  const g = beatGrid({ bpm: 120 }, null, 20)
+  const lines = sungLines(parseLyrics('[aurora] 0.00 to 8.00 s\nQuiet little planet,\ntaking it all... slow.\nand on\u2026 and on\n'), [], g)
+  assert.deepEqual(lines.map((l) => l.words.map((w) => w.text).join(' ')), ['Quiet little planet,', 'taking it all slow.', 'and on and on'])
+  const copy = { opening: 'Hello there', marker: 'Four weeks in', features: {}, close: 'Bye.', small: 'Mira.cc \u00b7 Free' }
+  const bare = episodeItems({ duration: 20, opening: { in: 0, out: 2, sentence: false }, end: { in: 10, band: [0, 0.74] } }, copy, g, { name: '16x9' })
+  assert.deepEqual(bare[0].words, []); assert.equal(bare[0].marker, 'Four weeks in')
+  assert.deepEqual(bare[1].band, [0, 0.74])
+  const plain = episodeItems({ duration: 20, opening: { in: 0, out: 2 }, end: { in: 10, band: { '9x16': [0, 0.6] } } }, copy, g, { name: '16x9' })
+  assert.equal(plain[0].words.length, 2); assert.equal(plain[1].band, null)
+})
+
 // Bug caught: a long sung line set small in the narrow 9:16 frame; or its halves on screen together.
 test('a long sung line is split in two for 9:16, one half after the other', () => {
   const words = 'Bring your headlights, it is too dark in there for hide and seek'.split(' ').map((text, i) => ({ text, at: 10 + i * 0.25 }))

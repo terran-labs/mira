@@ -114,6 +114,10 @@ same downbeats as the cuts.
   in", "Five weeks in"). `text` takes `\n` for a deliberate break, or ` | ` marks for the only
   places it may break when it needs more than one row ("This week I built caverns, | a submarine |
   and Mars."); the words between marks stay on one row.
+  `sentence: false` leaves the sentence off for this episode (the copy keeps it): the wordmark and
+  the marker alone. The wordmark is large (18% of a 16:9 frame's width, 20% without the sentence)
+  and arrives over about a second by focus, a slight settle of scale and a band of light that
+  crosses it past the star; nothing slides (the owner, 11 December 2026).
 - **lines** (title mode): a feature line each, by `feature` (caverns, vegetation, ramp-bots,
   hovercraft, new-vehicles, mars, high-orbit, auroras-wildflowers) or by `text`. A line promises
   only what its clip shows: check every week.
@@ -128,6 +132,10 @@ same downbeats as the cuts.
   **Raise**: a centred card sits above the middle, in the sky and clear of a horizon: up by
   `end.raise` heights of its wordmark, 1 by default, `0` for dead centre, per format
   (`{ "16x9": 1, "9x16": 0.5 }`) or one number for both. It never leaves the safe area.
+  **Band**: `end.band: [top, bottom]`, as shares of the frame's height, centres the card in that
+  band instead: give the sky of the closing shot, from the top of the frame to its horizon
+  (`[0, 0.74]` where the meadow line is 74% of the way down), since every shot puts its horizon
+  somewhere else. Per format (`{ "16x9": [0, 0.74] }`) or one for both; `raise` applies only without it.
   **Domain**: `end.domainStyle` dresses the domain. All take their colours from the lobby's planet
   card (`src/ui/galaxy/planet-tooltip.css`) and the planets' swatches (`src/world/planetRecipes.ts`),
   and the colours drift slowly: `pastel` (the owner's choice, 11 December 2026, and the default: no
@@ -196,6 +204,8 @@ the lyrics file with `*asterisks*`.
   falls back to line-level timing: the section's lines share its length from its start, words on
   the half beat. The command prints how many lines had timings.
 - `lyrics.place`: per section name (or `default`), an `anchor` and `avoid` as above.
+- A sung line is shown without an ellipsis: the lyrics may write a held pause as "all... slow",
+  which the singer needs and the caption does not.
 - In 9:16 a sung line of more than `lyrics.splitOver` words (default 7) is shown in two halves, one
   after the other, split after a comma within two words of its middle or else at the middle, so each
   half sets larger in the narrow frame. 16:9 keeps whole lines.

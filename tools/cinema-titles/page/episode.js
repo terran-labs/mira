@@ -24,8 +24,18 @@ function wordmarkSvg(cls) {
   const p = document.createElementNS(ns, 'path')
   p.setAttribute('d', wm.path); p.setAttribute('fill-rule', 'evenodd')
   svg.append(p)
-  return { svg, path: p }
+  // A band of light that can cross the wordmark (the opening's entrance): the same shape, filled
+  // with a narrow white band and softened, so the light blooms a little past the letters' edges.
+  const run = document.createElementNS(ns, 'linearGradient')
+  run.id = `glint-${++glints}`; run.setAttribute('gradientUnits', 'userSpaceOnUse')
+  run.setAttribute('y1', '0'); run.setAttribute('y2', String(wm.height * 0.6))
+  for (const [offset, alpha] of [[0, 0], [0.5, 1], [1, 0]]) { const stop = document.createElementNS(ns, 'stop'); stop.setAttribute('offset', String(offset)); stop.setAttribute('stop-color', '#fff'); stop.setAttribute('stop-opacity', String(alpha)); run.append(stop) }
+  const glint = document.createElementNS(ns, 'path')
+  glint.setAttribute('d', wm.path); glint.setAttribute('fill-rule', 'evenodd'); glint.setAttribute('class', 'glint'); glint.style.fill = `url(#${run.id})`
+  svg.append(run, glint)
+  return { svg, path: p, glint, run, width: wm.width, height: wm.height }
 }
+let glints = 0
 
 // The closing card's one shadow.
 // Every element of the closing card's centre (wordmark, sentence, small line, the domain with its
@@ -154,7 +164,7 @@ const ANCHORS = {
 }
 /** Where to try next when the asked anchor covers the subject: the same edge first, then the opposite one. */
 const ORDER = ['bottom-left', 'bottom', 'bottom-right', 'top-left', 'top', 'top-right', 'left', 'right', 'center']
-function setAnchor(box, anchor) {
+function stand(box, anchor) {
   const [v, h, align] = ANCHORS[anchor] ?? ANCHORS['bottom-left']
   box.style.justifyContent = v; box.style.alignItems = h; box.style.textAlign = align
   box.dataset.anchor = anchor
@@ -169,6 +179,8 @@ function blockRect(it) { return it.block.getBoundingClientRect() }
 /** Put the item at its anchor, or at the first anchor in ORDER whose block keeps clear of `avoid`. */
 function place(it) {
   const want = it.item.anchor ?? (it.item.kind === 'end' ? 'center' : 'bottom-left')
+  // The closing card's lift (raise or band) is part of where it stands, so it is in place before anything is measured.
+  const setAnchor = (box, anchor) => { stand(box, anchor); if (it.item.kind === 'end') raise(it) }
   setAnchor(it.box, want)
   const a = it.item.avoid
   if (!a) return
@@ -280,10 +292,16 @@ function fitCredits(it) {
  * top of the safe area. Decided once, before anything shows; an anchored card stays at its anchor.
  */
 function raise(it) {
-  if (it.box.dataset.anchor !== 'center' || !it.item.raise) return
-  const room = it.block.getBoundingClientRect().top - it.box.getBoundingClientRect().top
-  const up = Math.min(Math.max(0, room), it.item.raise * it.wm.svg.getBoundingClientRect().height)
-  it.block.style.top = `${-up}px`
+  it.block.style.top = ''
+  if (it.box.dataset.anchor !== 'center') return
+  const block = it.block.getBoundingClientRect(), box = it.box.getBoundingClientRect()
+  // A band (end.band: [top, bottom] as shares of the frame's height, say the sky down to the
+  // horizon) centres the card in it; otherwise the card is raised by wordmark heights. Either way
+  // it stays inside the safe area.
+  const band = it.item.band
+  const want = band ? (band[0] + band[1]) / 2 * innerHeight - (block.top + block.height / 2) : -(it.item.raise ?? 0) * it.wm.svg.getBoundingClientRect().height
+  const move = Math.min(box.bottom - block.bottom, Math.max(box.top - block.top, want))
+  if (move) it.block.style.top = `${move}px`
 }
 /** The one shadow on every element of the closing card, each at its own scale (CARD_SHADOW). */
 function shadeCard(it) {
@@ -352,14 +370,16 @@ function buildEpisode(model) {
     } else {
       // C: opening, feature line or sung line.
       if (item.kind === 'opening') { const wm = wordmarkSvg('wm'); it.wm = wm; block.append(wm.svg) }
-      const line = el('div', 'line'); it.line = line; it.words = wordSpans(line, item.words)
-      block.append(line)
+      // The opening may come without its sentence (opening.sentence: false): the wordmark and the marker alone.
+      it.words = []
+      if (item.words.length) { const line = el('div', 'line'); it.line = line; it.words = wordSpans(line, item.words); block.append(line) }
+      else box.classList.add('bare')
       if (item.marker) { const m = el('div', 'marker', item.marker); it.marker = m; block.append(m) }
       if (item.kind === 'opening' && item.words.filter((w) => !w.br).length > 8) box.classList.add('long')
     }
     stage.append(box)
     // Its anchor before anything is measured, so the rows measured are the rows shown.
-    setAnchor(box, item.anchor ?? (item.kind === 'end' ? 'center' : 'bottom-left'))
+    stand(box, item.anchor ?? (item.kind === 'end' ? 'center' : 'bottom-left'))
     ITEMS.push(it)
   }
   // Layout once, every word visible to measure: size to two rows, then place clear of the subject.
@@ -387,7 +407,6 @@ function buildEpisode(model) {
       if (breaks.length) smallLine(it.small, it.item.small, breaks)
     }
     place(it)
-    if (it.item.kind === 'end') raise(it)
     it.box.style.visibility = 'hidden'
     if (it.wm) { it.wm.len = it.wm.path.getTotalLength(); it.wm.path.style.strokeDasharray = String(it.wm.len) }
     if (it.credits) fitCredits(it)
@@ -424,6 +443,9 @@ function frameAt(t) {
   return any
 }
 
+/** Seconds the opening's wordmark takes to arrive. */
+const WM_IN = 1.1
+
 // C, Signal. A word cuts in at its time with a punch: 12% larger and a flash of light, both
 // decaying well before the next beat. A punchline's key word (emph) holds its light for a beat and
 // lands larger. The line cuts out at its end.
@@ -447,12 +469,23 @@ function poseSignal(it, t) {
   }
   const local = t - it.item.in
   if (it.wm) {
-    it.wm.path.style.strokeDashoffset = String(it.wm.len * (1 - easeOut(ramp(local, 0, beat / 2))))
-    it.wm.path.style.fillOpacity = local > beat / 2 && !gone ? '1' : '0'
+    // The opening's wordmark comes into focus over a second: it fades up, sharpens and settles from
+    // a little large, and a band of light crosses it, past the star, as it lands (the owner, 11
+    // December 2026: larger, and in "with a nice effect"). Nothing slides.
+    const x = easeOut(ramp(local, 0, WM_IN)), h = it.wm.svg.getBoundingClientRect().height || 1
+    it.wm.path.style.strokeDashoffset = '0'; it.wm.path.style.fillOpacity = '1'
+    it.wm.svg.style.opacity = gone ? '0' : String(easeOut(ramp(local, 0, WM_IN * 0.7)))
+    it.wm.svg.style.transform = `scale(${(1.08 - 0.08 * x).toFixed(4)})`
+    it.wm.svg.style.filter = `blur(${((1 - x) * 0.16 * h).toFixed(2)}px) drop-shadow(0 0 ${(0.22 * h).toFixed(1)}px rgb(0 0 0 / .5))`
+    const sweep = ramp(local, WM_IN * 0.45, WM_IN * 0.95), across = -0.25 + 1.5 * (sweep * sweep * (3 - 2 * sweep))
+    it.wm.run.setAttribute('x1', String((across - 0.15) * it.wm.width)); it.wm.run.setAttribute('x2', String((across + 0.15) * it.wm.width))
+    it.wm.glint.style.opacity = String(Math.sin(Math.PI * sweep) ** 0.6 || 0)
+    it.wm.glint.style.filter = `blur(${(0.06 * it.wm.height).toFixed(1)}px)`
   }
   if (it.marker) {
-    const last = Math.max(...it.words.map((w) => w.at))
-    it.marker.style.opacity = t > last + beat && !gone ? '0.92' : '0'
+    // After the last word and a beat; with no sentence, as the wordmark lands.
+    const shows = it.words.length ? Math.max(...it.words.map((w) => w.at)) + beat : it.item.in + WM_IN * 0.75
+    it.marker.style.opacity = gone ? '0' : String(0.92 * (it.words.length ? +(t > shows) : easeOut(ramp(t, shows, 0.5))))
   }
   it.box.style.setProperty('--scrim', gone ? '0' : '1')
 }
@@ -508,7 +541,7 @@ function boxOf(rects, pad) {
  */
 function layerRects() {
   return ITEMS.map((it) => {
-    const b = it.block.getBoundingClientRect(), type = parseFloat(getComputedStyle(it.line ?? it.close).fontSize)
+    const b = it.block.getBoundingClientRect(), type = parseFloat(getComputedStyle(it.line ?? it.close ?? it.marker ?? it.block).fontSize)
     const shade = { left: b.left - 0.22 * b.width, right: b.right + 0.22 * b.width, top: b.top - 0.45 * b.height, bottom: b.bottom + 0.45 * b.height }
     const rects = [[shade, 4], [b, 1.6 * type]]
     if (it.wm) rects.push([it.wm.svg.getBoundingClientRect(), 2 * it.wm.svg.getBoundingClientRect().height])

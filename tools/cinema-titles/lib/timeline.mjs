@@ -122,7 +122,9 @@ export function sungLines(sections, timings, grid, offset = 0) {
     const firstHere = timings.findIndex((w) => w.start >= section.start - 0.5)
     if (firstHere > cursor) cursor = firstHere
     section.lines.forEach((text, li) => {
-      let words = wordsOf(text).filter((w) => !w.br)
+      // A sung line is shown without an ellipsis: the lyrics may write a held pause as "all... slow",
+      // which the singer needs and the caption does not (the owner, 11 December 2026).
+      let words = wordsOf(text.replace(/\s*(\.{2,}|\u2026)/g, ' ')).filter((w) => !w.br)
       if (!words.some((w) => w.emph) && li % 2 === 1) words[words.length - 1].emph = true
       let matched = 0
       // A line's first word may be some way ahead (the end of the previous section, words the lyrics
@@ -189,7 +191,9 @@ export function episodeItems(ep, copy, grid, format, lyrics = null) {
   const o = ep.opening ?? {}
   if (o !== false) {
     const inT = timeOf(o.in ?? 0, grid), outT = timeOf(o.out, grid)
-    items.push({ kind: 'opening', in: inT, out: outT, words: onTheBeat(wordsOf(o.text ?? copy.opening), grid, inT, (outT - inT) * 0.55),
+    // opening.sentence: false leaves the sentence off (the copy keeps it): the wordmark and the marker alone.
+    const words = o.sentence === false ? [] : onTheBeat(wordsOf(o.text ?? copy.opening), grid, inT, (outT - inT) * 0.55)
+    items.push({ kind: 'opening', in: inT, out: outT, words,
       marker: o.marker ?? copy.marker, ...placementFor(o, format) })
   }
   if ((ep.mode ?? 'titles') === 'titles') {
@@ -228,6 +232,9 @@ export function episodeItems(ep, copy, grid, format, lyrics = null) {
       // The icon beside the domain and whether it is white or in the lettering's colours; the page's defaults when absent.
       domainIcon: e.domainIcon ?? undefined, domainIconInk: e.domainIconInk ?? undefined,
       raise: ((v) => (v && typeof v === 'object' ? v[format.name] : v) ?? 1)(e.raise),
+      // Or centred in a band of the frame, [top, bottom] as shares of its height: the sky down to the
+      // horizon of the closing shot, which every shot puts somewhere else. Per format or for both.
+      band: ((v) => (Array.isArray(v) ? v : v?.[format.name]) ?? null)(e.band),
       // The credit, quiet in the lower right (the logo, lower left, is added by episode.mjs). The
       // only place a name appears. end.credit: false leaves it off.
       credit: e.credit === false ? null : (e.credit ?? copy.credit ?? null) })
