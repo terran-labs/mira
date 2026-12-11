@@ -17,6 +17,7 @@ import { fromElevenLabs } from '../lib/music.mjs'
 import * as eleven from '../lib/elevenlabs.mjs'
 import { ffmpeg } from '../lib/ff.mjs'
 import { measure } from '../lib/audio.mjs'
+import { wholeBarShift, shiftOpening } from '../lib/correct.mjs'
 
 const execFileP = promisify(execFile)
 const argv = process.argv.slice(2)
@@ -75,26 +76,67 @@ for (const seed of seeds) {
     lufs: loud.I, truePeak: loud.TP, lra: loud.LRA, firstHalfSecondDb: headDb, lastHalfSecondDb: tailDb,
     downbeatsNearDrop: drop ? a.downbeats.filter(d => Math.abs(d - drop.start) < 2) : [],
   }
-  // --name edm-a: a playable copy in music/candidates/ and a one-line, measured description.
+  // --plan: measure where the keyframes of a shared plan land (py/keyframes.py) and how the track moves.
+  const planPath = opt('plan') ? join(paths.root, opt('plan')) : null
+  const plan = planPath ? JSON.parse(readFileSync(planPath, 'utf8')) : null
+  if (plan) {
+    const { stdout } = await execFileP(PYTHON, ['-I', join(TOOL, 'py/keyframes.py'), wav, planPath, an], { maxBuffer: 1 << 22 })
+    row.keyframes = JSON.parse(stdout)
+    const k = row.keyframes
+    console.log(`  keyframes: ${k.keyframes.map(x => `${x.name} ${x.offset >= 0 ? '+' : ''}${x.offset} s`).join(', ')}; mean error ${k.timingError} s; movement ${k.movementMean}`)
+    // --correct: remove or repeat whole bars of the opening when every clear keyframe is off by the same
+    // whole number of bars (lib/correct.mjs), then measure again. Recorded beside the archive.
+    if (argv.includes('--correct')) {
+      const shift = wholeBarShift(k.keyframes, plan)
+      let how = 'none'
+      if (shift.bars !== 0) {
+        const a = JSON.parse(readFileSync(an, 'utf8'))
+        const fixed = join(r.archive, `corrected-${shift.bars > 0 ? 'minus' : 'plus'}${Math.abs(shift.bars)}bar.wav`)
+        how = await shiftOpening(wav, a.downbeats, shift.bars, fixed, a.beats)
+        const { stdout: again } = await execFileP(PYTHON, ['-I', join(TOOL, 'py/keyframes.py'), fixed, planPath, an], { maxBuffer: 1 << 22 })
+        row.keyframesBefore = k
+        row.keyframes = JSON.parse(again)
+        row.publishWav = fixed
+        console.log(`  corrected (${how}); keyframes now: ${row.keyframes.keyframes.map(x => `${x.name} ${x.offset >= 0 ? '+' : ''}${x.offset} s`).join(', ')}; mean error ${row.keyframes.timingError} s`)
+      }
+      row.correction = { shiftBars: shift.bars, reason: shift.reason, applied: how }
+      writeFileSync(join(r.archive, 'correction.json'), JSON.stringify({ plan: basename(planPath), ...row.correction, before: row.keyframesBefore?.keyframes ?? k.keyframes, after: row.keyframes.keyframes }, null, 2))
+    }
+  }
+  // --name edm-a: a playable copy in music/<dir>/ and a one-line, measured description. With --trial
+  // it goes to <dir>/trials/<name>-seed<seed>.mp3, so several seeds of one style can be compared before
+  // one is promoted (run again without --trial: the archived generation is reused, nothing is sent).
   const name = opt('name')
   if (name) {
     const { stdout } = await execFileP(PYTHON, ['-I', join(TOOL, 'py/describe.py'), wav, an], { maxBuffer: 1 << 22 })
     const desc = JSON.parse(stdout)
     row.description = desc
-    const dir = join(paths.music, 'candidates')
+    const trial = argv.includes('--trial')
+    const dir = join(paths.music, opt('dir') ?? 'candidates', trial ? 'trials' : '')
     mkdirSync(dir, { recursive: true })
-    const mp3 = join(dir, `${name}.mp3`)
+    const file = `${name}${trial ? `-seed${seed}` : ''}.mp3`
+    const mp3 = join(dir, file)
     // The service's own MP3 is already 192 kb/s; copy it untouched, else encode one.
-    if (/\.mp3$/i.test(r.src)) copyFileSync(r.src, mp3)
+    if (row.publishWav) await ffmpeg(['-i', row.publishWav, '-c:a', 'libmp3lame', '-b:a', '192k', mp3], { label: 'corrected mp3' })
+    else if (/\.mp3$/i.test(r.src)) copyFileSync(r.src, mp3)
     else await ffmpeg(['-i', r.src, '-c:a', 'libmp3lame', '-b:a', '192k', mp3], { label: 'candidate mp3' })
-    const line = `${name}.mp3: ${full.label ?? full.lane}. ${desc.bpm} BPM (every beat within ${desc.beatDriftMs} ms of a steady grid), drop at ${desc.drop} s (${desc.dropHow}), ${desc.length} s long, sound ends ${desc.soundEnds} s. Brief ${basename(briefPath)}, seed ${seed}.`
+    let line
+    if (plan) {
+      const k = row.keyframes
+      const kf = k.keyframes.map(x => `${x.name} at ${x.measured} s (${x.offset >= 0 ? '+' : ''}${x.offset} s, ${x.loudnessChangeDb >= 0 ? '+' : ''}${x.loudnessChangeDb} dB)`).join('; ')
+      const bright = k.sections.map(x => `${x.name} ${x.brightnessHz} Hz/${x.loudnessDb} dB`).join(', ')
+      line = `${file}: ${full.label ?? full.lane}. ${k.tempo?.bpm ?? desc.bpm} BPM (beats within ${k.tempo?.beatDriftMs ?? desc.beatDriftMs} ms of a steady grid). Keyframes measured against the plan: ${kf}. Mean timing error ${k.timingError} s. Movement per bar ${k.movementMean}. Brightness and loudness by section: ${bright}. ${k.length} s long, first bar ${k.firstBarLoudnessDb} dB, sound ends ${k.soundEnds} s. Corrections: ${row.correction ? (row.correction.applied === 'none' ? `none (${row.correction.reason})` : `${row.correction.applied}, because ${row.correction.reason}`) : 'none'}. Model ${full.model}, brief ${basename(briefPath)}, seed ${seed}.`
+    } else {
+      line = `${file}: ${full.label ?? full.lane}. ${desc.bpm} BPM (every beat within ${desc.beatDriftMs} ms of a steady grid), drop at ${desc.drop} s (${desc.dropHow}), ${desc.length} s long, sound ends ${desc.soundEnds} s. Brief ${basename(briefPath)}, seed ${seed}.`
+    }
     const readme = join(dir, 'README.txt')
-    const head = 'Eleven Music candidates for this week. Measured, not listened to: tempo from a straight-line fit of the beats, the drop from where the kick returns after a break. Archives with the exact request are under music/archive/.\n\n'
-    const lines = existsSync(readme) ? readFileSync(readme, 'utf8').split('\n').filter(l => /^\S+\.mp3:/.test(l) && !l.startsWith(`${name}.mp3:`)) : []
+    const planText = plan ? `Shared timing plan (${basename(planPath)}): ${plan.bpm} BPM, ${plan.beatsPerBar} beats a bar, bar ${plan.barSeconds} s, beat ${plan.beatSeconds} s.\n${plan.sections.map(s => `  bar ${s.fromBar} (${(s.fromBar * plan.barSeconds).toFixed(1)} s): ${s.name}, ${s.bars} bars, ${s.role}`).join('\n')}\n  bar ${plan.end.bar} (${plan.end.seconds.toFixed(1)} s): end\n\nKeyframes are measured where the two bars after differ most from the two before (loudness, low end, brightness, onsets), within two bars of the plan. Movement per bar: how much each bar differs from the one before (a loop that sits still scores low). Measured, not listened to.\n\n` : 'Measured, not listened to: tempo from a straight-line fit of the beats, the drop from where the kick returns after a break.\n\n'
+    const head = `Eleven Music candidates. Archives with the exact request and the response are under music/archive/.\n\n${planText}`
+    const lines = existsSync(readme) ? readFileSync(readme, 'utf8').split('\n').filter(l => /^\S+\.mp3:/.test(l) && !l.startsWith(`${file}:`)) : []
     lines.push(line)
     lines.sort()
     writeFileSync(readme, head + lines.join('\n') + '\n')
-    console.log(`published ${mp3}\n  ${line}`)
+    console.log(`published ${mp3}`)
   }
   results.push(row)
   console.log(`seed ${seed}: ${row.duration.toFixed(2)} s, ${row.bpm.toFixed(1)} BPM, ${(row.beatSteady * 100).toFixed(0)}% beats within 4% of the median, strongest hit ${hit?.toFixed(2)} s (drop planned ${drop?.start.toFixed(2)} s), ${loud.I} LUFS, ${loud.TP} dBTP, head ${headDb} dB, tail ${tailDb} dB`)

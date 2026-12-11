@@ -309,6 +309,9 @@ export function planManual(cut, clipDurations) {
     }
   }
   for (const t of cut.texts ?? []) titles.push({ kind: 'line', text: t.text, start: q(t.start), end: q(t.end) })
+  // Lyric captions (one line at a time, with the sung words) and a plain closing line.
+  for (const c of cut.captions ?? []) titles.push({ kind: 'caption', text: c.text, start: q(c.start), end: q(c.end), fade: 0.12 })
+  if (cut.closing) titles.push({ kind: 'closing', text: cut.closing.text, start: q(cut.closing.start), end: q(cut.closing.end ?? duration), fade: 0.4 })
   const opening = titles.find(t => t.kind === 'opening')
   const endCard = segments.find(s => s.cardKind === 'end')
   return {

@@ -7,8 +7,8 @@ and a QC report. Issue #535, branch 3.
 
 This folder has its own `package.json`, so the game's dependencies and bundle do not change. Nothing
 rendered goes into the repository: clips, music, working files and exports all live under
-`MIRA_CINEMA_DIR`, by default the main checkout's `captures/weekly/` (inside the project and ignored by
-git through the `captures/` rule; a worktree resolves the main checkout from git's common directory).
+`MIRA_CINEMA_DIR`, by default `Mira-media/` beside the main checkout (`/Users/vtn/dev/Mira-media`), else
+the main checkout's `captures/weekly/`; a worktree finds the main checkout from git's common directory.
 
 ## Setup, once
 

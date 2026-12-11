@@ -97,10 +97,12 @@ export function fitStructure(brief, targetSeconds) {
 // Terms that must never reach the service. Artist names cannot be listed exhaustively; briefs describe
 // styles by traits, and the music terms forbid naming artists, songs or labels in a prompt.
 const DENY = [/@/, /https?:/i, /\bmira\b/i, /\bterran\b/i, /\bsyn3h\b/i]
-export function lintBrief(texts) {
+export function lintBrief(texts, allow = []) {
+  const allowed = re => allow.some(term => re.test(term))
   const extra = (process.env.MIRA_MUSIC_DENY ?? '').split(',').map(s => s.trim()).filter(Boolean).map(s => new RegExp(`\\b${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'))
   const bad = []
-  for (const t of texts) for (const re of [...DENY, ...extra]) if (re.test(t)) bad.push(`"${t}" matches ${re}`)
+  // allowTerms: a lyric brief may name the product's own public name (the play link); every other rule holds.
+  for (const t of texts) for (const re of [...DENY, ...extra]) if (re.test(t) && !(allowed(re) && !/@|https?:/i.test(t))) bad.push(`"${t}" matches ${re}`)
   if (bad.length) throw new Error(`Music brief has text that must not be sent:\n  ${bad.join('\n  ')}`)
 }
 
@@ -110,10 +112,20 @@ const cap = s => s.charAt(0).toUpperCase() + s.slice(1)
 export function buildRequest(brief, targetSeconds) {
   if (!MODELS.includes(brief.model)) throw new Error(`brief.model must be one of ${MODELS.join(', ')}`)
   const sections = fitStructure(brief, targetSeconds)
-  const global = [...brief.traits, `${brief.tempo} BPM`, `${brief.key}`, ...brief.instruments, ...brief.mood.map(m => `${m} mood`), 'instrumental']
+  // vocals: a song with supplied lyrics. Lyrics go in each section's text after its [Section] header
+  // (v2, v2.5) or its lines (v1), as the API reference documents; word timestamps are requested so the
+  // sung words can be checked against the plan.
+  const vocals = !!brief.vocals
+  const global = [...brief.traits, `${brief.tempo} BPM`, `${brief.key}`, ...brief.instruments, ...brief.mood.map(m => `${m} mood`), ...(vocals ? [] : ['instrumental'])]
   const avoid = [...brief.avoid]
-  const texts = [...global, ...avoid, ...sections.flatMap(s => [s.name, ...(s.styles ?? []), ...(s.avoid ?? [])])]
-  lintBrief(texts)
+  const lines = sections.flatMap(s => s.lines ?? [])
+  if (!vocals && lines.length) throw new Error('A brief with lyric lines needs vocals: true')
+  for (const s of sections) {
+    if ((s.lines ?? []).length > 30) throw new Error(`Section ${s.name}: at most 30 lyric lines`)
+    for (const l of s.lines ?? []) if (l.length > 200) throw new Error(`Section ${s.name}: a lyric line is over 200 characters`)
+  }
+  const texts = [...global, ...avoid, ...sections.flatMap(s => [s.name, ...(s.styles ?? []), ...(s.avoid ?? [])]), ...lines]
+  lintBrief(texts, brief.allowTerms ?? [])
   let body
   if (brief.mode === 'prompt') {
     const shape = sections.map(s => `${s.name} ${s.bars} bars`).join(', ')
@@ -129,7 +141,7 @@ export function buildRequest(brief, targetSeconds) {
       composition_plan: {
         positive_global_styles: global,
         negative_global_styles: avoid,
-        sections: sections.map(s => ({ section_name: cap(s.name), positive_local_styles: s.styles ?? [], negative_local_styles: s.avoid ?? [], duration_ms: s.ms, lines: [] })),
+        sections: sections.map(s => ({ section_name: cap(s.name), positive_local_styles: s.styles ?? [], negative_local_styles: s.avoid ?? [], duration_ms: s.ms, lines: s.lines ?? [] })),
       },
       respect_sections_durations: true,
       model_id: 'music_v1',
@@ -137,12 +149,13 @@ export function buildRequest(brief, targetSeconds) {
   } else {
     body = {
       composition_plan: {
-        chunks: sections.map(s => ({ text: `[${cap(s.name)}]`, duration_ms: s.ms, positive_styles: [...global, ...(s.styles ?? [])], negative_styles: [...avoid, ...(s.avoid ?? [])] })),
+        chunks: sections.map(s => ({ text: [`[${cap(s.name)}]`, ...(s.lines ?? [])].join('\n'), duration_ms: s.ms, positive_styles: [...global, ...(s.styles ?? [])], negative_styles: [...avoid, ...(s.avoid ?? [])] })),
       },
       model_id: brief.model,
     }
   }
   if (brief.seed != null && !body.prompt) body.seed = brief.seed
+  if (vocals) body.with_timestamps = true
   const total = sections.reduce((s, x) => s + x.ms, 0)
   if (total > MAX_TRACK_MS) throw new Error(`Brief asks for ${total} ms; the cap is ${MAX_TRACK_MS} ms`)
   return { path: '/v1/music/detailed', query: { output_format: brief.outputFormat }, body, sections }

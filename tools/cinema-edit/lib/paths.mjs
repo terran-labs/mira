@@ -1,6 +1,6 @@
 // Where things live. Code, presets and brand references are in the repository
 // (tools/cinema-edit/); every clip, track, working file and export is under MIRA_CINEMA_DIR, by
-// default the trunk's captures/weekly (inside the project, ignored by git).
+// default Mira-media beside the main checkout (else its captures/weekly).
 //
 //   $MIRA_CINEMA_DIR/
 //     look/                     generated show LUTs (mira-look-v<N>.cube) and reference stills per look version
@@ -14,7 +14,7 @@
 import { execFileSync } from 'node:child_process'
 import { basename, dirname, join, resolve, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, existsSync } from 'node:fs'
 
 export const TOOL = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const REPO = resolve(TOOL, '../..')
@@ -35,9 +35,14 @@ export function trunkDir() {
   }
 }
 
-/** All weekly media: MIRA_CINEMA_DIR, else <trunk>/captures/weekly (git-ignored by the captures/ rule). */
+/**
+ * All weekly media: MIRA_CINEMA_DIR, else Mira-media beside the main checkout (the owner's folder since
+ * 10 December 2026), else <trunk>/captures/weekly (git-ignored by the captures/ rule).
+ */
 export function cinemaDir() {
-  return resolve(process.env.MIRA_CINEMA_DIR || join(trunkDir(), 'captures/weekly'))
+  if (process.env.MIRA_CINEMA_DIR) return resolve(process.env.MIRA_CINEMA_DIR)
+  const sibling = join(dirname(trunkDir()), 'Mira-media')
+  return existsSync(sibling) ? sibling : join(trunkDir(), 'captures/weekly')
 }
 
 /** ISO 8601 week of a date, as "2026-W50". */

@@ -72,6 +72,19 @@ export function cardSvg(card, W, H, copy, scale = 1) {
     anchor = [cx, y]
     body += `<g filter="url(#sh)"><rect x="${cx - size * 1.6}" y="${y - size * 1.25}" width="${size * 3.2}" height="${Math.max(2, 2 * u)}" fill="url(#ruleC)"/>`
     body += `<text x="${cx}" y="${y}" text-anchor="middle" font-family="Barlow Condensed SemiBold, Barlow Condensed" font-weight="600" font-size="${size.toFixed(1)}" letter-spacing="${(size * 0.12).toFixed(1)}" fill="${COLORS.ink}">${escXml(card.text.toUpperCase())}</text></g>`
+  } else if (card.kind === 'caption') {
+    // A sung lyric line: centred in the lower third, one line at a time, over a soft scrim.
+    const size = portrait ? 54 * u : 0.052 * H
+    const y = portrait ? sa.y1 - 120 * u : H * 0.86
+    anchor = [cx, y]
+    body += `<ellipse cx="${cx}" cy="${y - size * 0.35}" rx="${(sa.x1 - sa.x0) * 0.42}" ry="${size * 1.6}" fill="url(#scrim)" opacity="0.8"/>`
+    body += `<g filter="url(#shL)"><text x="${cx}" y="${y}" text-anchor="middle" font-family="Barlow" font-weight="500" font-size="${size.toFixed(1)}" letter-spacing="${(size * 0.01).toFixed(1)}" fill="${COLORS.ink}">${escXml(card.text)}</text></g>`
+  } else if (card.kind === 'closing') {
+    // A plain closing line (the play link), centred.
+    const size = portrait ? 80 * u : 0.075 * H
+    const y = (sa.y0 + sa.y1) / 2 + size * 0.35
+    anchor = [cx, y]
+    body += `<g filter="url(#sh)"><text x="${cx}" y="${y}" text-anchor="middle" font-family="Barlow Condensed SemiBold, Barlow Condensed" font-weight="600" font-size="${size.toFixed(1)}" letter-spacing="${(size * 0.1).toFixed(1)}" fill="${COLORS.ink}">${escXml(card.text)}</text></g>`
   } else if (card.kind === 'line') {
     // A burned-in line for social cuts, high in the safe area over a soft scrim.
     const size = portrait ? 64 * u : 0.06 * H
