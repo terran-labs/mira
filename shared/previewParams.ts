@@ -1063,3 +1063,14 @@ export const skyMarsWispsDrawn = defineParam<number>({
 export const skyMarsCirrusScale = defineParam<number>({
   id: 'sky.marsCirrusScale', label: 'Mars: ice wisp size', group: 'Sky', scope: 'world', default: 1, min: 0.3, max: 3, step: 0.01,
 })
+
+/**
+ * Issue 542 (Phase 2). Seed-driven procedural sci-fi space bases with connected multi-structure
+ * elevated decks, guard railings, Buckminster Fuller geodesic domes, and living biosphere
+ * greenhouse domes (ferns, succulents, swirling interior mist, fluttering butterflies).
+ * World-scoped so host and guest share identical placements and terrain plinth grading.
+ */
+export const worldSpaceBases = defineParam<number>({
+  id: 'world.spaceBases', label: 'Procedural sci-fi space bases and biosphere domes (preview)',
+  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})

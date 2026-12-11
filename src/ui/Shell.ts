@@ -46,7 +46,7 @@ import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/s
 import { TouchControls } from './TouchControls'
 import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
-import { configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type VehicleChoice } from './VehicleChoice'
+import { configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type TintKey, type VehicleChoice } from './VehicleChoice'
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
@@ -71,7 +71,7 @@ import { Inspector } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
-import { MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
+import { DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
 import { diagnostics, interfaceMode, mapNorthUp } from './inspector/params'
 import { resetButton } from './resetControl'
 import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } from './interfaceMode'
@@ -556,7 +556,7 @@ export class Shell implements System {
       playerName: () => this.playerName,
       onRename: name => this.setPlayerName(name),
       rollName: () => rollPlayerName().name,
-      colors: () => this.tintTransition.current,
+      colors: () => this.currentColors(),
       onColor: (key, value) => this.setTint(key, value),
       onRandomizeColors: () => this.randomizeTint(),
       onOpenPalette: () => this.openColorPalette(),
@@ -1246,6 +1246,15 @@ export class Shell implements System {
   get vehicleKind(): VehicleChoice['vehicleKind'] { return this.choice.vehicleKind }
   get bodyColor(): string { return tintFor(this.choice).body }
   get accentColor(): string { return tintFor(this.choice).accent }
+  /** The trim colour (issue 529): gloss black until chosen. */
+  get trimColor(): string { return tintFor(this.choice).trim }
+  /** The colours showing now: body and accent as they ease (tintTransition), and the trim, which changes at once. */
+  private readonly shownColors = { body: '', accent: '', trim: DEFAULT_TRIM }
+  private currentColors(): { body: string; accent: string; trim: string } {
+    const c = this.tintTransition.current, out = this.shownColors
+    out.body = c.body; out.accent = c.accent; out.trim = this.trimColor
+    return out
+  }
   get playerName(): string { return cleanPlayerName(this.nameInput.value) || 'Explorer' }
   /** A link supplies the name for this session until the player chooses one. */
   private nameSource: NameSource | 'link'
@@ -1402,7 +1411,7 @@ export class Shell implements System {
    * otherwise saves the choice and reloads straight back into the same room.
    */
   private switchVehicle(kind: VehicleKind, requestedConfig?: number): void {
-    const family = (name: string): string => name === 'jet' || name === 'hovercraft' || ((name === 'tank' || name === 'cyber' || name === 'omega') && isVehicleAvailable(name)) ? name : 'buggy'
+    const family = (name: string): string => name === 'jet' || name === 'hovercraft' || ((name === 'tank' || name === 'cyber' || name === 'omega' || name === 'rey') && isVehicleAvailable(name)) ? name : 'buggy'
     const canonical = family(kind) as VehicleKind
     const sameKind = kind === this.activeVehicleKind || (kind === 'buggy-syn3h' && this.activeVehicleKind === 'buggy')
     const savedTarget = vehicleConfigFor(this.choice, kind)
@@ -1425,11 +1434,11 @@ export class Shell implements System {
           this.activeVehicleConfig = next.config ?? config
           // Paint the vehicle in its own resolved colours when switching into or out of a signature vehicle.
           const own = tintFor(this.choice)
-          if (own.body !== worn.body || own.accent !== worn.accent) {
+          if (own.body !== worn.body || own.accent !== worn.accent || own.trim !== worn.trim) {
             clearTimeout(this.tintTimer)
-            this.tintTransition.jump(own)
-            this.onTint?.(own.body, own.accent, false)
-            this.onTint?.(own.body, own.accent, true)
+            this.tintTransition.jump({ body: own.body, accent: own.accent })
+            this.onTint?.(own.body, own.accent, false, own.trim)
+            this.onTint?.(own.body, own.accent, true, own.trim)
             this.vehicleSwitcherTintSync?.()
           }
           if (this.colorPalette?.isOpen) this.colorPalette.syncLiveColors()
@@ -2107,20 +2116,21 @@ export class Shell implements System {
    * announced to the room once the picker has been still for a moment, not on every step.
    * Set by initGameShell: `commit` is true for that settled call.
    */
-  onTint?: (body: string, accent: string, commit: boolean) => void
+  onTint?: (body: string, accent: string, commit: boolean, trim?: string) => void
   /** The colours showing now, easing towards the chosen ones (src/vehicles/tints.ts). */
-  private readonly tintTransition = new TintTransition(tintFor(this.choice))
+  private readonly tintTransition = new TintTransition((({ body, accent }) => ({ body, accent }))(tintFor(this.choice)))
   private tintTimer?: ReturnType<typeof setTimeout>
   private vehicleSwitcherTintSync: (() => void) | null = null
-  private setTint(key: 'body' | 'accent', value: string): void {
+  private setTint(key: TintKey, value: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(value)) return
-    setTintFor(this.choice, { ...tintFor(this.choice), [key]: value })
-    // A dragged picker paints at once; only Randomize eases.
-    this.tintTransition.jump(tintFor(this.choice))
-    this.onTint?.(this.bodyColor, this.accentColor, false)
+    setTintFor(this.choice, { ...tintFor(this.choice), [key]: value.toLowerCase() })
+    // A dragged picker paints at once; only Randomize eases. The easing carries body and accent only.
+    const now = tintFor(this.choice)
+    this.tintTransition.jump({ body: now.body, accent: now.accent })
+    this.onTint?.(this.bodyColor, this.accentColor, false, this.trimColor)
     this.vehicleSwitcherTintSync?.()
     clearTimeout(this.tintTimer)
-    this.tintTimer = setTimeout(() => { saveVehicleChoice(this.choice); this.onTint?.(this.bodyColor, this.accentColor, true) }, 200)
+    this.tintTimer = setTimeout(() => { saveVehicleChoice(this.choice); this.onTint?.(this.bodyColor, this.accentColor, true, this.trimColor) }, 200)
   }
   /**
    * A new pleasing pair (src/vehicles/tints.ts). The vehicle, swatches and header dots ease to
@@ -2129,26 +2139,31 @@ export class Shell implements System {
    */
   private randomizeTint(): void {
     const pair = randomTintPair(crypto.getRandomValues(new Uint32Array(1))[0])
-    setTintFor(this.choice, { body: pair.body, accent: pair.accent })
+    // Randomize picks a pair; the trim the player chose stays.
+    setTintFor(this.choice, { body: pair.body, accent: pair.accent, trim: this.trimColor })
     this.tintTransition.set({ body: pair.body, accent: pair.accent })
     this.vehicleSwitcherTintSync?.()
     clearTimeout(this.tintTimer)
     saveVehicleChoice(this.choice)
-    this.onTint?.(pair.body, pair.accent, true)
+    this.onTint?.(pair.body, pair.accent, true, this.trimColor)
     this.audio.cue('click')
   }
-  /** Apply a saved or signature `(body, accent)` pair immediately across vehicle, room profile, and storage. */
-  private applyTintPair(body: string, accent: string, signatureKind?: string): void {
+  /**
+   * Apply a saved or signature `(body, accent, trim)` set immediately across vehicle, room profile,
+   * and storage. A saved palette from before the trim (issue 529) carries none: gloss black.
+   */
+  private applyTintPair(body: string, accent: string, signatureKind?: string, trim?: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(body) || !/^#[0-9a-f]{6}$/i.test(accent)) return
+    const t = trim && /^#[0-9a-f]{6}$/i.test(trim) ? trim.toLowerCase() : DEFAULT_TRIM
     const next = signatureKind && signatureKind === this.choice.vehicleKind
       ? resetTintFor(this.choice)
-      : (() => { const pair = { body: body.toLowerCase(), accent: accent.toLowerCase() }; setTintFor(this.choice, pair); return pair })()
-    this.tintTransition.jump(next)
+      : (() => { const pair = { body: body.toLowerCase(), accent: accent.toLowerCase(), trim: t }; setTintFor(this.choice, pair); return pair })()
+    this.tintTransition.jump({ body: next.body, accent: next.accent })
     clearTimeout(this.tintTimer)
     saveVehicleChoice(this.choice)
     // Paint the live 3D vehicle immediately before announcing the settled profile to the room (#502).
-    this.onTint?.(next.body, next.accent, false)
-    this.onTint?.(next.body, next.accent, true)
+    this.onTint?.(next.body, next.accent, false, next.trim)
+    this.onTint?.(next.body, next.accent, true, next.trim)
     this.vehicleSwitcherTintSync?.()
     if (this.colorPalette?.isOpen) this.colorPalette.syncLiveColors()
     this.audio.cue('click')
@@ -2159,9 +2174,9 @@ export class Shell implements System {
     this.releaseCursor()
     this.colorPalette ??= new ColorPaletteModal({
       host: this.element,
-      getColors: () => this.tintTransition.current,
+      getColors: () => this.currentColors(),
       onColor: (key, value) => this.setTint(key, value),
-      onApplyPair: (body, accent, signatureKind) => this.applyTintPair(body, accent, signatureKind),
+      onApplyPair: (body, accent, signatureKind, trim) => this.applyTintPair(body, accent, signatureKind, trim),
       onRandomize: () => this.randomizeTint(),
       onVisibilityChange: open => {
         this.syncThrottleBlock()
@@ -3240,6 +3255,8 @@ export class Shell implements System {
     measure()
     type WorldPlaces = Parameters<NonNullable<GalaxyOptions['onLayout']>>[0]
     let basePlaces: WorldPlaces = [], chosenWorld: string | undefined
+    const chipStrength = new WeakMap<HTMLButtonElement, string>()
+    const chipScale = new WeakMap<HTMLButtonElement, string>()
     const layoutGalaxyCaptions = (
       basePlaces: WorldPlaces,
       chosen: string | undefined,
@@ -3252,11 +3269,20 @@ export class Shell implements System {
         return base && chips.has(id) ? [{ ...base, ...twin, id, depth: base.depth + 1e-3 }] : []
       })] : basePlaces
       projected = places
-      this.savedMoons?.layout(basePlaces, { width: innerWidth, top: this.brandBottom ?? 220, bottom: this.linksTop ?? innerHeight - 128 }, !!chosen || this.dropping || this.panels.active !== 'index')
+      // Snapshot viewport dimensions once before any DOM style/class writes so computeAt never
+      // triggers repeated Blink viewport/style checks mid-frame.
+      const viewW = innerWidth, viewH = innerHeight
+      this.savedMoons?.layout(basePlaces, { width: viewW, top: this.brandBottom ?? 220, bottom: this.linksTop ?? viewH - 128 }, !!chosen || this.dropping || this.panels.active !== 'index')
       if (!space) return
-      const current = currentPlanet().id, short = Math.min(innerWidth, innerHeight)
+      const current = currentPlanet().id, short = Math.min(viewW, viewH)
       // Quieter with distance, a step brighter for the world in play (v26.11.2504's strength).
-      const depths = places.filter(p => p.visible).map(p => p.depth), near = Math.min(...depths), far = Math.max(...depths)
+      let near = Infinity, far = -Infinity
+      for (let i = 0; i < places.length; i++) {
+        const p = places[i]
+        if (!p.visible) continue
+        if (p.depth < near) near = p.depth
+        if (p.depth > far) far = p.depth
+      }
       const sun = this.galaxy?.sunScreen
       const candidates = []
       const visible = new Set<string>()
@@ -3284,10 +3310,10 @@ export class Shell implements System {
         if (!place.visible || (chosen && place.id !== chosen) || place.labelled === false) continue
         const depth = far > near ? (place.depth - near) / (far - near) : 0
         const strength = (1 - 0.25 * depth + (place.id === current ? 0.2 : 0)).toFixed(2)
-        if (chip.style.getPropertyValue('--caption-strength') !== strength) chip.style.setProperty('--caption-strength', strength)
+        if (chipStrength.get(chip) !== strength) { chipStrength.set(chip, strength); chip.style.setProperty('--caption-strength', strength) }
         const scale = captionScale(place.radius, short)
         const cssScale = scale.toFixed(2)
-        if (chip.style.getPropertyValue('--caption-scale') !== cssScale) chip.style.setProperty('--caption-scale', cssScale)
+        if (chipScale.get(chip) !== cssScale) { chipScale.set(chip, cssScale); chip.style.setProperty('--caption-scale', cssScale) }
         const row = rows.get(place.id)!
         const name = this.chipSize.get(row.name), biome = this.chipSize.get(row.biome)
         if (!name?.width || !name.height || !biome?.width || !biome.height) continue
@@ -3305,8 +3331,8 @@ export class Shell implements System {
       const placedChips: { chip: HTMLButtonElement; placement: CaptionOption; glide: { x: number; y: number }; x: number; y: number; box: ScreenBox }[] = []
       const computeAt = (placement: CaptionOption, gx: number, gy: number) => {
         const halfWidth = (placement.box.right - placement.box.left) / 2, boxHeight = placement.box.bottom - placement.box.top
-        const x = clampTo((placement.box.left + placement.box.right) / 2 + gx, CAPTION_INSET + halfWidth, innerWidth - CAPTION_INSET - halfWidth)
-        const y = clampTo(placement.box.top + gy, CAPTION_INSET, innerHeight - CAPTION_INSET - boxHeight)
+        const x = clampTo((placement.box.left + placement.box.right) / 2 + gx, CAPTION_INSET + halfWidth, viewW - CAPTION_INSET - halfWidth)
+        const y = clampTo(placement.box.top + gy, CAPTION_INSET, viewH - CAPTION_INSET - boxHeight)
         return { x, y, box: { left: x - halfWidth, right: x + halfWidth, top: y, bottom: y + boxHeight } }
       }
       for (const [id, chip] of chips) {
@@ -3348,7 +3374,7 @@ export class Shell implements System {
         if (chip.tabIndex !== tabIndex) chip.tabIndex = tabIndex
         if (!placement) continue
         // Never over a nearer globe or the sun, the rework's rule: a held or gliding name that would be goes straight to its place.
-        const own = places.find(p => p.id === id)
+        const own = byId.get(id)
         const clear = (box: ScreenBox) => !own || captionClearance(box, own, places, sun) >= 0
         const anchor = computeAt(placement, 0, 0)
         const snap = captionNeedsSnap(returning, this.chipDrawn.get(chip), anchor, short)
@@ -3970,7 +3996,7 @@ export class Shell implements System {
     this.helpStateCache.init = false
     this.activeVehicleKind = kind
     this.activeVehicleConfig = resolveVehicleConfig(kind, config)
-    this.touch.setVehicleKind(kind)
+    this.touch.setVehicleKind(kind, this.activeVehicleConfig)
     if (this.started) this.showHelp(false)
   }
   /**
@@ -4274,7 +4300,7 @@ export class Shell implements System {
       onOpenPalette: () => this.openColorPalette(),
     })
     section?.append(tintControls.element)
-    this.vehicleSwitcherTintSync = () => tintControls.sync(this.tintTransition?.current ?? tintFor(this.choice))
+    this.vehicleSwitcherTintSync = () => tintControls.sync(this.tintTransition ? this.currentColors() : tintFor(this.choice))
     dialog.onclose = () => {
       this.vehicleSwitcher = null
       this.vehicleSwitcherTintSync = null
@@ -4513,7 +4539,7 @@ export class Shell implements System {
   update(dt = 0): void {
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) {
-      this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false)
+      this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false, this.trimColor)
       this.vehicleSwitcherTintSync?.()
       if (this.colorPalette?.isOpen) this.colorPalette.syncLiveColors()
     }
@@ -4799,10 +4825,10 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
   }
   const hints = new PlayHints(); let height = new HeightAboveGround()
   // A colour picked in play repaints the local vehicle at once and, once settled, tells the room.
-  shell.onTint = (body, accent, commit) => {
+  shell.onTint = (body, accent, commit, trim) => {
     // A commit only announces: the vehicle already shows these colours, or is easing to them.
-    if (!commit) activePlayer.setColors(body, accent)
-    if (commit) (window as unknown as { miraNet?: { setProfile?(profile: { colors: { body: string; accent: string } }): void } }).miraNet?.setProfile?.({ colors: { body, accent } })
+    if (!commit) activePlayer.setColors(body, accent, trim)
+    if (commit) (window as unknown as { miraNet?: { setProfile?(profile: { colors: { body: string; accent: string; trim?: string } }): void } }).miraNet?.setProfile?.({ colors: { body, accent, ...(trim ? { trim } : {}) } })
   }
   // A rename in the Me card: this vehicle's own label and the room follow at once.
   shell.onRename = name => {

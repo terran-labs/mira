@@ -1,7 +1,9 @@
 import { ThrottleLatch } from '../core/ThrottleLatch'
+import { pickEnergyTint } from './effects/energyTint'
 import { markWatchedCurveTree } from '../world/curve'
 import { BodyState } from './bodyState'
 import { CYBER_REST_HEIGHT } from './cyber/params'
+import { REY_REST_HEIGHT } from './rey/params'
 import { VehicleMatrixWalk } from './matrixWalk'
 import { monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
@@ -21,6 +23,7 @@ import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava
  */
 import { reportRescue } from '../core/rescueLog'
 import { worldGravity } from '../../shared/params'
+import { DEFAULT_TRIM } from '../../shared/protocol'
 import * as THREE from 'three/webgpu'
 import { VehicleSurfaceResponse, vehicleWetBounce } from './wetBounce'
 import type { Game, System } from '../core/Game'
@@ -126,7 +129,10 @@ const FLIP_ANGVEL = { x: 0, y: 0, z: 0 }
  * centred 0.783 m under the origin). The hovercraft's is where its four repulsor pads balance
  * its weight with the default pad settings (Hovercraft.ts); it has no height setting of its own.
  */
-export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: .87, tank: .69, cyber: CYBER_REST_HEIGHT, omega: 1.01 }
+export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: .87, tank: .69, cyber: CYBER_REST_HEIGHT, omega: 1.01, rey: REY_REST_HEIGHT }
+
+/** Live vehicles currently in physics worlds, for velocity-scaled Dune personal shield proximity checks (#459). */
+export const activeVehicles = new Set<Vehicle>()
 
 /**
  * While true, every vehicle keeps its close look whatever the camera's distance. Leaving a world
@@ -258,14 +264,25 @@ export abstract class Vehicle implements System {
    * front right, rear left, rear right.
    */
   getWheelEffects?(): readonly WheelEffect[]
-  /** Body and accent colours, kept here so networking can replicate them. */
-  readonly colors = { body: '#1768b4', accent: '#49e6ff' }
+  /** Non-black luminous tint for this vehicle's Zorb shield and energy fields (#541). */
+  energyTint(): string {
+    return pickEnergyTint(this.colors.accent, [this.colors.body, this.colors.trim])
+  }
+  /** Body, accent and trim colours, kept here so networking can replicate them. */
+  readonly colors = { body: '#1768b4', accent: '#49e6ff', trim: DEFAULT_TRIM }
 
-  /** Tint the vehicle. Subclasses apply it to their visuals in `applyColors`. */
-  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
+  /**
+   * Tint the vehicle. Subclasses apply it to their visuals in `applyColors`. `trim` is the third
+   * colour (issue 529): trim, intakes and cockpit shells; left out, the vehicle keeps its own.
+   */
+  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
     this.liveColors.body.set(body); this.liveColors.accent.set(accent)
+    if (trim !== undefined) this.liveColors.trim.set(trim)
     this.colors.body = `#${this.liveColors.body.getHexString()}`
     this.colors.accent = `#${this.liveColors.accent.getHexString()}`
+    this.colors.trim = `#${this.liveColors.trim.getHexString()}`
+    // Keep the published live energy accent luminous so shared force-field canopies never render black (#541).
+    this.liveColors.accent.set(this.energyTint())
     this.applyColors()
   }
 
@@ -273,7 +290,7 @@ export abstract class Vehicle implements System {
    * The same colours as live Color objects, published on `object.userData.vehicleColors` so
    * shared shading (the force field canopy) can follow them without knowing the vehicle class.
    */
-  private readonly liveColors = { body: new THREE.Color(this.colors.body), accent: new THREE.Color(this.colors.accent) }
+  private readonly liveColors = { body: new THREE.Color(this.colors.body), accent: new THREE.Color(this.colors.accent), trim: new THREE.Color(this.colors.trim) }
 
   protected applyColors(): void {}
   private sanctuaryPainted = false
@@ -364,8 +381,9 @@ export abstract class Vehicle implements System {
     this.object.userData.vehicleColors=this.liveColors
     // How the grass reads this vehicle (src/world/terrain/groundcover.ts): what it is and
     // how it touches the ground. A function, so a userData copy (JSON) leaves it out.
-    const touch={kind:'',zorbRadius:0,grounded:0}
-    this.object.userData.vehicleTouch=()=>{touch.kind=this.kind;touch.zorbRadius=this.zorb.active?this.zorb.radius:0;touch.grounded=this.wheelsGrounded;return touch}
+    // `wheels` is every wheel or pod the vehicle reports (getWaterWheels), so each presses its own patch (issue 533).
+    const touch:{kind:string,zorbRadius:number,grounded:number,wheels:readonly WaterWheel[]}={kind:'',zorbRadius:0,grounded:0,wheels:[]}
+    this.object.userData.vehicleTouch=()=>{touch.kind=this.kind;touch.zorbRadius=this.zorb.active?this.zorb.radius:0;touch.grounded=this.wheelsGrounded;touch.wheels=this.getWaterWheels();return touch}
     this.currPos.copy(position)
     this.prevPos.copy(position)
     this.currQuat.copy(q)
@@ -383,6 +401,7 @@ export abstract class Vehicle implements System {
       }
     }
     game.scene.add(this.object)
+    activeVehicles.add(this)
   }
 
   /** The reasons this vehicle is hidden, as VehicleHidden bits; 0 when it is drawn. */
@@ -1062,7 +1081,7 @@ export abstract class Vehicle implements System {
       this.zorbShield=new ZorbShield(this.game.scene)
     }
     const cheap=levelNumber(graphicsLevel.value)===0||(!this.isLocal&&distance>ZORB_CHEAP_DISTANCE)
-    if(!this.zorbShield.update(dt,this.zorb,this.object,this.colors.accent,cheap)){
+    if(!this.zorbShield.update(dt,this.zorb,this.object,this.energyTint(),cheap)){
       this.zorbShield.dispose();this.zorbShield=null
     }
   }
@@ -1172,10 +1191,12 @@ export abstract class Vehicle implements System {
     this.zorbShield = null
     this.zorb.remove()
     this.game.world.removeRigidBody(this.body)
+    activeVehicles.delete(this)
     this.detached = true
   }
 
   dispose(): void {
+    activeVehicles.delete(this)
     clearCockpit(this.body.handle)
     this.zorbShield?.dispose()
     this.zorbShield = null

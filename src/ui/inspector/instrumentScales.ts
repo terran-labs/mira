@@ -83,6 +83,7 @@ export function topSpeed(kind: VehicleKind | string): number {
     // The tank's speed parameter is its target ground speed in m/s (Tank.ts).
     case 'tank': return tankSpeedVal()
     case 'omega': return omegaSpeedVal()
+    case 'rey': return 45
     default: return FALLBACK_TOP_SPEED
   }
 }

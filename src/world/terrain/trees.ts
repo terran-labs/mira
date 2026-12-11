@@ -15,6 +15,7 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { vertexColor } from 'three/tsl'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
+import { useRoughEnvironment } from './vegBlend'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
@@ -118,6 +119,22 @@ const stems: Record<number, { height: number; radius: number; tip: number; lean:
   [SPECIES.palm]: SceneryCatalog.palm.stem,
   [SPECIES.snag]: SceneryCatalog.snag.stem,
 }
+
+/**
+ * How a vehicle meets a planted species at a scale (issue 533): a solid capsule up its stem, a
+ * spring that bends it and pushes back (SpringFlora, with world.scenerySpringPhysics on), or
+ * nothing. The one rule `rebuild` plants colliders and springs by.
+ */
+export function treeContact(species: number, scale: number, springs: boolean): 'solid' | 'spring' | 'none' {
+  if (springs && (species === SPECIES.bush || (species === SPECIES.cactus && scale < 1))) return 'spring'
+  return stems[species] ? 'solid' : 'none'
+}
+
+/** A species' drawn shape at unit scale, for tests that measure it. */
+export const treeShape = (species: number): THREE.BufferGeometry => GEOMETRY[species]()
+
+/** Species that are stone, not plants: the owner's rule on vegetation (issue 533) is not theirs. */
+export const TREE_MINERALS: readonly number[] = [SPECIES.crystal]
 
 /** Continuous fluted root flare. Analytic slope keeps lighting continuous across rings. */
 function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
@@ -329,6 +346,7 @@ export class Trees implements System {
     // (No shipped world grows trees on 8 December 2026: terrain.treeCover is 0 in every recipe. This is for when one does.)
     const leaf = vertexColor()
     useSubsurfaceLighting(this.material, leaf.g.sub(leaf.r).mul(CANOPY_GREEN).clamp().mul(CANOPY_SHARE), LEAF_TINT, false)
+    useRoughEnvironment(this.material)
     this.group.name = 'trees'
     this.material.name = 'trees'
     this.glow.name = 'tree-crystals'
@@ -375,7 +393,7 @@ export class Trees implements System {
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) * invCell)))
       const pIdx = pz * PATCHES + px
       buckets[pIdx * SPECIES_COUNT + sp].push(i)
-      if (stems[sp] && !(this.springs && sp === SPECIES.cactus && trees[base + 3] < 1)) stemLists[pIdx].push(i)
+      if (treeContact(sp, trees[base + 3], !!this.springs) === 'solid') stemLists[pIdx].push(i)
     }
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
     const m = new THREE.Matrix4()
@@ -404,7 +422,7 @@ export class Trees implements System {
         const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) * inv255))
         m.compose(p.set(x, y - sink * s, z), q, sc.set(girth, s, girth))
         mesh.setMatrixAt(k, m)
-        if (this.springs && (species === SPECIES.bush || (species === SPECIES.cactus && s < 1))) {
+        if (this.springs && treeContact(species, s, true) === 'spring') {
           const isBush = species === SPECIES.bush
           const height = (isBush ? 1.5 : 5.4) * s
           const radius = (isBush ? 1.1 : 0.42) * girth

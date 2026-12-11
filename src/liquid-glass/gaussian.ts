@@ -1,22 +1,40 @@
-import { Fn, If, clamp, dot, float, mix, rtt, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, clamp, dot, float, mix, rtt, texture, uniform, uv, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 
+import { enableF16, useShaderF16 } from '../core/shaderF16'
 import { glassBlurTaps } from './gaussianKernel'
 
 import { tintAdaptation } from './tintAdaptation'
 
 type N = any
 
+// Compile-time weighted 13-tap display-space Gaussian sum in hardware f16 (weights sum to 1, inputs in [0, 1]).
+const glassBlurSumF16 = wgslFn(`
+fn glassBlurSumF16(${glassBlurTaps.map((_, i) => `t${i} : vec3<f32>`).join(', ')}) -> vec3<f32> {
+  let sum = ${glassBlurTaps.map((t, i) => `vec3<f16>(t${i}) * ${t.weight.toFixed(6)}h`).join(' + ')};
+  return vec3<f32>(sum);
+}
+`)
+
+export interface GlassBlurCull {
+  bounds: N
+  boxes?: N
+  surfaceCount?: N
+}
+
 /** Display-space backdrop. The host supplies the scene colour at a two-point
  * footprint. Both partial-resolution targets are reused until the viewport changes. */
-export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScale?: N, bounds?: N) {
+export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScale?: N, cull?: N | GlassBlurCull) {
+  const bounds: N | undefined = cull && typeof cull === 'object' && 'bounds' in cull ? cull.bounds : cull
+  const boxes: N | undefined = cull && typeof cull === 'object' && 'boxes' in cull ? cull.boxes : undefined
+  const surfaceCount: N | undefined = cull && typeof cull === 'object' && 'surfaceCount' in cull ? cull.surfaceCount : undefined
   const points = viewport.xy.max(vec2(1))
   // 1 / (points / widthScale) === widthScale / points: eliminates one vec2 division per pixel in both blur passes.
   const invSize = (widthScale ? vec2(widthScale) : vec2(1)).div(points)
   function pass(sample: (at: N) => N, horizontalAxis: boolean) {
-    const body = () => {
-      let value: N = null
+    const body = (builder?: N) => {
       const uvCur = uv().toVar()
       const stepScalar = (horizontalAxis ? invSize.x : invSize.y).toVarying(horizontalAxis ? 'vGlassBlurStepX' : 'vGlassBlurStepY')
+      const samples: N[] = []
       for (let i = 0; i < glassBlurTaps.length; i++) {
         const tap = glassBlurTaps[i]
         const at = tap.offset === 0
@@ -24,24 +42,51 @@ export function createGlassGaussian(source: (at: N) => N, viewport: N, widthScal
           : horizontalAxis
             ? vec2(clamp(uvCur.x.add(stepScalar.mul(tap.offset)), 0, 1), uvCur.y)
             : vec2(uvCur.x, clamp(uvCur.y.add(stepScalar.mul(tap.offset)), 0, 1))
-        const term = sample(at).mul(tap.weight)
+        samples.push(sample(at))
+      }
+      if (builder && useShaderF16(builder)) {
+        enableF16(builder)
+        const args: Record<string, N> = {}
+        for (let i = 0; i < samples.length; i++) args[`t${i}`] = samples[i]
+        return glassBlurSumF16(args) as N
+      }
+      let value: N = null
+      for (let i = 0; i < samples.length; i++) {
+        const term = samples[i].mul(glassBlurTaps[i].weight)
         value = value ? value.add(term) : term
       }
       return value ?? vec3(0)
     }
-    if (!bounds) return body()
+    if (!bounds) return Fn((_: unknown[], builder: N) => body(builder))()
     // Skip the 13-tap blur (and 13x ACES tone-mapping in horizontal) outside the active glass
-    // union box + blur kernel reach (48 pt * widthScale + margin). Horizontal extends vertically
-    // so vertical taps near glass edges read exact blurred rows.
-    return Fn(() => {
+    // surfaces + blur kernel reach (48 pt * widthScale + 24 pt margin). Checking individual glass
+    // boxes after the union AABB skips ~65-85% of the blur targets across the open driving center
+    // even when HUD buttons sit in opposite corners of a phone screen.
+    return Fn((_: unknown[], builder: N) => {
       const out = vec3(0).toVar()
       const pixel = uv().mul(points).toVar()
-      const reach = (widthScale ? widthScale.mul(52) : float(52)).add(20).toVar()
+      const reach = (widthScale ? widthScale.mul(52) : float(52)).add(24).toVar()
       const padX = float(24)
       const padY = horizontalAxis ? reach : float(24)
       If(pixel.x.greaterThanEqual(bounds.x.sub(padX)).and(pixel.x.lessThanEqual(bounds.z.add(padX)))
         .and(pixel.y.greaterThanEqual(bounds.y.sub(padY)).and(pixel.y.lessThanEqual(bounds.w.add(padY)))), () => {
-        out.assign(body())
+        if (boxes && surfaceCount) {
+          const hit = float(0).toVar()
+          Loop(surfaceCount, ({ i }: { i: N }) => {
+            const box: N = boxes.element(i)
+            If(box.z.greaterThan(0)
+              .and(abs(pixel.x.sub(box.x)).lessThanEqual(box.z.add(padX)))
+              .and(abs(pixel.y.sub(box.y)).lessThanEqual(box.w.add(padY))), () => {
+              hit.assign(1)
+              Break()
+            })
+          })
+          If(hit.greaterThan(0.5), () => {
+            out.assign(body(builder))
+          })
+        } else {
+          out.assign(body(builder))
+        }
       })
       return out
     })()

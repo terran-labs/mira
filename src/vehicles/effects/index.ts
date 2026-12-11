@@ -1,5 +1,6 @@
 import { headlightLevel } from '../../world/headlightDaylight'
-import { underwaterReachScale, wingScan } from '../../../shared/previewParams'
+import { params } from '../../../shared/params'
+import { rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
@@ -18,13 +19,13 @@ import {activeFogBanks} from '../../world/weather/fogBanks'
 /** The beam's colour (the spot lights', effects/index.ts). */
 const CONE_COLOUR=new T.Color(1,.9965517,.875)
 import * as T from 'three/webgpu'
-import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
+import { addCurvePivots, applyCurve, curveFactor, writeCurvePivot } from '../../world/curve'
 import type {Game,System} from '../../core/Game'
 import {qualityBudget,graphicsLevel} from '../../core/quality'
 import type {Terrain} from '../../world/Terrain'
 import type {TileShiftEvent,Vehicle,VehicleObjectEvents} from '../Vehicle'
 import {ParticleBatch} from './ParticleBatch'
-import {RibbonBatch} from './RibbonBatch'
+import {RibbonBatch,trailAnchor,trailWidthAt} from './RibbonBatch'
 import {dustSprite,fireBodyValue,glowSprite,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
 import {contactFire,contactGasDrift,contactGasLife,contactGasLight,contactGasSize,contactSparks,flameBody,flameHeight,fleckLife,fleckSize,fleckThrow,fleckWind} from '../../fx/params'
 import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
@@ -284,10 +285,20 @@ class EffectWorld implements System {
     // Keep sleeping ribbons registered. The covered draw exposes their live materials on both water halves.
     this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,this.cones,this.conesBeyond,this.pools.mesh,this.pools.beyond,...this.headlamps.meshes])
   }
+  private hasLavaNow(): boolean {
+    if (Number(params.get('terrain.dry')?.value ?? 0) > 0) return false
+    const seaKind = Number(params.get('world.seaKind')?.value ?? 1)
+    const kind = Number(params.get('terrain.kind')?.value ?? 1)
+    return seaKind === 0 || kind === 0
+  }
   // Idle particle parents hide themselves after a draw. Entry and quality preparation
   // must expose both halves even when the camera has no active water surface.
+  // Skip lava-contact batches on non-lava worlds so 8 of 10 planets avoid compiling unused fire/spark pipelines.
   *precompileMeshes(): Iterable<T.Mesh> {
-    for (const batch of [this.dust, this.energy, this.sparks, this.redSparks, this.fire, this.embers, this.crustSparks]) {
+    const batches = this.hasLavaNow()
+      ? [this.dust, this.energy, this.sparks, this.redSparks, this.fire, this.embers, this.crustSparks]
+      : [this.dust, this.energy, this.sparks, this.redSparks]
+    for (const batch of batches) {
       yield batch.mesh
       yield batch.beyond
     }
@@ -333,6 +344,14 @@ class EffectWorld implements System {
     this.fire = batch(this.fire, Math.max(32, Math.floor(all * FIRE_SHARE)), contactWispSprite, true, FLAME_MOTION)
     this.embers = batch(this.embers, Math.max(24, Math.floor(all * EMBER_SHARE)), sparkSprite, true, EMBER_MOTION)
     this.crustSparks = batch(this.crustSparks, Math.max(32, Math.floor(all * SPARK_SHARE)), sparkSprite, true, SPARK_MOTION)
+    const hasLava = this.hasLavaNow()
+    for (const lavaBatch of [this.fire, this.embers, this.crustSparks]) {
+      lavaBatch.skipCoveredWarmup = !hasLava
+      if (!hasLava) {
+        lavaBatch.mesh.visible = false
+        lavaBatch.beyond.visible = false
+      }
+    }
     // Gas and embers lean with the wind, and flecks are carried off by it (lava.fleckWind, set each frame).
     this.fire.windShare=EXHAUST_WIND;this.fire.drift=windDrift;this.embers.windShare=DUST_WIND;this.embers.drift=windDrift;this.crustSparks.drift=windDrift
     // Dust and exhaust lean downwind with the weather; weapon sparks are too brief to. Tyre
@@ -1072,6 +1091,8 @@ class VehicleEffects {
     }
     this.trailing=(this.buggy&&v.wingsOpen&&(!wingScan.value||v.getWingTip(1,tip)))||(v.kind==='jet'&&v.input.special&&speed>(this.trailing?TRAIL_STOP:TRAIL_START))
     if(this.trailing){
+      // The drawn planet's 1 / R while vehicles are bent rigidly (world/curve.ts), else 0.
+      const trailInvR=rigidCurve.value?curveFactor():0
       this.trailStrength=trailFadeIn.value>0?Math.min(1,this.trailStrength+dt/trailFadeIn.value):1
       const lay=this.trailTimer>=TRAIL_INTERVAL/rateScale
       if(lay)this.trailTimer=0
@@ -1085,7 +1106,9 @@ class VehicleEffects {
           if(!v.getWingTip(i?1:-1,tip)){this.hasTip[i]=false;this.tipQuad[i]=-1;continue}
           this.point(tip.x,tip.y,tip.z,tip)
         }else{const t=MK2_FITTINGS.wingTips[i];this.point(t.x,t.y,t.z,tip)}
-        if(this.hasTip[i])this.tipQuad[i]=w.trails.trail(prev,this.tipBorn[i],this.tipAlpha[i],tip,alpha,TRAIL_WIDTH,TRAIL_LIFE,trailColor,this.tipQuad[i])
+        // Laid where the bent ribbon meets the rigidly drawn wingtip at any height (issue 528).
+        trailAnchor(p,tip,trailInvR)
+        if(this.hasTip[i])this.tipQuad[i]=w.trails.trail(prev,this.tipBorn[i],this.tipAlpha[i],tip,alpha,trailWidthAt(TRAIL_WIDTH,tip.y,trailInvR),TRAIL_LIFE,trailColor,this.tipQuad[i])
         if(lay||!this.hasTip[i]){prev.copy(tip);this.tipBorn[i]=w.clock;this.tipAlpha[i]=alpha;this.tipQuad[i]=-1;this.hasTip[i]=true}
       }
     }else this.stopTrails()

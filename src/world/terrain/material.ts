@@ -7,6 +7,7 @@
  *  - crisp sci-fi composite roads (zero painted stripes) and parallel wheel tracks (zero grid diamonds)
  *  - circular biome-matched textured staging surfaces around every materialization pad
  */
+import { RUT_HALF_TRACK } from './ruts'
 import { bankGround } from './lavaBanks'
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
@@ -41,6 +42,7 @@ import {
 import { daylightAt } from '../sky/terminatorNodes'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
+import { useAdaptiveRoughEnvironment } from './vegBlend'
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
@@ -129,6 +131,8 @@ export class RoadField {
   readonly texture = new THREE.DataTexture(this.data, ROAD_TEX_N, ROAD_TEX_N, THREE.RGBAFormat, THREE.UnsignedByteType)
   private hasStyles = false
   private readonly bestD2 = new Float32Array(ROAD_TEX_N * ROAD_TEX_N)
+  private readonly bestTheta = new Float64Array(ROAD_TEX_N * ROAD_TEX_N)
+  private readonly touchedSlots = new Int32Array(ROAD_TEX_N * ROAD_TEX_N)
   private slices: RoadSlice[] = []
   private worldSize = 2048
   private ox = NaN
@@ -413,6 +417,9 @@ export class RoadField {
     const maxD2 = ROAD_FIELD_MAX_DIST * ROAD_FIELD_MAX_DIST
     const d = this.data
     const best = this.bestD2
+    const bestTheta = this.bestTheta
+    const touched = this.touchedSlots
+    let touchedCount = 0
     const spanX = ix1 - ix0 + 1
     if (spanX >= ROAD_TEX_N) {
       for (let iz = iz0; iz <= iz1; iz++) {
@@ -477,34 +484,54 @@ export class RoadField {
         const segInvLen2 = seg.invLen2
         const phase0 = seg.along0 * seg.phaseScale
         const phaseLen = seg.len * seg.phaseScale
-        const pxAxStart = (tx0 + 0.5) * ROAD_TEX_CELL - ax
         const dxInvLen2 = segDx * segInvLen2
         const dzInvLen2 = segDz * segInvLen2
         const tStep = ROAD_TEX_CELL * dxInvLen2
-        const tX0 = pxAxStart * dxInvLen2
+        // Tighten each row's X scan to the exact perpendicular capsule strip |segDz*pxAx - segDx*pzAz| <= R*len.
+        const useStrip = Math.abs(segDz) > 1e-4
+        const invDz = useStrip ? 1 / segDz : 0
+        const rowSlope = segDx * invDz
+        const rowHalf = useStrip ? Math.abs(ROAD_FIELD_MAX_DIST * seg.len * invDz) + ROAD_TEX_CELL : 0
 
         for (let iz = tz0; iz <= tz1; iz++) {
           const pzAz = (iz + 0.5) * ROAD_TEX_CELL - az
-          let tRaw = tX0 + pzAz * dzInvLen2
-          let pxAx = pxAxStart
+          let rx0 = tx0
+          let rx1 = tx1
+          if (useStrip) {
+            const cx = ax + pzAz * rowSlope
+            const c0 = Math.floor((cx - rowHalf) * INV_ROAD_TEX_CELL)
+            const c1 = Math.floor((cx + rowHalf) * INV_ROAD_TEX_CELL)
+            if (c0 > rx0) rx0 = c0
+            if (c1 < rx1) rx1 = c1
+            if (rx0 > rx1) continue
+          }
+          let pxAx = (rx0 + 0.5) * ROAD_TEX_CELL - ax
+          let tRaw = pxAx * dxInvLen2 + pzAz * dzInvLen2
           const row = (iz & ROAD_TEX_MASK) * ROAD_TEX_N
-          for (let ix = tx0; ix <= tx1; ix++, pxAx += ROAD_TEX_CELL, tRaw += tStep) {
+          for (let ix = rx0; ix <= rx1; ix++, pxAx += ROAD_TEX_CELL, tRaw += tStep) {
             const t = tRaw < 0 ? 0 : tRaw > 1 ? 1 : tRaw
             const rx = segDx * t - pxAx
             const rz = segDz * t - pzAz
             const d2 = rx * rx + rz * rz
             const slot = row + (ix & ROAD_TEX_MASK)
-            if (d2 >= best[slot]) continue
+            const prev = best[slot]
+            if (d2 >= prev) continue
+            if (prev === maxD2) touched[touchedCount++] = slot
             best[slot] = d2
-            const dist = Math.sqrt(d2)
-            const theta = phase0 + t * phaseLen
-            const o = slot * 4
-            d[o] = (dist * invMaxDist255 + 0.5) | 0
-            d[o + 1] = (128.5 + 127 * Math.cos(theta)) | 0
-            d[o + 2] = (128.5 + 127 * Math.sin(theta)) | 0
+            bestTheta[slot] = phase0 + t * phaseLen
           }
         }
       }
+    }
+    // Evaluate sqrt, cos, and sin once per winning texel instead of once per overlapping segment.
+    for (let k = 0; k < touchedCount; k++) {
+      const slot = touched[k]
+      const dist = Math.sqrt(best[slot])
+      const theta = bestTheta[slot]
+      const o = slot * 4
+      d[o] = (dist * invMaxDist255 + 0.5) | 0
+      d[o + 1] = (128.5 + 127 * Math.cos(theta)) | 0
+      d[o + 2] = (128.5 + 127 * Math.sin(theta)) | 0
     }
   }
 
@@ -682,6 +709,87 @@ fn steadyHighlightF16(r: f32, nx: vec3<f32>, ny: vec3<f32>, sharpMask: f32, farO
   let rh = f16(r);
   let alpha = rh * rh;
   return f32(min(sqrt(sqrt(alpha * alpha + kernel)), 1.0h));
+}
+`)
+
+const terrainShoreWetEvalF16 = wgslFn(`
+fn terrainShoreWetEvalF16(hIn: f32, bigIn: f32, midIn: f32, fineIn: f32) -> f32 {
+  let h = f16(hIn);
+  let shoreNoise = f16(bigIn) * 0.35h + f16(midIn) * 0.4h + f16(fineIn) * 0.25h;
+  let top = clamp(shoreNoise * 0.5h + 0.5h, 0.0h, 1.0h) * ${(WET_REACH - WET_REACH_LEAST).toFixed(5)}h + ${WET_REACH_LEAST.toFixed(5)}h;
+  let u = clamp((h - top) / (top * ${(1 - WET_FULL_SHARE).toFixed(5)}h), 0.0h, 1.0h);
+  let upper = 1.0h - u * u * (3.0h - 2.0h * u);
+  if (upper <= 0.0h) { return 0.0; }
+  let under = smoothstep(${WET_UNDER_GONE.toFixed(5)}h, ${WET_UNDER_FROM.toFixed(5)}h, h);
+  return f32(pow(upper, ${WET_FEATHER.toFixed(5)}h) * under);
+}
+`)
+
+const terrainPadSignalsF16 = wgslFn(`
+fn terrainPadSignalsF16(
+  dPadIn: f32, bigIn: f32, midIn: f32, fineIn: f32, trackIn: f32, roadFadeIn: f32, nearRoadFadeIn: f32,
+  uPadFeatherIn: f32, uPadMadeIn: vec2<f32>, uPadWornIn: vec2<f32>, uPadShoulderInvSpanIn: f32, uPadEdgeIn: vec2<f32>
+) -> vec4<f32> {
+  let dPad = f16(dPadIn);
+  let big = f16(bigIn);
+  let mid = f16(midIn);
+  let fine = f16(fineIn);
+  let rf = f16(roadFadeIn);
+  let nrf = f16(nearRoadFadeIn);
+  let padRagged = dPad + (big * 0.5h + mid * 0.35h + fine * 0.12h) * f16(uPadFeatherIn);
+  let mT = clamp((padRagged - f16(uPadMadeIn.x)) * f16(uPadMadeIn.y), 0.0h, 1.0h);
+  let padMade = 1.0h - mT * mT * (3.0h - 2.0h * mT);
+  let wT = clamp((padRagged + mid * 0.35h + fine * 0.25h - f16(uPadWornIn.x)) * f16(uPadWornIn.y), 0.0h, 1.0h);
+  let padWorn = 1.0h - wT * wT * (3.0h - 2.0h * wT);
+  let pMask = mix(padMade, padWorn, f16(trackIn)) * rf;
+  let sT = clamp((padRagged - ${(PAD_SURFACE_RADIUS - 2).toFixed(4)}h) * f16(uPadShoulderInvSpanIn), 0.0h, 1.0h);
+  let pShoulder = (1.0h - sT * sT * (3.0h - 2.0h * sT)) * (smoothstep(-0.45h, 0.35h, mid + fine * 0.5h) * 0.45h + 0.55h) * f16(uPadEdgeIn.x) * rf * 0.6h;
+  let pCollar = smoothstep(${(PAD_SURFACE_RADIUS - 1.3).toFixed(4)}h, ${(PAD_SURFACE_RADIUS - 0.5).toFixed(4)}h, dPad)
+    * (1.0h - smoothstep(${(PAD_SURFACE_RADIUS - 0.2).toFixed(4)}h, ${(PAD_SURFACE_RADIUS + 0.4).toFixed(4)}h, dPad)) * nrf * f16(uPadEdgeIn.y);
+  let pSeam = (1.0h - smoothstep(0.025h, 0.095h, abs(dPad - 10.8h))) * nrf;
+  return vec4<f32>(f32(pMask), f32(pShoulder), f32(pCollar), f32(pSeam));
+}
+`)
+
+const terrainRoughnessCoreF16 = wgslFn(`
+fn terrainRoughnessCoreF16(
+  cliffIn: f32, pavedIn: f32, trackIn: f32, curRockIn: f32, curSnowIn: f32, shoreGlossIn: f32
+) -> vec2<f32> {
+  let cliff = f16(cliffIn);
+  let paved = f16(pavedIn);
+  let track = f16(trackIn);
+  let curRock = f16(curRockIn);
+  let curSnow = f16(curSnowIn);
+  let plain = max(0.78h, 0.97h - cliff * 0.1h - paved * 0.16h * (1.0h - track));
+  var zoned = mix(0.9h, 0.52h, curRock) - f16(shoreGlossIn);
+  zoned = mix(zoned, 0.8h, cliff * (1.0h - curRock));
+  if (curSnow > 0.0001h) {
+    zoned = mix(zoned, 0.42h, curSnow * (1.0h - paved));
+  }
+  return vec2<f32>(f32(plain), f32(zoned));
+}
+`)
+
+const terrainGeoRockRoughF16 = wgslFn(`
+fn terrainGeoRockRoughF16(
+  outIn: f32, grainMixIn: f32, shareIn: f32, bedWIn: f32, markZIn: f32, markWIn: f32,
+  bigIn: f32, fineIn: f32, glossIn: f32
+) -> f32 {
+  let patina = smoothstep(0.1h, 0.55h, f16(bigIn) + f16(fineIn) * 0.25h);
+  let rock = clamp(
+    0.86h - f16(bedWIn) * 0.14h - patina * 0.14h + (f16(markZIn) + f16(markWIn)) * 0.1h + f16(grainMixIn) * ${(GRAIN_ROUGHNESS * 0.5).toFixed(5)}h,
+    ${ROUGHNESS_MIN.toFixed(4)}h,
+    ${ROUGHNESS_MAX.toFixed(4)}h,
+  );
+  return f32(mix(f16(outIn), rock - f16(glossIn), f16(shareIn)));
+}
+`)
+
+const terrainWettedRoughF16 = wgslFn(`
+fn terrainWettedRoughF16(rIn: f32, midIn: f32, shoreWetIn: f32) -> f32 {
+  if (shoreWetIn <= 0.001) { return rIn; }
+  let wetR = clamp(f16(midIn) * 0.5h + 0.5h, 0.0h, 1.0h) * ${(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).toFixed(5)}h + ${WET_ROUGHNESS[0].toFixed(5)}h;
+  return f32(mix(f16(rIn), wetR, f16(shoreWetIn)));
 }
 `)
 
@@ -1100,15 +1208,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Wet shores (issue 429, #524, surfaceLook.ts): gradual, multi-scale noise-broken feathering
   // from saturated shore into dry land (0 away from a water sea's edge or on lava/frozen seas).
   const wetOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (wetShoresActive(wetShoresSetting(), glow.value > 0.5, waterSeaFrozen.value === true) ? 1 : 0))
-  const shoreWet: GroundNode = Fn(() => {
+  const shoreWet: GroundNode = Fn((_: unknown[], builder: GroundNode) => {
     const out = float(0).toVar()
     const h = aboveSea.toVar()
     If(wetOn.greaterThan(0.5).and(h.lessThan(WET_REACH)).and(h.greaterThan(WET_UNDER_GONE)), () => {
       const fine = mx_noise_float(p.mul(0.38))
-      const shoreNoise = big.mul(0.35).add(mid.mul(0.4)).add(fine.mul(0.25))
-      const top = shoreNoise.mul(0.5).add(0.5).clamp().mul(WET_REACH - WET_REACH_LEAST).add(WET_REACH_LEAST).toVar()
-      const upper = invHermite(h, top, float(1).div(top.mul(1 - WET_FULL_SHARE))).max(0)
-      out.assign(pow(upper, float(WET_FEATHER)).mul(hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE))))
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        out.assign(terrainShoreWetEvalF16({ hIn: h, bigIn: big, midIn: mid, fineIn: fine }))
+      } else {
+        const shoreNoise = big.mul(0.35).add(mid.mul(0.4)).add(fine.mul(0.25))
+        const top = shoreNoise.mul(0.5).add(0.5).clamp().mul(WET_REACH - WET_REACH_LEAST).add(WET_REACH_LEAST).toVar()
+        const upper = invHermite(h, top, float(1).div(top.mul(1 - WET_FULL_SHARE))).max(0)
+        out.assign(pow(upper, float(WET_FEATHER)).mul(hermite(h, WET_UNDER_GONE, 1 / (WET_UNDER_FROM - WET_UNDER_GONE))))
+      }
     })
     return out
   })().toVar()
@@ -1177,23 +1290,32 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Circular staging apron around every materialization pad (explicitly NOT a road loop).
   // Pad aprons and shoulders vanish past ~36 m (padDist == 1000 on ~99% of terrain pixels);
   // skip all 9 smoothsteps and noise blends outside 50 m.
-  const padSignals = Fn(() => {
+  const padSignals = Fn((_: unknown[], builder: GroundNode) => {
     const out = vec4(0, 0, 0, 0).toVar()
     const dPad = padDist.toVar()
     If(dPad.lessThan(50), () => {
-      const padRagged = dPad.add(big.mul(0.5).add(mid.mul(0.35)).add(fine.mul(0.12)).mul(uPadFeather)).toVar()
-      const padMade = invHermite(padRagged, uPadMade.x, uPadMade.y)
-      const padWorn = invHermite(padRagged.add(mid.mul(0.35)).add(fine.mul(0.25)), uPadWorn.x, uPadWorn.y)
-      const pMask = mix(padMade, padWorn, track).mul(roadFade)
-      // Trodden dust and grit beyond the apron, patchy, gone a feather and a half past its edge.
-      const pShoulder = invHermite(padRagged, PAD_SURFACE_RADIUS - 2, uPadShoulderInvSpan)
-        .mul(hermite(mid.add(fine.mul(0.5)), -0.45, 1.25).mul(0.45).add(0.55))
-        .mul(uPadEdge.x).mul(roadFade).mul(0.6)
-      // Subtle circular pad apron rim and architectural expansion ring (not a road loop).
-      const pCollar = hermite(dPad, PAD_SURFACE_RADIUS - 1.3, 1.25)
-        .mul(invHermite(dPad, PAD_SURFACE_RADIUS - 0.2, 1 / 0.6)).mul(nearRoadFade).mul(uPadEdge.y)
-      const pSeam = invHermite(dPad.sub(10.8).abs(), 0.025, 1 / 0.07).mul(nearRoadFade)
-      out.assign(vec4(pMask, pShoulder, pCollar, pSeam))
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        out.assign(terrainPadSignalsF16({
+          dPadIn: dPad, bigIn: big, midIn: mid, fineIn: fine, trackIn: track, roadFadeIn: roadFade,
+          nearRoadFadeIn: nearRoadFade, uPadFeatherIn: uPadFeather, uPadMadeIn: uPadMade,
+          uPadWornIn: uPadWorn, uPadShoulderInvSpanIn: uPadShoulderInvSpan, uPadEdgeIn: uPadEdge,
+        }))
+      } else {
+        const padRagged = dPad.add(big.mul(0.5).add(mid.mul(0.35)).add(fine.mul(0.12)).mul(uPadFeather)).toVar()
+        const padMade = invHermite(padRagged, uPadMade.x, uPadMade.y)
+        const padWorn = invHermite(padRagged.add(mid.mul(0.35)).add(fine.mul(0.25)), uPadWorn.x, uPadWorn.y)
+        const pMask = mix(padMade, padWorn, track).mul(roadFade)
+        // Trodden dust and grit beyond the apron, patchy, gone a feather and a half past its edge.
+        const pShoulder = invHermite(padRagged, PAD_SURFACE_RADIUS - 2, uPadShoulderInvSpan)
+          .mul(hermite(mid.add(fine.mul(0.5)), -0.45, 1.25).mul(0.45).add(0.55))
+          .mul(uPadEdge.x).mul(roadFade).mul(0.6)
+        // Subtle circular pad apron rim and architectural expansion ring (not a road loop).
+        const pCollar = hermite(dPad, PAD_SURFACE_RADIUS - 1.3, 1.25)
+          .mul(invHermite(dPad, PAD_SURFACE_RADIUS - 0.2, 1 / 0.6)).mul(nearRoadFade).mul(uPadEdge.y)
+        const pSeam = invHermite(dPad.sub(10.8).abs(), 0.025, 1 / 0.07).mul(nearRoadFade)
+        out.assign(vec4(pMask, pShoulder, pCollar, pSeam))
+      }
     })
     return out
   })().toVar()
@@ -1225,7 +1347,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const r = float(0).toVar()
           If(d.lessThan(3.2).and(fade.greaterThan(0.01)), () => {
             const wobble = mx_noise_float(p.mul(0.21)).mul(0.11)
-            const rOff = d.sub(1.3).add(wobble).abs()
+            const rOff = d.sub(RUT_HALF_TRACK).add(wobble).abs()
             r.assign(invHermite(rOff, 0.12, 2).mul(fade))
           })
           const crown = invHermite(d, 0.2, 1 / 0.55)
@@ -1504,7 +1626,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             stoneShade.assign(stone.mul(cob.z.mul(3.7).fract().mul(0.5).add(0.5)))
           })
         })
-        const ruts = invHermite(d.sub(1.55).add(m.mul(0.12)).abs(), 0.25, 1 / 0.45).mul(nearTex).mul(rutFade)
+        const ruts = invHermite(d.sub(RUT_HALF_TRACK).add(m.mul(0.12)).abs(), 0.25, 1 / 0.45).mul(nearTex).mul(rutFade)
         out.assign(vec4(
           slab,
           stoneShade,
@@ -1553,7 +1675,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const verge = invHermite(d.add(m.mul(0.9)).add(f.mul(0.3)), edge + 0.1, 0.4).mul(float(1).sub(pat.z))
         out.assign(vec4(rough, snowOut, 0, verge))
       }).ElseIf(uLook.lessThan(2.5), () => {
-        const trough = invHermite(d.sub(1.65).abs(), 0.34, 1 / 0.32).mul(nearTex).mul(rutFade).toVar()
+        const trough = invHermite(d.sub(RUT_HALF_TRACK).abs(), 0.34, 1 / 0.32).mul(nearTex).mul(rutFade).toVar()
         const polished = hermite(pat.x, 0.7, 1 / 0.16)
         const panel = mix(float(0.62), float(0.3), polished).sub(damp.mul(0.12))
         const rough = mix(mix(mix(panel, float(0.72), trough), float(0.28), pat.w), float(0.9), pat.y)
@@ -2089,6 +2211,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
 
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
+  useAdaptiveRoughEnvironment(material, 0.84)
   const wrapPrePassOutputs = () => {
     material.colorNode = skipInNormalsPrePass(material.colorNode, vec3(0.5))
     material.roughnessNode = skipInNormalsPrePass(material.roughnessNode, float(1))
@@ -2105,6 +2228,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       useSubsurfaceLighting(material, base.snow.mul(float(1).sub(paved)).mul(SNOW_SHARE), SNOW_TINT, true)
     } else {
       material.setupLightingModel = THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
+      delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }
   }
   material.customProgramCacheKey = () => (biomeSnow ? 'terrain-sss' : 'terrain')
@@ -2231,17 +2355,37 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const buildRoughness = (shadedNormal: GroundNode, withGeo = geologyOn, withRouteLook = biomeRouteLook, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withLava = biomeLava, withSnow = biomeSnow) => {
     const curRock = base.rockAmount
     const curSnow = withSnow ? base.snow : float(0)
-    const plain = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
     // Wet ground is glossy: a sheen by the ground's noise where the band is wet, the same roughness elsewhere.
-    const wetted = (r: GroundNode): GroundNode => mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), shoreWet)
-    if (!rich) return steadyHighlight(wetted(plain.sub(gloss)), shadedNormal)
+    const wetted = (r: GroundNode): GroundNode => Fn((_: unknown[], builder: GroundNode) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        return terrainWettedRoughF16({ rIn: r, midIn: mid, shoreWetIn: shoreWet })
+      }
+      return mix(r, mid.mul(0.5).add(0.5).clamp().mul(WET_ROUGHNESS[1] - WET_ROUGHNESS[0]).add(WET_ROUGHNESS[0]), shoreWet)
+    })()
+    if (!rich) {
+      const plain = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
+      return steadyHighlight(wetted(plain.sub(gloss)), shadedNormal)
+    }
     const shoreGloss = withLava ? invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12) : float(0)
-    let zoned: GroundNode = withLava ? mix(float(0.9), float(0.52), curRock).sub(shoreGloss) : mix(float(0.9), float(0.52), curRock)
-    zoned = mix(zoned, float(0.8), cliff.mul(float(1).sub(curRock)))
-    if (withSnow) zoned = mix(zoned, float(0.42), curSnow.mul(float(1).sub(paved)))
+    const roughPair = (Fn((_: unknown[], builder: GroundNode) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        return terrainRoughnessCoreF16({
+          cliffIn: cliff, pavedIn: paved, trackIn: track, curRockIn: curRock,
+          curSnowIn: curSnow, shoreGlossIn: shoreGloss,
+        })
+      }
+      const pl = max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16).mul(float(1).sub(track))))
+      let zn: GroundNode = withLava ? mix(float(0.9), float(0.52), curRock).sub(shoreGloss) : mix(float(0.9), float(0.52), curRock)
+      zn = mix(zn, float(0.8), cliff.mul(float(1).sub(curRock)))
+      if (withSnow) zn = mix(zn, float(0.42), curSnow.mul(float(1).sub(paved)))
+      return vec2(pl, zn)
+    })() as GroundNode).toVar()
+    const plain = roughPair.x
     // Guard road roughness shaping behind paved > 0.001 so ~92% of off-road terrain skips it.
-    const baseZoned = zoned
-    zoned = Fn(() => {
+    const baseZoned = roughPair.y
+    const zoned = Fn(() => {
       const z = baseZoned.toVar()
       const pAmt = (withRouteLook ? legacyPaved : paved).toVar()
       If(pAmt.greaterThan(0.001), () => {
@@ -2284,8 +2428,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     if (!withGeo) return steadyHighlight(wetted(applyMarsRoughness(shipped)), shadedNormal, glintNode)
     // Cliff geology (issue 448): rock takes its beds' roughness, and close ground its grain's.
-    const withGeology = Fn(() => {
+    const withGeology = Fn((_: unknown[], builder: GroundNode) => {
       const out = float(shipped).toVar()
+      const useF16 = useShaderF16(builder)
+      if (useF16) enableF16(builder)
       If(uGeology.greaterThan(0.5), () => {
         If(uGeology.greaterThan(1.5), () => {
           let grainStep = grainMix.mul(GRAIN_ROUGHNESS * 0.5).mul(float(1).sub(paved))
@@ -2296,9 +2442,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(share.greaterThan(0.002), () => {
           // Hard beds a little polished, partings and dust rough, patina glossier, the grain breaking it up.
           const mark = vec4(curGeo.mark).toVar()
-          const patina = hermite(big.add(fine.mul(0.25)), 0.1, 1 / 0.45)
-          const rock: GroundNode = float(0.86).sub(curGeo.bed.w.mul(0.14)).sub(patina.mul(0.14)).add(mark.z.mul(0.1)).add(mark.w.mul(0.1)).add(grainMix.mul(GRAIN_ROUGHNESS * 0.5)).clamp(ROUGHNESS_MIN, ROUGHNESS_MAX)
-          out.assign(mix(out, rock.sub(gloss), share))
+          if (useF16) {
+            out.assign(terrainGeoRockRoughF16({
+              outIn: out, grainMixIn: grainMix, shareIn: share, bedWIn: curGeo.bed.w,
+              markZIn: mark.z, markWIn: mark.w, bigIn: big, fineIn: fine, glossIn: gloss,
+            }))
+          } else {
+            const patina = hermite(big.add(fine.mul(0.25)), 0.1, 1 / 0.45)
+            const rock: GroundNode = float(0.86).sub(curGeo.bed.w.mul(0.14)).sub(patina.mul(0.14)).add(mark.z.mul(0.1)).add(mark.w.mul(0.1)).add(grainMix.mul(GRAIN_ROUGHNESS * 0.5)).clamp(ROUGHNESS_MIN, ROUGHNESS_MAX)
+            out.assign(mix(out, rock.sub(gloss), share))
+          }
         })
         out.assign(out.clamp(0.08, 1))
       })

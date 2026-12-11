@@ -110,8 +110,8 @@ export interface SocketsBuild {
   shockTops: V3[]
 }
 
-export function buildSockets(detail: 0 | 1 | 2, body?: THREE.BufferGeometry[]): SocketsBuild {
-  const surface = body?.length ? Surface.from(body) : undefined
+export function buildSockets(detail: 0 | 1 | 2, body?: THREE.BufferGeometry[] | Surface): SocketsBuild {
+  const surface = body instanceof Surface ? body : body?.length ? Surface.from(body) : undefined
   const paint = new Mesh(), chrome = new Mesh(), lens = new Mesh()
   skidPlate(chrome, detail)
   for (const side of [1, -1]) lamp(chrome, lens, side, detail, surface)

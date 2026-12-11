@@ -1,5 +1,6 @@
 package cc.mira.app
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.GameManager
 import android.content.ActivityNotFoundException
@@ -13,11 +14,15 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.PerformanceHintManager
+import android.os.Process
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
+import android.view.FrameMetrics
 import android.view.View
+import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -49,6 +54,52 @@ class MainActivity : Activity() {
     private val reportWorker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val reportScript by lazy { resources.openRawResource(R.raw.report_bridge).bufferedReader().use { it.readText() } }
+
+    private var frameHints: PerformanceHintManager.Session? = null
+    private var hintTargetNs = 0L
+    private val onFrameMetrics = Window.OnFrameMetricsAvailableListener { _, frame, _ ->
+        val session = frameHints ?: return@OnFrameMetricsAvailableListener
+        // These four stages run on our UI thread. Chromium renderer, GPU and vsync wait time
+        // belong to different work and must not be reported against this thread's target.
+        val input = frame.getMetric(FrameMetrics.INPUT_HANDLING_DURATION)
+        val animation = frame.getMetric(FrameMetrics.ANIMATION_DURATION)
+        val layout = frame.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION)
+        val draw = frame.getMetric(FrameMetrics.DRAW_DURATION)
+        val budget = frame.getMetric(FrameMetrics.DEADLINE)
+        if (budget > 0 && input >= 0 && animation >= 0 && layout >= 0 && draw >= 0) {
+            val work = input + animation + layout + draw
+            if (work > 0) {
+                if (budget != hintTargetNs) {
+                    session.updateTargetWorkDuration(budget)
+                    hintTargetNs = budget
+                }
+                session.reportActualWorkDuration(work)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Game Dashboard can change modes in an overlay while the page stays visible.
+        val mode = MiraNative().gameMode()
+        web.evaluateJavascript("window.dispatchEvent(new Event('mira:gamemode'))", null)
+        val rate = display?.refreshRate ?: return
+        if (rate <= 0) return
+        hintTargetNs = (1_000_000_000.0 / rate).toLong()
+        frameHints = getSystemService(PerformanceHintManager::class.java)
+            ?.createHintSession(intArrayOf(Process.myTid()), hintTargetNs)
+        if (frameHints != null) window.addOnFrameMetricsAvailableListener(onFrameMetrics, main)
+        Log.i(TAG, "resumed gameMode=$mode frameHints=${frameHints != null}")
+    }
+
+    override fun onPause() {
+        frameHints?.let {
+            window.removeOnFrameMetricsAvailableListener(onFrameMetrics)
+            it.close()
+            frameHints = null
+        }
+        super.onPause()
+    }
 
     /** Read-only telemetry. Android injects this interface into every document frame. */
     inner class MiraNative {
@@ -304,8 +355,10 @@ class MainActivity : Activity() {
             }
         }
         setContentView(web)
-        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
-            if (web.canGoBack()) web.goBack() else finish()
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+                navigateBack()
+            }
         }
         web.setOnApplyWindowInsetsListener { view, insets ->
             val cutout = insets.getInsets(WindowInsets.Type.displayCutout())
@@ -340,6 +393,15 @@ class MainActivity : Activity() {
         web.postDelayed(log, 2000)
         web.loadUrl("https://${BuildConfig.HOST}/")
     }
+
+    private fun navigateBack() {
+        if (web.canGoBack()) web.goBack() else finish()
+    }
+
+    // API 31–32 dispatch Back here. Newer devices use the registered predictive Back callback.
+    @SuppressLint("GestureBackNavigation")
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onBackPressed() = navigateBack()
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

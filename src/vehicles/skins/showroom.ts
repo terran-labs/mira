@@ -27,7 +27,7 @@ import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt,
   max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
-  select, sign, sin, time, uniform, uv, varying, vec2, vec3, vec4, wgslFn,
+  renderGroup, select, sign, sin, time, uniform, uv, varying, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
@@ -67,6 +67,27 @@ export const paintCoatTexture = defineParam({ id: 'paint.coatTexture', label: 'P
  * restore reflective glass; shading tier 0 uses a simple transparent tint.
  */
 export const paintCanopy = defineParam({ id: 'paint.forceFieldCanopy', label: 'Force field canopy', group: 'Vehicle paint', scope: 'client', default: true })
+
+/**
+ * Multi-layer metallic paint on the vehicles that ask for it (Omega, issue 532): a mirror-sharp
+ * clear coat over a broader metallic base, the colour deepening toward grazing angles (the flop
+ * of a real metallic), and at the top tier finer, stronger flakes under the coat. Procedural, in
+ * the same draw. In preview: on in beta, off in production until the owner signs it off.
+ */
+export const paintMetallic = defineParam({
+  id: 'paint.metallicClearcoat', label: 'Metallic clear coat paint (Omega)', group: 'Vehicle paint', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** The metallic base's own roughness and metalness, under the coat: a broad, soft sheen. */
+const METALLIC_BASE = { roughness: .42, metalness: .82 }
+/** The coat over it: near a mirror. */
+const METALLIC_COAT_ROUGHNESS = .025
+/** How far the colour deepens at grazing angles (0 none). */
+const METALLIC_FLOP = .5
+/** A paint source drawn as multi-layer metallic: tagged by its vehicle (applySharedPlainShowroom's `metallicPaint`) and switched on. */
+function isMetallicPaint(s: Standard, role: SurfaceRole): boolean {
+  return role === 'paint' && s.userData.metallicPaint === true && paintMetallic.value >= 1
+}
 export const paintGloss = defineParam({ id: 'paint.gloss', label: 'Sky reflection', group: 'Vehicle paint', scope: 'client', default: .42, min: 0, max: 1.5, step: .02 })
 const live = (param: { value: number; def: { id: string } }): N => {
   const node = uniform(param.value)
@@ -602,10 +623,20 @@ const scaleField = (cell: N, invCell: N, relief: N, posFwSq: N, activeMask: N | 
   return { height: etch.x.mul(span).mul(relief).mul(depth).mul(fade), lit, fade, rough: on.mul(float(1).sub(fade)).mul(UNRESOLVED_ROUGHNESS) }
 }
 
-const tyreHeightFn = Fn(([p, nGeomX, fpSq]: [N, N, N]) => {
+/**
+ * Procedural all-terrain tyre tread & sidewall relief strength (0 disables bump tread for pure
+ * sculpted 3D lug geometry so 3D lugs and shader bump never double-stack; 1 enables unified
+ * procedural tread + sidewall relief across the fleet).
+ */
+export const tyreBumpScale = uniform(1.0).setGroup(renderGroup)
+export function setTyreBumpScale(scale: number): void {
+  tyreBumpScale.value = Math.max(0, Math.min(2, Number.isFinite(scale) ? scale : 1))
+}
+
+const tyreHeightFn = Fn(([p, nGeomX, fpSq, bumpScale]: [N, N, N, N]) => {
   const out = float(0).toVar()
   const fade = float(0).toVar()
-  If(fpSq.lessThan(.36), () => {
+  If(bumpScale.greaterThan(0.001).and(fpSq.lessThan(.36)), () => {
     If(fpSq.greaterThan(.0225), () => { fade.assign(invHermite(fpSq.sqrt(), .15, 1 / .45)) }).Else(() => { fade.assign(1) })
   })
   If(fade.greaterThan(0.001), () => {
@@ -615,36 +646,48 @@ const tyreHeightFn = Fn(([p, nGeomX, fpSq]: [N, N, N]) => {
     const angle = atan(p.y, p.z).toVar()
     const anx = abs(nGeomX).toVar()
     const sidewall = float(0).toVar()
-    If(anx.greaterThan(.5), () => {
-      If(anx.lessThan(.85), () => { sidewall.assign(hermite(anx, .5, 1 / .35)) }).Else(() => { sidewall.assign(1) })
+    If(anx.greaterThan(.48), () => {
+      If(anx.lessThan(.84), () => { sidewall.assign(hermite(anx, .48, 1 / .36)) }).Else(() => { sidewall.assign(1) })
     })
     const tread = float(0).toVar()
     const ribs = float(0).toVar()
-    // Skip tread fract/smoothsteps on pure sidewalls and skip sin(96*angle) on pure treads.
+    // Unified all-terrain tread blocks: dual circumferential channels, staggered interlocking
+    // crown & aggressive shoulder blocks, plus subtle traction sipes (skipped on pure sidewalls).
     If(sidewall.lessThan(0.999), () => {
       const ax = abs(p.x).mul(invRSafe).toVar()
-      If(ax.greaterThan(.02), () => {
-        const lug = abs(fract(angle.mul(26 / (Math.PI * 2)).add(ax.mul(1.6))).sub(.5)).toVar()
-        If(lug.greaterThan(.1), () => {
-          const lugH = float(1).toVar()
-          If(lug.lessThan(.2), () => { lugH.assign(hermite(lug, .1, 10)) })
-          const axH = float(1).toVar()
-          If(ax.lessThan(.07), () => { axH.assign(hermite(ax, .02, 20)) })
-          tread.assign(lugH.mul(axH))
-        })
+      const sideSign = select(p.x.greaterThanEqual(0), float(1), float(-1))
+      // Stagger left/right halves by half a pitch and separate outer shoulder blocks from center ribs.
+      const isShoulder = ax.greaterThan(0.22)
+      const pitchMul = select(isShoulder, float(20 / (Math.PI * 2)), float(26 / (Math.PI * 2)))
+      const phase = angle.mul(pitchMul).add(ax.mul(select(isShoulder, float(0.85), float(1.45)))).add(sideSign.mul(0.25))
+      const lug = abs(fract(phase).sub(.5)).toVar()
+      // Two crisp circumferential water-evacuation grooves (center & mid-shoulder).
+      const gCenter = hermite(ax, 0.018, 28)
+      const gMid = float(1).sub(hermite(abs(ax.sub(0.205)), 0.016, 45).oneMinus())
+      const grooveMask = gCenter.mul(gMid).toVar()
+      If(lug.greaterThan(.09).and(grooveMask.greaterThan(0.01)), () => {
+        const lugH = float(1).toVar()
+        If(lug.lessThan(.19), () => { lugH.assign(hermite(lug, .09, 10)) })
+        // Micro transverse siping across each lug crown for crisp close-up rubber texture.
+        const sipe = float(1).sub(float(0.14).mul(hermite(abs(fract(phase.mul(2)).sub(0.5)), 0.05, 16).oneMinus()))
+        tread.assign(lugH.mul(grooveMask).mul(sipe).mul(select(isShoulder, float(1.18), float(0.95))))
       })
     })
+    // Sidewall: clean smooth rubber with subtle molded bead ring and curved upper-shoulder buttress lugs (no sunburst stripes).
     If(sidewall.greaterThan(0.001), () => {
-      ribs.assign(sin(angle.mul(96)).mul(.5).add(.5).mul(.25))
+      const shoulderBand = invHermite(anx, 0.64, 1 / 0.28)
+      const buttress = hermite(abs(fract(angle.mul(20 / (Math.PI * 2))).sub(0.5)), 0.14, 6).mul(shoulderBand).mul(0.62)
+      const beadRing = sin(radius.mul(52)).mul(.5).add(.5).mul(.055)
+      ribs.assign(max(buttress, beadRing))
     })
-    out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.035)).mul(fade))
+    out.assign(mix(tread, ribs, sidewall).mul(radius.mul(.042)).mul(fade).mul(bumpScale))
   })
   return out
-}, { p: 'vec3', nGeomX: 'float', fpSq: 'float', return: 'float' })
+}, { p: 'vec3', nGeomX: 'float', fpSq: 'float', bumpScale: 'float', return: 'float' })
 
 const tyreHeightF16 = wgslFn(`
-fn tyreHeightF16(p : vec3<f32>, nGeomX : f32, fpSq : f32) -> f32 {
-  if (fpSq >= 0.36) { return 0.0; }
+fn tyreHeightF16(p : vec3<f32>, nGeomX : f32, fpSq : f32, bumpScale : f32) -> f32 {
+  if (bumpScale <= 0.001 || fpSq >= 0.36) { return 0.0; }
   var fade : f16 = 1.0h;
   if (fpSq > 0.0225) {
     let t = clamp(f16((sqrt(fpSq) - 0.15) * (1.0 / 0.45)), 0.0h, 1.0h);
@@ -657,9 +700,9 @@ fn tyreHeightF16(p : vec3<f32>, nGeomX : f32, fpSq : f32) -> f32 {
   let angle = atan2(p.y, p.z);
   let anx = abs(f16(nGeomX));
   var sidewall : f16 = 0.0h;
-  if (anx > 0.5h) {
-    if (anx < 0.85h) {
-      let s = clamp((anx - 0.5h) * 2.8571429h, 0.0h, 1.0h);
+  if (anx > 0.48h) {
+    if (anx < 0.84h) {
+      let s = clamp((anx - 0.48h) * 2.7777778h, 0.0h, 1.0h);
       sidewall = s * s * (3.0h - s * 2.0h);
     } else {
       sidewall = 1.0h;
@@ -669,42 +712,53 @@ fn tyreHeightF16(p : vec3<f32>, nGeomX : f32, fpSq : f32) -> f32 {
   var ribs : f16 = 0.0h;
   if (sidewall < 0.999h) {
     let axF = abs(p.x) * invRSafe;
-    if (axF > 0.02) {
-      let lug = abs(f16(fract(angle * 4.1380285 + axF * 1.6)) - 0.5h);
-      if (lug > 0.1h) {
-        var lugH : f16 = 1.0h;
-        if (lug < 0.2h) {
-          let u = clamp((lug - 0.1h) * 10.0h, 0.0h, 1.0h);
-          lugH = u * u * (3.0h - u * 2.0h);
-        }
-        var axH : f16 = 1.0h;
-        let ax = f16(axF);
-        if (ax < 0.07h) {
-          let u = clamp((ax - 0.02h) * 20.0h, 0.0h, 1.0h);
-          axH = u * u * (3.0h - u * 2.0h);
-        }
-        tread = lugH * axH;
+    let isSh = axF > 0.22;
+    let pitchMul = select(4.1380285, 3.1830989, isSh);
+    let skew = select(1.45, 0.85, isSh);
+    let sideSign = select(-0.25, 0.25, p.x >= 0.0);
+    let phase = angle * pitchMul + axF * skew + sideSign;
+    let lug = abs(f16(fract(phase)) - 0.5h);
+    let gCu = clamp(f16((axF - 0.018) * 28.0), 0.0h, 1.0h);
+    let gC = gCu * gCu * (3.0h - gCu * 2.0h);
+    let gMu = clamp(f16((abs(axF - 0.205) - 0.016) * 45.0), 0.0h, 1.0h);
+    let gM = gMu * gMu * (3.0h - gMu * 2.0h);
+    let grooveMask = gC * gM;
+    if (lug > 0.09h && grooveMask > 0.01h) {
+      var lugH : f16 = 1.0h;
+      if (lug < 0.19h) {
+        let u = clamp((lug - 0.09h) * 10.0h, 0.0h, 1.0h);
+        lugH = u * u * (3.0h - u * 2.0h);
       }
+      let spU = clamp((abs(f16(fract(phase * 2.0)) - 0.5h) - 0.05h) * 16.0h, 0.0h, 1.0h);
+      let sipe = 1.0h - 0.14h * (1.0h - spU * spU * (3.0h - spU * 2.0h));
+      let gain = select(0.95h, 1.18h, isSh);
+      tread = lugH * grooveMask * sipe * gain;
     }
   }
   if (sidewall > 0.001h) {
-    ribs = (f16(sin(angle * 96.0)) * 0.5h + 0.5h) * 0.25h;
+    let shU = clamp((anx - 0.64h) * 3.5714286h, 0.0h, 1.0h);
+    let shBand = 1.0h - shU * shU * (3.0h - shU * 2.0h);
+    let bL = clamp((abs(f16(fract(angle * 3.1830989)) - 0.5h) - 0.14h) * 6.0h, 0.0h, 1.0h);
+    let buttress = bL * bL * (3.0h - bL * 2.0h) * shBand * 0.62h;
+    let beadRing = (f16(sin(f32(radius) * 52.0)) * 0.5h + 0.5h) * 0.055h;
+    ribs = max(buttress, beadRing);
   }
-  return f32(mix(tread, ribs, sidewall) * radius * 0.035h * fade);
+  return f32(mix(tread, ribs, sidewall) * radius * 0.042h * fade) * bumpScale;
 }
 `)
 
 const evalTyreHeight = (p: N, nGeomX: N, fpSq: N): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
     enableF16(builder)
-    return tyreHeightF16({ p, nGeomX, fpSq })
+    return tyreHeightF16({ p, nGeomX, fpSq, bumpScale: tyreBumpScale })
   }
-  return tyreHeightFn(p, nGeomX, fpSq)
+  return tyreHeightFn(p, nGeomX, fpSq, tyreBumpScale)
 })()
 
 /**
- * Tyre relief in the wheel's own frame (axle along x): chevron lugs across the tread, a centre
- * groove, and fine radial ribs on the sidewall. Returns metres.
+ * Unified Option A Hybrid tyre relief in the wheel's own frame (axle along x): dual
+ * circumferential channels, staggered all-terrain blocks with sipes on the crown, and a smooth
+ * vulcanized sidewall with subtle bead ring and upper-shoulder buttresses. Returns metres.
  */
 function tyreHeight(activeMask: N | null): N {
   // Geometry attributes stay in the wheel frame; local nodes include instance transforms.
@@ -1054,7 +1108,8 @@ function ensureZeroSurfaceId(geometry: T.BufferGeometry): void {
 function canUseSinglePalette(
   source: Standard, role: SurfaceRole, mesh: T.Mesh, own: N | null, accent: T.Color | null, instanced: boolean,
 ): boolean {
-  if (instanced || mesh instanceof T.InstancedMesh) return false
+  if (instanced) return false
+  if ((mesh as Partial<T.InstancedMesh>).instanceColor) return false
   if (own && !standardEmission.has(own)) return false
   if (source.transparent || source.flatShading) return false
   if (role === 'canopy' || role === 'glass' || role === 'glow' || role === 'tyre' || role === 'track') return false
@@ -1116,7 +1171,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       }
     })
   }
-  const hasScale = sources.some((s, i) => scaleCellOf(s, roles[i]) > 0)
+  const useMergedPalette = merged && canUseMergedPalette(sources, roles, accent)
+  const hasScale = useMergedPalette || sources.some((s, i) => scaleCellOf(s, roles[i]) > 0)
   // Flakes and the colour flip are drawn on paint and accent only. A surface with neither (glass,
   // tyres, chrome) builds at tier 3 exactly the shader it builds at tier 2, without the flake code
   // it could never run: the same shader, so the same pixels to the bit, where code that is never
@@ -1132,9 +1188,13 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   let groove: N = float(1), trackAo: N = float(1), track: { height: N; raised: N; sidewall: N; kevlar: N; fade: N } | null = null
   const heights = new Map<string, N>(), scales = new Map<string, ScaleField>()
   let roughness: N
-  if (merged && canUseMergedPalette(sources, roles, accent)) {
+  let paletteMetalMask: N | null = null
+  const hasMetallic = tier >= 2 && sources.some((s, i) => isMetallicPaint(s, roles[i]))
+  if (useMergedPalette) {
     // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh (and eligible single-surface
-    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, hasScale).
+    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, hasMetallic, flaky).
+    // Hex scales (sc.x == 0) are zero-cost runtime-guarded per slot, so flat noScales parts
+    // (Wheel_Caliper, Cyber/Omega bodies, wheel rotors) and scaled parts share one pipeline.
     material.userData.mergedPalette = true
     const MATS = MERGED_PALETTE_SLOTS / 4
     const crMats = Array.from({ length: MATS }, () => new T.Matrix4())
@@ -1147,14 +1207,17 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       const count = Math.min(list.length, MERGED_PALETTE_SLOTS)
       for (let i = 0; i < count; i++) {
         const s = list[i], md = meta[i], lk = md.look
+        const metal = tier >= 2 && isMetallicPaint(s, md.role)
         const m = i >> 2, o = (i & 3) << 2
         const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
-        cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b; cre[o + 3] = md.own ? s.roughness : lk.roughness
+        cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b
+        cre[o + 3] = metal ? METALLIC_BASE.roughness : (md.own ? s.roughness : lk.roughness)
         const ei = s.emissiveIntensity
-        eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei; eme[o + 3] = md.own ? s.metalness : lk.metalness
-        cte[o] = md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat
-        cte[o + 1] = md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS
-        cte[o + 2] = md.flake; cte[o + 3] = 0
+        eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei
+        eme[o + 3] = metal ? METALLIC_BASE.metalness : (md.own ? s.metalness : lk.metalness)
+        cte[o] = metal ? 1 : (md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat)
+        cte[o + 1] = metal ? METALLIC_COAT_ROUGHNESS : (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS)
+        cte[o + 2] = md.flake; cte[o + 3] = metal ? 1 : 0
         sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = 0
       }
       for (let i = count; i < MERGED_PALETTE_SLOTS; i++) {
@@ -1180,18 +1243,15 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     metalness = em.w
     coat = ct.x
     coatRoughness = ct.y
-    if (hasScale) {
-      const sc: N = paletteSum(scMats.map(mat => uniform(mat).onObjectUpdate(() => mat)), w)
-      // Slot layout: cell, 1 / cell, relief, unused (it held the scale lean until #503).
-      const field = scaleField(sc.x, sc.y, sc.z, posFwSq!, null)
-      height = field.height
-      lit = field.lit
-      roughness = cr.w.add(field.rough)
-      heights.set('palette', height)
-      scales.set('palette', { height, lit, fade: float(1), rough: field.rough })
-    } else {
-      roughness = cr.w
-    }
+    if (hasMetallic) paletteMetalMask = ct.w
+    const sc: N = paletteSum(scMats.map(mat => uniform(mat).onObjectUpdate(() => mat)), w)
+    // Slot layout: cell, 1 / cell, relief, unused (it held the scale lean until #503).
+    const field = scaleField(sc.x, sc.y, sc.z, posFwSq!, null)
+    height = field.height
+    lit = field.lit
+    roughness = cr.w.add(field.rough)
+    heights.set('palette', height)
+    scales.set('palette', { height, lit, fade: float(1), rough: field.rough })
   } else {
   sources.forEach((source, i) => {
     const role = roles[i], look = LOOK[role]
@@ -1317,6 +1377,35 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     roughness = roughnessAdd ? baseRoughness.add(roughnessAdd) : baseRoughness
   }
   }
+  // Multi-layer metallic (paint.metallicClearcoat): from the clear coat tier up, the masked paint
+  // surfaces trade the etched lacquer's single response for a broad metallic base lobe under a
+  // mirror-sharp coat, and deepen toward grazing angles. Any player colour: the flop squares it,
+  // which darkens and saturates whatever hue it is.
+  const metalMask: N | null = paletteMetalMask ?? (tier >= 2 ? sources.reduce<N | null>((acc, src, i) => isMetallicPaint(src, roles[i]) ? (acc ? acc.add(masks[i]) : masks[i]) : acc, null) : null)
+  if (metalMask) {
+    const m = metalMask.toVar()
+    if (!paletteMetalMask) {
+      roughness = mix(roughness, METALLIC_BASE.roughness, m)
+      metalness = mix(metalness, METALLIC_BASE.metalness, m)
+      coat = mix(coat, 1, m)
+      coatRoughness = mix(coatRoughness, METALLIC_COAT_ROUGHNESS, m)
+    }
+    color = Fn(([base, k]: [N, N], builder: N) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        return metallicFlopF16({ baseIn: base, kIn: k, ndotvIn: dot(normalView, positionViewDirection) })
+      }
+      const out = vec3(base).toVar()
+      If(k.greaterThan(0.001), () => {
+        const g = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0).toVar()
+        const flop = g.mul(g.sqrt()).mul(METALLIC_FLOP).mul(k)
+        // Face: a touch brighter head on; flop: the colour squared (deeper, more saturated).
+        const face = base.mul(float(1.06))
+        out.assign(mix(face, base.mul(base).mul(1.35).min(base), flop))
+      })
+      return out
+    })(color, m)
+  }
   if (heights.size) height = height.toVar()
   if (scales.size) lit = lit.toVar()
   // The relief's base normal. For an opaque part it is the geometry's normal times faceDirection,
@@ -1333,7 +1422,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Off (0) for a vehicle wearing these materials as tier 2: a remote vehicle, or any vehicle at
     // a tier 2 level once tier 3 has been asked for (programTier). Times 1 for tier 3 itself.
     const flakesOn: N = perObjectFloat(1, paint => paint.look?.flakes)
-    const flakeAmt = paintControls().flakes.mul(flake).mul(flakesOn)
+    // Metallic paint's flakes stand a little stronger, as the basecoat's aluminium does.
+    const flakeAmt = paintControls().flakes.mul(flake).mul(flakesOn).mul(metalMask ? float(1).add(metalMask.mul(.6)) : 1)
     normal = Fn(([base, amt]: [N, N]) => {
       const out = vec3(base).toVar()
       If(amt.greaterThan(0.001), () => {
@@ -1350,7 +1440,11 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Colour flip: toward grazing angles the paint shifts to its neighbouring hue, the
     // deeper indigo that the 2011 body shows where it turns away from the camera.
     // Skip dot/sqrt/blend on chrome, frame, tyre, lamp, and trim sub-meshes where flip is 0.
-    color = Fn(([baseColor, f]: [N, N]) => {
+    color = Fn(([baseColor, f]: [N, N], builder: N) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        return paintFlipF16({ baseIn: baseColor, fIn: f, ndotvIn: dot(normalView, positionViewDirection) })
+      }
       const out = vec3(baseColor).toVar()
       If(f.greaterThan(0.001), () => {
         const gBase = float(1).sub(abs(dot(normalView, positionViewDirection))).max(0).toVar()
@@ -1446,8 +1540,54 @@ const accentOf = (source: Standard, accent: T.Color | null): N => perObject(acce
 
 /** Strength of the canopy's own light, for our tone mapped frame. */
 const CANOPY_GAIN = 5
+
+/**
+ * From the driver's seat the canopy is clear (#213), so the cockpit can feel open air. A faint
+ * band of the field's light along its lower rim, where it meets the body, keeps the shield there
+ * without crossing the view (issue 526): this much of the outside's grazing rim light, 0 for none.
+ */
+export const canopyInsideRim = defineParam({
+  id: 'paint.canopyInsideRim', label: 'Cockpit canopy lower rim glow (from inside)', group: 'Vehicle paint', scope: 'client',
+  default: .35, min: 0, max: 1.5, step: .05,
+})
+/** Share of the canopy's height, from its lowest point, the inside rim glow fades over. */
+const INSIDE_RIM_BAND = .2
+const insideRimU = uniform(canopyInsideRim.def.default as number).setGroup(renderGroup).onRenderUpdate(() => canopyInsideRim.value)
+/** The canopy mesh's lowest point and 1 / its height, in its own frame, from its bounding box. */
+const canopyHeightRange = uniform(new T.Vector2(0, 1)).onObjectUpdate(({ object }) => {
+  const g = (object as T.Mesh | undefined)?.geometry
+  const v = canopyRangeScratch
+  if (!g) return v.set(0, 1)
+  if (!g.boundingBox) g.computeBoundingBox()
+  const b = g.boundingBox!
+  return v.set(b.min.y, 1 / Math.max(1e-3, b.max.y - b.min.y))
+})
+const canopyRangeScratch = new T.Vector2()
 /** How much of the scene behind it the brightest parts of the canopy hold back. */
 const CANOPY_COVER = .55
+
+const metallicFlopF16 = wgslFn(`
+fn metallicFlopF16(baseIn: vec3<f32>, kIn: f32, ndotvIn: f32) -> vec3<f32> {
+  if (kIn <= 0.001) { return baseIn; }
+  let base = vec3<f16>(baseIn);
+  let g = max(1.0h - abs(f16(ndotvIn)), 0.0h);
+  let flop = g * sqrt(g) * ${METALLIC_FLOP.toFixed(5)}h * f16(kIn);
+  let face = base * 1.06h;
+  let deep = min(base * base * 1.35h, base);
+  return vec3<f32>(mix(face, deep, flop));
+}
+`)
+
+const paintFlipF16 = wgslFn(`
+fn paintFlipF16(baseIn: vec3<f32>, fIn: f32, ndotvIn: f32) -> vec3<f32> {
+  if (fIn <= 0.001) { return baseIn; }
+  let base = vec3<f16>(baseIn);
+  let g = max(1.0h - abs(f16(ndotvIn)), 0.0h);
+  let grazing = g * g * sqrt(g);
+  let shifted = base.zxy * 0.35h + base * 0.45h;
+  return vec3<f32>(mix(base, shifted, grazing * 0.6h * f16(fIn)));
+}
+`)
 
 const canopyStrengthF16 = wgslFn(`
 fn canopyStrengthF16(
@@ -1535,6 +1675,15 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   const canopyTint: N = glowTint(accentOf(source, accent), .34).mul(CANOPY_GAIN)
   // faceDirection is 1 on the outside and -1 seen from within.
   const isOutside = faceDirection.greaterThan(0)
+  // From inside: only the lowest INSIDE_RIM_BAND of the canopy glows, brightest where it meets
+  // the body and where the view grazes it, so the band reads as the field's edge and nothing
+  // lies across the windscreen's middle (issue 526). No lattice, no sweep.
+  const insideRim = () => {
+    const up = positionLocal.y.sub(canopyHeightRange.x).mul(canopyHeightRange.y).toVar()
+    const band = invHermite(up, 0, 1 / INSIDE_RIM_BAND)
+    const graze = float(1).sub(clamp(abs(dot(normalView, positionViewDirection)), 0, 1))
+    return band.mul(graze.mul(.75).add(.25)).mul(insideRimU).mul(.6)
+  }
   let strength: N
   if (tier === 1) {
     strength = Fn(() => {
@@ -1544,7 +1693,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
         const rBase = float(1).sub(facing).toVar()
         const rim = rBase.mul(rBase).mul(rBase.sqrt())
         out.assign(rim.mul(1.1).add(.07))
-      })
+      }).Else(() => { out.assign(insideRim()) })
       return out
     })().toVar()
   } else {
@@ -1589,7 +1738,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
           })
           out.assign(rim.mul(1.1).add(latticeBand).add(.06))
         }
-      })
+      }).Else(() => { out.assign(insideRim()) })
       return out
     })() as N).toVar()
   }
@@ -1718,7 +1867,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
   }
   const roles = sources.map(m => roleOf(m, meshName))
   if (merged && tier > 0 && canUseMergedPalette(sources, roles, accent)) {
-    let hasCoat = false, hasScale = false
+    let hasCoat = false, hasMetallic = false
     for (let i = 0; i < sources.length; i++) {
       const m = sources[i], role = roles[i]
       const own = m instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
@@ -1726,11 +1875,11 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       void m.roughness; void m.metalness
       const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
       if (effCoat > 0) hasCoat = true
-      if (scaleCellOf(m, role) > 0) hasScale = true
+      if (tier >= 2 && isMetallicPaint(m, role)) hasMetallic = true
     }
     const m = sources[0]
     return [
-      tier, `merged${MERGED_PALETTE_SLOTS}`, tier >= 2 && hasCoat ? 'p' : 's', hasScale ? 'sc' : 'flat',
+      tier, `merged${MERGED_PALETTE_SLOTS}`, tier >= 2 && hasCoat ? 'p' : 's', hasMetallic ? 'mp' : '',
       tier === 3 && roles.some(role => role === 'paint' || role === 'accent') ? 'fl' : '',
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
@@ -1753,12 +1902,12 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       const lookKey = cell > 0 ? 'sc' : (role === 'tyre' || role === 'track' ? role : 'flat')
       const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
       return [
-        lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '',
+        lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '',
         role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
       ].join(':')
     }
     return [
-      role, m.userData.noScales === true ? 'nosc' : '', effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
+      role, m.userData.noScales === true ? 'nosc' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '', effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
       m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
     ].join(':')
   })
@@ -2194,8 +2343,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   }
   const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; placed = true; refresh(); stepWarm() })
   const unsubscribe = params.onChange(id => {
-    if (id === paintCanopy.def.id) {
-      // The switch changes which material a canopy gets, so the built tiers are stale.
+    if (id === paintCanopy.def.id || id === paintMetallic.def.id) {
+      // The switch changes which material a canopy or metallic paint gets, so the built tiers are stale.
       use(0)
       lastBoundTier = -1
       endWarm('cancelled'); releaseKept(); warmedTier = -1; warmedLevel = -1

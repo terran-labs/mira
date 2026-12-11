@@ -50,17 +50,19 @@ export function sampleCompositeCloud(
     const quick = volume.sample(p).level(float(0)).toVar()
     const out = vec4(0).toVar()
     If(quick.a.greaterThan(0.0005).or(max(quick.r, max(quick.g, quick.b)).greaterThan(0.0005)), () => {
+      sharedView?.ensureDepth?.()
+      const readDepth = (at: N) => sharedView?.sampleDepth ? sharedView.sampleDepth(at) : depth.sample(at).level(float(0)).r
       const size = vec2(volume.size()).toVar()
       const invSize = vec2(1).div(size).toVar()
       const pixel = p.mul(size).sub(0.5).toVar(), cell = floor(pixel).toVar(), fraction = pixel.sub(cell).toVar()
-      const d0 = (centerDepth ?? depth.sample(p).level(float(0)).r).toVar()
+      const d0 = (centerDepth ?? readDepth(p)).toVar()
       const u0 = cell.x.add(0.5).mul(invSize.x).toVar(), u1 = u0.add(invSize.x).toVar()
       const v0 = cell.y.add(0.5).mul(invSize.y).toVar(), v1 = v0.add(invSize.y).toVar()
       const tap00 = vec2(u0, v0), tap10 = vec2(u1, v0), tap01 = vec2(u0, v1), tap11 = vec2(u1, v1)
-      const d00 = depth.sample(tap00).level(float(0)).r.toVar()
-      const d10 = depth.sample(tap10).level(float(0)).r.toVar()
-      const d01 = depth.sample(tap01).level(float(0)).r.toVar()
-      const d11 = depth.sample(tap11).level(float(0)).r.toVar()
+      const d00 = readDepth(tap00).toVar()
+      const d10 = readDepth(tap10).toVar()
+      const d01 = readDepth(tap01).toVar()
+      const d11 = readDepth(tap11).toVar()
       // Interior cloud pixels entirely over open sky have identical depth across all 5 samples:
       // all bilateral compatibility weights are 1, so the hardware bilinear sample is exact.
       const sky0 = d0.greaterThanEqual(0.99995).toVar()
@@ -82,13 +84,16 @@ export function sampleCompositeCloud(
         }
         const fx1 = float(1).sub(fraction.x).toVar(), fy1 = float(1).sub(fraction.y).toVar()
         const sum = vec4(0).toVar(), weights = float(0).toVar()
-        const taps: [N, N, N, N][] = [
-          [tap00, d00, fx1, fy1],
-          [tap10, d10, fraction.x, fy1],
-          [tap01, d01, fx1, fraction.y],
-          [tap11, d11, fraction.x, fraction.y],
-        ]
-        for (const [tap, td, wx, wy] of taps) {
+        // Evaluate all 4 bilateral taps through one Loop body instead of unrolling 4 full copies
+        // of getViewPosition + length + smoothstep into the full-res RenderPipeline fragment shader.
+        Loop(4, ({ i }) => {
+          const i0 = i.equal(0)
+          const i1 = i.equal(1)
+          const i2 = i.equal(2)
+          const tap = select(i0, tap00, select(i1, tap10, select(i2, tap01, tap11))).toVar()
+          const td = select(i0, d00, select(i1, d10, select(i2, d01, d11))).toVar()
+          const wx = select(i0.or(i2), fx1, fraction.x)
+          const wy = select(i0.or(i1), fy1, fraction.y)
           const compatible = float(0).toVar()
           const tapSky = td.greaterThanEqual(0.99995).toVar()
           // Never blend open-sky cloud taps onto foreground terrain pixels or vice versa (#509).
@@ -108,7 +113,7 @@ export function sampleCompositeCloud(
             const weight = wx.mul(wy).mul(compatible).toVar()
             sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
           })
-        }
+        })
         // The volume is premultiplied: fade its colour and opacity together so submersion
         // cannot leave a bright cloud painted over the water fog. Guard zero-weight edge notches
         // on sky silhouette pixels while keeping zero bleed on foreground terrain (#509).

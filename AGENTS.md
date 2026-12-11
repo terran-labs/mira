@@ -55,6 +55,19 @@ In practice:
   cushion or downwash. A new vehicle implements `getWaterWheels` and gets every water and lava
   effect. Held by `tests/water/vehicle-water-fx.test.ts`, which covers every registered vehicle and
   configuration on its own.
+- **Fleet-Wide Tire Standard, Option A Hybrid (10 December 2026, `#451`):** every wheeled vehicle
+  (Buggy, Omega, Cyber and future wheeled builds) follows Option A Hybrid with zero double-stacking.
+  Never stack sculpted 3D crown tread lugs on top of the procedural `tyre` bump shader on the same
+  surface (`tyreBumpScale = 1.0` default in `src/vehicles/skins/showroom.ts`). Road and standard
+  tires use a smooth tire carcass plus the unified procedural `tyre` TSL shader (dual circumferential
+  channels, staggered all-terrain blocks, sipes, and smooth vulcanized sidewall with subtle bead
+  ring and upper-shoulder buttresses across f32 and f16 tiers). Heavy off-road tires (Behemoth,
+  Cyber Leviathan, and future off-road builds) add macro 3D outer-shoulder buttress lugs strictly on
+  the outer sidewall shoulder to break the silhouette while keeping a smooth crown driven by the
+  unified procedural `tyre` shader. Distant LOD1 and LOD2 builds drop all lug geometry to plain
+  smooth wheels or cylinders within the 2,500 / 500 triangle budgets. Held by
+  `tests/vehicles2/fleet-tire-standard.test.ts` and mirrored in `src/vehicles/PATTERN.md` Rule 10
+  and `docs/ART-STYLE.md`.
 
 Worked examples: the terrain and its roads, the sky and its scattering, vehicle engine
 voices (`src/audio/`), the lobby starfield and nebula (`src/ui/Starfield.ts`), the Mira

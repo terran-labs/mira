@@ -22,6 +22,7 @@ import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
+import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
@@ -30,7 +31,7 @@ import { BenthicReef } from './BenthicReef'
 import { SeabedLife } from './SeabedLife'
 import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
-import { worldSpringCaves } from './springCaveLayout'
+import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
 import { nearCavern } from './caves/cavernLayout'
@@ -169,6 +170,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly volcanics: Volcanics
   private readonly trees: Trees
   private readonly monument: Monument
+  private readonly spaceBases: SpaceBaseSystem
   private readonly spawnPad: MaterializationPad
   private readonly benthic: BenthicReef
   private readonly seabed: SeabedLife
@@ -257,6 +259,7 @@ export class ProceduralTerrain implements Terrain {
           const daylight = Math.max(0, Math.min(1, this.sunDirScratch.y * 5))
           this.look.setSun(this.sunDirScratch, daylight)
           this.clip?.look.setSun(this.sunDirScratch, daylight)
+          this.spaceBases?.setDaylight(daylight)
         }
       }
     }
@@ -275,6 +278,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
+    this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera), 'Space bases')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera), 'Benthic reef')
     this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look), 'Seabed life')
@@ -427,6 +431,7 @@ export class ProceduralTerrain implements Terrain {
     this.seabed.syncColliders(px, pz)
     this.trees.syncColliders(px, pz)
     this.monument.syncColliders(px, pz)
+    this.spaceBases.syncColliders(px, pz)
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
     this.caves.syncColliders(px, pz)
@@ -758,6 +763,7 @@ export class ProceduralTerrain implements Terrain {
     try {
       this.trees.rebuild()
       this.monument.rebuild()
+      this.spaceBases.rebuild()
       this.spawnPad.rebuild()
       this.benthic.rebuild()
       this.seabed.rebuild()
@@ -939,6 +945,16 @@ export class ProceduralTerrain implements Terrain {
       if (b.minZ - pad < minZ) minZ = b.minZ - pad
       if (b.maxZ + pad > maxZ) maxZ = b.maxZ + pad
     }
+    const caves = this.data.caves ?? []
+    for (let i = 0; i < caves.length; i++) {
+      const c = caves[i]
+      if (!(c.poolRadius > 0)) continue
+      any = true
+      if (c.poolX - c.poolRadius < minX) minX = c.poolX - c.poolRadius
+      if (c.poolX + c.poolRadius > maxX) maxX = c.poolX + c.poolRadius
+      if (c.poolZ - c.poolRadius < minZ) minZ = c.poolZ - c.poolRadius
+      if (c.poolZ + c.poolRadius > maxZ) maxZ = c.poolZ + c.poolRadius
+    }
     this.hasInland = any
     this.inlandMinX = minX; this.inlandMaxX = maxX
     this.inlandMinZ = minZ; this.inlandMaxZ = maxZ
@@ -999,9 +1015,12 @@ export class ProceduralTerrain implements Terrain {
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     const ground = this.sampleHeightWrapped(wx, wz)
     // Seated rivers (previewParams.ts riverSeating) stand no deeper than a river over the ground.
-    const surface = this.hasInland && wx >= this.inlandMinX && wx <= this.inlandMaxX && wz >= this.inlandMinZ && wz <= this.inlandMaxZ
+    let surface = this.hasInland && wx >= this.inlandMinX && wx <= this.inlandMaxX && wz >= this.inlandMinZ && wz <= this.inlandMaxZ
       ? lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined)
       : sea
+    if (this.hasInland && this.data.caves?.length) {
+      surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
+    }
     this.restSurface = surface
     this.restGround = ground
     const code = surface <= ground ? 0 : surface > sea ? 2 : 1
@@ -1033,7 +1052,8 @@ export class ProceduralTerrain implements Terrain {
     if (!this.hasInland || wx < this.inlandMinX || wx > this.inlandMaxX || wz < this.inlandMinZ || wz > this.inlandMaxZ) {
       return sea
     }
-    return lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? this.sampleHeightWrapped(wx, wz) : undefined)
+    const base = lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? this.sampleHeightWrapped(wx, wz) : undefined)
+    return this.data.caves?.length ? springCavePoolSurfaceAt(this.data.caves, wx, wz, base) : base
   }
 
   private riversCacheSea = Number.NaN
@@ -1222,8 +1242,9 @@ export class ProceduralTerrain implements Terrain {
 
   landmarks(): readonly { x: number; z: number; color?: string }[] {
     const m = this.data.monument
-    // The monument in the map's default gold, then the sunken structures in sea cyan.
-    return [...(m ? [{ x: m.x, z: m.z }] : []), ...this.sunken.sites()]
+    const bases = (this.data.spaceBases ?? []).map(sb => ({ x: sb.x, z: sb.z, color: '#5ef2ff' }))
+    // The monument in the map's default gold, space bases in utopian cyan, then sunken structures.
+    return [...(m ? [{ x: m.x, z: m.z }] : []), ...bases, ...this.sunken.sites()]
   }
 
   staticObstacles(): readonly TerrainStaticObstacle[] {
@@ -1243,7 +1264,12 @@ export class ProceduralTerrain implements Terrain {
     if (m) obs.push({ x: m.x, z: m.z, radius: m.radius + 2.5, topY: m.y + 45 })
     if (cavesOn && this.data.caves) {
       for (const c of this.data.caves) {
-        obs.push({ x: c.x, z: c.z, radius: c.halfWidth + c.wallThick, topY: c.y + c.archHeight + c.roofThick })
+        // Leave the central cave mouth & secret chamber open for driving; mark side piers and air roof (#519).
+        const topY = c.y + Math.max(c.archHeight, c.chamberHeight) + c.roofThick
+        const off = c.halfWidth + c.wallThick * 0.55
+        obs.push({ x: c.x + c.dirZ * off, z: c.z - c.dirX * off, radius: c.wallThick * 0.65, topY })
+        obs.push({ x: c.x - c.dirZ * off, z: c.z + c.dirX * off, radius: c.wallThick * 0.65, topY })
+        obs.push({ x: c.x, z: c.z, radius: c.halfWidth + c.wallThick, topY: topY + 2, airOnly: true })
       }
     }
     if (archesOn && this.data.arches) {
@@ -1278,6 +1304,11 @@ export class ProceduralTerrain implements Terrain {
         }
       }
     }
+    if (this.data.spaceBases && this.data.spaceBases.length) {
+      for (const sb of this.data.spaceBases) {
+        obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius * 0.78, topY: sb.y + 42 })
+      }
+    }
     if (marsRocksOn) {
       const rocks = this.marsRocks.obstacles()
       for (let i = 0; i < rocks.length; i++) obs.push(rocks[i])
@@ -1305,6 +1336,7 @@ export class ProceduralTerrain implements Terrain {
     // Forest out to the level's draw distance: 700 m on the weakest phones.
     this.trees.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.monument.setDrawDistance(Math.min(1800, quality.drawDistance))
+    this.spaceBases.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.spawnPad.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.benthic.setDrawDistance(quality.drawDistance)
     this.seabed.setDrawDistance(quality.drawDistance)
@@ -1407,6 +1439,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.volcanics)
     this.game.remove(this.trees)
     this.game.remove(this.monument)
+    this.game.remove(this.spaceBases)
     this.game.remove(this.spawnPad)
     this.game.remove(this.benthic)
     this.game.remove(this.seabed)

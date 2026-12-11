@@ -27,9 +27,9 @@
  */
 import { Vector4 } from 'three/webgpu'
 import {
-  Fn, If, abs, atan, cos, dot, float, floor, fract, length, max, min, mix, refract, renderGroup, sin, smoothstep, time, uniform, vec3,
+  Fn, If, abs, atan, cos, dot, float, floor, fract, length, max, min, mix, refract, renderGroup, sin, smoothstep, time, uniform, vec3, wgslFn,
 } from 'three/tsl'
-import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
+import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { crystalClarity, crystalDrift, crystalLight } from '../../../shared/previewParams'
 import { liquidDaylight } from '../water/daylight'
 import { waterBioPulse, waterBioWake, waterNightGlow } from '../water/params'
@@ -735,9 +735,63 @@ export interface CrystalInputs {
   near: N
 }
 
+const crystalOpacityF16 = wgslFn(`
+fn crystalOpacityF16(facingIn: f32, aroundIn: f32, alongIn: f32, nearIn: f32, clarityIn: f32) -> f32 {
+  if (clarityIn <= 0.001 || alongIn <= ${CRYSTAL.footSolid.toFixed(4)}) { return 1.0; }
+  let along = f16(alongIn);
+  var foot: f16 = 1.0h;
+  if (along < ${CRYSTAL.footClear.toFixed(4)}h) {
+    foot = smoothstep(${CRYSTAL.footSolid.toFixed(4)}h, ${CRYSTAL.footClear.toFixed(4)}h, along);
+  }
+  var ridge: f16 = 0.0h;
+  let near = f16(nearIn);
+  if (near > 0.001h) {
+    let f = f16(fract(aroundIn * ${CRYSTAL.sides.toFixed(1)}));
+    let fEdge = min(f, 1.0h - f);
+    var edge: f16 = 0.0h;
+    if (fEdge < 0.13h) {
+      if (fEdge > 0.02h) { edge = 1.0h - smoothstep(0.02h, 0.13h, fEdge); }
+      else { edge = 1.0h; }
+    }
+    let a = along * 3.0h;
+    let aCrease = abs(a - floor(a + 0.5h));
+    var crease: f16 = 0.0h;
+    if (aCrease < 0.05h) {
+      if (aCrease > 0.01h) { crease = 1.0h - smoothstep(0.01h, 0.05h, aCrease); }
+      else { crease = 1.0h; }
+    }
+    ridge = max(edge, crease * 0.7h) * near;
+  }
+  let g = 1.0h - clamp(f16(facingIn), 0.0h, 1.0h);
+  let clear = (1.0h - g * g) * (1.0h - ridge) * foot;
+  return f32(1.0h - f16(clarityIn) * clear);
+}
+`)
+
+const shoalOrgansF16 = wgslFn(`
+fn shoalOrgansF16(heightIn: f32, tailIn: f32, bodyIn: f32) -> f32 {
+  if (bodyIn <= 0.001) { return 0.0; }
+  let h = f16(heightIn);
+  let t = f16(tailIn);
+  let flank = (1.0h - smoothstep(0.05h, 0.22h, abs(h + 0.08h))) * smoothstep(0.1h, 0.2h, t) * (1.0h - smoothstep(0.68h, 0.8h, t));
+  let keel = (1.0h - smoothstep(0.06h, 0.2h, abs(h + 0.72h))) * smoothstep(0.2h, 0.3h, t) * (1.0h - smoothstep(0.55h, 0.68h, t)) * 0.55h;
+  let band = flank + keel;
+  if (band <= 0.001h) { return 0.0; }
+  let s = f16(sin(tailIn * ${(TAU * 9).toFixed(5)})) * 0.5h + 0.5h;
+  let spot = smoothstep(0.55h, 0.95h, s);
+  return f32(spot * band * f16(bodyIn));
+}
+`)
+
 /** `crystalRidge` and `crystalOpacity` as nodes. `near` fades the ridges out before they are thinner than a pixel. */
 export function crystalOpacityNode(o: { facing: N; around: N; along: N; near: N }): N {
-  return Fn(() => {
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return crystalOpacityF16({
+        facingIn: o.facing, aroundIn: o.around, alongIn: o.along, nearIn: o.near, clarityIn: crystalClarityNode,
+      })
+    }
     const out = float(1).toVar()
     // Solid foot (along <= footSolid) and zero clarity skip all ridge fract/smoothstep work.
     If(crystalClarityNode.greaterThan(0.001).and(o.along.greaterThan(CRYSTAL.footSolid)), () => {
@@ -985,23 +1039,29 @@ export interface ShoalInputs {
  */
 export function shoalGlow(o: ShoalInputs): N {
   const active: N = o.flare ? nightVisNode.add(o.flare) : nightVisNode
-  return Fn(() => {
+  return Fn((_: unknown[], builder: N) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
     const out = vec3(0).toVar()
     const act = (o.scale ? active.mul(o.scale) : active).toVar()
     If(act.greaterThan(0.001), () => {
       const body = float(1).sub(o.fin).toVar()
       // Skip lateral-line photophore sin() and smoothsteps on fin-only pixels.
       const organs = float(0).toVar()
-      If(body.greaterThan(0.001), () => {
-        const flank = fall(0.05, 0.22, abs(o.height.add(0.08))).mul(hermite(o.tailward, 0.1, 10)).mul(fall(0.68, 0.8, o.tailward))
-        const keel = fall(0.06, 0.2, abs(o.height.add(0.72))).mul(hermite(o.tailward, 0.2, 10)).mul(fall(0.55, 0.68, o.tailward)).mul(0.55)
-        const band = flank.add(keel).toVar()
-        // Skip photophore sin() outside the narrow lateral-line and belly strips (~80% of fish body pixels).
-        If(band.greaterThan(0.001), () => {
-          const spot = hermite(unit(sin(o.tailward.mul(TAU * 9))), 0.55, 2.5)
-          organs.assign(spot.mul(band).mul(body))
+      if (useF16) {
+        organs.assign(shoalOrgansF16({ heightIn: o.height, tailIn: o.tailward, bodyIn: body }))
+      } else {
+        If(body.greaterThan(0.001), () => {
+          const flank = fall(0.05, 0.22, abs(o.height.add(0.08))).mul(hermite(o.tailward, 0.1, 10)).mul(fall(0.68, 0.8, o.tailward))
+          const keel = fall(0.06, 0.2, abs(o.height.add(0.72))).mul(hermite(o.tailward, 0.2, 10)).mul(fall(0.55, 0.68, o.tailward)).mul(0.55)
+          const band = flank.add(keel).toVar()
+          // Skip photophore sin() outside the narrow lateral-line and belly strips (~80% of fish body pixels).
+          If(band.greaterThan(0.001), () => {
+            const spot = hermite(unit(sin(o.tailward.mul(TAU * 9))), 0.55, 2.5)
+            organs.assign(spot.mul(band).mul(body))
+          })
         })
-      })
+      }
       // The call: about one fish in seven is signalling at a time, and its pulse takes a second
       // and a half to run its length. Skip call trig during daylight when nightVisNode == 0.
       const own = hash1(o.turn.mul(0.159)).toVar()

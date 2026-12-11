@@ -100,6 +100,11 @@ export interface DriveGoal {
   heightRule?: { floor: 'ahead' | 'below'; clearance: number }
   /** Aircraft only: target horizontal airspeed in winged flight, m/s. */
   matchSpeed?: number
+  /**
+   * Aircraft only: a grappled vehicle hangs off this one (a player riding a bot jet's cord, a sky
+   * tow hoist). The pilot keeps more clearance, plans a slower climb and flies slower.
+   */
+  tow?: boolean
   /** Aircraft only: nearby airborne vehicle positions to keep clear of in flight. */
   avoidPeers?: readonly { x: number; y: number; z: number }[]
   /**

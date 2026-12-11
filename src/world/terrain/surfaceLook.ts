@@ -137,4 +137,5 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
 /** Give a material the lighting above. Call before its first build. */
 export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N, tint: readonly [number, number, number], grazing: boolean): void {
   material.setupLightingModel = () => new SubsurfaceLighting(weight, tint, grazing)
+  ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: N } }).__miraSubsurface = { grazing, active: subsurfaceU }
 }

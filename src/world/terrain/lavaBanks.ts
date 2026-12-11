@@ -19,8 +19,8 @@
  * It is a look. Nothing here moves the ground, a collider or where lava burns.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, float, floor, fract, max, min, mix, renderGroup, sin, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
-import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
+import { Fn, If, Loop, float, floor, fract, max, min, mix, renderGroup, sin, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { glowIntensity } from '../../fx/params'
 import { lavaBankBounce, lavaBankCrust, lavaBankMargin, lavaBankScorch, lavaBankStyle } from '../../../shared/previewParams'
 
@@ -229,15 +229,42 @@ function bankTexture(size: number): THREE.DataArrayTexture {
  * and z, the lava's surface height there). Toroidal, as RoadField: a texel's place in the
  * texture is its world cell modulo the size, so moving the window writes only the new strips.
  */
+const FIELD_ROW_BYTES = FIELD_N * 8
+const FIELD_ROW_WORDS = FIELD_N * 2
+
+interface BankTexBackend {
+  isWebGPUBackend?: boolean
+  device?: {
+    queue: {
+      writeTexture(
+        dest: { texture: unknown; origin: { x: number; y: number; z: number } },
+        data: ArrayBufferView,
+        layout: { offset: number; bytesPerRow: number; rowsPerImage: number },
+        size: { width: number; height: number; depthOrArrayLayers: number },
+      ): void
+    }
+  }
+  has?(tex: unknown): boolean
+  get?(tex: unknown): { texture?: unknown } | undefined
+}
+
+let activeBankUpload: ((renderer: { backend?: unknown }) => void) | null = null
+
 class BankWindow {
   private readonly data: Uint16Array
+  private readonly data32: Uint32Array
   private ox = NaN
   private oz = NaN
   private readonly hit: BankHit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   private readonly far: number
-  constructor(readonly cell: number, readonly reach: number, private readonly texture: THREE.DataArrayTexture, private readonly layer: number) {
+  private fullDirty = true
+  private dirtyRects = new Int32Array(32)
+  private dirtyCount = 0
+  private subWrites = false
+  constructor(readonly cell: number, readonly reach: number, private readonly texture: THREE.DataArrayTexture, readonly layer: number) {
     const length = FIELD_N * FIELD_N * 4
     this.data = (texture.image.data as Uint16Array).subarray(layer * length, (layer + 1) * length)
+    this.data32 = new Uint32Array(this.data.buffer, this.data.byteOffset, this.data.byteLength >>> 2)
     this.far = half(reach)
     this.clear()
   }
@@ -246,11 +273,121 @@ class BankWindow {
     const d = this.data
     for (let i = 0; i < d.length; i += 4) { d[i] = this.far; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0 }
     this.ox = NaN; this.oz = NaN
-    this.dirty()
+    this.fullDirty = true
+    this.dirtyCount = 0
+    this.commitDirty()
   }
-  private dirty(): void {
+  private markRect(x: number, y: number, w: number, h: number): void {
+    if (this.fullDirty || w <= 0 || h <= 0) return
+    if (w >= FIELD_N && h >= FIELD_N) {
+      this.fullDirty = true
+      this.dirtyCount = 0
+      return
+    }
+    const o = this.dirtyCount * 4
+    if (o + 4 > this.dirtyRects.length) {
+      const next = new Int32Array(this.dirtyRects.length * 2)
+      next.set(this.dirtyRects)
+      this.dirtyRects = next
+    }
+    this.dirtyRects[o] = x
+    this.dirtyRects[o + 1] = y
+    this.dirtyRects[o + 2] = w
+    this.dirtyRects[o + 3] = h
+    this.dirtyCount++
+  }
+  private markWorldRect(ix0: number, iz0: number, ix1: number, iz1: number): void {
+    const wTotal = ix1 - ix0 + 1
+    const hTotal = iz1 - iz0 + 1
+    if (wTotal >= FIELD_N && hTotal >= FIELD_N) {
+      this.fullDirty = true
+      this.dirtyCount = 0
+      return
+    }
+    const x0 = ix0 & FIELD_MASK
+    const z0 = iz0 & FIELD_MASK
+    const xCount = wTotal >= FIELD_N ? 1 : (x0 + wTotal <= FIELD_N ? 1 : 2)
+    const xStart0 = wTotal >= FIELD_N ? 0 : x0
+    const xLen0 = wTotal >= FIELD_N ? FIELD_N : (xCount === 1 ? wTotal : FIELD_N - x0)
+    const xLen1 = xCount === 2 ? wTotal - xLen0 : 0
+    const zCount = hTotal >= FIELD_N ? 1 : (z0 + hTotal <= FIELD_N ? 1 : 2)
+    const zStart0 = hTotal >= FIELD_N ? 0 : z0
+    const zLen0 = hTotal >= FIELD_N ? FIELD_N : (zCount === 1 ? hTotal : FIELD_N - z0)
+    const zLen1 = zCount === 2 ? hTotal - zLen0 : 0
+    this.markRect(xStart0, zStart0, xLen0, zLen0)
+    if (xCount === 2) this.markRect(0, zStart0, xLen1, zLen0)
+    if (zCount === 2) {
+      this.markRect(xStart0, 0, xLen0, zLen1)
+      if (xCount === 2) this.markRect(0, 0, xLen1, zLen1)
+    }
+  }
+  private commitDirty(): void {
+    if (this.subWrites) return
     this.texture.addLayerUpdate(this.layer)
     this.texture.needsUpdate = true
+    this.fullDirty = false
+    this.dirtyCount = 0
+  }
+  markFull(): void {
+    this.fullDirty = true
+    this.dirtyCount = 0
+  }
+  flush(
+    queue: NonNullable<BankTexBackend['device']>['queue'],
+    gpuTex: unknown,
+    dest: { texture: unknown; origin: { x: number; y: number; z: number } },
+    layout: { offset: number; bytesPerRow: number; rowsPerImage: number },
+    size: { width: number; height: number; depthOrArrayLayers: number },
+    scratchRef: { buf: Uint32Array },
+  ): void {
+    this.subWrites = true
+    if (!this.fullDirty && this.dirtyCount === 0) return
+    dest.texture = gpuTex
+    dest.origin.z = this.layer
+    size.depthOrArrayLayers = 1
+    if (this.fullDirty) {
+      dest.origin.x = 0
+      dest.origin.y = 0
+      layout.offset = 0
+      layout.bytesPerRow = FIELD_ROW_BYTES
+      layout.rowsPerImage = FIELD_N
+      size.width = FIELD_N
+      size.height = FIELD_N
+      queue.writeTexture(dest, this.data, layout, size)
+      this.fullDirty = false
+      this.dirtyCount = 0
+      return
+    }
+    const rects = this.dirtyRects
+    const src32 = this.data32
+    for (let i = 0; i < this.dirtyCount; i++) {
+      const o = i * 4
+      const x = rects[o], y = rects[o + 1], w = rects[o + 2], h = rects[o + 3]
+      dest.origin.x = x
+      dest.origin.y = y
+      size.width = w
+      size.height = h
+      layout.rowsPerImage = h
+      if (w === FIELD_N) {
+        layout.offset = y * FIELD_ROW_BYTES
+        layout.bytesPerRow = FIELD_ROW_BYTES
+        queue.writeTexture(dest, this.data, layout, size)
+      } else {
+        const rowWords = w * 2
+        const need = rowWords * h
+        if (need > scratchRef.buf.length) scratchRef.buf = new Uint32Array(need)
+        const scratch = scratchRef.buf
+        const xWord = x * 2
+        for (let r = 0; r < h; r++) {
+          const srcOff = (y + r) * FIELD_ROW_WORDS + xWord
+          scratch.set(src32.subarray(srcOff, srcOff + rowWords), r * rowWords)
+        }
+        layout.offset = 0
+        layout.bytesPerRow = w * 8
+        queue.writeTexture(dest, scratch.subarray(0, need), layout, size)
+      }
+    }
+    this.dirtyCount = 0
   }
   /** Bring the window round (x, z). Returns the texels written. */
   update(sources: BankSources, x: number, z: number): number {
@@ -259,45 +396,64 @@ class BankWindow {
     if (known && Math.abs(nx - this.ox) < HYSTERESIS && Math.abs(nz - this.oz) < HYSTERESIS) return 0
     const dx = nx - this.ox, dz = nz - this.oz
     let written = 0
-    if (!known || Math.abs(dx) >= FIELD_N || Math.abs(dz) >= FIELD_N) written += this.stamp(sources, nx, nz, nx + FIELD_N - 1, nz + FIELD_N - 1)
-    else {
-      if (dx > 0) written += this.stamp(sources, this.ox + FIELD_N, nz, nx + FIELD_N - 1, nz + FIELD_N - 1)
-      else if (dx < 0) written += this.stamp(sources, nx, nz, this.ox - 1, nz + FIELD_N - 1)
+    let changed = false
+    if (!known || Math.abs(dx) >= FIELD_N || Math.abs(dz) >= FIELD_N) {
+      const r = this.stamp(sources, nx, nz, nx + FIELD_N - 1, nz + FIELD_N - 1)
+      written += r.written; changed = changed || r.changed
+    } else {
+      if (dx > 0) { const r = this.stamp(sources, this.ox + FIELD_N, nz, nx + FIELD_N - 1, nz + FIELD_N - 1); written += r.written; changed = changed || r.changed }
+      else if (dx < 0) { const r = this.stamp(sources, nx, nz, this.ox - 1, nz + FIELD_N - 1); written += r.written; changed = changed || r.changed }
       const x0 = Math.max(nx, this.ox), x1 = Math.min(nx + FIELD_N - 1, this.ox + FIELD_N - 1)
       if (x0 <= x1) {
-        if (dz > 0) written += this.stamp(sources, x0, this.oz + FIELD_N, x1, nz + FIELD_N - 1)
-        else if (dz < 0) written += this.stamp(sources, x0, nz, x1, this.oz - 1)
+        if (dz > 0) { const r = this.stamp(sources, x0, this.oz + FIELD_N, x1, nz + FIELD_N - 1); written += r.written; changed = changed || r.changed }
+        else if (dz < 0) { const r = this.stamp(sources, x0, nz, x1, this.oz - 1); written += r.written; changed = changed || r.changed }
       }
     }
     this.ox = nx; this.oz = nz
-    this.dirty()
+    if (changed) this.commitDirty()
     return written
   }
-  private stamp(sources: BankSources, ix0: number, iz0: number, ix1: number, iz1: number): number {
+  private stamp(sources: BankSources, ix0: number, iz0: number, ix1: number, iz1: number): { written: number; changed: boolean } {
     const d = this.data, cell = this.cell, hit = this.hit, reach = this.reach
     // Sources within reach of the rectangle, so a texel asks only those.
     const local = nearSources(sources, (ix0 + ix1 + 1) * 0.5 * cell, (iz0 + iz1 + 1) * 0.5 * cell, (ix1 - ix0 + 1) * 0.5 * cell + reach, (iz1 - iz0 + 1) * 0.5 * cell + reach)
     const none = local.strips.length === 0 && local.discs.length === 0
+    let changed = false
     if (none) {
       const far = this.far
       for (let iz = iz0; iz <= iz1; iz++) {
         const row = (iz & FIELD_MASK) * FIELD_N
         for (let ix = ix0; ix <= ix1; ix++) {
           const o = (row + (ix & FIELD_MASK)) * 4
-          d[o] = far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0
+          if (d[o] !== far || d[o + 1] !== 0 || d[o + 2] !== 0 || d[o + 3] !== 0) {
+            d[o] = far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0
+            changed = true
+          }
         }
       }
-      return (ix1 - ix0 + 1) * (iz1 - iz0 + 1)
+      if (changed) this.markWorldRect(ix0, iz0, ix1, iz1)
+      return { written: (ix1 - ix0 + 1) * (iz1 - iz0 + 1), changed }
     }
     for (let iz = iz0; iz <= iz1; iz++) {
       const row = (iz & FIELD_MASK) * FIELD_N, wz = (iz + 0.5) * cell
       for (let ix = ix0; ix <= ix1; ix++) {
         const o = (row + (ix & FIELD_MASK)) * 4
-        if (!bankAt(local, (ix + 0.5) * cell, wz, reach, hit)) { d[o] = this.far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0; continue }
-        d[o] = half(hit.distance); d[o + 1] = half(hit.dirX); d[o + 2] = half(hit.dirZ); d[o + 3] = half(hit.surface)
+        if (!bankAt(local, (ix + 0.5) * cell, wz, reach, hit)) {
+          if (d[o] !== this.far || d[o + 1] !== 0 || d[o + 2] !== 0 || d[o + 3] !== 0) {
+            d[o] = this.far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0
+            changed = true
+          }
+          continue
+        }
+        const h0 = half(hit.distance), h1 = half(hit.dirX), h2 = half(hit.dirZ), h3 = half(hit.surface)
+        if (d[o] !== h0 || d[o + 1] !== h1 || d[o + 2] !== h2 || d[o + 3] !== h3) {
+          d[o] = h0; d[o + 1] = h1; d[o + 2] = h2; d[o + 3] = h3
+          changed = true
+        }
       }
     }
-    return (ix1 - ix0 + 1) * (iz1 - iz0 + 1)
+    if (changed) this.markWorldRect(ix0, iz0, ix1, iz1)
+    return { written: (ix1 - ix0 + 1) * (iz1 - iz0 + 1), changed }
   }
   /** What the texture holds at a world point inside the window (nearest texel). For tests. */
   read(x: number, z: number): BankHit {
@@ -362,7 +518,10 @@ export function setBankLight(r: number, g: number, b: number): void { published.
 export function bankLightNow(): Readonly<THREE.Vector3> { return published.light }
 
 /** 1 while a world with lava rivers, pools or a lake is drawn and lava.bankStyle is on. */
-export const bankOn: N = live(0, () => published.on)
+export const bankOn: N = (uniform(0) as N).setGroup(renderGroup).onRenderUpdate((frame: { renderer?: { backend?: unknown } }) => {
+  if (activeBankUpload && frame?.renderer) activeBankUpload(frame.renderer)
+  return published.on
+})
 /** (sinter m, 1 / scorch reach, scorch darkness, ash share). */
 const groundLookA: N = live(groundA, () => groundA.set(published.look.sinter, 1 / Math.max(0.1, published.look.scorchReach), published.look.scorchDark, published.look.ash))
 /** (bounce strength as a share of the lava's own radiance now, 1 / bounce reach, fissure glow, 1 / sinter). */
@@ -388,16 +547,55 @@ const INV_NEAR_SPAN = 1 / (FIELD_N * BANK_NEAR_CELL), INV_FAR_SPAN = 1 / (FIELD_
 const crackle = Fn(([at]: [N]) => {
   const cell = floor(at).toVar(), f = fract(at).toVar()
   const nearest = float(8).toVar(), second = float(8).toVar()
-  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
-    const o = vec2(i, j)
-    const id = cell.add(o)
-    const site = fract(sin(vec2(id.dot(vec2(127.1, 311.7)), id.dot(vec2(269.5, 183.3)))).mul(43758.5453))
-    const d = o.add(site).sub(f).toVar()
-    const d2 = d.dot(d).toVar()
-    If(d2.lessThan(nearest), () => { second.assign(nearest); nearest.assign(d2) }).ElseIf(d2.lessThan(second), () => { second.assign(d2) })
-  }
+  Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i: j }: { i: N }) => {
+    Loop({ start: -1, end: 2, type: 'int', condition: '<' }, ({ i }: { i: N }) => {
+      const o = vec2(float(i), float(j))
+      const id = cell.add(o)
+      const site = fract(sin(vec2(id.dot(vec2(127.1, 311.7)), id.dot(vec2(269.5, 183.3)))).mul(43758.5453))
+      const d = o.add(site).sub(f).toVar()
+      const d2 = d.dot(d).toVar()
+      If(d2.lessThan(nearest), () => { second.assign(nearest); nearest.assign(d2) }).ElseIf(d2.lessThan(second), () => { second.assign(d2) })
+    })
+  })
   return min(second.sqrt().sub(nearest.sqrt()), 1)
 }) as unknown as (at: N) => N
+
+const bankScorchF16 = wgslFn(`
+fn bankScorchF16(colour : vec3<f32>, roughness : f32, shares : vec4<f32>) -> vec4<f32> {
+  if (shares.x + shares.y <= 0.001) {
+    return vec4<f32>(colour, roughness);
+  }
+  let sx = f16(shares.x);
+  let sy = f16(shares.y);
+  let sz = f16(shares.z);
+  let sw = f16(shares.w);
+  let basalt = vec3<f16>(0.021h, 0.017h, 0.016h) * (sw * 0.7h + 0.3h);
+  let ashen = mix(basalt, vec3<f16>(0.05h, 0.044h, 0.041h), sz);
+  let crust = vec3<f16>(${BANK_CRUST_RGB[0].toFixed(4)}h, ${BANK_CRUST_RGB[1].toFixed(4)}h, ${BANK_CRUST_RGB[2].toFixed(4)}h) * (sw * 0.5h + 0.55h);
+  let outCol = mix(mix(vec3<f16>(colour), ashen, sx), crust, sy);
+  let outRough = mix(mix(f16(roughness), 0.82h, sx), 0.55h, sy);
+  return vec4<f32>(vec3<f32>(outCol), f32(outRough));
+}
+`)
+
+const bankSlopeGlowF16 = wgslFn(`
+fn bankSlopeGlowF16(
+  scorched : vec3<f32>, normal : vec3<f32>, bankHit : vec4<f32>,
+  tIn : f32, strength : f32, fade : f32
+) -> vec3<f32> {
+  let ty = max(-0.35h - f16(min(bankHit.w, 100.0)) * 0.08h, -0.9h);
+  let toward = normalize(vec3<f16>(f16(bankHit.y), ty, f16(bankHit.z)));
+  let facing = max(dot(vec3<f16>(normal), toward), 0.0h) * 0.75h + 0.25h;
+  let t = f16(tIn);
+  var glow = 1.0h / (t * t * 4.0h + 1.0h);
+  if (t > 1.2h) {
+    let u = clamp((t - 1.2h) * 1.25h, 0.0h, 1.0h);
+    glow = glow * (1.0h - u * u * (3.0h - u * 2.0h));
+  }
+  let gain = glow * facing * f16(strength) * f16(fade) * 0.7h;
+  return vec3<f32>(vec3<f16>(1.0h, 0.27h, 0.035h) * (vec3<f16>(scorched) + vec3<f16>(0.045h)) * gain);
+}
+`)
 
 /** The glow of molten rock on what is beside it. */
 const BANK_GLOW: N = vec3(1.0, 0.27, 0.035)
@@ -488,7 +686,11 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
     return out
   })().toVar()
   // Skip scorch/crust colour and roughness blending across the ~98% of terrain pixels with no lava bank effect.
-  const scorchSurface = Fn(() => {
+  const scorchSurface = (Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return bankScorchF16({ colour: vec3(colour), roughness: float(roughness), shares })
+    }
     const out = vec4(vec3(colour), float(roughness)).toVar()
     If(shares.x.add(shares.y).greaterThan(0.001), () => {
       const basalt = vec3(0.021, 0.017, 0.016).mul(shares.w.mul(0.7).add(0.3))
@@ -498,9 +700,11 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       out.w.assign(mix(mix(float(roughness), float(0.82), shares.x), float(0.55), shares.y))
     })
     return out
-  })().toVar()
+  })() as N).toVar()
   const scorched: N = scorchSurface.xyz
-  const light = Fn(() => {
+  const light = Fn((_: unknown[], builder: N) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
     const out = vec3(0).toVar()
     If(bankHit.x.greaterThanEqual(0), () => {
       const away = bankHit.x
@@ -509,12 +713,16 @@ export function bankGround(p: N, normal: N, cameraDistance: N, colour: N, roughn
       // The lava's glow on slopes that face it: inverse square with distance, gone by twice the reach.
       const t: N = away.mul(groundLookB.y).toVar()
       If(t.lessThan(2).and(groundLookB.x.greaterThan(0.001)), () => {
-        const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
-        const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
-        const glow = float(1).div(t.mul(t).mul(4).add(1)).toVar()
-        If(t.greaterThan(1.2), () => { glow.mulAssign(invHermite(t, 1.2, 1.25)) })
-        // Even black crust returns some of so strong a light, so the contact glows too.
-        out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(groundLookB.x).mul(fade).mul(0.7)))
+        if (useF16) {
+          out.assign(bankSlopeGlowF16({ scorched, normal, bankHit, tIn: t, strength: groundLookB.x, fade }))
+        } else {
+          const toward = vec3(bankHit.y, float(-0.35).sub(above.mul(0.08)).max(-0.9), bankHit.z).normalize()
+          const facing = max(normal.dot(toward), 0).mul(0.75).add(0.25)
+          const glow = float(1).div(t.mul(t).mul(4).add(1)).toVar()
+          If(t.greaterThan(1.2), () => { glow.mulAssign(invHermite(t, 1.2, 1.25)) })
+          // Even black crust returns some of so strong a light, so the contact glows too.
+          out.assign(BANK_GLOW.mul(scorched.add(0.045)).mul(glow.mul(facing).mul(groundLookB.x).mul(fade).mul(0.7)))
+        }
       })
       // Hairline cooling fissures in the sintered contact, pulsing slowly: only close, where a pixel can hold one.
       If(shares.y.greaterThan(0.02).and(cameraDistance.lessThan(38)).and(groundLookB.z.greaterThan(0.001)), () => {
@@ -554,11 +762,32 @@ export class LavaBankField {
   readonly near = new BankWindow(BANK_NEAR_CELL, BANK_NEAR_REACH, this.texture, NEAR_LAYER)
   readonly far = new BankWindow(BANK_FAR_CELL, BANK_FAR_REACH, this.texture, FAR_LAYER)
   private sources: BankSources = { strips: [], discs: [], worldSize: 0 }
+  private lastGpuTex: unknown = null
+  private readonly uploadDest = { texture: null as unknown, origin: { x: 0, y: 0, z: 0 } }
+  private readonly uploadLayout = { offset: 0, bytesPerRow: FIELD_ROW_BYTES, rowsPerImage: FIELD_N }
+  private readonly uploadSize = { width: FIELD_N, height: FIELD_N, depthOrArrayLayers: 1 }
+  private readonly scratchRef = { buf: new Uint32Array(FIELD_N * HYSTERESIS * 2) }
+  private readonly boundUpload = (renderer: { backend?: unknown }) => this.upload(renderer)
   get active(): boolean { return this.sources.strips.length + this.sources.discs.length > 0 }
   get current(): BankSources { return this.sources }
   setSources(sources: BankSources): void {
     this.sources = sources
     this.near.clear(); this.far.clear()
+  }
+  /** Flush only the modified toroidal strips straight into the WebGPU 2D-array texture. */
+  upload(renderer: { backend?: unknown }): void {
+    const backend = renderer.backend as BankTexBackend | undefined
+    const queue = backend?.isWebGPUBackend ? backend.device?.queue : undefined
+    if (!queue || !backend?.has?.(this.texture)) return
+    const gpuTex = backend.get?.(this.texture)?.texture
+    if (!gpuTex) return
+    if (this.lastGpuTex && this.lastGpuTex !== gpuTex) {
+      this.near.markFull()
+      this.far.markFull()
+    }
+    this.lastGpuTex = gpuTex
+    this.near.flush(queue, gpuTex, this.uploadDest, this.uploadLayout, this.uploadSize, this.scratchRef)
+    this.far.flush(queue, gpuTex, this.uploadDest, this.uploadLayout, this.uploadSize, this.scratchRef)
   }
   /** Returns the texels written this call (0 on most frames). */
   update(cameraX: number, cameraZ: number, dim: number): number {
@@ -566,15 +795,18 @@ export class LavaBankField {
     published.on = on ? 1 : 0
     if (!on) {
       if (bankMap.value === this.texture) bankMap.value = blank
+      if (activeBankUpload === this.boundUpload) activeBankUpload = null
       return 0
     }
     published.dim = Number.isFinite(dim) ? Math.max(0, dim) : 1
     bankLookNow(published.look)
     bankMap.value = this.texture
+    activeBankUpload = this.boundUpload
     return this.near.update(this.sources, cameraX, cameraZ) + this.far.update(this.sources, cameraX, cameraZ)
   }
   dispose(): void {
     if (bankMap.value === this.texture) bankMap.value = blank
+    if (activeBankUpload === this.boundUpload) activeBankUpload = null
     published.on = 0
     this.texture.dispose()
   }

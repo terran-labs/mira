@@ -15,7 +15,7 @@ export interface ResumeSnapshot {
   /** Seed in the page URL when saved, which may predate a host slider edit. */
   entrySeed?: number | null
   world: Record<string, ParamValue>
-  kind: VehicleKind; colors: { body: string; accent: string }
+  kind: VehicleKind; colors: { body: string; accent: string; trim?: string }
   p: number[]; q: number[]; v: number[]; w: number[]
   wingsOpen: boolean; special: boolean; cameraMode: number; timeOfDay: number
 }
@@ -35,8 +35,10 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
     // Public rooms are one place in an address (no ?room=): a saved planet's public room matches.
     if (typeof s.room !== 'string' || canonicalRoom(s.room) !== s.room || (room !== undefined && canonicalRoom(room) !== s.room && !(isDefaultRoom(room) && isDefaultRoom(s.room)))) return null
     if (!Number.isInteger(s.seed) || s.seed < 1 || s.seed > 999999 || (seed !== undefined && s.seed !== seed)) return null
-    if (!['buggy', 'buggy-syn3h', 'buggy-classic', 'jet', 'hovercraft', 'tank', 'cyber', 'omega'].includes(s.kind)) return null
+    if (!['buggy', 'buggy-syn3h', 'buggy-classic', 'jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey'].includes(s.kind)) return null
     if (!s.colors || !color(s.colors.body) || !color(s.colors.accent)) return null
+    // The trim (issue 529) is optional: a snapshot from before it, or a malformed one, keeps gloss black.
+    if (s.colors.trim !== undefined && !color(s.colors.trim)) delete s.colors.trim
     if (!vector(s.p, 3, 1e6) || !vector(s.q, 4, 1) || Math.abs(Math.sqrt(s.q[0] * s.q[0] + s.q[1] * s.q[1] + s.q[2] * s.q[2] + s.q[3] * s.q[3]) - 1) > 0.01 || !vector(s.v, 3, 500) || !vector(s.w, 3, 100)) return null
     if (typeof s.wasHost !== 'boolean' || typeof s.wingsOpen !== 'boolean' || typeof s.special !== 'boolean') return null
     if (!finite(s.cameraMode) || s.cameraMode < 0 || s.cameraMode > 4 || !finite(s.timeOfDay) || s.timeOfDay < 0 || s.timeOfDay > 24) return null
@@ -102,7 +104,7 @@ export function safeResumePosition(saved: ResumeSnapshot, terrain: Pick<Terrain,
   const ground = terrain.heightAt(x, z)
   return Number.isFinite(ground) && y >= ground + 0.2 && y <= ground + 10000
 }
-interface ResumeNetwork { connected: boolean; isHost: boolean; lastKnownHost?: boolean; setProfile?(profile: { colors: { body: string; accent: string } }): void }
+interface ResumeNetwork { connected: boolean; isHost: boolean; lastKnownHost?: boolean; setProfile?(profile: { colors: { body: string; accent: string; trim?: string } }): void }
 interface ResumeOptions {
   game: Game; terrain: Terrain; player: Vehicle; room: string; saved: ResumeSnapshot | null
   /** Omit for offline play. A connected client has received and applied welcome. */
@@ -161,7 +163,7 @@ export class ResumeSession implements System {
           o.game.input.state.special = s.special
           o.player.input.special = s.special
           o.player.wingsOpen = s.wingsOpen
-          o.player.setColors(s.colors.body, s.colors.accent)
+          o.player.setColors(s.colors.body, s.colors.accent, s.colors.trim)
           o.network?.setProfile?.({ colors: s.colors })
           params.set('camera.mode', s.cameraMode)
           ;(o.toast ?? resumedToast)('Resumed where you left off')

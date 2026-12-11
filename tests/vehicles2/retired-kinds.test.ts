@@ -19,7 +19,7 @@ const root=new URL('../../',import.meta.url)
 describe('the retired classic buggy',()=>{
  it('is not offered: not in the registry, not in the lobby, not in the bots pool',()=>{
   // The Cyber and Omega trucks are listed as buildable whether or not their preview offers them (issues 450, 451).
-  expect(VEHICLE_KINDS.map(v=>v.kind)).toEqual(['buggy','jet','hovercraft',...(TANK_AVAILABLE?['tank']:[]),'cyber','omega'])
+  expect(VEHICLE_KINDS.map(v=>v.kind)).toEqual(['buggy','jet','hovercraft',...(TANK_AVAILABLE?['tank']:[]),'cyber','omega','rey'])
   expect(readFileSync(new URL('src/ui/Shell.ts',root),'utf8')).not.toContain('value="buggy-classic"')
   // Bots are built by createVehicle, which cannot build one (next test); the pool does not name it either.
   expect(readFileSync(new URL('src/bots/BotManager.ts',root),'utf8')).not.toContain('classic')

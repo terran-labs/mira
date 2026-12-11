@@ -21,7 +21,8 @@ import { PresenceFeed, type Populations } from './presence'
 import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
-import { liftPlacement, placementOf, placeWordmark, planeSide, wordmarkRise, wordmarkSize, wordmarkCurvature, planeWipeAtHeight, MARK_PLANE_FEATHER, poseView, raisePlacement, surfacePoint, logoPlaneFade, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
+import { liftPlacement, placementOf, placeWordmark, wordmarkRise, wordmarkSize, wordmarkCurvature, MARK_PLANE_FEATHER, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_CLEAR, wordmarkVisibleAbovePlane, poseView, raisePlacement, surfacePoint, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
+import { MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
 import { ASPECT } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
 import { recordStartupLobbyFrame, startupTiming } from '../../core/diagnostics'
@@ -860,9 +861,16 @@ void main() {
   float earlyClear = markAt.z < nearest ? 1.0 : 1.0 - uWorlds;
   float earlyWipeW = clamp(uMarkWipe, 0.0, 1.0);
   vec2 earlyMarkUv = (markAt.xy - uFieldBounds.xy) / uFieldBounds.zw;
+  vec3 earlyAt = uEye + ray * markAt.z;
+  float earlyAbovePlane = 10.0;
+  if (uMarkMode >= 4) {
+    vec3 ePlaneN = uUp - uForward * (sunP.y * uTan);
+    float ePlaneDen = max(dot(uMarkUp, ePlaneN), 1e-5);
+    earlyAbovePlane = dot(earlyAt - uEye, ePlaneN) / ePlaneDen;
+  }
   bool earlyInMark = uMarkMode > 0 && markAt.z > 0.0
     && all(greaterThanEqual(earlyMarkUv, vec2(0.0))) && all(lessThanEqual(earlyMarkUv, vec2(1.0)))
-    && earlyClear > 0.0 && earlyWipeW > 0.001 && markW < 0.12 && sunDistance < uRevealMark;
+    && earlyClear > 0.0 && earlyWipeW > 0.001 && earlyAbovePlane > ${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)} && markW < 0.12 && sunDistance < uRevealMark;
   if (!earlyInMark) { color = vec4(0.0); return; }
   float earlyD = wordmarkDistance(markAt.xy);
   float earlyCoverBase = wordmarkCoverage(earlyD, markW) * uMarkOpacity;
@@ -1099,16 +1107,31 @@ void main() {
     vec2 markUv = (markAt.xy - uFieldBounds.xy) / uFieldBounds.zw;
     bool inMarkBounds = all(greaterThanEqual(markUv, vec2(0.0))) && all(lessThanEqual(markUv, vec2(1.0)));
     if (inMarkBounds && clear > 0.0 && resolved > 0.0 && wipeW > 0.001) {
+      vec3 at = uEye + ray * markAt.z;
+      // Exact signed vertical height above the projected horizontal galactic plane line (screen y = sunP.y),
+      // in wordmark units (issue #548): > 0 above the plane (100% solid), 0 dead-on the galactic plane,
+      // < 0 below the plane (dissolves strictly 1:1 as the logo drops across the plane).
+      float abovePlane = 10.0;
+      if (uMarkMode >= 4) {
+        vec3 planeN = uUp - uForward * (sunP.y * uTan);
+        float planeDen = max(dot(uMarkUp, planeN), 1e-5);
+        abovePlane = dot(at - uEye, planeN) / planeDen;
+      }
+      if (abovePlane > ${MARK_PLANE_DISSOLVE_CLEAR.toFixed(3)}) {
       float wipeActive = 0.0, holoScan = 0.0, holoZone = 0.0, wipeMask = 1.0, wipeSeam = 0.0, holoSparks = 0.0;
-      if (wipeW < 0.999) {
-        // Holographic noise dissolve right as the letters cross the galactic plane (uMarkWipe: 1 solid -> 0 invisible).
-        float wipeV = clamp(markUv.y, 0.0, 1.0);
-        wipeActive = sin(wipeW * 3.14159265);
+      bool needHolo = wipeW < 0.999 || (uMarkMode >= 4 && abovePlane < ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)});
+      float holoN2 = 0.0, holoNoise = 0.5;
+      if (needHolo) {
         float holoN1 = noise(vec3(markAt.xy * vec2(11.0, 15.0), uTime * 0.55));
-        float holoN2 = noise(vec3(markAt.xy * vec2(30.0, 44.0), uTime * 1.35 + 4.3));
+        holoN2 = noise(vec3(markAt.xy * vec2(30.0, 44.0), uTime * 1.35 + 4.3));
         float holoGrain = holoN1 * 0.62 + holoN2 * 0.38;
         holoScan = 0.5 + 0.5 * sin(markAt.y * 140.0 - uTime * 11.0);
-        float holoNoise = mix(holoGrain, holoGrain * (0.66 + 0.34 * holoScan), 0.55);
+        holoNoise = mix(holoGrain, holoGrain * (0.66 + 0.34 * holoScan), 0.55);
+      }
+      if (wipeW < 0.999) {
+        // Arrival dissolve when returning from a world (backFromWorld reveal.mark: 0 -> 1).
+        float wipeV = clamp(markUv.y, 0.0, 1.0);
+        wipeActive = sin(wipeW * 3.14159265);
         float wipeFront = mix(-0.30, 1.30, 1.0 - wipeW);
         float wipeDist = (wipeV + (holoNoise - 0.5) * 0.44 * wipeActive) - wipeFront;
         float wipeFade = hermite(wipeW, 0.0, 1.0 / 0.06);
@@ -1118,22 +1141,35 @@ void main() {
         wipeSeam = exp(-(wSeamT * wSeamT)) * wipeActive * wipeFade;
         holoSparks = hermite(holoN2, 0.64, 1.0 / 0.26) * exp(-(wSparkT * wSparkT)) * wipeActive * wipeFade;
       }
-      vec3 at = uEye + ray * markAt.z;
-      // The galactic plane cuts the name (issue 420, planeCutAtHeight in wordmarkScene.ts): nothing of
-      // it is drawn at the plane or below, rising or falling, whatever the sweep above says. The
-      // feather is wholly above the plane. Letters and halo both take it.
-      float planeCut = uMarkMode >= 4 ? hermite(at.y, 0.0, 1.0 / max(${MARK_PLANE_FEATHER.toFixed(3)} * length(uMarkUp), 1e-6)) : 1.0;
+      if (uMarkMode >= 4 && abovePlane < ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)}) {
+        // Galactic-plane crossing dissolve: strictly 1.0 above +${MARK_PLANE_DISSOLVE_TOP.toFixed(3)} and
+        // anchored 1:1 to abovePlane = 0 so the holofade never races ahead of the logo dropping below the plane.
+        float noiseRamp = invHermite(abovePlane, ${MARK_PLANE_DISSOLVE_TOP.toFixed(3)}, 1.0 / 0.03);
+        float pDist = abovePlane + (holoNoise - 0.5) * ${MARK_PLANE_DISSOLVE_NOISE.toFixed(3)} * noiseRamp;
+        float pZone = invHermite(abs(abovePlane + 0.025), 0.06, 1.0 / 0.05) * noiseRamp;
+        float pMask = hermite(pDist, ${MARK_PLANE_DISSOLVE_BOT.toFixed(3)}, ${(1 / (MARK_PLANE_DISSOLVE_TOP - MARK_PLANE_DISSOLVE_BOT - 0.005)).toFixed(4)}) * mix(1.0, 0.58 + 0.42 * holoScan, pZone);
+        float pSeamT = (abovePlane + 0.012) / 0.022;
+        float pSparkT = (abovePlane + 0.042) / 0.038;
+        float pSeam = exp(-(pSeamT * pSeamT)) * noiseRamp;
+        float pSparks = hermite(holoN2, 0.64, 1.0 / 0.26) * exp(-(pSparkT * pSparkT)) * noiseRamp;
+        wipeMask *= pMask;
+        wipeActive = max(wipeActive, noiseRamp);
+        holoZone = max(holoZone, pZone);
+        wipeSeam = max(wipeSeam, pSeam);
+        holoSparks = max(holoSparks, pSparks);
+      }
 #ifdef MARK_ONLY
-      float d = earlyD, cover = earlyCoverBase * wipeMask * resolved * clear * planeCut;
+      float d = earlyD, cover = earlyCoverBase * wipeMask * resolved * clear;
 #else
-      float d = wordmarkDistance(markAt.xy), cover = wordmarkCoverage(d, markW) * uMarkOpacity * wipeMask * resolved * clear * planeCut;
+      float d = wordmarkDistance(markAt.xy), cover = wordmarkCoverage(d, markW) * uMarkOpacity * wipeMask * resolved * clear;
 #endif
 #ifndef MARK_ONLY
       // A quiet cousin of the flat logo's plasma: a warm halo on the plane round the letters,
       // flowing slowly, so the letterforms hold against the sky when the shafts move off them.
-      if (d < 0.3 && (uMarkSolid > 0.5 || d > 0.0)) {
+      // Fades smoothly to zero strictly inside FIELD_PAD (MARK_HALO_REACH) with zero hard clip line (#548).
+      if (d < ${(MARK_HALO_REACH + 0.03).toFixed(2)} && (uMarkSolid > 0.5 || d > 0.0)) {
         float flow = 0.6 + 0.4 * noise(vec3(markAt.xy * vec2(2.2, 3.1), uTime * 0.12));
-        float halo = exp(-max(d, 0.0) / 0.06) * invHermite(d, 0.29, 1.0 / 0.13) * flow * uMarkOpacity * clamp(wipeMask + wipeSeam * 1.45 + holoSparks * 0.9, 0.0, 1.8) * resolved * clear * planeCut;
+        float halo = exp(-max(d, 0.0) / 0.06) * invHermite(d, ${MARK_HALO_REACH.toFixed(2)}, ${(1 / MARK_HALO_FADE_SPAN).toFixed(4)}) * flow * uMarkOpacity * clamp(wipeMask + wipeSeam * 1.45 + holoSparks * 0.9, 0.0, 1.8) * resolved * clear;
         vec3 haloTintMark = mix(mix(vec3(1.0, 0.86, 0.66), WARM, 0.3), vec3(0.48, 0.88, 1.0), 0.15 + 0.65 * clamp(wipeSeam + holoZone * 0.4, 0.0, 1.0));
         c += haloTintMark * halo * (uMarkMode == 2 ? 0.5 : 0.38) * (uMarkSolid > 0.5 ? uMetalD.w : 1.0);
         if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; float kt = k / 0.07; c += vec3(1.0, 0.86, 0.66) * halo * 1.6 * (k > 0.0 ? exp(-k / 0.25) : exp(-(kt * kt))); }
@@ -1222,6 +1258,7 @@ void main() {
         if (uMarkMode == 2) { sunLight *= 1.0 - hide; sunHaze *= 1.0 - hide; sunShafts *= 1.0 - hide; flare *= 1.0 - hide; }
         else { sunShafts *= 1.0 - 0.55 * hide; sunHaze *= 1.0 - 0.35 * hide; }
 #endif
+      }
       }
     }
 #ifndef MARK_ONLY
@@ -2497,7 +2534,7 @@ export class Galaxy {
     // cover the finished material wherever a card or button overlaps the mark.
     const crispRatio = Math.min(policy?.crispMaxDpr ?? 3, devicePixelRatio || 1)
     const smear = this.flight && this.blurProgram && this.blur > 0.003 && qualityShed(2) < 1
-    const crisp = !smear && this.dive <= 0 && !glassBackdrop && (policy?.crispAllowed ?? true) && this.markCrisp?.ok && mark.placement && wordmarkCrispPass.value && crispRatio > this.canvas.width / Math.max(1, this.hostWidth) + 0.05 ? this.markCrisp : null
+    const crisp = !smear && this.dive <= 0 && !glassBackdrop && (policy?.crispAllowed ?? true) && this.markCrisp?.ok && mark.placement && mark.wipe > 0 && wordmarkCrispPass.value && crispRatio > this.canvas.width / Math.max(1, this.hostWidth) + 0.05 ? this.markCrisp : null
     setFrame(gl, u, this.canvas.width, this.canvas.height, () => { this.logo!.distanceField!.bind(name => u[name]); gl.useProgram(this.program) }, crisp ? 1 : 0)
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
     if (smear) gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo)
@@ -2712,19 +2749,20 @@ export class Galaxy {
     // slides down to the plane and back up. It goes and comes by its dissolve alone (the wipe below).
     const base = raisePlacement(placeWordmark(mode, markView, screen, system), correction)
     const placement = this.aimLift(liftPlacement(base, lift), markView, lift)
-    // Holographic vertical dissolve is a direct function of the live camera's height around the
-    // galactic plane (y = 0): solid above +logoPlaneFade, mid-dissolve at 0, invisible below -logoPlaneFade.
-    const eyeLen = Math.sqrt(view.eye[0] * view.eye[0] + view.eye[1] * view.eye[1] + view.eye[2] * view.eye[2])
-    // Chased, not read straight off the camera: a quick crossing either way still plays the whole dissolve in place.
-    const wipeGoal = mode >= 4 ? planeWipeAtHeight(view.eye[1], eyeLen, logoPlaneFade.value) : 1
-    const wipe = this.markWipe = chaseWipe(this.markWipe, wipeGoal, elapsed, held)
+    // The per-pixel galactic-plane crossing dissolve runs directly in the shader from the live camera
+    // (abovePlane in FRAGMENT, issue #548), so it stays locked 1:1 to the galactic plane line with zero
+    // lag. `wipe` here is 1 while any part of the mark stands above the plane cutoff, 0 once the top
+    // edge has dropped cleanly below the plane (allowing early-out and hiding WordmarkCrisp).
+    const sunZ = Math.max(1e-4, -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2]))
+    const sunScreenY = -(view.eye[0] * view.up[0] + view.eye[1] * view.up[1] + view.eye[2] * view.up[2]) / (sunZ * view.tan)
+    const wipe = this.markWipe = mode >= 4 ? (wordmarkVisibleAbovePlane(placement, view, sunScreenY) ? 1 : 0) : 1
     this.markFrame = { mode, screen, system, correction }
     const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now
     // The opening and a return carry their own fade (opening.ts); otherwise (a placement
     // changed, the context restored) the same curve runs from the first frame here.
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
-    return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1, opacity, wipe, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal || wipe !== wipeGoal, layout }
+    return { mode, placement, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1, opacity, wipe, moving: rigMoving || opacity < 1 || this.liftShown !== liftGoal, layout }
   }
   private restMarkCache?: { key: string; rise: number }
   /** Solve once in the arrival view so a camera drag cannot pin the name to the screen. */

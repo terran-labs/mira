@@ -415,11 +415,10 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
   applyWaterForces(body,world,terrain,kind,dt,0,undefined,1-hullGiveWay(state.skipping),liquidKnown)
   return
  }
- // The Omega has no hull to float on lava (issue 451): it sinks to the bed and wades out on its
- // tyres. Its own forces stand; the lava only drags on it, by how far in it is.
- if(lava&&kind==='omega'){
+ // The Omega and Rey keep their own forces in lava (issues 451, 459); lava slows them by viscous drag.
+ if(lava&&(kind==='omega'||kind==='rey')){
   if(!immersion||(knownKinematic ?? body.isKinematic()))return
-  const v=body.linvel(),drag=omegaLavaDrag.value*Math.min(1,immersion*2)*(knownMass??body.mass())
+  const v=body.linvel(),drag=(kind==='rey'?2.4:omegaLavaDrag.value)*Math.min(1,immersion*2)*(knownMass??body.mass())
   state.stuck=state.lavaDepth>=.3&&(v.x*v.x+v.z*v.z<2.25)
   scratchVec.x=-v.x*drag;scratchVec.y=-v.y*drag;scratchVec.z=-v.z*drag
   body.addForce(scratchVec,true)

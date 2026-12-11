@@ -2,7 +2,7 @@ import { longFrames } from './longFrames'
 /** Local rendering quality. World parameters and physics resolution are never changed here. */
 import { flashPostTier, flashSwitches, gateSunShadows, pinnedValue } from './flashSwitches'
 import { midPassCopyProven } from './midPassCopy'
-import { onThermal, thermalStatus } from './thermal'
+import { androidGameMode, onThermal, thermalStatus, type AndroidGameMode } from './thermal'
 import { deviceClassSync, type DeviceClass } from './device'
 import { type AdapterProbe, gpuDeadlineMs, graphicsOverride, probeAdapter } from './renderOptions'
 import { adaptiveTerrainDetail, autoTerrainDetail, defineParam, MAX_WORLD_BOTS, params, sanitize, terrainLodRadius, terrainLodMaxStep, type ParamValue } from '../../shared/params'
@@ -669,6 +669,13 @@ export const GOVERNOR = {
   thermalHoldAt: 2,
   /** Status at which the governor drops a level before frame times show it: severe. Each further step drops another. */
   thermalDropAt: 3,
+  /**
+   * Forecast thermal headroom (Android PowerManager.getThermalHeadroom(10), 1.0 = throttling starts)
+   * at which automatic boosts and level climbs pause before clocks collapse.
+   */
+  thermalHeadroomHoldAt: 0.9,
+  /** Forecast thermal headroom at which a boosted mobile rung gently eases back one step toward base. */
+  thermalHeadroomEaseAt: 1.0,
   /** Statistics window. One second gives resolution a two-window reaction. */
   windowMs: 1000,
   /** Frames ignored after any change, so a resize or compile hitch is not counted as evidence. */
@@ -862,6 +869,7 @@ export class QualityGovernor {
   frameCap = 0
   /** Highest automatic render scale, a pixel ratio (gfx.maxPixelRatio). */
   maxRatio: number
+  private gameMode: AndroidGameMode = 'standard'
   private terrainAuto: boolean
   private taauAuto: boolean
   /** Changes made by the governor itself, for diagnostics and oscillation tests. */
@@ -944,6 +952,28 @@ export class QualityGovernor {
   thermal = 0
   /** Level drops taken on thermal evidence this session, for diagnostics and tests. */
   thermalDrops = 0
+  /** Latest host thermal headroom forecast (0..1+, NaN when unavailable). */
+  thermalHeadroom = Number.NaN
+  /** Whether host thermal status or predictive headroom currently holds climbs and boosts. */
+  private get thermallyWarm(): boolean {
+    return this.thermal >= GOVERNOR.thermalHoldAt
+      || (Number.isFinite(this.thermalHeadroom) && this.thermalHeadroom >= GOVERNOR.thermalHeadroomHoldAt)
+  }
+  /**
+   * Predictive thermal forecast from Android's PowerManager (1.0 = throttling imminent in 10 s).
+   * Holds climbs/boosts once >= thermalHeadroomHoldAt, and if currently boosted above the level's
+   * base rung when >= thermalHeadroomEaseAt, gently eases back one rung before clocks collapse.
+   */
+  noteThermalHeadroom(headroom: number): GovernorChange | null {
+    this.thermalHeadroom = Number.isFinite(headroom) && headroom >= 0 ? headroom : Number.NaN
+    if (!this.auto || !Number.isFinite(this.thermalHeadroom)) return null
+    if (this.thermalHeadroom < GOVERNOR.thermalHeadroomEaseAt || this.settle > 0) return null
+    const baseRung = this.startRung()
+    if (this.rung >= baseRung) return null
+    this.probe = null; this.changes++; this.calibrating = false
+    this.rung = Math.min(baseRung, this.rung + 1)
+    return this.change('thermal')
+  }
   /**
    * The host reported a thermal status. At thermalHoldAt and above no level climb is taken,
    * whatever the frame times say: the clocks are already capped and a climb only heats the
@@ -994,7 +1024,19 @@ export class QualityGovernor {
     this.probe = null; this.changes++; this.thermalDrops++; this.calibrating = false
     return this.change('thermal')
   }
-  get targetMs() { return Math.max(1000 / LEVELS[this.level].targetFps, this.paceMs) }
+  get targetMs() {
+    // Performance mode keeps the 60 Hz goal on the low rungs, subject to the display and player cap.
+    const fps = this.auto && this.gameMode === 'performance' ? LEVELS[2].targetFps : LEVELS[this.level].targetFps
+    return Math.max(1000 / fps, this.paceMs)
+  }
+  setGameMode(mode: AndroidGameMode) {
+    if (mode === this.gameMode) return false
+    this.gameMode = mode
+    if (this.auto && mode === 'battery') this.rung = Math.max(this.rung, this.startRung())
+    this.pendingLevel = null
+    this.clearEvidence()
+    return true
+  }
   /** Frame intervals that only inform the display rate, such as idle frames during loading. */
   noteInterval(frameMs: number) {
     if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 1000) return
@@ -1131,12 +1173,14 @@ export class QualityGovernor {
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
   private climbTarget() {
+    // Battery mode can restore shed quality, but spends no extra power climbing above the preset.
+    if (this.gameMode === 'battery' && this.rung <= this.startRung()) return null
     if (this.rung > 0) {
       const next = this.ladder[this.rung - 1]
-      if (this.thermal >= GOVERNOR.thermalHoldAt) {
+      if (this.thermallyWarm) {
         if ((next.terrainRadius ?? 0) > (this.settings.terrainRadius ?? 0)) return null
-        // Thermal-safe mobile boost: once warm (thermalHoldAt), a phone may still recover
-        // shed rungs back to 1.0 / base TAAU scale, but never boosts above 1.0 or base TAAU.
+        // Thermal-safe mobile boost: once warm (thermalHoldAt or predictive headroom >= 0.90), a phone may still
+        // recover shed rungs back to 1.0 / base TAAU scale, but never boosts above 1.0 or base TAAU.
         if (this.mobile) {
           const base = this.ladder[this.startRung()]
           if (next.pixelRatio > 1 && next.pixelRatio > this.settings.pixelRatio) return null
@@ -1145,7 +1189,7 @@ export class QualityGovernor {
       }
       return { level: this.level, rung: this.rung - 1, timing: this.timingOf(this.settings.kind) }
     }
-    if (this.levelPinned || this.level >= this.ceiling || this.thermal >= GOVERNOR.thermalHoldAt) return null
+    if (this.levelPinned || this.level >= this.ceiling || this.thermallyWarm) return null
     const level = (this.level + 1) as QualityLevel
     if ((this.abandons.get(level) ?? 0) >= GOVERNOR.climbAbandonLimit) return null
     // The next level is entered at the resolution and post budget drawn now: the axis is the same for every level.
@@ -1382,7 +1426,14 @@ export class QualityController implements QualitySource {
   private disposed = false
   private displayFrame: number | null = null
   private environment: (() => PerformanceEnvironment) | null = null
-  private readonly onVisibility = () => { this.history.resetEvidence(); this.publishPerformance() }
+  private readonly onGameMode = () => {
+    if (this.governor.setGameMode(androidGameMode())) this.apply('governor')
+  }
+  private readonly onVisibility = () => {
+    if (!document.hidden) this.onGameMode()
+    this.history.resetEvidence()
+    this.publishPerformance()
+  }
   private readonly onKey = (event: KeyboardEvent) => {
     if (event.code !== 'F3' || event.repeat) return
     event.preventDefault(); this.toggleDiagnostics()
@@ -1707,10 +1758,12 @@ export class QualityController implements QualitySource {
       // ?frameCap=30 (core/flashSwitches.ts) is a cap like any other to the governor: capped frames are not a slow device.
       frameCap: flashSwitches.frameCap30 ? 30 : frameCapHz(), maxRatio: Number(maxPixelRatio.value),
     })
+    this.governor.setGameMode(androidGameMode())
     reportLoading('device', 0.05)
     this.probeDisplay()
     window.addEventListener('keydown', this.onKey)
     document.addEventListener('visibilitychange', this.onVisibility)
+    window.addEventListener('mira:gamemode', this.onGameMode)
     this.unsubscribe = params.onChange((id, value, source) => {
       if(params.get(id)?.def.scope==='world'){this.history.resetEvidence();this.publishPerformance()}
       if (this.writing) return
@@ -1991,7 +2044,12 @@ export class QualityController implements QualitySource {
     const sq=this.sampleQuality, s=g.settings
     sq.kind=s.kind;sq.pixelRatio=s.pixelRatio;sq.vehicleShading=s.vehicleShading;sq.particles=s.particles;sq.shadows=s.shadows;sq.post=s.post
     sq.level=g.level;sq.rung=g.rung;sq.rungs=g.ladder.length;sq.auto=g.auto;sq.targetFps=Math.round(1000/g.targetMs)
-    if(this.history.sample(metrics,eligible,sq,this.readBots)||counted||botChanges!==this.botChangesSeen)this.publishPerformance()
+    const sampled = this.history.sample(metrics,eligible,sq,this.readBots)
+    if (sampled && !this.loading && !flashSwitches.freeze && thermalGuard.value && this.history.latestThermalHeadroom !== null) {
+      const thChange = this.governor.noteThermalHeadroom(this.history.latestThermalHeadroom)
+      if (thChange) { this.lastReason = thChange.reason; this.apply('governor') }
+    }
+    if(sampled||counted||botChanges!==this.botChangesSeen)this.publishPerformance()
     this.botChangesSeen=botChanges
     // Ease toward the rung's budget: full while effects are not faded (or none are active).
     const wanted = this.targetPostBudget
@@ -2010,6 +2068,7 @@ export class QualityController implements QualitySource {
     this.disposed=true;this.unsubscribe?.();this.unsubscribeThermal?.();this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
     if(typeof window!=='undefined')window.removeEventListener('keydown',this.onKey)
     if(typeof document!=='undefined')document.removeEventListener('visibilitychange',this.onVisibility)
+    if(typeof window!=='undefined')window.removeEventListener('mira:gamemode',this.onGameMode)
     if(this.displayFrame!==null&&typeof cancelAnimationFrame!=='undefined')cancelAnimationFrame(this.displayFrame)
     this.hud?.remove()
   }

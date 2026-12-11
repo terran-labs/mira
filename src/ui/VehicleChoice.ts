@@ -2,11 +2,14 @@ import type { VehicleKind } from '../vehicles'
 import { isVehicleAvailable, isVehicleSelectable } from '../vehicles/available'
 import { sanitizeInGameConfig } from '../vehicles/configs'
 import { SIGNATURE_TINTS, type TintPair } from '../vehicles/tints'
+import { DEFAULT_TRIM } from '../../shared/protocol'
 
 export interface VehicleChoice {
   vehicleKind: VehicleKind
   bodyColor: string
   accentColor: string
+  /** The shared trim colour (issue 529), only when chosen: absent is gloss black (DEFAULT_TRIM). */
+  trimColor?: string
   /** Player-customised colours for signature vehicles (SIGNATURE_TINTS), keyed by vehicle kind. */
   vehicleTints?: Record<string, TintPair>
   /** Last chosen configuration per vehicle kind (only non-zero entries stored). */
@@ -25,13 +28,15 @@ export const VEHICLE_GLYPHS: readonly { id: VehicleKind; label: string; glyph: s
   { id: 'cyber', label: 'Cyber', glyph: 'M1.6 9.4 2.4 6.8 10.2 2.6 21.6 5.4 22.4 9.4h-1.9a2.9 2.9 0 0 0-5.6 0H9.3a2.9 2.9 0 0 0-5.6 0ZM6.5 7.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Zm11.2 0a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Z' },
   // Squared upright off-road EV truck with flat bonnet, tall roof and rear spare.
   { id: 'omega', label: 'Omega', glyph: 'M2 9.4V5.6h5.4l1.5-3.2h8.6l1.3 3.2h2.2l.8 1.2v2.6h-1.6a2.9 2.9 0 0 0-5.6 0H9.4a2.9 2.9 0 0 0-5.6 0ZM6.6 7.8a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Zm10.8 0a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4Z' },
+  // Rey: standing Space Gecko silhouette poised on an energy hoverboard (#459, admin-only).
+  { id: 'rey', label: 'Rey', glyph: 'M12 1.6a2 2 0 1 1 0 4 2 2 0 0 1 0-4Zm-2.4 4.6h4.8l1.6 2.8-1.4.8-.9-1.6-.6 2.6h-2.2l-.6-2.6-.9 1.6-1.4-.8Zm-4.8 5.2h14.4c.9 0 1.4.6 1.2 1.2-.2.5-.8.8-1.6.8H5.2c-.8 0-1.4-.3-1.6-.8-.2-.6.3-1.2 1.2-1.2Z' },
 ]
 /**
  * The vehicles a player can choose, in play only: the lobby offers planets, not vehicles
  * (owner's ruling, 15 November 2026). A new player lands in the Buggy; a returning player
  * lands in the one they last chose. The glyph table, less any vehicle hidden in this build.
  */
-export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => vehicle.id !== 'cyber' && vehicle.id !== 'omega' && isVehicleAvailable(vehicle.id))
+export const PLAY_VEHICLES = VEHICLE_GLYPHS.filter(vehicle => vehicle.id !== 'cyber' && vehicle.id !== 'omega' && vehicle.id !== 'rey' && isVehicleAvailable(vehicle.id))
 /** Two overlapping colour chips: the Saved Color Palette trigger beside Body/Accent/Randomize. */
 export const PALETTE_GLYPH = '<svg class="wi-palette-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9.5" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="15" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>'
 
@@ -88,7 +93,7 @@ export function configOption(option: { id: number; name: string; about?: string 
 }
 
 export interface TintControlsOptions {
-  onColor: (key: 'body' | 'accent', value: string) => void
+  onColor: (key: TintKey, value: string) => void
   onRandomize?: () => void
   onOpenPalette?: () => void
   initial?: TintPair
@@ -101,7 +106,10 @@ export interface TintControls {
   sync(colors: TintPair): void
 }
 
-/** Shared vehicle colour controls (Body, Accent, Randomize, Palette) used by the Game card and V switcher modal. */
+/** The vehicle's three colours: body, accent and trim (issue 529). */
+export type TintKey = 'body' | 'accent' | 'trim'
+
+/** Shared vehicle colour controls (Body, Accent, Trim, Randomize, Palette) used by the Game card and V switcher modal. */
 export function createTintControls(options: TintControlsOptions): TintControls {
   const listenerOpts = options.signal ? { signal: options.signal } : undefined
   const tint = document.createElement('div')
@@ -109,7 +117,7 @@ export function createTintControls(options: TintControlsOptions): TintControls {
   tint.setAttribute('role', 'group')
   tint.setAttribute('aria-label', 'Vehicle colours')
   const inputs: HTMLInputElement[] = []
-  for (const [key, name] of [['body', 'Body'], ['accent', 'Accent']] as const) {
+  for (const [key, name] of [['body', 'Body'], ['accent', 'Accent'], ['trim', 'Trim']] as const) {
     const swatch = document.createElement('label')
     swatch.className = 'wi-swatch'
     swatch.title = `${name} colour`
@@ -117,7 +125,7 @@ export function createTintControls(options: TintControlsOptions): TintControls {
     input.type = 'color'
     input.dataset.tint = key
     input.setAttribute('aria-label', `${name} colour`)
-    if (options.initial) input.value = options.initial[key]
+    if (options.initial) input.value = options.initial[key] ?? DEFAULT_TRIM
     input.addEventListener('input', () => options.onColor(key, input.value), listenerOpts)
     const caption = document.createElement('span')
     caption.textContent = name
@@ -152,7 +160,8 @@ export function createTintControls(options: TintControlsOptions): TintControls {
   const sync = (colors: TintPair) => {
     const active = typeof document !== 'undefined' ? document.activeElement : null
     for (const input of inputs) {
-      const value = colors[input.dataset.tint as 'body' | 'accent']
+      const key = input.dataset.tint as TintKey
+      const value = key === 'trim' ? colors.trim ?? DEFAULT_TRIM : colors[key]
       if (value && input.value !== value && active !== input) input.value = value
     }
   }
@@ -177,7 +186,8 @@ function cleanTints(raw: unknown): Record<string, TintPair> | undefined {
   for (const [kind, value] of Object.entries(raw as Record<string, Partial<TintPair> | null>)) {
     const signature = SIGNATURE_TINTS[kind]
     if (!signature || !value || typeof value !== 'object') continue
-    out[kind] = { body: validColor(value.body, signature.body), accent: validColor(value.accent, signature.accent) }
+    const trim = validColor(value.trim, DEFAULT_TRIM)
+    out[kind] = { body: validColor(value.body, signature.body), accent: validColor(value.accent, signature.accent), ...(trim !== DEFAULT_TRIM ? { trim } : {}) }
   }
   return Object.keys(out).length ? out : undefined
 }
@@ -188,12 +198,12 @@ function cleanTints(raw: unknown): Record<string, TintPair> | undefined {
  * 2. `SIGNATURE_TINTS[kind]` (vehicle signature default).
  * 3. The player's shared `(bodyColor, accentColor)` pair.
  */
-export function tintFor(choice: VehicleChoice, kind: string = choice.vehicleKind): TintPair {
+export function tintFor(choice: VehicleChoice, kind: string = choice.vehicleKind): Required<TintPair> {
   const custom = choice.vehicleTints?.[kind]
-  if (custom) return { body: custom.body, accent: custom.accent }
+  if (custom) return { body: custom.body, accent: custom.accent, trim: custom.trim ?? DEFAULT_TRIM }
   const signature = SIGNATURE_TINTS[kind]
-  if (signature) return { body: signature.body, accent: signature.accent }
-  return { body: choice.bodyColor, accent: choice.accentColor }
+  if (signature) return { body: signature.body, accent: signature.accent, trim: signature.trim ?? DEFAULT_TRIM }
+  return { body: choice.bodyColor, accent: choice.accentColor, trim: choice.trimColor ?? DEFAULT_TRIM }
 }
 
 /**
@@ -201,11 +211,14 @@ export function tintFor(choice: VehicleChoice, kind: string = choice.vehicleKind
  * has a signature default, or updates the shared pair for all other vehicles.
  */
 export function setTintFor(choice: VehicleChoice, pair: TintPair, kind: string = choice.vehicleKind): void {
+  const trim = pair.trim && pair.trim !== DEFAULT_TRIM ? pair.trim : undefined
   if (SIGNATURE_TINTS[kind]) {
-    choice.vehicleTints = { ...(choice.vehicleTints ?? {}), [kind]: { body: pair.body, accent: pair.accent } }
+    choice.vehicleTints = { ...(choice.vehicleTints ?? {}), [kind]: { body: pair.body, accent: pair.accent, ...(trim ? { trim } : {}) } }
   } else {
     choice.bodyColor = pair.body
     choice.accentColor = pair.accent
+    if (trim) choice.trimColor = trim
+    else if (pair.trim !== undefined) delete choice.trimColor
   }
 }
 
@@ -213,7 +226,7 @@ export function setTintFor(choice: VehicleChoice, pair: TintPair, kind: string =
  * Reset a signature vehicle back to its factory `SIGNATURE_TINTS[kind]` default and return
  * the resulting active colour pair. No-op for vehicles without a signature default.
  */
-export function resetTintFor(choice: VehicleChoice, kind: string = choice.vehicleKind): TintPair {
+export function resetTintFor(choice: VehicleChoice, kind: string = choice.vehicleKind): Required<TintPair> {
   if (SIGNATURE_TINTS[kind] && choice.vehicleTints && kind in choice.vehicleTints) {
     const next = { ...choice.vehicleTints }
     delete next[kind]
@@ -245,6 +258,7 @@ export function sanitizeVehicleChoice(value: Partial<VehicleChoice> | null): Veh
     vehicleKind: kind,
     bodyColor: validColor(value?.bodyColor, defaults.bodyColor),
     accentColor: validColor(value?.accentColor, defaults.accentColor),
+    ...(validColor(value?.trimColor, DEFAULT_TRIM) !== DEFAULT_TRIM ? { trimColor: validColor(value?.trimColor, DEFAULT_TRIM).toLowerCase() } : {}),
     ...(vehicleTints ? { vehicleTints } : {}),
     ...(vehicleConfigs ? { vehicleConfigs } : {}),
   }

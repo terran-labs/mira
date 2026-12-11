@@ -28,25 +28,44 @@ import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, typ
 import type { CyberThrusterMode } from './Cyber'
 import { CyberLinkages } from './cyberLinkages'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
+import { trimTint } from '../skins/trimTint'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
 import {
   SHARED_TRACK_POD_GLB, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
   mountTrackPodCorner, updateTrackPodScroll, type TrackPodHandle,
 } from '../trackPod'
 
-/** Shipped texture-free Cyber GLB paths (allowlisted in tools/runtime-assets-check.mjs). */
+/** Shared base GLB carrying interior, glass, lightbars, thrusters, Standard body/LODs, and smooth road wheel. */
+export const CYBER_BASE_GLB = '/models/vehicles/cyber-base.glb'
+
+/** Optional per-config delta GLB composed on top of `CYBER_BASE_GLB` (Standard lives inside base). */
+export const CYBER_DELTA_GLBS: Readonly<Record<number, string | null>> = {
+  [CYBER_CONFIG.standard]: null,
+  [CYBER_CONFIG.knobby]: '/models/vehicles/cyber-delta-behemoth.glb',
+  [CYBER_CONFIG.tracks]: '/models/vehicles/cyber-delta-tracks.glb',
+  [CYBER_CONFIG.leviathan]: '/models/vehicles/cyber-delta-leviathan.glb',
+}
+
+/** Shipped texture-free Cyber body GLB paths (allowlisted in tools/runtime-assets-check.mjs). */
 export const CYBER_BODY_GLBS: Readonly<Record<number, string>> = {
-  [CYBER_CONFIG.standard]: '/models/vehicles/cyber-standard.glb',
-  [CYBER_CONFIG.knobby]: '/models/vehicles/cyber-baja.glb',
-  [CYBER_CONFIG.tracks]: '/models/vehicles/cyber-tracks.glb',
-  [CYBER_CONFIG.leviathan]: '/models/vehicles/cyber-leviathan.glb',
+  [CYBER_CONFIG.standard]: CYBER_BASE_GLB,
+  [CYBER_CONFIG.knobby]: '/models/vehicles/cyber-delta-behemoth.glb',
+  [CYBER_CONFIG.tracks]: '/models/vehicles/cyber-delta-tracks.glb',
+  [CYBER_CONFIG.leviathan]: '/models/vehicles/cyber-delta-leviathan.glb',
 }
 
 export const CYBER_WHEEL_GLBS: Readonly<Record<'aero' | 'baja' | 'track', string>> = {
-  aero: '/models/vehicles/cyber-wheel-aero.glb',
-  baja: '/models/vehicles/cyber-wheel-baja.glb',
+  aero: CYBER_BASE_GLB,
+  baja: '/models/vehicles/cyber-delta-behemoth.glb',
   track: SHARED_TRACK_POD_GLB,
 }
+
+/** Exact affine carry mapping Standard-frame `Shared_*` nodes into Leviathan 6x6's stretched frame (+X right, +Y up, -Z forward). */
+const LEVIATHAN_KA = (3.02 + 4.0) / (2.80 + 2.84)
+const LEVIATHAN_KB = 3.02 - 2.80 * LEVIATHAN_KA
+const LEVIATHAN_CARRY = new T.Matrix4()
+  .makeTranslation(0, 0, -LEVIATHAN_KB)
+  .multiply(new T.Matrix4().makeScale(1.23, 1.145, LEVIATHAN_KA))
 
 /** Reference dimensions baked into the canonical road/off-road wheel GLBs. */
 const WHEEL_GLB_BASE_RADIUS = 0.45
@@ -57,12 +76,17 @@ export const WHEEL_GLB_BASE_HALF_W: Record<'aero' | 'baja' | 'track', number> = 
 }
 
 export function cyberBodyGlbUrl(config: number): string {
-  return CYBER_BODY_GLBS[config] ?? CYBER_BODY_GLBS[CYBER_CONFIG.standard]
+  return CYBER_BODY_GLBS[config] ?? CYBER_BASE_GLB
 }
 
+export function cyberDeltaGlbUrl(config: number): string | null {
+  return CYBER_DELTA_GLBS[config] ?? null
+}
+
+/** Fleet Tire Standard (PATTERN.md Rule 10): smooth road carcass on Standard, hybrid macro-shoulder off-road on Behemoth & Leviathan, shared track pods on Tracks. */
 export function cyberWheelKind(config: number): 'aero' | 'baja' | 'track' {
   if (config === CYBER_CONFIG.tracks) return 'track'
-  if (config === CYBER_CONFIG.knobby) return 'baja'
+  if (config === CYBER_CONFIG.knobby || config === CYBER_CONFIG.leviathan) return 'baja'
   return 'aero'
 }
 
@@ -238,7 +262,7 @@ export class CyberSkin implements BuggySkin {
   private readonly liner = setRole(new T.MeshStandardMaterial({ color: 0x0e1013, roughness: 0.92, metalness: 0.02, name: 'cyber-liner' }), 'frame')
   private readonly darkAlloy = setRole(new T.MeshStandardMaterial({ color: 0x20242a, roughness: 0.34, metalness: 0.78, name: 'cyber-alloy' }), 'frame')
   private readonly rotor = setRole(new T.MeshStandardMaterial({ color: 0xb0b8c0, roughness: 0.26, metalness: 0.92, name: 'cyber-rotor' }), 'chrome')
-  private readonly paint = setRole(new T.MeshStandardMaterial({ color: 0x282d34, roughness: 0.42, metalness: 0.55, name: 'cyber-tonneau' }), 'paint')
+  private readonly paint = (() => { const m = setRole(new T.MeshStandardMaterial({ color: 0x282d34, roughness: 0.42, metalness: 0.55, name: 'cyber-tonneau' }), 'paint'); m.userData.separate = true; return m })()
   private readonly accent = setRole(new T.MeshStandardMaterial({ color: 0xb81a18, roughness: 0.34, metalness: 0.38, name: 'cyber-accent' }), 'accent')
   /** Photorealistic obsidian-smoked armored automotive glass: low roughness, clearcoat Fresnel reflection, ZERO force-field hex. */
   private readonly canopy = (() => {
@@ -255,14 +279,14 @@ export class CyberSkin implements BuggySkin {
   /** Matte charcoal seats; 'trim' keeps the vehicle's own colour and roughness. */
   private readonly seat = setRole(new T.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.9, metalness: 0, name: 'cyber-seat' }), 'trim')
   /** The driver's own seat back and headrest: the seat's look, its own material so the ride camera can leave it out. */
-  private readonly driverSeat = (() => { const m = setRole(new T.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.9, metalness: 0, name: 'cyber-driver-seat' }), 'trim'); return m })()
+  private readonly driverSeat = (() => { const m = setRole(new T.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.9, metalness: 0, name: 'cyber-driver-seat' }), 'trim'); m.userData.separate = true; return m })()
   /** The cabin's light parts (the dash's top, the pillar and door-top trim), so the view from the seat is not a dark box. */
   private readonly trimLight = setRole(new T.MeshStandardMaterial({ color: 0xb4b7bb, roughness: 0.82, metalness: 0, name: 'cyber-interior-light' }), 'trim')
   /** Dark centre screen with a faint cool glow (trim keeps its emission at every tier). */
   private readonly screen = setRole(new T.MeshStandardMaterial({ color: 0x07090c, emissive: 0x3a6c9a, emissiveIntensity: 0.35, roughness: 0.18, metalness: 0.1, name: 'cyber-screen' }), 'trim')
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xf4f8ff, emissive: 0xeef6ff, emissiveIntensity: 1, roughness: 0.16, name: 'cyber-headlight' }), 'lamp')
   private readonly tail = setRole(new T.MeshStandardMaterial({ color: 0x3e0505, emissive: 0xff1608, emissiveIntensity: 1, roughness: 0.22, name: 'cyber-taillight' }), 'lamp')
-  private readonly amber = setRole(new T.MeshStandardMaterial({ color: 0x562204, emissive: 0xff7808, emissiveIntensity: 0.85, roughness: 0.22, name: 'cyber-amber' }), 'lamp')
+  private readonly amber = setRole(new T.MeshStandardMaterial({ color: 0x562204, emissive: 0xff7808, emissiveIntensity: 5.5, roughness: 0.22, name: 'cyber-amber' }), 'lamp')
   private readonly tyre = setRole(new T.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.93, metalness: 0.0, name: 'cyber-tyre' }), 'tyre')
   private readonly track = setRole(new T.MeshStandardMaterial({ color: 0x17191d, roughness: 0.90, metalness: 0.02, name: 'cyber-track' }), 'track')
 
@@ -310,7 +334,7 @@ export class CyberSkin implements BuggySkin {
     if (id === cyberWrapTint.def.id && this.hasBodyColor) this.applyStainlessWrap()
     if (id === cyberSolarArray.def.id) this.setSolarEnabled(this.config === CYBER_CONFIG.leviathan && cyberSolarArray.value >= 1)
     if (id === headlightDrl.def.id && this.lastHead !== null) {
-      this.setLights(this.lastTail === 2, this.lastHead, Number.isFinite(this.lastHeadNight) ? this.lastHeadNight : 1)
+      this.setLights(Math.floor(this.lastTail / 1000) === 2, this.lastHead, Number.isFinite(this.lastHeadNight) ? this.lastHeadNight : 1)
     }
   })
   private disposed = false
@@ -353,11 +377,20 @@ export class CyberSkin implements BuggySkin {
     this.setLights(false, false)
 
     if (typeof window !== 'undefined') {
-      const bodyUrl = cyberBodyGlbUrl(config)
+      const deltaUrl = cyberDeltaGlbUrl(config)
       const wheelUrl = cyberWheelGlbUrl(config)
-      this.ready = Promise.all([loadCyberGlb(bodyUrl), loadCyberGlb(wheelUrl)]).then(([bodyGltf, wheelGltf]) => {
+      this.ready = Promise.all([
+        loadCyberGlb(CYBER_BASE_GLB),
+        deltaUrl ? loadCyberGlb(deltaUrl) : Promise.resolve(null),
+        wheelUrl === CYBER_BASE_GLB || wheelUrl === deltaUrl ? Promise.resolve(null) : loadCyberGlb(wheelUrl),
+      ]).then(([baseGltf, deltaGltf, wheelGltf]) => {
         if (this.disposed) return
-        this.attachGlbAssets(bodyGltf.scene, wheelGltf.scene)
+        const resolvedWheel = wheelUrl === CYBER_BASE_GLB
+          ? baseGltf.scene
+          : wheelUrl === deltaUrl && deltaGltf
+            ? deltaGltf.scene
+            : (wheelGltf?.scene ?? baseGltf.scene)
+        this.attachGlbAssets(baseGltf.scene, resolvedWheel, deltaGltf?.scene)
       })
     } else {
       this.buildFallback()
@@ -418,21 +451,21 @@ export class CyberSkin implements BuggySkin {
   }
 
   /**
-   * Attach parsed body and wheel/pod GLB scenes with 100% procedural showroom PBR materials,
-   * static per-LOD batching (<= 12 slots on the unified showroom palette), and discrete LOD1/LOD2.
+   * Attach parsed modular base + optional config-delta + wheel/pod GLB scenes with 100% procedural
+   * showroom PBR materials, static per-LOD batching, and discrete LOD1/LOD2.
    */
-  attachGlbAssets(bodyScene: T.Object3D, wheelScene: T.Object3D): void {
+  attachGlbAssets(baseScene: T.Object3D, wheelScene: T.Object3D, deltaScene?: T.Object3D | null): void {
     this.clearGeometry()
     const groundY = -this.shape.ground
+    const six = this.config === CYBER_CONFIG.leviathan
+    const bodySrc = deltaScene ?? baseScene
 
-    // Every mesh mounts by its own world matrix relative to the body scene's root, so whatever
-    // the file's LOD nodes carry is kept. The GLBs are baked in the game's frame (+X right, +Y up,
-    // -Z forward, ground at y = 0). Cancelling the LOD node's own transform, as this once did,
-    // threw away the 180 degree turn older files kept on that node and mounted the body backwards.
-    bodyScene.updateMatrixWorld(true)
-    const invRoot = bodyScene.matrixWorld.clone().invert()
-    const mountLod = (srcName: string, target: T.Group, reduced: boolean, far: boolean) => {
-      const src = bodyScene.getObjectByName(srcName)
+    baseScene.updateMatrixWorld(true)
+    if (deltaScene) deltaScene.updateMatrixWorld(true)
+    const invBase = baseScene.matrixWorld.clone().invert()
+    const invBody = bodySrc.matrixWorld.clone().invert()
+
+    const appendNode = (src: T.Object3D | undefined, invRoot: T.Matrix4, target: T.Group, far: boolean, extraMat?: T.Matrix4) => {
       if (!src) return
       const mat4 = new T.Matrix4()
       src.traverse(o => {
@@ -442,50 +475,92 @@ export class CyberSkin implements BuggySkin {
         const mat = this.mapGlbMaterial(matName)
         const geo = o.geometry.clone()
         mat4.multiplyMatrices(invRoot, o.matrixWorld)
+        if (extraMat) mat4.premultiply(extraMat)
         geo.applyMatrix4(mat4)
         this.owned.push(geo)
         const mesh = new T.Mesh(geo, mat)
         mesh.name = o.name
         const unlit = mat === this.canopy || mat === this.head || mat === this.tail || mat === this.amber
-        // The far model casts no shadow, but takes the world's as the closer ones do (as every
-        // distant vehicle does): and with their materials, their shaders.
         mesh.castShadow = !(far || unlit)
         mesh.receiveShadow = !unlit
         target.add(mesh)
       })
+    }
+
+    const finalizeLod = (target: T.Group, reduced: boolean, far: boolean) => {
       mergeStatic(target, true)
       if (!far) target.traverse(o => { if (o instanceof T.Mesh && o.material === this.paint) { this.glbTonneau.push(o); o.visible = !this.solar?.isEnabled } })
-      // From the seat the glass is left out, so the view through the screen is clear and not seen through two
-      // dark panes (seen in a browser, 8 December 2026). The ride camera hides what is tagged and keeps the
-      // rest only on a vehicle not flagged as a whole cockpit; Cyber.ts lowers that flag.
-      let panes = 0
-      // The driver's own seat back and headrest stand right behind the eye: left out from the seat too.
-      target.traverse(o => { if (o instanceof T.Mesh && (o.material === this.canopy || o.material === this.driverSeat)) { o.userData.hideInRide = true; panes++ } })
-      void panes
+      target.traverse(o => { if (o instanceof T.Mesh && (o.material === this.canopy || o.material === this.driverSeat)) o.userData.hideInRide = true })
       target.position.set(0, groundY, 0)
       if (reduced) markReducedShowroomDetail(target)
     }
 
-    mountLod('LOD0', this.body, false, false)
-    mountLod('LOD1', this.lod1, true, false)
-    mountLod('LOD2', this.lod2, true, true)
+    // LOD0: modular Class-A exterior (LOD0_Steel + LOD0_Cladding) composed with shared interior/glass/lights/thrusters.
+    const legacyLod0 = bodySrc.getObjectByName('LOD0')
+    if (legacyLod0) {
+      appendNode(legacyLod0, invBody, this.body, false)
+    } else {
+      appendNode(bodySrc.getObjectByName('LOD0_Steel'), invBody, this.body, false)
+      appendNode(bodySrc.getObjectByName('LOD0_Cladding'), invBody, this.body, false)
+      const sharedCarry = six ? LEVIATHAN_CARRY : undefined
+      const sharedNames = [
+        'Shared_Window', 'Shared_FrontLight', 'Shared_RearLight',
+        'Shared_Interior', 'Shared_Trim', 'Shared_Seats', 'Shared_DriverSeat', 'Shared_Screen',
+        ...(six ? [] : ['Shared_Thruster']),
+      ]
+      for (const name of sharedNames) appendNode(baseScene.getObjectByName(name), invBase, this.body, false, sharedCarry)
+    }
+    finalizeLod(this.body, false, false)
+
+    const appendPlainLodWheels = (target: T.Group, segments: number, far: boolean) => {
+      const halfW = this.config === CYBER_CONFIG.knobby ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth
+      const r = this.shape.wheelRadius
+      const hubY = this.restHubY()
+      for (const w of this.layout) {
+        const wg = new T.CylinderGeometry(r, r, halfW * 2, segments)
+        wg.rotateZ(Math.PI / 2)
+        wg.translate(w.side * this.shape.hub.x, hubY, -this.shape.hub.z * w.axle)
+        this.owned.push(wg)
+        const wm = new T.Mesh(wg, this.liner)
+        wm.name = 'LOD_Wheel'
+        wm.castShadow = !far
+        wm.receiveShadow = true
+        target.add(wm)
+      }
+    }
+
+    appendNode(bodySrc.getObjectByName('LOD1'), invBody, this.lod1, false)
+    appendPlainLodWheels(this.lod1, 8, false)
+    finalizeLod(this.lod1, true, false)
+    appendNode(bodySrc.getObjectByName('LOD2'), invBody, this.lod2, true)
+    appendPlainLodWheels(this.lod2, 6, true)
+    finalizeLod(this.lod2, true, true)
+
     this.body.visible = this.detail === 0
     this.lod1.visible = this.detail === 1
     this.lod2.visible = this.detail === 2
+    this.wheelsGroup.visible = this.detail === 0
 
     // Mount 4 or 6 canonical wheel / track-pod corners from wheelScene.
     const wKind = cyberWheelKind(this.config)
     const baseRadiusScale = this.shape.wheelRadius / WHEEL_GLB_BASE_RADIUS
-    // Each tyre at its own width: the Baja's knobbies at CYBER_BAJA_TYRE_HALF_WIDTH (they were
-    // squeezed to the road tyre's 0.152 m, 13% under their own drawing).
     const baseWidthScale = wKind === 'track'
       ? 1
-      : (wKind === 'baja' ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth) / WHEEL_GLB_BASE_HALF_W[wKind]
-    // The tread's chevrons are laid out across the belt's real width.
+      : (this.config === CYBER_CONFIG.knobby ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth) / WHEEL_GLB_BASE_HALF_W[wKind]
     if (wKind === 'track') this.track.userData.trackWidth = TRACK_POD_HALF_WIDTH * 2
-    const wheelRootSrc = wheelScene.getObjectByName('WheelRoot') ?? wheelScene
-    wheelRootSrc.updateMatrixWorld(true)
-    const invWheel = wheelRootSrc.matrixWorld.clone().invert()
+    wheelScene.updateMatrixWorld(true)
+    const wheelNodes: T.Object3D[] = []
+    const legacyWheelRoot = wheelScene.getObjectByName('WheelRoot')
+    if (legacyWheelRoot) {
+      wheelNodes.push(legacyWheelRoot)
+    } else {
+      const spinNode = wheelScene.getObjectByName('Wheel_Spin')
+      const calNode = wheelScene.getObjectByName('Wheel_Caliper')
+      if (spinNode) wheelNodes.push(spinNode)
+      if (calNode) wheelNodes.push(calNode)
+      if (wheelNodes.length === 0) wheelNodes.push(wheelScene)
+    }
+    const invWheel = (legacyWheelRoot ?? wheelScene).matrixWorld.clone().invert()
     const mLocal = new T.Matrix4()
 
     for (let i = 0; i < this.layout.length; i++) {
@@ -517,26 +592,23 @@ export class CyberSkin implements BuggySkin {
         if (side < 0) sideFlip.rotation.y = Math.PI
         const spinner = new T.Group()
         spinner.name = 'cyber-wheel-spin'
-        wheelRootSrc.traverse(o => {
-          if (!(o instanceof T.Mesh)) return
-          const srcMat = Array.isArray(o.material) ? o.material[0] : o.material
-          const mat = this.mapGlbMaterial(srcMat?.name ?? '')
-          const geo = o.geometry.clone()
-          mLocal.multiplyMatrices(invWheel, o.matrixWorld)
-          geo.applyMatrix4(mLocal)
-          this.owned.push(geo)
-          // The spinning parts as one-instance instanced meshes (identity instance matrix, so the
-          // same vertices, normals and pixels): Omega's wheels draw the same Cyber alloy and tyre
-          // materials instanced, and one vertex layout lets both share one pipeline each rather
-          // than compiling a second for Cyber's plain meshes. The caliper does not spin and has
-          // no instanced twin, so it stays a plain mesh.
-          const caliper = o.name === 'Wheel_Caliper'
-          const mesh = caliper ? new T.Mesh(geo, mat) : new T.InstancedMesh(geo, mat, 1)
-          mesh.name = o.name
-          mesh.castShadow = mesh.receiveShadow = true
-          if (caliper) sideFlip.add(mesh)
-          else spinner.add(mesh)
-        })
+        for (const srcNode of wheelNodes) {
+          srcNode.traverse(o => {
+            if (!(o instanceof T.Mesh)) return
+            const srcMat = Array.isArray(o.material) ? o.material[0] : o.material
+            const mat = this.mapGlbMaterial(srcMat?.name ?? '')
+            const geo = o.geometry.clone()
+            mLocal.multiplyMatrices(invWheel, o.matrixWorld)
+            geo.applyMatrix4(mLocal)
+            this.owned.push(geo)
+            const caliper = o.name === 'Wheel_Caliper' || srcNode.name === 'Wheel_Caliper'
+            const mesh = caliper ? new T.Mesh(geo, mat) : new T.InstancedMesh(geo, mat, 1)
+            mesh.name = o.name
+            mesh.castShadow = mesh.receiveShadow = true
+            if (caliper) sideFlip.add(mesh)
+            else spinner.add(mesh)
+          })
+        }
         sideFlip.add(spinner)
         scaleNode.add(sideFlip)
         root.add(scaleNode)
@@ -555,8 +627,8 @@ export class CyberSkin implements BuggySkin {
   /** Fast synchronous headless fallback for Node tests (uses identical showroom roles & automotive glass). */
   private buildFallback(): void {
     const d0 = buildFallbackBody(this.shape, this.layout, 'cyber-lod0', false, this.steel, this.frame, this.canopy, this.head, this.tail, this.tyre)
-    const d1 = buildFallbackBody(this.shape, this.layout, 'cyber-lod1', false, this.steel, this.frame, this.canopy, this.head, this.tail, this.tyre)
-    const d2 = buildFallbackBody(this.shape, this.layout, 'cyber-lod2', true, this.steel, this.frame, this.canopy, this.head, this.tail, this.tyre)
+    const d1 = buildFallbackBody(this.shape, this.layout, 'cyber-lod1', true, this.steel, this.frame, this.canopy, this.head, this.tail, this.liner)
+    const d2 = buildFallbackBody(this.shape, this.layout, 'cyber-lod2', true, this.steel, this.frame, this.canopy, this.head, this.tail, this.liner)
     markReducedShowroomDetail(d1.group)
     markReducedShowroomDetail(d2.group)
     this.body.position.copy(d0.group.position)
@@ -575,7 +647,7 @@ export class CyberSkin implements BuggySkin {
       const side = this.layout[i].side
       const built = this.config === CYBER_CONFIG.tracks
         ? buildTrackPod(this.shape.wheelRadius, this.shape.tyreHalfWidth, side, wMats)
-        : this.config === CYBER_CONFIG.knobby
+        : (this.config === CYBER_CONFIG.knobby || this.config === CYBER_CONFIG.leviathan)
           ? buildBajaWheel(this.shape.wheelRadius, this.shape.tyreHalfWidth, side, wMats)
           : buildAeroWheel(this.shape.wheelRadius, this.shape.tyreHalfWidth, side, wMats)
       built.root.name = `cyber-wheel-${i}`
@@ -647,7 +719,7 @@ export class CyberSkin implements BuggySkin {
       this.body.visible = next === 0
       this.lod1.visible = next === 1
       this.lod2.visible = next === 2
-      this.wheelsGroup.visible = next < 2
+      this.wheelsGroup.visible = next === 0
       this.solar.object.visible = next < 2
     })
   }
@@ -743,28 +815,46 @@ export class CyberSkin implements BuggySkin {
     this.paint.color.copy(RAW_TONNEAU).lerp(this.lastBodyColor, t * 0.65)
   }
 
-  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation): void {
+  /**
+   * `trim` (issue 529): the black cladding (arch trims, bumpers, sills, belly) takes it whole; the
+   * cabin, a detailed cockpit, takes only a faint tint of its hue (trimTint.ts).
+   */
+  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation): void {
     this.lastBodyColor.set(body)
     this.hasBodyColor = true
     this.applyStainlessWrap()
     this.accent.color.set(accent)
     this.springMat.color.set(accent)
+    if (trim !== undefined) {
+      const c = this.trimColour.set(trim)
+      this.frame.color.copy(c)
+      for (const [m, base] of this.cabinBase) trimTint(m.color, base, c)
+    }
   }
+  private readonly trimColour = new T.Color()
+  /** The cabin's own colours, which the trim only tints. */
+  private readonly cabinBase = new Map<T.MeshStandardMaterial, T.Color>([
+    [this.trim, this.trim.color.clone()], [this.seat, this.seat.color.clone()], [this.trimLight, this.trimLight.color.clone()],
+  ])
 
-  setLights(braking: boolean, headlights = false, night = 1): void {
+  setLights(braking: boolean, headlights = false, night = 1, fade?: number): void {
     const drlParam = Math.max(0, headlightDrl.value)
-    if (headlights !== this.lastHead || night !== this.lastHeadNight || drlParam !== this.lastHeadDrl) {
+    const dark = Math.max(night, fade ?? night)
+    if (headlights !== this.lastHead || dark !== this.lastHeadNight || drlParam !== this.lastHeadDrl) {
       this.lastHead = headlights
-      this.lastHeadNight = night
+      this.lastHeadNight = dark
       this.lastHeadDrl = drlParam
       const drl = 13.5 * drlParam
-      const strength = headlights ? drl + (16.5 - drl) * night : 0.35
+      const strength = headlights ? drl + (16.5 - drl) * dark : 0.35
       this.head.emissive.set(0xeef6ff).multiplyScalar(strength)
     }
     const mode = braking ? 2 : headlights ? 1 : 0
-    if (mode !== this.lastTail) {
-      this.lastTail = mode
-      this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 2.6 : headlights ? 0.85 : 0.16)
+    const tailDark = Math.round(Math.max(0, Math.min(1, dark)) * 100)
+    const tailKey = mode * 1000 + tailDark
+    if (tailKey !== this.lastTail) {
+      this.lastTail = tailKey
+      this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 16.0 : headlights ? 6.8 * (0.3 + 0.7 * dark) : 0.4)
+      this.amber.emissive.set(0xff7808).multiplyScalar(headlights ? 1.0 * (0.35 + 0.65 * dark) : 0)
     }
   }
 

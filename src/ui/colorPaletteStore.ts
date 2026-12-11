@@ -3,13 +3,18 @@
  *
  * Pure storage and list helpers with no DOM dependency: reads and writes a versioned JSON payload
  * under `mira.savedPalettes` in `localStorage`, validates hex colours, deduplicates identical
- * `(body, accent)` pairs, and stays resilient to corrupt or unavailable storage.
+ * `(body, accent, trim)` sets, and stays resilient to corrupt or unavailable storage. The trim
+ * (issue 529) is optional and kept only when it is not gloss black: a palette saved before it,
+ * and the same payload read by an older build, mean gloss black. The schema version is unchanged.
  */
+import { DEFAULT_TRIM } from '../../shared/protocol'
 
 export interface SavedColorPalette {
   readonly id: string
   readonly body: string
   readonly accent: string
+  /** The third colour, only when not gloss black (DEFAULT_TRIM). */
+  readonly trim?: string
   readonly label: string
 }
 
@@ -41,17 +46,25 @@ export function paletteDisplayLabel(entry: Pick<SavedColorPalette, 'body' | 'acc
 }
 
 export function paletteMatches(
-  entry: Pick<SavedColorPalette, 'body' | 'accent'>,
+  entry: Pick<SavedColorPalette, 'body' | 'accent' | 'trim'>,
   body: string,
   accent: string,
+  trim: string = DEFAULT_TRIM,
 ): boolean {
   const b = normalizeHex(body)
   const a = normalizeHex(accent)
-  return b !== null && a !== null && entry.body === b && entry.accent === a
+  return b !== null && a !== null && entry.body === b && entry.accent === a && (entry.trim ?? DEFAULT_TRIM) === (normalizeHex(trim) ?? DEFAULT_TRIM)
 }
 
-function makePaletteId(body: string, accent: string): string {
-  return `${body.slice(1)}-${accent.slice(1)}`
+/** The trim as stored: the colour, or nothing for gloss black or junk. */
+function storedTrim(value: unknown): string | undefined {
+  const t = normalizeHex(value)
+  return t && t !== DEFAULT_TRIM ? t : undefined
+}
+
+/** A palette's id: its colours, the trim only when not gloss black (so ids saved before it are unchanged). */
+function makePaletteId(body: string, accent: string, trim?: string): string {
+  return trim ? `${body.slice(1)}-${accent.slice(1)}-${trim.slice(1)}` : `${body.slice(1)}-${accent.slice(1)}`
 }
 
 function defaultStorage(): PaletteStorageLike | null {
@@ -87,15 +100,16 @@ export function loadSavedPalettes(storage: PaletteStorageLike | null = defaultSt
   for (const item of record.items) {
     if (out.length >= MAX_SAVED_PALETTES) break
     if (!item || typeof item !== 'object') continue
-    const candidate = item as { id?: unknown; body?: unknown; accent?: unknown; label?: unknown }
+    const candidate = item as { id?: unknown; body?: unknown; accent?: unknown; trim?: unknown; label?: unknown }
     const body = normalizeHex(candidate.body)
     const accent = normalizeHex(candidate.accent)
     if (!body || !accent) continue
-    const key = makePaletteId(body, accent)
+    const trim = storedTrim(candidate.trim)
+    const key = makePaletteId(body, accent, trim)
     if (seen.has(key)) continue
     seen.add(key)
     const id = typeof candidate.id === 'string' && candidate.id.trim() ? candidate.id.trim().slice(0, 48) : key
-    out.push({ id, body, accent, label: cleanPaletteLabel(candidate.label) })
+    out.push({ id, body, accent, ...(trim ? { trim } : {}), label: cleanPaletteLabel(candidate.label) })
   }
   return out
 }
@@ -130,20 +144,22 @@ export interface SavePaletteResult {
  */
 export function savePalettePair(
   current: readonly SavedColorPalette[],
-  input: { body: string; accent: string; label?: string },
+  input: { body: string; accent: string; trim?: string; label?: string },
 ): SavePaletteResult {
   const body = normalizeHex(input.body)
   const accent = normalizeHex(input.accent)
   if (!body || !accent) return { items: [...current], entry: null, updated: false }
+  const trim = storedTrim(input.trim)
 
   const nextLabel = cleanPaletteLabel(input.label)
-  const existingIndex = current.findIndex(item => item.body === body && item.accent === accent)
+  const existingIndex = current.findIndex(item => item.body === body && item.accent === accent && item.trim === trim)
   if (existingIndex >= 0) {
     const existing = current[existingIndex]
     const entry: SavedColorPalette = {
       id: existing.id,
       body,
       accent,
+      ...(trim ? { trim } : {}),
       label: nextLabel || existing.label,
     }
     const items = [entry, ...current.filter((_, idx) => idx !== existingIndex)].slice(0, MAX_SAVED_PALETTES)
@@ -151,9 +167,10 @@ export function savePalettePair(
   }
 
   const entry: SavedColorPalette = {
-    id: makePaletteId(body, accent),
+    id: makePaletteId(body, accent, trim),
     body,
     accent,
+    ...(trim ? { trim } : {}),
     label: nextLabel,
   }
   const items = [entry, ...current].slice(0, MAX_SAVED_PALETTES)

@@ -10,7 +10,9 @@
  *  - Levels below Cinematic do not build it, and production ships it off.
  */
 import { describe, expect, it } from 'vitest'
+import { PerspectiveCamera } from 'three/webgpu'
 import { LEVELS, presetFor, type QualityLevel } from '../../src/core/quality'
+import { FroxelFogNode } from '../../src/fx/post/froxelFog'
 import {
   FROXEL_BLEND, FROXEL_FAR, FROXEL_HANDOFF, FROXEL_LAMPS, FROXEL_NEAR, atlasCell, atlasUv, froxelBlend, froxelCoordinate, froxelDistance,
   froxelFade, froxelGrid, lampShare, sliceSpan, type FroxelLamp,
@@ -190,5 +192,17 @@ describe('which levels build it', () => {
       else expect(froxelGrid(slices), LEVELS[level].name).toBeNull()
     }
     expect(P.postFroxelFog.def.default).toBe(1)
+  })
+
+  it('disables mipmaps on the compute storage atlas and render targets', () => {
+    const node = new FroxelFogNode(froxelGrid(48)!, new PerspectiveCamera(), undefined)
+    try {
+      const storage = (node as unknown as { gatheredStorage: { generateMipmaps: boolean; mipmapsAutoUpdate: boolean } }).gatheredStorage
+      expect(storage.generateMipmaps).toBe(false)
+      expect(storage.mipmapsAutoUpdate).toBe(false)
+      for (const rt of node.renderTargets) expect(rt.texture.generateMipmaps).toBe(false)
+    } finally {
+      node.dispose()
+    }
   })
 })

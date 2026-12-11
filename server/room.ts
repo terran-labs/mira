@@ -21,6 +21,7 @@ import '../shared/previewParams'
 import '../shared/omegaParams'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
+import '../src/vehicles/rey/params'
 import type { Channel } from '../shared/channel'
 import { defaultForChannel, type ParamDef, params as registry, sanitize } from '../shared/params'
 import {
@@ -50,6 +51,7 @@ import {
   STATE_BYTES,
   type WireState,
   cleanColor,
+  cleanTrim,
   cleanKind,
   cleanVehicleConfig,
   cleanBotKind,
@@ -621,7 +623,7 @@ export class Room {
         this.onDetonate(player, msg.shooter, msg.shot, msg.at, msg.cause, msg.victim)
         break
       case 'profile':
-        this.onProfile(player, msg.kind, msg.colors, msg.name, msg.play, msg.vcfg)
+        this.onProfile(player, msg.kind, msg.colors, msg.name, msg.play, msg.vcfg, msg.trim)
         if (typeof msg.shareLocation === 'boolean') this.onShareLocation(peer, player, msg.shareLocation)
         break
       case 'mute':
@@ -1056,6 +1058,7 @@ export class Room {
           ...withoutVcfg(entry.info), role: cleanRole(entry.info.role), score: this.scores[entry.info.id] ?? 0,
           ...vcfgOf(entry.info.vcfg),
           kind: cleanKind(entry.info.kind) ?? 'buggy', colors: cleanColors(entry.info.colors) ?? [...DEFAULT_COLORS],
+          trim: cleanTrim(entry.info.trim),
         })
         player.token = entry.token
         player.joinedAt = 0
@@ -1115,6 +1118,7 @@ export class Room {
       ...withoutVcfg(info), role: cleanRole(info.role), score: this.scores[info.id] ?? info.score ?? 0,
       ...vcfgOf(info.vcfg),
       kind: cleanKind(info.kind) ?? 'buggy', colors: cleanColors(info.colors) ?? [...DEFAULT_COLORS],
+      trim: cleanTrim(info.trim),
     }
     const player = this.newPlayer(full)
     // Not a new arrival: waking from hibernation must not make a parked room look active.
@@ -1257,9 +1261,11 @@ export class Room {
     const info: PlayerInfo = {
       id, name: this.uniqueName(this.allowedName(cleanName(msg.name, id), id, role)), slot, score: 0,
       ...(role ? { role } : {}),
-      kind: cleanKind(msg.kind) ?? 'buggy',
+      kind: this.allowedKind(cleanKind(msg.kind), role) ?? 'buggy',
       ...vcfgOf(msg.vcfg),
       colors: cleanColors(msg.colors) ?? [...DEFAULT_COLORS],
+      // The trim colour only when chosen (issue 529): absent is gloss black, for every client.
+      ...(cleanTrim(msg.trim) ? { trim: cleanTrim(msg.trim) } : {}),
       // Only a deliberate no is carried: absent means the bots may play.
       ...(msg.play === false ? { play: false } : {}),
       ...deviceOf(msg),
@@ -1441,7 +1447,7 @@ export class Room {
   private onBotKind(sender: Player, id: unknown, kind: unknown): void {
     if (sender.info.id !== this.host || typeof id !== 'number' || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS) return
     const clean = cleanKind(kind)
-    if (!clean || this.botKinds.get(id) === clean) return
+    if (!clean || clean === 'rey' || this.botKinds.get(id) === clean) return
     this.botKinds.set(id, clean)
     const effective = this.botKindOverrides.get(id) ?? clean
     const bot = this.bots.get(id)
@@ -1558,15 +1564,17 @@ export class Room {
     return bot
   }
 
-  private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown): void {
-    const k = kind === undefined ? player.info.kind : cleanKind(kind)
+  private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown, trim?: unknown): void {
+    const k = kind === undefined ? player.info.kind : this.allowedKind(cleanKind(kind), player.info.role)
     // A configuration belongs to its kind: a new kind sent without one starts at the standard build.
     const config = vcfg === undefined ? (k === player.info.kind ? player.info.vcfg ?? 0 : 0) : cleanVehicleConfig(vcfg)
     const c = colors === undefined ? player.info.colors : cleanColors(colors)
     if (!k || !c) return
     const n = name === undefined ? player.info.name : this.rename(player, name)
     const mayPlay = play === undefined ? player.info.play !== false : play !== false
-    if (k === player.info.kind && config === (player.info.vcfg ?? 0) && c[0] === player.info.colors[0] && c[1] === player.info.colors[1] && n === player.info.name && mayPlay === (player.info.play !== false)) return
+    // A profile without `trim` (an older client) keeps the trim it has; one with it sets it, the default clearing it.
+    const t = trim === undefined ? player.info.trim : cleanTrim(trim)
+    if (k === player.info.kind && config === (player.info.vcfg ?? 0) && c[0] === player.info.colors[0] && c[1] === player.info.colors[1] && t === player.info.trim && n === player.info.name && mayPlay === (player.info.play !== false)) return
     if (k !== player.info.kind && player.session) {
       sessionKind(player.session, this.now(), k)
       player.sessionVersion = (player.sessionVersion ?? 0) + 1
@@ -1575,6 +1583,8 @@ export class Room {
     if (config) player.info.vcfg = config
     else delete player.info.vcfg
     player.info.colors = c
+    if (t) player.info.trim = t
+    else delete player.info.trim
     player.info.name = n
     if (mayPlay) delete player.info.play
     else player.info.play = false
@@ -2398,6 +2408,13 @@ export class Room {
     // Counts only, never the key.
     if (this.keyFailures.fail(this.now())) logEvent('creator_key_flood', { room: this.tag })
     return undefined
+  }
+
+  /** Admin-only kinds (Rey, #459) are accepted only from authenticated creators. */
+  private allowedKind(kind: WireVehicleKind | null, role: PlayerInfo['role']): WireVehicleKind | null {
+    if (!kind) return null
+    if (kind === 'rey' && role !== 'creator') return null
+    return kind
   }
 
   private nameAllowed(name: string, role: PlayerInfo['role']): boolean {

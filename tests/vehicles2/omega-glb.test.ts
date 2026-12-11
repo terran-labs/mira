@@ -13,7 +13,8 @@ import { initPhysics } from '../../src/core/physics'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import {
-  DROP_GLASS, GLASS_SWING, OMEGA_GLBS, OMEGA_GLB_MATERIALS, ROOF_BAY_PITCH, ROOF_BAY_Z, omegaGlassPose, omegaRoofCrown, omegaRoofPanelPose,
+  DROP_GLASS, GLASS_SWING, OMEGA_6X6_REAR_SHIFT_Z, OMEGA_BASE_GLB, OMEGA_DELTA_GLBS, OMEGA_GLBS, OMEGA_GLB_MATERIALS,
+  ROOF_BAY_PITCH, ROOF_BAY_Z, omegaGlassPose, omegaRoofCrown, omegaRoofPanelPose,
 } from '../../src/vehicles/omega/omegaGlb'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
@@ -22,7 +23,15 @@ import { harness } from './harness'
 beforeAll(initPhysics)
 
 const PUBLIC_ROOT = path.resolve(__dirname, '../../public')
-const NODES = ['omega-body', 'omega-drop-glass', 'omega-roof', 'omega-steering', 'omega-wheel', 'omega-lod1', 'omega-lod2']
+const BASE_NODES = [
+  'omega-body', 'omega-shared-front', 'omega-shared-rear', 'omega-drop-glass-side', 'omega-drop-glass-back',
+  'omega-roof', 'omega-steering', 'omega-wheel', 'omega-lod1', 'omega-lod2',
+]
+const DELTA_NODES: Readonly<Record<number, readonly string[]>> = {
+  1: ['omega-body', 'omega-wheel', 'omega-lod1', 'omega-lod2'],
+  2: ['omega-body', 'omega-lod1', 'omega-lod2'],
+  3: ['omega-body', 'omega-lod1', 'omega-lod2'],
+}
 const FILES = OMEGA_BUILDS.map(b => [b.name, b.id, OMEGA_GLBS[b.id]] as const)
 
 function fileOf(url: string): string { return path.join(PUBLIC_ROOT, url.replace(/^\//, '')) }
@@ -75,7 +84,8 @@ describe('Omega sculpted meshes on disk', () => {
     // Bug caught: an export leaves Blender's axis turn or a scale on a node, and the truck mounts on its side or the wrong size.
     const json = glbJson(url)
     const names = json.nodes.map(n => n.name)
-    for (const name of [...NODES, ...(OMEGA_BUILDS[id].gear === 'tracks' ? ['omega-pod'] : [])]) expect(names, name).toContain(name)
+    const required = id === 0 ? BASE_NODES : DELTA_NODES[id]
+    for (const name of required) expect(names, name).toContain(name)
     for (const node of json.nodes) {
       if (node.rotation) expect(node.rotation, node.name).toEqual([0, 0, 0, 1])
       if (node.scale) expect(node.scale, node.name).toEqual([1, 1, 1])
@@ -100,24 +110,28 @@ describe('Omega sculpted meshes on disk', () => {
 })
 
 describe('Omega sculpted meshes mounted', () => {
-  it.each(FILES)('%s: faces forward, takes the roof off and puts it back, turns its wheel', async (_name, id, url) => {
-    const scene = (await parse(url)).scene
+  it.each(FILES)('%s: faces forward, takes the roof off and puts it back, turns its wheel', async (_name, id) => {
+    const baseScene = (await parse(OMEGA_BASE_GLB)).scene
+    const deltaUrl = OMEGA_DELTA_GLBS[id]
+    const deltaScene = deltaUrl ? (await parse(deltaUrl)).scene : null
     const h = harness()
     const v = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, id)
-    v.mountSculpted(scene)
+    v.mountSculpted(baseScene, undefined, deltaScene)
     const craft = v.craft
     expect(craft.sculpted).toBe(true)
     const parts = craft.sculptedParts!
 
     // Bug caught: the mesh mounted back to front (-Z is forward): headlamps must lead and tail lamps trail.
+    // On 6x6 Leviathan, shared rear hardware must shift +OMEGA_6X6_REAR_SHIFT_Z along +Z.
     const head = craft.glbMaterial('head')!, tail = craft.glbMaterial('tail')!
     expect(meanZ(craft.object, head)).toBeLessThan(-2)
-    expect(meanZ(craft.object, tail)).toBeGreaterThan(2)
+    expect(meanZ(craft.object, tail)).toBeGreaterThan(OMEGA_BUILDS[id].is6x6 ? 2 + OMEGA_6X6_REAR_SHIFT_Z * 0.8 : 2)
 
-    // Bug caught: the player's colours miss the sculpted body (paint and the cladding's accent).
-    v.setColors(0x22aa44, 0xaa2244)
+    // Bug caught: the player's colours miss the sculpted body (paint, cladding accent, and trim channel #529).
+    v.setColors(0x22aa44, 0xaa2244, 0x334455)
     expect(craft.glbMaterial('paint')!.color.getHex()).toBe(0x22aa44)
     expect(craft.glbMaterial('accent')!.color.getHex()).toBe(0xaa2244)
+    expect(craft.glbMaterial('gloss')!.color.getHex()).toBe(0x334455)
 
     // Bug caught: the roof is not four Sky Panels that move on their own, or opening leaves one overhead, or the
     // door glass sticks up out of the doors; closing does not restore them.
@@ -179,6 +193,12 @@ describe('Omega sculpted meshes mounted', () => {
       expect(new THREE.Vector3(-1, 0, 0).applyQuaternion(q).x).toBeCloseTo(1, 6)
       v.gear.meshes[0].getMatrixAt(1, m); m.decompose(p, q, s)
       expect(new THREE.Vector3(-1, 0, 0).applyQuaternion(q).x).toBeCloseTo(-1, 6)
+      // Bug caught: swapWheelGlb silently no-ops when a sculpted wheel is already mounted.
+      if (id === 1) {
+        const beforeTris = v.gear.triangles
+        v.swapWheelGlb(baseScene)
+        expect(v.gear.triangles).toBeLessThan(beforeTris)
+      }
     }
 
     // Bug caught: other players see the box build (or nothing) at distance once the sculpted meshes mount.

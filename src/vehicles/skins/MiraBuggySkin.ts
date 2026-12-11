@@ -11,13 +11,14 @@ import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness, headlightDrl } from '../effects/headlights'
 import { headlightCones } from '../effects/cones'
+import { pickEnergyColor } from '../effects/energyTint'
 import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { positionWorld } from 'three/tsl'
 import { attribute, clamp, dot, float, length, min, normalView, positionViewDirection, sin, time, uniform, vec2 } from 'three/tsl'
-import {mergeStatic,registerVehicleDetail,detailLevel} from './mergeStatic'
+import {mergeStatic,mergedMaterial,mergedSurfaces,registerVehicleDetail,detailLevel} from './mergeStatic'
 import type { BuggySkin } from './BuggySkin'
 import { MotorSparks } from './motorSparks'
 import { motorSparkAmount } from './motorDrive'
@@ -40,17 +41,16 @@ const STRUT_SPAN = .828
 const INV_STRUT_SPAN = 1 / STRUT_SPAN
 
 /**
- * Tail and brake lamps. Under three's ACES tone mapping pure red saturates at about 1.0 and
- * anything brighter only gains green, so the prefab's (2, 0, 0) and brake (5, 0, 0) render
- * orange to salmon (sRGB 255,92,46 and 255,172,101) where the original shows saturated red.
- * Same 2:5 ratio, scaled: 0.6 renders deep red, the brake's 1.5 a hotter red (255,64,33).
+ * Tail and brake lamps (#537). Calibrated for the chroma-aware soft-knee bloom overhaul so
+ * running tail lamps cast a tasteful ruby halo at dusk, night, and dark underwater depths
+ * while braking flares noticeably wider and brighter.
  */
-const TAIL_LAMP = .6
+const TAIL_LAMP = 6.5
 /** The headlight lenses' glow at the old full brightness (setting 1). */
 const HEAD_LAMP = new THREE.Color().setRGB(2.447059, 2.858824, 3)
 /** Size of one cell of the wings' lattice (m): twice the canopy's, for a surface seen from further off. */
 const WING_CELL = .24
-const BRAKE_LAMP = 1.5
+const BRAKE_LAMP = 15.5
 
 /** Small deterministic generator, so sparks do not differ between identical runs. */
 function mulberry32(seed: number): () => number {
@@ -120,11 +120,236 @@ const SHOCK_FOOT: [number, number, number] = [0, .2, -.07]
 /** A body source: anything that builds role-tagged `body` pieces (src/vehicles/buggygen/body.ts). */
 export interface BuggyBodySource { build(detail: 0 | 1 | 2): { part: string; role: string; geometry: THREE.BufferGeometry }[] }
 
+/** Geometries owned by the module-level buggy template caches; never disposed by a single skin. */
+const sharedBuggyGeometries = new WeakSet<THREE.BufferGeometry>()
+
 function release(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>()
-  root.traverse(o => { if (isMesh(o)) { geometries.add(o.geometry); for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (!m.userData?.sharedWingMaterial) materials.add(m) } })
+  root.traverse(o => {
+    if (isMesh(o)) {
+      if (!sharedBuggyGeometries.has(o.geometry)) geometries.add(o.geometry)
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (!m.userData?.sharedWingMaterial) materials.add(m)
+    }
+  })
   geometries.forEach(g => g.dispose())
   materials.forEach(m => m.dispose())
+}
+
+interface CachedStaticMesh {
+  geometry: THREE.BufferGeometry
+  name: string
+  castShadow: boolean
+  receiveShadow: boolean
+  surfaceKeys?: string[]
+  surfaceKey?: string
+}
+
+interface CachedMergedPart<K extends string> {
+  geometry: THREE.BufferGeometry
+  keys?: K[]
+  key?: K
+}
+
+interface CachedWingTemplate {
+  geometry: THREE.BufferGeometry
+  base: Float32Array
+}
+
+interface CachedOutlineSeg {
+  ax: number; ay: number; dx: number; dy: number; nx: number; ny: number
+}
+
+interface CachedBuggyTemplate {
+  staticBodyMeshes: CachedStaticMesh[]
+  canopyMeshes: { geometry: THREE.BufferGeometry; receiveShadow: boolean }[]
+  stator: CachedMergedPart<'chrome' | 'frame'>
+  strut: CachedMergedPart<'chrome' | 'accent' | 'frame'>
+  shock: CachedMergedPart<'accent' | 'chrome'>
+  shockTops: [number, number, number][]
+  wings: CachedWingTemplate[]
+  wingOutlineSegs: CachedOutlineSeg[]
+  wingInvSpan: number
+}
+
+const buggyTemplateCache = new WeakMap<BuggyBodySource, CachedBuggyTemplate>()
+
+function extractMergedPart<K extends string>(
+  group: THREE.Group,
+  shareGeometry: boolean,
+): CachedMergedPart<K> {
+  mergeStatic(group, true)
+  const merged = group.children[0] as THREE.Mesh
+  const geometry = merged.geometry
+  if (shareGeometry) sharedBuggyGeometries.add(geometry)
+  const mat = merged.material as THREE.Material
+  const sources = mergedSurfaces.get(mat)
+  const part: CachedMergedPart<K> = sources
+    ? { geometry, keys: sources.map(s => s.userData.templateKey as K) }
+    : { geometry, key: mat.userData.templateKey as K }
+  mat.dispose()
+  if (sources) for (const s of sources) s.dispose()
+  return part
+}
+
+function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
+  const cached = buggyTemplateCache.get(bodySource)
+  if (cached) return cached
+
+  const bodyPieces = bodySource.build(0).filter(p => p.part === 'body')
+  const fitted = buildParts(0, bodyPieces.map(p => p.geometry))
+  const pieces: { part: string; role: string; geometry: THREE.BufferGeometry }[] = [...bodyPieces, ...fitted.pieces]
+  const of = (part: string) => pieces.filter(p => p.part === part)
+  const tag = <T extends THREE.MeshStandardMaterial>(m: T, key: string): T => { m.userData.templateKey = key; return m }
+
+  const dummySurfaces = new Map<string, THREE.MeshStandardMaterial>()
+  const dummySurface = (key: string): THREE.MeshStandardMaterial => {
+    let m = dummySurfaces.get(key)
+    if (m) return m
+    m = tag(new THREE.MeshStandardMaterial({ roughness: .36, metalness: .3 }), key)
+    dummySurfaces.set(key, m)
+    return m
+  }
+  const body = new THREE.Group()
+  for (const p of [...of('body'), ...of('sockets'), ...of('interior')]) {
+    if (p.role === 'lamp') {
+      const { head, tail } = splitLamps(p.geometry)
+      if (head.attributes.position.count) body.add(pieceMesh(head, dummySurface('headlight')))
+      else head.dispose()
+      if (tail.attributes.position.count) body.add(pieceMesh(tail, dummySurface('taillight')))
+      else tail.dispose()
+      p.geometry.dispose()
+    } else body.add(pieceMesh(p.geometry, dummySurface(p.role)))
+  }
+  const staticBody = new THREE.Group()
+  staticBody.add(body)
+  mergeStatic(staticBody, true)
+  const staticBodyMeshes: CachedStaticMesh[] = []
+  staticBody.traverse(o => {
+    if (!isMesh(o)) return
+    sharedBuggyGeometries.add(o.geometry)
+    const mat = o.material as THREE.Material
+    const sources = mergedSurfaces.get(mat)
+    staticBodyMeshes.push(sources
+      ? { geometry: o.geometry, name: o.name, castShadow: o.castShadow, receiveShadow: o.receiveShadow, surfaceKeys: sources.map(s => s.userData.templateKey as string) }
+      : { geometry: o.geometry, name: o.name, castShadow: o.castShadow, receiveShadow: o.receiveShadow, surfaceKey: mat.userData.templateKey as string })
+    mat.dispose()
+  })
+  for (const m of dummySurfaces.values()) m.dispose()
+
+  const dummyGlass = new THREE.MeshStandardMaterial({ color: 0x192c44, metalness: .65, roughness: .18 })
+  dummyGlass.userData.separate = true
+  const canopy = new THREE.Group()
+  for (const p of of('canopy')) canopy.add(pieceMesh(p.geometry, dummyGlass))
+  mergeStatic(canopy, true)
+  const canopyMeshes: { geometry: THREE.BufferGeometry; receiveShadow: boolean }[] = []
+  canopy.traverse(o => {
+    if (!isMesh(o)) return
+    sharedBuggyGeometries.add(o.geometry)
+    canopyMeshes.push({ geometry: o.geometry, receiveShadow: o.receiveShadow })
+  })
+  dummyGlass.dispose()
+
+  const statorGroup = new THREE.Group()
+  for (const p of of('stator')) {
+    const key = p.role === 'chrome' ? 'chrome' : 'frame'
+    statorGroup.add(pieceMesh(p.geometry, tag(new THREE.MeshStandardMaterial(), key)))
+  }
+  const stator = extractMergedPart<'chrome' | 'frame'>(statorGroup, false)
+
+  const strutGroup = new THREE.Group()
+  for (const p of of('strut')) {
+    const key = p.role === 'chrome' ? 'chrome' : p.role === 'accent' ? 'accent' : 'frame'
+    strutGroup.add(pieceMesh(p.geometry, tag(new THREE.MeshStandardMaterial(), key)))
+  }
+  const strut = extractMergedPart<'chrome' | 'accent' | 'frame'>(strutGroup, true)
+
+  const shockGroup = new THREE.Group()
+  for (const p of of('shock')) {
+    const key = p.role === 'accent' ? 'accent' : 'chrome'
+    shockGroup.add(pieceMesh(p.geometry, tag(new THREE.MeshStandardMaterial(), key)))
+  }
+  const shock = extractMergedPart<'accent' | 'chrome'>(shockGroup, true)
+
+  const wingGroup = new THREE.Group()
+  for (const p of of('wings')) wingGroup.add(pieceMesh(p.geometry, new THREE.MeshStandardMaterial()))
+  mergeStatic(wingGroup, true)
+  const wingMeshes: THREE.Mesh[] = []
+  wingGroup.traverse(o => { if (isMesh(o)) wingMeshes.push(o) })
+  const outline = planformOutline(wingMeshes)
+  const wings: CachedWingTemplate[] = []
+  for (const o of wingMeshes) {
+    const pos = o.geometry.attributes.position, plan = new Float32Array(pos.count * 2)
+    for (let i = 0; i < pos.count; i++) { plan[i * 2] = Math.abs(pos.getX(i)); plan[i * 2 + 1] = pos.getZ(i) }
+    o.geometry.setAttribute('wingPlan', new THREE.BufferAttribute(plan, 2))
+    wings.push({ geometry: o.geometry, base: new Float32Array(pos.array) })
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose()
+  }
+  const wingOutlineSegs: CachedOutlineSeg[] = []
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i], b = outline[(i + 1) % outline.length]
+    if (a.x < .05 && b.x < .05) continue
+    const dx = b.x - a.x, dy = b.y - a.y
+    const invLenSq = 1 / Math.max(1e-6, dx * dx + dy * dy)
+    wingOutlineSegs.push({ ax: a.x, ay: a.y, dx, dy, nx: dx * invLenSq, ny: dy * invLenSq })
+  }
+  const wingInvSpan = 1 / Math.max(0.001, ...outline.map(point => point.x))
+
+  const template: CachedBuggyTemplate = {
+    staticBodyMeshes,
+    canopyMeshes,
+    stator,
+    strut,
+    shock,
+    shockTops: fitted.shockTops,
+    wings,
+    wingOutlineSegs,
+    wingInvSpan,
+  }
+  buggyTemplateCache.set(bodySource, template)
+  return template
+}
+
+const sharedWheelGeometryCache = new Map<number, THREE.BufferGeometry>()
+function getSharedWheelGeometry(segments: number): THREE.BufferGeometry {
+  let g = sharedWheelGeometryCache.get(segments)
+  if (!g) {
+    const group = smoothBuggyWheel(segments)
+    const mesh = group.children[0] as THREE.Mesh
+    g = mesh.geometry
+    sharedBuggyGeometries.add(g)
+    const mat = mesh.material as THREE.Material
+    const sources = mergedSurfaces.get(mat)
+    mat.dispose()
+    if (sources) for (const s of sources) s.dispose()
+    sharedWheelGeometryCache.set(segments, g)
+  }
+  return g
+}
+function createWheelMaterial(): THREE.MeshStandardNodeMaterial {
+  return mergedMaterial([
+    setRole(new THREE.MeshStandardMaterial({ color: 0x171b20 }), 'tyre'),
+    setRole(new THREE.MeshStandardMaterial({ color: 0xc4ccd6 }), 'chrome'),
+  ])
+}
+
+let sharedMidArmGeometry: THREE.BufferGeometry | undefined
+function getSharedMidArmGeometry(): THREE.BufferGeometry {
+  if (!sharedMidArmGeometry) {
+    const mesh = distantBuggyArm()
+    sharedMidArmGeometry = mesh.geometry
+    sharedBuggyGeometries.add(sharedMidArmGeometry)
+    const mat = mesh.material as THREE.Material
+    const sources = mergedSurfaces.get(mat)
+    mat.dispose()
+    if (sources) for (const s of sources) s.dispose()
+  }
+  return sharedMidArmGeometry
+}
+function createMidArmMaterial(): THREE.MeshStandardNodeMaterial {
+  return mergedMaterial([
+    setRole(new THREE.MeshStandardMaterial({ color: 0x23272d }), 'frame'),
+    setRole(new THREE.MeshStandardMaterial({ color: 0xc4ccd6 }), 'chrome'),
+  ])
 }
 
 interface WingLookState {
@@ -409,10 +634,11 @@ export class MiraBuggySkin implements BuggySkin {
   })
   private bodyColor = new THREE.Color(0x1768b4)
   private accentColor = new THREE.Color(0x49e6ff)
+  private wingEnergyColor = new THREE.Color(0x49e6ff)
   private readonly bodyMaterials: THREE.MeshStandardMaterial[] = []
   private readonly accentMaterials: THREE.MeshStandardMaterial[] = []
   private readonly scanOpen = { value: 1 }
-  private readonly wingLook: WingLookState = { accentColor: this.accentColor, scanOpen: this.scanOpen }
+  private readonly wingLook: WingLookState = { accentColor: this.wingEnergyColor, scanOpen: this.scanOpen }
   private readonly wingFieldState: ForceFieldState = createForceFieldState()
   private readonly wheels = Array.from({length: 4}, () => new THREE.Group())
   /** Wheel scale from setTyreScale: width along the axle (x), radius in y and z. */
@@ -443,12 +669,9 @@ export class MiraBuggySkin implements BuggySkin {
 
   private build(): void {
     if (this.disposed) return
-    // The body once, then the parts fitted to it: swellings conform to it and the shock tops are
-    // found on it.
-    const bodyPieces = this.bodySource.build(0).filter(p => p.part === 'body')
-    const fitted = buildParts(0, bodyPieces.map(p => p.geometry))
-    const pieces: { part: string; role: string; geometry: THREE.BufferGeometry }[] = [...bodyPieces, ...fitted.pieces]
-    const of = (part: string) => pieces.filter(p => p.part === part)
+    // The body and fitted parts are built and merged once per bodySource, then reused across every
+    // buggy skin (player and bots) with per-vehicle materials so colours and lamps stay independent.
+    const template = getBuggyTemplate(this.bodySource)
     // Body, fittings (skid plate, swellings, headlight lenses) and the cockpit tub: one material
     // per surface, each tagged with its role for the shared shading.
     const surfaces = new Map<string, THREE.MeshStandardMaterial>()
@@ -463,7 +686,7 @@ export class MiraBuggySkin implements BuggySkin {
       else if (key === 'accent') { this.accentMaterials.push(m); setRole(m, 'accent') }
       else if (key === 'chrome') setRole(m, 'chrome')
       // Scoop interiors, socket wells: dark structural metal.
-      else if (key === 'frame') setRole(m, 'frame')
+      else if (key === 'frame') { setRole(m, 'frame'); this.trimMaterials.push(m) }
       // Emission from terra.buggy.prefab; values above 1 are deliberate (no bloom here, so they
       // survive tone mapping as a hot core). addNightReadability later scales emission by
       // hotExposureNode, as the effects lamps use hotExposureDim, so they do not bleach under the
@@ -473,112 +696,88 @@ export class MiraBuggySkin implements BuggySkin {
       else if (key === 'taillight') { setRole(m, 'lamp'); m.color.set(0x400000); m.emissive.setRGB(TAIL_LAMP, 0, 0); m.metalness = 0; this.tailLamps = m.emissive }
       // The cockpit tub (buggygen/parts/interior.ts): matte, so it takes no highlight and stays
       // quiet from the seat (the owner, 4 December 2026, #213). Trim keeps its own numbers.
-      else { setRole(m, 'trim'); m.roughness = 1; m.metalness = 0 }
+      else { setRole(m, 'trim'); m.roughness = 1; m.metalness = 0; if (key === 'trim') this.trimMaterials.push(m) }
       surfaces.set(key, m)
       return m
     }
-    const body = new THREE.Group()
-    for (const p of [...of('body'), ...of('sockets'), ...of('interior')]) {
-      if (p.role === 'lamp') {
-        const { head, tail } = splitLamps(p.geometry)
-        if (head.attributes.position.count) body.add(pieceMesh(head, surface('headlight')))
-        if (tail.attributes.position.count) body.add(pieceMesh(tail, surface('taillight')))
-      } else body.add(pieceMesh(p.geometry, surface(p.role)))
+    const staticBody = new THREE.Group()
+    this.object.add(staticBody)
+    for (const entry of template.staticBodyMeshes) {
+      const mat = entry.surfaceKeys ? mergedMaterial(entry.surfaceKeys.map(surface)) : surface(entry.surfaceKey!)
+      const mesh = new THREE.Mesh(entry.geometry, mat)
+      mesh.name = entry.name
+      mesh.castShadow = entry.castShadow
+      mesh.receiveShadow = entry.receiveShadow
+      staticBody.add(mesh)
     }
-    const staticBody=new THREE.Group();this.object.add(staticBody);staticBody.add(body)
     // The canopy is one mesh, both halves, already in place: the shared force field. It stays
     // out of the body merge (one draw of its own), so the showroom tiers can blend it.
     const glass = setRole(new THREE.MeshStandardMaterial({color: 0x192c44, metalness: .65, roughness: .18}), 'canopy'); glass.name = 'Cockpit'; glass.userData.separate = true
     const canopy = new THREE.Group()
-    for (const p of of('canopy')) canopy.add(pieceMesh(p.geometry, glass))
-    mergeStatic(staticBody, true)
-    mergeStatic(canopy, true)
+    for (const entry of template.canopyMeshes) {
+      const mesh = new THREE.Mesh(entry.geometry, glass)
+      mesh.name = 'Canopy'
+      mesh.castShadow = false
+      mesh.receiveShadow = entry.receiveShadow
+      canopy.add(mesh)
+    }
     // The force field stays in view from the seat: MiraBuggy sets userData.cockpit on the
     // vehicle, which tells the ride camera to hide nothing.
     // Transparent canopy glass never casts opaque shadows (matches HoverBody and Tank).
-    canopy.traverse(o => { if (o instanceof THREE.Mesh) { o.name = 'Canopy'; o.castShadow = false } })
     canopy.name = 'Canopy'
     this.object.add(canopy)
-    const wheel = smoothBuggyWheel()
-    mergeStatic(wheel, true)
-    const mesh = wheel.children[0] as THREE.Mesh
-    this.tyreBatch = new THREE.InstancedMesh(mesh.geometry, mesh.material, 4)
+    this.tyreBatch = new THREE.InstancedMesh(getSharedWheelGeometry(16), createWheelMaterial(), 4)
     this.tyreBatch.name = 'Smooth tyres and chrome rings'
     this.tyreBatch.castShadow = this.tyreBatch.receiveShadow = true
     this.tyreBatch.frustumCulled = false
     this.tyreBatch.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.object.add(this.tyreBatch)
-    this.buildHubMotors(of, fitted.shockTops)
+    this.buildHubMotors(template)
     const midBody = distantBuggyBody(this.bodyColor, this.accentColor, false)
     const farBody = distantBuggyBody(this.bodyColor, this.accentColor, true)
     this.object.add(midBody, farBody)
     this.distantBodies.push(midBody, farBody)
-    const tyre = smoothBuggyWheel(12).children[0] as THREE.Mesh
-    this.midTyres = new THREE.InstancedMesh(tyre.geometry, tyre.material, 4)
+    this.midTyres = new THREE.InstancedMesh(getSharedWheelGeometry(12), createWheelMaterial(), 4)
     this.midTyres.name = 'Mid tyres'; this.midTyres.frustumCulled = false
     // Shadows land on the mid detail as on the full one (the near tyres): the same shader as theirs.
     this.midTyres.receiveShadow = true
     this.midTyres.instanceMatrix.setUsage(THREE.StreamDrawUsage)
-    const arm = distantBuggyArm()
-    this.midArms = new THREE.InstancedMesh(arm.geometry, arm.material, 4)
+    this.midArms = new THREE.InstancedMesh(getSharedMidArmGeometry(), createMidArmMaterial(), 4)
     this.midArms.name = 'Mid suspension'; this.midArms.frustumCulled = false
     this.midArms.receiveShadow = true
     this.midArms.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.object.add(this.midTyres, this.midArms)
     midBody.visible = farBody.visible = this.midTyres.visible = this.midArms.visible = false
     this.wheels.forEach((w, i) => this.setWheel(i, w.position, w.rotation.y, this.rollers[i].rotation.x))
-    // Both halves, already in the game frame.
+    // Both flight wings deform by vertex position, so they share one cached outline and clone only
+    // their deformable vertex buffers per buggy.
     const wingGroup = new THREE.Group()
-    for (const p of of('wings')) wingGroup.add(pieceMesh(p.geometry, new THREE.MeshStandardMaterial()))
-    // Both flight wings deform by vertex position, so they can share one geometry and draw.
-    mergeStatic(wingGroup, true)
-    // Force field material after Mira "Vehicle Wings" (an edge detecting, fresnel, panning
-    // texture shader: brightness 7, pan speed -0.5, texture V scale 0.1, solid colour tinted by
-    // the vehicle). Our wing meshes are coarse shells with arbitrary UVs, so the edge glow is
-    // computed per fragment as the distance to the wing's planform outline, measured on the
-    // undeformed wing so it stays on the rim while the wing flexes.
-    const meshes: THREE.Mesh[] = []
-    wingGroup.traverse(o => { if (o instanceof THREE.Mesh) meshes.push(o) })
-    const outline = planformOutline(meshes)
-    for (const o of meshes) {
-      const pos = o.geometry.attributes.position, plan = new Float32Array(pos.count * 2)
-      for (let i = 0; i < pos.count; i++) { plan[i * 2] = Math.abs(pos.getX(i)); plan[i * 2 + 1] = pos.getZ(i) }
-      o.geometry.setAttribute('wingPlan', new THREE.BufferAttribute(plan, 2))
-    }
-    const outlineSegs: { ax: number; ay: number; dx: number; dy: number; nx: number; ny: number }[] = []
-    for (let i = 0; i < outline.length; i++) {
-      const a = outline[i], b = outline[(i + 1) % outline.length]
-      // The two halves join on the centre line: no rim there.
-      if (a.x < .05 && b.x < .05) continue
-      const dx = b.x - a.x, dy = b.y - a.y
-      const invLenSq = 1 / Math.max(1e-6, dx * dx + dy * dy)
-      outlineSegs.push({ ax: a.x, ay: a.y, dx, dy, nx: dx * invLenSq, ny: dy * invLenSq })
-    }
-    const invSpan = 1 / Math.max(0.001, ...outline.map(point => point.x))
-    const { energy, tint } = getSharedWingMaterials(outlineSegs, invSpan, levelNumber(graphicsLevel.value) >= 2)
-    for (const o of meshes) {
-      for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose()
-      o.material = energy; o.castShadow = false; o.receiveShadow = false; o.renderOrder = 0
+    const { energy, tint } = getSharedWingMaterials(template.wingOutlineSegs, template.wingInvSpan, levelNumber(graphicsLevel.value) >= 2)
+    for (const entry of template.wings) {
+      const geom = entry.geometry.clone()
+      const o = new THREE.Mesh(geom, energy)
+      o.castShadow = false; o.receiveShadow = false; o.renderOrder = 0
       o.userData.wingLook = this.wingLook; o.userData.forceFieldState = this.wingFieldState
-      const oBeyond = new THREE.Mesh(o.geometry, energy)
+      const oBeyond = new THREE.Mesh(geom, energy)
       oBeyond.userData.wingLook = this.wingLook; oBeyond.userData.forceFieldState = this.wingFieldState
       this.detachWaterHalves.push(attachWaterHalf(o, oBeyond, 0, 6))
-      const under = new THREE.Mesh(o.geometry, tint)
+      const under = new THREE.Mesh(geom, tint)
       under.castShadow = false; under.receiveShadow = false; under.renderOrder = -1
       under.userData.wingLook = this.wingLook; under.userData.forceFieldState = this.wingFieldState
       o.add(under)
-      const underBeyond = new THREE.Mesh(o.geometry, tint)
+      const underBeyond = new THREE.Mesh(geom, tint)
       underBeyond.userData.wingLook = this.wingLook; underBeyond.userData.forceFieldState = this.wingFieldState
       this.detachWaterHalves.push(attachWaterHalf(under, underBeyond, -1, 6))
       this.coveredWingMeshes.push(o, oBeyond, under, underBeyond)
-      this.wings.push({mesh: o, base: new Float32Array(o.geometry.attributes.position.array)})
-      ;(o.geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
-      ;(o.geometry.attributes.normal as THREE.BufferAttribute | undefined)?.setUsage(THREE.StreamDrawUsage)
+      this.wings.push({mesh: o, base: entry.base})
+      ;(geom.attributes.position as THREE.BufferAttribute).setUsage(THREE.StreamDrawUsage)
+      ;(geom.attributes.normal as THREE.BufferAttribute | undefined)?.setUsage(THREE.StreamDrawUsage)
       this.wingMesh = o
       this.wingTips.push(new WingTipAnchors(o))
+      wingGroup.add(o)
     }
     this.object.add(wingGroup)
-    this.setColors(this.bodyColor, this.accentColor)
+    this.setColors(this.bodyColor, this.accentColor, this.hasTrim ? this.trimColor : undefined)
     this.setWings(this.wingInput[0], this.wingInput[1], this.wingInput[2])
     const shadows:THREE.Mesh[]=[];this.object.traverse(o=>{if(o instanceof THREE.Mesh&&o.castShadow)shadows.push(o)})
     let lastDetail: 0 | 1 | 2 = 0
@@ -765,8 +964,8 @@ export class MiraBuggySkin implements BuggySkin {
     out.makeBasis(chord, span.multiplyScalar(stretch), thick).setPosition(hub)
   }
 
-  /** Mira only: the wing struts, the stators and the motor glow, from the generated parts. */
-  private buildHubMotors(of: (part: string) => { role: string; geometry: THREE.BufferGeometry }[], shockTops: [number, number, number][]): void {
+  /** Mira only: the wing struts, the stators and the motor glow, from the cached generated parts. */
+  private buildHubMotors(template: CachedBuggyTemplate): void {
     // Chrome is a bright, fairly smooth metal; the game has no environment map, so keep some
     // diffuse colour or it renders near black away from the sun.
     const chrome = () => new THREE.MeshStandardMaterial({color: 0xc4ccd6, metalness: .75, roughness: .22})
@@ -774,23 +973,19 @@ export class MiraBuggySkin implements BuggySkin {
     // Rim's MaterialAccents line commented out, and the owner's screenshots of the original show
     // the hub wing dark with a chrome sheen. A dark metal also lets the accent glow read.
     const wingMetal = () => new THREE.MeshStandardMaterial({color: 0x59616c, roughness: .3, metalness: .55})
-    // The stator, built centred on the hub with the wheel axle along X: frame metal and chrome.
-    const prepare = () => {
-      const part = new THREE.Group()
-      for (const p of of('stator')) part.add(pieceMesh(p.geometry, p.role === 'chrome' ? setRole(chrome(), 'chrome') : setRole(wingMetal(), 'frame')))
-      return part
-    }
+    const makeStatorMat = (key: 'chrome' | 'frame') =>
+      key === 'chrome' ? setRole(chrome(), 'chrome') : setRole(wingMetal(), 'frame')
     // Rotor/stator interface: the stator's two tips, lit in proportion to motor effort. The
     // glow colour is a per-instance attribute, so four wheels stay one draw call.
     this.stators = [0].map(lod => {
-      const part = prepare()
-      mergeStatic(part, true)
-      const merged = part.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>
-      const material = merged.material
+      const geometry = template.stator.geometry.clone()
+      const material = template.stator.keys
+        ? mergedMaterial(template.stator.keys.map(makeStatorMat))
+        : makeStatorMat(template.stator.key!) as unknown as THREE.MeshStandardNodeMaterial
       this.statorGlow.setUsage(THREE.StreamDrawUsage)
-      merged.geometry.setAttribute('statorGlow', this.statorGlow)
+      geometry.setAttribute('statorGlow', this.statorGlow)
       addStatorGlow(material, STATOR_TIP)
-      const mesh = new THREE.InstancedMesh(merged.geometry, material, 4)
+      const mesh = new THREE.InstancedMesh(geometry, material, 4)
       mesh.name = 'Stators'
       mesh.castShadow = false; mesh.receiveShadow = true
       mesh.frustumCulled = false
@@ -803,34 +998,39 @@ export class MiraBuggySkin implements BuggySkin {
     // in the original Axle's frame (hub at the origin, span along +Y), so strutMatrix places it
     // unchanged. Its three materials merge into one instanced draw for all four corners; the
     // spring and rib keep following the vehicle's accent colour through the merge.
-    const arm = new THREE.Group()
-    for (const p of of('strut')) {
-      const m = p.role === 'chrome' ? setRole(chrome(), 'chrome') : p.role === 'accent' ? setRole(new THREE.MeshStandardMaterial({color: this.accentColor, roughness: .35, metalness: .55}), 'accent') : setRole(new THREE.MeshStandardMaterial({color: 0x23272d, roughness: .34, metalness: .7}), 'frame')
-      if (p.role === 'accent') this.accentMaterials.push(m)
-      arm.add(pieceMesh(p.geometry, m))
+    const makeStrutMat = (key: 'chrome' | 'accent' | 'frame') => {
+      const m = key === 'chrome'
+        ? setRole(chrome(), 'chrome')
+        : key === 'accent'
+          ? setRole(new THREE.MeshStandardMaterial({color: this.accentColor, roughness: .35, metalness: .55}), 'accent')
+          : setRole(new THREE.MeshStandardMaterial({color: 0x23272d, roughness: .34, metalness: .7}), 'frame')
+      if (key === 'accent') this.accentMaterials.push(m)
+      return m
     }
-    mergeStatic(arm, true)
-    const axle = arm.children[0] as THREE.Mesh
-    this.struts = new THREE.InstancedMesh(axle.geometry, axle.material, 4)
+    const strutMaterial = template.strut.keys
+      ? mergedMaterial(template.strut.keys.map(makeStrutMat))
+      : makeStrutMat(template.strut.key!)
+    this.struts = new THREE.InstancedMesh(template.strut.geometry, strutMaterial, 4)
     this.struts.name = 'Suspension arms'
     this.struts.castShadow = false; this.struts.receiveShadow = true
     this.struts.frustumCulled = false
     this.struts.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.object.add(this.struts)
     // The shock: chrome rod and collar, spring in the accent colour, one instanced draw.
-    if (shockTops.length !== 4) throw new Error('Buggy parts gave no shock anchors')
+    if (template.shockTops.length !== 4) throw new Error('Buggy parts gave no shock anchors')
     this.shockFoot.fromArray(SHOCK_FOOT)
-    for (const top of shockTops) this.shockTops.push(new THREE.Vector3(...top))
-    const shock = new THREE.Group()
-    for (const p of of('shock')) {
-      const accent = p.role === 'accent'
-      const m = accent ? setRole(new THREE.MeshStandardMaterial({color: this.accentColor, roughness: .35, metalness: .55}), 'accent') : setRole(chrome(), 'chrome')
-      if (accent) this.accentMaterials.push(m)
-      shock.add(pieceMesh(p.geometry, m))
+    for (const top of template.shockTops) this.shockTops.push(new THREE.Vector3(...top))
+    const makeShockMat = (key: 'accent' | 'chrome') => {
+      const m = key === 'accent'
+        ? setRole(new THREE.MeshStandardMaterial({color: this.accentColor, roughness: .35, metalness: .55}), 'accent')
+        : setRole(chrome(), 'chrome')
+      if (key === 'accent') this.accentMaterials.push(m)
+      return m
     }
-    mergeStatic(shock, true)
-    const spring = shock.children[0] as THREE.Mesh
-    this.shocks = new THREE.InstancedMesh(spring.geometry, spring.material, 4)
+    const shockMaterial = template.shock.keys
+      ? mergedMaterial(template.shock.keys.map(makeShockMat))
+      : makeShockMat(template.shock.key!)
+    this.shocks = new THREE.InstancedMesh(template.shock.geometry, shockMaterial, 4)
     this.shocks.name = 'Shocks'
     this.shocks.castShadow = false; this.shocks.receiveShadow = true
     this.shocks.frustumCulled = false
@@ -854,9 +1054,10 @@ export class MiraBuggySkin implements BuggySkin {
 
   setLights(braking: boolean, headlights = true, night = 1, fade?: number): void {
     if (braking === this.lastBraking && headlights === this.headlightsOn && night === this.lampNight && fade === this.lampFade) return
-    if (braking !== this.lastBraking || night !== this.lampNight) {
+    if (braking !== this.lastBraking || night !== this.lampNight || fade !== this.lampFade || headlights !== this.headlightsOn) {
       this.lastBraking = braking
-      this.tailLamps?.setRGB(braking ? BRAKE_LAMP : TAIL_LAMP * night, 0, 0)
+      const dark = Math.max(night, fade ?? night)
+      this.tailLamps?.setRGB(braking ? BRAKE_LAMP : headlights ? TAIL_LAMP * (0.2 + 0.8 * dark) : 0, 0, 0)
     }
     if (headlights !== this.headlightsOn || night !== this.lampNight || fade !== this.lampFade) {
       this.lampFade = fade
@@ -1025,11 +1226,22 @@ export class MiraBuggySkin implements BuggySkin {
       mesh.geometry.computeBoundingSphere()
     }
   }
-  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void {
+  /**
+   * `trim` (issue 529): the third colour, inside the air scoops (frame) and on the cockpit tub, the
+   * buggy's own cockpit shell (trim). Kept for surfaces built after it is given.
+   */
+  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
     this.bodyColor.set(body); this.accentColor.set(accent)
+    if (trim !== undefined) { this.trimColor.set(trim); this.hasTrim = true }
+    pickEnergyColor(accent, [body, trim], this.wingEnergyColor)
     this.bodyMaterials.forEach(m => m.color.copy(this.bodyColor))
     this.accentMaterials.forEach(m => m.color.copy(this.accentColor))
+    if (this.hasTrim) this.trimMaterials.forEach(m => m.color.copy(this.trimColor))
   }
+  /** The scoop interiors and the cockpit tub, which the trim colour repaints. */
+  private readonly trimMaterials: THREE.MeshStandardMaterial[] = []
+  private readonly trimColor = new THREE.Color()
+  private hasTrim = false
   dispose(): void {
     if (this.disposed) return
     this.disposed = true

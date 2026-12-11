@@ -28,6 +28,28 @@ open line, or a cue's `clearance`: over open sea the floor is the water's surfac
 archipelago 7); 150 m off a coast whose land reaches 18 m they hold about 36 m. On badlands
 seed 7 every 640 by 400 m strip holds a mesa of at least 166 m, so its jets fly at about 200 m.
 
+## Which build to film (set 10 December 2026)
+
+The owner, 10 December 2026, after a week's shots turned out to come from a two-day-old main with
+production defaults: "you need to film this episode from the absolute latest beta code." Until the
+coordinator says otherwise:
+
+- **Before every filming session**, fetch origin and read the latest line of
+  `release-notes/betas.tsv` (version and commit), and check https://beta.mira.cc/build.json for a newer one.
+  Film from that beta's commit with the capture changes merged on top, never from unshipped work on
+  `main` above it, and never from an older build. If `origin/main` is ahead of the beta, film the beta.
+- **Film with the beta channel's defaults.** The channel comes from the page's hostname alone
+  (`shared/channel.ts`): `--channel beta` (or `"channel": "beta"` in a scene) serves the capture at
+  `beta.localhost`, which Chrome resolves to this machine, so every `betaDefault` applies through the
+  game's own runtime path. Use a fresh browser profile and a fresh room (the tool does both) and check
+  the effective settings it prints (for example `world.spaceBases` 1 on the beta).
+- **Every render states its build.** The tool prints the game version, source commit and channel when it
+  starts, stores them in the clip's record, and refuses to render when it cannot state them (no
+  `build.json` in `dist/`). Manifests and `recurring/log.tsv` carry the same three.
+- **Drafts wear their version.** A draft has the version, commit and channel in a corner so a stale build
+  is visible at a glance. Masters never do.
+- Nothing filmed on an older build goes into a video.
+
 ## Sun and sky
 
 A scene sets the sun through `world.params`. Three settings decide what the camera sees:

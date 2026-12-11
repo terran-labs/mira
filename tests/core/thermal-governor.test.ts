@@ -68,3 +68,59 @@ describe('the thermal line in the panel and the report (4 December 2026)', () =>
     expect(thermalText(9, 0.5)).toBe('shutdown (9), headroom 0.50')
   })
 })
+
+describe('predictive thermal headroom (Android PowerManager.getThermalHeadroom)', () => {
+  it('holds level climbs at thermalHeadroomHoldAt and gently eases boosted rungs at thermalHeadroomEaseAt', () => {
+    const g = new QualityGovernor({ level: 2, auto: true, devicePixelRatio: 2, maxRatio: 1.5 })
+    const baseRung = g.rung
+    expect(baseRung).toBeGreaterThan(0)
+    // Feed clean 10 ms frames across warmup + climb windows so the governor climbs into a boosted rung
+    for (let i = 0; i < 4000; i++) g.sample(10, true)
+    expect(g.rung).toBeLessThan(baseRung)
+    expect(g.settings.pixelRatio).toBeGreaterThan(1)
+    const boostedRung = g.rung
+    // Predictive headroom >= 0.90 holds further boosts/climbs even while discrete thermalStatus is still 0
+    expect(g.noteThermalHeadroom(GOVERNOR.thermalHeadroomHoldAt)).toBeNull()
+    expect(g.climbWaitMs()).toBeNull()
+    // At >= 1.0 (throttling imminent within 10 s), gently eases back one boosted rung toward base
+    const eased = g.noteThermalHeadroom(GOVERNOR.thermalHeadroomEaseAt)
+    expect(eased?.reason).toBe('thermal')
+    expect(g.level).toBe(2)
+    expect(g.rung).toBe(boostedRung + 1)
+    // Cooling back below hold restores climb eligibility
+    expect(g.noteThermalHeadroom(0.7)).toBeNull()
+    expect(g.climbWaitMs()).not.toBeNull()
+  })
+})
+
+describe('Android Game Mode', () => {
+  it('lets battery mode recover shed quality but holds surplus boosts and automatic level climbs', () => {
+    const g = new QualityGovernor({ level: 2, devicePixelRatio: 2, maxRatio: 1.5 })
+    const base = g.startRung()
+    g.rung = 0
+    expect(g.boosted).toBe(true)
+    g.setGameMode('battery')
+    expect(g.rung).toBe(base)
+    expect(g.climbWaitMs()).toBeNull()
+    g.rung = base + 1
+    expect(g.climbWaitMs()).not.toBeNull()
+    g.rung = base
+    g.setGameMode('standard')
+    expect(g.climbWaitMs()).not.toBeNull()
+  })
+
+  it('honors the player cap and thermal holds when performance mode targets faster frames', () => {
+    const g = at(1, true)
+    const normal = g.targetMs
+    g.setGameMode('performance')
+    expect(g.targetMs).toBeLessThan(normal)
+    g.setFrameCap(1000 / normal)
+    expect(g.targetMs).toBe(normal)
+    g.noteThermal(GOVERNOR.thermalHoldAt)
+    expect(g.climbWaitMs()).toBeNull()
+    expect(g.level).toBe(1)
+    g.setFrameCap(0)
+    g.setAuto(false)
+    expect(g.targetMs).toBe(normal)
+  })
+})

@@ -63,6 +63,7 @@ import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWh
 import type { WheelSpec } from '../MiraBuggy'
 // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
+import { setTyreBumpScale } from '../skins/showroom'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
 import { headlightLevel } from '../../world/headlightDaylight'
@@ -70,7 +71,7 @@ import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, wheelZ, type OmegaBuild } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
-import { loadOmegaGlb, omegaGlbUrl } from './omegaGlb'
+import { OMEGA_BASE_GLB, loadOmegaGlb, omegaDeltaGlbUrl } from './omegaGlb'
 import { SHARED_TRACK_POD_GLB } from '../trackPod'
 
 /** The standard build's weight in the game's mass units (the buggy is 30, the tank 241), and in kilograms. */
@@ -341,7 +342,7 @@ export class Omega extends Vehicle {
     this.object.userData.ownLamps = true
     // Neptune Blue until whoever spawns it gives it its player's paint.
     this.setColors(OMEGA_COLOURS.paint, this.colors.accent)
-    if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object)
+    if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object, { metallicPaint: true })
     // Other players' trucks step down with distance; a player's own is always the close build.
     this.detachDetail = registerVehicleDetail(this.craft.object, (distance, remote) => {
       const next = detailLevel(distance, remote, this.level)
@@ -352,47 +353,44 @@ export class Omega extends Vehicle {
       if (this.linkage) this.linkage.object.visible = next === 0
     })
     this.placeWheels(1)
+    const deltaUrl = omegaDeltaGlbUrl(build.id)
     this.sculpting = typeof window === 'undefined'
       ? Promise.resolve(false)
-      : (build.gear === 'tracks'
-        ? Promise.all([
-          loadOmegaGlb(omegaGlbUrl(build.id)),
-          loadOmegaGlb(SHARED_TRACK_POD_GLB).catch(err => {
+      : Promise.all([
+        loadOmegaGlb(OMEGA_BASE_GLB),
+        deltaUrl ? loadOmegaGlb(deltaUrl) : Promise.resolve(null),
+        build.gear === 'tracks'
+          ? loadOmegaGlb(SHARED_TRACK_POD_GLB).catch(err => {
             console.warn('Shared track pod GLB failed to load; keeping fallback pod', err)
             return null
-          }),
-        ]).then(([bodyGltf, podGltf]) => {
-          if (this.gone) return false
-          this.mountSculpted(bodyGltf.scene, podGltf?.scene)
-          return true
-        })
-        : loadOmegaGlb(omegaGlbUrl(build.id)).then(gltf => {
-          if (this.gone) return false
-          // A file missing a node throws before anything is changed, so the box build stays whole.
-          this.mountSculpted(gltf.scene)
-          return true
-        })
-      ).catch(err => {
+          })
+          : Promise.resolve(null),
+      ]).then(([baseGltf, deltaGltf, podGltf]) => {
+        if (this.gone) return false
+        // A file missing a node throws before anything is changed, so the box build stays whole.
+        this.mountSculpted(baseGltf.scene, podGltf?.scene, deltaGltf?.scene)
+        return true
+      }).catch(err => {
         console.warn('Omega mesh failed to load or mount; keeping the box build', err)
         return false
       })
   }
 
   /**
-   * Mount a parsed omega-*.glb over the box build: the body's close and distant builds, road
-   * wheels, and (for Tracks) the shared industrial track-pod GLB when supplied. The showroom comes
-   * off first and goes back on after, so every new surface gets its look. Public so tests can
-   * mount files read from disk.
+   * Mount parsed modular `omega-base.glb` (+ optional config-delta GLB) over the box build: the
+   * body's close and distant builds, road/offroad wheels, and (for Tracks) the shared industrial
+   * track-pod GLB when supplied. The showroom comes off first and goes back on after, so every
+   * new surface gets its look. Public so tests can mount files read from disk.
    */
-  mountSculpted(scene: THREE.Object3D, trackPodScene?: THREE.Object3D): void {
+  mountSculpted(baseScene: THREE.Object3D, trackPodScene?: THREE.Object3D, deltaScene?: THREE.Object3D | null): void {
     const mountPodOnly = this.craft.sculpted && this.build.gear === 'tracks' && Boolean(trackPodScene) && !this.gear.hasGlbPods
     if (this.craft.sculpted && !mountPodOnly) return
     this.detachShowroom?.()
     this.detachShowroom = undefined
     try {
-      if (!this.craft.sculpted) this.craft.attachGlb(scene)
+      if (!this.craft.sculpted) this.craft.attachGlb(baseScene, deltaScene)
       if (this.build.gear !== 'tracks') {
-        const wheel = scene.getObjectByName('omega-wheel')
+        const wheel = deltaScene?.getObjectByName('omega-wheel') ?? baseScene.getObjectByName('omega-wheel')
         if (wheel) this.gear.adoptGlb(wheel, this.build.width, name => this.craft.glbMaterial(name) ?? this.craft.glbMaterial('gloss')!)
       } else if (trackPodScene) {
         this.gear.adoptTrackPodGlb(
@@ -403,7 +401,7 @@ export class Omega extends Vehicle {
         )
       }
     } finally {
-      if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object)
+      if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object, { metallicPaint: true })
       this.applyColors()
       this.craft.setLevel(this.level)
       this.gear.object.visible = this.level === 0
@@ -412,13 +410,37 @@ export class Omega extends Vehicle {
     }
   }
 
+  /** Swap only the wheel mesh (e.g. for in-engine tire preview comparisons) with showroom re-applied cleanly. */
+  swapWheelGlb(wheelScene: THREE.Object3D): void {
+    if (this.build.gear === 'tracks') return
+    const wheel = wheelScene.getObjectByName('omega-wheel') ?? wheelScene
+    this.detachShowroom?.()
+    this.detachShowroom = undefined
+    try {
+      this.gear.adoptGlb(wheel, this.build.width, name => this.craft.glbMaterial(name) ?? this.craft.glbMaterial('gloss')!, true)
+    } finally {
+      if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object, { metallicPaint: true })
+      this.applyColors()
+      this.placeWheels(1)
+    }
+  }
+
+  /** Load a wheel GLB URL and swap it onto this truck's hubs (used for in-engine tire comparison previews). */
+  async swapWheelGlbUrl(url: string): Promise<void> {
+    const gltf = await loadOmegaGlb(url)
+    if (!this.gone) this.swapWheelGlb(gltf.scene)
+  }
+
+  /** Set the shared procedural tyre bump amplitude (0 disables procedural tread relief when previewing sculpted lugs). */
+  setTyreBumpScale(scale: number): void { setTyreBumpScale(scale) }
+
   /** True once the sculpted meshes show. */
   get bodyReady(): boolean { return this.craft.sculpted }
   /** Wait for the sculpted meshes before a covered warm-up draws the truck; false if it keeps the box build. */
   waitForCoveredBody(): Promise<boolean> { return this.sculpting.then(ok => ok && !this.gone) }
 
   protected override bodyMass(): number { return this.massUnits }
-  protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent) }
+  protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent, this.colors.trim) }
 
   /** A wheel's radius now; for a track pod, from its hub down to the bottom of its belt. */
   get wheelRadius(): number { return (this.build.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius) * this.tyre }

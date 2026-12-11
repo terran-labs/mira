@@ -27,7 +27,8 @@ export interface BuggySkin {
   setWings(openAmount: number, steer: number, pitch: number): void
   /** Actual visible wing tip in skin-local coordinates; false before load or when folded. */
   getWingTip?(side: -1 | 1, out: THREE.Vector3): boolean
-  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation): void
+  /** `trim` is the third colour (issue 529): trim, intakes and cockpit shells. Optional for skins that have none. */
+  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void
   /**
    * Hub motor load for wheel `index`, 0 idle to 1 flat out (see motorDrive.ts); `regen` while
    * the motor is braking. Drives the rotor/stator glow. `sparks` 0..1 is how hard the motor

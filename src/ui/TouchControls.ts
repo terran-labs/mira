@@ -518,8 +518,9 @@ export class TouchControls {
       this.input.external.w = 0
     }
   }
-  setVehicleKind(kind: VehicleKind): void {
-    this.reset(); this.kind = kind; this.syncHandedness()
+  private config = 0
+  setVehicleKind(kind: VehicleKind, config = 0): void {
+    this.reset(); this.kind = kind; this.config = config; this.syncHandedness()
     this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
     this.syncModeButtons()
   }
@@ -552,18 +553,31 @@ export class TouchControls {
       if (isOmega) btn.setAttribute('aria-label', up ? 'Crab steer right' : 'Crab steer left')
       else btn.removeAttribute('aria-label')
     }
+    this.labelSpecial()
+  }
+  /** The Space button's label: the vehicle's own mode, or HOP for every vehicle inside the Zorb (issue 527). */
+  private labelSpecial(): void {
+    const kind = this.kind, isOmega = kind === 'omega'
     const special = this.specialButton
+    if (special && this.input.state.zorb) {
+      const label = special.querySelector('.glass-press-label') ?? special
+      label.textContent = 'HOP'
+      special.setAttribute('aria-label', 'Zorb pulse and hop')
+      special.hidden = false
+      return
+    }
     if (special) {
       // The Liquid Glass press gathers a button's text into one label (src/fx/post/GlassPress.ts): write into it when it is there.
       const subMode = this.hoverSubActive || this.hoverCanDive
       const label = special.querySelector('.glass-press-label') ?? special
-      label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : 'WINGS'
+      label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : kind === 'rey' ? 'BOARD' : 'WINGS'
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
       else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
       else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold for cold-gas thrusters')
+      else if (kind === 'rey') special.setAttribute('aria-label', 'Toggle energy hoverboard')
       else special.removeAttribute('aria-label')
-      // The tank has nothing on Space. The Cyber truck's Space is its thrusters, held (THRUST).
-      special.hidden = kind === 'tank'
+      // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
+      special.hidden = kind === 'tank' || (kind === 'cyber' && this.config !== 0)
     }
   }
   set enabled(value: boolean) {
@@ -611,7 +625,7 @@ export class TouchControls {
       this.lastCord = cord
       for (let i = 0; i < this.cordButtons.length; i++) this.cordButtons[i].hidden = !cord
     }
-    // Inside the Zorb the wings are stowed, so the button shows them off; pressing it closes the ball and opens them.
+    // Inside the Zorb the vehicle's Space mode is stowed, so the button shows it off; it is the ball's HOP (issue 527).
     const state = this.input.state
     const specialOn = (this.kind === 'hovercraft' ? this.hoverSubActive : state.special) && !state.zorb
     if (specialOn !== this.lastSpecialPressed) {
@@ -622,6 +636,7 @@ export class TouchControls {
     if (zorbOn !== this.lastZorbPressed) {
       this.lastZorbPressed = zorbOn
       pressed(this.zorbButton, zorbOn)
+      this.labelSpecial()
     }
   }
   private flipReady = false

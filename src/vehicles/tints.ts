@@ -6,7 +6,8 @@
  * the local vehicle and networking (remote vehicles) share it.
  */
 
-export interface TintPair { body: string; accent: string }
+/** A vehicle's colours: body and accent, and the optional third, trim (issue 529; absent is gloss black). */
+export interface TintPair { body: string; accent: string; trim?: string }
 
 export interface SignatureTint extends TintPair {
   readonly label: string

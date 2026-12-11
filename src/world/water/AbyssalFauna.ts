@@ -28,7 +28,8 @@
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any
@@ -38,6 +39,80 @@ const hermite = (x: Node, lo: Node, invSpan: number): T.Node<'float'> => {
   return smoothstep(0, 1, invSpan === 1 ? shifted : shifted.mul(invSpan))
 }
 const invHermite = (x: Node, lo: Node, invSpan: number): T.Node<'float'> => float(1).sub(hermite(x, lo, invSpan))
+
+const jellyBellF16 = wgslFn(`
+fn jellyBellF16(rim : f32, along : f32, partY : f32, pulse : f32, lit1 : vec3<f32>, hue2 : vec3<f32>) -> vec4<f32> {
+  let rimH = f16(rim);
+  let alongH = f16(along);
+  let pH = f16(pulse);
+  let canalIn = f16(abs(sin(partY * ${(Math.PI * 16).toFixed(6)})));
+  let canal = select(0.0h, smoothstep(0.78h, 1.0h, canalIn), canalIn > 0.78h);
+  var crown : f16 = 0.0h;
+  var margin : f16 = 0.0h;
+  if (alongH < 0.45h) {
+    crown = 1.0h - smoothstep(0.0h, 0.45h, alongH);
+  } else if (alongH > 0.8h) {
+    margin = smoothstep(0.8h, 1.0h, alongH);
+  }
+  let p95 = pH * 0.95h;
+  let glow = vec3<f16>(lit1) * (rimH * (pH * 0.12h + 0.13h) + canal * (p95 + 0.06h) + margin * (p95 + 0.16h) + 0.045h)
+    + vec3<f16>(hue2) * (crown * (pH * 0.55h + 0.1h));
+  let alpha = rimH * 0.4h + canal * 0.2h + margin * 0.3h + 0.12h;
+  return vec4<f32>(vec3<f32>(glow), f32(alpha));
+}
+`)
+
+const jellyRibbonF16 = wgslFn(`
+fn jellyRibbonF16(along : f32, partY : f32, isArm : f32, pulse : f32, lit1 : vec3<f32>, hue2 : vec3<f32>) -> vec4<f32> {
+  let alongH = f16(along);
+  let pH = f16(pulse);
+  let tip = select(1.0h, 1.0h - smoothstep(0.7h, 1.0h, alongH), alongH > 0.7h);
+  let nodeSin = f16(sin(along * ${(Math.PI * 14).toFixed(6)} + partY * 40.0));
+  let node = select(0.0h, smoothstep(0.0h, 0.9h, nodeSin), nodeSin > 0.0h);
+  var ribLight : f16 = 0.0h;
+  if (isArm > 0.5) {
+    ribLight = (f16(sin(along * ${(Math.PI * 5).toFixed(6)} + partY * 9.0)) * 0.25h + 0.75h) * (pH * 0.75h + 0.07h);
+  } else {
+    ribLight = node * (pH * 1.35h + 0.11h) + pH * 0.12h + 0.035h;
+  }
+  let glow = mix(vec3<f16>(lit1), vec3<f16>(hue2), alongH) * (ribLight * tip);
+  let alpha = (pH * 0.4h + node * 0.15h + 0.28h) * tip;
+  return vec4<f32>(vec3<f32>(glow), f32(alpha));
+}
+`)
+
+const mantaShineF16 = wgslFn(`
+fn mantaShineF16(
+  span : f32, chord : f32, isTail : f32, inside : f32,
+  waveZ : f32, waveY : f32, waveX : f32, emissionBase : f32,
+  hue1 : vec3<f32>, hue2 : vec3<f32>
+) -> vec3<f32> {
+  let spanH = f16(span);
+  let insideH = f16(inside);
+  let isTailH = f16(isTail);
+  let edge = select(0.0h, (1.0h - smoothstep(0.0h, 0.16h, insideH)) * (1.0h - isTailH * 0.65h), insideH < 0.16h);
+  let pulse = f16(sin((span + chord * isTail) * 6.0 + waveZ)) * 0.5h + 0.5h;
+  let run = pulse * pulse * f16(waveY);
+  let h1 = vec3<f16>(hue1);
+  var em = h1 * (edge * (run * 0.45h + 0.22h));
+  var washOut = vec3<f16>(0.0h);
+  if (isTail < 0.5) {
+    var ray : f16 = 0.0h;
+    if (spanH > 0.1h) {
+      let rOff = f16(abs(fract(chord * 5.0) - 0.5));
+      if (rOff < 0.09h) {
+        let rW = select(1.0h, 1.0h - smoothstep(0.02h, 0.09h, rOff), rOff > 0.02h);
+        let sW = select(1.0h, smoothstep(0.1h, 0.35h, spanH), spanH < 0.35h);
+        ray = rW * sW;
+      }
+    }
+    let wash = h1 * ((1.0h - spanH * 0.6h) * (run * 0.05h + 0.035h));
+    em += vec3<f16>(hue2) * (ray * (run * 0.4h + 0.06h));
+    washOut = wash * f16(emissionBase);
+  }
+  return vec3<f32>(em * f16(waveX) + washOut);
+}
+`)
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
@@ -952,44 +1027,52 @@ export class AbyssalFauna {
             const toCam = cameraPosition.sub(positionWorld).toVar()
             const invDist = inverseSqrt(toCam.dot(toCam).max(1e-8))
             const graze = float(1).sub(attribute('normal', 'vec3').dot(toCam).abs().mul(invDist)).toVar(), rim = graze.mul(graze).toVar()
-            const canalIn = sin(part.y.mul(Math.PI * 16)).abs().toVar()
-            const canal = float(0).toVar()
-            If(canalIn.greaterThan(0.78), () => { canal.assign(hermite(canalIn, 0.78, 1 / 0.22)) })
-            // Crown (along < 0.45) and margin (along > 0.8) never overlap: skip both Hermites across the mid-bell.
-            const margin = float(0).toVar()
-            const crown = float(0).toVar()
-            If(along.lessThan(0.45), () => {
-              crown.assign(invHermite(along, 0, 1 / 0.45))
-            }).ElseIf(along.greaterThan(0.8), () => {
-              margin.assign(hermite(along, 0.8, 1 / 0.2))
-            })
-            // The whole dome holds a little light, like a lantern's paper.
-            const p95 = pulse.mul(0.95).toVar()
-            const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(p95.add(0.06))).add(margin.mul(p95.add(0.16))).add(0.045))
-              .add(vJellyHue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
-            const bellAlpha = rim.mul(0.4).add(canal.mul(0.2)).add(margin.mul(0.3)).add(0.12)
-            out.assign(vec4(bellGlow, bellAlpha))
+            out.assign(Fn((_: unknown[], builder: Node) => {
+              if (useShaderF16(builder)) {
+                enableF16(builder)
+                return jellyBellF16({ rim, along, partY: part.y, pulse, lit1, hue2: vJellyHue2 })
+              }
+              const canalIn = sin(part.y.mul(Math.PI * 16)).abs().toVar()
+              const canal = float(0).toVar()
+              If(canalIn.greaterThan(0.78), () => { canal.assign(hermite(canalIn, 0.78, 1 / 0.22)) })
+              const margin = float(0).toVar()
+              const crown = float(0).toVar()
+              If(along.lessThan(0.45), () => {
+                crown.assign(invHermite(along, 0, 1 / 0.45))
+              }).ElseIf(along.greaterThan(0.8), () => {
+                margin.assign(hermite(along, 0.8, 1 / 0.2))
+              })
+              const p95 = pulse.mul(0.95).toVar()
+              const bellGlow = lit1.mul(rim.mul(pulse.mul(0.12).add(0.13)).add(canal.mul(p95.add(0.06))).add(margin.mul(p95.add(0.16))).add(0.045))
+                .add(vJellyHue2.mul(crown.mul(pulse.mul(0.55).add(0.1))))
+              const bellAlpha = rim.mul(0.4).add(canal.mul(0.2)).add(margin.mul(0.3)).add(0.12)
+              return vec4(bellGlow, bellAlpha)
+            })())
           }).Else(() => {
             // A ribbon slides from the first colour to the second toward its tip. The broad arms
             // light a frilled segment at a time; a tentacle is a faint thread strung with nodes, and
             // each node lights as the pulse reaches it.
-            const tip = float(1).toVar()
-            If(along.greaterThan(0.7), () => { tip.assign(invHermite(along, 0.7, 1 / 0.3)) })
-            // smoothstep(0.5, 0.95, sin*0.5 + 0.5) === smoothstep(0.0, 0.9, sin)
-            const nodeSin = sin(along.mul(Math.PI * 14).add(part.y.mul(40))).toVar()
-            const node = float(0).toVar()
-            If(nodeSin.greaterThan(0), () => { node.assign(hermite(nodeSin, 0, 1 / 0.9)) })
-            const ribLight = float(0).toVar()
-            // Each ribbon strip is purely an oral arm (root=0.24 -> isArm=1) or a tentacle (root=0.945 -> isArm=0).
-            If(vJellyFrontPath.w.greaterThan(0.5), () => {
-              const armLight = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.25).add(0.75).mul(pulse.mul(0.75).add(0.07))
-              ribLight.assign(armLight)
-            }).Else(() => {
-              ribLight.assign(node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035))
-            })
-            const ribbonGlow = lit1.mul(float(1).sub(along)).add(vJellyHue2.mul(along)).mul(ribLight).mul(tip)
-            const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
-            out.assign(vec4(ribbonGlow, ribbonAlpha))
+            out.assign(Fn((_: unknown[], builder: Node) => {
+              if (useShaderF16(builder)) {
+                enableF16(builder)
+                return jellyRibbonF16({ along, partY: part.y, isArm: vJellyFrontPath.w, pulse, lit1, hue2: vJellyHue2 })
+              }
+              const tip = float(1).toVar()
+              If(along.greaterThan(0.7), () => { tip.assign(invHermite(along, 0.7, 1 / 0.3)) })
+              const nodeSin = sin(along.mul(Math.PI * 14).add(part.y.mul(40))).toVar()
+              const node = float(0).toVar()
+              If(nodeSin.greaterThan(0), () => { node.assign(hermite(nodeSin, 0, 1 / 0.9)) })
+              const ribLight = float(0).toVar()
+              If(vJellyFrontPath.w.greaterThan(0.5), () => {
+                const armLight = sin(along.mul(Math.PI * 5).add(part.y.mul(9))).mul(0.25).add(0.75).mul(pulse.mul(0.75).add(0.07))
+                ribLight.assign(armLight)
+              }).Else(() => {
+                ribLight.assign(node.mul(pulse.mul(1.35).add(0.11)).add(pulse.mul(0.12)).add(0.035))
+              })
+              const ribbonGlow = lit1.mul(float(1).sub(along)).add(vJellyHue2.mul(along)).mul(ribLight).mul(tip)
+              const ribbonAlpha = pulse.mul(0.4).add(node.mul(0.15)).add(0.28).mul(tip)
+              return vec4(ribbonGlow, ribbonAlpha)
+            })())
           })
         })
         return out
@@ -1053,9 +1136,18 @@ export class AbyssalFauna {
         phase.sub(time.mul(own1.mul(0.9).add(1.7))),
       ).toVarying('vMantaWave')
       // Guard manta pulse sin(), edge Hermite, wing fin-ray fract/Hermite, and wash behind visible fade > 0.001.
-      const shine = Fn(() => {
+      const shine = Fn((_: unknown[], builder: Node) => {
         const out = vec3(0, 0, 0).toVar()
         If(vMantaHueSeen.w.greaterThan(0.001), () => {
+          if (useShaderF16(builder)) {
+            enableF16(builder)
+            out.assign(mantaShineF16({
+              span, chord, isTail, inside,
+              waveZ: vMantaWave.z, waveY: vMantaWave.y, waveX: vMantaWave.x, emissionBase,
+              hue1: hue, hue2: vMantaHueSeen.xyz,
+            }))
+            return
+          }
           const pulse = sin(span.add(chord.mul(isTail)).mul(6).add(vMantaWave.z)).mul(0.5).add(0.5).toVar()
           const run = pulse.mul(pulse).mul(vMantaWave.y).toVar()
           const em = hue.mul(edge.mul(run.mul(0.45).add(0.22))).toVar()

@@ -84,14 +84,18 @@ const yCoCgToRgb = Fn(([ycc]: [N]) => {
   return max(vec3(r, g, b), vec3(0))
 })
 
-const taauRgbToYCoCgF16 = wgslFn(`
-fn taauRgbToYCoCgF16(cIn: vec3<f32>) -> vec3<f32> {
-  let c = vec3<f16>(min(max(cIn, vec3<f32>(0.0)), vec3<f32>(65000.0)));
-  let co = c.r - c.b;
-  let t = c.b + co * 0.5h;
-  let cg = c.g - t;
-  let y = t + cg * 0.5h;
-  return vec3<f32>(f32(y), f32(co), f32(cg));
+// Fast f16 RGB range check for TAAU Catmull-Rom gating: flat sky/road/cloud neighborhoods
+// (L1 RGB span <= 0.006) skip 4 extra history taps without computing YCoCg or variance sqrt first.
+const taauIsEdgyF16 = wgslFn(`
+fn taauIsEdgyF16(cIn: vec3<f32>, n0In: vec3<f32>, n1In: vec3<f32>, n2In: vec3<f32>, n3In: vec3<f32>) -> f32 {
+  let c = vec3<f16>(min(cIn, vec3<f32>(65000.0)));
+  let n0 = vec3<f16>(min(n0In, vec3<f32>(65000.0)));
+  let n1 = vec3<f16>(min(n1In, vec3<f32>(65000.0)));
+  let n2 = vec3<f16>(min(n2In, vec3<f32>(65000.0)));
+  let n3 = vec3<f16>(min(n3In, vec3<f32>(65000.0)));
+  let mn = min(c, min(min(n0, n1), min(n2, n3)));
+  let mx = max(c, max(max(n0, n1), max(n2, n3)));
+  return select(0.0, 1.0, dot(mx - mn, vec3<f16>(1.0h)) > 0.006h);
 }
 `)
 
@@ -121,28 +125,64 @@ fn taauCatmullBlendF16(
 }
 `)
 
-const taauClampBlendF16 = wgslFn(`
-fn taauClampBlendF16(
-  curRgbIn: vec3<f32>, histRgbIn: vec3<f32>, curYccX: f32,
-  minYccIn: vec3<f32>, maxYccIn: vec3<f32>, motionIn: f32
+// Fused 5-tap YCoCg neighborhood variance box + history clamp + luminance-weighted anti-flicker
+// resolve in hardware f16. Keeps centered variance accumulation in f32 so 60,000-nit solar disc
+// borders never overflow f16 or lose precision, while keeping all 6 YCoCg transforms, min/max
+// bounds, clamping, and final blend in native vec3<f16> registers with zero f16<->f32 round-trips.
+const taauResolveF16 = wgslFn(`
+fn taauResolveF16(
+  curIn: vec3<f32>, n0In: vec3<f32>, n1In: vec3<f32>, n2In: vec3<f32>, n3In: vec3<f32>,
+  histIn: vec3<f32>, motionIn: f32
 ) -> vec3<f32> {
-  let h = vec3<f16>(min(max(histRgbIn, vec3<f32>(0.0)), vec3<f32>(65000.0)));
-  let co = h.r - h.b;
-  let th = h.b + co * 0.5h;
-  let cg = h.g - th;
-  let yh = th + cg * 0.5h;
-  let hy = clamp(vec3<f16>(yh, co, cg), vec3<f16>(minYccIn), vec3<f16>(maxYccIn));
+  let c = vec3<f16>(min(curIn, vec3<f32>(65000.0)));
+  let coC = c.r - c.b; let tC = c.b + coC * 0.5h; let cgC = c.g - tC;
+  let yC = vec3<f16>(tC + cgC * 0.5h, coC, cgC);
+
+  let a0 = vec3<f16>(min(n0In, vec3<f32>(65000.0)));
+  let co0 = a0.r - a0.b; let t0 = a0.b + co0 * 0.5h; let cg0 = a0.g - t0;
+  let y0 = vec3<f16>(t0 + cg0 * 0.5h, co0, cg0);
+
+  let a1 = vec3<f16>(min(n1In, vec3<f32>(65000.0)));
+  let co1 = a1.r - a1.b; let t1 = a1.b + co1 * 0.5h; let cg1 = a1.g - t1;
+  let y1 = vec3<f16>(t1 + cg1 * 0.5h, co1, cg1);
+
+  let a2 = vec3<f16>(min(n2In, vec3<f32>(65000.0)));
+  let co2 = a2.r - a2.b; let t2 = a2.b + co2 * 0.5h; let cg2 = a2.g - t2;
+  let y2 = vec3<f16>(t2 + cg2 * 0.5h, co2, cg2);
+
+  let a3 = vec3<f16>(min(n3In, vec3<f32>(65000.0)));
+  let co3 = a3.r - a3.b; let t3 = a3.b + co3 * 0.5h; let cg3 = a3.g - t3;
+  let y3 = vec3<f16>(t3 + cg3 * 0.5h, co3, cg3);
+
+  let nbMin = min(yC, min(min(y0, y1), min(y2, y3)));
+  let nbMax = max(yC, max(max(y0, y1), max(y2, y3)));
+  let mean = (yC * 0.2h + y0 * 0.2h) + (y1 * 0.2h + y2 * 0.2h) + y3 * 0.2h;
+
+  let dC = vec3<f32>(yC - mean);
+  let d0 = vec3<f32>(y0 - mean);
+  let d1 = vec3<f32>(y1 - mean);
+  let d2 = vec3<f32>(y2 - mean);
+  let d3 = vec3<f32>(y3 - mean);
+  let sigma = sqrt(max((dC * dC + d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3) * 0.2, vec3<f32>(0.0)));
+  let gamma = mix(1.25, 0.75, motionIn);
+  let extent = vec3<f16>(min(sigma * gamma, vec3<f32>(65000.0)));
+  let minYcc = max(mean - extent, nbMin);
+  let maxYcc = min(mean + extent, nbMax);
+
+  let h = vec3<f16>(min(max(histIn, vec3<f32>(0.0)), vec3<f32>(65000.0)));
+  let coH = h.r - h.b; let tH = h.b + coH * 0.5h; let cgH = h.g - tH;
+  let hy = clamp(vec3<f16>(tH + cgH * 0.5h, coH, cgH), minYcc, maxYcc);
   let ty = hy.x - hy.z * 0.5h;
   let g = hy.z + ty;
   let b = ty - hy.y * 0.5h;
   let r = b + hy.y;
   let clampedHist = max(vec3<f16>(r, g, b), vec3<f16>(0.0h));
+
   let alpha = mix(0.08, 0.28, motionIn);
   let numCur = alpha * (max(f32(hy.x), 0.0) + 1.0);
-  let numHist = (1.0 - alpha) * (curYccX + 1.0);
+  let numHist = (1.0 - alpha) * (f32(yC.x) + 1.0);
   let blendCur = f16(numCur / max(numCur + numHist, 1e-5));
-  let cur = vec3<f16>(min(curRgbIn, vec3<f32>(65000.0)));
-  return vec3<f32>(mix(clampedHist, cur, blendCur));
+  return vec3<f32>(mix(clampedHist, c, blendCur));
 }
 `)
 
@@ -431,7 +471,6 @@ export class TAAUNode extends Node {
     const resolve = Fn((_: unknown[], b: N) => {
       const useF16 = useShaderF16(b)
       if (useF16) enableF16(b)
-      const toYcc = (c: N): N => useF16 ? taauRgbToYCoCgF16({ cIn: c }) : rgbToYCoCg(c)
       const uvNode = uv().toVar()
       const makeLowCoord = () => {
         const lowSize: N = vec2(this.beautyNode.size()).toVar()
@@ -520,56 +559,65 @@ export class TAAUNode extends Node {
             y0 = by.sub(int(1)).max(int(0)).toVar(); y1 = by.add(int(1)).min(lowMaxI.y).toVar()
           }
           // Current sample + 5-tap cross (+) YCoCg variance neighborhood in low-res texels (half the bandwidth of 3x3).
-          const curYcc = toYcc(currentRgb).toVar()
-          const m1 = vec3(curYcc).toVar()
-          const m2 = curYcc.mul(curYcc).toVar()
-          // The least and the most of the same five samples: the history is held inside them too (below).
-          const nbMin = vec3(curYcc).toVar(), nbMax = vec3(curYcc).toVar()
-          for (const t of [ivec2(x0, by), ivec2(x1, by), ivec2(bx, y0), ivec2(bx, y1)] as N[]) {
-            const nYcc = toYcc(max(this.beautyNode.load(t).rgb, vec3(0))).toVar()
-            m1.addAssign(nYcc)
-            m2.addAssign(nYcc.mul(nYcc))
-            nbMin.assign(min(nbMin, nYcc)); nbMax.assign(max(nbMax, nYcc))
-          }
-          const mean = m1.mul(0.2).toVar()
-          const sigma = max(m2.mul(0.2).sub(mean.mul(mean)), vec3(0)).sqrt().toVar()
-
-          const gamma = mix(1.25, 0.75, motion)
-          const extent = sigma.mul(gamma).toVar()
-          // The variance box alone is no bound beside the sun. One sample of the disc (about 60,000) among
-          // four of sky makes the deviation thousands wide, so the box reaches far below black, and the
-          // Catmull-Rom history filter's negative lobes, which undershoot to nothing one texel outside the
-          // disc, pass it untouched. The blend then trusts that black history over the bright current
-          // sample, and a one pixel dark ring hugs the sun (owner's screenshot, Moon, 8 December 2026;
-          // measured in Chrome at High, 0.75 scale: ring pixels at 33 of 255 in a sky at 180). So the box
-          // is cut to what the five samples really span: history can never be darker than the darkest of
-          // them or brighter than the brightest.
-          const minYcc = max(mean.sub(extent), nbMin)
-          const maxYcc = min(mean.add(extent), nbMax)
-
-          // validUv guarantees historyUv is already within [0, 1].
-          // When the 5-tap neighborhood is flat (sky, clouds, smooth road/water), or on stationary Zero-MRT
-          // frames where historyUv === uvNode (exact output texel center, so Catmull-Rom weights collapse to
-          // w1 = 1, w0 = w2 = w3 = 0), a single bilinear history tap matches 5-tap Catmull-Rom while cutting
-          // 4 full-res fetches and 30 ALU ops per pixel.
-          const hOut = vec3(0).toVar()
-          const flatSigma = sigma.x.add(sigma.y).add(sigma.z)
-          // Zero-velocity pixels (player vehicle moving with camera, stationary frames) and native 1.0x
-          // reproject to exact output texel centers where 5-tap Catmull-Rom collapses to 1-tap bilinear.
-          const needCatmull = this.velocityNode
-            ? this._isSubRes.greaterThan(0.5).and(velDotSq.greaterThan(1e-10)).and(flatSigma.greaterThan(0.003))
-            : this._isSubRes.greaterThan(0.5).and(this._stationary.lessThan(0.5)).and(velDotSq.greaterThan(1e-10)).and(flatSigma.greaterThan(0.003))
-          If(needCatmull, () => {
-            hOut.assign(sampleHistoryCatmullRom(historyUv))
-          }).Else(() => {
-            hOut.assign(max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)))
-          })
-          const histRgb: N = hOut
+          const n0 = max(this.beautyNode.load(ivec2(x0, by)).rgb, vec3(0)).toVar()
+          const n1 = max(this.beautyNode.load(ivec2(x1, by)).rgb, vec3(0)).toVar()
+          const n2 = max(this.beautyNode.load(ivec2(bx, y0)).rgb, vec3(0)).toVar()
+          const n3 = max(this.beautyNode.load(ivec2(bx, y1)).rgb, vec3(0)).toVar()
           if (useF16) {
-            blended.assign(taauClampBlendF16({
-              curRgbIn: currentRgb, histRgbIn: histRgb, curYccX: curYcc.x, minYccIn: minYcc, maxYccIn: maxYcc, motionIn: motion,
+            // validUv guarantees historyUv is already within [0, 1].
+            // Check RGB edge contrast in f16 only on sub-res moving pixels so native 1.0x and stationary
+            // pixels skip Catmull-Rom gating completely and fetch 1-tap bilinear history.
+            const hOut = vec3(0).toVar()
+            const mayCatmull = this.velocityNode
+              ? this._isSubRes.greaterThan(0.5).and(velDotSq.greaterThan(1e-10))
+              : this._isSubRes.greaterThan(0.5).and(this._stationary.lessThan(0.5)).and(velDotSq.greaterThan(1e-10))
+            If(mayCatmull.and((taauIsEdgyF16({ cIn: currentRgb, n0In: n0, n1In: n1, n2In: n2, n3In: n3 }) as N).greaterThan(0.5)), () => {
+              hOut.assign(sampleHistoryCatmullRom(historyUv))
+            }).Else(() => {
+              hOut.assign(max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)))
+            })
+            blended.assign(taauResolveF16({
+              curIn: currentRgb, n0In: n0, n1In: n1, n2In: n2, n3In: n3, histIn: hOut, motionIn: motion,
             }))
           } else {
+            const curYcc = rgbToYCoCg(currentRgb).toVar()
+            const m1 = vec3(curYcc).toVar()
+            const m2 = curYcc.mul(curYcc).toVar()
+            // The least and the most of the same five samples: the history is held inside them too (below).
+            const nbMin = vec3(curYcc).toVar(), nbMax = vec3(curYcc).toVar()
+            for (const nCol of [n0, n1, n2, n3]) {
+              const nYcc = rgbToYCoCg(nCol).toVar()
+              m1.addAssign(nYcc)
+              m2.addAssign(nYcc.mul(nYcc))
+              nbMin.assign(min(nbMin, nYcc)); nbMax.assign(max(nbMax, nYcc))
+            }
+            const mean = m1.mul(0.2).toVar()
+            const sigma = max(m2.mul(0.2).sub(mean.mul(mean)), vec3(0)).sqrt().toVar()
+
+            const gamma = mix(1.25, 0.75, motion)
+            const extent = sigma.mul(gamma).toVar()
+            // The variance box alone is no bound beside the sun. One sample of the disc (about 60,000) among
+            // four of sky makes the deviation thousands wide, so the box reaches far below black, and the
+            // Catmull-Rom history filter's negative lobes, which undershoot to nothing one texel outside the
+            // disc, pass it untouched. The blend then trusts that black history over the bright current
+            // sample, and a one pixel dark ring hugs the sun (owner's screenshot, Moon, 8 December 2026;
+            // measured in Chrome at High, 0.75 scale: ring pixels at 33 of 255 in a sky at 180). So the box
+            // is cut to what the five samples really span: history can never be darker than the darkest of
+            // them or brighter than the brightest.
+            const minYcc = max(mean.sub(extent), nbMin)
+            const maxYcc = min(mean.add(extent), nbMax)
+
+            const hOut = vec3(0).toVar()
+            const flatSigma = sigma.x.add(sigma.y).add(sigma.z)
+            const needCatmull = this.velocityNode
+              ? this._isSubRes.greaterThan(0.5).and(velDotSq.greaterThan(1e-10)).and(flatSigma.greaterThan(0.003))
+              : this._isSubRes.greaterThan(0.5).and(this._stationary.lessThan(0.5)).and(velDotSq.greaterThan(1e-10)).and(flatSigma.greaterThan(0.003))
+            If(needCatmull, () => {
+              hOut.assign(sampleHistoryCatmullRom(historyUv))
+            }).Else(() => {
+              hOut.assign(max(this._historyTexNode.sample(historyUv).level(float(0)).rgb, vec3(0)))
+            })
+            const histRgb: N = hOut
             const histYcc = clamp(rgbToYCoCg(histRgb), minYcc, maxYcc).toVar()
             const clampedHistRgb = yCoCgToRgb(histYcc)
 

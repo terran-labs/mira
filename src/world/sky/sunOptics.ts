@@ -124,9 +124,9 @@ export function sundogAzimuth(sunY: number): number {
   const n = Math.sqrt(ICE_N * ICE_N - s * s) / c
   return 2 * Math.asin(Math.min(1, n * 0.5)) - 60 * DEG
 }
-/** Sundogs are brightest with the sun low and are gone by about 50 degrees (sunY 0.77). */
+/** Sundogs are brightest with the sun low/mid and are gone by about 55 degrees (sunY 0.82). */
 export function sundogFade(sunY: number): number {
-  return 1 - smooth(0.3, 0.75, finite(sunY, 1))
+  return 1 - smooth(0.38, 0.82, finite(sunY, 1))
 }
 
 /**
@@ -191,9 +191,9 @@ export function sunOptics(input: SunAirInput, out: SunOptics = createSunOptics()
   }
   const scatterers = Math.min(1.5, 0.8 * haze + 1.2 * mist)
   out.shafts = air * (0.35 + 0.65 * scatterers) * (1 + 0.5 * 4 * cover * (1 - cover))
-  // Ice halos need a clear view of the sun through the crystals: dust and thick mist wash them out.
-  out.halo = air * ice * (1 - 0.85 * blue) * (1 - 0.5 * mist * mist)
-  out.parhelic = out.halo * 0.7
+  // Ice halos & sundogs need air and ice crystals; fine dust washes them out, while diamond-dust mist still carries bright sundogs (#470, #494).
+  out.halo = air * ice * (1 - 0.85 * blue) * (1 - 0.35 * mist * mist)
+  out.parhelic = out.halo * 0.75
   out.sundogs = out.halo * sundogFade(sunY)
   out.sundogAngle = sundogAzimuth(sunY)
   return out
@@ -214,11 +214,22 @@ export const HALO_EDGE: RGB = [-0.3, 0, 0.35]
 export const HALO_TINT: RGB = [1.0, 0.92, 0.86]
 export const HALO_RADIUS = 22 * DEG
 
+/** Where the sundog's prismatic inner edge starts per channel, degrees from sundogAngle: rich red inside, cyan-white outside (#470). */
+export const SUNDOG_EDGE: RGB = [-0.65, 0, 0.72]
+/** Prismatic colour weights for sundogs: blazing warm ruby-amber inner edge fading into a luminous icy tail (#470). */
+export const SUNDOG_TINT: RGB = [1.32, 1.0, 0.86]
+
 /**
- * The halo ring toward an angle `angle` (radians) from the sun, per channel: nothing inside the
- * inner edge (the sky inside a halo is darker, since no ray is bent less than 22 degrees), a sharp
- * rise at it and a soft fall outside over a couple of degrees.
+ * CPU mirror of the ice sundog (parhelion) intensity toward `(azAngle, levelAngle)` in radians,
+ * matching `sunOpticsNodes.ts` for automated visibility & prismatic-order unit tests.
  */
+export function sundogPatch(azAngle: number, dogAngle: number, levelAngle: number, channel: 0 | 1 | 2): number {
+  const offDeg = (finite(azAngle, 0) - finite(dogAngle, HALO_RADIUS)) / DEG - SUNDOG_EDGE[channel]
+  const head = smooth(-0.75, 0.18, offDeg) * Math.exp(-Math.max(0, offDeg) * 0.52)
+  const tail = smooth(-0.3, 0.9, offDeg) * Math.exp(-Math.max(0, offDeg) * 0.22) * 0.42
+  const vert = Math.exp(-(levelAngle * levelAngle) / (0.036 * 0.036))
+  return (head + tail) * vert * SUNDOG_TINT[channel]
+}
 export function haloRing(angle: number, channel: 0 | 1 | 2): number {
   const deg = (finite(angle, 0) - HALO_RADIUS) / DEG - HALO_EDGE[channel]
   const rise = smooth(-0.45, 0.1, deg)

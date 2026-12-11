@@ -377,21 +377,16 @@ export class Input {
    * the ball Space closes it and opens the wings (pressSpecial).
    */
   /**
-   * The special press (Space, the pad's Y, the touch WINGS or FLIGHT button, the left column's
-   * Wings and Flight): flips the wings or the jet's flight mode. Inside the Zorb it closes the
-   * ball and opens them instead (owner, 30 November 2026: "Tapping the spacebar when the Zorb
-   * is open should close the Zorb and open the wings"). It replaces the Zorb hop on Space. The
-   * ball stows the wings when it closes (zorb.ts, `hold`); KEEP_SPECIAL_ON_EXIT tells it this
-   * close is the one that keeps them open.
+   * The special press (Space, the pad's Y, the touch WINGS, MODE, ROOF or HOP button, the left
+   * column's Wings and Flight): flips the vehicle's own Space mode (wings, the jet's flight mode,
+   * the hovercraft's sub, the Omega's roof). Inside the Zorb, on every vehicle, it is the ball's:
+   * each press pulses the shield and hops (issue 527, which replaces the 30 November rule that
+   * Space closed the ball). The ball reads each change of `special` as one press and keeps it
+   * from the vehicle (zorb.ts, `hold`), and stows whatever it set when the ball closes, so to
+   * change the vehicle's mode the player turns the Zorb off first.
    */
   pressSpecial(): void {
     this.cancelThrottle()
-    if (this.state.zorb) {
-      this.state.zorb = false
-      this.state.special = true
-      KEEP_SPECIAL_ON_EXIT.add(this.state)
-      return
-    }
     this.state.special = !this.state.special
   }
 

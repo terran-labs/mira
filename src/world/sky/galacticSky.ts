@@ -17,6 +17,8 @@ export interface GalacticSkyInputs {
   milkyWay: Node<'float'>
   boost: Node<'float'>
   exposure: Node<'float'>
+  /** Optional compile-time Milky Way look (0 = legacy band, 1 = organic band). Omitted builds both dynamically. */
+  milkyWayLookMode?: 0 | 1
 }
 
 type RGB = readonly [number, number, number]
@@ -402,35 +404,43 @@ export function galacticSkyNode(i: GalacticSkyInputs): V {
     const light = vec3(0).toVar(), mask = float(0).toVar()
     const clarity = clamp(i.clarity, 0, 1).toVar()
     const look = organicControls().look
-    If(i.milkyWay.greaterThan(0).and(look.greaterThan(.5)), () => {
-      const band = organicBand(i.skyDir, clarity).toVar()
-      light.addAssign(band.xyz.mul(i.milkyWay))
-      mask.assign(band.w)
-      If(mask.greaterThan(.05).and(clarity.greaterThan(.2)), () => {
-        light.addAssign(layer(2, i, mask, clarity).mul(smoothstep(.2, .45, clarity)).mul(i.milkyWay))
-      })
-    })
-    If(i.milkyWay.greaterThan(0).and(look.lessThan(.5)), () => {
-      const lat = dot(i.skyDir, vec3(...NORMAL)).toVar(), width = abs(lat).toVar()
-      const lat2 = lat.mul(lat).toVar()
-      const halo = exp(lat2.mul(-4.5)).mul(.35)
-      light.addAssign(vec3(...COOL).mul(halo).mul(mix(.10, .26, clarity)).mul(i.milkyWay))
-      If(width.lessThan(BAND_LIMIT), () => {
-        const octave = (scale: number, phase: number) => noise3(i.skyDir.mul(scale).add(vec3(phase, -phase, 2 * phase))).toVar()
-        const warp = octave(3, 7), mid = octave(8, 13), grain = octave(21, 23)
-        const cloud = warp.mul(.52).add(mid.mul(.32)).add(grain.mul(.16)).toVar()
-        const lane = lat.add(warp.sub(.5).mul(.19)).add(mid.sub(.5).mul(.075))
-        const rift = float(1).sub(smoothstep(.009, .06, abs(lane))).mul(grain.mul(.45).add(.55)).toVar()
-        const envelope = exp(lat2.mul(-30)).mul(float(1).sub(smoothstep(.28, BAND_LIMIT, width)))
-        mask.assign(envelope.mul(cloud.add(.3)).mul(float(1).sub(rift.mul(.78))).clamp(0,1))
-        const bulge = smoothstep(.38, 1, i.skyDir.x).mul(exp(lat.mul(lat).mul(-32))).toVar()
-        const colour = mix(vec3(...COOL), vec3(...WARM), bulge).add(vec3(...ROSE).mul(smoothstep(.52,.78,cloud)).mul(.38))
-        light.addAssign(colour.mul(mask).mul(cloud.add(.38)).mul(mix(.17, .85, smoothstep(.15, 1, clarity))).mul(i.milkyWay))
+    const includeOrganic = i.milkyWayLookMode === undefined || i.milkyWayLookMode === 1
+    const includeLegacy = i.milkyWayLookMode === undefined || i.milkyWayLookMode === 0
+    if (includeOrganic) {
+      const cond = i.milkyWayLookMode === 1 ? i.milkyWay.greaterThan(0) : i.milkyWay.greaterThan(0).and(look.greaterThan(.5))
+      If(cond, () => {
+        const band = organicBand(i.skyDir, clarity).toVar()
+        light.addAssign(band.xyz.mul(i.milkyWay))
+        mask.assign(band.w)
         If(mask.greaterThan(.05).and(clarity.greaterThan(.2)), () => {
-          light.addAssign(layer(2, i, mask, clarity).mul(smoothstep(.2,.45,clarity)).mul(i.milkyWay))
+          light.addAssign(layer(2, i, mask, clarity).mul(smoothstep(.2, .45, clarity)).mul(i.milkyWay))
         })
       })
-    })
+    }
+    if (includeLegacy) {
+      const cond = i.milkyWayLookMode === 0 ? i.milkyWay.greaterThan(0) : i.milkyWay.greaterThan(0).and(look.lessThan(.5))
+      If(cond, () => {
+        const lat = dot(i.skyDir, vec3(...NORMAL)).toVar(), width = abs(lat).toVar()
+        const lat2 = lat.mul(lat).toVar()
+        const halo = exp(lat2.mul(-4.5)).mul(.35)
+        light.addAssign(vec3(...COOL).mul(halo).mul(mix(.10, .26, clarity)).mul(i.milkyWay))
+        If(width.lessThan(BAND_LIMIT), () => {
+          const octave = (scale: number, phase: number) => noise3(i.skyDir.mul(scale).add(vec3(phase, -phase, 2 * phase))).toVar()
+          const warp = octave(3, 7), mid = octave(8, 13), grain = octave(21, 23)
+          const cloud = warp.mul(.52).add(mid.mul(.32)).add(grain.mul(.16)).toVar()
+          const lane = lat.add(warp.sub(.5).mul(.19)).add(mid.sub(.5).mul(.075))
+          const rift = float(1).sub(smoothstep(.009, .06, abs(lane))).mul(grain.mul(.45).add(.55)).toVar()
+          const envelope = exp(lat2.mul(-30)).mul(float(1).sub(smoothstep(.28, BAND_LIMIT, width)))
+          mask.assign(envelope.mul(cloud.add(.3)).mul(float(1).sub(rift.mul(.78))).clamp(0,1))
+          const bulge = smoothstep(.38, 1, i.skyDir.x).mul(exp(lat.mul(lat).mul(-32))).toVar()
+          const colour = mix(vec3(...COOL), vec3(...WARM), bulge).add(vec3(...ROSE).mul(smoothstep(.52,.78,cloud)).mul(.38))
+          light.addAssign(colour.mul(mask).mul(cloud.add(.38)).mul(mix(.17, .85, smoothstep(.15, 1, clarity))).mul(i.milkyWay))
+          If(mask.greaterThan(.05).and(clarity.greaterThan(.2)), () => {
+            light.addAssign(layer(2, i, mask, clarity).mul(smoothstep(.2,.45,clarity)).mul(i.milkyWay))
+          })
+        })
+      })
+    }
     If(i.orbitalStars.greaterThan(.5), () => {
       light.addAssign(layer(0, i, mask, clarity))
       light.addAssign(layer(1, i, mask, clarity))

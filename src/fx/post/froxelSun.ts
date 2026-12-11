@@ -1,5 +1,5 @@
-import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, Vector4, type DirectionalLight } from 'three/webgpu'
-import { Fn, If, dot, float, inverseSqrt, smoothstep, texture, uniform, vec2, vec4, wgslFn } from 'three/tsl'
+import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, Vector4, type DirectionalLight, type Texture } from 'three/webgpu'
+import { Fn, If, clamp, dot, float, floor, inverseSqrt, ivec2, smoothstep, step, texture, uniform, vec2, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { lightHandover } from '../../world/sky/skyMath'
 import { fogDensity } from '../../world/sky/skyParams'
@@ -71,7 +71,7 @@ export class FroxelSun {
     this.slots = Array.from({ length: FOG_CASCADE_SLOTS }, () => {
       const fallback = new DepthTexture(1, 1)
       fallback.compareFunction = inputs.reversedDepth ? GreaterEqualCompare : LessEqualCompare
-      return { fallback, map: texture(fallback) as N, matrix: uniform(new Matrix4()), bias: uniform(0) }
+      return { fallback, map: texture(fallback) as N, matrix: uniform(new Matrix4()), bias: uniform(0), size: uniform(new Vector2(1, 1)) }
     })
   }
 
@@ -107,60 +107,81 @@ export class FroxelSun {
     this.count.value = this.cascades.length
     this.slots.forEach((slot, i) => {
       const cascade = this.cascades[i]
-      slot.map.value = cascade?.map?.depthTexture ?? slot.fallback
-      if (cascade) { slot.matrix.value.copy(cascade.matrix); slot.bias.value = cascade.bias }
+      const map = cascade?.map?.depthTexture ?? slot.fallback
+      slot.map.value = map
+      if (cascade) {
+        slot.matrix.value.copy(cascade.matrix)
+        slot.bias.value = cascade.bias
+        const img = (map as Texture & { image?: { width?: number; height?: number } }).image
+        slot.size.value.set(Math.max(1, img?.width ?? 1), Math.max(1, img?.height ?? 1))
+      } else {
+        slot.size.value.set(1, 1)
+      }
     })
   }
 
   scattering(world: N, ray: N, carrier: N, extra: N, slabDepth: N): N {
-    // Haze and banks already colour the scene. Only directional illumination is added to them.
-    const radiance = this.sky.mul(extra).add(this.carrierSky.mul(carrier)).toVar()
-    If(dot(this.sunlight, this.sunlight).greaterThan(0).and(extra.add(carrier).greaterThan(1e-7)), () => {
-      const visibility = float(1).toVar()
-      const shade = this.inputs.source.terrainShade
-      if (shade) {
-        const soft = slabDepth.mul(0.3).max(TERRAIN_SHADE_SOFT).toVar()
-        if (shade.maxCeilingU) {
-          If(world.y.lessThan(shade.maxCeilingU.add(soft)), () => {
+    return Fn((_: unknown[], builder: N) => {
+      const useF16 = useShaderF16(builder)
+      if (useF16) enableF16(builder)
+      const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend && typeof builder?.enableDirective === 'function')
+      const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
+      const useDirectLoad = isWebGPU && !hasCompare
+      // Haze and banks already colour the scene. Only directional illumination is added to them.
+      const radiance = this.sky.mul(extra).add(this.carrierSky.mul(carrier)).toVar()
+      If(dot(this.sunlight, this.sunlight).greaterThan(0).and(extra.add(carrier).greaterThan(1e-7)), () => {
+        const visibility = float(1).toVar()
+        const shade = this.inputs.source.terrainShade
+        if (shade) {
+          const soft = slabDepth.mul(0.3).max(TERRAIN_SHADE_SOFT).toVar()
+          if (shade.maxCeilingU) {
+            If(world.y.lessThan(shade.maxCeilingU.add(soft)), () => {
+              const top = shade.ceiling(world).toVar()
+              visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
+            })
+          } else {
             const top = shade.ceiling(world).toVar()
             visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
-          })
-        } else {
-          const top = shade.ceiling(world).toVar()
-          visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
+          }
         }
-      }
-      If(visibility.greaterThan(0.001), () => {
-        const found = float(0).toVar()
-        this.slots.forEach((slot, i) => {
-          If(found.lessThan(0.5).and(this.count.greaterThan(i + 0.5)), () => {
-            const c = slot.matrix.mul(vec4(world, 1)).xyz.toVar()
-            If(c.x.greaterThan(0.01).and(c.x.lessThan(0.99)).and(c.y.greaterThan(0.01)).and(c.y.lessThan(0.99)).and(c.z.greaterThan(0)).and(c.z.lessThan(1)), () => {
-              const z = this.inputs.reversedDepth ? c.z.sub(slot.bias) : c.z.add(slot.bias)
-              visibility.mulAssign(slot.map.sample(vec2(c.x, c.y.oneMinus())).compare(z))
-              found.assign(1)
+        If(visibility.greaterThan(0.001), () => {
+          const found = float(0).toVar()
+          const world4 = vec4(world, 1).toVar()
+          this.slots.forEach((slot, i) => {
+            If(found.lessThan(0.5).and(this.count.greaterThan(i + 0.5)), () => {
+              const c = slot.matrix.mul(world4).xyz.toVar()
+              If(c.x.greaterThan(0.01).and(c.x.lessThan(0.99)).and(c.y.greaterThan(0.01)).and(c.y.lessThan(0.99)).and(c.z.greaterThan(0)).and(c.z.lessThan(1)), () => {
+                const z = this.inputs.reversedDepth ? c.z.sub(slot.bias) : c.z.add(slot.bias)
+                if (useDirectLoad) {
+                  const sz = slot.size
+                  const texel = clamp(floor(vec2(c.x, c.y.oneMinus()).mul(sz) as N) as N, vec2(0), sz.sub(1) as N) as N
+                  const sampled = slot.map.load(ivec2(texel)).r
+                  visibility.mulAssign(this.inputs.reversedDepth ? step(sampled, z) : step(z, sampled))
+                } else {
+                  visibility.mulAssign(slot.map.sample(vec2(c.x, c.y.oneMinus())).compare(z))
+                }
+                found.assign(1)
+              })
             })
           })
+          if (this.inputs.cloudVisibility) visibility.mulAssign(this.inputs.cloudVisibility(world))
         })
-        if (this.inputs.cloudVisibility) visibility.mulAssign(this.inputs.cloudVisibility(world))
-      })
-      const cosVal = dot(ray, this.direction)
-      radiance.addAssign(Fn((_: unknown[], builder: N) => {
-        if (useShaderF16(builder)) {
-          enableF16(builder)
-          return froxelSunDirectF16({
+        const cosVal = dot(ray, this.direction)
+        if (useF16) {
+          radiance.addAssign(froxelSunDirectF16({
             hgIn: this.hgParams, cosIn: cosVal, phaseCapIn: this.phaseCap, visIn: visibility, shadeDepthIn: this.shadeDepth,
             sunlightIn: this.sunlight, extraIn: extra, shaftsIn: this.shafts, carrierIn: carrier,
-          })
+          }) as N)
+        } else {
+          const base = this.hgParams.x.sub(this.hgParams.y.mul(cosVal.clamp(-1, 1))).max(1e-4)
+          const inv = inverseSqrt(base).toVar()
+          const phase = this.hgParams.z.mul(inv).mul(inv).mul(inv).min(this.phaseCap)
+          const direct = visibility.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
+          radiance.addAssign(this.sunlight.mul(phase).mul(direct).mul(extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW))))
         }
-        const base = this.hgParams.x.sub(this.hgParams.y.mul(cosVal.clamp(-1, 1))).max(1e-4)
-        const inv = inverseSqrt(base).toVar()
-        const phase = this.hgParams.z.mul(inv).mul(inv).mul(inv).min(this.phaseCap)
-        const direct = visibility.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
-        return this.sunlight.mul(phase).mul(direct).mul(extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW)))
-      })() as N)
-    })
-    return radiance
+      })
+      return radiance
+    })()
   }
 
   dispose(): void { for (const slot of this.slots) slot.fallback.dispose() }

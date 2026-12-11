@@ -76,14 +76,14 @@ const ARCH_BEHEMOTH_F = -0.66 + 0.099 + 0.6815, ARCH_BEHEMOTH_R = -0.66 + 0.106 
 const ARCH_LEVIATHAN_F = -0.52 + 0.074 + 0.5076, ARCH_LEVIATHAN_R = -0.52 + 0.081 + 0.5076
 
 export const OMEGA_BUILDS: readonly OmegaBuild[] = [
-  { id: 0, name: 'Stock', about: 'The standard truck: four driven, four steered wheels on road tyres.',
+  { id: 0, name: 'Standard', about: 'Fastest top speed and sharpest turning: four driven, four steered wheels on road tyres.',
     gear: 'road', wheels: FOUR, is6x6: false, tyre: 1, width: 1, lift: 0.06, outset: 0.02, travel: 0.24, grip: 1, speed: 1, weight: 1, archTop: [ARCH_STOCK_F, ARCH_STOCK_R], contactRays: 5 },
-  { id: 1, name: 'Behemoth', about: 'Lifted, on oversized knobbly tyres: slower, and over anything.',
-    gear: 'offroad', wheels: FOUR, is6x6: false, tyre: 1.45, width: 1.3, lift: 0.26, outset: 0.26, travel: 0.30, grip: 1.15, speed: 0.82, weight: 1.08, archTop: [ARCH_BEHEMOTH_F, ARCH_BEHEMOTH_R], contactRays: 7 },
+  { id: 1, name: 'Behemoth', about: 'Lifted on oversized knobbly tyres: slightly lower top speed than Standard, built to conquer rough terrain.',
+    gear: 'offroad', wheels: FOUR, is6x6: false, tyre: 1.45, width: 1.3, lift: 0.26, outset: 0.26, travel: 0.34, grip: 1.22, speed: 0.88, weight: 1.08, archTop: [ARCH_BEHEMOTH_F, ARCH_BEHEMOTH_R], contactRays: 7 },
   { id: 2, name: 'Tracks', labOnly: true, about: 'Four industrial rubber track pods with +/-15 deg 4-track steering, crab walk, and wall-climbing traction.',
     gear: 'tracks', wheels: FOUR, is6x6: false, tyre: 1.0, width: 1.0, lift: TRACK_POD_LIFT, outset: 0.04, travel: 0.28, grip: 1.4, speed: 0.6, weight: 1.12, maxSteerDeg: TRACK_POD_MAX_STEER_DEG, maxRearSteerDeg: TRACK_POD_MAX_STEER_DEG, archTop: [Infinity, Infinity], contactRays: 1 },
-  { id: 3, name: 'Leviathan', about: 'A third axle under a longer bay: six driven wheels, the rear pair steering in tandem.',
-    gear: 'road', wheels: SIX, is6x6: true, tyre: 1.08, width: 1.05, lift: 0.10, outset: 0.06, travel: 0.26, grip: 1.05, speed: 0.92, weight: 1.18, maxRearSteerDeg: 17, archTop: [ARCH_LEVIATHAN_F, ARCH_LEVIATHAN_R], contactRays: 5 },
+  { id: 3, name: 'Leviathan', about: 'A third axle under a longer bay: six driven wheels, tandem rear steering, wider turning circle, and all-terrain power.',
+    gear: 'road', wheels: SIX, is6x6: true, tyre: 1.08, width: 1.05, lift: 0.10, outset: 0.06, travel: 0.26, grip: 1.08, speed: 0.90, weight: 1.18, maxSteerDeg: 25, maxRearSteerDeg: 11, archTop: [ARCH_LEVIATHAN_F, ARCH_LEVIATHAN_R], contactRays: 5 },
 ]
 
 /** The four builds as registered (Tracks is marked labOnly for Solar Laboratory, #482). */

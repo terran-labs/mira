@@ -9,8 +9,8 @@
  * Lakes and rivers inland stay liquid; only the sea freezes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, cameraPosition, color, dot, float, mix, positionWorld, smoothstep, vec2, vec3 } from 'three/tsl'
-import { fastNoise3 } from '../../core/shaderF16'
+import { Fn, If, abs, cameraPosition, color, dot, float, mix, positionLocal, positionWorld, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { params } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -66,14 +66,40 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
  * Flat and opaque. Drawn on the sea's own meshes, so it follows the window, the apron to the
  * horizon and the planet's curve exactly as the sea does.
  */
+const _oldC = new THREE.Color(SEA_ICE.old)
+const _floeC = new THREE.Color(SEA_ICE.floe)
+const _scourC = new THREE.Color(SEA_ICE.scour)
+const _ridgeC = new THREE.Color(SEA_ICE.floe).multiplyScalar(1.06)
+const _crackC = new THREE.Color(SEA_ICE.crack)
+
+const seaIceBlendF16 = wgslFn(`
+fn seaIceBlendF16(floeMixIn: f32, scourIn: f32, ridgeIn: f32, cracksIn: f32, grainIn: f32) -> vec4<f32> {
+  let oldC = vec3<f16>(${_oldC.r.toFixed(5)}h, ${_oldC.g.toFixed(5)}h, ${_oldC.b.toFixed(5)}h);
+  let floeC = vec3<f16>(${_floeC.r.toFixed(5)}h, ${_floeC.g.toFixed(5)}h, ${_floeC.b.toFixed(5)}h);
+  let scourC = vec3<f16>(${_scourC.r.toFixed(5)}h, ${_scourC.g.toFixed(5)}h, ${_scourC.b.toFixed(5)}h);
+  let ridgeC = vec3<f16>(${_ridgeC.r.toFixed(5)}h, ${_ridgeC.g.toFixed(5)}h, ${_ridgeC.b.toFixed(5)}h);
+  let crackC = vec3<f16>(${_crackC.r.toFixed(5)}h, ${_crackC.g.toFixed(5)}h, ${_crackC.b.toFixed(5)}h);
+  let scour = f16(scourIn);
+  let ridge = f16(ridgeIn);
+  let cracks = f16(cracksIn);
+  var ice = mix(oldC, floeC, f16(floeMixIn));
+  ice = mix(ice, scourC, scour * 0.75h);
+  ice = mix(ice, ridgeC, ridge);
+  let col = mix(ice + vec3<f16>(f16(grainIn)), crackC, cracks * 0.8h);
+  let rough = mix(0.42h, 0.12h, scour) + ridge * 0.35h + cracks * 0.3h;
+  return vec4<f32>(vec3<f32>(col), f32(rough));
+}
+`)
+
 export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.4, metalness: 0 })
-  // On the liquid clipmap (src/world/water/clipmap.ts) the vertices are cell indices: place
-  // them, flat at the sea level. Ice has no waves.
-  if (options.clipmap) {
-    const grid = clipmapNodes()
-    material.positionNode = vec3(grid.local.x, 0, grid.local.y)
-  }
+  material.name = 'sea-ice'
+  material.customProgramCacheKey = () => 'sea-ice'
+  // Uniform-branch clipmap vs plain mesh geometry so the sea-ice horizon apron and clipmap rings
+  // share one vertex/fragment program and WebGPU pipeline instead of compiling two ~39 KB copies.
+  const isClipmap = uniform(options.clipmap ? 1 : 0)
+  const grid = clipmapNodes()
+  material.positionNode = select(isClipmap.greaterThan(0.5), vec3(grid.local.x, 0, grid.local.y), positionLocal)
   const p = positionWorld.xz.toVar()
   const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> =>
     smoothstep(e0, e0 + 1 / invSpan, x)
@@ -169,14 +195,23 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   })().toVar()
   const cracks = cracksAndGrain.x
   const grain = cracksAndGrain.y
-  const floeCol = color(SEA_ICE.floe)
-  const ridgeCol = color(new THREE.Color(SEA_ICE.floe).multiplyScalar(1.06))
-  let ice = mix(color(SEA_ICE.old), floeCol, floeMix)
-  ice = mix(ice, color(SEA_ICE.scour), scour.mul(0.75))
-  ice = mix(ice, ridgeCol, ridge)
-  material.colorNode = mix(ice.add(vec3(grain)), color(SEA_ICE.crack), cracks.mul(0.8))
+  const iceSurface = (Fn((_: unknown[], builder: THREE.NodeBuilder) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return seaIceBlendF16({ floeMixIn: floeMix, scourIn: scour, ridgeIn: ridge, cracksIn: cracks, grainIn: grain })
+    }
+    const floeCol = color(SEA_ICE.floe)
+    const ridgeCol = color(new THREE.Color(SEA_ICE.floe).multiplyScalar(1.06))
+    let ice = mix(color(SEA_ICE.old), floeCol, floeMix)
+    ice = mix(ice, color(SEA_ICE.scour), scour.mul(0.75))
+    ice = mix(ice, ridgeCol, ridge)
+    const col = mix(ice.add(vec3(grain)), color(SEA_ICE.crack), cracks.mul(0.8))
+    const rough = mix(float(0.42), float(0.12), scour).add(ridge.mul(0.35)).add(cracks.mul(0.3))
+    return vec4(col, rough)
+  })() as THREE.Node<'vec4'>).toVar()
+  material.colorNode = iceSurface.xyz
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
-  material.roughnessNode = mix(float(0.42), float(0.12), scour).add(ridge.mul(0.35)).add(cracks.mul(0.3))
+  material.roughnessNode = iceSurface.w
   // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
   useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
   return material

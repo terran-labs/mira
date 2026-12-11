@@ -7,7 +7,7 @@
  * snow caps match the surrounding mountain seamlessly without rebuilding shaders on quality changes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, normalGeometry, positionView, positionWorld, sin, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, normalGeometry, positionView, positionWorld, select, sin, uniform, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -200,17 +200,19 @@ export function buildCaveHoodGeometry(
     const outerRow: GridNode[] = []
 
     const innerDrop = streamDrop * 0.55 * rt
-    const widthScale = r === 0 ? 0.62 : 0.88 + 0.16 * smoothstep(0, 0.7, rt)
-    const archScale = r === 0 ? 0.56 : 0.88 + 0.14 * smoothstep(0, 0.45, rt) - 0.06 * smoothstep(0.75, 1, rt)
+    const chamberExpand = cave.chamberRadius / Math.max(1, cave.halfWidth)
+    const widthScale = r === 0 ? chamberExpand * 0.78 : chamberExpand + (1.0 - chamberExpand) * smoothstep(0.18, 0.72, rt)
+    const heightExpand = cave.chamberHeight / Math.max(1, cave.archHeight)
+    const archScale = r === 0 ? heightExpand * 0.72 : heightExpand + (1.0 - heightExpand) * smoothstep(0.18, 0.72, rt) - 0.05 * smoothstep(0.8, 1, rt)
     const outerThickScale = 1.15 - 0.55 * smoothstep(0.4, 1, rt)
     const depthAO = 0.14 + 0.46 * smoothstep(0, 0.9, rt)
     const inR = deepDark.r + (rockDark.r - deepDark.r) * depthAO
     const inG = deepDark.g + (rockDark.g - deepDark.g) * depthAO
     const inB = deepDark.b + (rockDark.b - deepDark.b) * depthAO
-    const glowScale = cave.hot ? (1 - 0.55 * smoothstep(0.65, 1, rt)) : 0
+    const glowScale = 1 - 0.55 * smoothstep(0.65, 1, rt)
     const backButtress = 1 - smoothstep(0.35, 0.95, rt)
     const skirtRt = smoothstep(0.0, 0.36, rt)
-    const roofHeight = cave.archHeight + cave.roofThick * (1.1 - 0.5 * rt)
+    const roofHeight = Math.max(cave.archHeight, cave.chamberHeight) + cave.roofThick * (1.1 - 0.5 * rt)
     const ozBase = -(cave.depthBack + 3.5) + (cave.depthFront + 0.25 + cave.depthBack + 3.5) * rt
     const baseWallThick = cave.wallThick * outerThickScale
 
@@ -219,10 +221,10 @@ export function buildCaveHoodGeometry(
       const sinA = CAVE_SIN_A[a]
       const isFoot = a === 0 || a === A_SEGS
 
-      // Inner cavern tunnel vertices
+      // Inner cavern tunnel and expanded secret spring chamber vertices
       const crag = caveReliefNoise(cosA * 1.4 + rt * 1.7, sinA * 1.3, rt * 2.1, cave.seed)
       const browJut = r === R_SEGS ? crag * 0.85 : crag * 0.42
-      const rearZ = -cave.depthBack * 0.38 - sinA * 0.55
+      const rearZ = -cave.depthBack - sinA * 0.55
       const iz = r === 0 ? rearZ : rearZ + (cave.depthFront - rearZ) * rt + browJut
 
       const ix = cosA * cave.halfWidth * widthScale * (1 + (isFoot ? 0 : crag * 0.09))
@@ -232,10 +234,11 @@ export function buildCaveHoodGeometry(
         ? Math.min(-1.8 + innerDrop, localTerrainI - 2.5)
         : sinA * cave.archHeight * archScale + innerDrop + crag * 0.45 * Math.min(1, sinA * 2)
       if (!isFoot && r > 0 && sinA > 0.45) {
-        iy = Math.max(iy, 4.4 + innerDrop)
+        iy = Math.max(iy, 4.8 + innerDrop)
       }
 
-      const glowVal = cave.hot ? (0.5 + 0.5 * (1 - sinA * 0.65)) * glowScale : 0
+      const glowMag = (0.5 + 0.5 * (1 - sinA * 0.65)) * glowScale
+      const glowVal = cave.hot ? glowMag : -0.58 * glowMag
       innerRow.push(makeNode(ix, iy, iz, inR, inG, inB, depthAO, glowVal, innerTerrain.vol))
 
       // Outer hillside rock hood vertices with compact portal shoulders buried into the slope
@@ -329,21 +332,21 @@ export function buildCaveHoodGeometry(
     emitSmoothQuad(pos, nor, col, aoArr, glow, volArr, rim[a], rim[a + 1], outer[R_SEGS][a + 1], outer[R_SEGS][a])
   }
 
-  // Solid recessed rear bulkhead sealing upstream behind `p0` (`+Z` forward normals).
+  // Solid recessed rear bulkhead sealing the far back of the secret chamber (`+Z` forward normals).
   let minBackFloor = Math.min(-2.5, inner[0][0].y, inner[0][A_SEGS].y)
-  for (const lz of [-cave.depthBack * 0.38, 0, Math.min(1.5, cave.depthFront * 0.5)]) {
-    for (const lx of [-cave.halfWidth, 0, cave.halfWidth]) {
+  for (const lz of [-cave.depthBack, -cave.poolCenterBack, 0, Math.min(1.5, cave.depthFront * 0.5)]) {
+    for (const lx of [-cave.chamberRadius, 0, cave.chamberRadius]) {
       minBackFloor = Math.min(minBackFloor, sampleLocalTerrain(lx, lz).groundY - 2.5)
     }
   }
-  const rearVol = sampleLocalTerrain(0, -cave.depthBack * 0.42).vol
+  const rearVol = sampleLocalTerrain(0, -cave.depthBack).vol
   const rearHub = makeNode(
     0,
-    Math.min(1.8, cave.archHeight * 0.32),
-    -cave.depthBack * 0.45,
+    Math.min(2.6, cave.chamberHeight * 0.34),
+    -(cave.depthBack + 0.8),
     deepDark.r, deepDark.g, deepDark.b,
     0.14,
-    cave.hot ? 0.95 : 0,
+    cave.hot ? 0.95 : -0.62,
     rearVol,
   )
   for (let a = 0; a < A_SEGS; a++) {
@@ -458,10 +461,12 @@ export class SpringCaves implements System {
     mat.emissiveNode = Fn(() => {
       const out = vec3(0).toVar()
       const glow = caveGlowAttr.mul(this.lavaGlow).toVar()
-      // Outer cave hoods and non-volcanic spring caves have caveGlow == 0; skip per-pixel sin().
-      If(glow.greaterThan(0.001), () => {
+      const mag = glow.abs().toVar()
+      // Outer cave hoods have caveGlow == 0; positive glow is lava magma, negative is bioluminescent water spring (#519).
+      If(mag.greaterThan(0.001), () => {
         const pulse = sin(this.clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
-        out.assign(vec3(1.25, 0.28, 0.03).mul(glow).mul(pulse))
+        const tint = select(glow.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
+        out.assign(tint.mul(mag).mul(pulse))
       })
       return out
     })()
@@ -531,23 +536,28 @@ export class SpringCaves implements System {
       const cosY = Math.cos(yaw)
       const sinY = Math.sin(yaw)
 
-      const lenHalf = (c.depthFront + 1.2) * 0.5
-      const centerLz = (c.depthFront - 1.2) * 0.5
+      const tunnelHalfLen = (c.depthFront + c.poolCenterBack) * 0.5
+      const tunnelCenterLz = (c.depthFront - c.poolCenterBack) * 0.5
+      const fullHalfLen = (c.depthFront + c.depthBack) * 0.5
+      const fullCenterLz = (c.depthFront - c.depthBack) * 0.5
       const sideHx = c.wallThick * 0.5
-      const sideLx = c.halfWidth + sideHx - 0.15
+      const sideLx = Math.max(c.halfWidth, c.chamberRadius) + sideHx - 0.15
       const bedMin = Math.min(-2.5, this.sampler.heightAt(c.x, c.z) - c.y - 2.0)
-      const wallTop = c.archHeight + 0.5
+      const wallTop = Math.max(c.archHeight, c.chamberHeight) + 0.5
       const wallHy = (wallTop - bedMin) * 0.5
       const wallLy = (wallTop + bedMin) * 0.5
 
       const roofHy = Math.max(1.0, c.roofThick * 0.5)
       const roofLy = c.archHeight - 0.35 + roofHy
+      const chamberRoofLy = c.chamberHeight - 0.35 + roofHy
 
+      // Leave the full drive-in tunnel AND secret interior chamber open to `-c.depthBack` (#519).
       const specs = [
-        { lx: -sideLx, ly: wallLy, lz: centerLz, hx: sideHx, hy: wallHy, hz: lenHalf },
-        { lx: sideLx, ly: wallLy, lz: centerLz, hx: sideHx, hy: wallHy, hz: lenHalf },
-        { lx: 0, ly: roofLy, lz: centerLz, hx: c.halfWidth + sideHx, hy: roofHy, hz: lenHalf },
-        { lx: 0, ly: wallLy, lz: -0.8, hx: c.halfWidth + sideHx, hy: wallHy, hz: 1.4 },
+        { lx: -sideLx, ly: wallLy, lz: fullCenterLz, hx: sideHx, hy: wallHy, hz: fullHalfLen },
+        { lx: sideLx, ly: wallLy, lz: fullCenterLz, hx: sideHx, hy: wallHy, hz: fullHalfLen },
+        { lx: 0, ly: roofLy, lz: tunnelCenterLz, hx: c.halfWidth + sideHx, hy: roofHy, hz: tunnelHalfLen },
+        { lx: 0, ly: chamberRoofLy, lz: -c.poolCenterBack, hx: c.chamberRadius + sideHx, hy: roofHy, hz: c.chamberRadius + sideHx * 0.5 },
+        { lx: 0, ly: wallLy, lz: -(c.depthBack + 1.2), hx: c.chamberRadius + sideHx, hy: wallHy, hz: 1.4 },
       ]
 
       const colliders: PlacedCollider[] = []
