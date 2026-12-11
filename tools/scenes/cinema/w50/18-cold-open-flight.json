@@ -1,0 +1,173 @@
+{
+  "name": "w50-18-cold-open-flight",
+  "about": "Cold open : the player's jet glides between cloud layers at dawn, opens the throttle, rolls inverted and pulls through a split-S into a dive toward the planet. Flown by keyed inputs, real physics.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "vehicle": "jet",
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 7.2,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 15,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 0.05,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 0.15,
+      "code": "Space",
+      "down": false
+    },
+    {
+      "at": 6.0,
+      "code": "KeyE",
+      "down": true
+    },
+    {
+      "at": 10.0,
+      "code": "KeyD",
+      "down": true
+    },
+    {
+      "at": 11.2,
+      "code": "KeyD",
+      "down": false
+    },
+    {
+      "at": 11.2,
+      "code": "KeyS",
+      "down": true
+    },
+    {
+      "at": 12.3,
+      "code": "KeyS",
+      "down": false
+    }
+  ],
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "world",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          -16,
+          3,
+          7
+        ],
+        "aim": [
+          14,
+          0,
+          0
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 6,
+        "offset": [
+          -14,
+          2.5,
+          6
+        ],
+        "aim": [
+          14,
+          0,
+          0
+        ],
+        "fov": 40
+      },
+      {
+        "t": 9.8,
+        "offset": [
+          -21,
+          3,
+          5
+        ],
+        "aim": [
+          10,
+          0,
+          0
+        ],
+        "roll": 0,
+        "fov": 40
+      },
+      {
+        "t": 11.0,
+        "offset": [
+          -14,
+          6,
+          10
+        ],
+        "aim": [
+          6,
+          0,
+          0
+        ],
+        "roll": -25,
+        "fov": 42
+      },
+      {
+        "t": 12.3,
+        "offset": [
+          -2,
+          14,
+          6
+        ],
+        "aim": [
+          -4,
+          -12,
+          0
+        ],
+        "roll": -35,
+        "fov": 44
+      },
+      {
+        "t": 15,
+        "offset": [
+          7,
+          12,
+          -1
+        ],
+        "aim": [
+          -10,
+          -17,
+          0
+        ],
+        "roll": 0,
+        "fov": 46
+      }
+    ]
+  },
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -430,
+            382,
+            -450
+          ],
+          "heading": -90,
+          "speed": 70
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,335 @@
+{
+  "name": "w50-17-ramp-jump-bullet",
+  "about": "Bots that jump launch ramps in pairs and land on the marked strip (3 and 4 December), in bullet time: the pair takes the archipelago launch ramp at the bots' own landing pace; at the apex time slows to 0.05 while the camera circles 150 degrees round them, then releases for the landing on the strip. 9:16 crop centre: on the pair.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0
+    }
+  },
+  "timeOfDay": 5.75,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 12.5,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "timeScale": [
+    {
+      "at": 0,
+      "scale": 1
+    },
+    {
+      "at": 6.0,
+      "scale": 1
+    },
+    {
+      "at": 6.5,
+      "scale": 0.05
+    },
+    {
+      "at": 9.5,
+      "scale": 0.05
+    },
+    {
+      "at": 10.0,
+      "scale": 1
+    }
+  ],
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 924.7,
+          "z": 147.4,
+          "up": 5
+        },
+        "aim": [
+          0,
+          1,
+          0
+        ],
+        "fov": 40,
+        "ease": "in"
+      },
+      {
+        "t": 4.5,
+        "position": {
+          "x": 948.0,
+          "z": 198.4,
+          "up": 10
+        },
+        "aim": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "t": 6.0,
+        "position": [
+          957.05,
+          33.7,
+          235.01
+        ]
+      },
+      {
+        "t": 6.26,
+        "position": [
+          957.05,
+          32.7,
+          235.01
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.285,
+        "position": [
+          951.82,
+          32.53,
+          236.41
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.31,
+        "position": [
+          947.68,
+          32.37,
+          239.89
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.335,
+        "position": [
+          945.39,
+          32.2,
+          244.8
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.36,
+        "position": [
+          945.39,
+          32.03,
+          250.21
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.385,
+        "position": [
+          947.68,
+          31.87,
+          255.11
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.41,
+        "position": [
+          951.83,
+          31.7,
+          258.59
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.9,
+        "position": {
+          "x": 946.4,
+          "z": 259.7,
+          "up": 22
+        }
+      },
+      {
+        "t": 9.2,
+        "position": {
+          "x": 947.4,
+          "z": 283.1,
+          "up": 20
+        },
+        "aim": [
+          0,
+          0,
+          0
+        ],
+        "fov": 44
+      }
+    ]
+  },
+  "bots": {
+    "bots": 2,
+    "kinds": [
+      "buggy",
+      "buggy"
+    ],
+    "end": 9.6,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1
+        ],
+        "place": [
+          {
+            "at": [
+              925.3,
+              168.8
+            ],
+            "face": [
+              949.0,
+              226.1
+            ],
+            "speed": 13.3
+          },
+          {
+            "at": [
+              922.1,
+              168.0
+            ],
+            "face": [
+              946.6,
+              227.1
+            ],
+            "speed": 13.3
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 13.3,
+        "points": [
+          [
+            937.5,
+            198.4
+          ],
+          [
+            949.0,
+            226.1
+          ],
+          [
+            952.8,
+            235.3
+          ],
+          [
+            965.1,
+            264.9
+          ],
+          [
+            975.8,
+            290.8
+          ]
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 13.3,
+        "points": [
+          [
+            935.1,
+            199.4
+          ],
+          [
+            946.6,
+            227.1
+          ],
+          [
+            950.4,
+            236.3
+          ],
+          [
+            962.7,
+            265.9
+          ],
+          [
+            973.4,
+            291.8
+          ]
+        ]
+      },
+      {
+        "t": 5.2,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 40,
+        "points": [
+          [
+            965.1,
+            264.9
+          ],
+          [
+            979.6,
+            300.0
+          ]
+        ]
+      },
+      {
+        "t": 5.2,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 40,
+        "points": [
+          [
+            962.7,
+            265.9
+          ],
+          [
+            977.2,
+            301.0
+          ]
+        ]
+      }
+    ]
+  }
+}
