@@ -413,8 +413,8 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
 - **No binary assets in ordinary play, with one dated truck-mesh exception.** Owner's decision,
   14 November 2026 (`AGENTS.md`, generate it, do not ship it): geometry, shaders and audio are
   generated. On 8 December 2026 the owner authorized pre-generated geometry-only `.glb` meshes
-  for Cyber (#450) and Omega (#451). Both stock bases are generated at runtime (#610, #611). Only the
-  configuration deltas and shared track pod remain under `public/models/vehicles/`, with
+  for Cyber (#450) and Omega (#451). Both stock bases and all three Omega configuration deltas are generated at runtime
+  (#610, #611, #616). Only the Cyber configuration deltas and shared track pod remain under `public/models/vehicles/`, with
   strictly 0 embedded images or textures and 0 Draco WebAssembly decoders (materials and textures
   stay procedural showroom PBR), enforced by `tools/runtime-assets-check.mjs` and blocking tests
   (`tests/ops/runtime-assets.test.ts`, `tests/vehicles2/retired-kinds.test.ts`). Switcher

@@ -16,19 +16,10 @@
 import * as T from 'three/webgpu'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 
-/** Configuration geometry composed with the stock procedural base. */
-export const OMEGA_DELTA_GLBS: Readonly<Record<number, string | null>> = {
-  0: null,
-  1: '/models/vehicles/omega-delta-offroad.glb',
-  2: '/models/vehicles/omega-delta-tracks.glb',
-  3: '/models/vehicles/omega-delta-6x6.glb',
-}
-
 /** Rear hardware shift (+Z in game frame) applied to `omega-shared-rear` and `omega-drop-glass-back` on 6x6 Leviathan. */
 export const OMEGA_6X6_REAR_SHIFT_Z = 1.30
 
-export function omegaDeltaGlbUrl(build: number): string | null { return OMEGA_DELTA_GLBS[build] ?? null }
-/** Every material name the files use; OmegaBody maps each one. */
+/** Source material names mapped by OmegaBody. */
 export const OMEGA_GLB_MATERIALS = [
   'paint', 'accent', 'gloss', 'matte', 'silver', 'glass', 'head', 'amber', 'fog', 'tail', 'cabin', 'seat', 'tyre', 'wheel',
   'trimlight', 'bronze', 'screen', 'mirror',

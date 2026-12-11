@@ -1,7 +1,8 @@
+import type { RingNormal } from './stockGeometry'
 import { BufferGeometry, Float32BufferAttribute, Vector3 } from 'three/webgpu'
 
 /** Stock dimensions and profiles from blender/omega_class_a.py, in its Z-up frame. */
-type Profile = readonly (readonly [number, number])[]
+export type Profile = readonly (readonly [number, number])[]
 const lower: Profile = [
   [-0.62, 0.175],
   [-0.5, 0.132],
@@ -80,9 +81,9 @@ export const quarterBulge = (y: number) => 0.054 * smooth(y, -1.1, -1.34)
 export const fenderBulge = (y: number) => 0.056 * smooth(y, 0.98, 1.24) * (1 - smooth(y, 1.98, 2.16))
 export const xPlan = (y: number) =>
   y > 2.05 ? hermite(nose, y) : y < -2.05 ? hermite(rear, y) - quarterBulge(y) : 1.02
-const fullWidth = (y: number) => xPlan(y) + quarterBulge(y) + fenderBulge(y)
+const fullWidth = (spec: OmegaShapeSpec, y: number) => spec.xPlan(y) + quarterBulge(y) + fenderBulge(y)
 export const hoodBase = (y: number) => hermite(hood, y) - 0.044 * (1 - 0.68 * smooth(y, 2.24, 2.41))
-const frontOpen: Profile = [
+export const frontOpen: Profile = [
   [-0.55, -0.378],
   [-0.511, -0.271],
   [-0.461, -0.169],
@@ -96,7 +97,7 @@ const frontOpen: Profile = [
   [0.339, -0.003],
   [0.41, -0.006]
 ]
-const rearOpen: Profile = [
+export const rearOpen: Profile = [
   [-0.459, -0.012],
   [-0.359, -0.012],
   [-0.309, 0.028],
@@ -124,8 +125,7 @@ export const stockArches = [frontOpen, rearOpen].map((profile, i) =>
     })
     .sort((a, b) => a[0] - b[0])
 )
-export function archHeight(y: number) {
-  const arch = stockArches[y > 0 ? 0 : 1]
+export function sampleArch(arch: Profile, y: number) {
   if (y < arch[0][0]) return -Infinity
   for (let i = 1; i < arch.length; i++) {
     const [y1, z1] = arch[i],
@@ -134,12 +134,93 @@ export function archHeight(y: number) {
   }
   return -Infinity
 }
-function stations() {
+export const archHeight = (y: number) => sampleArch(stockArches[y > 0 ? 0 : 1], y)
+
+export interface OmegaShapeSpec {
+  build: number
+  stretch: number
+  rear: number
+  axles: readonly number[]
+  hubX: number
+  restHub: number
+  wheelRadius: number
+  wheelHalfWidth: number
+  arches: readonly Profile[]
+  xPlan(y: number): number
+  archHeight(y: number): number
+  wellDepth(front: boolean): number
+  crown(y: number): number
+  shadeRoof?: RingNormal
+}
+
+const crownPoints: Profile = [
+  [0, 0.945],
+  [0.094, 0.96],
+  [0.164, 0.97],
+  [0.251, 0.982],
+  [0.425, 0.993],
+  [0.53, 0.995],
+  [0.634, 0.99],
+  [0.739, 0.982],
+  [0.843, 0.972],
+  [0.948, 0.958],
+  [1, 0.948]
+]
+/** The rear roof stretch begins behind the stock crown's peak. */
+export function roofCrown(y: number, stretch: number) {
+  const d = 0.72 - y,
+    span = 2.87,
+    peak = 0.53 * span
+  const u = stretch === 0 || d <= peak ? d / span : 0.53 + (0.47 * (d - peak)) / (span + stretch - peak)
+  return hermite(crownPoints, u)
+}
+const rearYaw = (31 * Math.PI) / 180
+export const stockSpec: OmegaShapeSpec = {
+  build: 0,
+  stretch: 0,
+  rear: -2.495,
+  axles: [1.6, -1.694],
+  hubX: 0.93,
+  restHub: -0.48,
+  wheelRadius: 0.47,
+  wheelHalfWidth: 0.2,
+  arches: stockArches,
+  xPlan,
+  archHeight,
+  crown: (y) => roofCrown(y, 0),
+  wellDepth: (front) =>
+    0.93 - 0.03 - (front ? Math.hypot(0.47, 0.2) : 0.2 * Math.cos(rearYaw) + 0.47 * Math.sin(rearYaw))
+}
+
+function stations(spec: OmegaShapeSpec) {
   const anchors = [
-    -2.39, -2.33, -2.305, -2.215, -2.055, -1.13, -1.11, -0.96, -0.78, -0.58, -0.38, -0.19, -0.18, 0.02, 0.24, 0.48,
-    0.72, 0.972, 1.12, 2.05, 2.15, 2.24, 2.32, 2.38, 2.41
+    -2.39 - spec.stretch,
+    -2.33 - spec.stretch,
+    -2.305 - spec.stretch,
+    -2.215 - spec.stretch,
+    -2.055 - spec.stretch,
+    -1.13,
+    -1.11,
+    -0.96,
+    -0.78,
+    -0.58,
+    -0.38,
+    -0.19,
+    -0.18,
+    0.02,
+    0.24,
+    0.48,
+    0.72,
+    0.972,
+    1.12,
+    2.05,
+    2.15,
+    2.24,
+    2.32,
+    2.38,
+    2.41
   ]
-  for (const arch of stockArches) {
+  for (const arch of spec.arches) {
     for (let i = 0; i <= 10; i++) anchors.push(lerp(arch[0][0] - 0.04, arch[arch.length - 1][0] + 0.04, i / 10))
   }
   const ys: number[] = []
@@ -149,14 +230,12 @@ function stations() {
   ys[ys.length - 1] = 2.41
   return ys
 }
-function section(y: number) {
-  const width = fullWidth(y),
-    az = archHeight(y)
-  const f = stockArches[0],
-    r = stockArches[1]
+function section(spec: OmegaShapeSpec, y: number) {
+  const width = fullWidth(spec, y),
+    az = spec.archHeight(y)
+  const [f, r] = spec.arches
   const arch = Math.max(az, y > f[f.length - 1][0] ? -0.006 : y < r[0][0] ? 0.008 : -0.38)
-  const rearYaw = (31 * Math.PI) / 180
-  const wellDepth = 0.93 - 0.03 - (y > 0 ? Math.hypot(0.47, 0.2) : 0.2 * Math.cos(rearYaw) + 0.47 * Math.sin(rearYaw))
+  const wellDepth = spec.wellDepth(y > 0)
   const well = isFinite(az) ? Math.max(0.46, wellDepth - 0.02) : Math.max(0.54, width - 0.22)
   const bottom = isFinite(az) || y < 2.15 ? -0.57 : -0.44
   let belt: number, crease: number
@@ -178,7 +257,7 @@ function section(y: number) {
   } else {
     belt = lerp(0.465, 0.53, smooth(y, -1, -1.32))
     crease = Math.max(arch + 0.04, Math.min(0.4, belt - 0.045))
-    const gate = 1 - smooth(y, -2.39, -2.25)
+    const gate = 1 - smooth(y, -2.39 - spec.stretch, -2.25 - spec.stretch)
     xo = Math.max(0.2, width - dIn(belt) - 0.055)
     xp = lerp(0.895 - (0.1 * (belt - 0.465)) / 0.41 - 0.055, 0.72, gate)
     xi = 0.56
@@ -219,8 +298,8 @@ const mean = (verts: Vector3[], loop: number[]) =>
   loop.reduce((s, i) => s.add(verts[i]), new Vector3()).divideScalar(loop.length)
 const edges = (loop: number[], visit: (a: number, b: number) => void) =>
   loop.forEach((a, i) => visit(a, loop[(i + 1) % loop.length]))
-function shellCage() {
-  const rings = stations().map(section),
+function shellCage(spec: OmegaShapeSpec) {
+  const rings = stations(spec).map((y) => section(spec, y)),
     n = rings[0].length,
     verts = rings.flat(),
     faces: Face[] = []
@@ -246,9 +325,9 @@ function shellCage() {
   const creases = new Map<number, number>()
   for (const f of faces) {
     const { x, y, z } = mean(verts, f.loop)
-    if (z < -0.53 || (Math.abs(x) < 0.74 && y < 1.08 && y > -2.25)) {
+    if (z < -0.53 || (Math.abs(x) < 0.74 && y < 1.08 && y > -2.25 - spec.stretch)) {
       f.material = z > -0.54 && Math.abs(x) < 0.74 && y < 1.08 ? 2 : 1
-    } else if (z < archHeight(y) - 0.004 && Math.abs(x) < fullWidth(y) - 0.04) f.material = 1
+    } else if (z < spec.archHeight(y) - 0.004 && Math.abs(x) < fullWidth(spec, y) - 0.04) f.material = 1
     else if (y > 2.38 && z >= 0.04 && z <= 0.246) f.material = 3
     edges(f.loop, (a, b) => {
       const p = verts[a],
@@ -259,9 +338,9 @@ function shellCage() {
       if (p.y > 1.1 && q.y > 1.1 && p.z > 0.28 && q.z > 0.28 && Math.abs(p.x) > 0.5 && Math.abs(p.x - q.x) < 0.12)
         creases.set(edge, 0.72)
       if (
-        Number.isFinite(archHeight((p.y + q.y) / 2)) &&
-        Math.abs(p.z - archHeight(p.y)) < 0.025 &&
-        Math.abs(q.z - archHeight(q.y)) < 0.025
+        Number.isFinite(spec.archHeight((p.y + q.y) / 2)) &&
+        Math.abs(p.z - spec.archHeight(p.y)) < 0.025 &&
+        Math.abs(q.z - spec.archHeight(q.y)) < 0.025
       )
         creases.set(edge, 0.85)
     })
@@ -283,7 +362,7 @@ function shellCage() {
       cut(({ x, y, z }) => x * side > 0.84 && y > start && y < end && z > -0.36 && z < 0.455, 0.008, 0.65)
     }
   cut(({ x, y, z }) => y > 1.14 && y < 2.35 && z > 0.28 && Math.abs(x) < 0.88, 0.009, 0.6)
-  cut(({ x, y, z }) => y < -2.35 && Math.abs(x) < 0.68 && z > -0.04 && z < 0.48, 0.008, 0.6)
+  cut(({ x, y, z }) => y < -2.35 - spec.stretch && Math.abs(x) < 0.68 && z > -0.04 && z < 0.48, 0.008, 0.6)
   return { verts, faces, creases }
 }
 
@@ -500,8 +579,8 @@ function limitSurface({ verts, faces, creases }: ShellCage) {
     return limit.divideScalar(n * (n + 5))
   })
 }
-export function buildStockShell(): BufferGeometry {
-  const subdivided = subdivide(shellCage()),
+export function buildStockShell(spec: OmegaShapeSpec = stockSpec): BufferGeometry {
+  const subdivided = subdivide(shellCage(spec)),
     points = limitSurface(subdivided)
   const g = new BufferGeometry(),
     indices: number[] = []
