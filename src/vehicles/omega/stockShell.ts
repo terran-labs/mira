@@ -415,54 +415,69 @@ type Corner = { next: number; previous: number; diagonal: number }
 
 /** Evaluate semi-sharp creases by refining just the one-ring around the
  * sample. Its valence stays constant even as the surrounding mesh subdivides. */
-function creaseLimit(point: Vector3, corners: Corner[], verts: Vector3[], weights: number[]) {
-  const size = corners.length
-  let p = point.clone(),
-    neighbors = corners.map((c) => verts[c.next]),
-    diagonals = corners.map((c) => verts[c.diagonal])
-  const adjacent = corners.map((c) => corners.findIndex((other) => other.previous === c.next))
-  while (weights.some((w) => w > 0)) {
-    const centers = corners.map((_, i) =>
-      p
-        .clone()
-        .add(neighbors[i])
-        .add(neighbors[corners.findIndex((c) => c.next === corners[i].previous)])
-        .add(diagonals[i])
-        .multiplyScalar(0.25)
-    )
-    const smooth = p.clone().multiplyScalar(size - 2)
-    for (let i = 0; i < size; i++) smooth.addScaledVector(neighbors[i], 1 / size).addScaledVector(centers[i], 1 / size)
-    smooth.divideScalar(size)
-    const rank = weights.map((_, i) => i).sort((a, b) => weights[b] - weights[a])
-    const nextPoint = smooth
-    if (weights[rank[1]] > 0) {
-      const crease = p
-        .clone()
-        .multiplyScalar(0.75)
-        .addScaledVector(neighbors[rank[0]], 0.125)
-        .addScaledVector(neighbors[rank[1]], 0.125)
-      nextPoint.lerp(crease, Math.min(1, weights[rank[1]]))
-      nextPoint.lerp(p, Math.min(1, weights[rank[2]]))
+function creaseEvaluator(size: number) {
+  const p = new Vector3(),
+    smooth = new Vector3(),
+    temp = new Vector3()
+  const vectors = () => Array.from({ length: size }, () => new Vector3())
+  const neighbors = vectors()
+  let diagonals = vectors(),
+    centers = vectors()
+  const adjacent = new Int32Array(size),
+    previous = new Int32Array(size),
+    rank = new Array<number>(size)
+  return (point: Vector3, corners: Corner[], verts: Vector3[], weights: number[]) => {
+    p.copy(point)
+    for (let i = 0; i < size; i++) {
+      const c = corners[i]
+      neighbors[i].copy(verts[c.next])
+      diagonals[i].copy(verts[c.diagonal])
+      const j = corners.findIndex((other) => other.previous === c.next)
+      adjacent[i] = j
+      previous[j] = i
+      rank[i] = i
     }
-    neighbors = neighbors.map((q, i) => {
-      const midpoint = p.clone().add(q).multiplyScalar(0.5)
-      return centers[i]
-        .clone()
-        .add(centers[adjacent[i]])
-        .multiplyScalar(0.25)
-        .addScaledVector(midpoint, 0.5)
-        .lerp(midpoint, Math.min(1, weights[i]))
-    })
-    diagonals = centers
-    p = nextPoint
-    weights = weights.map((w) => Math.max(0, w - 1))
+    // All crease weights decay at the same rate. Their order and the ring's
+    // connectivity stay fixed through every refinement of this sample.
+    rank.sort((a, b) => weights[b] - weights[a])
+    while (weights[rank[0]] > 0) {
+      smooth.copy(p).multiplyScalar(size - 2)
+      for (let i = 0; i < size; i++) {
+        centers[i].copy(p).add(neighbors[i]).add(neighbors[previous[i]]).add(diagonals[i]).multiplyScalar(0.25)
+        smooth.addScaledVector(neighbors[i], 1 / size).addScaledVector(centers[i], 1 / size)
+      }
+      smooth.divideScalar(size)
+      if (weights[rank[1]] > 0) {
+        temp
+          .copy(p)
+          .multiplyScalar(0.75)
+          .addScaledVector(neighbors[rank[0]], 0.125)
+          .addScaledVector(neighbors[rank[1]], 0.125)
+        smooth.lerp(temp, Math.min(1, weights[rank[1]])).lerp(p, Math.min(1, weights[rank[2]]))
+      }
+      for (let i = 0; i < size; i++) {
+        temp.copy(p).add(neighbors[i]).multiplyScalar(0.5)
+        neighbors[i]
+          .copy(centers[i])
+          .add(centers[adjacent[i]])
+          .multiplyScalar(0.25)
+          .addScaledVector(temp, 0.5)
+          .lerp(temp, Math.min(1, weights[i]))
+        weights[i] = Math.max(0, weights[i] - 1)
+      }
+      const oldDiagonals = diagonals
+      diagonals = centers
+      centers = oldDiagonals
+      p.copy(smooth)
+    }
+    p.multiplyScalar(size * size)
+    for (let i = 0; i < size; i++) p.addScaledVector(neighbors[i], 4).add(diagonals[i])
+    return p.clone().divideScalar(size * (size + 5))
   }
-  const result = p.multiplyScalar(size * size)
-  for (let i = 0; i < size; i++) result.addScaledVector(neighbors[i], 4).add(diagonals[i])
-  return result.divideScalar(size * (size + 5))
 }
 
 function limitSurface({ verts, faces, creases }: ShellCage) {
+  const evaluators = new Map<number, ReturnType<typeof creaseEvaluator>>()
   const corners = verts.map(() => [] as Corner[])
   for (const { loop } of faces)
     loop.forEach((v, i) => {
@@ -475,7 +490,11 @@ function limitSurface({ verts, faces, creases }: ShellCage) {
       const w = creases.get(key(i, c.next)) ?? 0
       return Math.max(0, 10 * w * w - 1)
     })
-    if (weights.some((w) => w > 0)) return creaseLimit(p, ring, verts, weights)
+    if (weights.some((w) => w > 0)) {
+      let evaluate = evaluators.get(n)
+      if (!evaluate) evaluators.set(n, (evaluate = creaseEvaluator(n)))
+      return evaluate(p, ring, verts, weights)
+    }
     const limit = p.clone().multiplyScalar(n * n)
     for (const c of ring) limit.addScaledVector(verts[c.next], 4).add(verts[c.diagonal])
     return limit.divideScalar(n * (n + 5))
@@ -484,10 +503,14 @@ function limitSurface({ verts, faces, creases }: ShellCage) {
 export function buildStockShell(): BufferGeometry {
   const subdivided = subdivide(shellCage()),
     points = limitSurface(subdivided)
-  const positions = points.flatMap((p) => [p.x, p.z, -p.y])
   const g = new BufferGeometry(),
     indices: number[] = []
-  g.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  const position = new Float32BufferAttribute(points.length * 3, 3)
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]
+    position.setXYZ(i, p.x, p.z, -p.y)
+  }
+  g.setAttribute('position', position)
   for (let m = 0; m < STOCK_SHELL_MATERIALS.length; m++) {
     const start = indices.length
     for (const f of subdivided.faces)

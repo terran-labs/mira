@@ -6,11 +6,13 @@ type Face = number[]
 type Vector = T.Vector3
 const vec = (p: Point) => new T.Vector3(...p)
 
+const edgeA = new T.Vector3(), edgeB = new T.Vector3()
+
 function faceNormal(vertices: Vector[], face: Face) {
   const n = new T.Vector3()
   const a = vertices[face[0]]
   for (let i = 1; i + 1 < face.length; i++) {
-    n.add(new T.Vector3().subVectors(vertices[face[i]], a).cross(new T.Vector3().subVectors(vertices[face[i + 1]], a)))
+    n.add(edgeA.subVectors(vertices[face[i]], a).cross(edgeB.subVectors(vertices[face[i + 1]], a)))
   }
   return n.normalize()
 }
@@ -75,50 +77,55 @@ export class StockParts {
   private append(roles: string | string[], vertices: Vector[], faces: Face[], sharp: number) {
     const normals = faces.map((face) => faceNormal(vertices, face))
     // The front assembly inherits the welded tub's face-area Weighted Normal modifier.
-    const areas = this.areaWeighted
-      ? faces.map((face, i) => {
-          const origin = vertices[face[0]]
-          let area = 0
-          for (let k = 1; k + 1 < face.length; k++) {
-            area += vertices[face[k]]
-              .clone()
-              .sub(origin)
-              .cross(vertices[face[k + 1]].clone().sub(origin))
-              .dot(normals[i])
-          }
-          return Math.abs(area) * 0.5
-        })
-      : undefined
-    const adjacency = vertices.map(() => [] as { face: number; angle: number }[])
-    faces.forEach((face, f) =>
+    const adjacency = vertices.map(() => [] as { face: number; weight: number }[])
+    faces.forEach((face, f) => {
+      let area = 0
+      if (this.areaWeighted) {
+        const origin = vertices[face[0]]
+        for (let k = 1; k + 1 < face.length; k++) {
+          area += edgeA.subVectors(vertices[face[k]], origin).cross(edgeB.subVectors(vertices[face[k + 1]], origin)).dot(normals[f])
+        }
+        area = Math.abs(area) * 0.5
+      }
       face.forEach((id, i) => {
-        const v = vertices[id]
-        const prev = vertices[face[(i + face.length - 1) % face.length]].clone().sub(v)
-        const next = vertices[face[(i + 1) % face.length]].clone().sub(v)
-        adjacency[id].push({ face: f, angle: prev.angleTo(next) })
-      }),
-    )
+        let weight = area
+        if (!this.areaWeighted) {
+          const a = edgeA.subVectors(vertices[face[(i + face.length - 1) % face.length]], vertices[id])
+          const b = edgeB.subVectors(vertices[face[(i + 1) % face.length]], vertices[id])
+          weight = a.angleTo(b)
+        }
+        adjacency[id].push({ face: f, weight })
+      })
+    })
+
+    const smooth = sharp === 180 && typeof roles === 'string'
     const threshold = Math.cos((sharp * Math.PI) / 180) - 1e-7
-    const unique = vertices.map(() => new Map<string, number>())
+    const firstIndex = new Int32Array(vertices.length).fill(-1)
+    const splits = smooth ? undefined : vertices.map(() => [] as { role: string; x: number; y: number; z: number; index: number }[])
+    const n = new T.Vector3()
     faces.forEach((face, f) => {
       const role = typeof roles === 'string' ? roles : roles[f]
       let bucket = this.buckets.get(role)
       if (!bucket) this.buckets.set(role, (bucket = { positions: [], normals: [], indices: [] }))
       const ids = face.map((id) => {
-        const n = new T.Vector3()
+        // A fully smooth, single-material solid emits exactly one normal per vertex.
+        if (smooth && firstIndex[id] >= 0) return firstIndex[id]
+        n.set(0, 0, 0)
         for (const other of adjacency[id]) {
-          if (normals[other.face].dot(normals[f]) >= threshold)
-            n.addScaledVector(normals[other.face], areas?.[other.face] ?? other.angle)
+          if (smooth || normals[other.face].dot(normals[f]) >= threshold) n.addScaledVector(normals[other.face], other.weight)
         }
         n.normalize()
-        const key = role + '/' + [n.x, n.y, n.z].map((a) => Math.round(a * 1e6)).join('/')
-        const cached = unique[id].get(key)
-        if (cached !== undefined) return cached
         const index = bucket.positions.length / 3
+        if (splits) {
+          const x = Math.round(n.x * 1e6), y = Math.round(n.y * 1e6), z = Math.round(n.z * 1e6)
+          for (const match of splits[id]) {
+            if (match.role === role && match.x === x && match.y === y && match.z === z) return match.index
+          }
+          splits[id].push({ role, x, y, z, index })
+        } else firstIndex[id] = index
         const p = vertices[id]
         bucket.positions.push(p.x, p.z, -p.y)
         bucket.normals.push(n.x, n.z, -n.y)
-        unique[id].set(key, index)
         return index
       })
       if (face.length <= 4) {
