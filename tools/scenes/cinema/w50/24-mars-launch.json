@@ -1,0 +1,103 @@
+{
+  "name": "w50-24-mars-launch",
+  "channel": "beta",
+  "about": "Set 1 Mars couplet: 'Mars again, for everyone who drove it way back when / same red dunes, a smaller sun, come launch yourself again'. The player's buggy runs east across Mars's red dunes toward a low camera, the small sun low in the west behind it, and launches off a dune crest at about 5 s, trimmed level in the air with eased throttle (scene axes), and lands on its wheels. Beta v26.12.1012.",
+  "world": {
+    "planet": "ares",
+    "seed": 7,
+    "vehicle": "buggy",
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 15.88,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 9.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "axes": [
+    {
+      "at": 0,
+      "y": 1.0
+    },
+    {
+      "at": 4.6,
+      "y": 1.0
+    },
+    {
+      "at": 5.0,
+      "y": 0.0
+    },
+    {
+      "at": 6.6,
+      "y": 0.0
+    },
+    {
+      "at": 7.0,
+      "y": 0.6
+    },
+    {
+      "at": 9.0,
+      "y": 0.6
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            110,
+            104
+          ],
+          "face": [
+            260,
+            104
+          ],
+          "speed": 12
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 248,
+          "z": 112,
+          "up": 1.1
+        },
+        "aim": [
+          0,
+          0.8,
+          0
+        ],
+        "fov": 32,
+        "ease": "inOut"
+      },
+      {
+        "t": 9,
+        "position": {
+          "x": 246,
+          "z": 114,
+          "up": 1.0
+        },
+        "aim": [
+          0,
+          0.9,
+          0
+        ],
+        "fov": 40
+      }
+    ]
+  }
+}
