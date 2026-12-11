@@ -16,9 +16,9 @@ import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
 import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
-import { ResumeSession, RESUME_KEY, resumesHere } from './core/resume'
+import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld } from './core/startWorld'
-import { createWorldEntry, freshVehicle, seatAfterRebuild, worldIdentity } from './core/worldEntry'
+import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, randomSeed } from './world/planets'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
@@ -93,7 +93,8 @@ async function main(): Promise<void> {
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
-  const { saved } = applyStartWorld(query, sessionStore(), navigator.webdriver ? () => 1 : randomSeed)
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  const { saved } = applyStartWorld(query, navigation?.type === 'reload' ? sessionStore() : null, navigator.webdriver ? () => 1 : randomSeed)
   // Keep the original entry/resume URL until all startup consumers have read it.
   const lobbyAddress = new LobbyAddress(location, history)
   // Launch analytics (src/net/analytics.ts): crashes and physics download health, bounded per
@@ -255,7 +256,11 @@ async function main(): Promise<void> {
 
     const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
     // The vehicle comes from ?vehicle=..., else the choice saved by the lobby, else the Mira buggy.
-    const choice = saved ? { vehicleKind: saved.kind, bodyColor: saved.colors.body, accentColor: saved.colors.accent, ...(saved.colors.trim ? { trimColor: saved.colors.trim } : {}) } : readVehicleChoice()
+    const preferences = readVehicleChoice()
+    const choice = saved ? {
+      ...preferences, vehicleKind: saved.kind, bodyColor: saved.colors.body,
+      accentColor: saved.colors.accent, trimColor: saved.colors.trim,
+    } : preferences
     if (saved) saveVehicleChoice(choice)
     const kind = resolveInitialVehicleKind(query.get('vehicle'), choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, choice.vehicleConfigs?.[kind] ?? 0)
@@ -508,7 +513,8 @@ async function main(): Promise<void> {
   let perfFrom: { at: number; level: number } | null = null
   /** Where the location switch's changes go: the room joined now (set in join). */
   let shareTo: ((on: boolean) => void) | null = null
-  const join = (entry?: { timeOfDay?: number }) => {
+  let sessionResume: ResumeSession | undefined
+  const join = (entry?: { timeOfDay?: number; automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
     // Also restore after returning from an already joined galaxy menu.
@@ -593,6 +599,7 @@ async function main(): Promise<void> {
       // networking has already started). Any other status is shown as it is.
       onJoinStatus: message => { if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, []) },
       onWelcome: () => universes.onWelcome(),
+      restoreArrivalPose: () => !preparedArrival && sessionResume?.restoreOnEntry() === true,
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
       // off until the player turns it on. The switches are field diagnostics, read once.
       voiceSwitches: voiceSwitches(query),
@@ -700,15 +707,22 @@ async function main(): Promise<void> {
     Object.assign(window, { miraChat: { net: connection, panel: chat, banter } })
     // Remote players and bots are audible, positioned in space.
     audio.setVehicles(() => connection.audibleVehicles())
-    game.add(new ResumeSession({ game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room }, saved, network: connection, entrySearch: lobbyAddress.playURL().search }), 'Session resume')
+    sessionResume = game.add(new ResumeSession({
+      game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room },
+      saved: entry?.automatic ? saved : null, network: connection,
+      canSave: () => shell.playing && !shell.transitioning,
+      entrySearch: lobbyAddress.playURL().search,
+    }), 'Session resume')
   }
-  let lastArrivalWorld: string | undefined
+  let preparedArrival = false
+  shell.onLeaveWorld = () => {
+    try { sessionStorage.removeItem(RESUME_KEY) } catch {}
+  }
   shell.onPrepareWorldArrival = () => {
-    const identity = worldIdentity()
-    const resuming = lastArrivalWorld === undefined && resumesHere(saved, joinedRoom ?? '', slot.current.kind)
-    const changed = identity !== lastArrivalWorld
-    lastArrivalWorld = identity
-    if (!changed || resuming) return
+    const first = !preparedArrival
+    sessionNetwork?.finishArrivalPlacement()
+    preparedArrival = true
+    if (first && (sessionResume?.restoreOnEntry() || sessionResume?.canRestore())) return
     const pad = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
     void materialize.begin(slot.current, { stagedArrival: true, hover: 0, heading: pad.heading })
   }
@@ -736,7 +750,7 @@ async function main(): Promise<void> {
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
-  if (!forgeVisit && query.has('autoplay') && !shell.playing && !shell.transitioning) shell.play(false, true)
+  if (!forgeVisit && (saved || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)

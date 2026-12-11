@@ -109,6 +109,8 @@ interface ResumeOptions {
   game: Game; terrain: Terrain; player: Vehicle; room: string; saved: ResumeSnapshot | null
   /** Omit for offline play. A connected client has received and applied welcome. */
   network?: ResumeNetwork
+  /** Lobby exit retires the old pose. Only active play may write another snapshot. */
+  canSave?: () => boolean
   storage?: Pick<Storage, 'setItem'>
   /** Original play entry query, retained even while the lobby hides the address. */
   entrySearch?: string
@@ -118,16 +120,15 @@ interface ResumeOptions {
 /** Install after startNetworking in the Play callback, not while sitting in the lobby. */
 export class ResumeSession implements System {
   private settled = false
+  private restored = false
   private elapsed = 0
   private world: Record<string, ParamValue>
-  private readonly roomName: string
   private readonly cameraModeParam = params.get('camera.mode')
   private readonly fixedEntrySeed: number | null | undefined
   private readonly unsubscribe: () => void
   private readonly onHide = () => this.save()
   constructor(private readonly options: ResumeOptions) {
     this.world = { ...(options.saved?.world ?? {}) }
-    this.roomName = canonicalRoom(options.room)
     this.fixedEntrySeed = options.entrySearch !== undefined ? linkSeed(new URLSearchParams(options.entrySearch)) : undefined
     this.unsubscribe = params.onChange((id, value, source) => {
       if (source !== 'remote' && (!options.network || options.network.isHost) && params.get(id)?.def.scope === 'world') this.world[id] = value
@@ -136,55 +137,63 @@ export class ResumeSession implements System {
     document.addEventListener('visibilitychange', this.onHide)
   }
   private currentRoom(): string {
-    return this.roomName
+    return canonicalRoom(this.options.room)
+  }
+  canRestore(): boolean {
+    const o = this.options
+    const saved = o.saved
+    return !this.settled && resumesHere(saved, this.currentRoom(), o.player.kind) && safeResumePosition(saved, o.terrain)
+  }
+  /** The covered entry and game loop share the same once-only restore. */
+  restoreOnEntry(): boolean {
+    const o = this.options
+    if (this.settled) return this.restored
+    if ((o.network && !o.network.connected) || o.terrain.ready === false) return false
+    const restore = this.canRestore()
+    this.settled = true
+    // Keep preview choices applied before listeners saw the room or link.
+    if (!o.network || o.network.isHost) for (const { def, value } of params.all()) {
+      if (def.scope === 'world' && def.betaDefault !== undefined && (value !== def.default || def.id in this.world)) {
+        this.world[def.id] = value
+      }
+    }
+    const s = o.saved
+    if (s && restore) {
+      o.player.teleport(new Vector3(...s.p))
+      const q = new Quaternion(...s.q).normalize()
+      o.player.body.setRotation(q, true)
+      o.player.body.setLinvel(new Vector3(...s.v), true)
+      o.player.body.setAngvel(new Vector3(...s.w), true)
+      // Reset both interpolation endpoints to the restored pose.
+      o.player.postPhysics(0); o.player.postPhysics(0)
+      o.game.input.state.special = s.special
+      o.player.input.special = s.special
+      o.player.wingsOpen = s.wingsOpen
+      o.player.setColors(s.colors.body, s.colors.accent, s.colors.trim)
+      o.network?.setProfile?.({ colors: s.colors })
+      params.set('camera.mode', s.cameraMode)
+      ;(o.toast ?? resumedToast)('Resumed where you left off')
+      this.restored = true
+    }
+    return this.restored
   }
   update(dt: number): void {
-    const o = this.options
     if (!this.settled) {
-      if (o.network && !o.network.connected) return
-      this.settled = true
-      // Links and room welcome can set preview values before the change listener
-      // sees them. Keep those choices when the public address drops the world query.
-      if (!o.network || o.network.isHost) for (const { def, value } of params.all()) {
-        if (def.scope === 'world' && def.betaDefault !== undefined && (value !== def.default || def.id in this.world)) {
-          this.world[def.id] = value
-        }
-      }
-      const s = o.saved
-      if (resumesHere(s, this.currentRoom(), o.player.kind)) {
-        if (safeResumePosition(s, o.terrain)) {
-          o.player.teleport(new Vector3(...s.p))
-          const q = new Quaternion(...s.q).normalize()
-          o.player.body.setRotation(q, true)
-          o.player.body.setLinvel(new Vector3(...s.v), true)
-          o.player.body.setAngvel(new Vector3(...s.w), true)
-          // Reset both interpolation endpoints to the restored pose.
-          o.player.postPhysics(0); o.player.postPhysics(0)
-          o.game.input.state.special = s.special
-          o.player.input.special = s.special
-          o.player.wingsOpen = s.wingsOpen
-          o.player.setColors(s.colors.body, s.colors.accent, s.colors.trim)
-          o.network?.setProfile?.({ colors: s.colors })
-          params.set('camera.mode', s.cameraMode)
-          ;(o.toast ?? resumedToast)('Resumed where you left off')
-        } else {
-          const spawn = o.terrain.spawnPoint(o.player.spawnSlot)
-          o.player.teleport(spawn.position, spawn.heading)
-        }
-      }
+      this.restoreOnEntry()
+      if (!this.settled) return
     }
     this.elapsed += dt
     if (this.elapsed >= 1.5) { this.elapsed = 0; this.save() }
   }
   save(): void {
-    if (!this.settled) return
+    if (!this.settled || this.options.canSave?.() === false) return
     const start = longFrames.start()
     const o = this.options, state = o.player.getState()
     const entrySeed = this.fixedEntrySeed !== undefined
       ? this.fixedEntrySeed
       : linkSeed(new URLSearchParams(typeof location !== 'undefined' ? location.search : ''))
     const saved: ResumeSnapshot = {
-      version: 1, savedAt: Date.now(), room: this.roomName, seed: worldSeed.value,
+      version: 1, savedAt: Date.now(), room: this.currentRoom(), seed: worldSeed.value,
       entrySeed,
       wasHost: !o.network || (o.network.lastKnownHost ?? o.network.isHost), world: this.world,
       kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w,

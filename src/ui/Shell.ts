@@ -289,7 +289,8 @@ export interface CinematicCamera {
 }
 export class Shell implements System {
   readonly element = document.createElement('div')
-  onPlay?: (entry?: { timeOfDay?: number }) => void
+  onPlay?: (entry?: { timeOfDay?: number; automatic?: boolean }) => void
+  onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
   private readonly twins = lobbyTwinsEnabled()
@@ -1551,13 +1552,18 @@ export class Shell implements System {
   play(descend = false, automatic = false, capturedTime?: number, galaxyId = currentPlanet().id): void {
     if (this.dropping) return
     this.stopAttract()
-    if (this.started) { this.closeMenu(); return }
+    if (this.started) {
+      if (this.leftWorld && descend && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        void this.descent(galaxyId)
+      } else this.closeMenu()
+      return
+    }
     if (this.deferEntry?.(() => this.play(descend, automatic, capturedTime, galaxyId))) return
     recordStartupPlayRequest()
     if (!automatic) this.requestEntryCursor()
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio()
-    const join = () => { this.begin(); this.onPlay?.({ timeOfDay }) }
+    const join = () => { this.begin(); this.onPlay?.({ timeOfDay, automatic }) }
     if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void this.descent(galaxyId, join); return }
     const releaseAudio = this.audio.holdLoadingAudio()
     try {
@@ -1633,6 +1639,7 @@ export class Shell implements System {
   }
   /** True from a drop's tap until the player is on the ground. */
   private dropping = false
+  private leftWorld = false
   /** True while a descent into a world or an ascent out of one is running. */
   get transitioning(): boolean { return this.dropping || this.savedEntering }
   /** A saved world is being entered (enterSavedWorld): it opens in a private room of its own. */
@@ -1665,8 +1672,9 @@ export class Shell implements System {
   private async waitForEntryWorld() {
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const joinBy = performance.now() + 8000
-    const net = () => (window as { miraNet?: { connected?: boolean; joinStatus?: string } }).miraNet
-    while (net() && !net()!.connected && !net()!.joinStatus && performance.now() < joinBy) await frame()
+    const net = this.sessionNet()
+    if (this.leftWorld) net?.returnToWorld(true)
+    while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && performance.now() < joinBy) await frame()
     await frame()
     while (this.ground?.ready === false) await this.ground.whenReady?.()
   }
@@ -1709,6 +1717,7 @@ export class Shell implements System {
       this.dropping = false
       try {
         this.onPrepareWorldArrival?.()
+        this.leftWorld = false
         this.closeMenu(); startHudReveal(this.element)
       } finally { releaseAudio() }
       this.onWorldArrival?.()
@@ -1797,7 +1806,10 @@ export class Shell implements System {
       if (game) { game.style.removeProperty('transition'); game.style.removeProperty('filter'); game.style.removeProperty('visibility') }
       this.dropping = false; this.enteringByGesture = false
       try {
-        if (this.started && covered) { this.closeMenu(); startHudReveal(this.element); this.showHelp(false) }
+        if (this.started && covered) {
+          this.leftWorld = false
+          this.closeMenu(); startHudReveal(this.element); this.showHelp(false)
+        }
         else if (!this.abort.signal.aborted) { cancelStartupPlayRequest(); this.releaseCursor(); this.overlay.inert = false; galaxy.home() }
       } finally { releaseAudio() }
       if (landed && !revealed) this.onWorldArrival?.()
@@ -1938,6 +1950,7 @@ export class Shell implements System {
     // flipped to playing just before the ascent hid the game and reopened the lobby. Each
     // transition ends by putting the menu where it belongs.
     if (!this.started || this.dropping) return
+    if (this.leftWorld) { void this.enterWithoutFlight(); return }
     this.lobbyAddress?.showPlay(this.room)
     this.sessionNet()?.returnToWorld()
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
@@ -2142,7 +2155,12 @@ export class Shell implements System {
     // Leaving from the pause screen ends the pause first, without taking the cursor: the
     // ascent needs the world running, and the lobby must not open under the veil.
     if (leave && this.userPaused) { if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null) }
-    if (leave) { this.sessionNet()?.leaveWorld(); void this.ascent() }
+    if (leave) {
+      this.leftWorld = true
+      this.onLeaveWorld?.()
+      this.sessionNet()?.leaveWorld()
+      void this.ascent()
+    }
     else this.element.querySelector<HTMLButtonElement>(this.userPaused ? '.pause-exit' : '.exit-world')?.focus({ preventScroll: true })
   }
   /**

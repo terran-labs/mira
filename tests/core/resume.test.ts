@@ -93,4 +93,24 @@ describe('resume validation', () => {
     } finally { session.dispose() }
   })
 
+  it('leaves a retired lobby snapshot alone and saves the new room once play resumes', () => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const s = saved(), writes: string[] = []
+    let room = 'lobby', playing = false
+    const session = new ResumeSession({
+      game: { input: { state: { special: false } } },
+      player: { kind: s.kind, colors: s.colors, wingsOpen: false, getState: () => s },
+      terrain: {}, get room() { return room }, saved: null, canSave: () => playing,
+      storage: { setItem: (_key: string, value: string) => writes.push(value) },
+    } as any)
+    try {
+      session.update(2)
+      window.dispatchEvent(new Event('pagehide'))
+      expect(writes).toHaveLength(0)
+      room = 'another-room'; playing = true
+      session.update(2)
+      expect(parseResume(writes[0])?.room).toBe('another-room')
+    } finally { session.dispose() }
+  })
+
 })
