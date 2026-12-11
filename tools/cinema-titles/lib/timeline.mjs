@@ -225,6 +225,8 @@ export function episodeItems(ep, copy, grid, format, lyrics = null) {
       // wordmark heights (the owner, 11 December 2026: about one). end.raise changes it, per format or for both; 0 is dead centre.
       // How the domain is dressed (README.md lists the treatments); the page's default when absent.
       domainStyle: e.domainStyle ?? undefined,
+      // The icon beside the domain and whether it is white or in the lettering's colours; the page's defaults when absent.
+      domainIcon: e.domainIcon ?? undefined, domainIconInk: e.domainIconInk ?? undefined,
       raise: ((v) => (v && typeof v === 'object' ? v[format.name] : v) ?? 1)(e.raise),
       // The credit, quiet in the lower right (the logo, lower left, is added by episode.mjs). The
       // only place a name appears. end.credit: false leaves it off.

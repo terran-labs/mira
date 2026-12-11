@@ -49,8 +49,9 @@ body.portrait .marker { font-size: calc(var(--u) * 2.2); }
    browser's own text-wrap: balance was not used: it re-broke lines once their words were posed. */
 /* The closing card is centred unless the episode anchors it elsewhere (end.anchor); its text follows the anchor.
    Order (the owner, 11 December 2026): the wordmark, the closing sentence, the small line directly
-   beneath it, then the domain. Every element on the card carries one shadow, built by
-   episode.js (CARD_SHADOW); nothing here sets a text-shadow or drop-shadow of its own. */
+   beneath it, then the domain. Every element of the centre carries one shadow, built by
+   episode.js (CARD_SHADOW); nothing here sets a text-shadow or drop-shadow of its own, and the
+   credits at the foot have none. */
 .end .block { max-width: 84%; }
 .end .wm { width: calc(var(--u) * 19); margin-bottom: calc(var(--u) * 2.4); overflow: visible; }
 .end .close { font-weight: 500; font-size: calc(var(--u) * 3.8); line-height: 1.18; }
@@ -63,10 +64,10 @@ body.portrait .end .wm { width: calc(var(--u) * 21); }
 body.portrait .end .close { font-size: calc(var(--u) * 4.2); }
 body.portrait .end .small { font-size: calc(var(--u) * 2.2); }
 
-/* The domain, with a globe so it reads as an address, in one of six treatments (end.domainStyle;
+/* The domain, with an icon so it reads as an address, in one of six treatments (end.domainStyle;
    the owner, 11 December 2026, asked for "a rainbow button style effect of like our buttons for
    the individual planets in the lobby", found the first, all-rainbow button "way way too much
-   rainbow", and chooses among these). All take their look from the lobby's planet card,
+   rainbow", and chose `pastel` among these). All take their look from the lobby's planet card,
    src/ui/galaxy/planet-tooltip.css: its smoked glass (.planet-card: rgb(12 15 20 / .74) under a
    160 degree white sheen), its iridescent 1 px edge drawn through a mask (.planet-card::before,
    each colour mixed 78% with white), and its Enter button (button.pc-enter: a specular band over
@@ -96,14 +97,14 @@ body.portrait .end .small { font-size: calc(var(--u) * 2.2); }
   position: relative; box-sizing: border-box; margin-top: calc(var(--u) * 2.3);
   font-weight: 600; font-size: calc(var(--u) * 3.0); letter-spacing: .02em; line-height: 1; color: #fff; opacity: 0;
 }
-.end .domain .label { position: relative; z-index: 1; display: flex; align-items: center; gap: .3em; white-space: nowrap; }
-/* The globe that says "this is an address": drawn as paths by episode.js, stroked in the label's white. */
-.end .domain .globe { width: .86em; height: .86em; flex: none; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.end .domain .globe .s0 { stop-color: color-mix(in srgb, var(--p0) var(--bright-mix), white); }
-.end .domain .globe .s1 { stop-color: color-mix(in srgb, var(--p1) var(--bright-mix), white); }
-.end .domain .globe .s2 { stop-color: color-mix(in srgb, var(--p2) var(--bright-mix), white); }
-.end .domain .globe .s3 { stop-color: color-mix(in srgb, var(--p3) var(--bright-mix), white); }
-.end .domain .globe .s4 { stop-color: color-mix(in srgb, var(--p4) var(--bright-mix), white); }
+.end .domain .label { position: relative; z-index: 1; display: flex; align-items: baseline; gap: .3em; white-space: nowrap; }
+.end .domain .label.after { gap: .2em; }
+/* The icon that says "this is an address" (end.domainIcon): one capital tall, standing on the
+   baseline. Its drawing is a mask made by episode.js; its colour is this background, white or the
+   lettering's pastel run carried on from where the icon stands. */
+.end .domain .icon { flex: none; width: .7em; height: .7em; background: #fff;
+  -webkit-mask: var(--icon) center / 100% 100% no-repeat; mask: var(--icon) center / 100% 100% no-repeat; }
+.end .domain .icon.pastel { background: var(--run-pastel) calc(var(--run-x, 0px) - var(--icon-dx, 0px)) 0 / var(--run-width, 200%) 100% repeat-x; }
 body.portrait .end .domain { font-size: calc(var(--u) * 3.4); }
 
 /* The three pills share a shape. */
@@ -128,11 +129,10 @@ body.portrait .end .domain { font-size: calc(var(--u) * 3.4); }
 .end .domain.underline::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: max(2px, .055em); border-radius: 1em;
   background: var(--run-bright) var(--run-x, 0px) 0 / var(--run-width, 200%) 100% repeat-x; }
 
-/* globe: no pill; white lettering, and only the globe carries the run (its strokes take the
-   gradient episode.js puts inside the drawing, coloured by the .s0 to .s4 rules above). */
-.end .domain.globe-only .globe { stroke: var(--globe-run); stroke-width: 2.1; }
+/* globe: no pill; white lettering, and only the icon carries the run. */
+.end .domain.globe-only .icon { background: var(--run-bright) 0 0 / 240% 100%; }
 
-/* pastel: no pill; the lettering filled with a pale run, the globe white. */
+/* pastel, the owner's choice (11 December 2026): no pill; the lettering filled with a pale run. */
 .end .domain.pastel .name { color: transparent; -webkit-background-clip: text; background-clip: text;
   background-image: var(--run-pastel); background-size: var(--run-width, 200%) 100%; background-position: var(--run-x, 0px) 0; background-repeat: repeat-x; }
 

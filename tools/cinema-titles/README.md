@@ -88,13 +88,21 @@ same downbeats as the cuts.
   (`{ "16x9": 1, "9x16": 0.5 }`) or one number for both. It never leaves the safe area.
   **Domain**: `end.domainStyle` dresses the domain. All take their colours from the lobby's planet
   card (`src/ui/galaxy/planet-tooltip.css`) and the planets' swatches (`src/world/planetRecipes.ts`),
-  and the colours drift slowly: `glass-glow` (the default until the owner picks: a smoked glass
-  pill with a faint iridescent glow inside its edge), `glass-hairline` (the glass pill with a thin
-  spectral border), `underline` (no pill, a thin spectral line beneath), `globe` (no pill, only the
-  globe coloured), `pastel` (no pill, the lettering in a pale run of the colours), `rainbow` (the
-  first version, a pill filled with the whole run, which the owner found too much).
-  **Shadow**: every element of the card carries one shadow, `CARD_SHADOW` in `page/episode.js`,
-  scaled to the element's size; nothing on the card sets another.
+  and the colours drift slowly: `pastel` (the owner's choice, 11 December 2026, and the default: no
+  pill, the lettering in a pale run of the colours), `underline` (no pill, a thin spectral line
+  beneath), `globe` (no pill, only the icon coloured), `glass-glow` and `glass-hairline` (smoked
+  glass pills, which he rejected), `rainbow` (the first version, a pill filled with the whole run,
+  which he found too much).
+  **Icon**: `end.domainIcon` is the mark that says the domain is an address, drawn as paths in
+  `page/episode.js`, one capital tall on the baseline with strokes about as heavy as the
+  lettering's stems: `globe` (the default until the owner picks), `link` (a chain link),
+  `external` (an arrow leaving a rounded square), `arrow` (a plain up-right arrow after the name),
+  `cursor` (a mouse pointer after the name), `window` (a browser window), `none`.
+  `end.domainIconInk` is `white` or `pastel` (the lettering's own run, carried on); each icon has
+  its own default: the two that follow the name are pastel, the rest white.
+  **Shadow**: every element of the card's centre carries one shadow, `CARD_SHADOW` in
+  `page/episode.js`, scaled to the element's size; nothing there sets another. The mark and the
+  credit at the foot carry none (the owner, 11 December 2026).
   **Credits**: the owner's falcon with the AF letters lower left and "An Aubrey Falconer project"
   (`copy.credit`) lower right, quiet, on one baseline at the foot of the safe area, fading in after
   the centre has settled, both in one gray (`--credit-ink` in `page/episode.css`): the mark is

@@ -28,9 +28,9 @@ function wordmarkSvg(cls) {
 }
 
 // The closing card's one shadow.
-// Every element of the closing card (wordmark, sentence, small line, the domain button and its
-// label, the owner's mark, the credit) carries this one shadow and no other (the owner, 11
-// December 2026). Two layers of black: a contact shadow just below the shape and a soft halo round
+// Every element of the closing card's centre (wordmark, sentence, small line, the domain with its
+// icon) carries this one shadow and no other; the owner's mark and the credit at the foot carry
+// none (the owner, 11 December 2026). Two layers of black: a contact shadow just below the shape and a soft halo round
 // it. Lengths are in em, where an element's em is its type size, or for a drawing its cap height
 // over 0.7 (Barlow's capitals are 0.7 em tall), so a large element's shadow is the same shadow, larger.
 const CARD_SHADOW = [
@@ -40,7 +40,7 @@ const CARD_SHADOW = [
 let shadowCount = 0
 /**
  * Give `node` the card's shadow at the scale `em` (pixels). `ink` is the alpha its own colour is
- * painted at (the credits are faded): the shadow is cast from the shape as if solid, so a faded
+ * painted at (a glass pill is translucent): the shadow is cast from the shape as if solid, so a faded
  * element's shadow is as strong as any other's, and it is cut away under the shape itself, so a
  * faded shape is not darkened by its own shadow (a broad shape would darken more than a thin one).
  */
@@ -70,25 +70,42 @@ function cardShadow(node, em, ink = 1) {
   make('feMergeNode', { in: 'outside' }, out); make('feMergeNode', { in: 'SourceGraphic' }, out)
   node.style.filter = `url(#${id})`
 }
-/** The alpha of a CSS colour as computed ("rgba(244, 244, 244, 0.58)"), 1 when it has none. */
-function alphaOf(colour) { const m = /^rgba\(.*[,/]\s*([\d.]+)\s*\)$/.exec(colour); return m ? +m[1] : 1 }
 
-/** A small globe, drawn here as paths (no image, no icon font): a circle, its equator and one meridian. */
-function globeSvg() {
-  const ns = 'http://www.w3.org/2000/svg'
-  const svg = document.createElementNS(ns, 'svg')
-  svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'globe')
-  // A gradient for the one treatment that colours the globe (its stops are coloured in episode.css).
-  const run = document.createElementNS(ns, 'linearGradient')
-  run.id = `globe-run-${++shadowCount}`; run.setAttribute('gradientUnits', 'userSpaceOnUse')
-  for (const [k, v] of Object.entries({ x1: 3, y1: 4, x2: 21, y2: 20 })) run.setAttribute(k, v)
-  for (let i = 0; i < 5; i++) { const stop = document.createElementNS(ns, 'stop'); stop.setAttribute('offset', String(i / 4)); stop.setAttribute('class', `s${i}`); run.append(stop) }
-  svg.append(run); svg.style.setProperty('--globe-run', `url(#${run.id})`); svg.run = run
-  for (const d of ['M12 2.6a9.4 9.4 0 1 0 0 18.8a9.4 9.4 0 1 0 0-18.8z', 'M2.6 12h18.8', 'M12 2.6c2.7 2.7 4.1 5.8 4.1 9.4s-1.4 6.7-4.1 9.4c-2.7-2.7-4.1-5.8-4.1-9.4s1.4-6.7 4.1-9.4z']) {
-    const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); svg.append(p)
-  }
-  return svg
-}/** The domain's treatments (end.domainStyle), and which of them are pills. README.md describes each. */
+/**
+ * The icon beside the domain, so an unfamiliar ending reads as an address (end.domainIcon). Each is
+ * drawn here as paths on a 24 unit square (no image, no icon font) that stands one capital tall on
+ * the baseline, so 24 units are 0.7 em and a stroke of 3.2 units is about a stem of Barlow
+ * Semibold. `after` puts it behind the name ("Mira.cc" then an arrow); `fill` marks a solid shape;
+ * `ink` is whether it is white or carries the lettering's pastel run when end.domainIconInk does
+ * not say.
+ */
+const DOMAIN_ICONS = {
+  // A globe: a circle, its equator and one meridian.
+  globe: { ink: 'white', stroke: 2.7, paths: ['M12 1.8a10.2 10.2 0 1 0 0 20.4a10.2 10.2 0 1 0 0-20.4z', 'M1.8 12h20.4', 'M12 1.8c3 2.9 4.5 6.3 4.5 10.2s-1.5 7.3-4.5 10.2c-3-2.9-4.5-6.3-4.5-10.2s1.5-7.3 4.5-10.2z'] },
+  // A chain link: two open links facing each other and the bar that joins them, tilted.
+  link: { ink: 'white', stroke: 3.5, turn: 'rotate(-45 12 12) translate(12 12) scale(.88) translate(-12 -12)', paths: ['M9.4 6.2H8a5.8 5.8 0 0 0 0 11.6h1.4', 'M14.6 6.2H16a5.8 5.8 0 0 1 0 11.6h-1.4', 'M8.7 12h6.6'] },
+  // An arrow leaving a rounded square, up and to the right.
+  external: { ink: 'white', stroke: 3.1, paths: ['M10.5 5.5H6.2A3.2 3.2 0 0 0 3 8.7v9.1A3.2 3.2 0 0 0 6.2 21h9.1a3.2 3.2 0 0 0 3.2-3.2v-4.3', 'M11.5 12.5L21 3', 'M14.3 3H21v6.7'] },
+  // A plain arrow up and to the right, after the name.
+  arrow: { ink: 'pastel', after: true, stroke: 3.2, paths: ['M4.5 19.5L19.5 4.5', 'M8 4.5h11.5V16'] },
+  // The pointer of a mouse, after the name, as if about to click.
+  cursor: { ink: 'pastel', after: true, stroke: 1.6, paths: [{ fill: true, d: 'M6 2.2V19l4.3-3.7 2.8 6.1 2.9-1.3-2.8-6h5.7z' }] },
+  // A browser window: its frame and the bar across the top.
+  window: { ink: 'white', stroke: 3, paths: ['M5 3.5h14A3.2 3.2 0 0 1 22.2 6.7v10.6A3.2 3.2 0 0 1 19 20.5H5A3.2 3.2 0 0 1 1.8 17.3V6.7A3.2 3.2 0 0 1 5 3.5z', 'M1.8 9.7h20.4'] },
+  none: null,
+}
+/** The icon as an element: its drawing is a mask, and its colour is the element's own background. */
+function domainIcon(name, ink) {
+  const icon = DOMAIN_ICONS[name]
+  const shapes = icon.paths.map((p) => typeof p === 'string'
+    ? `<path d="${p}" fill="none" stroke="#000" stroke-width="${icon.stroke}" stroke-linecap="round" stroke-linejoin="round"/>`
+    : `<path d="${p.d}" fill="#000" stroke="#000" stroke-width="${icon.stroke}" stroke-linejoin="round"/>`).join('')
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g${icon.turn ? ` transform="${icon.turn}"` : ''}>${shapes}</g></svg>`
+  const node = el('span', `icon ${ink ?? icon.ink}`)
+  node.style.setProperty('--icon', `url("data:image/svg+xml,${encodeURIComponent(svg)}")`)
+  return node
+}
+/** The domain's treatments (end.domainStyle), and which of them are pills. README.md describes each. */
 const DOMAIN_STYLES = { 'glass-hairline': 'pill', 'glass-glow': 'pill', rainbow: 'pill', underline: 'bare', globe: 'bare', pastel: 'bare' }
 /** The alpha of the smoked glass (episode.css --glass), for the shadow under a glass pill. */
 const GLASS_ALPHA = 0.74
@@ -278,11 +295,9 @@ function shadeCard(it) {
   // A pill casts the shadow and so does the label on it; without a pill the domain casts it once.
   cardShadow(it.domain, type(it.domain), it.domainStyle.startsWith('glass') ? GLASS_ALPHA : 1)
   if (DOMAIN_STYLES[it.domainStyle] === 'pill') cardShadow(it.label, type(it.domain))
-  if (it.credits) {
-    const ink = alphaOf(getComputedStyle(it.credit).color)
-    if (it.item.logo) cardShadow(it.mark, it.mark.getBoundingClientRect().height / 0.7, ink)
-    cardShadow(it.credit, type(it.credit), ink)
-  }
+  // The owner's mark and the credit carry no shadow (his choice, 11 December 2026).
+  // An icon in the lettering's run takes it from where the icon stands, so the run is unbroken.
+  if (it.icon) it.icon.style.setProperty('--icon-dx', `${(it.icon.getBoundingClientRect().left - it.name.getBoundingClientRect().left).toFixed(2)}px`)
   // The colour run is 1.7 times the domain's width, so over half the spectrum shows at any moment.
   it.runWidth = 1.7 * it.domain.getBoundingClientRect().width
   it.domain.style.setProperty('--run-width', `${it.runWidth}px`)
@@ -306,11 +321,18 @@ function buildEpisode(model) {
       const wm = wordmarkSvg('wm'); it.wm = wm
       const close = el('div', 'close'); it.words = wordSpans(close, item.words); it.close = close
       const small = el('div', 'small'); it.small = small; smallLine(small, item.small)
-      const style = item.domainStyle ?? 'glass-glow'
+      const style = item.domainStyle ?? 'pastel'
       if (!DOMAIN_STYLES[style]) throw new Error(`end.domainStyle "${style}": one of ${Object.keys(DOMAIN_STYLES).join(', ')}`)
-      const domain = el('div', `domain ${style === 'globe' ? 'globe-only' : style}`), label = el('span', 'label'), globe = globeSvg()
-      it.domain = domain; it.label = label; it.globe = globe; it.domainStyle = style
-      label.append(globe, el('span', 'name', item.url)); domain.append(label)
+      const iconName = item.domainIcon ?? 'globe'
+      if (!(iconName in DOMAIN_ICONS)) throw new Error(`end.domainIcon "${iconName}": one of ${Object.keys(DOMAIN_ICONS).join(', ')}`)
+      if (item.domainIconInk && !['white', 'pastel'].includes(item.domainIconInk)) throw new Error(`end.domainIconInk "${item.domainIconInk}": white or pastel`)
+      const domain = el('div', `domain ${style === 'globe' ? 'globe-only' : style}`), label = el('span', 'label'), name = el('span', 'name', item.url)
+      it.domain = domain; it.label = label; it.name = name; it.domainStyle = style
+      label.append(name); domain.append(label)
+      if (DOMAIN_ICONS[iconName]) {
+        it.icon = domainIcon(iconName, item.domainIconInk)
+        if (DOMAIN_ICONS[iconName].after) { label.classList.add('after'); label.append(it.icon) } else label.prepend(it.icon)
+      }
       block.append(wm.svg, close, small, domain)
       // The credit row, quiet and outside the centred block so the centre stays where it was: the
       // owner's mark lower left, "An Aubrey Falconer project" lower right, on one baseline. The mark
@@ -449,10 +471,8 @@ function poseLetterEnd(it, local) {
   const after = 0.6 + it.words.length * step + 0.3
   it.small.style.opacity = String(0.92 * easeOut(ramp(local, after, 0.6)))
   it.domain.style.opacity = String(easeOut(ramp(local, after + 0.35, 0.6)))
-  // The domain's colours drift along it, one full run in 36 seconds (the globe's turn once in that
-  // time); the domain itself is still.
+  // The domain's colours drift along it, one full run in 36 seconds; the domain itself is still.
   it.domain.style.setProperty('--run-x', `${(-(local / 36) * it.runWidth).toFixed(2)}px`)
-  it.globe.run.setAttribute('gradientTransform', `rotate(${(local * 10).toFixed(2)} 12 12)`)
   // The credits once the centre has settled: a plain fade, no movement. Their gray is --credit-ink.
   if (it.credits) it.credits.style.opacity = String(easeOut(ramp(local, after + 1.4, 0.9)))
   it.box.style.setProperty('--scrim', String(easeOut(ramp(local, 0, 0.8))))
