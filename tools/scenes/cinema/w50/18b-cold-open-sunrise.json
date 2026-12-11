@@ -1,7 +1,7 @@
 {
   "channel": "beta",
   "name": "w50-18b-cold-open-sunrise",
-  "about": "Cold open, prepared for the beta with the sky fixes: the player's jet glides high (from 800 m) along the north-south line at alpine 7 sunrise, sun low in the east on its right and in frame, eases its throttle up, rolls on 'roll' (19.29 s), pulls into a vertical dive on 'dive' (24.65 s) at the spiral skydeck and is still diving at the cut (28.19 s). Not yet flown: start, alignment and camera aims to be set from a trace on the new beta.",
+  "about": "Cold open: the player's jet glides at dawn, eases its throttle up, rolls inverted on the song's word 'roll' and pulls through a split-S into a dive at the spiral skydeck on 'dive'. Flown with eased analogue controls (scene axes), real physics.",
   "world": {
     "planet": "alpine",
     "seed": 7,
