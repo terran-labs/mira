@@ -542,3 +542,14 @@ the entries above that kept the hovercraft and tank in model-based form for the 
 that named the vehicle models as the one dated exception, and that kept the live models for
 the noon release.
 
+
+## Friday 11 December, about 2:25pm Pacific: weekly video renders may take the priority lane
+
+**Decided** by the owner, in the coordinator thread: "the film renders are authorized for
+priority when they need it."
+
+**What it changes.** A weekly video render may run through `tools/heavy.sh` with
+`MIRA_HEAVY_PRIORITY=1`, the lane until now kept for release-path jobs. It covers renders of
+the film, when one is needed against a deadline. It does not cover film drafts, tool demos,
+browser captures or any other job, and a release's own job still outranks it. Use it for the
+render that needs it, not as the film lane's default.
