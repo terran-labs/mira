@@ -1,0 +1,320 @@
+{
+  "name": "w50-17c-ramp-jump-player",
+  "about": "Bots that jump launch ramps in pairs and land on the marked strip (3 and 4 December), in bullet time: the pair takes the archipelago launch ramp at the bots' own landing pace; at the apex time slows to 0.05 while the camera circles 150 degrees round them, then releases for the landing on the strip. 9:16 crop centre: on the pair.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "vehicle": "buggy",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0
+    }
+  },
+  "timeOfDay": 5.75,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 12.7,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "timeScale": [
+    {
+      "at": 0,
+      "scale": 1
+    },
+    {
+      "at": 6.0,
+      "scale": 1
+    },
+    {
+      "at": 6.5,
+      "scale": 0.05
+    },
+    {
+      "at": 9.5,
+      "scale": 0.05
+    },
+    {
+      "at": 10.0,
+      "scale": 1
+    }
+  ],
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 924.7,
+          "z": 147.4,
+          "up": 5
+        },
+        "aim": [
+          0,
+          1,
+          0
+        ],
+        "fov": 40,
+        "ease": "in"
+      },
+      {
+        "t": 4.5,
+        "position": {
+          "x": 948.0,
+          "z": 198.4,
+          "up": 10
+        },
+        "aim": [
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "t": 6.0,
+        "position": [
+          957.05,
+          33.7,
+          235.01
+        ]
+      },
+      {
+        "t": 6.26,
+        "position": [
+          957.05,
+          32.7,
+          235.01
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.285,
+        "position": [
+          951.82,
+          32.53,
+          236.41
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.31,
+        "position": [
+          947.68,
+          32.37,
+          239.89
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.335,
+        "position": [
+          945.39,
+          32.2,
+          244.8
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.36,
+        "position": [
+          945.39,
+          32.03,
+          250.21
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.385,
+        "position": [
+          947.68,
+          31.87,
+          255.11
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.41,
+        "position": [
+          951.83,
+          31.7,
+          258.59
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.9,
+        "position": {
+          "x": 951.3,
+          "z": 266.3,
+          "up": 8
+        }
+      },
+      {
+        "t": 7.9,
+        "position": {
+          "x": 957.9,
+          "z": 274.4,
+          "up": 1.6
+        },
+        "aim": [
+          0,
+          0.6,
+          0
+        ]
+      },
+      {
+        "t": 9.4,
+        "position": {
+          "x": 961.1,
+          "z": 279.6,
+          "up": 1.6
+        },
+        "aim": [
+          0,
+          0.6,
+          0
+        ],
+        "fov": 40
+      }
+    ]
+  },
+  "input": [
+    {
+      "at": 0.0,
+      "code": "KeyW",
+      "down": true
+    },
+    {
+      "at": 12.5,
+      "code": "KeyW",
+      "down": false
+    }
+  ],
+  "bots": {
+    "bots": 1,
+    "player": true,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 9.6,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0
+        ],
+        "place": [
+          {
+            "at": [
+              926.4,
+              168.4
+            ],
+            "face": [
+              950.1,
+              225.6
+            ],
+            "speed": 15.0
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            919.4,
+            164.7
+          ],
+          "face": [
+            945.5,
+            227.6
+          ],
+          "speed": 15.0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 15.0,
+        "points": [
+          [
+            938.6,
+            197.9
+          ],
+          [
+            950.1,
+            225.6
+          ],
+          [
+            953.9,
+            234.9
+          ],
+          [
+            966.2,
+            264.5
+          ],
+          [
+            976.9,
+            290.3
+          ]
+        ]
+      },
+      {
+        "t": 5.2,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 40,
+        "points": [
+          [
+            1007.6,
+            364.2
+          ],
+          [
+            1034.4,
+            428.9
+          ]
+        ]
+      }
+    ]
+  }
+}
