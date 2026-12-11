@@ -15,7 +15,8 @@ import { layoutCell, hueWeights, type Jelly, type Manta } from '../../src/world/
 import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { worldSeaKind } from '../../src/world/terrain/settings'
 import { seaLevel } from '../../src/world/seaLevel'
-import { sunDirection, solarCoordinates, wrapHour } from '../../src/world/sky/skyMath'
+import { wrapHour } from '../../src/world/sky/skyMath'
+import { skyAt } from './sky'
 import { params } from '../../shared/params'
 import { activate, type World } from './world'
 
@@ -134,19 +135,11 @@ export function scenery(w: World): Scenery {
 
 /**
  * The sun's unit direction (toward the sun) seen at (x, z) with the scene's `sun.timeOfDay`, as
- * Environment.ts computes it: local hour from longitude, latitude from z. Declination is taken as 0
- * (the ephemeris adds a small seasonal one that depends on the capture's epoch).
+ * Environment.ts computes it, with the ephemeris's seasonal declination at the capture epoch (sky.ts).
  */
-export function sunAt(w: World, x: number, z: number, timeOfDay: number): { x: number; y: number; z: number; localHour: number; elevationDeg: number; azimuthDeg: number } {
-  activate(w)
-  const scale = Number(params.get('sun.spatialScale')?.value ?? 1)
-  const tilt = Number(params.get('sun.tilt')?.value ?? 30)
-  const az = Number(params.get('sun.azimuth')?.value ?? 0)
-  const obs = { longitude: 0, latitude: 0 }
-  solarCoordinates(x, z, w.size, scale, tilt, obs)
-  const hour = wrapHour(timeOfDay + obs.longitude * 12 / Math.PI)
-  const s = sunDirection(hour, obs.latitude * 180 / Math.PI, az, [0, 0, 0], 0)
-  return { x: s[0], y: s[1], z: s[2], localHour: hour, elevationDeg: Math.asin(Math.max(-1, Math.min(1, s[1]))) * 180 / Math.PI, azimuthDeg: (Math.atan2(s[0], -s[2]) * 180 / Math.PI + 360) % 360 }
+export function sunAt(w: World, x: number, z: number, timeOfDay: number, epochMs?: number): { x: number; y: number; z: number; localHour: number; elevationDeg: number; azimuthDeg: number } {
+  const s = skyAt(w, x, z, timeOfDay, epochMs)
+  return { x: s.sun.dir[0], y: s.sun.dir[1], z: s.sun.dir[2], localHour: s.localHour, elevationDeg: s.sun.elevationDeg, azimuthDeg: s.sun.azimuthDeg }
 }
 
 /** The `sun.timeOfDay` that gives local hour `hour` at x (README "Sun and sky"). */

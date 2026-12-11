@@ -62,3 +62,19 @@ test('each launch ramp lip lies on the drawn deck', () => {
   }
   assert.ok(rampLanding(archipelago, {}).some(c => c.metrics.dryLandings > 0))
 })
+
+// Bug caught: an azimuth or longitude sign error, so the "sunrise ahead" shot has the sun behind or high.
+test('a sunrise dive has a low rising sun ahead of its camera, on the line to the landmark', async () => {
+  const { sunriseDive } = await load('./queries-sky.ts')
+  const { skyAt } = await load('./sky.ts')
+  const rows = sunriseDive(archipelago, { top: 2 })
+  assert.ok(rows.length > 0)
+  for (const c of rows) {
+    const [cx, , cz] = c.camera.position, [lx, , lz] = c.camera.aim
+    const s = skyAt(archipelago, cx, cz, c.timeOfDay).sun
+    assert.ok(s.elevationDeg >= 0.9 && s.elevationDeg <= 8.1, `sun ${s.elevationDeg}`)
+    assert.ok(skyAt(archipelago, cx, cz, c.timeOfDay + 0.1).sun.elevationDeg > s.elevationDeg, 'rising')
+    const toL = (Math.atan2(lx - cx, -(lz - cz)) * 180 / Math.PI + 360) % 360
+    assert.ok(Math.abs(((toL - s.azimuthDeg) % 360 + 540) % 360 - 180) < 13)
+  }
+})

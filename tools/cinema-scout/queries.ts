@@ -8,6 +8,7 @@ import { nearestStructure, ramps, structures, type Structure } from './structure
 import { PointGrid, scenery, sunAt, timeOfDayFor, type Mushroom } from './scenery'
 import { backdrop, lineOfSight, structuresInView, sunlit, viewDistance, type Camera } from './view'
 import { meadowDensity } from './meadow'
+import { orbitPullAway, ridge, sunriseDive } from './queries-sky'
 
 export interface Candidate {
   rank: number
@@ -495,6 +496,9 @@ export const QUERIES: Record<string, { run: (w: World, o: QueryOptions) => Candi
   ramp: { run: rampLanding, about: 'launch ramps with dry landing zones, launch heading and landing per speed' },
   meadow: { run: meadow, about: 'a flowery meadow with distant hills and no structure within --clear metres' },
   mushroom: { run: mushroomHop, about: 'a small rise that lands a buggy on a giant mushroom cap' },
+  ridge: { run: (w, o) => ridge(w, o), about: 'a drivable hilltop or ridge to stop on, sun on the camera side, a tall distant backdrop with depth' },
+  sunrise: { run: (w, o) => sunriseDive(w, o), about: 'a jet dive toward a landmark (--landmark, --distance) with a low sun ahead along the whole path' },
+  orbit: { run: (w, o) => orbitPullAway(w, o), about: 'an orbit pull-away climbing above a beach: heading and pitch that frame the sun and neighbouring planets' },
 }
 export type { Mushroom, Structure }
 export { headingOf }

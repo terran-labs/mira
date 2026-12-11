@@ -41,10 +41,25 @@ Query options: `shelf` takes `--width 6 --length 50 --minDepth 3 --maxDepth 6 --
 --reach 90`. Every query takes `--top`, `--fov`, `--spacing` and `--allowStructures 1`.
 `--param id=value` sets a registry value before generation, as a scene's `world.params` does.
 
+## Sky and terrain queries for the remaining shots
+
+```sh
+npx tsx tools/cinema-scout/scout.ts ridge   --world alpine --seed 7 --hour 16          # a top to stop on, sun behind the camera, tall far backdrop
+npx tsx tools/cinema-scout/scout.ts sunrise --world archipelago --seed 7 --landmark monument --distance 500 [--evening 1]
+npx tsx tools/cinema-scout/scout.ts orbit   --world archipelago --seed 7 [--hour 18.5] [--climb 150]
+```
+
+The sun and the celestial bodies come from the game's ephemeris (`sky.ts`, `surfaceSky`) at the
+capture's epoch, as seen from the camera. The game reads the local hour at the camera's x, and
+the hour moves 24 h across one tile width, so a camera that chases a jet 300 m east sees the sun
+move about 45 deg. `sunrise` therefore places a fixed camera behind the jet's start, and it
+reports where the sun would be if the camera chased instead. Each result's `metrics.settings`
+lists the registry values and scene fields that change it. Use `--channel beta` to scout a
+world with the beta channel's defaults; some worlds differ outright.
+
 ## Known limits
 
-- The sun ignores the ephemeris's seasonal declination, so its elevation can be off by a few
-  degrees depending on the capture epoch.
+- The sun and bodies are for the capture's default epoch unless a query is given another.
 - Water depth uses the surface at rest. Waves move it by up to about a metre.
 - Flowers skip the thinning at arch piers, cave mouths, lava banks and the spawn pad's feather,
   so they are slightly overstated there.
