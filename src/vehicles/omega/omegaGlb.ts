@@ -1,11 +1,6 @@
 /**
- * The Omega's sculpted Class-A continuous manifold meshes (issue 451): one shared texture-free
- * base GLB (`omega-base.glb`) plus lightweight config-delta GLBs (`omega-delta-{offroad,tracks,6x6}.glb`)
- * under public/models/vehicles/, drawn in the browser in place of the box build of omegaBody.ts,
- * which stays as the headless fallback (and what shows until a file arrives).
- *
- * The files are baked in the game's frame (+X right, +Y up, -Z forward, origin 0.95 m above
- * the ground, OMEGA.groundY) with every node at the top level, unrotated:
+ * Named geometry shared by the generated Omega base and its authored configuration deltas.
+ * Meshes use the game's frame (+X right, +Y up, -Z forward, origin 0.95 m above ground).
  *   omega-body             the config's watertight Class-A exterior shell, roof frame, flares & trim
  *   omega-shared-front     shared lightbar, grille, skid, cowl, mirrors, pillars & welded cabin tub
  *   omega-shared-rear      shared tail lamps, D-pillars, tailgate trim, spare cover & hitch (shifted +1.30 m Z on 6x6)
@@ -21,20 +16,9 @@
 import * as T from 'three/webgpu'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 
-/** Shared base file carrying interior cabin, lamps, mirrors, Sky Panels, glass, steering, road wheel & Standard body. */
-export const OMEGA_BASE_GLB = '/models/vehicles/omega-base.glb'
-
-/** Optional per-build config-delta GLB composed on top of `OMEGA_BASE_GLB` (Standard lives inside base). */
+/** Configuration geometry composed with the stock procedural base. */
 export const OMEGA_DELTA_GLBS: Readonly<Record<number, string | null>> = {
   0: null,
-  1: '/models/vehicles/omega-delta-offroad.glb',
-  2: '/models/vehicles/omega-delta-tracks.glb',
-  3: '/models/vehicles/omega-delta-6x6.glb',
-}
-
-/** Primary file per build (allowlisted by tools/runtime-assets-check.mjs's vehicle model pattern). */
-export const OMEGA_GLBS: Readonly<Record<number, string>> = {
-  0: OMEGA_BASE_GLB,
   1: '/models/vehicles/omega-delta-offroad.glb',
   2: '/models/vehicles/omega-delta-tracks.glb',
   3: '/models/vehicles/omega-delta-6x6.glb',
@@ -43,13 +27,7 @@ export const OMEGA_GLBS: Readonly<Record<number, string>> = {
 /** Rear hardware shift (+Z in game frame) applied to `omega-shared-rear` and `omega-drop-glass-back` on 6x6 Leviathan. */
 export const OMEGA_6X6_REAR_SHIFT_Z = 1.30
 
-export function omegaGlbUrl(build: number): string { return OMEGA_GLBS[build] ?? OMEGA_BASE_GLB }
 export function omegaDeltaGlbUrl(build: number): string | null { return OMEGA_DELTA_GLBS[build] ?? null }
-export function omegaGlbUrls(build: number): readonly string[] {
-  const delta = omegaDeltaGlbUrl(build)
-  return delta ? [OMEGA_BASE_GLB, delta] : [OMEGA_BASE_GLB]
-}
-
 /** Every material name the files use; OmegaBody maps each one. */
 export const OMEGA_GLB_MATERIALS = [
   'paint', 'accent', 'gloss', 'matte', 'silver', 'glass', 'head', 'amber', 'fog', 'tail', 'cabin', 'seat', 'tyre', 'wheel',
@@ -125,7 +103,7 @@ export function omegaGlbNodes(baseScene: T.Object3D, deltaScene?: T.Object3D | n
  * A copy of `node`'s meshes in `parent`'s frame (the file's scene), each on the material `map`
  * gives its name. Geometry is cloned, so the shared parsed file is never changed.
  */
-export function bakeGlbNode(node: T.Object3D, map: (name: string) => T.Material, name: string, offsetZ = 0): T.Group {
+export function bakeGlbNode(node: T.Object3D, map: ((name: string) => T.Material) | null, name: string, offsetZ = 0): T.Group {
   const group = new T.Group()
   group.name = name
   node.updateWorldMatrix(true, true)
@@ -137,7 +115,7 @@ export function bakeGlbNode(node: T.Object3D, map: (name: string) => T.Material,
     const geometry = o.geometry.clone()
     geometry.applyMatrix4(local.multiplyMatrices(inverse, o.matrixWorld))
     if (offsetZ !== 0) geometry.translate(0, 0, offsetZ)
-    const mesh = new T.Mesh(geometry, map(source?.name ?? ''))
+    const mesh = new T.Mesh(geometry, map ? map(source.name) : source)
     mesh.name = `${name}:${source?.name ?? ''}`
     group.add(mesh)
   })

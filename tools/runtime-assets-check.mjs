@@ -53,7 +53,7 @@ export const ALLOWLIST = [
   // GLB meshes for Cyber (#450) and Omega (#451) under public/models/vehicles/, with strictly zero
   // embedded images/textures (all materials and textures remain 100% procedural showroom PBR).
   // Held by tests/ops/runtime-assets.test.ts. All other models stay forbidden.
-  { kind: 'model', pattern: /^\/models\/vehicles\/(cyber|omega)[^/]*\.glb$/, why: 'Owner-authorized Cyber and Omega geometry-only vehicle GLB meshes (procedural textures only, 8 Dec 2026)', term: 'dated 2026-12-08' },
+  { kind: 'model', pattern: /^\/models\/vehicles\/(?:cyber[^/]*|omega-delta-(?:offroad|tracks|6x6))\.glb$/, why: 'Owner-authorized Cyber and Omega geometry-only vehicle GLB meshes (procedural textures only, 8 Dec 2026)', term: 'dated 2026-12-08' },
   // Permanent. Desktop Chrome itself fetches the apple-touch-icon named by the <link> tag in
   // index.html (resource type "other": the browser, not game code). The owner's brief accepts
   // icon link tags. It still costs that visitor 42 KB, so it stays visible in the report.

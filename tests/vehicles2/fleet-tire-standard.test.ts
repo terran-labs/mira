@@ -8,6 +8,7 @@
  *     buttress lugs strictly on the outer sidewall shoulder while keeping a smooth crown.
  *   - Distant LOD1 and LOD2 builds drop all lug geometry to plain smooth wheels or cylinders.
  */
+import { stockOmegaBase } from '../../src/vehicles/omega/stockBase'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -155,7 +156,7 @@ describe('Fleet-Wide Tire Standard (Option A Hybrid)', () => {
 
   it('enforces Option A Hybrid on shipped Omega GLB wheels (smooth Standard, macro-shoulder Behemoth, lug-free LODs)', async () => {
     const [baseGltf, offroadGltf] = await Promise.all([
-      parseGlb('/models/vehicles/omega-base.glb'),
+      { scene: stockOmegaBase() },
       parseGlb('/models/vehicles/omega-delta-offroad.glb'),
     ])
     const roadWheel = baseGltf.scene.getObjectByName('omega-wheel')!

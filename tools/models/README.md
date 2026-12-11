@@ -1,8 +1,7 @@
 # Original vehicle models
 
-Source material, not game assets. Since 16 November 2026 every vehicle is generated in code
-and the game loads no model; these files moved here from `public/models` so the production
-build never copies them (Vite copies only `public/`). Developer tools read them: the buggy
+These files preserve vehicle source geometry outside the published build. Vite copies static
+files from `public/`. Developer tools read the originals here, including the buggy
 comparison harness (`tools/buggy-fit`) and two vehicle lab exhibits served by the dev server.
 `buggy-boxarm.glb` is the Box arm body built by `tools/buggy-bodies` from `buggy.glb`.
 
@@ -97,3 +96,6 @@ segments to 1 x 0.9 x 2.2 m. The tread map is generated at run time
 (`createTreadMap` in `src/vehicles/effects/maps.ts`) after the original
 `Vehicles/Tank/Components/Materials/TankTrack.png`, which is no longer shipped; its UV
 offset follows contact speed. This is the legacy Mars Explorer tank, not a recovered Mira vehicle.
+
+The authored `omega-base.glb` is the comparison control for the procedural Omega base.
+It contains the stock body, front and rear hardware, glass, roof, steering, road wheel and both distant meshes.

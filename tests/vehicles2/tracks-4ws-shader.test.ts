@@ -3,6 +3,7 @@
  * mounting across Cyber (#450) and Omega (#451), and chamfer-a +/-15 deg all-4-tracks steering
  * (counter-phase turning + 4-track diagonal crab walk).
  */
+import { stockOmegaBase } from '../../src/vehicles/omega/stockBase'
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -23,7 +24,7 @@ import { CYBER_CRAB } from '../../src/vehicles/accessories'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA } from '../../src/vehicles/omega/omegaBody'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
-import { OMEGA_BASE_GLB, OMEGA_DELTA_GLBS } from '../../src/vehicles/omega/omegaGlb'
+import { OMEGA_DELTA_GLBS } from '../../src/vehicles/omega/omegaGlb'
 import { POD_RADIUS } from '../../src/vehicles/omega/omegaWheels'
 import { harness } from './harness'
 
@@ -89,7 +90,7 @@ describe('Shared GLB track pod mounting across Cyber and Omega', () => {
     const [cyberBase, cyberTracksDelta, omegaBase, omegaTracksDelta, trackPod] = await Promise.all([
       parseGlb(CYBER_BASE_GLB),
       parseGlb(cyberDeltaGlbUrl(CYBER_CONFIG.tracks)!),
-      parseGlb(OMEGA_BASE_GLB),
+      { scene: stockOmegaBase() },
       parseGlb(OMEGA_DELTA_GLBS[2]!),
       parseGlb(SHARED_TRACK_POD_GLB),
     ])
