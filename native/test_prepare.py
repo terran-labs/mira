@@ -23,10 +23,10 @@ class InstallerConfigs(unittest.TestCase):
             root = Path(temp) / "native"
             (root / "windows").mkdir(parents=True)
             (root / "linux").mkdir()
-            brand = root.parent / "public/brand"
+            brand = root.parent / "tools/brand/originals"
             brand.mkdir(parents=True)
             shutil.copy(prepare.ROOT / "channels.json", root)
-            shutil.copy(prepare.ROOT.parent / "public/brand/mira3-icon-512.png", brand)
+            shutil.copy(prepare.ROOT.parent / "tools/brand/originals/mira3-icon-512.png", brand)
             with patch.object(prepare, "ROOT", root):
                 icons = []
                 for channel, c in json.loads((root / "channels.json").read_text()).items():

@@ -8,31 +8,21 @@
  *     buttress lugs strictly on the outer sidewall shoulder while keeping a smooth crown.
  *   - Distant LOD1 and LOD2 builds drop all lug geometry to plain smooth wheels or cylinders.
  */
-import fs from 'node:fs'
-import path from 'node:path'
+import { omegaVariant } from '../../src/vehicles/omega/omegaVariant'
+import { stockOmegaBase } from '../../src/vehicles/omega/stockBase'
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { distantBuggyBody, smoothBuggyWheel } from '../../src/vehicles/skins/buggyGeometry'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { roleOf, setRole, setTyreBumpScale, tyreBumpScale } from '../../src/vehicles/skins/showroom'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import { OmegaWheels } from '../../src/vehicles/omega/omegaWheels'
 import { CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
-import { CYBER_BASE_GLB, CyberSkin, cyberDeltaGlbUrl, cyberWheelKind } from '../../src/vehicles/cyber/CyberSkin'
+import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
+import { CyberSkin, cyberWheelKind } from '../../src/vehicles/cyber/CyberSkin'
 import { buildAeroWheel, buildBajaWheel } from '../../src/vehicles/cyber/cyberWheels'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE } from '../../src/vehicles/cyber/shape'
-
-const PUBLIC_ROOT = path.resolve(__dirname, '../../public')
-const loader = new GLTFLoader()
-
-function parseGlb(publicUrl: string): Promise<GLTF> {
-  const filePath = path.join(PUBLIC_ROOT, publicUrl.replace(/^\//, ''))
-  const buf = fs.readFileSync(filePath)
-  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
-  return new Promise((resolve, reject) => loader.parse(ab, '', resolve, reject))
-}
 
 interface TyreStats {
   triangles: number
@@ -153,13 +143,10 @@ describe('Fleet-Wide Tire Standard (Option A Hybrid)', () => {
     expect(countTriangles(farBody)).toBeLessThanOrEqual(500)
   })
 
-  it('enforces Option A Hybrid on shipped Omega GLB wheels (smooth Standard, macro-shoulder Behemoth, lug-free LODs)', async () => {
-    const [baseGltf, offroadGltf] = await Promise.all([
-      parseGlb('/models/vehicles/omega-base.glb'),
-      parseGlb('/models/vehicles/omega-delta-offroad.glb'),
-    ])
-    const roadWheel = baseGltf.scene.getObjectByName('omega-wheel')!
-    const hybridWheel = offroadGltf.scene.getObjectByName('omega-wheel')!
+  it('enforces Option A Hybrid on generated Omega wheels (smooth Standard, macro-shoulder Behemoth, lug-free LODs)', () => {
+    const offroad = omegaVariant(1)
+    const roadWheel = stockOmegaBase().getObjectByName('omega-wheel')!
+    const hybridWheel = offroad.getObjectByName('omega-wheel')!
     const isTyre = (m: THREE.Mesh) => (m.material as THREE.Material)?.name === 'tyre'
 
     const road = measureTyre(roadWheel, isTyre)
@@ -175,21 +162,23 @@ describe('Fleet-Wide Tire Standard (Option A Hybrid)', () => {
     expect(hybrid.shoulderCount).toBeGreaterThan(road.shoulderCount * 2)
 
     // Bug caught: Omega LOD1/LOD2 carry heavy tire lug geometry instead of plain cylinders.
-    expect(countTriangles(offroadGltf.scene.getObjectByName('omega-lod1')!)).toBeLessThanOrEqual(3000)
-    expect(countTriangles(offroadGltf.scene.getObjectByName('omega-lod2')!)).toBeLessThanOrEqual(750)
+    expect(countTriangles(offroad.getObjectByName('omega-lod1')!)).toBeLessThanOrEqual(3000)
+    expect(countTriangles(offroad.getObjectByName('omega-lod2')!)).toBeLessThanOrEqual(750)
   })
 
-  it('enforces Option A Hybrid on shipped Cyber GLB wheels (smooth Standard, macro-shoulder Behemoth & Leviathan, plain LODs)', async () => {
+  it('enforces Option A Hybrid on generated Cyber wheels (smooth Standard, macro-shoulder Behemoth & Leviathan, plain LODs)', async () => {
     expect(cyberWheelKind(CYBER_CONFIG.standard)).toBe('aero')
     expect(cyberWheelKind(CYBER_CONFIG.knobby)).toBe('baja')
     expect(cyberWheelKind(CYBER_CONFIG.leviathan)).toBe('baja')
 
-    const [baseGltf, behemothGltf] = await Promise.all([
-      parseGlb(CYBER_BASE_GLB),
-      parseGlb(cyberDeltaGlbUrl(CYBER_CONFIG.knobby)!),
+    const [[standard], [base, delta, behemothWheels], [, , leviathanWheels]] = await Promise.all([
+      loadCyberShape(CYBER_CONFIG.standard),
+      loadCyberShape(CYBER_CONFIG.knobby),
+      loadCyberShape(CYBER_CONFIG.leviathan),
     ])
-    const roadWheel = baseGltf.scene.getObjectByName('Wheel_Spin')!
-    const hybridWheel = behemothGltf.scene.getObjectByName('Wheel_Spin')!
+    expect(leviathanWheels).toBe(behemothWheels)
+    const roadWheel = standard.getObjectByName('Wheel_Spin')!
+    const hybridWheel = behemothWheels!.getObjectByName('Wheel_Spin')!
     const isTyre = (m: THREE.Mesh) => (m.material as THREE.Material)?.name === 'CyberTyre'
 
     const road = measureTyre(roadWheel, isTyre)
@@ -206,7 +195,7 @@ describe('Fleet-Wide Tire Standard (Option A Hybrid)', () => {
 
     // Bug caught: Cyber LOD1/LOD2 keep full-detail wheels visible or blow their triangle budgets.
     const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.knobby)
-    skin.attachGlbAssets(baseGltf.scene, behemothGltf.scene, behemothGltf.scene)
+    skin.attachGlbAssets(base, behemothWheels!, delta)
     const lod1 = skin.object.getObjectByName('cyber-lod1')!
     const lod2 = skin.object.getObjectByName('cyber-lod2')!
     expect(countTriangles(lod1)).toBeLessThanOrEqual(3000)

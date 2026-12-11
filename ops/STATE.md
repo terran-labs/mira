@@ -1,6 +1,6 @@
 # Orchestrator state
 
-Last verified: 2026-11-30 10:20 PST, by the Orchestrator. A replacement resumes from here.
+Production release verified on 11 December 2026 at 12:03 PM PST. The lane notes below are from the previous state record.
 
 ## Authority
 
@@ -13,7 +13,9 @@ for two minutes). A failed live check rolls back by itself; then stop and report
 
 ## Production
 
-Live: v26.11.3006 (release-3006, promoted from beta 20261130-093707-59f0c555 on the owner's approval of 30 November for this batch: "Once you've truly implemented and tested everything, then yes, you are authorized for a new production promotion." Now spent. Everything since 2807 across 26 betas, including underwater headlights and grapples, buggy water and roof grip, lobby twins and overflow rooms (off by default), universe lifecycle, 12-vehicle cap, touch gear switcher, Zorb lights and minimap dots, water emergence splash, scroll header rules, wet lens drops off, jet thrust-vectored loops and hover momentum, accent thrust, dramatic tunable ripples and ripple-carried wakes, soft shoreline, nested World panel, steady stars), source 59f0c555,
+Mira v26.12.1100 has served https://mira.cc/ since 12:03 PM PST on 11 December 2026. Release 3404 promoted frozen beta `20261211-091848-392d2e3de` on the owner's approval, “Promote v26.12.1100”. Source commit `392d2e3de73e2ca0b8ab1f0e0a1946cccb917e8f` and Worker version `865d313d-8834-4aff-837d-648ac0a470f8`. All seven production gates passed, both public addresses passed seven smoke checks each, and the frozen version was verified in R2. The previous production release was v26.12.923.
+
+Previous state record: v26.11.3006 (release-3006, promoted from beta 20261130-093707-59f0c555 on the owner's approval of 30 November for this batch: "Once you've truly implemented and tested everything, then yes, you are authorized for a new production promotion." Now spent. Everything since 2807 across 26 betas, including underwater headlights and grapples, buggy water and roof grip, lobby twins and overflow rooms (off by default), universe lifecycle, 12-vehicle cap, touch gear switcher, Zorb lights and minimap dots, water emergence splash, scroll header rules, wet lens drops off, jet thrust-vectored loops and hover momentum, accent thrust, dramatic tunable ripples and ripple-carried wakes, soft shoreline, nested World panel, steady stars), source 59f0c555,
 frozen copy 20261130-093707-59f0c555, Worker version 419f8347, at https://mira.cc/ since 30 November 10:10 PST. Betas 2900 to 3005 were folded in.
 The game is Mira from v26.11.2300 (LAST_SYN3H_VERSION v26.11.2206; notes heading "## Mira vX"). Kept named syn3h on
 purpose: the Worker, its workers.dev addresses, the Durable Object, the R2 bucket, x-syn3h-version, the token path,

@@ -1,0 +1,482 @@
+import { StockParts, type Point } from './stockGeometry'
+import { dIn, hermite, quarterBulge, xPlan } from './stockShell'
+import { glassX, planSweep, stockCrown } from './stockTrim'
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+const steps = (n: number) => Array.from({ length: n }, (_, i) => i / (n - 1))
+const sides = [-1, 1]
+const quarterTop = (y: number) => {
+  const t = Math.max(0, Math.min(1, (-1 - y) / 0.32))
+  return mix(0.465, 0.53, t * t * (3 - 2 * t))
+}
+
+function lights(p: StockParts) {
+  const bar = 0.143
+  const flush = (side: number, y: number) => [side * (xPlan(y) - (xPlan(y) > 0.571 ? dIn(bar) : 0)), y]
+  const corner = [2.15, 2.2, 2.25, 2.3, 2.35, 2.41].map((y) => flush(1, y))
+  planSweep(
+    p,
+    'gloss',
+    [
+      ...corner,
+      ...corner
+        .slice()
+        .reverse()
+        .map(([x, y]) => [-x, y]),
+    ],
+    [
+      [0, 0.05],
+      [0, 0.076],
+      [0.045, 0.076],
+      [0.045, 0.21],
+      [0, 0.21],
+      [0, 0.236],
+      [0.085, 0.236],
+      [0.085, 0.05],
+    ],
+    20,
+  )
+  const letters = [
+    ['#####', '#...#', '#...#', '#...#', '#####'],
+    ['#...#', '##.##', '#.#.#', '#...#', '#...#'],
+    ['#####', '#....', '####.', '#....', '#####'],
+    ['#####', '#....', '#.###', '#...#', '#####'],
+    ['#####', '#...#', '#####', '#...#', '#...#'],
+  ]
+  for (const [i, rows] of letters.entries()) {
+    const cx = 0.57 - (i + 0.5) * 0.228
+    p.box('silver', [0.216, 0.024, 0.12], [cx, 2.377, bar], 0.005)
+    for (const [r, row] of rows.entries())
+      for (const run of row.matchAll(/#+/g)) {
+        const start = cx + (2.5 - run.index) * 0.013,
+          end = start - run[0].length * 0.013
+        const high = bar + (2.5 - r) * 0.013,
+          low = high - 0.013
+        p.polygon('head', [
+          [end, 2.393, high],
+          [start, 2.393, high],
+          [start, 2.393, low],
+          [end, 2.393, low],
+        ])
+      }
+  }
+  for (const side of sides) {
+    const path = [2.195, 2.25, 2.3, 2.35, 2.385, 2.41].map((y) => flush(side, y))
+    planSweep(
+      p,
+      'silver',
+      path,
+      [
+        [0.021, bar - 0.06],
+        [0.021, bar + 0.06],
+        [0.041, bar + 0.06],
+        [0.041, bar - 0.06],
+      ],
+      20,
+    )
+    planSweep(
+      p,
+      'head',
+      path,
+      [
+        [0.014, bar - 0.026],
+        [0.014, bar + 0.026],
+        [0.021, bar + 0.026],
+        [0.021, bar - 0.026],
+      ],
+      20,
+    )
+    planSweep(
+      p,
+      'amber',
+      [2.154, 2.17, 2.186].map((y) => flush(side, y)),
+      [
+        [0.025, bar - 0.03],
+        [0.025, bar + 0.03],
+        [0.041, bar + 0.03],
+        [0.041, bar - 0.03],
+      ],
+      20,
+    )
+    p.box('silver', [0.39, 0.022, 0.2], [side * 0.395, 2.472, -0.345], 0.006)
+    p.box('matte', [0.1, 0.012, 0.12], [side * 0.51, 2.482, -0.375])
+    // Half-torus hook has open ends buried in the pocket.
+    const points: Point[] = [],
+      faces: number[][] = []
+    for (const t of steps(11))
+      for (let j = 0; j < 8; j++) {
+        const phi = (j * Math.PI) / 4,
+          theta = t * Math.PI,
+          r = 0.04 + 0.016 * Math.cos(phi)
+        points.push([side * 0.51 - r * Math.sin(theta), 2.486 + r * Math.cos(theta), -0.375 + 0.016 * Math.sin(phi)])
+      }
+    for (let k = 0; k < 10; k++)
+      for (let j = 0; j < 8; j++) {
+        const a = k * 8 + j,
+          b = k * 8 + ((j + 1) % 8)
+        faces.push([a + 8, b + 8, b, a])
+      }
+    p.surface('gloss', points, faces)
+    const nx = (side * 0.52) / Math.hypot(0.52, 0.85),
+      ny = 0.85 / Math.hypot(0.52, 0.85)
+    const at = (depth: number, dx: number, dz: number): Point => [
+      side * 0.78 + nx * (depth + 0.016) + dx * ny,
+      2.355 + ny * (depth + 0.016) - dx * nx,
+      -0.13 + dz,
+    ]
+    const turn: Point = [0, 0, -side * Math.atan2(0.52, 0.85)]
+    for (const dz of [-0.045, 0.045]) p.box('gloss', [0.21, 0.022, 0.014], at(0.006, 0, dz), 0, turn)
+    for (const dx of [-0.098, 0.098]) p.box('gloss', [0.014, 0.022, 0.104], at(0.006, dx, 0), 0, turn)
+    p.box('matte', [0.19, 0.008, 0.076], at(-0.004, 0, 0), 0, turn)
+    p.box('fog', [0.15, 0.01, 0.034], at(0.002, 0, 0), 0.003, turn)
+  }
+  p.box('gloss', [0.92, 0.028, 0.018], [0, 2.412, 0.015])
+  p.box('matte', [0.92, 0.014, 0.16], [0, 2.469, -0.13])
+  for (let k = 0; k < 5; k++) p.box('gloss', [0.88, 0.016, 0.012], [0, 2.476, -0.185 + k * 0.028], 0.003)
+  p.box('silver', [1.16, 0.1, 0.028], [0, 2.42, -0.45], 0.008)
+  p.box('silver', [0.86, 0.44, 0.024], [0, 2.24, -0.515], 0.008, [0.28, 0, 0])
+}
+
+function greenhouse(p: StockParts) {
+  const hood = [
+    [1.12, 0.495],
+    [1.3, 0.488],
+    [1.55, 0.47],
+    [1.75, 0.448],
+    [1.95, 0.422],
+    [2.1, 0.39],
+    [2.25, 0.344],
+    [2.35, 0.312],
+    [2.41, 0.292],
+  ] as const
+  const cowl = (y: number) => {
+    const t = (y - 1.135) / 0.515,
+      width = mix(0.5, 0.3, t),
+      z = hermite(hood, y) - 0.044 + 0.016
+    const height = Math.max(0.008, mix(0.49, z + 0.012, t ** 1.15) - z)
+    return { width, z, height }
+  }
+  const rings = steps(10).map((t) => {
+    const y = mix(1.135, 1.65, t),
+      { width: w, z, height: h } = cowl(y)
+    return [
+      [-w - 0.03, -0.01],
+      [-w, 0.55 * h],
+      [-w + 0.05, h],
+      [0, h + 0.007],
+      [w - 0.05, h],
+      [w, 0.55 * h],
+      [w + 0.03, -0.01],
+    ].map(([x, d]): Point => [x, y, z + d])
+  })
+  const faces = [
+      [6, 5, 4, 3, 2, 1, 0],
+      [63, 64, 65, 66, 67, 68, 69],
+    ],
+    roles = ['gloss', 'gloss']
+  for (let k = 0; k < 9; k++)
+    for (let j = 0; j < 6; j++) {
+      const a = k * 7 + j
+      roles.push(j >= 2 && j <= 3 && rings[k][j][1] < 1.38 ? 'matte' : 'gloss')
+      faces.push([a, a + 1, a + 8, a + 7])
+    }
+  p.surface(roles, rings.flat(), faces, 32)
+  for (let k = 0; k < 6; k++) {
+    const y = 1.16 + k * 0.036,
+      { width, z, height } = cowl(y)
+    p.box('gloss', [2 * (width - 0.07), 0.016, 0.014], [0, y, z + height + 0.004], 0.004)
+  }
+  p.box('gloss', [1.76, 0.075, 0.034], [0, 1.116, 0.488], 0.008)
+  for (const x of [-0.56, 0, 0.56]) p.box('matte', [0.46, 0.022, 0.016], [x, 1.09, 0.525], 0, [0.75, 0, 0.05])
+  p.polygon('glass', [
+    [-0.76, 0.715, 0.915],
+    [0.76, 0.715, 0.915],
+    [0.865, 1.12, 0.5],
+    [-0.865, 1.12, 0.5],
+  ])
+  for (const k of [-1, 0, 1]) p.box('amber', [0.085, 0.045, 0.024], [k * 0.2, 0.69, stockCrown(0.69) - 0.007], 0.008, [0.3, 0, 0])
+
+  for (const side of sides) {
+    for (let k = 0; k < 4; k++) {
+      const y = 1.16 + k * 0.048,
+        w = 0.28 - k * 0.035
+      p.box('gloss', [w, 0.026, 0.012], [side * (0.885 - w * 0.5), y, hermite(hood, y) + 0.005], 0.004)
+    }
+    p.rings(
+      'gloss',
+      steps(7).map((t) => {
+        const z = mix(0.455, 0.933, t),
+          ys = mix(1.12, 0.715, t),
+          yr = mix(0.812, 0.652, t),
+          x = glassX(z) + 0.014,
+          w = mix(0.865, 0.76, t)
+        return [
+          [x, yr],
+          [x, ys + 0.038 - 0.02 * t],
+          [w + 0.022, ys + 0.016],
+          [w - 0.032, ys + 0.008],
+          [x - 0.055, yr],
+        ].map(([xx, y]): Point => [side * xx, y, z])
+      }),
+      40,
+    )
+    const slab = (outline: number[][]) =>
+      p.rings(
+        'gloss',
+        [0.012, -0.026].map((dx) => outline.map(([y, z]): Point => [side * (glassX(z) + dx), y, z])),
+        40,
+      )
+    slab([
+      [-0.165, 0.457],
+      [-0.165, stockCrown(-0.165) - 0.09],
+      [-0.275, stockCrown(-0.275) - 0.09],
+      [-0.275, 0.457],
+    ])
+    slab([
+      [-0.96, stockCrown(-0.96) - 0.09],
+      ...steps(7).map((t) => {
+        const y = mix(-0.985, -1.335, t)
+        return [y, quarterTop(y) - 0.008]
+      }),
+      [-1.335, stockCrown(-1.335) - 0.09],
+    ])
+    p.rings(
+      'gloss',
+      steps(13).map((t) => {
+        const y = mix(0.82, -1.34, t),
+          z = y > -0.99 ? 0.465 : quarterTop(y)
+        return [
+          [0, -0.008],
+          [0.048, -0.008],
+          [0.048, 0.008],
+          [0, 0.014],
+        ].map(([u, v]): Point => [side * (glassX(z) + 0.004 + u), y, z + v])
+      }),
+      40,
+    )
+
+    const x = side * 1.07
+    p.roundedBox('paint', [0.22, 0.115, 0.135], [x, 0.67, 0.5525], 0.018)
+    p.roundedBox('gloss', [0.22, 0.115, 0.07], [x, 0.67, 0.452], 0.012)
+    p.box('glass', [0.205, 0.006, 0.022], [x, 0.7305, 0.49])
+    for (const dz of [-0.093, 0.093]) p.box('gloss', [0.22, 0.025, 0.014], [x, 0.6, 0.52 + dz])
+    for (const dx of [-0.103, 0.103]) p.box('gloss', [0.014, 0.025, 0.2], [x + dx, 0.6, 0.52])
+    p.box('mirror', [0.194, 0.005, 0.174], [x, 0.61, 0.52])
+    const foot = side * (1.01 - dIn(0.33)),
+      dx = side * 0.99 - foot,
+      dy = -0.0275,
+      dz = 0.1
+    p.box('gloss', [0.05, 0.06, Math.hypot(dx, dy, dz) + 0.03], [(side * 0.99 + foot) / 2, 0.69625, 0.38], 0.012, [
+      -Math.atan2(dy, dz),
+      Math.atan2(dx, dz),
+      0,
+    ])
+    for (const y of [0.05, -0.81]) p.box('paint', [0.014, 0.19, 0.034], [side * (1.025 - dIn(0.145)), y, 0.145], 0.004)
+  }
+}
+
+function interior(p: StockParts) {
+  const floor = -0.525,
+    top = 0.457,
+    inner = top - ((top - floor) * 0.5 * 1.45 - 0.055)
+  const tub = [
+    [-0.785, -2.28, 1.06, floor],
+    [-0.785, -2.28, 1.06, top],
+    [-0.73, -2.225, 1.005, inner],
+  ].map(([x, back, front, z]) =>
+    [
+      [x, back],
+      [-x, back],
+      [-x, front],
+      [x, front],
+    ].map(([xx, y]): Point => [xx, y, z]),
+  )
+  p.rings('cabin', tub)
+  p.box('matte', [1.04, 1.32, 0.68], [0, 1.68, -0.14])
+  p.box('cabin', [1.53, 0.52, 0.32], [0, 0.79, 0.28], 0.04)
+  p.box('bronze', [0.6, 0.012, 0.026], [0.47, 0.536, 0.34])
+  p.box('trimlight', [0.64, 0.012, 0.075], [0.47, 0.537, 0.275])
+  for (const x of [-0.715, 0.715]) p.box('bronze', [0.05, 0.014, 0.17], [x, 0.535, 0.32])
+  for (const [x, w, h, z] of [
+    [-0.45, 0.31, 0.135, 0.405],
+    [0, 0.4, 0.215, 0.395],
+  ]) {
+    p.box('gloss', [w, 0.03, h], [x, 0.51, z], 0.008, [-0.1, 0, 0])
+    p.box('screen', [w - 0.035, 0.004, h - 0.035], [x, 0.493, z + 0.0015], 0, [-0.1, 0, 0])
+  }
+  p.box('gloss', [0.36, 0.06, 0.05], [0, 0.52, 0.24])
+  p.box('silver', [0.32, 0.01, 0.012], [0, 0.488, 0.245])
+  p.box('cabin', [0.3, 1.1, 0.42], [0, 0, -0.08], 0.03)
+  p.box('trimlight', [0.2, 0.42, 0.012], [0, 0.2, 0.134])
+  p.box('gloss', [0.065, 0.11, 0.075], [-0.03, -0.08, 0.165], 0.015)
+  p.box('cabin', [0.2, 0.55, 0.25], [0, -1.05, -0.16])
+  p.box('gloss', [0.25, 0.025, 0.065], [0, 0.6, stockCrown(0.6) - 0.1])
+  for (const side of sides) {
+    for (const [y, l] of [
+      [0.05, 0.92],
+      [-0.72, 0.86],
+    ]) {
+      p.box('trimlight', [0.022, l, 0.26], [side * 0.72, y, 0.275])
+      p.box('seat', [0.085, l * 0.72, 0.055], [side * 0.685, y - 0.04, 0.155], 0.015)
+    }
+    p.box('cabin', [0.03, 0.03, 0.2], [side * 0.685, 0.8, 0.625], 0, [0.55, 0, 0])
+    for (const [x, y, w] of [
+      [side * 0.45, -0.22, 0.52],
+      [side * 0.3, -1.17, 0.36],
+    ]) {
+      p.box('seat', [w, 0.52, 0.13], [x, y + 0.05, -0.2], 0.04)
+      p.box('seat', [w - 0.02, 0.12, 0.62], [x, y - 0.26, 0.13], 0.04, [-0.13, 0, 0])
+      p.box('seat', [0.25, 0.09, 0.17], [x, y - 0.31, 0.55], 0.03, [-0.13, 0, 0])
+      p.box('trimlight', [w - 0.22, 0.4, 0.012], [x, y + 0.06, -0.131])
+      p.box('trimlight', [w - 0.24, 0.012, 0.42], [x, y - 0.198, 0.11], 0, [-0.13, 0, 0])
+      p.box('bronze', [0.07, 0.012, 0.022], [x, y - 0.232, 0.375], 0, [-0.13, 0, 0])
+    }
+  }
+}
+
+export function buildStockFront() {
+  const parts = new StockParts(true)
+  lights(parts)
+  greenhouse(parts)
+  interior(parts)
+  const group = parts.build()
+  group.name = 'omega-shared-front'
+  return group
+}
+
+function buildStockRear() {
+  const p = new StockParts()
+  const rear = -2.495,
+    gate = rear + 0.105,
+    spoiler = rear + 0.345,
+    quarter = rear + 0.395,
+    end = gate + 0.085
+  p.box('gloss', [1.44, 0.1, 0.02], [0, gate + 0.05, 0.522])
+  p.box('gloss', [1.48, 0.04, 0.075], [0, spoiler + 0.02, 0.87])
+  p.box('accent', [1.14, 0.06, 0.18], [0, gate + 0.02, -0.18])
+  p.box('gloss', [0.035, 0.032, 0.16], [-0.62, gate - 0.018, 0.22], 0.01)
+  for (const z of [0.02, 0.4]) p.box('gloss', [0.1, 0.036, 0.05], [0.64, gate - 0.018, z], 0.012)
+
+  for (const side of sides) {
+    const width = xPlan(end) + quarterBulge(end),
+      xs = width - dIn(0.25),
+      cx = width - 0.06,
+      cy = gate + 0.06
+    const rx = Math.max(0.03, xs - cx),
+      ry = 0.06
+    const path = [
+      [xs, end, 1, 0],
+      ...steps(7).map((t) => {
+        const c = Math.cos((t * Math.PI) / 2),
+          s = Math.sin((t * Math.PI) / 2)
+        const length = Math.hypot(c / rx, s / ry)
+        return [cx + rx * c, cy - ry * s, c / rx / length, -s / ry / length]
+      }),
+      [(cx + 0.72) / 2, gate, 0, -1],
+      [0.72, gate, 0, -1],
+    ]
+    const section = [
+      [-0.008, 0.02],
+      [-0.008, 0.034],
+      [0.032, 0.034],
+      [0.032, 0.476],
+      [-0.008, 0.476],
+      [-0.008, 0.49],
+      [0.067, 0.49],
+      [0.067, 0.02],
+    ]
+    p.rings(
+      'gloss',
+      path.map(([x, y, nx, ny]) => section.map(([u, z]): Point => [side * (x - nx * u), y - ny * u, z])),
+      28,
+    )
+    for (const z of [0.415, 0.09]) p.box('tail', [0.14, 0.016, 0.026], [side * 0.805, gate - 0.01, z])
+    for (const x of [0.862, 0.748]) p.box('tail', [0.026, 0.016, 0.35], [side * x, gate - 0.01, 0.252])
+    p.box('silver', [0.014, 0.014, 0.24], [side * 0.805, gate - 0.008, 0.252])
+    p.box('tail', [0.016, 0.028, 0.3], [side * (xs + 0.006), end - 0.015, 0.252])
+    p.box('tail', [0.035, 0.022, 0.12], [side * 0.89, rear - 0.006, -0.1], 0.006)
+    p.rings(
+      'gloss',
+      steps(7).map((t) => {
+        const inner: Point[] = [],
+          outer: Point[] = []
+        for (let j = 0; j < 8; j++) {
+          const z = mix(mix(0.53, 0.52, j / 7) - 0.006, j < 4 ? stockCrown(quarter) - 0.091 : stockCrown(spoiler) - 0.045, t)
+          const yb = mix(gate + 0.085, spoiler + 0.012, Math.max(0, Math.min(1, (z - 0.525) / 0.315))) - 0.006
+          const radius = Math.max(0.03, Math.min(0.12, quarter - 0.02 - yb)),
+            xSide = glassX(z) + 0.014
+          const a = ((Math.PI / 2) * (j - 1)) / 6,
+            co = Math.cos(a),
+            si = Math.sin(a)
+          const x = j === 0 ? xSide : 0.69 + (xSide - 0.69) * co,
+            y = j === 0 ? quarter + 0.015 : yb + radius - radius * si
+          let nx = j === 0 ? 1 : co / Math.max(0.01, xSide - 0.69),
+            ny = j === 0 ? 0 : -si / radius
+          const length = Math.hypot(nx, ny)
+          nx /= length
+          ny /= length
+          outer.push([side * x, y, z])
+          inner.push([side * (x - nx * 0.045), y - ny * 0.045, z])
+        }
+        return [...outer, ...inner.reverse()]
+      }),
+      40,
+    )
+  }
+  p.roundedBox('accent', [1.14, 0.24, 0.3], [0, rear + 0.12, -0.33], 0.015)
+  p.box('matte', [1, 0.16, 0.012], [0, rear + 0.1, -0.174])
+  p.box('gloss', [0.075, 0.08, 0.075], [0, rear + 0.02, -0.36], 0.008)
+  p.box('gloss', [0.03, 0.06, 0.06], [0.32, rear + 0.01, -0.36], 0.008)
+  p.box('silver', [1.02, 0.05, 0.12], [0, rear + 0.05, -0.44], 0.018, [0.35, 0, 0])
+  for (const k of [-1, 0, 1]) p.box('tail', [0.085, 0.035, 0.022], [k * 0.2, spoiler + 0.04, stockCrown(spoiler + 0.04) - 0.004], 0.006)
+  const fy = spoiler + 0.22
+  const fin = [
+    [fy + 0.13, stockCrown(fy + 0.13) - 0.02],
+    [fy - 0.01, stockCrown(fy) + 0.072],
+    [fy - 0.03, stockCrown(fy - 0.03) - 0.02],
+  ]
+  p.rings(
+    'gloss',
+    [-0.022, 0.022].map((x) => fin.map(([y, z]): Point => [x, y, z])),
+    180,
+    0.008,
+  )
+  p.box('tail', [0.52, 0.026, 0.022], [0, spoiler - 0.03, stockCrown(spoiler) - 0.045], 0.006)
+  // The two large spare covers have two bevel segments. Ring radii account for
+  // Blender measuring the bevel on each planar face of the faceted cylinder.
+  for (const [role, rad, depth, offset, segments, bevel, round] of [
+    ['gloss', 0.447, 0.3, -0.14, 24, 0.028, true],
+    ['paint', 0.39, 0.05, -0.305, 24, 0.018, true],
+    ['paint', 0.225, 0.03, -0.335, 20, 0.012, false],
+  ] as const) {
+    const half = depth / 2,
+      inset = bevel / Math.cos(Math.PI / segments)
+    const near = [[rad - inset, -half]]
+    if (round) near.push([rad - (1 - Math.SQRT1_2) * inset, -half + (1 - Math.SQRT1_2) * bevel])
+    near.push([rad, -half + bevel])
+    const profile = [
+      ...near,
+      ...near
+        .slice()
+        .reverse()
+        .map(([r, d]) => [r, -d]),
+    ]
+    p.rings(
+      role,
+      profile.map(([r, d]) =>
+        Array.from({ length: segments }, (_, k): Point => {
+          const a = (k * 2 * Math.PI) / segments
+          return [r * Math.sin(a), gate + offset + d, 0.285 + r * Math.cos(a)]
+        }),
+      ),
+    )
+  }
+  p.box('gloss', [0.2, 0.05, 0.3], [0, gate - 0.01, 0.285], 0.01)
+  const group = p.build()
+  group.name = 'omega-shared-rear'
+  return group
+}
+
+export function buildStockHardware() {
+  return [buildStockFront(), buildStockRear()]
+}

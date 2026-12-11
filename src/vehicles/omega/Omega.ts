@@ -21,8 +21,8 @@
  *             registry (omega.turnShare, omega.steerFloor); in the air every wheel reaches its
  *             full lock (#513, omega.airSteerReach).
  *   Stability ChassisStability: roll relief and the tail fin (omega.finCoeff).
- *   Looks     In the browser the body and wheels are the sculpted omega-*.glb meshes (omegaGlb.ts),
- *             mounted when the file arrives over the box build, which headless tests keep.
+ *   Looks     In the browser the procedural body and wheels follow the authored Omega sculpt,
+ *             mounted over the box build when ready. Headless tests keep the box build.
  *             The body takes the player's paint (Neptune Blue until they choose), its lamps
  *             follow the shared headlight level and the brake, and other players see it at
  *             three detail levels. Every build's running gear is kept, hidden, under the
@@ -71,8 +71,8 @@ import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, wheelZ, type OmegaBuild } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
-import { OMEGA_BASE_GLB, loadOmegaGlb, omegaDeltaGlbUrl } from './omegaGlb'
-import { SHARED_TRACK_POD_GLB } from '../trackPod'
+import { loadOmegaGlb } from './omegaGlb'
+import { loadTrackPod } from '../trackPod'
 
 /** The standard build's weight in the game's mass units (the buggy is 30, the tank 241), and in kilograms. */
 export const OMEGA_MASS = 118
@@ -353,22 +353,20 @@ export class Omega extends Vehicle {
       if (this.linkage) this.linkage.object.visible = next === 0
     })
     this.placeWheels(1)
-    const deltaUrl = omegaDeltaGlbUrl(build.id)
     this.sculpting = typeof window === 'undefined'
       ? Promise.resolve(false)
       : Promise.all([
-        loadOmegaGlb(OMEGA_BASE_GLB),
-        deltaUrl ? loadOmegaGlb(deltaUrl) : Promise.resolve(null),
+        import('./stockBase').then(module => module.loadOmegaShape(build.id)),
         build.gear === 'tracks'
-          ? loadOmegaGlb(SHARED_TRACK_POD_GLB).catch(err => {
-            console.warn('Shared track pod GLB failed to load; keeping fallback pod', err)
+          ? loadTrackPod().catch(err => {
+            console.warn('Shared track pod could not be built; keeping fallback pod', err)
             return null
           })
           : Promise.resolve(null),
-      ]).then(([baseGltf, deltaGltf, podGltf]) => {
+      ]).then(([[baseScene, deltaScene], pod]) => {
         if (this.gone) return false
-        // A file missing a node throws before anything is changed, so the box build stays whole.
-        this.mountSculpted(baseGltf.scene, podGltf?.scene, deltaGltf?.scene)
+        // The mount validates required nodes before replacing the fallback.
+        this.mountSculpted(baseScene, pod ?? undefined, deltaScene)
         return true
       }).catch(err => {
         console.warn('Omega mesh failed to load or mount; keeping the box build', err)
@@ -377,10 +375,10 @@ export class Omega extends Vehicle {
   }
 
   /**
-   * Mount parsed modular `omega-base.glb` (+ optional config-delta GLB) over the box build: the
+   * Mount the procedural base and optional configuration delta over the box build: the
    * body's close and distant builds, road/offroad wheels, and (for Tracks) the shared industrial
-   * track-pod GLB when supplied. The showroom comes off first and goes back on after, so every
-   * new surface gets its look. Public so tests can mount files read from disk.
+   * track pod when supplied. The showroom comes off first and goes back on after, so every
+   * new surface gets its look. The vehicle tests exercise the same mount path.
    */
   mountSculpted(baseScene: THREE.Object3D, trackPodScene?: THREE.Object3D, deltaScene?: THREE.Object3D | null): void {
     const mountPodOnly = this.craft.sculpted && this.build.gear === 'tracks' && Boolean(trackPodScene) && !this.gear.hasGlbPods

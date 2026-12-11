@@ -1098,3 +1098,9 @@ export const weatherHorizonBlend = defineParam<number>({
   id: 'weather.horizonBlend', label: 'Balanced horizon blending and aerial depth (preview)',
   group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/** Build the connected court around the primary arrival pad without moving the pad. */
+export const worldArrivalCourt = defineParam<number>({
+  id: 'world.arrivalCourt', label: 'Connected arrival base (preview)',
+  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})

@@ -387,7 +387,7 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   planet tap cancels pending slices. Covered entry finishes unconfirmed looks on the
   destination's actual rendering layout. Since 9 December 2026 (`src/vehicles/swap.ts`),
   covered entry warms only default shader-covering config 0 per vehicle kind (plus the
-  player's active non-zero config) and prefetches vehicle `.glb` meshes in parallel, because
+  player's active non-zero config), because
   alternate in-game builds reuse config 0's exact shaders and materials. Independent player
   vehicles, bot models, gear
   registrations and shield materials share a covered draw. A change of gear or detail on
@@ -410,15 +410,12 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   screen through its flight to the selected planet. Keep the game canvas hidden and its
   loop throttled during that flight. Apply the destination world, join its room and warm its
   graphics once the cloud covers the view. Keep that cover through preparation.
-- **No binary assets in ordinary play, with one dated truck-mesh exception.** Owner's decision,
-  14 November 2026 (`AGENTS.md`, generate it, do not ship it): geometry, shaders and audio are
-  generated. On 8 December 2026 the owner authorized pre-generated geometry-only `.glb` meshes
-  for Cyber (#450) and Omega (#451) under `public/models/vehicles/{cyber,omega}*.glb` with
-  strictly 0 embedded images or textures and 0 Draco WebAssembly decoders (materials and textures
-  stay procedural showroom PBR), enforced by `tools/runtime-assets-check.mjs` and blocking tests
-  (`tests/ops/runtime-assets.test.ts`, `tests/vehicles2/retired-kinds.test.ts`). Switcher
-  selection is gated to authenticated admins (`isVehicleSelectable`) while keeping remote
-  visibility (`isVehicleAvailable`) in shared rooms.
+- **Vehicle geometry is generated in ordinary play and in the laboratory.** Cyber and Omega generate
+  their stock and optional configurations (#610, #611, #616, #617). Laboratory Tracks selection
+  generates the shared mechanical pod on demand (#621). The authored GLBs are archived in
+  `tools/models/`. The runtime asset gate rejects model requests, and
+  `tests/vehicles2/retired-kinds.test.ts` checks the published source tree for model files.
+  Cyber selection is gated to authenticated admins, with remote visibility in shared rooms.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
 
@@ -512,7 +509,7 @@ Enforced today, so a change need not re-prove it:
 - `tools/build-size-check.mjs`, in `tools/release.sh` and `npm run test:tools` (settled owner
   rule, 8 December 2026, `#476`): enforces zero video/gif binaries in deployed `dist/`, total
   deployed `dist/` (excluding `.map` and `v/`) `<= 21.0 MiB` raw and `<= 8.2 MiB` gzip,
-  `<= 1.0 MiB` per `.glb`, `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
+  zero GLBs in the game and laboratory (#622), `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
   other deployed image. Welcome/About stills stay lightweight WebP files loaded only after
   deliberate entry, and external reference meshes stay outside git in `/tmp/`.
 

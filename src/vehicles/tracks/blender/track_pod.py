@@ -5,7 +5,7 @@
 #
 #   blender -b --python src/vehicles/tracks/blender/track_pod.py -- --out <dir> [--install] [--render [--preview-lugs] [--views 1,2,...] [--samples N]]
 #
-# It writes <dir>/track-pod.glb (what the game loads; --install copies it to public/models/vehicles/
+# It writes <dir>/track-pod.glb (authoring reference; --install copies it to tools/models/
 # cyber-wheel-track.glb) and <dir>/track-pod-preview.glb (the same with the tread's lugs stood on the belt as
 # geometry, for whole truck renders by track_stance.py). It refuses to write either if the audit fails.
 #
@@ -498,7 +498,7 @@ def export(path, extra=()):
     print(f'TRACKPOD wrote {path}, {os.path.getsize(path)} bytes, images {len(bpy.data.images)}')
 export(os.path.join(OUT, 'track-pod.glb'))
 if INSTALL:
-    dst = os.path.join(REPO, 'public', 'models', 'vehicles', 'cyber-wheel-track.glb'); shutil.copyfile(os.path.join(OUT, 'track-pod.glb'), dst)
+    dst = os.path.join(REPO, 'tools', 'models', 'cyber-wheel-track.glb'); shutil.copyfile(os.path.join(OUT, 'track-pod.glb'), dst)
     print(f'TRACKPOD installed {dst}')
 
 # The tread for previews only: deep chevron lugs stood on the belt, which the game draws as scrolling relief instead.

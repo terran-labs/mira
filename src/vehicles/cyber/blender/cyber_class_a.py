@@ -2,11 +2,11 @@
 Class-A Continuous Manifold Beveled-Fold Cyber Builder (Issue #450, Step 3).
 
 Generates watertight continuous manifold press-brake folded stainless exoskeleton shells and
-modular Base + Config-Delta texture-free GLBs for all four Cyber builds:
-  - public/models/vehicles/cyber-base.glb            (shared interior, glass, lightbars, thrusters, Standard body/LODs, smooth aero wheel)
-  - public/models/vehicles/cyber-delta-behemoth.glb  (Behemoth wide-arch body/LODs + Rule 10 hybrid macro-shoulder off-road wheel)
-  - public/models/vehicles/cyber-delta-tracks.glb    (Tracks chamfered-arch body/LODs; pairs with shared cyber-wheel-track.glb)
-  - public/models/vehicles/cyber-delta-leviathan.glb (Leviathan 6x6 stretched body/LODs; composes affine-carried base shared parts + hybrid wheel)
+modular texture-free authoring GLBs for all four Cyber builds, archived in tools/models:
+  - cyber-base.glb            (shared interior, glass, lightbars, thrusters, Standard body/LODs, smooth aero wheel)
+  - cyber-delta-behemoth.glb  (Behemoth wide-arch body/LODs + Rule 10 hybrid macro-shoulder off-road wheel)
+  - cyber-delta-tracks.glb    (Tracks chamfered-arch body/LODs; pairs with shared cyber-wheel-track.glb)
+  - cyber-delta-leviathan.glb (Leviathan 6x6 stretched body/LODs; composes affine-carried base shared parts + hybrid wheel)
 
 Strict engineering invariants:
   - Zero third-party reference files, paths, or trade names.
