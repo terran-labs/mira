@@ -11,6 +11,9 @@
  *   follow  lens at an offset from a vehicle, in its heading frame, its full frame or the world
  *   orbit   lens circling a point or a vehicle ("radius", "height", "angle")
  *   track   lens on its own keyed path (fixed or moving), always aimed at a vehicle
+ *   rig     long smooth moves built from layers (cameraRig.ts, issue 619): a spline path timed
+ *           by an eased share of its length, or an orbit or follow of a moving subject; crane
+ *           and dolly on top; a damped look-at; a lens curve; optional handheld drift
  *
  * Interpolation: position-like channels (position, target, offset, aim) run through a
  * Catmull-Rom spline over the key times, at even pace unless a key says `ease`. Field of
@@ -26,6 +29,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { camPathClearance, pathBotSource, type PathSubject } from './cameraPathShared'
+import { parseRig, RigPlayer, type ParsedRig, type RigSpec } from './cameraRig'
 
 export type Vec3 = [number, number, number]
 
@@ -201,16 +205,17 @@ export interface CameraKey {
   /** How the segment from this key to the next is timed. */
   ease?: Ease
 }
-export interface CameraShot {
+export interface CameraShot extends Omit<RigSpec, 'subject'> {
   /** Seconds from the start of the path at which this shot cuts in. Default 0. */
   at?: number
-  type: 'free' | 'follow' | 'orbit' | 'track'
+  type: 'free' | 'follow' | 'orbit' | 'track' | 'rig'
   subject?: SubjectRef
   /** follow and track: frame of `offset` and `aim`. Default 'heading' (the subject's yaw only). */
   frame?: 'heading' | 'vehicle' | 'world'
   /** orbit without a subject: the centre. */
   center?: PointSpec
-  keys: CameraKey[]
+  /** Every type but rig: the keys. A rig shot is described by its layers instead (cameraRig.ts). */
+  keys?: CameraKey[]
 }
 export interface CameraPathSafety {
   /** Keep the lens `clearance` above the ground. Default true. */
@@ -220,7 +225,7 @@ export interface CameraPathSafety {
   /** Metres. Default camera.pathClearance. */
   clearance?: number
 }
-export interface CameraPathSpec {
+export interface CameraPathSpec extends Omit<RigSpec, 'subject'> {
   /** Shots, cut in hard at their `at`. Or give one shot's `type`, `subject`, `keys`... at the top level. */
   shots?: CameraShot[]
   type?: CameraShot['type']
@@ -252,6 +257,8 @@ interface ParsedShot {
   center: Vec3 | null
   vec: Partial<Record<VecChannel, VecTrack>>
   num: Partial<Record<NumChannel, NumTrack>>
+  /** A rig shot's layers (cameraRig.ts); the tracks above are empty. */
+  rig: ParsedRig | null
 }
 export interface ParsedCameraPath {
   shots: ParsedShot[]
@@ -279,22 +286,32 @@ function parseSubject(ref: unknown, where: string): SubjectRef | null {
 export function parseCameraPath(spec: CameraPathSpec, terrain: LandmarkTerrain): ParsedCameraPath {
   if (!spec || typeof spec !== 'object') fail('path', 'expected an object')
   const rawShots: CameraShot[] = Array.isArray(spec.shots) ? spec.shots
+    // A rig at the top level carries all its layers; the other types only these fields.
+    : spec.type === 'rig' ? [{ ...spec, at: 0, type: 'rig' } as CameraShot]
     : spec.type ? [{ at: 0, type: spec.type, subject: spec.subject, frame: spec.frame, center: spec.center, keys: spec.keys ?? [] }]
       : fail('path', 'give "shots", or a single shot\'s "type" and "keys"')
   if (!rawShots.length) fail('path.shots', 'at least one shot')
   const shots: ParsedShot[] = rawShots.map((s, i) => {
     const where = `path.shots[${i}]`
-    if (!['free', 'follow', 'orbit', 'track'].includes(s?.type)) fail(`${where}.type`, 'one of free, follow, orbit, track')
+    if (!['free', 'follow', 'orbit', 'track', 'rig'].includes(s?.type)) fail(`${where}.type`, 'one of free, follow, orbit, track, rig')
     const at = s.at ?? 0
     if (!finite(at) || at < 0) fail(`${where}.at`, 'a time in seconds, 0 or more')
+    if (s.type === 'rig') {
+      const rig = parseRig(s as RigSpec, where, {
+        resolvePoint: (p, w) => resolvePoint(p as PointSpec, terrain, w),
+        parseSubject: (r, w) => parseSubject(r, w),
+      })
+      return { at, end: at + rig.duration, type: 'rig' as const, subject: rig.subject, frame: 'world' as const, center: null, vec: {}, num: {}, rig }
+    }
     if (!Array.isArray(s.keys) || !s.keys.length) fail(`${where}.keys`, 'at least one key')
+    const rawKeys = s.keys
     const subject = parseSubject(s.subject, `${where}.subject`)
     if ((s.type === 'follow' || s.type === 'track') && subject === null) fail(`${where}.subject`, `a ${s.type} shot needs a subject`)
     const frame = s.frame ?? (s.type === 'follow' ? 'heading' : 'world')
     if (!['heading', 'vehicle', 'world'].includes(frame)) fail(`${where}.frame`, 'one of heading, vehicle, world')
     const center = s.center !== undefined ? resolvePoint(s.center, terrain, `${where}.center`) : null
     if (s.type === 'orbit' && !center && subject === null) fail(where, 'an orbit needs a center or a subject')
-    const keys = [...s.keys].map((k, j) => {
+    const keys = [...rawKeys].map((k, j) => {
       if (!k || !finite(k.t) || k.t < 0) fail(`${where}.keys[${j}].t`, 'a time in seconds, 0 or more')
       if (k.ease !== undefined && !EASES.includes(k.ease)) fail(`${where}.keys[${j}].ease`, EASES.join(', '))
       return k
@@ -327,7 +344,7 @@ export function parseCameraPath(spec: CameraPathSpec, terrain: LandmarkTerrain):
     if (s.type === 'track' && !vec.position) fail(where, 'a track shot needs "position" keys')
     if (s.type === 'follow' && !vec.offset) fail(where, 'a follow shot needs "offset" keys')
     if (s.type === 'orbit' && !num.radius) fail(where, 'an orbit needs "radius" keys')
-    return { at, end: at + keys[keys.length - 1].t, type: s.type, subject, frame, center, vec, num }
+    return { at, end: at + keys[keys.length - 1].t, type: s.type, subject, frame, center, vec, num, rig: null }
   }).sort((a, b) => a.at - b.at)
   const last = shots[shots.length - 1]
   const duration = spec.duration ?? Math.max(last.end, last.at)
@@ -411,6 +428,8 @@ export class CameraPathPlayer {
   /** World shift accumulated by a wrapping world's seam (ChaseCamera.shift). */
   private shiftX = 0
   private shiftZ = 0
+  /** A rig shot's smoothing state, one player per rig shot, made when it first plays. */
+  private readonly rigs = new Map<ParsedShot, RigPlayer>()
   constructor(readonly path: ParsedCameraPath, readonly start: number) {}
 
   shift(dx: number, dz: number): void { this.shiftX += dx; this.shiftZ += dz }
@@ -454,6 +473,25 @@ export class CameraPathPlayer {
       const track = shot.num[ch]
       return track ? sampleNum(track, u) : fallback
     }
+    if (shot.rig) {
+      let rig = this.rigs.get(shot)
+      if (!rig) this.rigs.set(shot, rig = new RigPlayer(shot.rig))
+      const poser = (ref: SubjectRef, frame: 'heading' | 'world', pos: THREE.Vector3, quat: THREE.Quaternion): boolean => {
+        const found = this.subject(ref, ctx)
+        if (!found) return false
+        this.subjectPose(found, frame, ctx.alpha)
+        pos.copy(subjectPos); quat.copy(subjectQuat)
+        return true
+      }
+      if (!rig.sample(u, poser, path.fov, out)) return false
+      // A wrapping world's seam: fixed places shift with it; subjects already carry it.
+      if (sx || sz) {
+        const r = shot.rig
+        if (r.base.kind === 'path' || (r.base.kind === 'orbit' && r.base.subject === null)) { out.position.x += sx; out.position.z += sz }
+        if (r.look.kind !== 'subject') { out.target.x += sx; out.target.z += sz }
+      }
+      return this.keepClear(out, ctx)
+    }
     const subject = this.subject(shot.subject, ctx)
     if (shot.subject !== null && !subject) return false
     if (subject) this.subjectPose(subject, shot.frame, ctx.alpha)
@@ -493,6 +531,12 @@ export class CameraPathPlayer {
     }
     out.fov = num('fov', path.fov)
     out.roll = num('roll', 0)
+    return this.keepClear(out, ctx)
+  }
+
+  /** With safety on, keep the lens its clearance above the ground and liquid. Always true. */
+  private keepClear(out: CameraPose, ctx: PathContext): boolean {
+    const path = this.path
     if (path.ground || path.liquid) {
       const clearance = path.clearance ?? camPathClearance.value
       const p = out.position, terrain = ctx.terrain
