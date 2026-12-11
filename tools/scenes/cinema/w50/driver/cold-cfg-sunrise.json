@@ -7,7 +7,7 @@
  "end": 28.19,
  "start": [
   640,
-  800,
+  360,
   845
  ],
  "heading": 0,
@@ -17,9 +17,9 @@
   30,
   -219
  ],
- "trace": null,
+ "trace": "/tmp/mira-535-driver/trace-18b-360.log",
  "landmark": "the spiral skydeck",
- "out": "/private/tmp/mira-535-scenes/tools/scenes/cinema/w50/18b-cold-open-sunrise.json",
+ "out": "/private/tmp/mira-535-film603/tools/scenes/cinema/w50/18b-cold-open-sunrise.json",
  "traceShift": [
   0,
   0,
