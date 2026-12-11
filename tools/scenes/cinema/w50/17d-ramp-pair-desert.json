@@ -1,0 +1,199 @@
+{
+  "name": "w50-17d-ramp-pair-desert",
+  "channel": "beta",
+  "about": "Set 1 bots couplet: 'I taught the bots to take the ramps in pairs and stick the landing / Side by side and airborne, and they land it, still upstanding'. A bot and the player's buggy take desert 2's launch ramp as a staggered pair, the bot a car length ahead, sail, and land on the marked strip, then run on flat out across the desert valley at low sun. The player's buggy is trimmed in the air with eased analogue throttle (scene axes); the bot holds its pilot's own air throttle. No water, surf or space base near. Beta v26.12.1012.",
+  "world": {
+    "planet": "desert",
+    "seed": 2,
+    "vehicle": "buggy",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0
+    }
+  },
+  "timeOfDay": 12.3,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 9.5,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "axes": [
+    {
+      "at": 0,
+      "y": 0.38
+    },
+    {
+      "at": 4.0,
+      "y": 0.38
+    },
+    {
+      "at": 4.4,
+      "y": 1.0
+    },
+    {
+      "at": 9.5,
+      "y": 1.0
+    }
+  ],
+  "bots": {
+    "bots": 1,
+    "player": true,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 9.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0
+        ],
+        "place": [
+          {
+            "at": [
+              303.0,
+              101.6
+            ],
+            "face": [
+              324.6,
+              153.8
+            ],
+            "speed": 13.3
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            297.2,
+            100.2
+          ],
+          "face": [
+            320.2,
+            155.6
+          ],
+          "speed": 13.3
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 13.3,
+        "points": [
+          [
+            313.1,
+            126.1
+          ],
+          [
+            324.6,
+            153.8
+          ],
+          [
+            328.4,
+            163.0
+          ]
+        ]
+      },
+      {
+        "t": 4.3,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 40,
+        "points": [
+          [
+            401.2,
+            338.6
+          ],
+          [
+            447.2,
+            449.5
+          ]
+        ]
+      }
+    ]
+  },
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 291.1,
+          "z": 115.7,
+          "up": 1.0
+        },
+        "aim": [
+          0,
+          0.8,
+          0
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 3.6999999999999997,
+        "position": {
+          "x": 305.5,
+          "z": 153.1,
+          "up": 1.4
+        },
+        "aim": [
+          0,
+          1.0,
+          0
+        ],
+        "fov": 40
+      },
+      {
+        "t": 5.3,
+        "position": {
+          "x": 314.4,
+          "z": 179.7,
+          "up": 4.5
+        },
+        "aim": [
+          0,
+          1.0,
+          0
+        ],
+        "fov": 42
+      },
+      {
+        "t": 6.699999999999999,
+        "position": {
+          "x": 326.2,
+          "z": 202.9,
+          "up": 1.2
+        },
+        "aim": [
+          0,
+          0.8,
+          0
+        ],
+        "fov": 40
+      },
+      {
+        "t": 9.5,
+        "position": {
+          "x": 332.4,
+          "z": 215.5,
+          "up": 1.0
+        },
+        "aim": [
+          0,
+          0.6,
+          0
+        ],
+        "fov": 36
+      }
+    ]
+  }
+}
