@@ -77,6 +77,12 @@ same downbeats as the cuts.
   centred unless `anchor` says otherwise, and takes `avoid` like a line: on a closing clip whose
   subject sits in the middle or lower middle, give its rectangle and the card moves clear, trying
   above and below the subject before any corner (placed once, so nothing moves on screen).
+- **No lone words**: no row of the opening, a feature line or a sung line holds one word by itself.
+  After sizing, the renderer reads where each word landed; if a row is orphaned, it narrows the line
+  so the rows rebalance, and only if that fails sets the type a little smaller (to 82%). The opening
+  keeps to three rows, lines to two. The closing card's small line breaks only at its dots.
+  `node --test lib/layout.test.mjs` (needs Chrome) checks every opening of the three copy sets and
+  every feature line at 3840x2160, 1280x720, 960x540 and their 9:16 counterparts.
 - **Size**: each feature or sung line sets at the largest size that keeps it on two rows, so a short
   line fills more of the frame, up to 1.6 times its base size in 9:16 and 1.2 times in 16:9; a long
   line sets smaller, down to three quarters.

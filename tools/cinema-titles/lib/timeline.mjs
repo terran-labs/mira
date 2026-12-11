@@ -208,7 +208,8 @@ export function episodeItems(ep, copy, grid, format, lyrics = null) {
   }
   const e = ep.end ?? {}
   if (e !== false) {
-    const small = e.small ?? copy.small, [url, ...rest] = small.split(' · ')
+    // The small line breaks only at its dots: each phrase between them is kept whole ("No install").
+    const small = e.small ?? copy.small, [url, ...rest] = small.split(' · ').map((p) => p.replace(/ /g, '\u00a0'))
     // Centred unless the episode asks otherwise; `avoid` keeps it off a subject in the middle, as for lines.
     const req = placementFor(e, format)
     items.push({ kind: 'end', in: timeOf(e.in, grid), out: timeOf(e.out ?? ep.duration, grid), words: wordsOf(e.close ?? copy.close), url, small: rest.join(' · '),

@@ -16,18 +16,16 @@
  * at 0 with no offset.
  */
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { beatGrid, episodeItems, parseLyrics, readWordTimings, sungLines } from './lib/timeline.mjs'
+import { writePage } from './lib/page.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const repo = resolve(here, '../..')
 const FFMPEG = process.env.FFMPEG ?? '/opt/homebrew/bin/ffmpeg'
-const FONTS = [['barlow-400-latin', 'Barlow', 400], ['barlow-500-latin', 'Barlow', 500], ['barlow-600-latin', 'Barlow', 600],
-  ['barlow-condensed-500-latin', 'Barlow Condensed', 500], ['barlow-condensed-600-latin', 'Barlow Condensed', 600]]
 const FORMATS = { '16x9': { name: '16x9', width: 3840, height: 2160, preview: [1280, 720] }, '9x16': { name: '9x16', width: 2160, height: 3840, preview: [720, 1280] } }
 
 const argv = process.argv.slice(2), opt = {}
@@ -64,16 +62,7 @@ if ((ep.mode ?? 'titles') === 'sung') {
 }
 
 // --- rendering ----------------------------------------------------------------------------------
-function wordmark() {
-  const src = readFileSync(join(repo, 'src/ui/brand/wordmarkPath.ts'), 'utf8')
-  const num = (n) => +new RegExp(`export const ${n} = ([\\d.]+)`).exec(src)[1]
-  return { width: num('WORDMARK_WIDTH'), height: num('WORDMARK_HEIGHT'), path: /export const WORDMARK_PATH = '([^']+)'/.exec(src)[1] }
-}
-const pageDir = mkdtempSync(join(tmpdir(), 'mira-episode-'))
-writeFileSync(join(pageDir, 'episode.html'), `<!doctype html><html><head><meta charset="utf-8"><style>${FONTS.map(([f, fam, w]) => `@font-face { font-family: '${fam}'; font-weight: ${w}; src: url('${pathToFileURL(join(repo, 'public/fonts', `${f}.woff2`)).href}') format('woff2'); }`).join('\n')}</style>
-<link rel="stylesheet" href="${pathToFileURL(join(here, 'page/episode.css')).href}"></head>
-<body><div id="stage"></div><script>window.WORDMARK = ${JSON.stringify(wordmark())}</script>
-<script src="${pathToFileURL(join(here, 'page/episode.js')).href}"></script></body></html>`)
+const pageUrl = writePage()
 
 function ffmpeg(args) {
   const p = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['pipe', 'ignore', 'pipe'] })
@@ -105,10 +94,11 @@ try {
     if (!opt['no-preview']) jobs.push({ kind: 'preview', W: format.preview[0], H: format.preview[1], fps: 30 })
     for (const job of jobs) {
       const page = await (await browser.newContext({ viewport: { width: job.W, height: job.H }, deviceScaleFactor: 1 })).newPage()
-      await page.goto(pathToFileURL(join(pageDir, 'episode.html')).href)
-      await page.evaluate(() => document.fonts.ready)
+      await page.goto(pageUrl)
+      await page.evaluate(() => window.loadFonts())
       const placed = await page.evaluate((m) => window.buildEpisode(m), { width: job.W, height: job.H, fps: job.fps, beat: grid.beat, beats: grid.beats, items })
       if (job.kind === 'preview') console.log(`${format.name} placement: ${placed.map((p) => `${p.kind} ${p.anchor}`).join(', ')}`)
+      for (const p of placed) if (!p.orphanFree) console.log(`warning (${format.name}): could not keep "${p.rows.flat().join(' ')}" free of a lone word within its rows: ${p.rows.map((r) => r.join(' ')).join(' / ')}`)
       const first = Math.round(range[0] * job.fps), last = Math.round(Math.min(range[1], ep.duration) * job.fps)
       const file = join(outDir, `${name}-${format.name}${job.kind === 'overlay' ? '-alpha.mov' : '-preview.mp4'}`)
       let sink

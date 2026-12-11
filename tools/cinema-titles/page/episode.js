@@ -96,11 +96,59 @@ function fitSize(it, rows) {
     const lh = parseFloat(getComputedStyle(line).lineHeight) || size
     return line.getBoundingClientRect().height <= lh * rows + 1
   }
-  let lo = base * 0.75, hi = base * cap
+  // The floor: three quarters of the base size, lower in 9:16 where a long opening or line must
+  // still keep to its rows across a narrow frame.
+  const floor = portrait ? (it.item.kind === 'opening' ? 0.55 : 0.6) : 0.75
+  let lo = base * floor, hi = base * cap
   if (fits(hi)) return
   if (!fits(lo)) return
   for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid }
   fits(lo)
+}
+
+/**
+ * The rows a line sets in, as lists of its words, read from where the words landed. Each word also
+ * carries its part: the stretch between deliberate breaks (`\n` in the text).
+ */
+function rowsOf(it) {
+  const rows = []
+  let part = 0, last = null
+  for (const node of it.line.childNodes) {
+    if (node.nodeName === 'BR') { part++; continue }
+    if (!(node instanceof HTMLElement)) continue
+    const top = Math.round(node.offsetTop)
+    if (last === null || Math.abs(top - last) > 2) { rows.push([]); last = top }
+    rows[rows.length - 1].push({ text: node.textContent, part })
+  }
+  return rows
+}
+/** A row holding one word on its own, cut from a part of three or more words. */
+function orphaned(rows) {
+  const parts = new Map()
+  for (const row of rows) for (const w of row) parts.set(w.part, (parts.get(w.part) ?? 0) + 1)
+  return rows.some((row) => row.length === 1 && (parts.get(row[0].part) ?? 0) >= 3)
+}
+/**
+ * No orphaned word, and no more than `maxRows` rows: first narrow the line so its rows rebalance
+ * (a word from the row above comes down to keep the last one company), then, if that cannot do
+ * it, set the type a little smaller (to 82% at most) and try again.
+ */
+function unorphan(it, maxRows) {
+  const line = it.line
+  const ok = () => { const rows = rowsOf(it); return rows.length <= maxRows && !orphaned(rows) }
+  if (ok()) return true
+  const size0 = parseFloat(getComputedStyle(line).fontSize)
+  for (let shrink = 1; shrink >= 0.82; shrink -= 0.03) {
+    line.style.fontSize = `${size0 * shrink}px`
+    line.style.maxWidth = ''
+    const full = line.getBoundingClientRect().width
+    for (let f = 1; f >= 0.55; f -= 0.03) {
+      line.style.maxWidth = `${full * f}px`
+      if (ok()) return true
+    }
+  }
+  line.style.fontSize = `${size0}px`; line.style.maxWidth = ''
+  return false
 }
 
 // --- building -------------------------------------------------------------------------------
@@ -131,6 +179,8 @@ function buildEpisode(model) {
       if (item.kind === 'opening' && item.words.filter((w) => !w.br).length > 8) box.classList.add('long')
     }
     stage.append(box)
+    // Its anchor before anything is measured, so the rows measured are the rows shown.
+    setAnchor(box, item.anchor ?? (item.kind === 'end' ? 'center' : 'bottom-left'))
     ITEMS.push(it)
   }
   // Layout once, every word visible to measure: size to two rows, then place clear of the subject.
@@ -143,13 +193,20 @@ function buildEpisode(model) {
     shared.set(key, Math.min(shared.get(key) ?? Infinity, size))
   }
   for (const it of ITEMS) if (it.item.kind === 'lyric') it.line.style.fontSize = `${shared.get(it.item.group ?? it.item.section ?? '')}px`
+  // Then no line leaves a word on a row by itself, and the opening keeps to three rows, the rest to two.
+  for (const it of ITEMS) if (it.line) {
+    it.box.style.visibility = 'visible'
+    it.orphanFree = unorphan(it, it.item.kind === 'opening' ? 3 : 2)
+    it.box.style.visibility = 'hidden'
+  }
   for (const it of ITEMS) {
     it.box.style.visibility = 'visible'
     place(it)
     it.box.style.visibility = 'hidden'
     if (it.wm) { it.wm.len = it.wm.path.getTotalLength(); it.wm.path.style.strokeDasharray = String(it.wm.len) }
   }
-  return ITEMS.map((it) => ({ kind: it.item.kind, anchor: it.box.dataset.anchor ?? 'center' }))
+  return ITEMS.map((it) => ({ kind: it.item.kind, anchor: it.box.dataset.anchor ?? 'center',
+    rows: it.line ? rowsOf(it).map((row) => row.map((w) => w.text)) : null, orphanFree: it.orphanFree ?? true }))
 }
 
 // --- posing ---------------------------------------------------------------------------------
@@ -230,5 +287,12 @@ function poseLetterEnd(it, local) {
   it.box.style.setProperty('--scrim', String(easeOut(ramp(local, 0, 0.8))))
 }
 
+/**
+ * Load every face the titles use before anything is measured. document.fonts.ready settles at
+ * once on a page with no text yet, so without this the rows were measured in a fallback font and
+ * drawn in Barlow Condensed, and a line could break differently on screen than when it was sized.
+ */
+window.loadFonts = () => Promise.all(['400', '500', '600'].map((w) => document.fonts.load(`${w} 40px "Barlow"`))
+  .concat(['500', '600'].map((w) => document.fonts.load(`${w} 40px "Barlow Condensed"`))))
 window.buildEpisode = buildEpisode
 window.frameAt = frameAt

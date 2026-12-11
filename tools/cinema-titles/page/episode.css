@@ -30,7 +30,7 @@ body.portrait .block { max-width: 100%; }
 .line .w { filter: brightness(calc(1 + var(--flash, 0) * 1.4)); text-shadow: 0 0 calc(var(--flash, 0) * .6em) rgb(255 255 255 / .8), 0 0 .1em rgb(0 0 0 / .6), 0 0 .5em rgb(0 0 0 / .55), 0 .05em .18em rgb(0 0 0 / .5); }
 /* Feature and sung lines often sit over open sky: a stronger shade behind them. */
 .label .block::before, .lyric .block::before { background: radial-gradient(closest-side, rgb(0 0 0 / .6), rgb(0 0 0 / .32) 55%, transparent); }
-.line { font-family: 'Barlow Condensed'; font-weight: 600; text-transform: uppercase; letter-spacing: .005em; text-wrap: balance; }
+.line { font-family: 'Barlow Condensed'; font-weight: 600; text-transform: uppercase; letter-spacing: .005em; }
 .opening .wm { width: calc(var(--u) * 10); margin-bottom: calc(var(--u) * 2); }
 .opening .line { font-size: calc(var(--u) * 6.6); line-height: .98; }
 .opening.long .line { font-size: calc(var(--u) * 4.8); line-height: 1.02; }
@@ -43,10 +43,12 @@ body.portrait .block { max-width: 100%; }
 body.portrait .marker { font-size: calc(var(--u) * 2.2); }
 
 /* --- A: the closing card --- */
+/* Rows are balanced by episode.js (unorphan), which sets each line's width after measuring it. The
+   browser's own text-wrap: balance was not used: it re-broke lines once their words were posed. */
 /* The closing card is centred unless the episode anchors it elsewhere (end.anchor); its text follows the anchor. */
 .end .block { max-width: 84%; }
 .end .wm { width: calc(var(--u) * 14); margin-bottom: calc(var(--u) * 2.6); }
-.end .close { font-weight: 500; font-size: calc(var(--u) * 3.8); line-height: 1.18; text-wrap: balance; }
+.end .close { font-weight: 500; font-size: calc(var(--u) * 3.8); line-height: 1.18; }
 .end .small { text-wrap: balance; }
 .end .close .w { opacity: 0; }
 .end .url { margin-top: calc(var(--u) * 2.4); font-weight: 600; font-size: calc(var(--u) * 3.0); letter-spacing: .02em; opacity: 0; }
