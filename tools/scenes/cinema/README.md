@@ -147,6 +147,83 @@ Shots cut in hard at `at` seconds. Key times `t` are seconds from the start of t
 - `playPath(path, { at })` takes the start's simulation time (default now) and returns a promise of
   `{ duration, shots }`. `camera.pathActive` and `camera.pathTime` report on it.
 
+## Camera rig (`"type": "rig"`)
+
+For long smooth moves: slow orbits, cranes, push-ins and Ken Burns drifts (issue 619,
+`src/core/cameraRig.ts`). A rig shot is built from layers instead of keys, and mixes freely with
+the older shot types in `shots`.
+
+| Field | What it does |
+|---|---|
+| `path` | Places the lens travels through, on a smooth spline (centripetal Catmull-Rom). |
+| `along` | Share of the path's length travelled, 0 to 1, over time. Default: the whole path over `duration`, easing out and in. |
+| `orbit` | `{ radius, height, angle, frame }` round `subject` (the rig's, or its own) or a `center`. `angle` is a bearing in degrees, or with `"frame": "heading"` degrees from where the subject points (0 ahead, 90 its left, 180 behind). |
+| `follow` | `{ offset }`: [right, up, back] metres from the subject in its heading `frame` (or `"world"`). |
+| `crane` | Metres added straight up. |
+| `dolly` | Metres moved toward the look point (never past it). |
+| `look` | `{ subject }`, `{ at: place }` or `{ path, along }`; `aim` metres added (default 0.8 up on a vehicle); `smooth` seconds (default 0.25). |
+| `fov` or `focal` | The lens: vertical degrees, or millimetres on a full-frame camera (35 is about 38 degrees, 50 about 27). |
+| `roll` | Degrees, positive banks left. |
+| `smooth` | Seconds an orbit or follow takes to settle on its moving subject (default 0.2; 0 is exact). |
+| `handheld` | `true` or `{ amount, seed, speed }`: a fraction of a degree of slow drift (default 0.4 degrees, seeded, off unless given). |
+| `duration` | Seconds the shot lasts; default the last key of any curve. |
+
+Exactly one of `path`, `orbit` or `follow` places the lens; `crane` and `dolly` add to it.
+Every number above can be a constant or a **curve**: keys `[[t, value], ...]` in seconds of the
+shot (vectors for `follow.offset` and `look.aim`). Curves are smooth through every key without
+stopping, never overshoot a key, and ease out of the first key and into the last. To start or
+end already moving, write `{ "keys": [...], "start": "moving" }` (or `"end"`). With a scene
+`lead`, the camera's timeline starts inside the preroll too, so a move that begins at t 0 is
+already under way on the first recorded frame. Key times are timeline times: with `"lead": 1.5`
+the first recorded frame is t 1.5, so key the move to the end of the film (lead + duration). After
+its last key a rig holds its last values and keeps following its subject.
+
+A moving subject is followed by a critically damped spring that also matches the subject's
+speed: suspension bounce is filtered, a car at speed stays framed without lag, and nothing
+snaps when a subject jumps. The smoothing steps at a fixed 240 Hz on the shot's clock, so the
+same scene gives the same take at any frame rate.
+
+A slow orbit that tightens on a moving vehicle, from behind its left shoulder round to ahead of
+it on the left, keeping clear of anything following it:
+
+```json
+"camera": {
+  "type": "rig", "subject": 0,
+  "orbit": { "frame": "heading", "radius": [[0, 28], [6, 9]], "height": [[0, 7], [6, 2.5]], "angle": [[0, 150], [6, 70]] },
+  "focal": [[0, 30], [6, 45]]
+}
+```
+
+A crane up and over: from low behind the vehicle, rising over it and coming down ahead of it
+while it drives on, looking at it throughout:
+
+```json
+"camera": {
+  "type": "rig", "subject": "player",
+  "follow": { "offset": [[0, [0, 1.5, 10]], [4, [2, 6, 0]], [8, [0, 3, -12]]] },
+  "crane": [[0, 0], [4, 16], [8, 0]],
+  "look": { "smooth": 0.4 },
+  "fov": 45
+}
+```
+
+For a move through fixed places (a Ken Burns drift across a landscape), give world places as a
+`path` and what to look at: `"path": [[x, y, z], ...], "look": { "at": [x, y, z] }`, or a second
+`"look": { "path": [...] }` that drifts with it.
+
+A follow that eases into a push-in: behind and above the vehicle for two seconds, then moving in
+low and close, with a dolly for the last metres and a lens pull:
+
+```json
+"camera": {
+  "type": "rig", "subject": 0,
+  "follow": { "offset": [[0, [0, 3.5, 14]], [2, [0, 3.5, 14]], [6, [1.2, 1.4, 5]]] },
+  "dolly": [[4, 0], [6, 1.5]],
+  "focal": [[2, 28], [6, 40]],
+  "handheld": { "amount": 0.25, "seed": 3 }
+}
+```
+
 ## Bot timeline (`bots`)
 
 ```json
