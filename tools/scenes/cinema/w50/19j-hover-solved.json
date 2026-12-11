@@ -1,6 +1,6 @@
 {
   "name": "w50-19j-hover-solved",
-  "about": "Hover couplet (owner, cut 12): the #619 stunt solver's route on alpine 7's 5 m shelf (already at 11.7 m/s on frame one; Space at film 1.5 s and an eased 2 s nose-down to 2.5 m; S-curves at 7 to 8.5 m/s through a kelp lane into clear water; kelp >= 4.17 m from the hull, bed >= 3 m below). Camera: a steep look-down so the shallow bed reads, the waterline held as it sinks, then a small craft under the surface and sun shafts with a slow orbit. 12:30 local, bases off.",
+  "about": "Hover couplet (owner, cut 12): the #619 stunt solver's route on alpine 7's 5 m shelf (already at 11.7 m/s on frame one; Space at film 1.5 s and an eased 2 s nose-down to 2.5 m; S-curves at 7 to 8.5 m/s through a kelp lane into clear water; kelp >= 4.17 m from the hull, bed >= 3 m below). Camera: a steep look-down so the shallow bed reads, the waterline held as it sinks, then a small craft under the surface and sun shafts with a slow orbit. 12:30 local, bases off. water.clarity 22 (registry, default 15) so the shallow bed and kelp read through the surface from above.",
   "channel": "beta",
   "world": {
     "planet": "alpine",
@@ -8,7 +8,8 @@
     "params": {
       "world.spaceBases": 0,
       "bots.count": 0,
-      "water.abyssalFauna": 2
+      "water.abyssalFauna": 2,
+      "water.clarity": 22
     },
     "query": {
       "weather": "0"
