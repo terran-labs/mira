@@ -815,7 +815,7 @@ class VehicleEffects {
     const level=this.coneFade.value??(switched?Math.max(night,underwaterAmount(depth)):0)
     const drl=switched && !this.vehicle.zorbed && !(this.coneFade.value !== undefined && night > 0) ? 0.55 * Math.max(0, headlightDrl.value) : 0
     const lit=this.vehicle.zorbed?0:Math.max(drl, level*underwaterBeam(depth).gain)
-    batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size)
+    batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size,o)
   }
   writeLamps(batch:T.InstancedMesh,index:number,night=headlightLevel(this.world.game.scene),bright=headlightBrightness.value):number {
     if(this.vehicle.object.userData.ownLamps===true)return index
@@ -1265,7 +1265,7 @@ export function writeVehicleLamps(batch:T.InstancedMesh,index:number,object:T.Ob
     scratch.copy(points[i].matrixWorld)
     if(!object.visible || (i%2===0 && !headlightsOn))scratch.makeScale(0,0,0)
     batch.setMatrixAt(index,scratch);batch.setColorAt(index,i%2?tail:head)
-    writeCurvePivot(batch.geometry, index, object.matrixWorld)
+    writeCurvePivot(batch.geometry, index, object.matrixWorld, object.userData.tangentCurve === true)
   }
   return index
 }

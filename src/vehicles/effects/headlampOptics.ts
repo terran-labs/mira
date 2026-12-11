@@ -689,7 +689,9 @@ export class HeadlampBatch {
    * frame (lamps.ts lampAxis), `size` the scale it is drawn at, and `lit` how brightly its lamps
    * burn: 0 off, 1 on in air, more under water.
    */
-  write(vehicle: T.Matrix4, mounts: readonly HeadlampMount[], axis: T.Vector3, lit: number, size = 1): void {
+  write(vehicle: T.Matrix4, mounts: readonly HeadlampMount[], axis: T.Vector3, lit: number, size = 1, owner?: T.Object3D): void {
+    const pivot = owner?.matrixWorld ?? vehicle
+    const tangent = owner?.userData.tangentCurve === true
     const glow = lit * Number(headlampGlow.value), glareGain = lit * Number(headlampGlare.value)
     // Skip Matrix4.decompose() and per-mount projections for distant unlit vehicles (e.g., daytime bots).
     if (glareGain <= 0) {
@@ -710,7 +712,7 @@ export class HeadlampBatch {
         const i = this.lamp++
         world.multiplyMatrices(vehicle, mount.local)
         this.housing.setMatrixAt(i, world)
-        writeCurvePivot(this.housing.geometry, i, vehicle)
+        writeCurvePivot(this.housing.geometry, i, pivot, tangent)
         lampQuat.multiplyQuaternions(worldQuat, mount.quat)
         aimLocal.copy(axis).applyQuaternion(mount.quatConj)
         this.housingQuat.setXYZW(i, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
@@ -720,7 +722,7 @@ export class HeadlampBatch {
         if (mount.pod && this.pod < this.pods.count) {
           const k = this.pod++
           this.pods.setMatrixAt(k, world)
-          writeCurvePivot(this.pods.geometry, k, vehicle)
+          writeCurvePivot(this.pods.geometry, k, pivot, tangent)
           this.podQuat.setXYZW(k, lampQuat.x, lampQuat.y, lampQuat.z, lampQuat.w)
           this.podAim.setXYZ(k, aimLocal.x, aimLocal.y, aimLocal.z)
           this.podLight.setXYZW(k, 0, 0, 0, 0)
@@ -741,7 +743,7 @@ export class HeadlampBatch {
         we[8] = this.eyeFx; we[9] = this.eyeFy; we[10] = this.eyeFz; we[11] = 0
         we[12] = glareAt.x; we[13] = glareAt.y; we[14] = glareAt.z; we[15] = 1
         this.glare.setMatrixAt(i, world)
-        writeCurvePivot(this.glare.geometry, i, vehicle)
+        writeCurvePivot(this.glare.geometry, i, pivot, tangent)
         const e = seen * glareGain * natural / radius
         this.glareLightAttr.setXYZW(i, HEADLAMP_TINT.r * e, HEADLAMP_TINT.g * e, HEADLAMP_TINT.b * e, 1)
         this.glareAtAttr.setXYZ(i, at.x, at.y, at.z)

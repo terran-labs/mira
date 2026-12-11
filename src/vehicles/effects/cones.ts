@@ -358,7 +358,7 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     }
     if (!(brightness * fade > 0)) scratch.makeScale(0, 0, 0)
     mesh.setMatrixAt(index, scratch)
-    writeCurvePivot(mesh.geometry, index, object.matrixWorld)
+    writeCurvePivot(mesh.geometry, index, object.matrixWorld, object.userData.tangentCurve === true)
     mesh.setColorAt(index, tmpColour.copy(colour).multiplyScalar(brightness * fade * boost.gain))
     // The same lamp for the dry-air froxel volume: submerged lamps never receive the underwater
     // scatter boost in air and taper cleanly to zero once beneath the water surface (#508).

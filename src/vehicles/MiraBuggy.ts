@@ -540,6 +540,7 @@ export class MiraBuggy extends Vehicle {
   ) {
     super(game, terrain, position, heading)
     this.kind = kind
+    if (kind !== 'cyber') this.object.userData.tangentCurve = true
     this.wheels = spec?.wheels ?? (this.constructor as typeof MiraBuggy).WHEELS
     this.wheelCount = this.wheels.length
     this.chassis = spec?.chassis ?? (this.constructor as typeof MiraBuggy).CHASSIS

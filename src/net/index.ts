@@ -543,6 +543,7 @@ export class NetClient implements System {
       onFloraBlast: (at, radius, strength) => { this.ctx.terrain.blastFlora?.(at, radius, strength) },
     })
     this.lasers = new Lasers(game, {
+      tangentCurveOf: (id) => this.vehicleOf(id)?.object.userData.tangentCurve === true,
       onImpact: (at, red, share) => this.blast.at(red ? 'thunder' : 'tag', at, share),
       isFloraBody: (h) => this.ctx.terrain.hasFloraBody?.(h) ?? false,
       onWorldHit: (h, at, dir, red) => {

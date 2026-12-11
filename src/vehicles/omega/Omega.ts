@@ -270,6 +270,7 @@ export class Omega extends Vehicle {
 
   constructor(game: Game, terrain: Terrain, position: THREE.Vector3, heading = 0, config = 0) {
     super(game, terrain, position, heading)
+    this.object.userData.tangentCurve = true
     const build = this.build = omegaBuild(config)
     this.config = build.id
     this.wheels = build.wheels

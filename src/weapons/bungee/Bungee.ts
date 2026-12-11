@@ -1234,12 +1234,11 @@ export class Bungee implements System {
       if (size > 0) { b.x = nearestImage(b.x, refA.x, size); b.z = nearestImage(b.z, refA.z, size) }
     } else { look.hideCord(c.slot); return }
 
-    const a = ownerZorbed
-      ? curveAttachment(owner.object.position, this.hitchOwner(owner, this.drawA, c.to !== null, b))
-      : curveAttachment(owner.object.position, refA)
+    const from = ownerZorbed ? this.hitchOwner(owner, this.drawA, c.to !== null, b) : refA
+    const a = curveAttachment(owner.object.position, from, owner.object.userData.tangentCurve === true)
     if (other) {
       if (otherZorbed && other.zorb) zorbShellPoint(this.drawZorbCentreB, a, other.zorb.radius, b)
-      curveAttachment(other.object.position, b)
+      curveAttachment(other.object.position, b, other.object.userData.tangentCurve === true)
     }
 
     const span = a.distanceTo(b)

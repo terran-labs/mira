@@ -287,8 +287,8 @@ export function curveDrop(x: number, z: number): number {
  * `worldPoint` is the flat world position the mapping is measured from.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function viewDrop(worldPoint: any, pivot?: any) {
-  return cameraViewMatrix.mul(vec4(curveWorldOffset(worldPoint, curveState, false, pivot), 0)).xyz
+function viewDrop(worldPoint: any, pivot?: any, vehicleBatch = false) {
+  return cameraViewMatrix.mul(vec4(curveWorldOffset(worldPoint, curveState, false, pivot, vehicleBatch), 0)).xyz
 }
 
 /**
@@ -364,13 +364,18 @@ export function bentGrazing(worldPoint: any, camera: any) {
 /** 1 / R in use for drawing (0 when flat), as a shader node. */
 export const curveInverseRadius = curveState.z
 
-/** Bend the pivot onto its spherical shell and rotate its local up into the radial normal. */
-export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): Matrix4 {
+/** Bend the pivot onto its shell. Tangent mode also keeps the local metric of the planet map. */
+export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4, tangent = false): Matrix4 {
   const invR = bend.z
   if (!invR) return out.identity()
   const dx = pivot.x - bend.x, dz = pivot.z - bend.y
   const d = Math.sqrt(dx * dx + dz * dz)
-  if (!d) return out.identity()
+  const radialScale = 1 + pivot.y * invR
+  if (!d) {
+    if (!tangent) return out.identity()
+    return out.makeScale(radialScale, 1, radialScale)
+      .setPosition(pivot.x * (1 - radialScale), 0, pivot.z * (1 - radialScale))
+  }
   const angle = Math.min(Math.PI, d * invR)
   const s = Math.sin(angle), c = Math.cos(angle), invD = 1 / d, u = dx * invD, v = dz * invD
   const k = c - 1, ku = k * u, kv = k * v, kuv = ku * v
@@ -380,6 +385,17 @@ export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): M
     kuv, s * v, 1 + kv * v, 0,
     0, 0, 0, 1,
   )
+  if (tangent) {
+    const transverse = radialScale * s / (d * invR)
+    const stretch = radialScale - transverse
+    const shear = stretch * u * v
+    out.multiply(tangentStretch.set(
+      transverse + stretch * u * u, 0, shear, 0,
+      0, 1, 0, 0,
+      shear, 0, transverse + stretch * v * v, 0,
+      0, 0, 0, 1,
+    ))
+  }
   rotatedPivot.copy(pivot).applyMatrix4(out)
   // Reuse d, s, c, k instead of calling curveOffsetAt (which recomputed sqrt, sin, cos).
   if (d >= 1e-6) {
@@ -393,13 +409,14 @@ export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): M
 }
 
 const rotatedPivot = new Vector3(), offsetPivot = new Vector3()
+const tangentStretch = new Matrix4()
 
 const attachmentMatrix = new Matrix4()
 
 /** Flat coordinates whose spherical projection meets a rigid attachment, for a world-space cord. */
-export function curveAttachment(pivot: Vector3, point: Vector3): Vector3 {
+export function curveAttachment(pivot: Vector3, point: Vector3, tangent = false): Vector3 {
   if (!rigidCurve.value || !state.z) return point
-  point.applyMatrix4(rigidCurveMatrix(state, pivot, attachmentMatrix))
+  point.applyMatrix4(rigidCurveMatrix(state, pivot, attachmentMatrix, tangent))
   const dx = point.x - state.x, dz = point.z - state.y
   const horizontal = Math.sqrt(dx * dx + dz * dz), radial = point.y + curveR
   const scale = horizontal > 0 ? curveR * Math.atan2(horizontal, radial) / horizontal : 0
@@ -429,7 +446,7 @@ function objectPivot(object: Object3D | null | undefined, frame: number, previou
   if (pose.frame !== frame) {
     pose.previous.copy(pose.now)
     const m = root.matrixWorld.elements
-    pose.now.set(m[12], m[13], m[14], 1)
+    pose.now.set(m[12], m[13], m[14], root.userData.tangentCurve === true ? 2 : 1)
     if (pose.frame !== frame - 1) pose.previous.copy(pose.now)
     pose.frame = frame
   }
@@ -440,7 +457,7 @@ const previousRigid = uniform(new Vector4()).onObjectUpdate(({ object, frameId }
 
 /** Shared GPU mapping for visible geometry and its previous-frame projection. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previous = false, pivot?: any) {
+export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previous = false, pivot?: any, vehicleBatch = false) {
   return Fn(() => {
     const out = vec3(0, 0, 0).toVar()
     const invR = bend.z
@@ -451,7 +468,7 @@ export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previ
       const enabled = (pivot ? rigidEnabled.greaterThan(0) : rigidEnabled.mul(root.w).greaterThan(0)).toVar()
       const center = vec3(wp).toVar()
       // Guard pivot evaluation so instanced meshes skip modelWorldMatrix * instanceCenter when rigidCurve is off.
-      If(enabled, () => { center.assign(vec3(pivot ?? root.xyz)) })
+      If(enabled, () => { center.assign(vec3(vehicleBatch ? pivot.xyz : pivot ?? root.xyz)) })
       const delta = vec2(center.x, center.z).sub(bend.xy).toVar()
       const d2 = delta.dot(delta).toVar()
       const t2 = d2.mul(invR.mul(invR)).toVar()
@@ -486,6 +503,15 @@ export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previ
         If(enabled, () => {
           const local = wp.sub(center).toVar()
           const axis = delta.mul(invD).toVar()
+          // The differential of the planet map stretches the two horizontal tangent
+          // directions by different amounts. Every part uses the same vehicle pivot.
+          If((vehicleBatch ? pivot.w : pivot ? float(1) : root.w).greaterThan(1), () => {
+            const kr = r.mul(invR)
+            const sinc = select(t2.lessThan(1e-6), float(1).sub(t2.div(6)), st.div(d.mul(invR).max(1e-6)))
+            const kt = kr.mul(sinc)
+            const along = axis.mul(local.xz.dot(axis))
+            local.xz.assign(local.xz.mul(kt).add(along.mul(kr.sub(kt))))
+          })
           const radial = local.xz.dot(axis).toVar()
           const radialChange = ctm1.mul(radial).add(st.mul(local.y)).toVar()
           const dy = ctm1.mul(local.y).sub(st.mul(radial))
@@ -500,20 +526,22 @@ export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previ
 const rigidEnabled = uniform(0).setGroup(renderGroup).onRenderUpdate(() => rigidCurve.value)
 /** The vehicle center shared by all vertices of a lamp in a multi-vehicle draw. */
 export function addCurvePivots(geometry: BufferGeometry, count: number): void {
-  geometry.setAttribute('curvePivot', new InstancedBufferAttribute(new Float32Array(count * 3), 3).setUsage(StreamDrawUsage))
+  geometry.setAttribute('curvePivot', new InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(StreamDrawUsage))
 }
-export function writeCurvePivot(geometry: BufferGeometry, index: number, owner: Matrix4): void {
+export function writeCurvePivot(geometry: BufferGeometry, index: number, owner: Matrix4, tangent = false): void {
   if (!rigidCurve.value) return
   const pivots = geometry.getAttribute('curvePivot')
   if (!pivots) return
   const m = owner.elements
   const arr = pivots.array as Float32Array
-  const base = index * 3
+  const base = index * 4
   const x = m[12], y = m[13], z = m[14]
-  if (arr[base] === x && arr[base + 1] === y && arr[base + 2] === z) return
+  const mode = tangent ? 2 : 1
+  if (arr[base] === x && arr[base + 1] === y && arr[base + 2] === z && arr[base + 3] === mode) return
   arr[base] = x
   arr[base + 1] = y
   arr[base + 2] = z
+  arr[base + 3] = mode
   pivots.needsUpdate = true
 }
 
@@ -529,7 +557,7 @@ const instanceCenter = Fn(([]: unknown[], builder: unknown) => {
   return built?.nodes ? built.nodes[3] : (built as any).mul(vec4(0, 0, 0, 1))
 })() as any
 export function batchCurvePivot(kind?: BatchPivot, model: Pick<typeof modelWorldMatrix, 'mul'> = modelWorldMatrix) {
-  if (kind === 'vehicle') return attribute('curvePivot', 'vec3')
+  if (kind === 'vehicle') return attribute('curvePivot', 'vec4')
   if (kind === 'instance') return (model.mul(instanceCenter) as any).xyz
   return undefined
 }
@@ -567,7 +595,7 @@ export function applyCurve(material: Material, batch?: BatchPivot): void {
     }
     // positionLocal already includes skinning, morphs, instancing and positionNode here.
     const world = modelWorldMatrix.mul(vec4(positionLocal, 1))
-    return base.add(viewDrop(world, batchCurvePivot(this.curveBatch)))
+    return base.add(viewDrop(world, batchCurvePivot(this.curveBatch), this.curveBatch === 'vehicle'))
   }
   m.needsUpdate = true
 }

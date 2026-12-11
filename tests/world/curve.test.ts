@@ -1,12 +1,49 @@
 import { describe, expect, it } from 'vitest'
-import { Matrix4, Vector3 } from 'three/webgpu'
+import { BufferGeometry, Matrix4, Vector3 } from 'three/webgpu'
 import { placeCurvedCamera } from '../../src/core/ChaseCamera'
-import { curveOffsetAt, rigidCurveMatrix } from '../../src/world/curve'
+import { addCurvePivots, curveAttachment, curveOffsetAt, rigidCurveMatrix, writeCurvePivot } from '../../src/world/curve'
 import { rigidCurve } from '../../shared/previewParams'
 import { curveDrop, curveFactor, curveOffset, curveParam, curveRadius, planetRadius, updateCurve } from '../../src/world/curve'
 
 const SIZE = 2048
 const R = SIZE / (2 * Math.sqrt(Math.PI))
+
+it('matches the first derivative of the deck projection for an entire vehicle assembly', () => {
+  const pivot = new Vector3(11, 24, 15)
+  for (const bend of [new Vector3(0, 0, 1 / R), new Vector3(pivot.x, pivot.z, 1 / R), new Vector3(120, -75, 1 / R)]) {
+    const matrix = rigidCurveMatrix(bend, pivot, new Matrix4(), true)
+    const projected = (p: Vector3) => p.clone().add(curveOffsetAt(bend, p.x, p.y, p.z, new Vector3()))
+    expect(pivot.clone().applyMatrix4(matrix).distanceTo(projected(pivot))).toBeLessThan(1e-8)
+    for (const axis of [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)]) {
+      const p = pivot.clone().addScaledVector(axis, 0.01)
+      expect(p.clone().applyMatrix4(matrix).distanceTo(projected(p))).toBeLessThan(1e-6)
+    }
+  }
+})
+
+it('keeps batched lamps and cords in the selected vehicle projection', () => {
+  const initial = rigidCurve.value
+  const geometry = new BufferGeometry()
+  rigidCurve.value = 1
+  try {
+    const pivot = new Vector3(13, 22, 18)
+    const world = new Matrix4().setPosition(pivot)
+    addCurvePivots(geometry, 2)
+    writeCurvePivot(geometry, 0, world)
+    writeCurvePivot(geometry, 1, world, true)
+    expect(Array.from(geometry.getAttribute('curvePivot').array)).toEqual([13, 22, 18, 1, 13, 22, 18, 2])
+    updateCurve(new Vector3(2, 4, 3), SIZE)
+    const bend = new Vector3(2, 3, 1 / curveRadius(SIZE, curveParam.value))
+    const hitch = new Vector3(14, 21, 20)
+    const flatEnd = curveAttachment(pivot, hitch.clone(), true)
+    const drawnEnd = flatEnd.clone().add(curveOffsetAt(bend, flatEnd.x, flatEnd.y, flatEnd.z, new Vector3()))
+    const drawnHitch = hitch.clone().applyMatrix4(rigidCurveMatrix(bend, pivot, new Matrix4(), true))
+    expect(drawnEnd.distanceTo(drawnHitch)).toBeLessThan(1e-8)
+  } finally {
+    geometry.dispose()
+    rigidCurve.value = initial
+  }
+})
 
 describe('planet radius', () => {
   it('is the radius of the sphere with the same surface area as the world tile', () => {

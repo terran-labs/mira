@@ -34,8 +34,9 @@ export class CurvedVelocity extends VelocityNode {
     if ((material.positionNode && !stationaryHistory) || material.isSpriteNodeMaterial) return vec2(REJECT_HISTORY_VELOCITY)
     const current: any = modelWorldMatrix.mul(vec4(positionLocal, 1)).toVar()
     const previous: any = this.previousModelWorldMatrix.mul(vec4(positionPrevious, 1)).toVar()
-    const now = material.curved ? vec4(current.xyz.add(curveWorldOffset(current, this.currentBend, false, batchCurvePivot(material.curveBatch))), 1) : current
-    const then = material.curved ? vec4(previous.xyz.add(curveWorldOffset(previous, this.previousBend, true, batchCurvePivot(material.curveBatch, this.previousModelWorldMatrix))), 1) : previous
+    const vehicleBatch = material.curveBatch === 'vehicle'
+    const now = material.curved ? vec4(current.xyz.add(curveWorldOffset(current, this.currentBend, false, batchCurvePivot(material.curveBatch), vehicleBatch)), 1) : current
+    const then = material.curved ? vec4(previous.xyz.add(curveWorldOffset(previous, this.previousBend, true, batchCurvePivot(material.curveBatch, this.previousModelWorldMatrix), vehicleBatch)), 1) : previous
     // Hoist current and previous curved clip-space positions to vertex varyings so curveWorldOffset
     // runs per vertex (not per fragment) and keeps multi-attribute InstancedMeshes under WebGPU's 16-varying limit.
     // Right-associate P * (V * pos) so the vertex shader performs two mat4*vec4 products instead of mat4*mat4 per vertex.

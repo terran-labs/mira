@@ -34,6 +34,7 @@ import { thunderBlastRadius } from './blastParams'
 export interface LaserHooks {
   /** Body of a player's (or bot's) vehicle, local or remote, if it exists here. */
   bodyOf(playerId: number): RAPIER.RigidBody | undefined
+  tangentCurveOf?(playerId: number): boolean
   /**
    * If this client judges hits on the vehicle with this body handle (its own player, and the
    * bots when it is host), that vehicle's id; otherwise null.
@@ -89,6 +90,7 @@ interface Projectile {
   red: boolean
   origin: THREE.Vector3
   launchPivot?: THREE.Vector3
+  launchTangent?: boolean
   /** The drawn tail is still extending from the fired muzzle. */
   tied: boolean
   /** Seconds since first drawn; -1 before. */
@@ -315,6 +317,7 @@ export class Lasers implements System {
     if (body) {
       const { x, y, z } = body.translation()
       p.launchPivot = new THREE.Vector3(x, y, z)
+      p.launchTangent = this.hooks.tangentCurveOf?.(shooter)
     }
     const tint = new THREE.Mesh(this.haloGeo, red ? this.redTintMat : this.tintMat)
     tint.renderOrder = -1
@@ -493,7 +496,7 @@ export class Lasers implements System {
     // Ease it onto its own spherical path over the next beam length.
     if (p.launchPivot) {
       const weight = 1 - THREE.MathUtils.smoothstep(at.distanceTo(p.origin), span, 2 * span)
-      if (weight > 0) mesh.position.lerp(curveAttachment(p.launchPivot, this.look.copy(mesh.position)), weight)
+      if (weight > 0) mesh.position.lerp(curveAttachment(p.launchPivot, this.look.copy(mesh.position), p.launchTangent), weight)
       else p.launchPivot = undefined
     }
     mesh.lookAt(this.look.copy(mesh.position).add(dir))
