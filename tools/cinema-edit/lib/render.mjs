@@ -58,9 +58,14 @@ export function trimFilter(trim) {
   if (!trim) return ''
   const g = 2 ** (trim.exposure ?? 0), w = trim.warmth ?? 0, t = trim.tint ?? 0, sat = trim.saturation ?? 1
   const L = [0.2126, 0.7152, 0.0722]
-  const gains = [g * (1 + w), g * (1 + t), g * (1 - w)]
+  const gains = [1 + w, 1 + t, 1 - w]
   const row = (i, ch) => ['r', 'g', 'b'].map((c, j) => `${ch}${c}=${(gains[i] * (L[j] * (1 - sat) + (i === j ? sat : 0))).toFixed(5)}`).join(':')
-  return `,colorchannelmixer=${row(0, 'r')}:${row(1, 'g')}:${row(2, 'b')}`
+  // colorchannelmixer takes coefficients up to 2, so exposure is its own gain, in equal steps of at most 2x.
+  const steps = g > 2 || g < 0.5 ? Math.ceil(Math.abs(Math.log2(g))) : (g === 1 ? 0 : 1)
+  const step = steps ? g ** (1 / steps) : 1
+  const expo = Array.from({ length: steps }, () => `,colorchannelmixer=rr=${step.toFixed(5)}:gg=${step.toFixed(5)}:bb=${step.toFixed(5)}`).join('')
+  const color = (w || t || sat !== 1) ? `,colorchannelmixer=${row(0, 'r')}:${row(1, 'g')}:${row(2, 'b')}` : ''
+  return color + expo
 }
 
 /**

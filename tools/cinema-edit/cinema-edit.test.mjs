@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join as pjoin } from 'node:path'
 import { buildRequest, fitStructure, parseMultipart, loadBrief, SECTION_MS, MAX_TRACK_MS } from './lib/elevenlabs.mjs'
 import { isoWeek, rangeText } from './lib/paths.mjs'
+import { trimFilter } from './lib/render.mjs'
 
 // A steady 120 BPM track of 180 s with a big hit at 32 s and another at 96 s.
 function analysis() {
@@ -180,4 +181,15 @@ test('the capture tool crop arrays in master.crops are read against master.width
     assert.deepEqual(manifestRect(pjoin(d, 'c.mp4'), /^(16\s*[x:]\s*9|wide)$/i), { x: 0, y: 0.125, w: 1, h: 0.75 })
     assert.ok(Math.abs(manifestCropCentre(pjoin(d, 'c.mp4')) - (555 + 405) / 1920) < 1e-9)
   } finally { rmSync(d, { recursive: true, force: true }) }
+})
+
+test('an exposure trim above one stop stays inside colorchannelmixer limits', () => {
+  for (const exposure of [0.5, 1.2, 2.5, -1.4]) {
+    const f = trimFilter({ exposure, saturation: 1.1 })
+    const coeffs = [...f.matchAll(/=(-?[\d.]+)/g)].map(m => +m[1])
+    assert.ok(coeffs.every(c => Math.abs(c) <= 2), `${exposure}: ${f}`)
+    const gain = [...f.matchAll(/colorchannelmixer=rr=([\d.]+):gg=[\d.]+:bb=[\d.]+$|colorchannelmixer=rr=([\d.]+):gg=[\d.]+:bb=[\d.]+,/g)].map(m => +(m[1] ?? m[2])).reduce((a, b) => a * b, 1)
+    assert.ok(Math.abs(gain - 2 ** exposure) < 1e-3, `${exposure}: total gain ${gain}`)
+  }
+  assert.equal(trimFilter({ exposure: 0 }), '')
 })
