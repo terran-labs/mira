@@ -1,7 +1,7 @@
 {
   "name": "w50-21h-mushroom-graze",
   "channel": "beta",
-  "about": "Plants couplet (owner, cut 12: never drive over a mushroom; graze and tickle it): a buggy already rolling at an easy 5 m/s passes 1.4 m off the two small mushrooms on alpine 7 so its flank brushes them; they lean away and sway back. Wide, sunny (about 13:25 local), camera 15 m off on the other side of the mushrooms.",
+  "about": "Plants couplet (owner, cut 12: never drive over a mushroom; graze and tickle it): a buggy already rolling at an easy 5 m/s passes 1.4 m off the two small mushrooms on alpine 7 so its flank brushes them; they lean away and sway back. Wide, sunny (about 13:25 local), fixed low camera 8 m off on the far side of the mushrooms (they sit between camera and buggy), 4 m/s, world.spaceBases 0 (production default).",
   "world": {
     "planet": "alpine",
     "seed": 7,
@@ -12,7 +12,8 @@
     "params": {
       "bots.count": 1,
       "bots.tagBeams": false,
-      "bots.freeSpirit": 0
+      "bots.freeSpirit": 0,
+      "world.spaceBases": 0
     }
   },
   "timeOfDay": 8.0,
@@ -41,14 +42,14 @@
             457.07,
             -262.2
           ],
-          "speed": 5.0
+          "speed": 4.0
         }
       },
       {
         "t": 0,
         "bot": 0,
         "do": "waypoints",
-        "speed": 5.0,
+        "speed": 4.0,
         "points": [
           [
             459.92,
@@ -71,37 +72,41 @@
     ]
   },
   "camera": {
-    "type": "track",
-    "subject": 0,
+    "type": "free",
+    "safety": {
+      "ground": true,
+      "liquid": true,
+      "clearance": 0.5
+    },
     "keys": [
       {
         "t": 0,
         "position": {
-          "x": 454.9,
-          "z": -241.4,
-          "up": 0.9
+          "x": 461.2,
+          "z": -245.0,
+          "up": 0.8
         },
-        "aim": [
-          0,
-          0.5,
-          0
-        ],
-        "fov": 46,
+        "target": {
+          "x": 468.2,
+          "z": -249.3,
+          "up": 0.7
+        },
+        "fov": 50,
         "ease": "inOut"
       },
       {
         "t": 10.1,
         "position": {
-          "x": 457.8,
-          "z": -238.6,
-          "up": 1.0
+          "x": 462.3,
+          "z": -243.9,
+          "up": 0.9
         },
-        "aim": [
-          0,
-          0.5,
-          0
-        ],
-        "fov": 42
+        "target": {
+          "x": 469.3,
+          "z": -248.2,
+          "up": 0.7
+        },
+        "fov": 48
       }
     ]
   },
