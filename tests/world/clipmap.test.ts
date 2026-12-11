@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { Mesh, MeshBasicMaterial, Vector3 } from 'three/webgpu'
-import { clipmapSpacing, terrainClipmap } from '../../shared/previewParams'
+import { clipmapSpacing, skyPlanetaryAtmo, terrainClipmap } from '../../shared/previewParams'
 import { adaptiveTerrainDetail, params, terrainLodBias, terrainLodMaxStep, terrainLodRadius } from '../../shared/params'
 import { TERRAIN_LOD_RADII } from '../../shared/terrainLod'
 import { createClipmapLattice } from '../../src/world/terrain/clipmapLattice'
@@ -9,10 +9,65 @@ import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { RING_RADIUS as R, ClipmapCutover, ringHole, ringVertex, ringVertexInto, snapRing } from '../../src/world/terrain/clipmapGrid'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import type { TerrainData } from '../../src/world/terrain/generate'
+import { curveRadius, curveParam, updateCurve } from '../../src/world/curve'
 
 it('builds the terrain material nodes before a shader builder is active', () => {
   const { position, normal, viewNormal, volcanic, road } = new ClipmapField().nodes()
   for (const node of [position, normal, viewNormal, volcanic, road]) expect(node.isNode).toBe(true)
+})
+
+it('draws distant cut edges under the globe and preserves ground across a climb and return', () => {
+  const size = 2048, n = 129, cell = size / (n - 1)
+  const landHeight = 80, seabed = -24
+  const data = {
+    size, resolution: n, cell,
+    heights: Float32Array.from({ length: n*n }, (_, i) => i % n === 12 ? seabed : landHeight),
+    roadDist: new Float32Array(n*n), volcanic: new Float32Array(n*n),
+  } as TerrainData
+  const field = new ClipmapField(), material = new MeshBasicMaterial()
+  const terrain = createClipmap(data, material, field)
+  const oldCurve = curveParam.value, oldAtmo = skyPlanetaryAtmo.value
+  const eye = new Vector3(-0.5, 0, -17.5)
+  const edgeDistance = size / 2 - 0.001
+  const edge = () => terrain.heightAt(eye.x + edgeDistance, eye.z)
+  const refresh = (altitude: number) => {
+    eye.y = altitude
+    updateCurve(eye, size)
+    terrain.updateLod(eye)
+  }
+  try {
+    params.set(curveParam.def.id, 0.75)
+    params.set(skyPlanetaryAtmo.def.id, 1)
+    const r = curveRadius(size, curveParam.value)
+    refresh(20)
+    expect(edge()).toBe(landHeight)
+    expect(terrain.heightAt(eye.x, eye.z)).toBe(landHeight)
+    const limbReachesEdge = r / Math.cos(size / (2*r)) - r
+    const steps = Array.from({ length: 121 }, (_, i) => i * limbReachesEdge / 100)
+    const climb = steps.map(altitude => {
+      refresh(altitude)
+      expect(terrain.heightAt(eye.x, eye.z)).toBe(landHeight)
+      return edge()
+    })
+    expect(climb.at(-1)).toBeLessThan(0)
+    expect(climb.some(height => height < landHeight && height > 0)).toBe(true)
+    for (let i = steps.length - 1; i >= 0; i--) {
+      refresh(steps[i])
+      expect(edge()).toBeCloseTo(climb[i], 7)
+    }
+    params.set(curveParam.def.id, 0.02)
+    refresh(140)
+    expect(edge()).toBe(landHeight)
+    params.set(curveParam.def.id, 0)
+    refresh(13000)
+    expect(edge()).toBe(landHeight)
+  } finally {
+    params.set(curveParam.def.id, oldCurve)
+    params.set(skyPlanetaryAtmo.def.id, oldAtmo)
+    updateCurve(new Vector3(), size)
+    terrain.dispose()
+    material.dispose()
+  }
 })
 
 it('matches the child boundary to the parent hole across positive and negative camera snaps', () => {

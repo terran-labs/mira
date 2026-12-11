@@ -7,6 +7,7 @@ import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
+import { ORBITAL_EDGE_START } from './orbitalRim'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
@@ -108,6 +109,8 @@ export class ClipmapField {
   private readonly invMorphSpan = uniform(1 / (MORPH_END - MORPH_START)).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-4, this.morphBand.value.y - this.morphBand.value.x))
   readonly maxMorphStep = uniform(1e10)
   readonly sea = uniform(0)
+  /** Camera blend and terminal terrain height inside the painted globe. */
+  readonly orbitalRim = uniform(new T.Vector2()).setGroup(renderGroup)
   readonly profile = uniform(new T.Vector4())
   readonly harmonics = uniform(new T.Vector2())
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
@@ -303,8 +306,18 @@ export class ClipmapField {
     // Anchor the 3 shared triangle fetches at top-level of positionNode so elevation, micro,
     // vClipNormal, and vClipAttrs all reuse one evaluation instead of re-fetching the atlas.
     const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
+    const surfaceHeight = Fn(() => {
+      const y = fetchAnchor.add(elevation).add(micro.x).toVar()
+      If(this.orbitalRim.x.greaterThan(0).and(y.greaterThan(this.orbitalRim.y)), () => {
+        const d = clampedWorld.sub(this.eye).abs().toVar()
+        const weight = hermite(d.x.max(d.y), this.halfTile.mul(ORBITAL_EDGE_START),
+          float(1 / (1 - ORBITAL_EDGE_START)).div(this.halfTile))
+        y.assign(mix(y, this.orbitalRim.y, weight.mul(this.orbitalRim.x)))
+      })
+      return y
+    })()
     return {
-      position: vec3(local.x, fetchAnchor.add(elevation).add(micro.x), local.y),
+      position: vec3(local.x, surfaceHeight, local.y),
       volcanic: clipAttrs.x,
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,
