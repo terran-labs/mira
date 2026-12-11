@@ -10,7 +10,7 @@
       "bots.count": 0
     }
   },
-  "timeOfDay": 9.5,
+  "timeOfDay": 10.7,
   "resolution": "3840x2160",
   "fps": 30,
   "duration": 21.58,
@@ -216,7 +216,7 @@
           1.8
         ],
         "roll": 0,
-        "fov": 42
+        "fov": 30
       }
     ]
   }
