@@ -1,80 +1,115 @@
 # Titles for Mira's weekly video
 
-The words on screen in each weekly episode: the opening line, a line for each feature, and the
-end card written as the end of a letter. No name on screen (the owner, 10 December 2026). Written in the owner's voice (VOICE.md), in the playful
-register he chose (COPY.md Set 3, the default in copy/set3.json), planned in PROPOSAL.md.
+The words on screen in each weekly episode, made from one JSON file per episode. The owner's
+choices (10 and 11 December 2026): the most playful copy (COPY.md Set 3, the default in
+`copy/set3.json`), no name on screen, the opening line and feature lines in style C (Signal:
+condensed capitals that cut in on the beat with a short punch of scale and light), and the
+closing card in style A (Letter: the wordmark draws on and the words come into focus). Nothing
+slides. The voice is in VOICE.md; the plan is PROPOSAL.md.
 
-Titles are made in code from one JSON file of words and beat times. A small page in the game's
-own type (Barlow and Barlow Condensed from `public/fonts`) and the Mira wordmark (read from
-`src/ui/brand/wordmarkPath.ts`) poses every element as a pure function of time. Chrome takes each
-frame as a transparent picture, and ffmpeg lays it over the week's footage or writes it out with
-its alpha channel for the edit to lay on. No clock but the frame number is involved, so a frame
-renders the same however busy the machine is. No media is kept in git: everything rendered goes
-to the media folder (`weeks/<week>/titles/`).
+## The command
 
-## Setup
+    node episode.mjs --episode <media>/weeks/2026-W50/titles/episode.json
+      [--media <media folder>]     default $MIRA_MEDIA, else ~/dev/Mira-media
+      [--out <dir>]                default <week>/titles/final
+      [--formats 16x9,9x16]
+      [--preview-only] [--no-preview] [--range 12,16]
 
-    cd tools/cinema-titles && npm install     # playwright-core; Google Chrome and Homebrew ffmpeg on the machine
+It writes, for each format, into the out folder:
 
-(In a worktree of this repository the root's `node_modules` is enough.)
+- `<name>-16x9-alpha.mov` (3840x2160) and `<name>-9x16-alpha.mov` (2160x3840): ProRes 4444 with
+  alpha, 60 fps (or the episode's `fps`), the titles alone, covering the whole cut from 0 to its
+  `duration`. Frames with nothing on screen are empty.
+- `<name>-16x9-preview.mp4` (1280x720) and `<name>-9x16-preview.mp4` (720x1280): the titles over the
+  episode's preview footage, H.264 with faststart, for a quick look.
 
-## Rendering
+Setup: `npm install` here (playwright-core), with Google Chrome and Homebrew ffmpeg on the machine.
+In a worktree of this repository the root's `node_modules` is enough. Run it as one heavy job.
 
-    node render.mjs --spec samples/a.json --week <media>/weeks/2026-W50 --out <media>/weeks/2026-W50/titles/A-letter \
-      [--system A|B|C] [--size 1280x720] [--fps 30] [--alpha] [--no-video] [--stills 2,6,10] [--at 2,6,10]
+## Lining overlays up with a cut
 
-- default: `<out>.mp4`, the titles over the spec's background segments, H.264 with faststart.
-- `--alpha`: also `<out>-alpha.mov`, the titles alone in ProRes 4444 with alpha, for the edit.
-  With `--no-video` and no `background`, this is the overlay and nothing else.
-- `--stills`: PNG stills of the composite at those seconds.
-- `--at`: render only those moments, each over its background frame (used for 9:16 stills).
+Every time in the JSON is a time in the finished cut, from its first frame. Lay each overlay over
+its delivery at 0, with no offset, the same length as the cut: in ffmpeg,
+`[cut][overlay]overlay=format=auto`. If the cut changes length or its music moves, render the
+overlays again; the beat grid comes from the same analysis the edit uses, so titles land on the
+same downbeats as the cuts.
 
-## The JSON
+## The episode JSON
 
 ```json
 {
-  "system": "A",
-  "width": 3840, "height": 2160, "fps": 60, "duration": 11.25,
-  "bpm": 128, "beatOffset": 0,
-  "beats": [0.08, 0.7, 1.64],
-  "items": [
-    { "kind": "opening", "text": "I shipped a lot this week.\nHere are the parts you can drive into.",
-      "marker": "Episode 1 · 2 to 9 December 2026", "in": 0, "out": 3.75 },
-    { "kind": "label", "text": "Caverns under the hills. Bring headlights.", "index": "01", "in": 3.75, "out": 7.5 },
-    { "kind": "label", "feature": "mars", "in": 7.5, "out": 11.25 },
-    { "kind": "end", "close": "That is the week. Thanks for playing.",
-      "small": "mira.cc · Free in your browser · No install · Captured in-engine", "in": 11.25, "out": 15 }
+  "name": "w50-long",
+  "week": "weeks/2026-W50",
+  "mode": "sung",
+  "duration": 66.4,
+  "fps": 60,
+  "music": { "analysis": "work/analysis-1df9db8fbf-beat_this.json", "musicIn": 8.04 },
+  "opening": { "in": { "bar": 7 }, "out": { "bar": 9 }, "anchor": "top",
+               "avoid": { "16x9": [0.18, 0.42, 0.36, 0.26], "9x16": [0.0, 0.42, 0.62, 0.22] } },
+  "lines": [
+    { "feature": "caverns", "in": { "bar": 9 }, "out": { "bar": 11 }, "anchor": "bottom-left",
+      "avoid": { "16x9": [0.33, 0.55, 0.34, 0.42], "9x16": [0.2, 0.5, 0.6, 0.38] } }
   ],
-  "background": [ { "clip": "masters/w50-01-cold-open-master-20261210-061533-blur16.mov", "in": 1.5, "length": 3.75 } ]
+  "lyrics": { "text": "music/candidates-lyrics/r2-reference-set1.lyrics.txt",
+              "timings": "music/archive/20261211-004941-elevenlabs-65a49d73/response.json",
+              "offset": 0,
+              "place": { "default": { "anchor": "bottom-left" },
+                         "drift": { "anchor": "top-left", "avoid": { "16x9": [0.33, 0.55, 0.34, 0.42] } } } },
+  "end": { "in": { "bar": 28 } },
+  "preview": { "16x9": [ { "clip": "drafts/...mp4", "in": 0, "length": 4.29 } ], "9x16": [ ] }
 }
 ```
 
-- `system`: A (Letter), B (Instrument) or C (Signal), below.
-- Times are seconds of the finished cut. `beats` are the track's beat times from the edit's music
-  analysis (`work/analysis-*-beat_this.json`, offset by the cut's music start); without them,
-  `bpm` and `beatOffset` make a regular grid. Put each item's `in` on a downbeat and its `out` on
-  a bar line: the systems pace their entrances from the beat.
-- `text` takes `\n` for a deliberate line break.
-- Words left out come from the chosen copy, `copy/set3.json` (or the file `copy` names): an
-  opening without `text`, an end card without `close` or `small`, and a label that names a
-  `feature` (caverns, vegetation, ramp-bots, hovercraft, new-vehicles, mars, high-orbit,
-  auroras-wildflowers) instead of giving `text`. Check each line against its clip every week:
-  a line promises only what its picture shows.
-- `background` (optional): segments of the week's masters, played one after another. Leave it
-  out to make an overlay only.
-- Portrait (9:16): give `width` and `height` the other way round. Every system keeps inside the
-  phone safe area (12% clear at the top, 19% at the bottom) and sets type larger.
+- **Paths** are relative to the week folder (`week`, under the media folder).
+- **Times** are seconds of the cut, or `{ "bar": n }` (the n-th downbeat of the cut, from 0), or
+  `{ "beat": n }`, each with an optional `"plus"` in seconds. Put an item's `in` and `out` on bars.
+- **music**: the editor's music analysis (`work/analysis-*-beat_this.json`: `beats` and
+  `downbeats` in track seconds) and `musicIn`, where the cut starts in the track (the plan's
+  `musicIn`). Without an analysis, `"beats"` and `"downbeats"` lists, or a steady `"bpm"`,
+  `"beatsPerBar"` and `"offset"`.
+- **opening**: words default to the chosen copy's opening; `marker` defaults to the episode marker
+  in `copy/set3.json` (change it each week). `text` takes `\n` for a deliberate break.
+- **lines** (title mode): a feature line each, by `feature` (caverns, vegetation, ramp-bots,
+  hovercraft, new-vehicles, mars, high-orbit, auroras-wildflowers) or by `text`. A line promises
+  only what its clip shows: check every week.
+- **end**: the closing card: the wordmark, "That is the week. Thanks for playing.", mira.cc and
+  "Free in your browser · No install · Captured in-engine". It lasts to the end of the cut.
+- **Placement**: `anchor` is one of top-left, top, top-right, left, center, right, bottom-left,
+  bottom, bottom-right, inside the safe area (6% at 16:9; at 9:16 clear of the top 210 px, bottom
+  320 px and right 120 px of 1080x1920, as the edit's own titles). `avoid` is a rectangle
+  `[x, y, width, height]` as a share of the frame (0 to 1) that the words must keep off, per
+  format or one for both: take it from the clip manifest's subject position, or around the 9:16
+  crop centre. If the asked anchor covers it, the words go to the first anchor that keeps clear
+  (or the one that covers least). Placement is decided once per line, so nothing moves on screen.
 
-## The three systems
+## The two modes
 
-- **A, Letter.** Sentence case, Barlow. Words come into focus one after another, a half beat
-  apart, and leave by going soft. The end card draws the wordmark, then the closing line, then mira.cc.
-- **B, Instrument.** The game interface's voice: a condensed kicker types on, a hairline draws, the
-  line lights up word by word; the kicker's light breathes on every beat.
-- **C, Signal.** For fast electronic music: big condensed capitals cut in on the beat with a short
-  punch of scale and light that decays before the next beat; the wordmark draws in half a beat and
-  lands on the downbeat.
+**Title mode** (`"mode": "titles"`): the opening, a feature line for each clip, the closing card.
+Each word cuts in on a half beat (quarter beats when a long line would not fit), with a punch.
 
-None of them slides anything across the screen (the owner's rule): motion is opacity, focus,
-scale about a word's own centre, light and strokes drawing on. Each has a soft shade behind its
-words so they read over snow or cloud; it travels with the overlay.
+**Sung mode** (`"mode": "sung"`), for episodes whose song sings the lines: no feature lines (they
+would repeat the song). The sung lines appear as kinetic captions in style C: one line at a time,
+each word arriving as it is sung, never more than two rows (a long line is set smaller to fit),
+placed off the subject, readable with the sound off. The punchline's key word, the last word of
+each couplet's second line, lands larger and holds its light for a beat; mark a different word in
+the lyrics file with `*asterisks*`.
+
+- `lyrics.text`: the editor's lyrics file. `[name] A to B s` opens a section; the lines under it,
+  up to a blank line or a `facts:` note, are sung there. `lyrics.sections` limits it to named
+  sections; `lyrics.offset` moves song seconds onto the cut (cut time = song time + offset).
+- `lyrics.timings`: the word timings the music service returns: Eleven Music's `response.json` in
+  the song's archive folder (`metadata.words_timestamps`) works as it is. Also read:
+  `{ "words": [...] }` or a list, each word with `text` or `word` and its start
+  and end in seconds (`start`, `end`) or milliseconds (`start_ms`, `end_ms`). Words are matched to
+  the lyric lines in order; a few missing words on either side are filled between neighbours.
+- **Missing or partial timings**: a line with fewer than 60% of its words matched (or no file)
+  falls back to line-level timing: the section's lines share its length from its start, words on
+  the half beat. The command prints how many lines had timings.
+- `lyrics.place`: per section name (or `default`), an `anchor` and `avoid` as above.
+
+The opening and the closing card are the same in both modes.
+
+## Checks
+
+`node --test lib/timeline.test.mjs` checks the beat grid, the lyric alignment and its fallback, one
+sung line at a time, and that no name is on screen.

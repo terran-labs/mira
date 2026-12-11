@@ -1,0 +1,104 @@
+{
+  "week": "weeks/2026-W50",
+  "duration": 20,
+  "fps": 60,
+  "music": {
+    "bpm": 112,
+    "beatsPerBar": 4,
+    "offset": 0
+  },
+  "opening": {
+    "in": {
+      "beat": 1
+    },
+    "out": {
+      "bar": 2
+    },
+    "anchor": "top",
+    "avoid": {
+      "16x9": [
+        0.18,
+        0.42,
+        0.36,
+        0.26
+      ],
+      "9x16": [
+        0.0,
+        0.42,
+        0.62,
+        0.22
+      ]
+    }
+  },
+  "end": {
+    "in": {
+      "bar": 6
+    },
+    "out": 20
+  },
+  "preview": {
+    "16x9": [
+      {
+        "clip": "drafts/w50-18-cold-open-flight-20261211-004803-draft.mp4",
+        "in": 0,
+        "length": 4.2857
+      },
+      {
+        "clip": "masters/w50-05-cave-master-20261210-063915-blur16.mov",
+        "in": 0.5,
+        "length": 8.5714
+      },
+      {
+        "clip": "masters/w50-08-orbit-master-20261210-071130-blur16.mov",
+        "in": 2.0,
+        "length": 7.1429
+      }
+    ],
+    "9x16": [
+      {
+        "clip": "drafts/w50-18-cold-open-flight-vertical-20261211-004935-draft.mp4",
+        "in": 0,
+        "length": 4.2857
+      },
+      {
+        "clip": "masters/w50-05-cave-vertical-master-20261210-085444-blur16.mov",
+        "in": 0.5,
+        "length": 8.5714
+      },
+      {
+        "clip": "masters/w50-08-orbit-master-20261210-071130-blur16.mov",
+        "in": 2.0,
+        "length": 7.1429
+      }
+    ]
+  },
+  "name": "sample-sung",
+  "mode": "sung",
+  "lyrics": {
+    "text": "music/candidates-lyrics/r2-reference-set1.lyrics.txt",
+    "timings": "music/archive/20261211-004941-elevenlabs-65a49d73/response.json",
+    "sections": [
+      "drift"
+    ],
+    "offset": -10.7143,
+    "place": {
+      "default": {
+        "anchor": "bottom-left",
+        "avoid": {
+          "16x9": [
+            0.33,
+            0.55,
+            0.34,
+            0.42
+          ],
+          "9x16": [
+            0.2,
+            0.5,
+            0.6,
+            0.38
+          ]
+        }
+      }
+    }
+  }
+}

@@ -3,6 +3,9 @@
 **What changes.** The words become yours: first person, a note from you to the people who play, in the playful register you chose.
 They sit over the footage, never on black, in the game's own type with the Mira wordmark.
 
+**Chosen (11 December 2026):** style C, Signal, for the opening and the feature or sung lines,
+and style A's quieter Letter treatment for the closing card. Built as `episode.mjs` (README.md).
+
 **The tool.** Titles in code beside the capture tool: a small web page in the game's fonts, played
 frame by frame in Chrome, saved as a transparent overlay, driven by one JSON file of words and
 beat times per episode. The samples are made this way. The alternatives:
