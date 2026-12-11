@@ -100,6 +100,10 @@ export class SubjectMatte {
     m.fog = false
     m.toneMapped = false
     m.side = THREE.DoubleSide
+    // Never blended: three marks the override see-through for a see-through source (a jelly), and a
+    // blend over black would dim the level and the subject number, giving its pixels to another
+    // subject (11 December 2026, jellies near a hovercraft boxed as the hovercraft).
+    m.blending = THREE.NoBlending
     this.material = m
   }
 
