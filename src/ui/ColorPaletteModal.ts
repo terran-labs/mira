@@ -5,6 +5,7 @@
  * (`CARD_CLOSE`), scroll-revealed header rule (`data-scroll-header-rule` / `data-scroll-header-body`),
  * and per-user `localStorage` persistence (`colorPaletteStore.ts`).
  */
+import { DEFAULT_TRIM } from '../../shared/protocol'
 import './color-palette.css'
 import { CARD_CLOSE } from './cardClose'
 import { SIGNATURE_TINTS } from '../vehicles/tints'
@@ -30,11 +31,11 @@ export interface ColorPaletteModalOptions {
   /** Host shell element (`.mira-shell`) so native `dialog[open]` triggers shared chrome & right-UX hide. */
   host: HTMLElement
   /** Current live vehicle colours (`#rrggbb`). */
-  getColors(): { body: string; accent: string }
+  getColors(): { body: string; accent: string; trim?: string }
   /** Live update from a colour picker inside the modal. */
-  onColor(key: 'body' | 'accent', value: string): void
-  /** Apply a saved or signature `(body, accent)` pair immediately (live vehicle + room profile + persisted player choice). */
-  onApplyPair(body: string, accent: string, signatureKind?: string): void
+  onColor(key: 'body' | 'accent' | 'trim', value: string): void
+  /** Apply a saved or signature `(body, accent, trim)` set immediately (live vehicle + room profile + persisted player choice). */
+  onApplyPair(body: string, accent: string, signatureKind?: string, trim?: string): void
   /** Trigger the shared Randomize colour pair flow. */
   onRandomize(): void
   /** Called whenever the modal opens or closes (for throttle block / cursor lock). */
@@ -47,6 +48,9 @@ export class ColorPaletteModal {
   readonly dialog: HTMLDialogElement
   private readonly bodyInput: HTMLInputElement
   private readonly accentInput: HTMLInputElement
+  /** The third colour (issue 529). */
+  private readonly trimInput: HTMLInputElement
+  private readonly previewTrim: HTMLSpanElement
   private readonly previewBody: HTMLSpanElement
   private readonly previewAccent: HTMLSpanElement
   private readonly labelInput: HTMLInputElement
@@ -73,7 +77,7 @@ export class ColorPaletteModal {
       <div class="cp-body" data-scroll-header-body>
         <section class="cp-current" aria-label="Current colors">
           <div class="cp-live-row">
-            <span class="cp-dual" aria-hidden="true"><span class="cp-preview-body"></span><span class="cp-preview-accent"></span></span>
+            <span class="cp-dual" aria-hidden="true"><span class="cp-preview-body"></span><span class="cp-preview-accent"></span><span class="cp-preview-trim cp-trim"></span></span>
             <label class="cp-swatch" title="Body color">
               <input type="color" data-cp-tint="body" aria-label="Body color">
               <span>Body</span>
@@ -81,6 +85,10 @@ export class ColorPaletteModal {
             <label class="cp-swatch" title="Accent color">
               <input type="color" data-cp-tint="accent" aria-label="Accent color">
               <span>Accent</span>
+            </label>
+            <label class="cp-swatch" title="Trim color">
+              <input type="color" data-cp-tint="trim" aria-label="Trim color">
+              <span>Trim</span>
             </label>
             <button type="button" class="cp-randomize" title="Pick a new pair of colors">${DICE_GLYPH}<span>Randomize</span></button>
           </div>
@@ -95,7 +103,7 @@ export class ColorPaletteModal {
             <h3>My Palettes</h3>
             <span class="cp-count"></span>
           </div>
-          <p class="cp-empty">No saved palettes yet. Pick a Body and Accent color above, then select + Save current.</p>
+          <p class="cp-empty">No saved palettes yet. Pick Body, Accent and Trim colors above, then select + Save current.</p>
           <ul class="cp-grid"></ul>
         </section>
         <section class="cp-saved cp-signatures" aria-label="Signature Presets">
@@ -112,6 +120,8 @@ export class ColorPaletteModal {
     this.accentInput = dialog.querySelector<HTMLInputElement>('input[data-cp-tint="accent"]')!
     this.previewBody = dialog.querySelector<HTMLSpanElement>('.cp-preview-body')!
     this.previewAccent = dialog.querySelector<HTMLSpanElement>('.cp-preview-accent')!
+    this.trimInput = dialog.querySelector<HTMLInputElement>('input[data-cp-tint="trim"]')!
+    this.previewTrim = dialog.querySelector<HTMLSpanElement>('.cp-preview-trim')!
     this.labelInput = dialog.querySelector<HTMLInputElement>('.cp-label-input')!
     this.statusEl = dialog.querySelector<HTMLParagraphElement>('.cp-status')!
     this.countEl = dialog.querySelector<HTMLSpanElement>('.cp-count')!
@@ -147,6 +157,11 @@ export class ColorPaletteModal {
 
     this.accentInput.addEventListener('input', () => {
       this.options.onColor('accent', this.accentInput.value)
+      this.syncLiveColors()
+    }, { signal })
+
+    this.trimInput.addEventListener('input', () => {
+      this.options.onColor('trim', this.trimInput.value)
       this.syncLiveColors()
     }, { signal })
 
@@ -208,9 +223,12 @@ export class ColorPaletteModal {
     const accent = normalizeHex(current.accent) ?? '#49e6ff'
     if (this.bodyInput.value.toLowerCase() !== body) this.bodyInput.value = body
     if (this.accentInput.value.toLowerCase() !== accent) this.accentInput.value = accent
+    const trim = normalizeHex(current.trim) ?? DEFAULT_TRIM
+    if (this.trimInput.value.toLowerCase() !== trim) this.trimInput.value = trim
     this.previewBody.style.background = body
     this.previewAccent.style.background = accent
-    this.syncActiveState(body, accent)
+    this.previewTrim.style.background = trim
+    this.syncActiveState(body, accent, trim)
   }
 
   private saveCurrent(): void {
@@ -218,7 +236,8 @@ export class ColorPaletteModal {
     const body = normalizeHex(this.bodyInput.value) ?? normalizeHex(current.body)
     const accent = normalizeHex(this.accentInput.value) ?? normalizeHex(current.accent)
     if (!body || !accent) return
-    const result = savePalettePair(this.items, { body, accent, label: this.labelInput.value })
+    const trim = normalizeHex(this.trimInput.value) ?? normalizeHex(current.trim) ?? DEFAULT_TRIM
+    const result = savePalettePair(this.items, { body, accent, trim, label: this.labelInput.value })
     if (!result.entry) return
     this.items = result.items
     persistSavedPalettes(this.items, this.options.storage)
@@ -228,7 +247,7 @@ export class ColorPaletteModal {
   }
 
   private applyEntry(entry: SavedColorPalette): void {
-    this.options.onApplyPair(entry.body, entry.accent)
+    this.options.onApplyPair(entry.body, entry.accent, undefined, entry.trim ?? DEFAULT_TRIM)
     this.syncLiveColors()
     this.setStatus(`Applied ${paletteDisplayLabel(entry)}.`)
   }
@@ -244,10 +263,10 @@ export class ColorPaletteModal {
     if (this.statusEl.textContent !== text) this.statusEl.textContent = text
   }
 
-  private syncActiveState(body: string, accent: string): void {
+  private syncActiveState(body: string, accent: string, trim: string = DEFAULT_TRIM): void {
     for (const grid of [this.gridEl, this.signatureGridEl]) {
       for (const li of grid.querySelectorAll<HTMLLIElement>('.cp-item')) {
-        const active = li.dataset.body === body && li.dataset.accent === accent
+        const active = li.dataset.body === body && li.dataset.accent === accent && (li.dataset.trim ?? DEFAULT_TRIM) === trim
         li.classList.toggle('is-active', active)
         const btn = li.querySelector<HTMLButtonElement>('.cp-apply')
         if (btn) btn.setAttribute('aria-pressed', String(active))
@@ -319,11 +338,12 @@ export class ColorPaletteModal {
 
     for (const entry of this.items) {
       const li = document.createElement('li')
-      const active = paletteMatches(entry, curBody, curAccent)
+      const active = paletteMatches(entry, curBody, curAccent, normalizeHex(current.trim) ?? DEFAULT_TRIM)
       li.className = active ? 'cp-item is-active' : 'cp-item'
       li.dataset.paletteId = entry.id
       li.dataset.body = entry.body
       li.dataset.accent = entry.accent
+      li.dataset.trim = entry.trim ?? DEFAULT_TRIM
 
       const applyBtn = document.createElement('button')
       applyBtn.type = 'button'
@@ -339,7 +359,10 @@ export class ColorPaletteModal {
       sBody.style.background = entry.body
       const sAccent = document.createElement('span')
       sAccent.style.background = entry.accent
-      dual.append(sBody, sAccent)
+      const sTrim = document.createElement('span')
+      sTrim.className = 'cp-trim'
+      sTrim.style.background = entry.trim ?? DEFAULT_TRIM
+      dual.append(sBody, sAccent, sTrim)
 
       const meta = document.createElement('span')
       meta.className = 'cp-meta'

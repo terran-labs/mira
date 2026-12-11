@@ -8,6 +8,7 @@ interface LabCallbacks {
   onClose(): void
   onPlaytest(url: URL): void
   onReady?(): void
+  onAudioActive?(active: boolean): void
   entryURL?: URL
   signal?: AbortSignal
 }
@@ -32,6 +33,7 @@ export function openCreationLab(root: HTMLElement, callbacks: LabCallbacks): () 
   const dispose = () => {
     if (disposed) return pending
     disposed = true
+    callbacks.onAudioActive?.(false)
     window.removeEventListener('message', receive)
     callbacks.signal?.removeEventListener('abort', dispose)
     pending = disposeLabFrame(frame)
@@ -40,6 +42,7 @@ export function openCreationLab(root: HTMLElement, callbacks: LabCallbacks): () 
   function receive(event: MessageEvent) {
     if (event.source !== frame.contentWindow || event.origin !== location.origin) return
     if (event.data?.type === 'mira-lab-ready') callbacks.onReady?.()
+    if (event.data?.type === 'mira-lab-audio') callbacks.onAudioActive?.(Boolean(event.data.active))
     if (event.data?.type === 'mira-lab-close') {
       const release = dispose()
       if (release) void release.then(callbacks.onClose)

@@ -129,7 +129,7 @@ export class FroxelFogNode extends Node {
   constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined, sunlight?: FroxelSunInputs) {
     super('float')
     if (sunlight) this.sun = new FroxelSun(sunlight)
-    const opts = { depthBuffer: false, type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping }
+    const opts = { depthBuffer: false, generateMipmaps: false, type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping }
     const a = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts), b = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
     this.gathered = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
     a.texture.name = 'Froxel light and mist A'; b.texture.name = 'Froxel light and mist B'
@@ -142,6 +142,8 @@ export class FroxelFogNode extends Node {
     this.gatheredStorage.magFilter = LinearFilter
     this.gatheredStorage.wrapS = ClampToEdgeWrapping
     this.gatheredStorage.wrapT = ClampToEdgeWrapping
+    this.gatheredStorage.generateMipmaps = false
+    this.gatheredStorage.mipmapsAutoUpdate = false
     this.gatheredStorage.flipY = false
     this.gatheredStorage.name = 'Froxel light gathered compute atlas'
     this.historyNode = texture(a.texture)

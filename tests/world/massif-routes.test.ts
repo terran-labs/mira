@@ -6,13 +6,16 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 
 // On the smallest Archipelago tile a descending stream crosses the foot road.
 const archipelago = PLANETS.find(recipe => recipe.id === 'archipelago')!
+const alpine = PLANETS.find(recipe => recipe.id === 'alpine')!
 const cases = [
   ...PLANETS.map(recipe => ({ recipe, seed: 417, size: undefined })),
   { recipe: archipelago, seed: 19, size: 1024 },
+  { recipe: alpine, seed: 19, size: 1024 },
+  { recipe: alpine, seed: 373048, size: undefined },
 ]
 
 it.each(cases)('$recipe.id.$seed has a continuous climb from the deck to an open summit overlook', ({ recipe, seed, size }) => {
-  const settings = { ...settingsForRecipe(recipe), massifStyle: 1, caves: 1, riverSeating: 1, macroShapes: 1 }
+  const settings = { ...settingsForRecipe(recipe), massifStyle: 1, caves: 1, riverSeating: 1, macroShapes: 1, alpineGranite: recipe === alpine ? 1 : 0 }
   const terrain = generateTerrain(seed, settings, { size })
   console.log(recipe.id, 'generation ms', Math.round(Object.values(terrain.timings).reduce((a, b) => a + b, 0)))
   const sampler = new HeightSampler(terrain)

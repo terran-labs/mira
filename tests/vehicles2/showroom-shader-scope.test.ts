@@ -11,7 +11,10 @@ import { mergeStatic } from '../../src/vehicles/skins/mergeStatic'
 import { applyShowroom, setRole, type SurfaceRole } from '../../src/vehicles/skins/showroom'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
-afterEach(() => { params.set(vehicleShading.def.id, vehicleShading.def.default) })
+afterEach(() => { params.set(vehicleShading.def.id, vehicleShading.def.default); params.set('paint.metallicClearcoat', 0) })
+
+/** A paint part Omega tags as multi-layer metallic (issue 532). */
+const metallic = () => { const m = part('paint'); m.material.userData.metallicPaint = true; return m }
 
 const part = (role: SurfaceRole, color = 0x3366aa) => new T.Mesh(new T.BoxGeometry(), setRole(new T.MeshStandardMaterial({ color, roughness: .4 }), role))
 
@@ -30,7 +33,8 @@ function rigs(): { name: string; root: T.Group; meshes: () => T.Mesh[] }[] {
     root.add(m); return { name: 'single authored clear coat', root, meshes: () => [m] }
   }
   return [
-    single('paint'), single('accent'), single('chrome'), single('tyre'), single('frame'), tank(),
+    // The cockpit canopy's force field, with its inside lower rim glow (issue 526).
+    single('paint'), single('accent'), single('chrome'), single('tyre'), single('frame'), single('canopy'), tank(),
     merged('merged palette', ['paint', 'accent', 'chrome', 'frame']),
     // A tyre keeps a body off the palette: the per-surface merged path with cell masks.
     merged('merged per surface', ['paint', 'accent', 'chrome', 'tyre']),
@@ -41,7 +45,9 @@ describe('showroom shaders compile as whole stages', () => {
   for (const [lang, Builder] of [['wgsl', T.WGSLNodeBuilder], ['glsl', T.GLSLNodeBuilder]] as const) {
     it(`names only identifiers in scope, at every tier, in ${lang}`, () => {
       const errors: string[] = []
+      const names: string[] = []
       let built = 0
+      params.set('paint.metallicClearcoat', 1)
       for (const tier of [1, 2, 3]) {
         params.set(vehicleShading.def.id, tier)
         for (const rig of rigs()) {
@@ -50,13 +56,39 @@ describe('showroom shaders compile as whole stages', () => {
             for (const mesh of rig.meshes()) {
               const { vertex, fragment } = buildStages(mesh, Builder)
               built++
+              names.push((mesh.material as T.Material).name)
               for (const e of shaderScopeErrors(vertex, fragment, lang)) errors.push(`tier ${tier} ${rig.name} (${(mesh.material as T.Material).name}): ${e}`)
             }
           } finally { dispose() }
         }
       }
       expect(built).toBeGreaterThan(20)
+      // The canopy rig built the shared force field (its inside rim glow included).
+      expect(names.some(n => /force field/.test(n))).toBe(true)
       expect(errors).toEqual([])
     })
   }
+})
+
+describe('metallic clear coat paint (issue 532)', () => {
+  const fragmentOf = (mesh: T.Mesh, root: T.Group) => {
+    const dispose = applyShowroom(root, () => {})
+    try { return buildStages(mesh, T.WGSLNodeBuilder).fragment } finally { dispose() }
+  }
+  it('draws a tagged paint surface with its own layered shader from the clear coat tier up, only when switched on', () => {
+    params.set(vehicleShading.def.id, 2)
+    const shade = () => {
+      const a = new T.Group(), plain = part('paint'); a.add(plain)
+      const b = new T.Group(), tagged = metallic(); b.add(tagged)
+      return { plain: fragmentOf(plain, a), tagged: fragmentOf(tagged, b), material: () => tagged.material }
+    }
+    params.set('paint.metallicClearcoat', 0)
+    const off = shade()
+    expect(off.tagged).toBe(off.plain)
+    params.set('paint.metallicClearcoat', 1)
+    const on = shade()
+    expect(on.tagged).not.toBe(on.plain)
+    // An untagged vehicle's paint is not touched by the switch.
+    expect(on.plain).toBe(off.plain)
+  })
 })

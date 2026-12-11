@@ -1,6 +1,7 @@
 import { perlin, smoothstep } from './noise'
 import type { TerrainLayout } from './generate'
 import { canyonOffset } from './massifCanyon'
+import { graniteBench } from './alpineGranite'
 
 function length(x: number, z: number): number {
   return Math.sqrt(x * x + z * z)
@@ -8,7 +9,7 @@ function length(x: number, z: number): number {
 
 /** Coordinates follow the seeded ascent flank. Distances scale with the footprint so
  * a small tile keeps both the ridgeline and the pass between its peaks. */
-export function massifRelief(layout: TerrainLayout, x: number, dz: number, roughness: number): number {
+export function massifRelief(layout: TerrainLayout, x: number, dz: number, roughness: number, granite = false, baseY = 0): number {
   const v = layout.volcano
   const u = (x * v.gentleX + dz * v.gentleZ) / v.radius
   const w = (dz * v.gentleX - x * v.gentleZ) / v.radius
@@ -48,12 +49,22 @@ export function massifRelief(layout: TerrainLayout, x: number, dz: number, rough
     const ledge = smoothstep(0.88, 0.58, length(u * 0.93, cross * 1.32))
     relief = 0.20 + ledge * scarp * (0.55 + 0.28 * w - 0.16 * u + 0.08 * crags)
   }
+  let flank = apron * relief
+  if (granite) {
+    // Keep the summit basin, spillway and base profile. The existing ascent fan below
+    // still grades the driveable side of the massif independently of the exposed cliffs.
+    const rim = v.calderaRadius / v.radius
+    const basin = smoothstep(rim * 1.1, rim * 1.7, edge)
+    const drainage = 1 - smoothstep(-0.13, -0.48, u) * smoothstep(0.16, 0.045, Math.abs(w))
+    const exposure = 0.88 * basin * drainage * smoothstep(0.95, 0.72, edge)
+    flank = graniteBench(flank, noise + 0.45 * w, exposure, x, baseY + flank * v.height, dz + v.z)
+  }
   // The arrival flank is a sloping fan. Skip fan/shoulder math outside the fan envelope.
-  if (u <= 0.02 || Math.abs(w) >= 0.82) return v.height * apron * relief
+  if (u <= 0.02 || Math.abs(w) >= 0.82) return v.height * flank
   const fan = smoothstep(0.02, 0.26, u) * smoothstep(0.82, 0.49, Math.abs(w))
   const station = u + 0.28 * w * w
   const landing = Math.max(0.25, (v.calderaRadius + 14) / v.radius)
   const slope = Math.min(1, Math.max(0, (1.06 - station) / (1.06 - landing)))
   const shoulder = 0.48 * slope + 0.025 * noise * slope
-  return v.height * (apron * relief * (1 - fan) + shoulder * fan * smoothstep(1, 0.90, edge))
+  return v.height * (flank * (1 - fan) + shoulder * fan * smoothstep(1, 0.90, edge))
 }

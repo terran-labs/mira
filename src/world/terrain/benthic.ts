@@ -130,6 +130,16 @@ const VOLCANIC_WEIGHTS: readonly (readonly [number, number])[] = [
   [REEF_KIND.tubeCoral, 0.17],
 ]
 
+/**
+ * Every kind any sea grows (issue 533's audit): each biome's coral, the arch, and the rock,
+ * chimneys and crystal clusters of the deep (`buildBenthicLayout`'s rock roll).
+ */
+export function reefKindsGrown(): number[] {
+  const kinds = new Set<number>([REEF_KIND.coralArch, REEF_KIND.rockSpire, REEF_KIND.boulderCluster, REEF_KIND.hydroChimney, REEF_KIND.crystalCluster])
+  for (const table of [ARCHIPELAGO_WEIGHTS, MIRE_WEIGHTS, ALPINE_WEIGHTS, BADLANDS_WEIGHTS, DESERT_WEIGHTS, VOLCANIC_WEIGHTS]) for (const [kind] of table) kinds.add(kind)
+  return [...kinds].sort((a, b) => a - b)
+}
+
 function biomeWeightsForLook(look: number): readonly (readonly [number, number])[] {
   if (look === 3) return ARCHIPELAGO_WEIGHTS
   if (look === 8) return MIRE_WEIGHTS

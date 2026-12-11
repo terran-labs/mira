@@ -14,13 +14,14 @@
  *  - The sky and the cloud shells are drawn in the picture's own space, where the sun's
  *    direction is the same everywhere: they need only `drawnSunHeight` and `placeLight`.
  */
-import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
+import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
-  Fn, If, abs, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, positionWorld, renderGroup, select, sin,
+  Fn, If, abs, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec3, vec4,
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
+import { landShadeHere } from '../weather/terrainShade'
 
 type N = any // TSL node
 
@@ -113,18 +114,23 @@ export function directionIn(frame: N, v: N): N {
 
 /** Direct light from precomputed softened height `hs` and near weight `nw`. */
 const lightFromSoftNear = (hsIn: N, nwIn: N): N => Fn(([hs, nw]: [N, N]) => {
-  const out = vec3(0).toVar()
-  If(hs.greaterThan(SUN_SET_HEIGHT), () => {
-    const p = sqrt(clamp(hs.sub(SUN_SET_HEIGHT).mul(1 / (1 - SUN_SET_HEIGHT)), 0, 1)).mul(LIGHT_KEYS - 1).toVar()
-    const i = min(floor(p), LIGHT_KEYS - 2).toVar()
-    const idx = int(i).toVar()
-    out.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
-  }).Else(() => {
-    If(hs.lessThan(MOON_RISE), () => {
-      out.assign(terminatorU.nightLight.mul(float(1).sub(smoothstep(-0.2, MOON_RISE, hs))))
+  const out = vec3(terminatorU.camLight).toVar()
+  // Foreground pixels with nw >= 0.9995 blend >= 99.95% camLight: skip sqrt(), floor(), and 2x sunKeys LUT reads.
+  If(nw.lessThan(0.9995), () => {
+    const remote = vec3(0).toVar()
+    If(hs.greaterThan(SUN_SET_HEIGHT), () => {
+      const p = sqrt(clamp(hs.sub(SUN_SET_HEIGHT).mul(1 / (1 - SUN_SET_HEIGHT)), 0, 1)).mul(LIGHT_KEYS - 1).toVar()
+      const i = min(floor(p), LIGHT_KEYS - 2).toVar()
+      const idx = int(i).toVar()
+      remote.assign(mix(sunKeys.element(idx), sunKeys.element(idx.add(1)), p.sub(i)))
+    }).Else(() => {
+      If(hs.lessThan(MOON_RISE), () => {
+        remote.assign(terminatorU.nightLight.mul(float(1).sub(smoothstep(-0.2, MOON_RISE, hs))))
+      })
     })
+    out.assign(mix(remote, terminatorU.camLight, nw))
   })
-  return mix(out, terminatorU.camLight, nw)
+  return out
 })(hsIn, nwIn)
 
 /** terminator.directLightAt as nodes: the direct light where the sun's height is `h`. */
@@ -263,9 +269,15 @@ function getSharedTerminator(builder: NodeBuilder, world: N): SharedTerminatorTe
     If(terminatorOn, () => {
       const h = heightIn(frame, terminatorU.sun).toVar()
       const nw = near(h).toVar()
-      const hs = softened(h).toVar()
-      const amb: N = ambientScaleFromSoftNearFn(hs, nw, terminatorU.ambient)
-      out.assign((vec4 as N)(h, nw, hs, amb))
+      // Skip softened() and ambientScaleFromSoftNearFn() when nw >= 0.9995 (near-camera foreground):
+      // ambientScale === 1 and neither direction nor lightFromSoftNear reads hs there.
+      If(nw.lessThan(0.9995), () => {
+        const hs = softened(h).toVar()
+        const amb: N = ambientScaleFromSoftNearFn(hs, nw, terminatorU.ambient)
+        out.assign((vec4 as N)(h, nw, hs, amb))
+      }).Else(() => {
+        out.x.assign(h)
+      })
     })
     return out
   })().toVar()
@@ -322,6 +334,25 @@ const litWorld = (builder: NodeBuilder): N => ((builder.context as { positionWor
 export class TerminatorSunLight extends DirectionalLight {}
 class TerminatorSunLightNode extends DirectionalLightNode {
   static get type() { return 'TerminatorSunLightNode' }
+  private readonly viewDirVal = new Vector3(0, 1, 0)
+  private readonly tmpTarget = new Vector3()
+  private readonly viewDirNode: N
+  constructor(light: DirectionalLight | null = null) {
+    super(light as never)
+    // Pre-compute view-space unit light direction once per render pass on CPU instead of
+    // running a per-pixel mat4*vec4 + vec3 subtract + normalize() in every lit fragment shader.
+    this.viewDirNode = (uniform(this.viewDirVal) as N).setGroup(renderGroup).onRenderUpdate((frame: { camera?: { matrixWorldInverse?: Matrix4 } }) => {
+      const l = (this as unknown as { light: DirectionalLight | null }).light
+      if (!l) return this.viewDirVal
+      this.viewDirVal.setFromMatrixPosition(l.matrixWorld)
+      this.tmpTarget.setFromMatrixPosition(l.target.matrixWorld)
+      this.viewDirVal.sub(this.tmpTarget)
+      const inv = frame?.camera?.matrixWorldInverse
+      if (inv) this.viewDirVal.transformDirection(inv)
+      else if (this.viewDirVal.lengthSq() > 1e-12) this.viewDirVal.normalize()
+      return this.viewDirVal
+    })
+  }
   override setupDirect(builder?: NodeBuilder) {
     const base = (DirectionalLightNode.prototype.setupDirect as unknown as (this: unknown) => unknown).call(this) as { lightDirection: N; lightColor: N }
     const self = this as unknown as { colorNode: N; baseColorNode: N | null; shadowColorNode: N | null; shadowNode: N | null }
@@ -329,11 +360,13 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const plain = self.baseColorNode ?? self.colorNode
     const shadowed = self.colorNode !== plain
     // A caller with its own shadow lookup (context.getShadow returning another node) keeps three's light as it stands.
-    if (!builder || (shadowed && (self.colorNode !== self.shadowColorNode || self.shadowNode === null))) return base
+    if (!builder || (shadowed && (self.colorNode !== self.shadowColorNode || self.shadowNode === null))) {
+      return { lightDirection: this.viewDirNode, lightColor: base.lightColor }
+    }
     const world = litWorld(builder)
     const { frame: termFrame, terms } = getSharedTerminator(builder, world)
     const direction = Fn(() => {
-      const out = vec3(base.lightDirection).toVar()
+      const out = vec3(this.viewDirNode).toVar()
       If(terminatorOn, () => {
         // Round the camera the colour is the camera's own light (lightAt mixes it in by `near`), so the
         // direction is the camera's too. Choosing sun or night by this place's softened height there set
@@ -352,7 +385,43 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
       return out
     })()
-    return { lightDirection: direction, lightColor: shadowed ? colour.mul(self.shadowNode) : colour }
+    const dirVar = direction.toVar()
+    const mat = (builder as unknown as {
+      material?: {
+        setupLightingModel?: unknown
+        clearcoatNormalNode?: unknown
+        clearcoatNormalMap?: unknown
+        __miraSubsurface?: { grazing: boolean; active: N }
+      }
+    }).material
+    const sss = mat?.__miraSubsurface
+    const isStandardDirect = !sss
+      && (mat?.setupLightingModel === MeshStandardNodeMaterial.prototype.setupLightingModel
+        || mat?.setupLightingModel === MeshPhysicalNodeMaterial.prototype.setupLightingModel)
+      && !mat?.clearcoatNormalNode && !mat?.clearcoatNormalMap
+    const hasLandShade = Boolean((self.shadowNode as { land?: boolean } | null)?.land)
+    const lightColor = shadowed && (isStandardDirect || sss)
+      ? Fn(() => {
+          // Anchor landShadeHere once at top-level before the back-facing branch whenever land shadows
+          // are in the graph: TerminatorSkyLight also reads landShadeHere outside this If, so anchoring
+          // it here prevents Three.js from emitting the landMap texture fetch and landShadeFn twice
+          // on every front-facing pixel across all lit shaders.
+          const out = (hasLandShade ? vec3(landShadeHere.mul(0)) : vec3(0)).toVar()
+          const nl = dot(normalView, dirVar).toVar()
+          // Back-facing pixels (NdotL <= 0) multiply direct sun light by 0 in PhysicalLightingModel;
+          // skip CSM cascade projections + 5-tap Vogel PCF shadow lookups (and terminator LUT) there.
+          const needsLight = sss
+            ? (sss.grazing
+              ? nl.greaterThan(0).or(sss.active.greaterThan(0.5).and(nl.greaterThan(-0.6)))
+              : nl.greaterThan(0).or(sss.active.greaterThan(0.5)))
+            : nl.greaterThan(0)
+          If(needsLight, () => {
+            out.assign(colour.mul(self.shadowNode))
+          })
+          return out
+        })()
+      : (shadowed ? colour.mul(self.shadowNode) : colour)
+    return { lightDirection: dirVar, lightColor }
   }
 }
 ;(TerminatorSunLight as unknown as { registerNode(node: unknown): void }).registerNode(TerminatorSunLightNode)
@@ -366,6 +435,20 @@ class TerminatorSunLightNode extends DirectionalLightNode {
 export class TerminatorSkyLight extends HemisphereLight {}
 class TerminatorSkyLightNode extends HemisphereLightNode {
   static get type() { return 'TerminatorSkyLightNode' }
+  private readonly dirVal = new Vector3(0, 1, 0)
+  constructor(light: HemisphereLight | null = null) {
+    super(light as never)
+    // Pre-normalize the hemisphere up axis once per render pass on CPU instead of calling
+    // normalize(lightPosition) on every lit pixel across all lit fragment shaders.
+    ;(this as unknown as { lightDirectionNode: N }).lightDirectionNode = (uniform(this.dirVal) as N).setGroup(renderGroup).onRenderUpdate(() => {
+      const l = (this as unknown as { light: HemisphereLight | null }).light
+      if (!l) return this.dirVal
+      this.dirVal.setFromMatrixPosition(l.matrixWorld)
+      if (this.dirVal.lengthSq() > 1e-12) this.dirVal.normalize()
+      else this.dirVal.set(0, 1, 0)
+      return this.dirVal
+    })
+  }
   override setup(builder: NodeBuilder) {
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
     const occlusion = (builder.context as { ambientOcclusion?: N }).ambientOcclusion

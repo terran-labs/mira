@@ -8,8 +8,9 @@
  * No brightness is pinned to a number: the comparisons are between places.
  */
 import { DirectionalLight, PerspectiveCamera, Scene } from 'three/webgpu'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { setDayClock } from '../../src/world/sky/dayCycle'
 import { skyOrbitalTerminator, skySunLook } from '../../shared/previewParams'
 import type { Game } from '../../src/core/Game'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
@@ -51,7 +52,14 @@ function world(planet: string, hour: number, altitude: number, terminator: numbe
   return { env, scene, close: () => { env.dispose?.(); params.applySnapshot(saved) } }
 }
 
-afterEach(() => { curveParam.value = curveParam.def.default; atmoLive.on = 0; atmoLive.local = 0; terminatorLive.on = 0 })
+// Pin a deterministic orbital clock epoch (#547) so live wall-clock full-moon peaks over Volcanic
+// never cause transient twilight-vs-night luminance flakes during releases.
+const PINNED_EPOCH_SECONDS = 1_765_000_000
+beforeEach(() => { setDayClock(() => PINNED_EPOCH_SECONDS) })
+afterEach(() => {
+  setDayClock(() => Date.now() / 1000)
+  curveParam.value = curveParam.def.default; atmoLive.on = 0; atmoLive.local = 0; terminatorLive.on = 0
+})
 
 it('exposes the rendered discs to the HUD and clears old targets when the sky changes', () => {
   const { env, scene, close } = world('moon', 5, ORBIT, 1)

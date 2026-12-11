@@ -263,3 +263,46 @@ export function stepZorbMaglev(
   out.z = az * dt
   return Number.isFinite(out.x + out.y + out.z) && (out.x !== 0 || out.y !== 0 || out.z !== 0)
 }
+
+/**
+ * Below this rest length a cord is short (issue 530): reeled in toward an anchor or another vehicle, the
+ * last few metres are where a soft spring would bounce the vehicle against the rock it is hooked to.
+ */
+export const SHORT_CORD = 4
+/** Damping ratio a cord reaches as it reels in to nothing: past critical, so the last metres settle without a bounce. */
+export const SHORT_CORD_ZETA = 1.35
+/** Share of the pull a cord keeps at its very shortest: it winches the vehicle in gently rather than slamming it home. */
+export const SHORT_CORD_PULL = 0.6
+/**
+ * The deceleration a winched vehicle can be counted on to coast to a stop with by itself (rolling resistance),
+ * m/s^2, and the creep the winch keeps up at the last so it still arrives.
+ */
+export const COAST_STOP = 0.9
+export const REEL_CREEP = 0.35
+
+/** 0 for a cord at or past SHORT_CORD, rising smoothly to 1 as it reels in to nothing. */
+export function shortness(rest: number): number {
+  const u = Math.max(0, Math.min(1, 1 - (Number.isFinite(rest) ? rest : SHORT_CORD) / SHORT_CORD))
+  return u * u * (3 - 2 * u)
+}
+
+/** The cord's tuning at a rest length: more damping and a gentler pull as it gets short. Writes `out`. */
+export function shortCordTuning(rest: number, base: CordTuning, out: CordTuning): CordTuning {
+  const s = shortness(rest)
+  out.omega = base.omega
+  out.zeta = base.zeta + Math.max(0, SHORT_CORD_ZETA - base.zeta) * s
+  out.maxAccel = base.maxAccel * (1 - (1 - SHORT_CORD_PULL) * s)
+  return out
+}
+
+/**
+ * How fast the winch reels in at a rest length, m/s (issue 530). A cord only pulls: nothing but the ground
+ * stops a vehicle it has set moving toward its anchor. So the winch never reels faster than a vehicle could
+ * coast to a stop from in the cord left to reel (sqrt(2 * COAST_STOP * distance)), capped at `speed`, with a
+ * creep at the last: it arrives at its anchor at walking pace instead of coasting into the rock.
+ */
+export function reelSpeedAt(rest: number, speed: number, minLength = 0): number {
+  const left = Math.max(0, (Number.isFinite(rest) ? rest : SHORT_CORD) - minLength)
+  const s = Number.isFinite(speed) ? Math.max(0, speed) : 0
+  return Math.min(s, Math.max(REEL_CREEP, Math.sqrt(2 * COAST_STOP * left)))
+}

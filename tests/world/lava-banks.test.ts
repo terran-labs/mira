@@ -133,6 +133,76 @@ describe('the rolling field', () => {
     expect(empty.update(0, 0, 1)).toBe(0)
     field.dispose(); empty.dispose()
   })
+
+  it('streams only changed toroidal strips on WebGPU and keeps both layers bit-identical', () => {
+    const field = new LavaBankField()
+    field.setSources(sources)
+    params.set(lavaBankStyle.def.id, 1)
+    const layerLen = 256 * 256 * 4
+    const gpuMirror = new Uint16Array(layerLen * 2)
+    let uploadedBytes = 0
+    let lastVersion = -1
+    const fakeTex = { id: 'bank-array' }
+    const renderer = {
+      backend: {
+        isWebGPUBackend: true,
+        has: (t: unknown) => t === field.texture,
+        get: (t: unknown) => (t === field.texture ? { texture: fakeTex } : undefined),
+        device: {
+          queue: {
+            writeTexture(
+              dest: { texture: unknown; origin: { x: number; y: number; z: number } },
+              data: ArrayBufferView,
+              layout: { offset: number; bytesPerRow: number },
+              size: { width: number; height: number; depthOrArrayLayers: number },
+            ) {
+              expect(dest.texture).toBe(fakeTex)
+              expect(size.depthOrArrayLayers).toBe(1)
+              const src = new Uint16Array(data.buffer, data.byteOffset + layout.offset)
+              const rowU16 = layout.bytesPerRow >>> 1
+              const layerOff = dest.origin.z * layerLen
+              for (let r = 0; r < size.height; r++) {
+                const srcRow = r * rowU16
+                const dstRow = layerOff + ((dest.origin.y + r) * 256 + dest.origin.x) * 4
+                gpuMirror.set(src.subarray(srcRow, srcRow + size.width * 4), dstRow)
+              }
+              uploadedBytes += size.width * size.height * 8
+            },
+          },
+        },
+      },
+    }
+    const syncFullIfThree = () => {
+      if (field.texture.version !== lastVersion) {
+        lastVersion = field.texture.version
+        gpuMirror.set(field.texture.image.data as Uint16Array)
+      }
+    }
+    // Initial full populate through Three, then steady-state sub-rect streaming on WebGPU.
+    field.update(0, 0, 1)
+    syncFullIfThree()
+    field.upload(renderer)
+    expect(gpuMirror).toEqual(field.texture.image.data)
+
+    uploadedBytes = 0
+    const vBefore = field.texture.version
+    // 4 normal driving scrolls across toroidal wrap boundaries: far smaller than 4 x 512 KB full layer uploads.
+    for (const [x, z] of [[12, 12], [28, 28], [48, 48], [64, 64]] as const) {
+      field.update(x, z, 1)
+      field.upload(renderer)
+      expect(gpuMirror).toEqual(field.texture.image.data)
+    }
+    expect(field.texture.version).toBe(vBefore)
+    expect(uploadedBytes).toBeLessThan(700 * 1024)
+    // Far teleports and wrap jumps also stay bit-identical.
+    for (const [x, z] of [[-10, -25], [600, 600], [20, 5]] as const) {
+      field.update(x, z, 1)
+      field.upload(renderer)
+      expect(gpuMirror).toEqual(field.texture.image.data)
+    }
+    expect(field.texture.version).toBe(vBefore)
+    field.dispose()
+  })
 })
 
 describe('the setting and its looks', () => {

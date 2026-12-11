@@ -8,6 +8,29 @@ import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 import {HeightEnvelope} from '../../world/water/heightEnvelope'
 import {markRange} from '../../fx/updateRanges'
 
+/**
+ * Where to lay a trail point carried by a rigidly bent vehicle (issue 528). On the round planet
+ * (world/curve.ts) a vehicle is drawn rigid about its pivot, keeping its true size, while a
+ * ribbon is bent vertex by vertex, which spreads ground distance at height h by (R + h) / R: at
+ * 1,031 m on a 770 m planet the jet's wingtip trails were drawn 2.3 wingspans apart. So the
+ * point's level offset from the pivot is drawn in by R / (R + h) here, and the bend spreads it
+ * back to the wingtip. The pivot's own path is bent exactly as the vehicle is. `invR` is the
+ * drawn planet's 1 / R (0 flat, or with rigid bending off: unchanged). Exact to first order in
+ * the offset over R; within 1% at a chase camera's distance.
+ */
+export function trailAnchor(pivot:T.Vector3,point:T.Vector3,invR:number):T.Vector3{
+  if(!(invR>0))return point
+  const k=1/(1+Math.max(point.y,-0.9/invR)*invR)
+  point.x=pivot.x+(point.x-pivot.x)*k
+  point.z=pivot.z+(point.z-pivot.z)*k
+  return point
+}
+
+/** The same shrink for a width laid at height `y` (a facing trail's width is bent with it). */
+export function trailWidthAt(width:number,y:number,invR:number):number{
+  return invR>0?width/(1+Math.max(y,-0.9/invR)*invR):width
+}
+
 /** Run distance written where a mark has not ended (yet): far beyond any end fade. */
 export const OPEN_END=1e4
 /** A vertex's streamed floats, side by side: position, fxAge (born, life, alpha), fxColor (rgb, tread), fxRun (start, end, and for a tyre mark its tint), then fxSide for a facing trail. */

@@ -44,15 +44,28 @@ export const isBotId = (id: number) => id >= BOT_ID_BASE && id < BOT_ID_BASE + M
 export const MAX_PLAYER_ID = BOT_ID_BASE - 1
 
 /** Vehicle kinds a player may announce. Must match VehicleKind in src/vehicles/index.ts. */
-export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank', 'cyber', 'omega'] as const
+export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey'] as const
 export type WireVehicleKind = (typeof VEHICLE_KINDS)[number]
 /** Player-selectable vehicle kinds usable by bots in a room. */
 export const BOT_VEHICLE_KINDS = ['buggy', 'hovercraft', 'jet'] as const
 export type BotVehicleKind = (typeof BOT_VEHICLE_KINDS)[number]
 export const DEFAULT_COLORS: [string, string] = ['#7a1838', '#e9a6e0']
+/**
+ * The third vehicle colour, Trim (issue 529): gloss black, the colour every vehicle's trim, intakes
+ * and simple cockpit shells were drawn in before it could be chosen. It travels apart from the
+ * body and accent pair (`trim` on hello, profile and PlayerInfo), absent meaning this default, so
+ * an older room or client that knows only the pair reads and relays it unchanged.
+ */
+export const DEFAULT_TRIM = '#0c0e11'
 const COLOR_PATTERN = /^#[0-9a-f]{6}$/
 
 /** Lower case #rrggbb, or null. */
+/** A trim colour as a player record carries it: the cleaned colour, or nothing for the default or junk. */
+export function cleanTrim(raw: unknown): string | undefined {
+  const c = cleanColor(raw)
+  return c && c !== DEFAULT_TRIM ? c : undefined
+}
+
 export function cleanColor(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const s = raw.trim().toLowerCase()
@@ -242,6 +255,8 @@ export interface PlayerInfo {
   vcfg?: number
   /** Body and accent colours, #rrggbb. */
   colors: [string, string]
+  /** The trim colour, #rrggbb (issue 529). Absent means DEFAULT_TRIM, as every older client and room sends. */
+  trim?: string
   /** A vehicle simulated by the host rather than a person. */
   bot?: boolean
   /**
@@ -486,7 +501,7 @@ export type ClientMessage =
    * `creator`: the creator key this device holds (src/core/creatorKey.ts), sent so the room can
    * grant the creator role. Never relayed, stored or logged; a wrong one is treated as absent.
    */
-  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; name: string; params: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; resume?: string; page?: string; drop?: DropReport; play?: boolean
+  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; name: string; params: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; page?: string; drop?: DropReport; play?: boolean
       /** Show my region and country to others (default true); my device (shared/device.ts), display only. */
       shareLocation?: boolean; deviceLabel?: string; deviceModel?: string
       aid?: string; build?: string; device?: string; backend?: string; quality?: number; ref?: string; creator?: string
@@ -498,7 +513,7 @@ export type ClientMessage =
    * de-duplicates a name exactly as at hello, and takes at most one rename per
    * RENAME_INTERVAL_MS; an ignored rename is answered with the player's current profile.
    */
-  | { type: 'profile'; kind?: string; vcfg?: number; colors?: [string, string]; name?: string; play?: boolean; shareLocation?: boolean }
+  | { type: 'profile'; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; name?: string; play?: boolean; shareLocation?: boolean }
   /** Moderators only (shared/moderation.ts): mute a player for everyone, or lift it. */
   | { type: 'mute'; id: number; muted: boolean }
   /** Moderators only: eject a player, kept out of this world for the chosen time, or remove a bot. */

@@ -27,6 +27,7 @@ import { applyCurve, markStaticCurveTree } from '../curve'
 import { hash2 } from './noise'
 import { BANK_LOOKS, type BankSources, bankGround, bankStyleNow } from './lavaBanks'
 import { freezeMatrix } from '../staticMatrix'
+import { useAdaptiveRoughEnvironment } from './vegBlend'
 
 type N = any // TSL node
 
@@ -215,6 +216,7 @@ export class LavaBankRocks {
     const rank = attribute('rank', 'float') as N
     const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.7, metalness: 0 })
     material.name = 'Lava bank stones'
+    useAdaptiveRoughEnvironment(material, 0.84)
     // A stone below the share is not drawn: collapsed to a point, in the vertex stage.
     material.positionNode = (positionLocal as N).mul(step(rank, share))
     const p = positionWorld as N

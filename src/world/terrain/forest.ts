@@ -127,6 +127,12 @@ export const forestPass: TerrainPass = {
     const lakeEdgeR2 = lake ? (lake.radius + 5) * (lake.radius + 5) : 0
     const rawCaves = data.caves ?? []
     const caves = rawCaves.map(c => ({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius }))
+    const rawSpaceBases = data.spaceBases ?? []
+    for (let bi = 0; bi < rawSpaceBases.length; bi++) {
+      const sb = rawSpaceBases[bi]
+      const sr = sb.footprintRadius + 6
+      caves.push({ x: sb.x, z: sb.z, r2: sr * sr })
+    }
     const arches = data.arches ?? []
     const archPiers: { x: number; z: number; pr2: number }[] = []
     for (let ai = 0; ai < arches.length; ai++) {

@@ -128,6 +128,7 @@ export function vehicleAimClearance(vehicle: CameraVehicle | null | undefined): 
   else if (kind === 'tank') hull = 2.15
   else if (kind === 'jet') hull = 1.95 * Math.max(1, (vehicle.camOffset ?? 5) / 5)
   else if (kind === 'hovercraft') hull = 1.65
+  else if (kind === 'rey') hull = 1.45
   const rideY = (vehicle.ridePosition ?? vehicle.ridePos)?.position.y
   if (rideY !== undefined && Number.isFinite(rideY)) hull = Math.max(hull, rideY + 0.65)
   const clearance = zorbR > 0 ? Math.max(hull, zorbR * 0.55 + 0.35) : hull

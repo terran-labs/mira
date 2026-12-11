@@ -235,7 +235,7 @@ export function splashShape(impact: number): SplashShape {
  * on the water than the tier has slots): kept by id, so it neither splashes again on getting a
  * slot back nor misses coming out.
  */
-type Crossing = Pick<VehicleState, 'seen' | 'submerged' | 'x' | 'z' | 'depth' | 'deepest' | 'under' | 'exitAt' | 'clearAt' | 'enterAt'>
+type Crossing = Pick<VehicleState, 'seen' | 'submerged' | 'x' | 'z' | 'depth' | 'deepest' | 'under' | 'leadUnder' | 'leadDeepest' | 'leadFired' | 'exitCounted' | 'exitAt' | 'clearAt' | 'enterAt'>
 interface VehicleState {
   slot: number; seen: number; submerged: number
   x: number; z: number; dirX: number; dirZ: number
@@ -255,6 +255,14 @@ interface VehicleState {
   shedReach: number
   /** It has been wholly under since it last came out: an exit may fire. */
   under: boolean
+  /** Leading edge (top/dome) went under waterY and can trigger a leading-edge breach burst (#539). */
+  leadUnder: boolean
+  /** Deepest the leading edge (top/dome) went below waterY, metres. */
+  leadDeepest: number
+  /** Leading-edge breach already fired during the current upward climb. */
+  leadFired: boolean
+  /** This upward exit cycle already incremented `exits` once. */
+  exitCounted: boolean
   /** Simulation time of its last exit splash. */
   exitAt: number
   /** Simulation time its bottom was last clear of the surface (with the depth known). */
@@ -293,9 +301,11 @@ export class SpraySim {
   depthGain = .08
   zorbBreach = 1
   zorbBreachDepth = 8
-  /** Entry splashes, and exits, since the simulation began (for tests and evidence). */
+  /** Entry splashes, whole exit cycles, and leading/trailing breach bursts (#539). */
   entries = 0
   exits = 0
+  leadingBreaches = 0
+  trailingBreaches = 0
   /** Of the entries, those flagged as a skip touching down (src/vehicles/skip.ts). */
   touchdowns = 0
   /** Multiplies every soft trail's and ring's strength and width (water.wakeStrength, water.wakeWidth). */
@@ -534,13 +544,13 @@ export class SpraySim {
       for (const [k, v] of this.vehicles) if (v.seen < seen) { seen = v.seen; oldest = k }
       const evicted = this.vehicles.get(oldest!)!
       slot = evicted.slot; this.vehicles.delete(oldest!)
-      const { seen: was, submerged, x: ex, z: ez, depth, deepest, under, exitAt, clearAt, enterAt } = evicted
-      this.crossings.set(oldest!, { seen: was, submerged, x: ex, z: ez, depth, deepest, under, exitAt, clearAt, enterAt })
+      const { seen: was, submerged, x: ex, z: ez, depth, deepest, under, leadUnder, leadDeepest, leadFired, exitCounted, exitAt, clearAt, enterAt } = evicted
+      this.crossings.set(oldest!, { seen: was, submerged, x: ex, z: ez, depth, deepest, under, leadUnder, leadDeepest, leadFired, exitCounted, exitAt, clearAt, enterAt })
       for (let a = 0; a < ARMS; a++) { this.armCount[slot * ARMS + a] = 0; this.armHeadActive[slot * ARMS + a] = 0 }
     }
     this.slotUsed[slot] = 1
     this.armKind.fill(0, slot * ARMS, slot * ARMS + ARMS)
-    s = { slot, seen: this.time, submerged: 0, x, z, dirX: 0, dirZ: 1, bow: 0, tail: 0, mist: 0, touching: false, speed: 0, ball: 0, dry: 0, depth: 0, deepest: 0, under: false, exitAt: -Infinity, clearAt: -Infinity, enterAt: -Infinity, shed: 0, shedSize: 0, shedCarry: 0, shedHull: false, shedReach: 0 }
+    s = { slot, seen: this.time, submerged: 0, x, z, dirX: 0, dirZ: 1, bow: 0, tail: 0, mist: 0, touching: false, speed: 0, ball: 0, dry: 0, depth: 0, deepest: 0, under: false, leadUnder: false, leadDeepest: 0, leadFired: false, exitCounted: false, exitAt: -Infinity, clearAt: -Infinity, enterAt: -Infinity, shed: 0, shedSize: 0, shedCarry: 0, shedHull: false, shedReach: 0 }
     const kept = this.crossings.get(id)
     if (kept) { Object.assign(s, kept, { seen: this.time }); this.crossings.delete(id) }
     this.vehicles.set(id, s)
@@ -645,20 +655,57 @@ export class SpraySim {
     // Size and weight: a tank throws a slab, a buggy a spray (computed only on entry/exit splashes).
     if (entering && landed) this.touchdowns++
     if (entering) { s.enterAt = this.time; this.splash(x, y, z, vx, Math.min(vy, 0), vz, scale * sizeScale(shape), ball, shape.beam, crossing !== undefined, shape.mass) }
-    // Coming out. Depth below the wholly-wet point is integrated from the vertical speed (the
-    // caller gives the surface and the wetted fraction, not the hull's height): a ball is wholly
-    // wet with its bottom metre under, a hull with its whole envelope under.
+    // Coming out (#539): trigger majestic breach splashes generically on BOTH the leading edge
+    // (top/dome breaking upward through waterY) and the trailing edge (lower hull/tail clearing
+    // waterY), derived strictly from vertical bounds (`under`, `height`), `ball`, `beam`, `mass`,
+    // and upward speed `vy`.
     let out: boolean
     const under = shape.under, height = shape.height
+    const reach = ball > 0 ? ball : Math.max(REF_BEAM, Number.isFinite(shape.beam) && shape.beam! > 0 ? shape.beam! : REF_BEAM)
     if (Number.isFinite(under) && Number.isFinite(height) && height! > 0) {
-      // The caller's depth of the craft's top: wholly under past the band, out once its hull
-      // clears (a ball: as its upper dome breaks ~45% of radius above the surface, capped at 1.2 m).
-      // The burst follows the rising centre. A coastal dive can immerse most of a
-      // large ball without ever putting its crown under.
-      const crossingDepth = under! + (this.liquid === 'water' ? ball : 0)
-      if (crossingDepth > EXIT_BAND) { s.under = true; s.deepest = Math.max(s.deepest, crossingDepth) }
-      const clear = ball ? Math.min(ball * .45, 1.2) : Math.min(height! * EXIT_OUT, .5)
-      out = crossingDepth < -clear
+      const topDepth = under!
+      const bottomDepth = under! + height!
+      const crossingDepth = topDepth + (this.liquid === 'water' ? ball : 0)
+      if (topDepth > EXIT_BAND) {
+        s.leadUnder = true
+        s.leadDeepest = Math.max(s.leadDeepest, topDepth)
+        s.leadFired = false
+        s.exitCounted = false
+      }
+      if (crossingDepth > EXIT_BAND) {
+        s.under = true
+        s.deepest = Math.max(s.deepest, crossingDepth)
+      }
+      // Stage 1: Leading-edge breach as the top/dome pierces waterY going upward.
+      if (s.leadUnder && topDepth <= 0) {
+        if (vy > EXIT_RISE && !teleported) {
+          const kLead = this.leadingBreachSplash(x, y, z, vx, vy, vz, scale * sizeScale(shape), ball, reach, height!, s.leadDeepest)
+          this.leadingBreaches++
+          if (!s.exitCounted) { this.exits++; s.exitCounted = true }
+          s.leadFired = true
+          s.exitAt = this.time
+          if (ball && kLead > 0) {
+            s.shed = Math.max(s.shed, .75 + .35 * Math.min(1.4, kLead))
+            s.shedSize = Math.max(s.shedSize, kLead)
+            s.shedCarry = 0; s.shedHull = false; s.shedReach = ball
+          } else if (!ball && kLead > .05) {
+            s.shed = Math.max(s.shed, .50 + .25 * Math.min(1.2, kLead))
+            s.shedSize = Math.max(s.shedSize, Math.min(1.5, kLead))
+            s.shedCarry = 0; s.shedHull = true; s.shedReach = reach
+          }
+        }
+        s.leadUnder = false
+        s.leadDeepest = 0
+      }
+      // Stage 2: Trailing-edge breakaway as the lower hull/tail clears waterY (or coastal partial
+      // immersion clears its centre when the top was already above water).
+      if (s.leadFired) {
+        const tailClear = ball ? Math.min(ball * .55, 1.4) : Math.min(height! * .25, .45)
+        out = bottomDepth <= tailClear
+      } else {
+        const clear = ball ? Math.min(ball * .45, 1.2) : Math.min(height! * EXIT_OUT, .5)
+        out = crossingDepth < -clear
+      }
     } else {
       if (sub < .999) s.depth = sub
       else s.depth = Math.max(s.depth, 1) - vy * dt
@@ -667,11 +714,14 @@ export class SpraySim {
       out = ball ? s.depth < top : sub < EXIT_OUT
     }
     if (s.under && out && vy > EXIT_RISE && !teleported) {
-      const k = this.exitSplash(x, y, z, vx, vy, vz, scale * sizeScale(shape), ball, s.deepest)
+      const k = this.exitSplash(x, y, z, vx, vy, vz, scale * sizeScale(shape), ball, s.deepest, reach, !s.exitCounted)
+      this.trailingBreaches++
       if (ball && k > 0) { s.shed = .65 + .35 * Math.min(1.4, k); s.shedSize = k; s.shedCarry = 0; s.shedHull = false; s.shedReach = ball }
-      else if (!ball && k > .05) { s.shed = .45 + .25 * Math.min(1.2, k); s.shedSize = Math.min(1.5, k); s.shedCarry = 0; s.shedHull = true; s.shedReach = shape.beam ?? 1.2 }
-      s.under = false; s.deepest = 0; s.exitAt = this.time
-    } else if (s.under && out) { s.under = false; s.deepest = 0 }
+      else if (!ball && k > .05) { s.shed = .45 + .25 * Math.min(1.2, k); s.shedSize = Math.min(1.5, k); s.shedCarry = 0; s.shedHull = true; s.shedReach = reach }
+      s.under = false; s.deepest = 0; s.leadFired = false; s.exitCounted = false; s.exitAt = this.time
+    } else if (s.under && out) {
+      s.under = false; s.deepest = 0; s.leadFired = false; s.exitCounted = false
+    }
     if (wholeUnder && s.shed > 0) s.shed = 0
     // Continuous water peeling off an emerging Zorb's waterline and lower curve, or falling from a lifted hull.
     if (s.shed > 0 && dt > 0) {
@@ -902,53 +952,113 @@ export class SpraySim {
   }
 
   /**
-   * Coming out of the water, going up: water carried up with the hull and shed. A column that
-   * follows the hull briefly and falls back, sheets thrown off its sides, run-off falling from its
-   * footprint, and a soft ring where it left; scaled by its upward speed. A ball rising from
-   * deep (the Zorb breach) is the largest splash in the game: a dome of water it lifts, a tall
-   * column, a wide crown and a strong ring, bigger the deeper it came from (`deepest`, metres its
-   * top went under). It takes priority over older droplets, so it is whole even at the smallest
-   * pool. A slow crawl up a shore gives a few drips and a faint ring.
+   * Stage 1 leading-edge breach (#539): as the top/nose of a Zorb or large hull breaks upward
+   * through `waterY`, erupt a wide, tall upward dome/crown spray burst and radial water curtain
+   * around the emerging crown, derived strictly from generic bounds (`ball`, `reach`, `height`),
+   * scaled mass (`scale`), depth (`deepest`), and upward speed (`vy`).
    */
-  private exitSplash(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, ball: number, deepest: number): number {
-    this.exits++
+  private leadingBreachSplash(
+    x: number, y: number, z: number,
+    vx: number, vy: number, vz: number,
+    scale: number, ball: number, reach: number, height: number, deepest: number,
+  ): number {
+    const rise = Math.max(0, vy)
+    if (!(rise > 0)) return 0
+    const depth = Math.max(0, Math.min(30, Number.isFinite(deepest) ? deepest : 0))
+    const priority = ball > 0 || reach >= 1.4 || height >= 2.0
+    const k = ball > 0
+      ? Math.max(.18, Math.min(1.5, depth / Math.max(.5, this.zorbBreachDepth))) * Math.max(.45, Math.min(1.5, rise / 10)) * this.zorbBreach
+      : Math.min(2.4, (rise * (1 + this.depthGain * depth) * this.exitScale) / 10) * Math.max(0.85, Math.min(1.6, (reach / REF_BEAM) * 0.55 + (height / 2.2) * 0.45))
+    if (!(k > 0)) return 0
+    const grow = Math.sqrt(k)
+    const rimR = ball > 0 ? Math.max(.9, ball * .72) : Math.max(1.0, reach * 1.05)
+    const spreadScale = Math.min(1.4, .68 + rimR / 6)
+    const want = Math.max(1, (140 + 75 + 14) * k)
+    const capBudget = ball > 0 ? this.cap.droplets * .42 : this.cap.droplets * .35
+    const share = Math.min(this.throttle * scale, capBudget / want)
+    const n = (count: number) => Math.round(count * share)
+    const clusterCount = Math.max(7, Math.min(13, Math.round(7 + rimR * .85)))
+    const clusterAngle = this.clusterAngle, clusterPower = this.clusterPower
+    for (let j = 0; j < clusterCount; j++) {
+      clusterAngle[j] = (j + (this.random() - .5) * .6) / clusterCount * Math.PI * 2
+      clusterPower[j] = .6 + this.random() * .8
+    }
+    // Tall upward dome & radial crown ligaments peeling off the emerging nose/top.
+    for (let i = 0, c = n(140 * k); i < c; i++) {
+      const cj = i % clusterCount, power = clusterPower[cj]
+      const a = clusterAngle[cj] + (this.random() - .5) * .34, ca = Math.cos(a), sa = Math.sin(a), u = this.random()
+      const r = rimR * (.55 + this.random() * .48)
+      const out = (1.6 + 3.4 * power * (.5 + .5 * u)) * spreadScale * grow
+      const up = (4.2 + 6.4 * u * power) * grow + rise * .42
+      const dropR = (.015 + .028 * (1 - .25 * u)) * Math.min(1.18, grow)
+      this.drop(x + ca * r, y + .12, z + sa * r, vx * .35 + ca * out, up, vz * .35 + sa * out, dropR, y, 0, scale, priority, 1.3)
+    }
+    // Breaking radial water curtain wisps arching off the crown perimeter.
+    for (let i = 0, c = n(75 * k); i < c; i++) {
+      const cj = i % clusterCount, power = clusterPower[cj]
+      const a = clusterAngle[cj] + (this.random() - .5) * .38, ca = Math.cos(a), sa = Math.sin(a)
+      const r = rimR * (.65 + this.random() * .38)
+      const out = (1.4 + 2.6 * power) * spreadScale * grow
+      const up = (3.4 + 5.2 * power) * grow + rise * .28
+      this.drop(x + ca * r, y + .14 + this.random() * .35, z + sa * r, vx * .28 + ca * out, up, vz * .28 + sa * out, (.10 + this.random() * .10) * Math.min(1.1, grow), y, 2, scale, priority, 1.2, .58 + this.random() * .48)
+    }
+    // Fine mist halo hugging the emerging crown.
+    for (let i = 0, c = n(14 * k); i < c; i++) {
+      const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+      const r = rimR * (.65 + this.random() * .45)
+      this.mistAt(x + ca * r, y + .28 + this.random() * .7, z + sa * r, vx * .2 + ca * (.7 + this.random() * 1.0) * grow, .5 + this.random() * .9, vz * .2 + sa * (.7 + this.random() * 1.0) * grow, (.32 + this.random() * .28) * Math.min(1.1, grow), y, scale, .85 + this.random() * .55)
+    }
+    // Immediate boiling collar + two spreading broken rings on the leading-edge pierce.
+    this.ring(x, y, z, rimR * (1.05 + .22 * k) * scale, Math.min(.88, .52 + .22 * k), 1.6 + .8 * k, 3)
+    this.ring(x, y, z, rimR * (1.55 + .35 * k) * scale, Math.min(.72, .38 + .2 * k), 1.8 + .9 * k)
+    this.ring(x, y, z, rimR * (2.15 + .5 * k) * scale, Math.min(.38, .20 + .14 * k), 2.3 + 1.0 * k)
+    return k
+  }
+
+  /**
+   * Coming out of the water, going up: trailing-edge breakaway plume as the lower hull/tail clears
+   * the surface (and full coastal Zorb breach when the top was already above water). Scaled
+   * generically by `reach`, mass (`scale`), `deepest`, and upward speed `vy`.
+   */
+  private exitSplash(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, ball: number, deepest: number, reach = 1.25, countExit = true): number {
+    if (countExit) this.exits++
     const rise = Math.max(0, vy)
     if (!(rise > 0)) return 0
     if (ball) return this.breach(x, y, z, vx, rise, vz, scale, ball, deepest)
     const depth = 1 + this.depthGain * Math.max(0, Math.min(30, Number.isFinite(deepest) ? deepest : 0))
     const strength = rise * depth * this.exitScale
-    // 0 (a crawl) to 1 (a jet launching out), at most 3.
+    // 0 (a crawl) to 1 (a fast launch), at most 3.
     const k = Math.min(3, strength / 10)
-    const reach = 1.25
+    const hullReach = Math.max(1.25, reach)
     const want = Math.max(1, (95 + 48 + 24 + 6) * k + 8)
-    const share = Math.min(this.throttle * scale, Math.floor(this.cap.droplets * .5) / want)
+    const share = Math.min(this.throttle * scale, Math.floor(this.cap.droplets * .42) / want)
     const n = (count: number) => Math.round(count * share)
-    // Clustered spray fans thrown up and outward from the hull's flanks and bow.
+    // Clustered breakaway spray fans thrown up and outward from the clearing lower hull.
     for (let i = 0, c = n(95 * k); i < c; i++) {
       const fan = (i % 6) * FAN6 + (this.random() - .5) * .35, cf = Math.cos(fan), sf = Math.sin(fan)
-      const r = reach * (.4 + this.random() * .6), out = 1.2 + this.random() * 2.6 * Math.min(1.5, k + .3)
-      const up = 3.0 + this.random() * 4.8 * Math.min(1.5, .45 + k * .6) + rise * .4
+      const r = hullReach * (.4 + this.random() * .6), out = 1.2 + this.random() * 2.6 * Math.min(1.5, k + .3)
+      const up = 3.0 + this.random() * 4.8 * Math.min(1.5, .45 + k * .6) + rise * .42
       this.drop(x + cf * r, y + .12, z + sf * r, vx * .45 + cf * out, up, vz * .45 + sf * out, .014 + this.random() * .026, y, 0, scale, false, 1.25)
     }
-    // Shredded lacy spray fans along the breaking hull wake.
+    // Shredded lacy breakaway spray plumes along the trailing wake.
     for (let i = 0, c = n(48 * k); i < c; i++) {
       const fan = (i % 6) * FAN6 + (this.random() - .5) * .4, cf = Math.cos(fan), sf = Math.sin(fan)
-      const r = reach * (.55 + this.random() * .45), out = 1.1 + this.random() * 2.2
-      this.drop(x + cf * r, y + .14, z + sf * r, vx * .35 + cf * out, 2.6 + this.random() * 3.8 + rise * .3, vz * .35 + sf * out, .11 + this.random() * .10, y, 2, scale, false, 1.15, .52 + this.random() * .40)
+      const r = hullReach * (.55 + this.random() * .45), out = 1.1 + this.random() * 2.2
+      this.drop(x + cf * r, y + .14, z + sf * r, vx * .35 + cf * out, 2.6 + this.random() * 3.8 + rise * .32, vz * .35 + sf * out, .11 + this.random() * .10, y, 2, scale, false, 1.15, .52 + this.random() * .40)
     }
     // Restrained surface mist.
     for (let i = 0, c = Math.max(0, Math.round(6 * k * share)); i < c; i++) {
       const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
-      const r = reach * (.6 + this.random() * .5)
+      const r = hullReach * (.6 + this.random() * .5)
       this.mistAt(x + ca * r, y + .3, z + sa * r, vx * .25 + ca * .9, .5 + this.random() * .7, vz * .25 + sa * .9, .30 + this.random() * .28, y, scale, .75 + this.random() * .45)
     }
     // Initial run-off drips falling from the lifted footprint.
     for (let i = 0, c = n(24 * k + 8); i < c; i++) {
-      const a = this.random() * Math.PI * 2, r = Math.sqrt(this.random()) * reach
+      const a = this.random() * Math.PI * 2, r = Math.sqrt(this.random()) * hullReach
       this.drop(x + Math.cos(a) * r, y + .25 + this.random() * .35, z + Math.sin(a) * r, vx * .75, this.random() * .4, vz * .75, .012 + this.random() * .020, y, 0, scale, false, 1.25)
     }
-    this.ring(x, y, z, reach * 1.15 * scale, Math.min(.75, .25 + k * .32), 1.3 + Math.min(1.2, k), 3)
-    this.ring(x, y, z, reach * 1.85 * scale, Math.min(.7, .22 + k * .28), 1.6 + Math.min(1.5, k))
+    this.ring(x, y, z, hullReach * 1.15 * scale, Math.min(.75, .25 + k * .32), 1.3 + Math.min(1.2, k), 3)
+    this.ring(x, y, z, hullReach * 1.85 * scale, Math.min(.7, .22 + k * .28), 1.6 + Math.min(1.5, k))
     return k
   }
 

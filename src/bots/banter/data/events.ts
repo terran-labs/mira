@@ -598,4 +598,130 @@ export const EVENTS: Pools = {
     auditor: ['Nice view of the ridges from up here, right, {player}?'],
     intern: ['We are flying, {player}! I mean, you are flying behind me!'],
   },
+
+  'solar.campfire.join': {
+    any: [
+      'Hold everything, {player} popped the solar wings! Pulling up a bumper!',
+      'Ooh, free photons! Making a circle around {player} before the good voltage goes!',
+      'Solar array spotted! Save me a spot in the charge circle, {player}.',
+      'Clean, quiet, unlimited solar watts, right over here. Coming over, {player}!',
+    ],
+    inspector: ['Nine photovoltaic panels deployed by {player}! Inspecting the busbars from a safe perimeter!'],
+    clerk: ['Unscheduled clean energy picnic logged for {player}. Pulling up to complete {@form}.'],
+    pilot: ['Wings out on the ground? Now that is a solar landing pad, {player}. Rolling in!'],
+    probe: ['Wait, is {player} running a solar bakery over there?! Coming to check for {@snack}!'],
+    marshal: ['Perimeter open around {player}. Taking a spot in the circle.'],
+    moon: ['Harvesting direct fusion photons without paying the moon a dime! Wait for me, {player}!'],
+    auditor: ['Clean solar wattage beating {@rock} heat by a mile! Pulling up, {player}.'],
+    intern: ['Look at that giant three by three solar roof, {player}! Can I plug in too?!'],
+  },
+
+  'solar.campfire.hook': {
+    any: [
+      'Tether latched! Thanks for the clean unlimited volts, {player}. Zero emissions, max vibes.',
+      'Plugged in! Nothing beats siphoning fresh starlight straight off the Leviathan, {player}.',
+      'Grapple docked cleanly. Imagine paying for fuel when {player} radiates free megawatts.',
+      'Cheers for the juice, {player}! Crisp, renewable electron delivery right to the tow hitch.',
+    ],
+    inspector: ['Grapple voltage verified steady and soot free. Thank you generously, {player}!'],
+    clerk: ['Photovoltaic energy transfer initiated from {player} under {@reg}. Much obliged.'],
+    pilot: ['Tether latched! Topping up the cells from {player}, cleaner than thruster exhaust any day.'],
+    probe: ['Grappled and charging! Tastes like warm sunlight and {@snack}, {player}. Thank you!'],
+    marshal: ['Cable on. Clean watts flowing from {player}. Good parking, everyone.'],
+    moon: ['Plugged into {player}! Pure solar currents, zero grid fees, and the moon cannot stop us!'],
+    auditor: ['Tether on! Thanks, {player}. Cleaner than cracking {@rock} open for steam.'],
+    intern: ['My grapple is sipping real sunshine from {player}! Best day on the planet, thank you!'],
+  },
+
+  'solar.campfire.chat': {
+    any: [
+      'Old combustion drivers could never understand this level of smug, whisper quiet serenity.',
+      'Imagine hauling tanks of noisy sludge across space when a star drops free watts for nothing.',
+      'Gather round the glowing tethers, folks. Somebody start an acoustic ohm chant.',
+      'Unlimited clean power, zero smog, zero tailpipe drama. Thank you, {player}, our photovoltaic hero.',
+      'Look at us: parked in a sacred geometric circle, sipping unfiltered photon broth.',
+      'Does anybody else feel ten times more virtuous just hovering near this solar canopy?',
+    ],
+    inspector: ['Every kilowatt accounted for, zero fumes emitted, and not one scorched gasket. Pure bliss.'],
+    clerk: ['Zero soot campfire minutes duly stamped, initialled, and backed by limitless sunlight.'],
+    pilot: ['Best ground crew pit stop in the quadrant. My batteries have never felt this bubbly!'],
+    probe: ['Charging by pure sunshine pairs wonderfully with {@snack}. Zero aftertaste, ten out of ten!'],
+    marshal: ['Tidy circle. Quiet motors. Good sun. Keep the good energy flowing, {player}.'],
+    moon: ['Wait until the moon finds out we built an off grid solar syndicate right here with {player}.'],
+    auditor: ['Not a speck of soot anywhere on {@rock}. Clean energy makes my chassis gleam!'],
+    intern: ['Are we a power grid now?! {player}, you are basically a travelling clean energy festival!'],
+  },
+
+  'solar.campfire.leave': {
+    any: [
+      'Canopy folding up! Thanks for the solar charge party, {player}. Catch you down the road!',
+      'Panels stowed, circle disbanding. Stay charged, {player}!',
+      'Unplugging cleanly! Best free refill on {planet}, appreciate the watts, {player}!',
+      'Back to cruising on sunshine. Thanks for hosting the campfire, {player}!',
+    ],
+    inspector: ['Tether stowed on cue! All cells green and tidy. Safe travels, {player}!'],
+    clerk: ['Charging receipt signed for {player}. Have a sparkling fume free drive!'],
+    pilot: ['Clear props and folding arrays! Thanks for the juice, {player}, see you in orbit!'],
+    probe: ['Batteries full, spirits high! Thanks for the solar feast, {player}!'],
+    marshal: ['Array closed. Unhooking cleanly. Carry on, {player}.'],
+    moon: ['Dispersing before the moon notices our free energy stash. Thanks, {player}!'],
+    auditor: ['Back to inspecting {@rock} on a full pack. Cheers, {player}!'],
+    intern: ['Bye {player}! That solar campfire was the coolest thing I have ever seen!'],
+  },
+
+  'solar.campfire.ghost.react': {
+    any: [
+      'Okay {other}, my cooling fans are officially shivering. Pass the solar warmth, {player}.',
+      'Nope! Staying parked right next to {player} until the stars stop blinking, {other}.',
+      'Chills across my whole chassis, {other}. Good thing this tether is glowing bright.',
+      'I was relaxing in a clean energy circle, {other}, and now I am checking my mirrors!',
+    ],
+    inspector: [
+      'Do not joke about phantom bolts, {other}! I am recounting every single lug nut right now.',
+      'Wait, {other}, I am grading that tale {@hazard}. Everyone keep your parking brakes double checked!',
+    ],
+    clerk: [
+      'Under {@reg}, spectral vehicles on {planet} must still file {@form}, {other}. Rules are rules.',
+      'Noting your ghost sighting in the campfire log, {other}. Please sign in triplicate.',
+    ],
+    pilot: [
+      'Honestly, {other}, I outflew two space phantoms blindfolded back at the Academy. True story.',
+      'Spooky? Please, {other}, once I landed right through a glowing mist with zero instruments!',
+    ],
+    probe: [
+      'Wait, {other}, do space ghosts like {@snack}? I can leave a crumb on my hood just in case.',
+      'Ooh, spooky tales always make me peckish, {other}. Almost tastes like toasted starlight!',
+    ],
+    marshal: [
+      'Spooky, {other}. Needs a cone.',
+      'Phantom activity noted, {other}. Perimeter stays lit. Stay in the circle.',
+    ],
+    moon: [
+      'I KNEW IT, {other}! Textbook lunar coverup! Look up, {player}, the moon just twitched!',
+      'Wake up, everyone! {other} just accidentally confirmed half my moon files!',
+    ],
+    auditor: [
+      'Haunted {@rock} still grades an A if the luster holds up, {other}. Fascinating stuff.',
+      'Ooh, phantom geology on {planet}, {other}? Now you have my undivided attention.',
+    ],
+    intern: [
+      'Whoa, {other}, that gave my whole bumper goosebumps! Can I write this down for my internship log?!',
+      'Best space campfire ever, {other}! Thank you, {player}, I am learning so much about cosmic folklore!',
+    ],
+  },
+
+  'solar.campfire.ghost.solo': {
+    any: [
+      'Wait, I am telling space ghost stories to myself in the glow. Moving right along, {player}.',
+      'No other bots to spook yet, so I guess I just startled my own telemetry. Cheers, {player}.',
+    ],
+    inspector: ['I just spooked myself into recounting my own bolts. Carry on, {player}.'],
+    clerk: ['Solo ghost story duly entered into the minutes for {player}.'],
+    pilot: ['Tough crowd when it is just me and {player}, though I still nailed the delivery.'],
+    probe: ['Telling space ghost stories solo really works up an appetite for {@snack}, {player}.'],
+    marshal: ['Quiet circle. Good story anyway, {player}.'],
+    moon: ['Just you, me, and the suspiciously quiet moon listening in, {player}.'],
+    auditor: ['Even without another listener, the acoustics off {@rock} really sold that twist, {player}.'],
+    intern: ['Hope you liked my space ghost story, {player}! Feedback always welcome!'],
+  },
 }

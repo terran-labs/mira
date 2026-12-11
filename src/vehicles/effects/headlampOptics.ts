@@ -31,8 +31,9 @@ import * as T from 'three/webgpu'
 import {
   Fn, If, abs, atan, attribute, cameraFar, cameraNear, cameraPosition, cameraViewMatrix, cross, dot, exp, float, inverseSqrt, max, mix,
   normalGeometry, normalView, normalViewGeometry, normalize, perspectiveDepthToViewZ, positionGeometry, positionLocal, positionView, positionWorld,
-  refract, sin, uniform, vec2, vec3, vec4,
+  refract, sin, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { headlampGlare, headlampGlow, headlampOptics, headlampScintillation } from '../../../shared/previewParams'
 import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
@@ -224,6 +225,85 @@ export function headlampPodGeometry(): T.BufferGeometry {
 /** `v` turned by the quaternion node `q` (shared Fn so normalized vector args evaluate once). */
 const turn = Fn(([v, q]: [N, N]) => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2))) as (v: N, q: N) => N
 
+const headlampSurfaceF16 = wgslFn(`
+fn headlampSurfaceF16(lensIn : f32, rIn : f32) -> vec4<f32> {
+  if (lensIn <= 0.5) {
+    return vec4<f32>(0.84, 0.86, 0.89, 0.16);
+  }
+  let r = f16(min(rIn, 60000.0));
+  var bowlOuter : f16 = 0.0h;
+  if (r > ${(BOWL - 0.03).toFixed(4)}h) {
+    if (r < ${(BOWL + 0.03).toFixed(4)}h) {
+      let t = clamp((r - ${(BOWL - 0.03).toFixed(4)}h) * ${(1 / 0.06).toFixed(4)}h, 0.0h, 1.0h);
+      bowlOuter = t * t * (3.0h - t * 2.0h);
+    } else {
+      bowlOuter = 1.0h;
+    }
+  }
+  var inB : f16 = 0.0h;
+  if (r > ${(SHROUD - 0.02).toFixed(4)}h && r < ${(BOWL + 0.03).toFixed(4)}h) {
+    inB = 1.0h;
+    if (r < ${(SHROUD + 0.02).toFixed(4)}h) {
+      let t = clamp((r - ${(SHROUD - 0.02).toFixed(4)}h) * 25.0h, 0.0h, 1.0h);
+      inB = t * t * (3.0h - t * 2.0h);
+    } else if (r > ${(BOWL - 0.03).toFixed(4)}h) {
+      inB = 1.0h - bowlOuter;
+    }
+  }
+  var inC : f16 = 0.0h;
+  if (r < ${(CORE + 0.03).toFixed(4)}h) {
+    if (r > ${(CORE - 0.03).toFixed(4)}h) {
+      let t = clamp((r - ${(CORE - 0.03).toFixed(4)}h) * ${(1 / 0.06).toFixed(4)}h, 0.0h, 1.0h);
+      inC = 1.0h - t * t * (3.0h - t * 2.0h);
+    } else {
+      inC = 1.0h;
+    }
+  }
+  var interior = vec3<f16>(0.015h) + vec3<f16>(0.16h, 0.2h, 0.26h) * inC + vec3<f16>(0.2h, 0.21h, 0.22h) * bowlOuter;
+  if (inB > 0.001h) {
+    var rGrad : f16 = 1.0h;
+    if (r < ${BOWL.toFixed(4)}h) {
+      if (r > ${SHROUD.toFixed(4)}h) {
+        let t = clamp((r - ${SHROUD.toFixed(4)}h) * ${(1 / (BOWL - SHROUD)).toFixed(4)}h, 0.0h, 1.0h);
+        rGrad = t * t * (3.0h - t * 2.0h);
+      } else {
+        rGrad = 0.0h;
+      }
+    }
+    interior = interior + vec3<f16>(0.93h, 0.95h, 0.97h) * mix(0.5h, 1.0h, rGrad) * inB;
+  }
+  let rough = mix(0.35h, 0.07h, min(inB + inC, 1.0h));
+  return vec4<f32>(vec3<f32>(interior), f32(rough));
+}
+`)
+
+const headlampGlareF16 = wgslFn(`
+fn headlampGlareF16(pIn : vec2<f32>, r2In : f32, glareCol : vec3<f32>, softIn : f32) -> vec3<f32> {
+  let p = vec2<f16>(pIn);
+  let r2 = f16(r2In);
+  var core : f16 = 0.0h;
+  var edge : f16 = 1.0h;
+  if (r2 < 0.25h) {
+    core = exp(r2 * -60.0h);
+  } else {
+    let t = clamp((sqrt(r2) - 0.5h) * 2.0h, 0.0h, 1.0h);
+    edge = 1.0h - t * t * (3.0h - t * 2.0h);
+  }
+  let halo = exp(r2 * -7.0h) * 0.16h;
+  var streak : f16 = 0.0h;
+  let py2 = p.y * p.y;
+  if (py2 < 0.01h) {
+    streak = streak + exp(py2 * -1400.0h - abs(p.x) * 4.5h) * 0.3h;
+  }
+  let px2 = p.x * p.x;
+  if (px2 < 0.01h) {
+    streak = streak + exp(px2 * -1400.0h - abs(p.y) * 7.0h) * 0.1h;
+  }
+  let gain = (core + halo + streak) * edge * f16(softIn);
+  return vec3<f32>(max(vec3<f16>(min(glareCol, vec3<f32>(60000.0))) * gain, vec3<f16>(0.0h)));
+}
+`)
+
 /** The bezel, lens and pod's one material. `sparkle` is light.headlampScintillation. */
 export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMaterial {
   const m = new T.MeshPhysicalNodeMaterial()
@@ -350,7 +430,11 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
   m.clearcoatRoughnessNode = float(.03)
   m.clearcoatNormalNode = normalView
   // Guard lens interior albedo + roughness smoothsteps behind lens > 0.5 so chrome bezels and jet pods skip them.
-  const surfaceCR = Fn(() => {
+  const surfaceCR = (Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return headlampSurfaceF16({ lensIn: lens, rIn: r })
+    }
     const out = vec4(.84, .86, .89, .16).toVar() as N
     If(lens.greaterThan(0.5), () => {
       const bowlOuter = float(0).toVar() as N
@@ -379,7 +463,7 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
       out.assign(vec4(interior, rough))
     })
     return out
-  })().toVar() as N
+  })() as N).toVar() as N
   // PostChain's normals pre-pass writes the normal alone: there the lens interior's colour and
   // roughness, the lit glow and the dome's coat give way to constants; every other pass is unchanged.
   m.colorNode = skipInNormalsPrePass(surfaceCR.xyz, vec3(.5))
@@ -415,32 +499,14 @@ export function headlampGlareMaterial(fading: N): T.MeshBasicNodeMaterial {
   // on the active water half. The zero-duration profile keeps the shipped vertex path.
   const placed = fading.greaterThan(0).select(positionLocal, positionGeometry)
   m.positionNode = glareVisible.select(placed, vec3(0))
-  m.colorNode = Fn(() => {
+  m.colorNode = Fn((_: unknown[], builder: N) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
     const out = vec3(0).toVar()
     const p = positionGeometry.xy as N
     const r2 = dot(p, p).toVar() as N
     // Skip all 6 exp(), sqrt(), and depth buffer fetch outside the glare disc or on the inactive water half.
     If(r2.lessThan(1).and(vGlare.w.greaterThan(0.001)), () => {
-      // exp(-60 * 0.25) = exp(-15) < 3.1e-7: skip core exp() on the outer 75% of the glare disc,
-      // and skip edge sqrt()+smoothstep() on the inner 25% where r <= 0.5 gives edge == 1.
-      const core = float(0).toVar() as N
-      const edge = float(1).toVar() as N
-      If(r2.lessThan(0.25), () => {
-        core.assign(exp(r2.mul(-60)))
-      }).Else(() => {
-        edge.assign(invHermite(r2.sqrt(), .5, 2))
-      })
-      const halo = exp(r2.mul(-7)).mul(.16) as N
-      // Combine streak exp products into single exp() calls and guard to hairline bands (exp(-14) < 1e-6).
-      const streak = float(0).toVar() as N
-      const py2 = p.y.mul(p.y).toVar() as N
-      If(py2.lessThan(0.01), () => {
-        streak.addAssign(exp(py2.mul(-1400).sub(abs(p.x).mul(4.5))).mul(.3))
-      })
-      const px2 = p.x.mul(p.x).toVar() as N
-      If(px2.lessThan(0.01), () => {
-        streak.addAssign(exp(px2.mul(-1400).sub(abs(p.y).mul(7))).mul(.1))
-      })
       // Where it meets the world behind it (cones.ts): soft where the depth copy is allowed.
       const soft = float(1).toVar()
       If(midPassCopyNode.greaterThan(0.5), () => {
@@ -451,7 +517,31 @@ export function headlampGlareMaterial(fading: N): T.MeshBasicNodeMaterial {
             .Else(() => { soft.assign(0) })
         })
       })
-      out.assign(max(vGlare.xyz.mul(core.add(halo).add(streak)).mul(edge).mul(soft), vec3(0)))
+      if (useF16) {
+        out.assign(headlampGlareF16({ pIn: p, r2In: r2, glareCol: vGlare.xyz, softIn: soft }))
+      } else {
+        // exp(-60 * 0.25) = exp(-15) < 3.1e-7: skip core exp() on the outer 75% of the glare disc,
+        // and skip edge sqrt()+smoothstep() on the inner 25% where r <= 0.5 gives edge == 1.
+        const core = float(0).toVar() as N
+        const edge = float(1).toVar() as N
+        If(r2.lessThan(0.25), () => {
+          core.assign(exp(r2.mul(-60)))
+        }).Else(() => {
+          edge.assign(invHermite(r2.sqrt(), .5, 2))
+        })
+        const halo = exp(r2.mul(-7)).mul(.16) as N
+        // Combine streak exp products into single exp() calls and guard to hairline bands (exp(-14) < 1e-6).
+        const streak = float(0).toVar() as N
+        const py2 = p.y.mul(p.y).toVar() as N
+        If(py2.lessThan(0.01), () => {
+          streak.addAssign(exp(py2.mul(-1400).sub(abs(p.x).mul(4.5))).mul(.3))
+        })
+        const px2 = p.x.mul(p.x).toVar() as N
+        If(px2.lessThan(0.01), () => {
+          streak.addAssign(exp(px2.mul(-1400).sub(abs(p.y).mul(7))).mul(.1))
+        })
+        out.assign(max(vGlare.xyz.mul(core.add(halo).add(streak)).mul(edge).mul(soft), vec3(0)))
+      }
     })
     return out
   })()

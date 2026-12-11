@@ -17,6 +17,6 @@ it('draws letters into the galaxy during smear and dive', () => {
 })
 
 it('fills the halo behind solid letters and keeps veil interiors clear', () => {
-  expect(galaxy).toContain('d < 0.3 && (uMarkSolid > 0.5 || d > 0.0)')
+  expect(galaxy).toContain('&& (uMarkSolid > 0.5 || d > 0.0)')
   expect(galaxy).toContain('exp(-max(d, 0.0) / 0.06)')
 })

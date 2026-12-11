@@ -87,7 +87,7 @@ describe('cave noise', () => {
         caverns = fnv(caverns, v.rock.positions); caverns = fnv(caverns, v.rock.normals); caverns = fnv(caverns, v.rock.indices, false)
       }
     }
-    expect(hoods.toString(16)).toBe('52205644')
+    expect(hoods.toString(16)).toBe('ec6a4045')
     expect(caverns.toString(16)).toBe('75b77538')
   })
 })

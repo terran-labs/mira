@@ -46,6 +46,6 @@ describe('what the game loads',()=>{
   expect(studies).toEqual([])
  })
  it('offers each available vehicle once',()=>{
-  expect(VEHICLE_KINDS).toEqual([{kind:'buggy',name:'Buggy'},{kind:'jet',name:'Jet'},{kind:'hovercraft',name:'Hovercraft'},...(TANK_AVAILABLE?[{kind:'tank',name:'Tank'}]:[]),{kind:'cyber',name:'Cyber'},{kind:'omega',name:'Omega'}])
+  expect(VEHICLE_KINDS).toEqual([{kind:'buggy',name:'Buggy'},{kind:'jet',name:'Jet'},{kind:'hovercraft',name:'Hovercraft'},...(TANK_AVAILABLE?[{kind:'tank',name:'Tank'}]:[]),{kind:'cyber',name:'Cyber'},{kind:'omega',name:'Omega'},{kind:'rey',name:'Rey'}])
  })
 })

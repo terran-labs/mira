@@ -267,6 +267,8 @@ export class SkyTowDirector {
     goal.noReverse = false
     goal.special = false
     goal.keepWings = false
+    // Only the hoist carries a load (issue 525).
+    goal.tow = tow.phase === 'hoist'
 
     if (tow.phase === 'approach' || tow.phase === 'hook') {
       goal.x = tp.x

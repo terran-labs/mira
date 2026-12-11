@@ -137,6 +137,67 @@ export const logoPlaneFade = defineParam({ id: 'lobby.logo.planeFade', lobbyGrou
  * shader (Galaxy.ts) multiplies the letters and their halo by the same expression.
  */
 export const MARK_PLANE_FEATHER = 0.015
+/**
+ * Exact galactic-plane crossing dissolve bounds in wordmark units (issue #548):
+ *   - Pixels strictly above MARK_PLANE_DISSOLVE_TOP stay 100% solid (zero premature holo-fade).
+ *   - Pixels crossing 0.0 (the exact projected horizontal galactic plane line through the sun)
+ *     transition through the glowing holographic frontier and dissolve cleanly to 0 by
+ *     MARK_PLANE_DISSOLVE_CLEAR, staying locked 1:1 to the plane as the camera pitches vertically.
+ */
+export const MARK_PLANE_DISSOLVE_TOP = 0.015
+export const MARK_PLANE_DISSOLVE_BOT = -0.095
+export const MARK_PLANE_DISSOLVE_NOISE = 0.055
+export const MARK_PLANE_DISSOLVE_CLEAR = -0.14
+
+/**
+ * Signed vertical height of 3D world point `at` above the projected horizontal galactic plane
+ * line (screen y = sunScreenY), expressed in wordmark units (1.0 = full logo height along markUp).
+ * Returns > 0 above the plane, 0 dead-on the projected galactic plane line, and < 0 below it.
+ */
+export function planeHeightAbove(at: Vec3, view: View, markUp: Vec3, sunScreenY = 0): number {
+  const k = sunScreenY * view.tan
+  const nx = view.up[0] - view.forward[0] * k
+  const ny = view.up[1] - view.forward[1] * k
+  const nz = view.up[2] - view.forward[2] * k
+  const den = markUp[0] * nx + markUp[1] * ny + markUp[2] * nz
+  if (!(den > 1e-6)) return 0
+  return ((at[0] - view.eye[0]) * nx + (at[1] - view.eye[1]) * ny + (at[2] - view.eye[2]) * nz) / den
+}
+
+/** Smooth hermite matching Galaxy.ts GLSL `hermite(x, e0, invSpan)`. */
+function hermiteJs(x: number, e0: number, invSpan: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) * invSpan))
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * Per-pixel holographic dissolve opacity (1 solid -> 0 dissolved) for a pixel at signed height
+ * `abovePlane` (wordmark units) above the projected galactic plane line, matching Galaxy.ts GLSL.
+ */
+export function planeDissolveAtHeight(abovePlane: number, noise01 = 0.5): number {
+  if (!Number.isFinite(abovePlane)) return 0
+  if (abovePlane >= MARK_PLANE_DISSOLVE_TOP) return 1
+  if (abovePlane <= MARK_PLANE_DISSOLVE_CLEAR) return 0
+  const noiseRamp = hermiteJs(MARK_PLANE_DISSOLVE_TOP - abovePlane, 0, 1 / 0.03)
+  const pDist = abovePlane + (noise01 - 0.5) * MARK_PLANE_DISSOLVE_NOISE * noiseRamp
+  return hermiteJs(pDist, MARK_PLANE_DISSOLVE_BOT, 1 / (MARK_PLANE_DISSOLVE_TOP - MARK_PLANE_DISSOLVE_BOT - 0.005))
+}
+
+/**
+ * Wordmark-local y coordinate (-0.5 underline bottom to +0.5 star top) where the projected
+ * horizontal galactic plane line intersects the wordmark's centre column (x = 0).
+ */
+export function wordmarkPlaneCrossingY(p: Placement, view: View, sunScreenY = 0): number {
+  const centre = surfacePoint(p, 0, 0)
+  return -planeHeightAbove(centre, view, p.up, sunScreenY)
+}
+
+/** True while any part of the wordmark (up to its top edge +0.5) still stands above the dissolve cutoff. */
+export function wordmarkVisibleAbovePlane(p: Placement, view: View, sunScreenY = 0): boolean {
+  const top = surfacePoint(p, 0, 0.5)
+  return planeHeightAbove(top, view, p.up, sunScreenY) > MARK_PLANE_DISSOLVE_CLEAR
+}
+
 export function planeCutAtHeight(worldY: number, size: number): number {
   if (!Number.isFinite(worldY) || !Number.isFinite(size)) return 0
   const t = Math.max(0, Math.min(1, worldY / Math.max(1e-6, MARK_PLANE_FEATHER * Math.abs(size))))

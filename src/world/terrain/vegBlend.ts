@@ -25,7 +25,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, diffuseColor, float, isolate, materialEnvIntensity, normalView, normalWorld, pmremTexture, positionViewDirection, renderGroup, texture, uniform, vec2, vec3, wgslFn,
+  Fn, If, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, mix, normalView, normalWorld, pmremTexture, positionViewDirection, renderGroup, roughness, texture, uniform, vec2, vec3, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { vegBacklight, vegBlend, vegContactShade, vegRootBlend, vegSeat } from '../../../shared/previewParams'
@@ -287,17 +287,28 @@ export class PuddleField {
    * out of it): only the squares that differ from this copy are written, not the 64 KB map.
    */
   private readonly sent = new Uint8Array(PUDDLE_N * PUDDLE_N)
+  private readonly drawnTiles = new Uint8Array(PUDDLE_TILES * PUDDLE_TILES)
+  private readonly gpuTiles = new Uint8Array(PUDDLE_TILES * PUDDLE_TILES)
   private rowWrites = false
   /** A pass ended since the last `upload` (the squares to write are found then). */
   private unsent = false
-  private readonly dirty = new Uint8Array(PUDDLE_TILES)
-  private readonly scratch: Uint8Array<ArrayBuffer> = new Uint8Array(PUDDLE_N * PUDDLE_TILE)
+  private readonly dirty = new Uint8Array(PUDDLE_TILES * PUDDLE_TILES)
+  private readonly scratch: Uint8Array<ArrayBuffer> = new Uint8Array(PUDDLE_N * PUDDLE_N)
   private readonly data32 = new Uint32Array(this.data.buffer)
   private readonly sent32 = new Uint32Array(this.sent.buffer)
   private readonly scratch32 = new Uint32Array(this.scratch.buffer)
   private readonly dest = { texture: null as unknown as GPUTexture, origin: { x: 0, y: 0 } }
   private readonly layout = { offset: 0, bytesPerRow: PUDDLE_TILE }
   private readonly size = { width: PUDDLE_TILE, height: PUDDLE_TILE }
+  private uploadQueue: { writeTexture(dest: GPUTexelCopyTextureInfo, data: BufferSource, layout: GPUTexelCopyBufferLayout, size: GPUExtent3DDict): void } | null = null
+  private readonly boundWriteSquare = (tx: number, ty: number, across: number, down: number, packed: Uint8Array<ArrayBuffer>): void => {
+    this.dest.origin.x = tx * PUDDLE_TILE
+    this.dest.origin.y = ty * PUDDLE_TILE
+    this.layout.bytesPerRow = across * PUDDLE_TILE
+    this.size.width = across * PUDDLE_TILE
+    this.size.height = down * PUDDLE_TILE
+    this.uploadQueue!.writeTexture(this.dest, packed, this.layout, this.size)
+  }
 
   constructor() {
     const t = this.texture
@@ -312,7 +323,10 @@ export class PuddleField {
 
   /** Start a pass centred on (x, z). */
   begin(x: number, z: number): void {
-    if (this.drew) this.data.fill(0)
+    if (this.drew) {
+      this.data.fill(0)
+      this.drawnTiles.fill(0)
+    }
     this.cx = x; this.cz = z
     this.pending = false
   }
@@ -332,6 +346,7 @@ export class PuddleField {
     const j0 = Math.floor((z - radius) * INV_PUDDLE_CELL), j1 = Math.floor((z + radius) * INV_PUDDLE_CELL)
     const txStart = (i0 + 0.5) * PUDDLE_CELL - x
     let tz = (j0 + 0.5) * PUDDLE_CELL - z
+    let wrote = false
     for (let j = j0; j <= j1; j++, tz += PUDDLE_CELL) {
       const tz2 = tz * tz
       if (tz2 >= radiusSq) continue
@@ -345,7 +360,32 @@ export class PuddleField {
         if (v <= 0) continue
         const at = row + (i & PUDDLE_MASK)
         // The deepest shade wins: two plants side by side do not blacken the ground between them.
-        if (v > data[at]) { data[at] = v; this.pending = true }
+        if (v > data[at]) { data[at] = v; wrote = true }
+      }
+    }
+    if (wrote) {
+      this.pending = true
+      const dt = this.drawnTiles
+      const tx0 = (i0 & PUDDLE_MASK) >> 5, tx1 = (i1 & PUDDLE_MASK) >> 5
+      const ty0 = (j0 & PUDDLE_MASK) >> 5, ty1 = (j1 & PUDDLE_MASK) >> 5
+      if (i1 - i0 < PUDDLE_TILE && j1 - j0 < PUDDLE_TILE) {
+        dt[ty0 * PUDDLE_TILES + tx0] = 1
+        if (tx1 !== tx0) dt[ty0 * PUDDLE_TILES + tx1] = 1
+        if (ty1 !== ty0) {
+          dt[ty1 * PUDDLE_TILES + tx0] = 1
+          if (tx1 !== tx0) dt[ty1 * PUDDLE_TILES + tx1] = 1
+        }
+      } else {
+        const tyEnd = Math.min(j1, j0 + PUDDLE_N - 1)
+        const txEnd = Math.min(i1, i0 + PUDDLE_N - 1)
+        for (let j = j0; j <= tyEnd; j += PUDDLE_TILE) {
+          const tRow = ((j & PUDDLE_MASK) >> 5) * PUDDLE_TILES
+          for (let i = i0; i <= txEnd; i += PUDDLE_TILE) dt[tRow + ((i & PUDDLE_MASK) >> 5)] = 1
+          dt[tRow + tx1] = 1
+        }
+        const tRowLast = ty1 * PUDDLE_TILES
+        for (let i = i0; i <= txEnd; i += PUDDLE_TILE) dt[tRowLast + ((i & PUDDLE_MASK) >> 5)] = 1
+        dt[tRowLast + tx1] = 1
       }
     }
   }
@@ -362,36 +402,64 @@ export class PuddleField {
   }
 
   /**
-   * Hand each run of changed squares in a row of squares to `write` (first square across, square
-   * row, squares across) with the texels packed tightly in `packed` (row after row, `across *
-   * PUDDLE_TILE` bytes each), and count them as sent. Squares that equal what was sent are skipped.
+   * Hand each maximal 2D rectangle of changed squares to `write` (first square across, first
+   * square down, squares across, squares down) with the texels packed tightly in `packed`
+   * (`across * PUDDLE_TILE` bytes per row), and mark them as sent. Unchanged squares are skipped.
    */
-  takeChangedSquares(write: (tileX: number, tileY: number, across: number, packed: Uint8Array<ArrayBuffer>) => void): void {
+  takeChangedSquares(write: (tileX: number, tileY: number, across: number, down: number, packed: Uint8Array<ArrayBuffer>) => void): void {
     // Compared and copied four texels at a time: a square's row is eight words.
     const data = this.data32, sent = this.sent32, packed32 = this.scratch32, dirty = this.dirty
+    const drawnTiles = this.drawnTiles, gpuTiles = this.gpuTiles
     const T = PUDDLE_TILE, W = PUDDLE_TILE >> 2, ROW = PUDDLE_N >> 2
+    dirty.fill(0)
+    let any = false
     for (let ty = 0; ty < PUDDLE_TILES; ty++) {
       const top = ty * T * ROW
-      dirty.fill(0)
-      let any = false
+      const rowBase = ty * PUDDLE_TILES
       for (let tx = 0; tx < PUDDLE_TILES; tx++) {
+        const idx = rowBase + tx
+        // Skip empty tiles untouched in both the current pass and what the GPU holds.
+        if (!drawnTiles[idx] && !gpuTiles[idx]) continue
         scan: for (let y = 0, row = top + tx * W; y < T; y++, row += ROW) {
-          for (let k = row, end = row + W; k < end; k++) if (data[k] !== sent[k]) { dirty[tx] = 1; any = true; break scan }
+          for (let k = row, end = row + W; k < end; k++) if (data[k] !== sent[k]) { dirty[idx] = 1; any = true; break scan }
         }
       }
-      if (!any) continue
+    }
+    if (!any) {
+      gpuTiles.set(drawnTiles)
+      return
+    }
+    for (let ty = 0; ty < PUDDLE_TILES; ty++) {
+      const rowBase = ty * PUDDLE_TILES
       for (let tx = 0; tx < PUDDLE_TILES;) {
-        if (!dirty[tx]) { tx++; continue }
+        if (!dirty[rowBase + tx]) { tx++; continue }
         let across = 1
-        while (tx + across < PUDDLE_TILES && dirty[tx + across]) across++
+        while (tx + across < PUDDLE_TILES && dirty[rowBase + tx + across]) across++
+        let down = 1
+        while (ty + down < PUDDLE_TILES) {
+          const nextBase = (ty + down) * PUDDLE_TILES
+          let allDirty = true
+          for (let dx = 0; dx < across; dx++) {
+            if (!dirty[nextBase + tx + dx]) { allDirty = false; break }
+          }
+          if (!allDirty) break
+          down++
+        }
+        for (let dy = 0; dy < down; dy++) {
+          const b = (ty + dy) * PUDDLE_TILES
+          for (let dx = 0; dx < across; dx++) dirty[b + tx + dx] = 0
+        }
         const words = across * W
-        for (let y = 0, from = top + tx * W, to = 0; y < T; y++, from += ROW) {
+        const height = down * T
+        const top = ty * T * ROW
+        for (let y = 0, from = top + tx * W, to = 0; y < height; y++, from += ROW) {
           for (let k = 0; k < words; k++, to++) { const v = data[from + k]; packed32[to] = v; sent[from + k] = v }
         }
-        write(tx, ty, across, this.scratch.subarray(0, words * 4 * T))
+        write(tx, ty, across, down, this.scratch.subarray(0, words * 4 * height))
         tx += across
       }
     }
+    gpuTiles.set(drawnTiles)
   }
 
   /**
@@ -408,18 +476,15 @@ export class PuddleField {
       // Until now three has sent the whole map (this frame's flag included): that is what it holds.
       this.rowWrites = true
       this.sent.set(this.data)
+      this.gpuTiles.set(this.drawnTiles)
       return
     }
     if (!this.unsent) return
     this.unsent = false
-    const queue = backend.device.queue, dest = this.dest, layout = this.layout, size = this.size
-    dest.texture = gpu
-    this.takeChangedSquares((tx, ty, across, packed) => {
-      dest.origin.x = tx * PUDDLE_TILE; dest.origin.y = ty * PUDDLE_TILE
-      layout.bytesPerRow = across * PUDDLE_TILE
-      size.width = across * PUDDLE_TILE
-      queue.writeTexture(dest, packed, layout, size)
-    })
+    this.dest.texture = gpu
+    this.uploadQueue = backend.device.queue
+    this.takeChangedSquares(this.boundWriteSquare)
+    this.uploadQueue = null
   }
 
   /** How deep the shade is from now on: 0 switches every reader off. */
@@ -649,6 +714,69 @@ function plantEnvironment(material: THREE.MeshStandardNodeMaterial, reflection: 
   material.setupEnvironment = function (this: THREE.MeshStandardNodeMaterial, builder: THREE.NodeBuilder) {
     const env = this.envNode ?? (builder as unknown as { environmentNode?: N }).environmentNode ?? null
     return env ? new EnvironmentIrradiance(env, reflection) : null
+  } as THREE.MeshStandardNodeMaterial['setupEnvironment']
+}
+
+/**
+ * Adaptive single-sample prefiltered environment lookup for mixed-roughness world materials
+ * (terrain, stone, rock, architecture): always takes the irradiance cubemap sample once, and
+ * skips the second specular PMREM lookup plus reflection/world-matrix transform on matte pixels
+ * (`roughness >= threshold`), while keeping exact Three.js specular PMREM reflections on wet,
+ * snowy, metallic, paved, or polished surfaces (`roughness < threshold`).
+ */
+class AdaptiveRoughEnvironment extends THREE.EnvironmentNode {
+  constructor(envNode: N, private readonly threshold = 0.84) { super(envNode) }
+  override setup(builder: THREE.NodeBuilder): null {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const self = this as any
+    let env: N = this.envNode
+    if (env.isTextureNode || env.isMaterialReferenceNode) {
+      const cache = self._getPMREMNodeCache(builder.renderer)
+      let pmrem = cache.get(env)
+      if (pmrem === undefined) { pmrem = pmremTexture(self._getEnvTexture(builder)); cache.set(env, pmrem) }
+      self._pmremNode = pmrem
+      this.updateBeforeType = env.isMaterialReferenceNode ? 'object' : 'render'
+      env = pmrem
+    }
+    const irradianceBase: N = isolate(
+      env.context({ getUV: () => normalWorld, getTextureLevel: () => float(1) }).mul(materialEnvIntensity),
+    )
+    const context = (builder as unknown as { context: { iblIrradiance: N; radiance: N } }).context
+    context.iblIrradiance.addAssign(irradianceBase.mul(Math.PI))
+    const radiance = Fn(() => {
+      const out = vec3(irradianceBase).toVar()
+      If(roughness.lessThan(this.threshold), () => {
+        const r = roughness.toVar()
+        const r2 = r.mul(r)
+        const r4 = r2.mul(r2)
+        const refl = positionViewDirection.negate().reflect(normalView)
+        const uv = mix(refl, normalView, r4).normalize().transformDirection(cameraWorldMatrix)
+        out.assign(env.context({ getUV: () => uv, getTextureLevel: () => r }).mul(materialEnvIntensity))
+      })
+      return out
+    })()
+    context.radiance.addAssign(radiance)
+    return null
+  }
+}
+
+/**
+ * Single-sample prefiltered environment lookup for matte materials (roughness >= 0.85):
+ * reuses the irradiance cubemap sample for diffuse reflection, halving PMREM fetches and
+ * skipping world-space reflection transforms within 1/255 of the two-sample path.
+ */
+export function useRoughEnvironment(material: THREE.MeshStandardNodeMaterial): void {
+  plantEnvironment(material, true)
+}
+
+/**
+ * Adaptive PMREM environment lookup: reuses irradiance on matte pixels (`roughness >= threshold`)
+ * and runs the full specular PMREM lookup only where `roughness < threshold`.
+ */
+export function useAdaptiveRoughEnvironment(material: THREE.MeshStandardNodeMaterial, threshold = 0.84): void {
+  material.setupEnvironment = function (this: THREE.MeshStandardNodeMaterial, builder: THREE.NodeBuilder) {
+    const env = this.envNode ?? (builder as unknown as { environmentNode?: N }).environmentNode ?? null
+    return env ? new AdaptiveRoughEnvironment(env, threshold) : null
   } as THREE.MeshStandardNodeMaterial['setupEnvironment']
 }
 

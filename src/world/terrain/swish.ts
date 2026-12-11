@@ -51,7 +51,20 @@ export interface Footprint {
   halfLength: number; halfWidth: number
   /** How firmly it touches, 0..1. */
   w: number
+  /**
+   * How much the plants are parted out from the footprint's middle line, 0..1 (1 when not given).
+   * A wheel's patch gives 0: its plants lie along the travel (issue 533).
+   */
+  part?: number
+  /**
+   * Radians a second a plant already lying in a track may turn toward this pass (issue 533): a
+   * reverse over laid grass does not flip it. Not given: as shipped, a fast turn of a crossed track.
+   */
+  turnRate?: number
 }
+
+/** A plant laid over less than this share of fully may take a new pass's direction at once: it is nearly upright. */
+export const SWISH_FREE_TURN = 0.15
 
 const mod = (a: number, n: number): number => ((a % n) + n) % n
 
@@ -71,6 +84,9 @@ export class SwishField {
   private readonly bend = new Float32Array(SWISH_N * SWISH_N)
   private readonly dirX = new Float32Array(SWISH_N * SWISH_N)
   private readonly dirZ = new Float32Array(SWISH_N * SWISH_N)
+  /** The frame each cell last turned in, so several wheels on one track turn it once a frame. */
+  private readonly turnedAt = new Uint32Array(SWISH_N * SWISH_N)
+  private frame = 1
   /** The bend a byte of 255 stands for: the shader multiplies back by this. */
   top = 1
   /** World cell at the window's low corner, in cells. */
@@ -91,6 +107,13 @@ export class SwishField {
   private readonly dest = { texture: null as unknown as GPUTexture, origin: { x: 0, y: 0 } }
   private readonly layout = { offset: 0, bytesPerRow: ROW_BYTES }
   private readonly size = { width: SWISH_N, height: 1 }
+  private uploadQueue: { writeTexture(dest: GPUTexelCopyTextureInfo, data: BufferSource, layout: GPUTexelCopyBufferLayout, size: GPUExtent3DDict): void } | null = null
+  private readonly boundWriteRows = (row: number, rows: number): void => {
+    this.dest.origin.y = row
+    this.layout.offset = row * ROW_BYTES
+    this.size.height = rows
+    this.uploadQueue!.writeTexture(this.dest, this.data, this.layout, this.size)
+  }
 
   constructor() {
     const t = this.texture
@@ -163,6 +186,7 @@ export class SwishField {
   /** Follow the camera, let bent cells rise, then press the footprints in. */
   update(dt: number, camX: number, camZ: number, prints: readonly Footprint[], count: number, rise: number): void {
     this.follow(camX, camZ)
+    this.frame = (this.frame + 1) >>> 0 || 1
     const invRise = 1 / Math.max(0.1, rise)
     const top = 1 + HOLD * invRise
     let changed = false
@@ -237,14 +261,11 @@ export class SwishField {
     if (!gpu) return
     // Until now every change flagged a full upload, which three makes for this frame's draws.
     this.rowWrites = true
-    const queue = backend.device.queue, data = this.data, dest = this.dest, layout = this.layout, size = this.size
-    dest.texture = gpu
-    this.takeDirtyRows((row, rows) => {
-      dest.origin.y = row
-      layout.offset = row * ROW_BYTES
-      size.height = rows
-      queue.writeTexture(dest, data, layout, size)
-    })
+    if (!this.anyDirty) return
+    this.dest.texture = gpu
+    this.uploadQueue = backend.device.queue
+    this.takeDirtyRows(this.boundWriteRows)
+    this.uploadQueue = null
   }
 
   /** Move the window so the camera is at its centre, clearing the rows and columns it takes on. */
@@ -300,6 +321,8 @@ export class SwishField {
     const moving = sweep && moved > 0.06
     const tx = p.travelX ?? (moving ? mx / moved : p.fx)
     const tz = p.travelZ ?? (moving ? mz / moved : p.fz)
+    const part = p.part === undefined ? 1 : Math.max(0, Math.min(1, p.part))
+    const gentle = p.turnRate !== undefined, gentleTurn = gentle ? Math.max(0, p.turnRate!) * Math.max(0, dt) : 0
     const r2 = r * r, rHalf = r * 0.5, rHalf2 = rHalf * rHalf, invR = 1 / Math.max(r, 0.1), invBand = r > 0 ? 2 / r : 0, invTop255 = 255 / top
     const sx = p.fx * (2 * reach), sz = p.fz * (2 * reach), len2 = sx * sx + sz * sz, invLen2 = len2 > 0 ? 1 / len2 : 0
     const oxMin = this.ox, oxMax = oxMin + SWISH_N - 1, ozMin = this.oz, ozMax = ozMin + SWISH_N - 1
@@ -347,10 +370,13 @@ export class SwishField {
               const k = rowOff + col, want = a * top
               const previous = bend[k]
               if (want >= previous) {
-                const fresh = previous < 0.55 * want
-                const turning = !fresh && s === steps && moved > 0.06 && dirX[k] * tx + dirZ[k] * tz < 0.4
+                // Gently (issue 533): only a nearly upright plant takes the pass's way at once; one
+                // still lying turns toward it at turnRate, so a reverse never flips it over.
+                const fresh = gentle ? previous < SWISH_FREE_TURN : previous < 0.55 * want
+                const turning = !fresh && s === steps && (gentle ? gentleTurn > 0 && this.turnedAt[k] !== this.frame : moved > 0.06 && dirX[k] * tx + dirZ[k] * tz < 0.4)
+                if (turning && gentle) this.turnedAt[k] = this.frame
                 if (fresh || turning) {
-                  const side = ((z - cz) * tx - (x - cx) * tz) * invR
+                  const side = ((z - cz) * tx - (x - cx) * tz) * invR * part
                   const invLen = 1 / Math.sqrt(1 + side * side)
                   const targetX = (tx - side * tz) * invLen, targetZ = (tz + side * tx) * invLen
                   if (fresh) {
@@ -361,7 +387,8 @@ export class SwishField {
                     const from = Math.atan2(dirZ[k], dirX[k])
                     const delta = Math.atan2(targetZ, targetX) - from
                     const turn = delta >= Math.PI || delta <= -Math.PI ? Math.atan2(Math.sin(delta), Math.cos(delta)) : delta
-                    const angle = from + Math.max(-limit, Math.min(limit, turn))
+                    const most = gentle ? gentleTurn : limit
+                    const angle = from + Math.max(-most, Math.min(most, turn))
                     dirX[k] = Math.cos(angle)
                     dirZ[k] = Math.sin(angle)
                   }

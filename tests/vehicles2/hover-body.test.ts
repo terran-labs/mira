@@ -275,9 +275,9 @@ it('shares plain hovercraft graphs while keeping each craft’s paint, lamps and
       study(first).levels[level].setLights(true, true)
       study(second).levels[level].setLights(false, false)
       const tail = new T.Color(0xff1605)
-      expect(valuesFor(a, 'emissiveNode')).toContainEqual(tail.clone().multiplyScalar(1.5))
-      expect(valuesFor(b, 'emissiveNode')).toContainEqual(tail.clone().multiplyScalar(.08))
-      expect(valuesFor(b, 'emissiveNode')).not.toContainEqual(tail.clone().multiplyScalar(1.5))
+      expect(valuesFor(a, 'emissiveNode')).toContainEqual(tail.clone().multiplyScalar(14.5))
+      expect(valuesFor(b, 'emissiveNode')).toContainEqual(tail.clone().multiplyScalar(.2))
+      expect(valuesFor(b, 'emissiveNode')).not.toContainEqual(tail.clone().multiplyScalar(14.5))
     }
     const survivor = packedMesh(second, 0)
     let survivorDisposed = false

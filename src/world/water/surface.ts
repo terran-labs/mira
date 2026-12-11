@@ -26,20 +26,23 @@ import {
 } from 'three/tsl'
 // The fragment's colour as the scene fog reads it (hazeCurve).
 import { output as fogInput } from 'three/tsl'
-import { SEA_COMPONENTS as WAVE_COUNT } from './seaWaves'
+import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
+import { worldGravity } from '../../../shared/params'
+import { MAX_SURF_BREAKS, SURF_GROUP_K_RATIO, SURF_HARMONIC_ALPHA, SURF_HARMONIC_R, packSurfUniformFrame } from '../../../shared/water/surfBreaks'
 import {
   CHOP, WARP, chop, chopPhase0, chopPhase1, chopWeight0, chopWeight1, currentSeaDetailSnapshot, detailHeight, detailOn,
   gustBandsAt, patchAtWind, patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 export { CHOP, VISUAL_DETAIL_MAX, visualDetailHeight } from './seaDetail'
 import {
-  waterAltitudeBreakup, waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter,
+  waterAltitudeBreakup, waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
   waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterSunPath, waterUnderTirAngle, waterUnderWindowOpacity, waterUnderWindowSoftness,
 } from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveFactor, curveInverseRadius, horizonMeltWidth } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
+import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, undersideHaze, waterlineProbe } from './drawnSurface'
@@ -52,6 +55,7 @@ import { useWaterLighting } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
+import { horizonWaterUniform } from '../weather/horizonBlend'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
 import { enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
@@ -80,6 +84,7 @@ export interface WaterSurface {
   update(level: number): void
   /** The bed under the water, from `buildBedTexture`: depth per pixel, not per sea vertex. */
   setBed(bed: WaterBed): void
+  setIceLine(line: number): void
   /** The sky reflection capture. Mirrored at full strength, not at the scene's subdued fill. */
   setEnvironment(texture: THREE.Texture | null): void
   /** Direction toward the active directional light (sun/moon) and its linear radiance. */
@@ -329,38 +334,43 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
       const clarityVec = new THREE.Vector4()
       const clarityParams = uniform(clarityVec).setGroup(renderGroup).onRenderUpdate(() => {
         const cl = waterClarity.value
-        return clarityVec.set(cl, cl * 3, cl * 1.2, (1 / 1.6) / Math.max(cl, 1e-4))
+        return clarityVec.set(cl, cl * 2.8, cl * 1.2, (1 / 1.6) / Math.max(cl, 1e-4))
       })
       const R = curveRadius
       const sinA = grz.max(1e-3).toVar()
       const chord = sinA.mul(2).mul(R)
       const reachLimit = chord.mul(0.95).min(clarityParams.y).toVar()
-      const camXZ = vec2(cameraPosition.x, cameraPosition.z).toVar()
-      const flat = vec2(positionWorld.x, positionWorld.z).sub(camXZ).toVar()
-      const flatSq = max(flat.dot(flat), 1e-8).toVar(), invFlat = inverseSqrt(flatSq).toVar(), d = flatSq.mul(invFlat), dirR = flat.mul(invFlat).mul(R).toVar()
-      // The entry as drawn, the camera at (0, camera height) over its own ground point, the centre at (0, -R).
-      const t0 = d.mul(invR).min(Math.PI).toVar(), r0 = R.add(sy).toVar()
-      const ex = r0.mul(sin(t0)).toVar(), ey = r0.mul(cos(t0)).sub(R).toVar()
-      const ray = vec2(ex, ey.sub(cameraPosition.y)).toVar(), v = ray.mul(inverseSqrt(max(dot(ray, ray), 1e-12))).toVar()
-      const best = float(0).toVar()
       const u = max(dep, 0.05).div(sinA).toVar()
-      const done = float(0).toVar()
-      const clarity12 = clarityParams.z, invClaritySpan = clarityParams.w
-      // Early-break as soon as the sight line hits the bed (best >= 0.999) or reaches reachLimit
-      // once, skipping redundant repeated bedMap fetches and atan2/sqrt on shallow coastal water.
-      Loop(8, () => {
-        If(best.greaterThan(0.999).or(done.greaterThan(0.5)), () => { Break() })
-        const s = min(u, reachLimit).toVar()
-        If(u.greaterThanEqual(reachLimit), () => { done.assign(1) })
-        const px = ex.add(v.x.mul(s)).toVar(), pyR = ey.add(v.y.mul(s)).add(R).toVar()
-        const rho = vec2(px, pyR).length(), t = px.atan(pyR)
-        const ground = camXZ.add(dirR.mul(t))
-        const hit = hermite(bedAt(ground).sub(rho.sub(R)), 0, 1 / SIGHT_LINE_MARGIN)
-        // Far shores across open water exceed water clarity, so they cannot clear foreground opacity.
-        const withinClarity = invHermite(s, clarity12, invClaritySpan)
-        const cand = hit.mul(withinClarity).toVar()
-        If(cand.greaterThan(best), () => { best.assign(cand) })
-        u.mulAssign(2)
+      const best = float(0).toVar()
+      // invHermite(s, 1.2*cl, 1/(1.6*cl)) is identically 0 for s >= 2.8*cl: skip sin/cos,
+      // inverseSqrt, and the entire 8-tap bedMap raymarch whenever the first step already clears clarity.
+      If(min(u, reachLimit).lessThan(clarityParams.y), () => {
+        const camXZ = vec2(cameraPosition.x, cameraPosition.z).toVar()
+        const flat = vec2(positionWorld.x, positionWorld.z).sub(camXZ).toVar()
+        const flatSq = max(flat.dot(flat), 1e-8).toVar(), invFlat = inverseSqrt(flatSq).toVar(), d = flatSq.mul(invFlat), dirR = flat.mul(invFlat).mul(R).toVar()
+        // The entry as drawn, the camera at (0, camera height) over its own ground point, the centre at (0, -R).
+        const t0 = d.mul(invR).min(Math.PI).toVar(), r0 = R.add(sy).toVar()
+        const ex = r0.mul(sin(t0)).toVar(), ey = r0.mul(cos(t0)).sub(R).toVar()
+        const ray = vec2(ex, ey.sub(cameraPosition.y)).toVar(), v = ray.mul(inverseSqrt(max(dot(ray, ray), 1e-12))).toVar()
+        const done = float(0).toVar()
+        const clarity12 = clarityParams.z, invClaritySpan = clarityParams.w
+        // Early-break as soon as the sight line hits the bed (best >= 0.999), reaches reachLimit
+        // once, or crosses 2.8*cl where withinClarity == 0, skipping redundant bedMap fetches and atan2/sqrt.
+        Loop(8, () => {
+          If(best.greaterThan(0.999).or(done.greaterThan(0.5)), () => { Break() })
+          const s = min(u, reachLimit).toVar()
+          If(s.greaterThanEqual(clarityParams.y), () => { Break() })
+          If(u.greaterThanEqual(reachLimit), () => { done.assign(1) })
+          const px = ex.add(v.x.mul(s)).toVar(), pyR = ey.add(v.y.mul(s)).add(R).toVar()
+          const rho = vec2(px, pyR).length(), t = px.atan(pyR)
+          const ground = camXZ.add(dirR.mul(t))
+          const hit = hermite(bedAt(ground).sub(rho.sub(R)), 0, 1 / SIGHT_LINE_MARGIN)
+          // Far shores across open water exceed water clarity, so they cannot clear foreground opacity.
+          const withinClarity = invHermite(s, clarity12, invClaritySpan)
+          const cand = hit.mul(withinClarity).toVar()
+          If(cand.greaterThan(best), () => { best.assign(cand) })
+          u.mulAssign(2)
+        })
       })
       out.assign(best)
     })
@@ -391,7 +401,7 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
   m.setupFog = function waterFog(builder, output) {
     if (!builder.fogNode) return base.call(this, builder, output)
     const viewDist = precomputedViewDist ?? positionView.length()
-    const share = mix(float(WATER_HAZE.near), float(1), hermite(viewDist, WATER_HAZE.from, 1 / (WATER_HAZE.to - WATER_HAZE.from)))
+    const share = mix(horizonWaterUniform.x, float(1), hermite(viewDist, WATER_HAZE.from, 1 / (WATER_HAZE.to - WATER_HAZE.from)))
     // The medium this pixel is seen from (drawnSurface.ts): per pixel at the sea's surface.
     const inWater = mediumHere(cameraInWaterNode, 1)
     const keep = float(1).sub(share).mul(float(1).sub(inWater))
@@ -404,13 +414,14 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
     // A small world's tangent can be much closer than the haze's distance scale, so the sea melts into
     // the horizon's haze by its own geometry: over the last quarter of the way to its horizon, whatever
     // the camera's height.
+    const meltWidth = () => horizonMeltWidth(positionWorld, cameraPosition).mul(horizonWaterUniform.w)
     const evalTangent = () => (typeof sea === 'boolean'
-      ? (sea ? float(1).sub(smoothstep(0, horizonMeltWidth(positionWorld, cameraPosition), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
+      ? (sea ? float(1).sub(smoothstep(0, meltWidth(), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
         .mul(hermite(viewDist, 12, 1 / 68)) : float(0))
       : Fn(() => {
         const out = float(0).toVar()
         If(sea.greaterThan(0.5), () => {
-          out.assign(float(1).sub(smoothstep(0, horizonMeltWidth(positionWorld, cameraPosition), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
+          out.assign(float(1).sub(smoothstep(0, meltWidth(), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
             .mul(hermite(viewDist, 12, 1 / 68)))
         })
         return out
@@ -418,11 +429,18 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
     // Fast single-scope path: evaluates air fog + fog banks ONCE and shares them between the
     // water's eased haze curve and the underwater overlay (saves ~35 KB WGSL and 2x fog work/px).
     if (layers.evalInScope) {
-      const composeAbove = (seenRgb: N, L: { hazeColor: N; hazeFactor: N; bankColor: N; bankFactor: N; hasBanks: boolean }) => {
+      const composeAbove = (seenRgb: N, L: { hazeColor: N; hazeFactor: N; skyHorizonColor: N; bankColor: N; bankFactor: N; hasBanks: boolean }) => {
         const hazed = mix(seenRgb, L.hazeColor, L.hazeFactor)
         const eased = mix(hazed, plain.rgb, keep)
-        const horizon = mix(eased, L.hazeColor, evalTangent())
-        return L.hasBanks ? mix(horizon, L.bankColor, L.bankFactor) : horizon
+        const tang = evalTangent().toVar()
+        const skyBlend = horizonWaterUniform.z
+        const horizonTarget = mix(L.hazeColor, L.skyHorizonColor, skyBlend)
+        const horizon = mix(eased, horizonTarget, tang)
+        if (!L.hasBanks) return horizon
+        // Ease fog-bank washout on near water so nearby sea stays vivid while coastal/far banks stay natural (#559).
+        const bankScale = float(1).sub(keep.mul(horizonWaterUniform.y))
+        const bankEff = L.bankFactor.mul(bankScale).mul(float(1).sub(tang.mul(skyBlend)))
+        return mix(horizon, L.bankColor, bankEff)
       }
       const composer = waterFogComposerOf(builder.fogNode)
       if (composer) {
@@ -764,6 +782,14 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const waveArr = (uniformArray(waveVecs, 'vec4') as N).setGroup(renderGroup)
   const waveMetaArr = (uniformArray(waveMetaVecs, 'vec4') as N).setGroup(renderGroup)
   const anySwell = uniform(0).setGroup(renderGroup)
+  const surfActive = uniform(0).setGroup(renderGroup)
+  const surfWorld = uniform(new THREE.Vector4(2048, 1 / 2048, 3.0, 1 / 4.5)).setGroup(renderGroup)
+  const surfGeomVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THREE.Vector4())
+  const surfDirVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THREE.Vector4(1, 0, 0, 1))
+  const surfPhaseVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THREE.Vector4())
+  const surfGeomArr = (uniformArray(surfGeomVecs, 'vec4') as N).setGroup(renderGroup)
+  const surfDirArr = (uniformArray(surfDirVecs, 'vec4') as N).setGroup(renderGroup)
+  const surfPhaseArr = (uniformArray(surfPhaseVecs, 'vec4') as N).setGroup(renderGroup)
   /** Depth over which waves grow from nothing to full: a tenth of the dominant wavelength. */
   const shoalDepth = uniform(6).setGroup(renderGroup)
   const invShoalDepth = uniform(1 / 6).setGroup(renderGroup)
@@ -861,8 +887,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     return h.add(bedFrame.z)
   })(xz)
   // Fragment bed sample: 1 hardware-bilinear fetch on deep open water (depth > shallowGuard),
-  // reserving the exact 4-texel anti-diagonal triangle-split + slope for shorelines and shoals.
-  const shallowGuard = shoalDepth.max(shoreOffset.add(shoreWidth.mul(1.5)).add(6)).add(6)
+  // reserving the exact anti-diagonal triangle-split + slope for shorelines and shoals.
+  // Precompute shallowGuard once per render pass on CPU instead of per fragment.
+  const shallowGuard = uniform(12).setGroup(renderGroup).onRenderUpdate(
+    () => Math.max(shoalDepth.value, waterShoreFoamOffset.value + waterShoreFoamWidth.value * 1.5 + 6) + 6,
+  )
   const bed = Fn(() => {
     const xz = vec2(p.x, p.z).toVar()
     const coarse = bedAt(xz).toVar()
@@ -873,13 +902,22 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const bedBase = bedCell.floor().toVar(), bedFrac = bedCell.sub(bedBase).toVar()
       const invTexels = bedFrame.y.mul(2).toVar()
       const tex = (dx: number, dz: number) => bedMap.sample(bedBase.add(vec2(dx + 0.5, dz + 0.5)).mul(invTexels)).level(float(0)).r
-      const c00 = tex(0, 0).toVar(), c10 = tex(1, 0).toVar(), c01 = tex(0, 1).toVar(), c11 = tex(1, 1).toVar()
-      const tri1 = c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00)))
-      const tri2 = c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11)))
-      outH.assign(select(bedFrac.x.add(bedFrac.y).lessThanEqual(1), tri1, tri2).add(bedFrame.z))
-      // Bed slope (for shoreline foam distance) is only used on above-water faces.
+      const c10 = tex(1, 0).toVar(), c01 = tex(0, 1).toVar()
+      // Above-water faces need bed slope (all 4 corners); underwater underside skips slope and the 4th corner tap.
       If(faceDirection.greaterThan(0), () => {
+        const c00 = tex(0, 0).toVar(), c11 = tex(1, 1).toVar()
+        const tri1 = c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00)))
+        const tri2 = c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11)))
+        outH.assign(select(bedFrac.x.add(bedFrac.y).lessThanEqual(1), tri1, tri2).add(bedFrame.z))
         outS.assign(vec2(mix(c10.sub(c00), c11.sub(c01), bedFrac.y), mix(c01.sub(c00), c11.sub(c10), bedFrac.x)).length().mul(bedTexels.mul(bedFrame.x)))
+      }).Else(() => {
+        If(bedFrac.x.add(bedFrac.y).lessThanEqual(1), () => {
+          const c00 = tex(0, 0).toVar()
+          outH.assign(c00.add(bedFrac.x.mul(c10.sub(c00))).add(bedFrac.y.mul(c01.sub(c00))).add(bedFrame.z))
+        }).Else(() => {
+          const c11 = tex(1, 1).toVar()
+          outH.assign(c11.add(float(1).sub(bedFrac.x).mul(c01.sub(c11))).add(float(1).sub(bedFrac.y).mul(c10.sub(c11))).add(bedFrame.z))
+        })
       })
     })
     return vec2(outH, outS)
@@ -919,6 +957,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   const sunPathParams = uniform(computeSunPathParams(sunDir.value.y, sunLightCol.value, new THREE.Vector4())).setGroup(renderGroup)
   const sunPathStrength = uniform(waterSunPath.value).setGroup(renderGroup).onRenderUpdate(() => waterSunPath.value)
+  const inlandIce = uniform(new THREE.Vector2(0, 0)).setGroup(renderGroup)
   // Vertex: unified swell and detail displacement for Ocean ('sea') and Inland water ('river').
   // Uniform-branching clipmap vs mesh geometry inside one vertex shader lets Ocean and Inland water
   // share ONE compiled 166 KB GPURenderPipeline instead of compiling two separate PowerVR pipelines.
@@ -951,7 +990,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         baseY.assign(positionGeometry.y)
       })
       const bedHere = sampleBedHeight(w)
-      const shoal = shoalNode(baseY.sub(bedHere)).toVar()
+      const waterDepth = baseY.sub(bedHere).toVar()
+      const shoal = shoalNode(waterDepth).toVar()
       const lift = float(0).toVar()
       If(shoal.greaterThan(0.0001), () => {
         const sum = float(0).toVar()
@@ -966,7 +1006,42 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         })
         const detailScale = mix(mix(float(0.4), float(0.7), vertSettle), float(1), waterModeU.x)
         const rippleScale = mix(vertSettle, float(1), waterModeU.x)
-        lift.assign(sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal))
+        const baseLift = sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal).toVar()
+        const surfLift = float(0).toVar()
+        If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
+          const sShoal = smoothstep(0, 1, waterDepth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
+          If(sShoal.greaterThan(0.0001), () => {
+            const invTile = surfWorld.y, tile = surfWorld.x
+            Loop(MAX_SURF_BREAKS, ({ i }) => {
+              const geom = surfGeomArr.element(i).toVar()
+              const sPhase = surfPhaseArr.element(i).toVar()
+              If(sPhase.z.greaterThan(0.0001), () => {
+                const sDir = surfDirArr.element(i).toVar()
+                const rawDx = w.x.sub(geom.x), rawDz = w.y.sub(geom.y)
+                const dx = rawDx.sub(floor(rawDx.mul(invTile).add(0.5)).mul(tile)).toVar()
+                const dz = rawDz.sub(floor(rawDz.mul(invTile).add(0.5)).mul(tile)).toVar()
+                const along = dx.mul(sDir.x).add(dz.mul(sDir.y)).toVar()
+                const across = dz.mul(sDir.x).sub(dx.mul(sDir.y)).toVar()
+                const r2 = along.mul(along).mul(geom.z).add(across.mul(across).mul(geom.w)).toVar()
+                If(r2.lessThan(1), () => {
+                  const tM = float(1).sub(r2).toVar()
+                  const mask = tM.mul(tM).mul(float(1).add(r2.mul(2)))
+                  const theta = sDir.z.mul(along).add(sPhase.x).toVar()
+                  const uEnv = float(0.5).add(float(0.5).mul(sin(sDir.z.mul(SURF_GROUP_K_RATIO).mul(along).add(sPhase.y))))
+                  const sEnv = float(0.4).add(float(0.6).mul(uEnv.mul(uEnv)))
+                  const wv = sin(theta).sub(sin(theta.mul(2).add(SURF_HARMONIC_ALPHA)).mul(SURF_HARMONIC_R))
+                  const surfCellFade = float(1).sub(smoothstep(2.0, 5.5, cellStep))
+                  surfLift.addAssign(sPhase.z.mul(hermite(sDir.w, c3, invCell2)).mul(surfCellFade).mul(mask).mul(sEnv).mul(wv))
+                })
+              })
+            })
+            surfLift.mulAssign(sShoal)
+          })
+        })
+        lift.assign(baseLift.add(surfLift))
+      })
+      If(inlandIce.x.greaterThan(0.5).and(uIsSea.not()), () => {
+        lift.mulAssign(smoothstep(0, ICE_WAVE_BLEND, inlandIce.y.sub(baseY)))
       })
       return basePos.add(vec3(0, lift, 0))
     })()
@@ -1026,10 +1101,17 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Rivers keep their own running texture: uBreaks is 0 on rivers so farBreak == 0 skips farNoise and bands.
   const farBreak = max(hermite(camAlt, BREAK_HEIGHT[0], 1 / (BREAK_HEIGHT[1] - BREAK_HEIGHT[0])), hermite(dist, BREAK_DISTANCE[0], 1 / (BREAK_DISTANCE[1] - BREAK_DISTANCE[0]))).mul(altBreakup.min(2)).mul(uBreaks).toVar()
   const macroT = seaNoiseTime.mul(0.06)
-  // Each band's own frame: the wind's, turned by the band's angle. (along its travel, across it).
+  // Each band's own frame: the wind's, turned by the band's angle, precomputed once per render pass on CPU.
   const bandDir = OCEAN_BANDS.map(([, turn]) => {
     const c = Math.cos(turn), sn = Math.sin(turn)
-    return vec2(seaWindDir.x.mul(c).sub(seaWindDir.y.mul(sn)), seaWindDir.x.mul(sn).add(seaWindDir.y.mul(c)))
+    const v = new THREE.Vector2(c, sn)
+    return uniform(v).setGroup(renderGroup).onRenderUpdate(() => {
+      const s = currentSeaDetailSnapshot()
+      const x = s.windCos * c - s.windSin * sn
+      const y = s.windCos * sn + s.windSin * c
+      if (v.x !== x || v.y !== y) v.set(x, y)
+      return v
+    })
   })
   const bandCoord = (b: number, shift: THREE.Node<'vec2'> | null = null) => {
     const d = bandDir[b], f = 1 / OCEAN_BANDS[b][0]
@@ -1037,15 +1119,27 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     return vec2(q.x.mul(d.x).add(q.y.mul(d.y)).mul(f * Math.sqrt(BAND_STRETCH)), q.y.mul(d.x).sub(q.x.mul(d.y)).mul(f / Math.sqrt(BAND_STRETCH)))
   }
   // Two slow noises and an offset twin of each, behind farBreak > 0.001 so the near sea and rivers skip them:
-  // (mid, mid twin, wide, wide twin). They push every wave's phase by its own weights, and they are
-  // the two wider bands of the far sea's shape: nothing else is sampled for either.
+  // (mid, mid twin, wide, wide twin). The offset twins (wMidB, wLoB) are only multiplied by w2/w3 or inside
+  // w1 > 0.001 (with w1 <= w2 <= w3), so guard each twin behind its band's resolution weight to skip 1-2
+  // 3D Simplex noise calls on distant horizon ocean pixels.
+  const bandW1 = float(0).toVar(), bandW2 = float(0).toVar(), bandW3 = float(0).toVar()
   const farNoise = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(farBreak.greaterThan(0.001), () => {
+      bandW1.assign(resolved(OCEAN_BANDS[0][0]))
+      bandW2.assign(resolved(OCEAN_BANDS[1][0]))
+      bandW3.assign(resolved(OCEAN_BANDS[2][0]))
       const m = bandCoord(1).toVar(), l = bandCoord(2).toVar()
       const mQ = vec3(m.x.add(seaSeedOffset.x).add(41.3), m.y.add(seaSeedOffset.y).add(19.7), macroT.mul(1.7)).toVar()
       const lQ = vec3(l.x.add(seaSeedOffset.x), l.y.add(seaSeedOffset.y), macroT).toVar()
-      out.assign(vec4(waterNoise3DFn(mQ), waterNoise3DFn(mQ.add(vec3(11.4, 37.9, 8.1))), waterNoise3DFn(lQ), waterNoise3DFn(lQ.add(vec3(29.1, 13.7, 5.3)))))
+      out.x.assign(waterNoise3DFn(mQ))
+      If(bandW2.greaterThan(0.001), () => {
+        out.y.assign(waterNoise3DFn(mQ.add(vec3(11.4, 37.9, 8.1))))
+      })
+      out.z.assign(waterNoise3DFn(lQ))
+      If(bandW3.greaterThan(0.001), () => {
+        out.w.assign(waterNoise3DFn(lQ.add(vec3(29.1, 13.7, 5.3))))
+      })
     })
     return out
   })().toVar()
@@ -1131,7 +1225,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
             slopeZ.addAssign(a.mul(d.y).add(c.mul(d.x)))
             gone.addAssign(sl.mul(sl).mul(0.5).mul(float(1).sub(w.mul(w))))
           }
-          const w1 = resolved(OCEAN_BANDS[0][0]).toVar(), w2 = resolved(OCEAN_BANDS[1][0]).toVar(), w3 = resolved(OCEAN_BANDS[2][0]).toVar()
+          const w1 = bandW1, w2 = bandW2, w3 = bandW3
           put(1, wMid, wMidB, w2)
           put(2, wLo, wLoB, w3)
           // The finest band has its own two samples, and only where a pixel can show it.
@@ -1160,6 +1254,62 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     sx = sx.mul(shoalHere)
     sz = sz.mul(shoalHere)
   }
+
+  const surfFrag = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
+      const sShoal = smoothstep(0, 1, depth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
+      const surfVisFade = float(1).sub(smoothstep(75, 165, dist)).toVar()
+      If(sShoal.greaterThan(0.0001).and(surfVisFade.greaterThan(0.001)), () => {
+        const invTile = surfWorld.y, tile = surfWorld.x
+        const sX = float(0).toVar(), sZ = float(0).toVar(), sC = float(0).toVar(), sF = float(0).toVar()
+        Loop(MAX_SURF_BREAKS, ({ i }) => {
+          const geom = surfGeomArr.element(i).toVar()
+          const sPhase = surfPhaseArr.element(i).toVar()
+          If(sPhase.z.greaterThan(0.0001), () => {
+            const sDir = surfDirArr.element(i).toVar()
+            const rawDx = p.x.sub(geom.x), rawDz = p.z.sub(geom.y)
+            const dx = rawDx.sub(floor(rawDx.mul(invTile).add(0.5)).mul(tile)).toVar()
+            const dz = rawDz.sub(floor(rawDz.mul(invTile).add(0.5)).mul(tile)).toVar()
+            const along = dx.mul(sDir.x).add(dz.mul(sDir.y)).toVar()
+            const across = dz.mul(sDir.x).sub(dx.mul(sDir.y)).toVar()
+            const r2 = along.mul(along).mul(geom.z).add(across.mul(across).mul(geom.w)).toVar()
+            If(r2.lessThan(1), () => {
+              const tM = float(1).sub(r2).toVar()
+              const mask = tM.mul(tM).mul(float(1).add(r2.mul(2))).toVar()
+              const dMDr2 = float(-6).mul(r2).mul(tM).toVar()
+              const dMDA = dMDr2.mul(2).mul(along).mul(geom.z)
+              const dMDC = dMDr2.mul(2).mul(across).mul(geom.w)
+              const k = sDir.z.toVar()
+              const kGrp = k.mul(SURF_GROUP_K_RATIO).toVar()
+              const gArg = kGrp.mul(along).add(sPhase.y).toVar()
+              const uEnv = float(0.5).add(float(0.5).mul(sin(gArg))).toVar()
+              const sEnv = float(0.4).add(float(0.6).mul(uEnv.mul(uEnv))).toVar()
+              const dEnvDA = uEnv.mul(0.6).mul(cos(gArg)).mul(kGrp)
+              const theta = k.mul(along).add(sPhase.x).toVar()
+              const th2 = theta.mul(2).add(SURF_HARMONIC_ALPHA).toVar()
+              const wv = sin(theta).sub(sin(th2).mul(SURF_HARMONIC_R)).toVar()
+              const dwv = cos(theta).sub(cos(th2).mul(2 * SURF_HARMONIC_R)).toVar()
+              const sAmp = sPhase.z.mul(sShoal).toVar()
+              const wk = resolved(sDir.w).toVar()
+              const dHA = sAmp.mul(dMDA.mul(sEnv).mul(wv).add(mask.mul(dEnvDA.mul(wv).add(sEnv.mul(dwv).mul(k))))).toVar()
+              const dHC = sAmp.mul(dMDC).mul(sEnv).mul(wv).toVar()
+              sX.addAssign(dHA.mul(sDir.x).sub(dHC.mul(sDir.y)).mul(wk).mul(surfVisFade))
+              sZ.addAssign(dHA.mul(sDir.y).add(dHC.mul(sDir.x)).mul(wk).mul(surfVisFade))
+              const cHere = smoothstep(0.05, 1.15, wv).mul(mask).mul(sEnv).mul(sShoal).mul(wk).mul(surfVisFade)
+              sC.assign(max(sC, cHere))
+              const fHere = smoothstep(0.90, 1.22, wv).mul(float(1).sub(smoothstep(-0.65, -0.05, dwv))).mul(smoothstep(0.50, 0.92, sEnv)).mul(mask).mul(sShoal).mul(wk).mul(surfVisFade)
+              sF.assign(max(sF, fHere))
+            })
+          })
+        })
+        out.assign(vec4(sX, sZ, sC, sF))
+      })
+    })
+    return out
+  })().toVar()
+  sx = sx.add(surfFrag.x)
+  sz = sz.add(surfFrag.y)
 
   const nearShoreBand = toShore.lessThan(shoreOffset.add(shoreWidth.mul(1.5)).add(0.5))
 
@@ -1308,7 +1458,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   material.normalNode = cameraViewMatrix.mul(vec4(worldNormal, 0)).xyz
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
-  const crestN = crest.mul(invAmpTotal).add(crestFar).mul(shoalHere).toVar()
+  const crestN = crest.mul(invAmpTotal).add(crestFar).mul(shoalHere).add(surfFrag.z.mul(1.15)).toVar()
   // What the water itself sends back: the shallow tint where little of it lies along the
   // sight line, the deep colour once the line has crossed about a clarity's worth.
   // A river is a few metres deep at most: it darkens over its own depths, so its pools read deep.
@@ -1352,7 +1502,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Scaled by water.scatter: the water returns only a share of the light that falls on it (#77).
   // Lit as a paint at full strength, it covered the bed by day and glowed cyan by moonlight.
   const scatter = uniform(waterScatter.value).setGroup(renderGroup).onRenderUpdate(() => waterScatter.value)
-  const lifted = mix(body, shallowColour.mul(1.15), hermite(crestN, 0.2, 1.25).mul(0.25).mul(visual.min(1.5))).mul(scatter)
+  const surfWallLift = surfFrag.z.mul(0.28).mul(visual.min(1.5))
+  const lifted = mix(body, shallowColour.mul(1.22), max(hermite(crestN, 0.2, 1.25).mul(0.25).mul(visual.min(1.5)), surfWallLift)).mul(scatter)
 
   // Foam: only visible from above (faceDirection > 0); underwater underside pixels skip all foam noises.
   const windCap = hermite(seaWindStrength, 0.22, 1 / 0.66)
@@ -1418,6 +1569,13 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           const capBreakup = hermite(breakup, capParams.z, capParams.w)
           const gustBoost = float(0.6).add(gustBandsAt(p.xz).mul(0.4))
           sFoam.assign(max(sFoam, capCrest.mul(max(rough, hermite(steepness, 0.11, 1 / 0.11).mul(windCap))).mul(capBreakup).mul(gustBoost).mul(visual.min(1.2))))
+        })
+        If(faceDirection.greaterThan(0).and(surfFrag.w.greaterThan(0.01)), () => {
+          const laceA = waterNoise3DFn(vec3(p.x.mul(0.24).add(seaSeedOffset.x), p.z.mul(0.24).add(seaSeedOffset.y), seaDrift.mul(0.9))).mul(0.5).add(0.5)
+          const laceB = waterNoise3DFn(vec3(p.x.mul(0.68).add(seaSeedOffset.x).add(17.3), p.z.mul(0.68).add(seaSeedOffset.y).add(9.1), seaDrift.mul(1.6))).mul(0.5).add(0.5)
+          const lace = laceA.mul(0.62).add(laceB.mul(0.38))
+          const surfFoam = smoothstep(0.30, 0.78, surfFrag.w.mul(float(0.52).add(lace.mul(0.82)))).mul(0.88)
+          sFoam.assign(max(sFoam, surfFoam))
         })
       })
       outClear.assign(mix(sClear, mix(float(1), sClear, settle), isRiverF))
@@ -1559,6 +1717,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       .add(swellKeep)
       .add(chopKeep)
       .add(upNormal.x)
+      .add(surfFrag.x)
+      .add(surfFrag.z)
+      .add(surfFrag.w)
       .add(lost)
       .add(crestN)
       .add(foam)
@@ -1641,11 +1802,12 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const sunLowShare = uniform(0).setGroup(renderGroup).onRenderUpdate(() => sssSunShare(sunDir.value.y))
   const crestLight = Fn((_: unknown[], builder: N) => {
     const out = vec3(0).toVar()
-    If(opticalOn.greaterThan(0.5).and(sunLowShare.greaterThan(0.001)).and(faceDirection.greaterThan(0)).and(crestN.greaterThan(SSS_CREST[0])), () => {
+    const effSunLow = max(sunLowShare, surfFrag.z.mul(0.42)).toVar()
+    If(opticalOn.greaterThan(0.5).and(effSunLow.greaterThan(0.001)).and(faceDirection.greaterThan(0)).and(crestN.greaterThan(SSS_CREST[0])), () => {
       if (useShaderF16(builder)) {
         enableF16(builder)
         out.assign(waterCrestLightF16({
-          toCam, invDist, sunDir, upNormal, crestN, sunLowShare,
+          toCam, invDist, sunDir, upNormal, crestN, sunLowShare: effSunLow,
           shallowCol: shallowColour, sunLightCol, dayAt: daylightAt(positionWorld, float(1)),
           landLit, waterCloudLit, foam,
         }))
@@ -1655,7 +1817,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         If(against.greaterThan(0.2), () => {
           const a2 = against.mul(against).toVar()
           const thin = hermite(crestN, SSS_CREST[0], 1 / (SSS_CREST[1] - SSS_CREST[0]))
-          out.assign((shallowColour as Sum).mul(sunLightCol as Sum).mul(a2.mul(a2).mul(thin).mul(sunLowShare).mul(SSS_GAIN)).mul(daylightAt(positionWorld, float(1))).mul(landLit).mul(waterCloudLit).mul(float(1).sub(foam.mul(0.85)).max(0)))
+          out.assign((shallowColour as Sum).mul(sunLightCol as Sum).mul(a2.mul(a2).mul(thin).mul(effSunLow).mul(SSS_GAIN)).mul(daylightAt(positionWorld, float(1))).mul(landLit).mul(waterCloudLit).mul(float(1).sub(foam.mul(0.85)).max(0)))
         })
       }
     })
@@ -1759,6 +1921,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)
     },
+    setIceLine(line: number) { inlandIce.value.set(Number.isFinite(line) ? 1 : 0, Number.isFinite(line) ? line : 0) },
     setEnvironment(texture: THREE.Texture | null) {
       material.envMapIntensity = waterReflection.value
       if (material.envMap === texture) return
@@ -1794,6 +1957,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       if (!field) {
         if (wasEmptyField) return
         wasEmptyField = true
+        surfActive.value = 0
         for (let i = 0; i < WAVE_COUNT; i++) {
           waveVecs[i].set(0, 0, 0, 0)
           waveMetaVecs[i].set(0, 0, DEFAULT_WAVELENGTH, 0)
@@ -1844,6 +2008,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       invShoalDepth.value = 1 / sDepth
       shoalFloor.value = field.shoalFloor ?? 0
       invShoalLip.value = 1 / Math.max(1e-3, field.shoalLip ?? 1e-3)
+      if (mode === 'sea') {
+        surfActive.value = packSurfUniformFrame(waterTime(), worldGravity.value, waterSeaFrozen.value, false, surfGeomVecs, surfDirVecs, surfPhaseVecs, surfWorld.value, waveScale())
+      } else {
+        surfActive.value = 0
+      }
     },
   }
 }

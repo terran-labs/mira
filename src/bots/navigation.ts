@@ -6,6 +6,10 @@ export function roadPaths(terrain: RoadTerrain): readonly Road[] { return terrai
 interface Graph {
   source: readonly Road[]
   points: RoadPoint[]
+  px: Float64Array
+  py: Float64Array
+  pz: Float64Array
+  nearBuckets: Map<number, Int32Array>
   edges: number[][]
   weights: number[][]
   routes: Map<number, number[]>
@@ -15,6 +19,9 @@ interface Graph {
   heapCosts: Float64Array
 }
 const graphs = new WeakMap<RoadTerrain, Graph>()
+const MAX_ROAD_DIST = 70
+const MAX_ROAD_DIST_SQ = MAX_ROAD_DIST * MAX_ROAD_DIST
+const INV_NEAR_CELL = 1 / MAX_ROAD_DIST
 const distanceSq = (a: RoadPoint, b: RoadPoint) => {
   const dx = a.x - b.x, dz = a.z - b.z, dy = (a.y ?? 0) - (b.y ?? 0)
   return dx * dx + dz * dz + dy * dy
@@ -37,10 +44,18 @@ function graphFor(terrain: RoadTerrain): Graph {
     for (let i = start + 1; i < points.length; i++) connect(i - 1, i)
     if ('closed' in road && road.closed && pts.length > 2) connect(start, points.length - 1)
   }
+  const n = points.length
+  const px = new Float64Array(n), py = new Float64Array(n), pz = new Float64Array(n)
+  const nearTemp = new Map<number, number[]>()
   // Join approach roads, foot ring, spiral and summit ring without joining stacked turns.
   const buckets = new Map<number, number[]>()
-  for (let i = 0; i < points.length; i++) {
-    const point = points[i], py = point.y ?? 0, ownerI = owners[i]
+  for (let i = 0; i < n; i++) {
+    const point = points[i], y = point.y ?? 0, ownerI = owners[i]
+    px[i] = point.x; py[i] = y; pz[i] = point.z
+    const nk = bucketKey(Math.floor(point.x * INV_NEAR_CELL), Math.floor(point.z * INV_NEAR_CELL))
+    let nList = nearTemp.get(nk)
+    if (!nList) { nList = []; nearTemp.set(nk, nList) }
+    nList.push(i)
     const x = Math.floor(point.x / 8), z = Math.floor(point.z / 8)
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
       const bucket = buckets.get(bucketKey(x + dx, z + dz))
@@ -48,9 +63,9 @@ function graphFor(terrain: RoadTerrain): Graph {
       for (let b = 0; b < bucket.length; b++) {
         const j = bucket[b]
         if (owners[j] === ownerI) continue
-        const other = points[j]
-        if (Math.abs(py - (other.y ?? 0)) >= 4) continue
-        const d2 = distanceSq(point, other)
+        if (Math.abs(y - py[j]) >= 4) continue
+        const dxp = point.x - px[j], dzp = point.z - pz[j], dyp = y - py[j]
+        const d2 = dxp * dxp + dzp * dzp + dyp * dyp
         if (d2 <= 64) connect(i, j, Math.sqrt(d2))
       }
     }
@@ -59,9 +74,10 @@ function graphFor(terrain: RoadTerrain): Graph {
     if (!list) { list = []; buckets.set(key, list) }
     list.push(i)
   }
-  const n = points.length
+  const nearBuckets = new Map<number, Int32Array>()
+  for (const [k, list] of nearTemp) nearBuckets.set(k, Int32Array.from(list))
   const graph: Graph = {
-    source, points, edges, weights, routes: new Map(),
+    source, points, px, py, pz, nearBuckets, edges, weights, routes: new Map(),
     costs: new Float64Array(n),
     previous: new Int32Array(n),
     heapNodes: new Int32Array(Math.max(64, n)),
@@ -69,6 +85,31 @@ function graphFor(terrain: RoadTerrain): Graph {
   }
   // Regeneration replaces the public array; the next lookup builds a fresh graph.
   graphs.set(terrain, graph); return graph
+}
+
+let lastNearestD2 = Infinity
+
+function nearestRoadPoint(graph: Graph, x: number, y: number, z: number): number {
+  const gx = Math.floor(x * INV_NEAR_CELL), gz = Math.floor(z * INV_NEAR_CELL)
+  const { nearBuckets, px, py, pz } = graph
+  let best = -1, bestD2 = MAX_ROAD_DIST_SQ + 1e-9
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const bucket = nearBuckets.get(bucketKey(gx + dx, gz + dz))
+      if (!bucket) continue
+      for (let k = 0; k < bucket.length; k++) {
+        const i = bucket[k]
+        const ddx = px[i] - x, ddz = pz[i] - z, ddy = py[i] - y
+        const d2 = ddx * ddx + ddz * ddz + ddy * ddy
+        if (d2 < bestD2 || (d2 === bestD2 && (best < 0 || i < best))) {
+          bestD2 = d2; best = i
+        }
+      }
+    }
+  }
+  if (best >= 0 && bestD2 <= MAX_ROAD_DIST_SQ) { lastNearestD2 = bestD2; return best }
+  lastNearestD2 = Infinity
+  return -1
 }
 
 function route(graph: Graph, start: number, goal: number): number[] {
@@ -117,30 +158,26 @@ function route(graph: Graph, start: number, goal: number): number[] {
   }
   const path: number[] = []
   if (Number.isFinite(costs[goal])) for (let i = goal; i !== -1; i = previous[i]) path.push(i)
-  path.reverse(); if (graph.routes.size >= 64) graph.routes.clear(); graph.routes.set(key, path); return path
+  path.reverse(); if (graph.routes.size >= 256) graph.routes.clear(); graph.routes.set(key, path); return path
 }
 
 /** Route across connected roads; a spiral must never choose a nearby turn at another height. */
 export function roadWaypoint(terrain: RoadTerrain, from: RoadPoint, target: RoadPoint, lookAhead: number): RoadPoint | null {
   const graph = graphFor(terrain), points = graph.points
-  let start = -1, goal = -1, da2 = Infinity, db2 = Infinity
-  const fx = from.x, fz = from.z, fy = from.y ?? 0
-  const tx = target.x, tz = target.z, ty = target.y ?? 0
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i], py = p.y ?? 0
-    const dfx = p.x - fx, dfz = p.z - fz, dfy = py - fy
-    const a2 = dfx * dfx + dfz * dfz + dfy * dfy
-    if (a2 < da2) { da2 = a2; start = i }
-    const dtx = p.x - tx, dtz = p.z - tz, dty = py - ty
-    const b2 = dtx * dtx + dtz * dtz + dty * dty
-    if (b2 < db2) { db2 = b2; goal = i }
-  }
-  if (start < 0 || da2 > 4900 || db2 > 4900) return null
+  const start = nearestRoadPoint(graph, from.x, from.y ?? 0, from.z)
+  if (start < 0) return null
+  const startD2 = lastNearestD2
+  const goal = nearestRoadPoint(graph, target.x, target.y ?? 0, target.z)
+  if (goal < 0) return null
   const path = route(graph, start, goal)
   if (!path.length) return null
-  let travelled = Math.sqrt(da2), index = 0
+  const { px, py, pz } = graph
+  let travelled = Math.sqrt(startD2), index = 0
   while (index + 1 < path.length && travelled < lookAhead) {
-    travelled += distance(points[path[index]], points[path[index + 1]]); index++
+    const a = path[index], b = path[index + 1]
+    const dx = px[a] - px[b], dy = py[a] - py[b], dz = pz[a] - pz[b]
+    travelled += Math.sqrt(dx * dx + dy * dy + dz * dz)
+    index++
   }
   return points[path[index]]
 }

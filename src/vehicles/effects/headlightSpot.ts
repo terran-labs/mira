@@ -1,5 +1,8 @@
 import * as T from 'three/webgpu'
-import { Fn, If, exp, float, mix, positionWorld, renderGroup, smoothstep, uniform } from 'three/tsl'
+import {
+  Fn, If, dot, exp, float, getDistanceAttenuation, inverseSqrt, lightTargetDirection, max, mix,
+  positionWorld, renderGroup, smoothstep, uniform, vec3, vec4,
+} from 'three/tsl'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterSight } from '../../world/water/sight'
 
@@ -16,41 +19,86 @@ export function grazingGain(distance: T.Node<'float'>, scale: T.Node<'float'>) {
   return mix(float(1), scale, smoothstep(3, 12, distance)).pow2()
 }
 
-const headlightWaterAttenFn = Fn(([lc, lightVec, range, worldY, camWater, ext]: [T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'float'>, T.Node<'float'>, T.Node<'float'>]) => {
-  const out = lc.toVar()
-  // Outside the spotlight cone or reach (~95% of underwater fragments), lc is zero: skip length(), exp(), and smoothsteps.
-  If(range.x.greaterThan(1).and(lc.x.add(lc.y).add(lc.z).greaterThan(1e-6)), () => {
-    const d = lightVec.length().toVar()
-    const far = smoothstep(3, 12, d).toVar()
-    // Re-aiming wet spots picks up the underwater source gain. Reserve that gain
-    // for the extended beam so the ground immediately in front keeps its exposure.
-    const throwGain = mix(float(1), range.x, far).pow2().mul(mix(range.z.reciprocal(), float(1), far))
-    // The scene still absorbs everything normally. Compensate only the light from this
-    // emitter, for the extra sight path in water. Bound amplification in the far haze.
-    const transmission = float(1).toVar()
-    If(far.greaterThan(0).and(camWater.greaterThan(0.001)), () => {
-      const extraPath = d.mul(float(1).sub(range.x.reciprocal())).mul(far)
-      transmission.assign(exp(extraPath.mul(ext).mul(camWater).min(3)))
+// Pure typed helper shared by both headlights in every lit shader (one compiled WGSL/GLSL
+// function instead of two inlined copies). Returns vec4(lightColor.rgb, invDist).
+const evalHeadlightSpotFn = Fn(([c, lv, d2, cutoff, decay, coneCos, penumbraCos, spotDir, range, worldY, camWater, ext]: [
+  T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'float'>, T.Node<'float'>, T.Node<'float'>, T.Node<'float'>,
+  T.Node<'float'>, T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'float'>, T.Node<'float'>, T.Node<'float'>,
+]) => {
+  const out = vec4(0, 0, 0, 0).toVar()
+  const invD = inverseSqrt(max(d2, 1e-12)).toVar()
+  const spotAtten = smoothstep(coneCos, penumbraCos, dot(lv.mul(invD), spotDir)).toVar()
+  If(spotAtten.greaterThan(1e-5), () => {
+    const lightDist = d2.mul(invD).toVar()
+    const distAtten = getDistanceAttenuation({
+      lightDistance: lightDist,
+      cutoffDistance: cutoff,
+      decayExponent: decay,
     })
-    // Clip submerged spotlights cleanly at the water surface even at shallow submergence (#508).
-    const below = smoothstep(-0.05, 0.25, range.y.sub(worldY))
-    const depthMix = smoothstep(1, 1.04, range.x)
-    out.mulAssign(throwGain.mul(transmission).mul(mix(float(1), below, depthMix)))
+    const lc = c.mul(spotAtten).mul(distAtten).toVar()
+    If(range.x.greaterThan(1).and(lc.x.add(lc.y).add(lc.z).greaterThan(1e-6)), () => {
+      const far = smoothstep(3, 12, lightDist).toVar()
+      // Re-aiming wet spots picks up the underwater source gain. Reserve that gain
+      // for the extended beam so the ground immediately in front keeps its exposure.
+      const throwGain = mix(float(1), range.x, far).pow2().mul(mix(range.z.reciprocal(), float(1), far))
+      // The scene still absorbs everything normally. Compensate only the light from this
+      // emitter, for the extra sight path in water. Bound amplification in the far haze.
+      const transmission = float(1).toVar()
+      If(far.greaterThan(0).and(camWater.greaterThan(0.001)), () => {
+        const extraPath = lightDist.mul(float(1).sub(range.x.reciprocal())).mul(far)
+        transmission.assign(exp(extraPath.mul(ext).mul(camWater).min(3)))
+      })
+      // Clip submerged spotlights cleanly at the water surface even at shallow submergence (#508).
+      const below = smoothstep(-0.05, 0.25, range.y.sub(worldY))
+      const depthMix = smoothstep(1, 1.04, range.x)
+      lc.mulAssign(throwGain.mul(transmission).mul(mix(float(1), below, depthMix)))
+    })
+    out.assign(vec4(lc, invD))
   })
   return out
 }, {
-  lc: 'vec3', lightVec: 'vec3', range: 'vec3', worldY: 'float', camWater: 'float', ext: 'float',
-  return: 'vec3',
+  c: 'vec3', lv: 'vec3', d2: 'float', cutoff: 'float', decay: 'float', coneCos: 'float',
+  penumbraCos: 'float', spotDir: 'vec3', range: 'vec3', worldY: 'float', camWater: 'float', ext: 'float',
+  return: 'vec4',
 })
 
 class HeadlightSpotNode extends T.SpotLightNode {
   override setupDirect(builder: T.NodeBuilder) {
-    const direct = super.setupDirect(builder)!
     const spot = this.light as HeadlightSpot
+    const self = this as unknown as {
+      colorNode: T.Node<'vec3'>
+      coneCosNode: T.Node<'float'>
+      penumbraCosNode: T.Node<'float'>
+      cutoffDistanceNode: T.Node<'float'>
+      decayExponentNode: T.Node<'float'>
+      getLightVector(b: T.NodeBuilder): T.Node<'vec3'>
+    }
     const range = uniform(spot.waterRange).setGroup(renderGroup)
-    const lc = (direct.lightColor as T.Node<'vec3'>).toVar()
-    const lightColor = headlightWaterAttenFn(lc, this.getLightVector(builder) as T.Node<'vec3'>, range, positionWorld.y, cameraInWaterNode, extinction)
-    return { ...direct, lightColor }
+    if ((spot as unknown as { colorNode?: unknown }).colorNode || spot.map) {
+      return super.setupDirect(builder)!
+    }
+    const { colorNode, coneCosNode, penumbraCosNode, cutoffDistanceNode, decayExponentNode } = self
+    const lightVector = self.getLightVector(builder)
+    // Guard headlight cone, distance attenuation, mat4 spot-direction transform, and underwater beam
+    // extinction behind uniform intensity > 0 (100% skipped in daytime) and squared cutoff distance
+    // (~90% skipped at night), sharing one compiled helper and one inverseSqrt across both spotlights.
+    const packed = Fn(() => {
+      const out = vec4(0, 0, 0, 0).toVar()
+      const c = colorNode.toVar()
+      If(c.x.add(c.y).add(c.z).greaterThan(1e-5), () => {
+        const lv = lightVector.toVar()
+        const d2 = dot(lv, lv).toVar()
+        const cutoff = cutoffDistanceNode.toVar()
+        If(cutoff.lessThanEqual(0).or(d2.lessThan(cutoff.mul(cutoff))), () => {
+          out.assign(evalHeadlightSpotFn(
+            c, lv, d2, cutoff, decayExponentNode, coneCosNode, penumbraCosNode,
+            lightTargetDirection(spot), range, positionWorld.y, cameraInWaterNode, extinction,
+          ))
+        })
+      })
+      return out
+    })().toVar()
+    return { lightColor: packed.xyz, lightDirection: lightVector.mul(packed.w) }
   }
 }
 

@@ -330,6 +330,7 @@ capture), and anything else that counts its own time from page load: deep-sea cr
 (`AbyssalFauna`), thermal plumes, water mist, spray particle ages and the sky's environment map
 cadence. A replay built from another game commit warns: the vehicles follow the take, the rest is the
 new build's.
+
 ## Lens and mattes (issue 619)
 
 A scene's `lens` gives the take a real depth of field from the sub-frames it already averages:
@@ -362,3 +363,28 @@ holds `[x, y, width, height]` in the master (`master`) and in each crop's own pi
 `4x5`, `9x16`, and `composed` for an open gate), or null where the subject is outside that crop.
 Ids are `player`, `bot0`, `bot1`... and the creature batches by name. Post-pass fog and cloud do
 not hide a subject in the matte; see-through things (water, smoke, glass) do not either.
+
+## Finding places and solving stunts by computation (issue 619)
+
+Two tools read the world the way the game builds it, headless and with no browser.
+`tools/cinema-scout/` ranks places for a shot. `tools/cinema-stunts/` solves the controls for a
+stunt. Their READMEs give the details and limits. Each scout result gives a place, a heading, a
+camera, the local hour and the `sun.timeOfDay` for it. Each solve gives a scene fragment
+(`start`, `playerChoice`, `axes`, `input`, `duration`) and its margin under small nudges. Worlds
+use production defaults unless `--channel beta` is given. Beta changes some worlds outright (on
+alpine 27 the giant cap below is replaced by smaller ones), so scout on the channel you film on.
+
+```sh
+npx tsx tools/cinema-scout/scout.ts shelf    --world alpine --seed 7 --hour 12.5       # hovercraft channel beside kelp
+npx tsx tools/cinema-scout/scout.ts rise     --world alpine --seed 7 --hour 8.4 --speed 24 --param world.spaceBases=0
+npx tsx tools/cinema-scout/scout.ts ramp     --world archipelago --seed 7 --speeds 16,20,24,28
+npx tsx tools/cinema-scout/scout.ts meadow   --world alpine --seed 7 --clear 300
+npx tsx tools/cinema-scout/scout.ts mushroom --world alpine --seed 27
+npx tsx tools/cinema-stunts/solve.ts slide --world alpine --seed 7 --kind omega --crest 336,-24 --bearing 0 \
+  --runout 45 --runIn 50,110 --param world.spaceBases=0 --out take.json
+npx tsx tools/cinema-stunts/solve.ts cap   --world alpine --seed 27 --kind buggy --cap -346.8,218.1 --bearing 190
+```
+
+On 11 December 2026 the solved Omega slide was replayed in the game. Its path stayed within
+0.54 m of the solver's prediction, and it stopped 0.33 m from the predicted spot
+(`tools/cinema-stunts/compare.ts` against a `--trace 0-N` log).

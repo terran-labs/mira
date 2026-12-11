@@ -1,4 +1,5 @@
 import { RECIPE_IDS } from '../../../shared/recipes'
+import { GAMEPLAY_STATES } from '../../audio/score/soundscapes'
 import { sections } from './routes'
 
 /** Translate the public entry into the existing workbench query. This module loads with the portal. */
@@ -6,9 +7,12 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
   const slug = query.get('forge')?.trim().toLowerCase()
   const result = new URLSearchParams()
   if (slug === undefined) return result
-  const exhibit = slug === 'hover-sub' ? 'hover-sub-morph' : slug
+  const exhibit = slug === 'hover-sub' ? 'hover-sub-morph' : slug === 'splashes' ? 'water-splashes' : slug
   const studies = ['jet-headlights', 'buggy-headlights', 'hover-sub-morph']
-  const section = studies.includes(exhibit) ? 'vehicles' : slug === 'volcanoes' ? 'planets'
+  const section = studies.includes(exhibit) ? 'vehicles'
+    : slug === 'volcanoes' ? 'planets'
+    : slug === 'audio' || slug === 'music' || slug === 'soundscapes' ? 'audio'
+    : exhibit === 'water-splashes' ? 'effects'
     : sections.find(name => name.toLowerCase() === slug)?.toLowerCase() ?? 'in this build'
   result.set('section', section)
   const choice = (key: string, choices: readonly string[], fallback?: string) => {
@@ -35,6 +39,14 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
     number('seed', 1, 999998, true); number('hour', 0, 23.75)
     number('height', 0.4, 1.6); number('angle', -180, 180); number('sharpness', 0, 1)
     number('erosion', 0, 1); number('vents', 0, 12, true); number('depth', 0, 1)
+  } else if (section === 'audio') {
+    const rawWorld = query.get('world') === 'mire' ? 'swamp' : query.get('world')
+    if (rawWorld === 'lobby' || (rawWorld !== null && (RECIPE_IDS as readonly string[]).includes(rawWorld))) {
+      result.set('world', rawWorld)
+    }
+    choice('variation', ['0', '1', '2', '3'])
+    choice('state', GAMEPLAY_STATES.map(s => s.id))
+    number('seed', 1, 999998, true)
   } else if (section === 'vehicles') {
     if (studies.includes(exhibit)) result.set('vehicle', exhibit)
     else id('vehicle')
@@ -54,7 +66,17 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
         break
     }
   } else if (section !== 'in this build') {
-    id('item'); choice('biome', RECIPE_IDS); choice('lineup', ['0', '1'])
+    if (exhibit === 'water-splashes') {
+      result.set('item', 'water-splashes')
+      choice('look', ['1', '2', '3'])
+      choice('trigger', ['omega-entry', 'buggy-entry', 'upward-breach'])
+      choice('pulse', ['0', '1'])
+      choice('cycle', ['0', '1'])
+      choice('slow', ['0', '1'])
+      choice('biome', RECIPE_IDS, query.get('biome') === 'mire' ? 'swamp' : undefined)
+    } else {
+      id('item'); choice('biome', RECIPE_IDS); choice('lineup', ['0', '1'])
+    }
   }
   return result
 }

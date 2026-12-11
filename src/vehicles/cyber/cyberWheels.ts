@@ -6,9 +6,10 @@
  *     tyre ('tyre' showroom role supplies procedural chevron tread & sidewall ribs) on a deep
  *     7-spoke dark-satin geometric Cyber aero wheel with machined rim lip, lug nuts, ventilated
  *     brake rotor, and stationary accent brake caliper.
- *   - Config 1 (Baja Knobby): wide tall-sidewall off-road carcass with 18 sculpted staggered
- *     beveled mud-terrain tread blocks + sidewall bite lugs on a deep-dish 6-spoke beadlock wheel
- *     with stainless beadlock ring & bolt heads.
+ *   - Config 1 (Behemoth) & Config 3 (Leviathan 6x6): wide tall-sidewall off-road carcass with a
+ *     smooth crown driven by the unified `tyre` TSL shader plus 16 staggered macro 3D outer-shoulder
+ *     buttress lugs on the sidewall edge only (Option A Hybrid, zero double-stacking), on a deep-dish
+ *     6-spoke beadlock wheel with stainless beadlock ring & bolt heads.
  *   - Config 2 (Tracks): genuinely mechanical triangular rubber-track drive pod with sculpted
  *     A-frame steel carrier, twin angled coilover struts, rotating toothed top drive sprocket,
  *     front & rear idler wheels, 3 lower bogie road wheels, continuous profiled rubber belt
@@ -209,9 +210,10 @@ export function buildAeroWheel(radius: number, halfWidth: number, side: number, 
 }
 
 /**
- * Config 1 (Baja Knobby):
- * Tall-sidewall wide off-road tyre carcass with 18 sculpted staggered mud-terrain tread blocks +
- * sidewall shoulder bite lugs, mounted on a deep-dish 6-spoke beadlock wheel.
+ * Config 1 (Behemoth) & Config 3 (Leviathan 6x6) fallback (Option A Hybrid):
+ * Tall-sidewall wide off-road tyre carcass with a smooth crown for the unified procedural `tyre`
+ * shader plus 16 staggered macro 3D outer-shoulder buttress lugs on the sidewall edge only,
+ * mounted on a deep-dish 6-spoke beadlock wheel.
  */
 export function buildBajaWheel(radius: number, halfWidth: number, side: number, mats: CyberWheelMaterials): BuiltWheelCorner {
   const root = new T.Group()
@@ -219,9 +221,9 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
   const owned: T.BufferGeometry[] = []
   const w = halfWidth * 1.14
   const rimR = radius * 0.49
-  const baseR = radius * 0.935
+  const baseR = radius
 
-  // Beefy tall-sidewall off-road carcass.
+  // Beefy tall-sidewall off-road carcass (smooth crown, zero 3D crown tread lugs).
   const carcass = revolveX([
     [-w * 0.80, rimR * 0.98],
     [-w * 1.02, rimR + (baseR - rimR) * 0.32],
@@ -239,30 +241,22 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
   carcassMesh.castShadow = carcassMesh.receiveShadow = true
   spinner.add(carcassMesh)
 
-  // 18 sculpted staggered off-road tread blocks + sidewall shoulder bite lugs.
-  const lugCount = 18
-  const lugH = radius * 0.085
-  const lugArcLen = (Math.PI * 2 * baseR) / lugCount * 0.44
-  for (let i = 0; i < lugCount; i++) {
-    const a = (i / lugCount) * Math.PI * 2
-    const shift = (i % 2 === 0 ? -1 : 1) * w * 0.24
-    // Main crown block
-    const block = new T.BoxGeometry(w * 1.12, lugH, lugArcLen)
-    block.translate(shift, baseR + lugH * 0.38, 0)
-    block.rotateX(a)
-    owned.push(block)
-    const bm = new T.Mesh(block, mats.tyre)
-    bm.castShadow = bm.receiveShadow = true
-    spinner.add(bm)
-
-    // Opposite shoulder bite lug wrapping onto upper sidewall
-    const shoulder = new T.BoxGeometry(w * 0.44, lugH * 1.15, lugArcLen * 0.82)
-    shoulder.translate(-shift * 2.75, baseR + lugH * 0.12, 0)
-    shoulder.rotateX(a + Math.PI / lugCount)
-    owned.push(shoulder)
-    const sm = new T.Mesh(shoulder, mats.tyre)
-    sm.castShadow = sm.receiveShadow = true
-    spinner.add(sm)
+  // Option A Hybrid (PATTERN.md Rule 10): macro 3D outer-shoulder sidewall buttress lugs ONLY.
+  const lugCount = 16
+  const pitch = (Math.PI * 2 * baseR) / lugCount
+  for (const sgn of [-1, 1]) {
+    const half = sgn > 0 ? 0 : 0.5
+    for (let i = 0; i < lugCount; i++) {
+      const a = ((i + half) / lugCount) * Math.PI * 2
+      const deep = baseR * (i % 2 === 0 ? 0.14 : 0.095)
+      const shoulder = new T.BoxGeometry(0.028, deep, pitch * 0.42)
+      shoulder.translate(sgn * w * 0.985, baseR * 0.955 - deep * 0.44, 0)
+      shoulder.rotateX(a)
+      owned.push(shoulder)
+      const sm = new T.Mesh(shoulder, mats.tyre)
+      sm.castShadow = sm.receiveShadow = true
+      spinner.add(sm)
+    }
   }
 
   // Deep-dish gunmetal alloy barrel + 6 sculpted star spokes.

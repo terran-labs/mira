@@ -28,12 +28,14 @@ import { forestPass } from './forest'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
 import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
+import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBaseLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import type { CavernPlacement } from './caves/cavernShape'
 import { cavernPass } from './caves/cavernLayout'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
+import { graniteBench } from './alpineGranite'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
 
@@ -305,6 +307,8 @@ export interface TerrainData {
   arches?: ArchPlacement[]
   /** Seed-driven secondary monolith architecture and angular ramps. See architectureLayout.ts. */
   architectures?: ArchitecturePlacement[]
+  /** Seed-driven procedural sci-fi space bases & biosphere domes (#542). See architecture/spaceBaseLayout.ts. */
+  spaceBases?: SpaceBasePlacement[]
   /** Milliseconds spent in each pass, for profiling. */
   timings: Record<string, number>
 }
@@ -742,9 +746,10 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   const radius = v.radius * (1 + v.gentleStretch * gentle)
   const t = r / radius
   let volcanic = 0
+  const granite = s.kind === KIND_ALPINE && s.alpineGranite === 1
   if (L.massif) {
     if (r < v.radius * 1.3) {
-      h += massifRelief(L, x, localZ, s.roughness)
+      h += massifRelief(L, x, localZ, s.roughness, granite, h)
       volcanic = smoothstep(1, 0.45, t)
     }
   } else if (t < 1) {
@@ -828,8 +833,13 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
         }
         // A cliff base from the mask edge, then the peaks on top.
         const base = s.kind === KIND_ALPINE ? 0.12 : 0.34
-        const body = base * smoothstep(0, 0.6, mask) + (1 - base) * relief * mask
-        h += s.mesaHeight * body * (0.75 + 0.45 * smoothstep(-0.2, 0.6, m))
+        const scale = 0.75 + 0.45 * smoothstep(-0.2, 0.6, m)
+        let body = base * smoothstep(0, 0.6, mask) + (1 - base) * relief * mask
+        if (granite) {
+          const exposure = smoothstep(0.12, 0.28, body) * smoothstep(0.52, 0.86, mask)
+          body = graniteBench(body, m, exposure, x, h + s.mesaHeight * body * scale, z)
+        }
+        h += s.mesaHeight * body * scale
         if (mask * 0.35 > volcanic) volcanic = mask * 0.35
       }
     }
@@ -988,7 +998,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, roadsPass, lavaPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, cavernPass, forestPass]
+  return [shapePass, roadsPass, lavaPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, forestPass]
 }
 
 /** Only for profiling: never feeds into heights. */
@@ -1016,6 +1026,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     caverns: [],
     arches: [],
     architectures: [],
+    spaceBases: [],
     layout, timings,
   }
   for (const pass of options.passes ?? defaultPasses()) {

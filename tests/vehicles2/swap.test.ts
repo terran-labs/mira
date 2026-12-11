@@ -95,7 +95,7 @@ describe('swapping the player vehicle in place',()=>{
   expect(v.x).toBeCloseTo(3,4);expect(v.z).toBeCloseTo(-9,4);expect(v.y).toBeGreaterThanOrEqual(0);expect(Math.hypot(w3.x,w3.z)).toBe(0)
   const up=new T.Vector3(0,1,0).applyQuaternion(new T.Quaternion(r.x,r.y,r.z,r.w)),nose=new T.Vector3(0,0,-1).applyQuaternion(new T.Quaternion(r.x,r.y,r.z,r.w))
   expect(up.y).toBeCloseTo(1,5);expect(Math.atan2(-nose.x,-nose.z)).toBeCloseTo(.8,5)
-  expect({id:next.id,name:next.name,slot:next.spawnSlot,colors:next.colors,throttle:next.input.y}).toEqual({id:'7',name:'Ada',slot:3,colors:{body:'#ff8800',accent:'#00ffaa'},throttle:1})
+  expect({id:next.id,name:next.name,slot:next.spawnSlot,colors:next.colors,throttle:next.input.y}).toEqual({id:'7',name:'Ada',slot:3,colors:{body:'#ff8800',accent:'#00ffaa',trim:'#0c0e11'},throttle:1})
   expect(next.wind.toArray()).toEqual([1,0,2])
   expect(old.body.isEnabled()).toBe(false)
   w.physics.free()

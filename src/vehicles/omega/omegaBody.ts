@@ -23,10 +23,11 @@ import { OmegaRoof, type RoofOpening } from './omegaRoof'
 import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import {
-  ROOF_BOW_Z, STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlassPose, omegaGlbNodes, omegaRoofPanelPose, pivotAt, splitByTriangle,
+  OMEGA_6X6_REAR_SHIFT_Z, ROOF_BOW_Z, STEERING_AXIS, STEERING_PIVOT, bakeGlbNode, omegaGlassPose, omegaGlbNodes, omegaRoofPanelPose, pivotAt, splitByTriangle,
   type GlassPose, type OmegaGlbMaterial, type RoofPanelPose,
 } from './omegaGlb'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
+import { trimTint } from '../skins/trimTint'
 
 /** Neptune Blue, the Omega's own paint until a player chooses theirs; and the trim. */
 export const OMEGA_COLOURS = { paint: 0x1f4b8e, trim: 0x0c0e11, steel: 0x8a9099, seat: 0x23262b, lamp: 0xeaf4ff, tail: 0xff2a1a } as const
@@ -61,11 +62,23 @@ export const OMEGA_WORD = 'OMEGA'
 export interface OmegaLodWheels { radius: number; width: number; hubX: number; hubY: number; pods?: boolean }
 export interface OmegaOptions { is6x6?: boolean; paint?: number; wheels?: OmegaLodWheels }
 /**
- * Headlamp and tail lamp light, as the body draws it. HEAD_DRL (~13.5) clears the HDR bloom
- * threshold (3.0 at 0.3 daylight exposure) so headlights and the OMEGA lightbar bloom cleanly
- * in daylight too, rising to HEAD_GLOW at dusk/night while hotExposureNode keeps night balanced.
+ * Headlamp, tail lamp, and roof clearance marker light (#537).
+ * HEAD_DRL (~13.5) clears the HDR bloom threshold in daylight; TAIL_IDLE (8.5) and AMBER_MARKER
+ * (6.5) cast tasteful ruby/amber halos at dusk, night, and dark underwater depths through the
+ * chroma-aware soft knee; TAIL_BRAKE (18.0) flares noticeably brighter and wider when braking.
  */
-const HEAD_DRL = 13.5, HEAD_GLOW = 16.5, TAIL_IDLE = 0.7, TAIL_BRAKE = 2.6
+export const OMEGA_LAMP_EMISSIVE = {
+  headDrl: 13.5,
+  headGlow: 16.5,
+  tailIdle: 8.5,
+  tailBrake: 18.0,
+  amberMarker: 6.5,
+} as const
+const HEAD_DRL = OMEGA_LAMP_EMISSIVE.headDrl
+const HEAD_GLOW = OMEGA_LAMP_EMISSIVE.headGlow
+const TAIL_IDLE = OMEGA_LAMP_EMISSIVE.tailIdle
+const TAIL_BRAKE = OMEGA_LAMP_EMISSIVE.tailBrake
+const AMBER_MARKER = OMEGA_LAMP_EMISSIVE.amberMarker
 
 /** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6 (synced to omega-*.glb v4). */
 export function omegaAxles(is6x6 = false): number[] {
@@ -374,7 +387,7 @@ export class OmegaBody {
       const bronze = craftMaterial('frame', 0x8a6644, { roughness: 0.4, metalness: 0.8 }); bronze.name = 'bronze'
       const screen = craftMaterial('lamp', 0x07141d, { glow: 0x2f8fc8, glowStrength: 0.38 }); screen.name = 'screen'
       const wheel = craftMaterial('frame', 0x2a2b2e, { roughness: 0.42, metalness: 0.7 }); wheel.name = 'wheel'
-      const amber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: 0.85 }); amber.name = 'amber'
+      const amber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: AMBER_MARKER }); amber.name = 'amber'
       // A door mirror's face: bright, reflective metal.
       const mirror = craftMaterial('frame', 0xc8d0d8, { roughness: 0.05, metalness: 1 }); mirror.name = 'mirror'
       this.palette = {
@@ -382,6 +395,7 @@ export class OmegaBody {
         head: this.head, fog: this.head, amber, tail: this.tail, cabin, seat: this.seat, tyre: this.tyre, wheel,
         trimlight, bronze, screen, mirror,
       }
+      this.applyTrim()
     }
     return (this.palette as Record<string, T.MeshStandardMaterial | undefined>)[name]
   }
@@ -410,28 +424,37 @@ export class OmegaBody {
   get sculptedParts(): OmegaSculptedParts | null { return this.glb }
 
   /**
-   * Draw the sculpted meshes of a parsed omega-*.glb (omegaGlb.ts) in place of the box build:
-   * the close build (body with the spare on the gate, drop glass, roof, steering wheel) and
-   * the two distant ones. The driver stays. The box build's shapes are disposed; its
-   * materials the sculpted ones share are kept. Call with the showroom detached.
+   * Draw the sculpted modular meshes (`omega-base.glb` + optional config-delta GLB) in place of
+   * the box build: the close build (composed Class-A exterior shell + shared cabin/hardware,
+   * drop glass, roof, steering wheel) and the two distant ones. The driver stays. The box build's
+   * shapes are disposed; its materials the sculpted ones share are kept. Call with the showroom detached.
    */
-  attachGlb(scene: T.Object3D): void {
+  attachGlb(baseScene: T.Object3D, deltaScene?: T.Object3D | null): void {
     if (this.glb) return
-    const nodes = omegaGlbNodes(scene)
+    const nodes = omegaGlbNodes(baseScene, deltaScene)
+    const rearShiftZ = this.is6x6 ? OMEGA_6X6_REAR_SHIFT_Z : 0
     const gloss = this.glbMaterial('gloss')!
     const map = (name: string) => this.glbMaterial(name) ?? gloss
     const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber])
     const shade = (root: T.Object3D, on: boolean) => root.traverse(o => { if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = on && !unlit.has(o.material as T.Material) })
 
     const body = bakeGlbNode(nodes.body, map, 'omega-body')
-    // The spare is part of the body's own mesh: the tyre's edge under a hard cover in the body's colour, as the
-    // owner's truck carries it (his photographs, 8 December 2026). No wheel is hung on the gate.
+    if (nodes.sharedFront) body.add(bakeGlbNode(nodes.sharedFront, map, 'omega-shared-front'))
+    if (nodes.sharedRear) body.add(bakeGlbNode(nodes.sharedRear, map, 'omega-shared-rear', rearShiftZ))
+    // The spare is part of the body's own mesh: the tyre's edge under a hard cover in the body's colour.
     shade(body, true)
     mergeStatic(body, true)
 
     // The door and tailgate glass: one pane group a side and the tailgate's, each hung from its foot so it
     // can swing upright as it drops (omegaGlb.ts omegaGlassPose), all in one group that drops.
-    const dropBaked = bakeGlbNode(nodes.dropGlass, map, 'omega-drop-glass-parts')
+    const dropBaked = new T.Group()
+    dropBaked.name = 'omega-drop-glass-parts'
+    if (nodes.dropGlass) {
+      dropBaked.add(bakeGlbNode(nodes.dropGlass, map, 'omega-drop-glass-all'))
+    } else {
+      if (nodes.dropGlassSide) dropBaked.add(bakeGlbNode(nodes.dropGlassSide, map, 'omega-drop-glass-side'))
+      if (nodes.dropGlassBack) dropBaked.add(bakeGlbNode(nodes.dropGlassBack, map, 'omega-drop-glass-back', rearShiftZ))
+    }
     const backFrom = this.rear - 0.7
     const [left, right, back] = splitByTriangle(dropBaked, 3, (x, _y, z) => z > backFrom ? 2 : x < 0 ? 0 : 1)
     const footOf = (g: T.Group, which: 'left' | 'right' | 'back') => {
@@ -518,22 +541,52 @@ export class OmegaBody {
     glb.glass.back.position.z = glb.glassBackHome.z + glass.step
   }
 
-  /** The player's paint on the body, and their accent on the recovery hooks (on the sculpted meshes, the cladding). */
-  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation): void {
+  /**
+   * The player's paint on the body, their accent on the recovery hooks (on the sculpted meshes, the
+   * cladding), and their trim (issue 529) on everything drawn gloss black: the greenhouse and the
+   * top of the doors, the trim, and the spare's black outer rim. Inside, the trim's hue tints the
+   * cabin, seats and the lighter trim, much more faintly (trimTint.ts).
+   */
+  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation): void {
     this.paint.color.set(body)
     this.hook.color.set(accent)
+    if (trim !== undefined) { this.trimColour.set(trim); this.applyTrim() }
+  }
+
+  /** The trim colour last given (gloss black until then), and the interior's own colours it tints. */
+  private readonly trimColour = new T.Color(OMEGA_COLOURS.trim)
+  private readonly interiorBase = new Map<T.MeshStandardMaterial, T.Color>()
+  private applyTrim(): void {
+    const c = this.trimColour
+    this.trim.color.copy(c)
+    if (!this.palette) return
+    const p = this.palette as Record<string, T.MeshStandardMaterial | undefined>
+    p.gloss?.color.copy(c)
+    for (const key of ['cabin', 'seat', 'trimlight']) {
+      const m = p[key]
+      if (!m) continue
+      let base = this.interiorBase.get(m)
+      if (!base) { base = m.color.clone(); this.interiorBase.set(m, base) }
+      trimTint(m.color, base, c)
+    }
   }
 
   /**
-   * The lamps. Tail lamps glow at night and brighten under braking; headlamps and the lit
-   * letters stay lit as always-on HDR DRLs in daylight (above the bloom threshold), brighten
-   * further with `headLevel` at dusk/night, and turn dark when `headlights` is false (Zorb).
+   * The lamps. Tail lamps and roof clearance markers glow at dusk, night, and dark underwater
+   * depths (`Math.max(night, headLevel)`) and flare strongly under braking; headlamps and the lit
+   * letters stay lit as always-on HDR DRLs in daylight, brighten further with `headLevel`, and
+   * turn dark when `headlights` is false (Zorb).
    */
   setLights(braking: boolean, headlights = true, night = 1, headLevel = night): void {
     const drl = HEAD_DRL * Math.max(0, headlightDrl.value)
     const k = headlights ? drl + (HEAD_GLOW - drl) * headLevel : 0
     this.head.emissive.setHex(OMEGA_COLOURS.lamp).multiplyScalar(k)
-    this.tail.emissive.setHex(OMEGA_COLOURS.tail).multiplyScalar(braking ? TAIL_BRAKE : TAIL_IDLE * night)
+    const dark = Math.max(night, headLevel)
+    const tailScale = braking ? TAIL_BRAKE : headlights ? TAIL_IDLE * (0.25 + 0.75 * dark) : 0
+    this.tail.emissive.setHex(OMEGA_COLOURS.tail).multiplyScalar(tailScale)
+    if (this.palette?.amber) {
+      this.palette.amber.emissive.setHex(0xff7808).multiplyScalar(headlights ? AMBER_MARKER * (0.3 + 0.7 * dark) : 0)
+    }
   }
 
   /** A wheel: a tyre with a squared shoulder, a dark rim and a steel hub. `flat` lays it against the gate. */

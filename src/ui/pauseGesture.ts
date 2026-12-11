@@ -1,11 +1,11 @@
 /**
- * Three-or-more-finger simultaneous tap and quick middle-click pause activation (issue #481).
+ * Four-or-more-finger simultaneous tap and quick middle-click pause activation (issue #481).
  *
  * Designed for crisp mid-action screenshots without interfering with driving or camera orbit:
- *   - Touch: >= 3 simultaneous touches activate Pause Mode immediately when either (a) at least
- *     3 touches landed within a tight chord window (<= 250 ms) OR (b) >= 3 active touches are on
- *     the non-control game viewport. Normal 2-thumb driving (> 250 ms) + a 3rd HUD button tap
- *     never triggers an accidental pause.
+ *   - Touch: >= 4 simultaneous touches activate Pause Mode immediately when either (a) at least
+ *     4 touches landed within a tight chord window (<= 250 ms) OR (b) >= 4 active touches are on
+ *     the non-control game viewport. Normal 3-finger play or holding (> 250 ms) + a 4th HUD
+ *     button tap never triggers an accidental pause.
  *   - Trackpad 3-finger click / mouse middle-click (button === 1): a quick stationary tap
  *     (<= 6 px travel, <= 350 ms duration) activates Pause Mode (including while pointer-locked),
  *     preserving ChaseCamera's middle-button drag orbit (> 6 px or > 350 ms).
@@ -13,7 +13,7 @@
  *     pause-triggering fingers lifting off `.pause-veil`.
  */
 
-export const TOUCH_PAUSE_MIN_FINGERS = 3
+export const TOUCH_PAUSE_MIN_FINGERS = 4
 export const TOUCH_CHORD_WINDOW_MS = 250
 export const MIDDLE_CLICK_MAX_PX = 6
 export const MIDDLE_CLICK_MAX_MS = 350
@@ -67,7 +67,7 @@ interface PendingMiddle {
   readonly locked: boolean
 }
 
-/** Pure state machine for 3+ finger touch pause and quick middle-click pause. */
+/** Pure state machine for 4+ finger touch pause and quick middle-click pause. */
 export class PauseGestureTracker {
   private readonly activeTouches = new Map<number, { time: number; onControl: boolean }>()
   private chordFired = false

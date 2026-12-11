@@ -1,4 +1,4 @@
-export const sections = ['In This Build', 'Planets', 'Vehicles', 'Vegetation', 'Creatures', 'Structures', 'Effects'] as const
+export const sections = ['In This Build', 'Planets', 'Vehicles', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects'] as const
 export type Section = (typeof sections)[number]
 export function sectionFromQuery(query: URLSearchParams): Section | undefined {
   const requested = query.get('section') ?? query.get('tab')

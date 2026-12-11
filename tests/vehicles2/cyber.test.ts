@@ -267,22 +267,24 @@ describe('the Cyber truck\'s generated body', () => {
   })
 })
 
-describe('Cyber live configurations (Standard, Baja Knobby, Tracks, Leviathan 6x6)', () => {
-  it('registers all four configurations in order (Tracks lab-only), with thrusters disabled only on Leviathan', () => {
+describe('Cyber live configurations (Standard, Behemoth, Tracks, Leviathan 6x6)', () => {
+  it('registers all four configurations in order (Tracks lab-only), with thrusters strictly on Standard only', () => {
     expect(vehicleConfigs('cyber').map(c => [c.id, c.name])).toEqual([
       [0, 'Standard'],
-      [1, 'Baja'],
+      [1, 'Behemoth'],
       [3, 'Leviathan'],
     ])
     const cfgs = vehicleConfigs('cyber', { includeLabOnly: true })
     expect(cfgs.map(c => [c.id, c.name])).toEqual([
       [0, 'Standard'],
-      [1, 'Baja'],
+      [1, 'Behemoth'],
       [2, 'Tracks'],
       [3, 'Leviathan'],
     ])
-    for (const cfg of [0, 1, 2]) expect(truck(cfg).v.hasThrusters).toBe(true)
-    expect(truck(CYBER_CONFIG.leviathan).v.hasThrusters).toBe(false)
+    expect(truck(CYBER_CONFIG.standard).v.hasThrusters).toBe(true)
+    for (const cfg of [CYBER_CONFIG.knobby, CYBER_CONFIG.tracks, CYBER_CONFIG.leviathan]) {
+      expect(truck(cfg).v.hasThrusters).toBe(false)
+    }
   })
 
   it('Baja Knobby stands taller on larger tyres than Standard and stays upright', () => {
@@ -373,27 +375,35 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     return { right, up, forward: back.negate() }
   }
 
-  it('Space alone pops Standard, Baja and Tracks straight up off the ground, burns the tank and refills it', () => {
-    for (const cfg of [CYBER_CONFIG.standard, CYBER_CONFIG.knobby, CYBER_CONFIG.tracks]) {
-      const { h, v, input, finite } = truck(cfg)
-      h.step(v, 100)
-      const p0 = v.body.translation()
-      input.state.special = true
-      h.step(v, 2)
-      expect(v.thrusterMode).toBe('lift')
-      let peak = p0.y
-      for (let i = 0; i < 300; i++) { h.step(v, 1); peak = Math.max(peak, v.body.translation().y) }
-      expect(peak - p0.y).toBeGreaterThan(5)
-      // Straight up: it has not been pushed along.
-      expect(Math.abs(v.body.translation().z - p0.z)).toBeLessThan(3)
-      // Spent while Space stays held: off, not pulsing.
-      expect(v.thrusterFuel).toBe(0)
-      expect(v.thrusterActive).toBe(0)
-      input.state.special = false
-      h.step(v, 200)
-      expect(v.thrusterFuel).toBeGreaterThan(0)
-      expect(v.object.userData.thrusterLoad).toBe(0)
-      expect(finite()).toBe(true)
+  it('Space alone pops Standard straight up off the ground, burns the tank and refills it (disabled on non-Standard configs)', () => {
+    const { h, v, input, finite } = truck(CYBER_CONFIG.standard)
+    h.step(v, 100)
+    const p0 = v.body.translation()
+    input.state.special = true
+    h.step(v, 2)
+    expect(v.thrusterMode).toBe('lift')
+    let peak = p0.y
+    for (let i = 0; i < 300; i++) { h.step(v, 1); peak = Math.max(peak, v.body.translation().y) }
+    expect(peak - p0.y).toBeGreaterThan(5)
+    // Straight up: it has not been pushed along.
+    expect(Math.abs(v.body.translation().z - p0.z)).toBeLessThan(3)
+    // Spent while Space stays held: off, not pulsing.
+    expect(v.thrusterFuel).toBe(0)
+    expect(v.thrusterActive).toBe(0)
+    input.state.special = false
+    h.step(v, 200)
+    expect(v.thrusterFuel).toBeGreaterThan(0)
+    expect(v.object.userData.thrusterLoad).toBe(0)
+    expect(finite()).toBe(true)
+
+    for (const cfg of [CYBER_CONFIG.knobby, CYBER_CONFIG.tracks, CYBER_CONFIG.leviathan]) {
+      const other = truck(cfg)
+      other.h.step(other.v, 60)
+      other.input.state.special = true
+      other.h.step(other.v, 30)
+      expect(other.v.thrusterMode).toBe('off')
+      expect(other.v.thrusterActive).toBe(0)
+      expect(other.v.thrusterFuel).toBe(1)
     }
   })
 

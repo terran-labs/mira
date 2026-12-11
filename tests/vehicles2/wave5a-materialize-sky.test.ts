@@ -9,6 +9,7 @@ import { params } from '../../shared/params'
 import { qualityLevel } from '../../src/core/quality'
 import {
   materializeBeamDown, materializeHold, materializeScanIn, materializeXray,
+  materializeXrayGlow, materializeXrayGrid,
   scanProgress, solidifyProgress, xrayScanInProgress,
 } from '../../src/vehicles/effects/materializeParams'
 import { ArrivalLook, ArrivalMaterials } from '../../src/vehicles/effects/arrivalLook'
@@ -98,16 +99,32 @@ describe('#538 two-pass vertical beam-down materialize and X-ray solidify scan',
     }
   })
 
-  it('compiles ArrivalMaterials ghost shader cleanly in both WGSL and GLSL', () => {
+  it('compiles ArrivalMaterials ghost shader cleanly as one double-sided program in both WGSL and GLSL', () => {
+    expect(materializeXrayGlow.def.default).toBe(1)
+    expect(materializeXrayGrid.def.default).toBe(1)
+
     const materials = new ArrivalMaterials()
+    expect(materials.ghost.side).toBe(THREE.DoubleSide)
+    expect(materials.ghost.transparent).toBe(true)
+    expect(materials.ghost.depthWrite).toBe(false)
+
     const geo = new THREE.BoxGeometry(1, 1, 1)
     const mesh = new THREE.Mesh(geo, materials.ghost)
+    const beforeSide = materials.ghost.side
     try {
       for (const [lang, Builder] of [['wgsl', THREE.WGSLNodeBuilder], ['glsl', THREE.GLSLNodeBuilder]] as const) {
-        const { vertex, fragment } = buildStages(mesh, Builder)
-        expect(shaderScopeErrors(vertex, fragment, lang), `ArrivalMaterials.ghost (${lang})`).toEqual([])
+        materials.ghost.side = THREE.FrontSide
+        const front = buildStages(mesh, Builder)
+        expect(shaderScopeErrors(front.vertex, front.fragment, lang), `ArrivalMaterials.ghost FrontSide (${lang})`).toEqual([])
+
+        materials.ghost.side = THREE.BackSide
+        const back = buildStages(mesh, Builder)
+        expect(shaderScopeErrors(back.vertex, back.fragment, lang), `ArrivalMaterials.ghost BackSide (${lang})`).toEqual([])
+
+        expect(back.fragment, `ArrivalMaterials.ghost single program across DoubleSide passes (${lang})`).toBe(front.fragment)
       }
     } finally {
+      materials.ghost.side = beforeSide
       geo.dispose()
       materials.dispose()
     }
