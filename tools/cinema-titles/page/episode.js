@@ -487,5 +487,71 @@ function poseLetterEnd(it, local) {
  */
 window.loadFonts = () => Promise.all(['400', '500', '600'].map((w) => document.fonts.load(`${w} 40px "Barlow"`))
   .concat(['500', '600'].map((w) => document.fonts.load(`${w} 40px "Barlow Condensed"`))))
+
+// For the fast route (lib/fast.mjs). A segment's picture is drawn in layers: `base`, everything but
+// the closing card's domain, and `live`, the domain alone, whose colours never stop drifting. Once
+// the card has settled the base is one still picture and only the domain's small strip changes.
+
+/** A rectangle grown by `pad`, as [x, y, width, height] in whole even pixels inside the frame. */
+function boxOf(rects, pad) {
+  let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity
+  for (const [q, p] of rects) { l = Math.min(l, q.left - (p ?? pad)); t = Math.min(t, q.top - (p ?? pad)); r = Math.max(r, q.right + (p ?? pad)); b = Math.max(b, q.bottom + (p ?? pad)) }
+  l = Math.max(0, Math.floor(l / 2) * 2); t = Math.max(0, Math.floor(t / 2) * 2)
+  r = Math.min(innerWidth, Math.ceil(r / 2) * 2); b = Math.min(innerHeight, Math.ceil(b / 2) * 2)
+  return [l, t, r - l, b - t]
+}
+/**
+ * Where each item can put ink, per layer: its block with room for the shade behind it (episode.css
+ * .block::before reaches 45% of the block's height above and below and 22% of its width to each
+ * side), a word's punch and light, and the card's shadows; and the credits. `live` is the domain
+ * with room for its shadow, or null.
+ */
+function layerRects() {
+  return ITEMS.map((it) => {
+    const b = it.block.getBoundingClientRect(), type = parseFloat(getComputedStyle(it.line ?? it.close).fontSize)
+    const shade = { left: b.left - 0.22 * b.width, right: b.right + 0.22 * b.width, top: b.top - 0.45 * b.height, bottom: b.bottom + 0.45 * b.height }
+    const rects = [[shade, 4], [b, 1.6 * type]]
+    if (it.wm) rects.push([it.wm.svg.getBoundingClientRect(), 2 * it.wm.svg.getBoundingClientRect().height])
+    if (it.credits) rects.push([it.credits.getBoundingClientRect(), 0.5 * type])
+    return { base: boxOf(rects, 0), live: it.domain ? boxOf([[it.domain.getBoundingClientRect(), 1.5 * parseFloat(getComputedStyle(it.domain).fontSize)]], 0) : null }
+  })
+}
+/** Pose the frame at `t` and show one layer of it: 'base', 'live', or everything (''). */
+function poseLayer(t, layer) {
+  if (document.body.dataset.layer !== layer) document.body.dataset.layer = layer
+  return frameAt(t)
+}
+/** What a layer shows at the frame just posed, as text: equal text, equal picture. Empty when it shows nothing. */
+function layerText(t, layer) {
+  let text = ''
+  for (const it of ITEMS) {
+    if (!active(it, t)) continue
+    if (layer === 'live') { if (it.domain && +it.domain.style.opacity > 0) text += it.domain.outerHTML; continue }
+    const html = it.box.outerHTML
+    text += it.domain ? html.replace(it.domain.outerHTML, '') : html
+  }
+  return text
+}
+/**
+ * Pose `count` frames from frame `first` and say which are the same picture: a number for each,
+ * 0 where the layer shows nothing, otherwise a count that goes up each time the picture changes.
+ */
+function scanLayer(first, count, fps, layer) {
+  const out = []
+  let last = null, id = 0
+  for (let i = 0; i < count; i++) {
+    const t = (first + i) / fps
+    poseLayer(t, layer)
+    const text = layerText(t, layer)
+    if (!text) { out.push(0); last = null; continue }
+    if (text !== last) { id++; last = text }
+    out.push(id)
+  }
+  return out
+}
+
 window.buildEpisode = buildEpisode
 window.frameAt = frameAt
+window.layerRects = layerRects
+window.poseLayer = poseLayer
+window.scanLayer = scanLayer

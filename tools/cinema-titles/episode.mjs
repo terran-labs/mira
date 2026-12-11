@@ -11,6 +11,16 @@
  *     [--no-preview]             overlays only
  *     [--range 12,16]            only this stretch of the cut (seconds), for checks
  *
+ * The fast route, for titling a cut (README.md, "Segments"): one alpha clip per stretch with titles
+ * on screen, at the cut's own size, and a manifest for apply.mjs. Clips already on disk are kept.
+ *
+ *   node episode.mjs --episode <week>/titles/episode.json --segments --size 1920x1080
+ *     [--size WxH]               the cut's size; without it, each of --formats at its delivery size
+ *     [--jobs 4]                 browsers at once
+ *     [--tiles 8]                frames per screenshot
+ *     [--codec prores|qtrle]     ProRes 4444 with alpha, or QuickTime Animation
+ *     [--force]                  render even where a clip is on disk
+ *
  * Paths inside the JSON are relative to the week folder (the JSON's own `week`, under the media
  * folder). The overlays start at the cut's 0 and last its `duration`: lay each over its delivery
  * at 0 with no offset.
@@ -23,6 +33,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { beatGrid, episodeItems, parseLyrics, readWordTimings, sungLines } from './lib/timeline.mjs'
 import { writePage } from './lib/page.mjs'
+import { renderSegments } from './lib/fast.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const FFMPEG = process.env.FFMPEG ?? '/opt/homebrew/bin/ffmpeg'
@@ -77,6 +88,23 @@ if (ep.end !== false && ep.end?.logo !== false) {
     if (box?.length === 4 && box[2] > 0 && box[3] > 0) logo = { src: `data:image/svg+xml;base64,${svg.toString('base64')}`, aspect: box[2] / box[3] }
     else console.log(`warning: ${file} is not an SVG with a viewBox: the closing card goes without it`)
   }
+}
+
+// The fast route: segments and a manifest, then done.
+if (opt.segments) {
+  let sizes = formats.map((f) => ({ format: f, width: f.width, height: f.height }))
+  if (typeof opt.size === 'string') {
+    const m = /^(\d+)x(\d+)$/.exec(opt.size)
+    if (!m) throw new Error('--size WxH, for example 1920x1080')
+    // The placement requests (anchor, avoid) are the wide ones for any frame at least as wide as it is tall.
+    sizes = [{ format: +m[1] >= +m[2] ? FORMATS['16x9'] : FORMATS['9x16'], width: +m[1], height: +m[2] }]
+  }
+  for (const size of sizes) {
+    const items = episodeItems(ep, copy, grid, size.format, lyrics).map((i) => i.kind === 'end' ? { ...i, logo } : i)
+    await renderSegments({ name, items, grid, width: size.width, height: size.height, fps: ep.fps ?? 60, duration: ep.duration, outDir,
+      jobs: +(opt.jobs ?? 4), tiles: +(opt.tiles ?? 8), codec: typeof opt.codec === 'string' ? opt.codec : 'prores', force: Boolean(opt.force) })
+  }
+  process.exit(0)
 }
 
 // --- rendering ----------------------------------------------------------------------------------

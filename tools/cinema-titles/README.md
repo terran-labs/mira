@@ -26,6 +26,48 @@ It writes, for each format, into the out folder:
 Setup: `npm install` here (playwright-core), with Google Chrome and Homebrew ffmpeg on the machine.
 In a worktree of this repository the root's `node_modules` is enough. Run it as one heavy job.
 
+## Segments: the fast route
+
+Built on 11 December 2026, when a full overlay took the best part of an hour. For titling a cut:
+
+    node episode.mjs --episode <week>/titles/<name>/episode.json --segments --size 1920x1080
+      [--out <dir>]              default <week>/titles/final
+      [--jobs 4] [--tiles 8]     browsers at once; frames per screenshot
+      [--codec prores|qtrle]     ProRes 4444 with alpha (default) or QuickTime Animation
+      [--force]                  render even where a segment is on disk
+    node apply.mjs --base cut.mp4 --manifest <out>/<name>-1920x1080-titles.json --out titled.mp4
+      [--crf 16] [--preset medium] [--range 100,111] [--print]
+
+`--size` is the cut's own size (1920x1080, 1080x1920, 3840x2160, 2160x3840; any size lays out the
+same, a frame at least as wide as tall taking the 16:9 placements). Without it, each of
+`--formats` is rendered at its delivery size.
+
+It writes `<out>/<name>-<W>x<H>-titles.json` and, in `<out>/segments/`, the parts it lists. A
+**segment** is one stretch of the cut with titles on screen (the opening, each sung or feature
+line, the closing card); nothing is made for the stretches between. Each segment is cut into
+**parts**, cropped to where its titles sit: a clip with alpha where the picture changes, and a
+still (a PNG, `still: true`) where it holds. The closing card has two layers, because its domain's
+colours never stop drifting: `base`, everything else, which is one still once the card has
+settled, and `live`, the domain's small strip over it. Each part in the manifest has `file`
+(relative to the manifest), `start` and `duration` in seconds of the cut, `frames`, `x`, `y`,
+`width`, `height` in pixels of the manifest's size, `layer`, and its segment's `hash`. Lay the
+parts in the manifest's order; `apply.mjs` does, with ffmpeg, onto any finished picture (a base of
+another size takes them scaled), and `--print` shows its command for anyone mirroring it.
+
+**The cache**: a segment's `hash` is its key: its words, their times from the segment's start,
+placement, style, logo, the size and rate, and the renderer's version (a hash of the page's
+script and style, the renderer's own files, the fonts and the wordmark). A segment whose record
+(`segments/<stem>.json`) and parts are on disk is not rendered again, so changing only the closing
+card renders only the closing card, and a line that only moves in the cut is not rendered at all.
+Old parts are never deleted; clear `segments/` when it grows.
+
+Measured on this machine on 11 December 2026, 1920x1080 at 30 fps, at load 95 to 150: the 111 s
+episode `review-a3` (23 segments, 3008 frames on screen) in 83 to 160 s; its closing card alone in
+29 to 35 s; nothing changed, 2 s. The frame-by-frame overlay below spends about 1.4 s a frame at
+that size on its screenshot alone. The pixels are the overlay's (the same page, and Chrome's quick
+PNG was byte for byte Playwright's on a test frame); the look was checked against the 4K overlay
+scaled down at three moments.
+
 ## Lining overlays up with a cut
 
 Every time in the JSON is a time in the finished cut, from its first frame. Lay each overlay over
@@ -161,6 +203,9 @@ the lyrics file with `*asterisks*`.
 The opening and the closing card are the same in both modes.
 
 ## Checks
+
+`node --test lib/segments.test.mjs` checks that segments cover only what is on screen, that a
+segment's key changes with its own picture and nothing else, and that a held picture is one still.
 
 `node --test lib/timeline.test.mjs` checks the beat grid, the lyric alignment and its fallback, one
 sung line at a time, that the copy's break marks hold, and that a name appears only in the

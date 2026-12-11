@@ -167,3 +167,10 @@ body.portrait .end .domain:is(.underline, .globe-only, .pastel) { font-size: cal
 body.portrait .end .credits .logo { height: calc(var(--u) * 2.9); }
 body.portrait .end .credit { font-size: calc(var(--u) * 2.0); }
 .end .credits.stacked { flex-direction: column; align-items: center; justify-content: flex-end; gap: calc(var(--u) * 1.0); }
+
+/* The fast route's layers (episode.js poseLayer): `base` is everything but the closing card's
+   domain; `live` is the domain alone. Together they are the whole picture. */
+body[data-layer='base'] .end .domain { visibility: hidden !important; }
+body[data-layer='live'] .item:not(.end) { display: none; }
+body[data-layer='live'] .end .block > :not(.domain), body[data-layer='live'] .end .credits { visibility: hidden !important; }
+body[data-layer='live'] .end .block::before { display: none; }
