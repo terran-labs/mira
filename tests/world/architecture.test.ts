@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { Ray, Vector3 } from 'three'
 import { RAPIER, initPhysics, groups, GROUP_ALL, GROUP_TERRAIN } from '../../src/core/physics'
 import { wrapDelta } from '../../shared/wrap'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
@@ -8,6 +9,8 @@ import {
   worldArchitecture,
 } from '../../src/world/terrain/architectureLayout'
 import { buildArchitectureShape } from '../../src/world/terrain/architectureShapes'
+import { launchRampProfile } from '../../src/world/terrain/launchRampProfile'
+import { rng } from '../../src/world/terrain/noise'
 import { monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
@@ -36,6 +39,68 @@ afterEach(() => {
 })
 
 describe('procedural secondary monolith architecture and ramps', () => {
+  it('matches the primary launch deck and both rideable guard banks to the drawn triangles', () => {
+    const yaw = 0.81
+    const site: ArchitecturePlacement = {
+      x: 115, y: 8, z: -65, dirX: Math.sin(yaw), dirZ: Math.cos(yaw),
+      kind: 'launch-ramp', look: 6, radius: 20, scale: 1.35, seed: 777,
+    }
+    const ground = (x: number, z: number) => x * 0.035 + z * 0.012
+    const { samples, halfW } = launchRampProfile(ground, rng(site.seed))
+    const { position, index, colliders, fitted } = buildArchitectureShape(site, ground)
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    try {
+      for (const spec of [...colliders, ...fitted]) world.createCollider(monumentColliderDesc(spec, site, yaw).desc)
+      world.step()
+      const a = new Vector3(), b = new Vector3(), c = new Vector3(), point = new Vector3()
+      const hits = (ray: Ray) => {
+        const distances: number[] = []
+        for (let i = 0; i < index.length; i += 3) {
+          a.fromArray(position, 3 * index[i])
+          b.fromArray(position, 3 * index[i + 1])
+          c.fromArray(position, 3 * index[i + 2])
+          if (ray.intersectTriangle(a, b, c, true, point)) distances.push(ray.origin.distanceTo(point))
+        }
+        return distances
+      }
+      const surface = (x: number, z: number) => {
+        const ray = new Ray(new Vector3(x * site.scale, 25, z * site.scale), new Vector3(0, -1, 0))
+        const drawn = Math.min(...hits(ray))
+        const hit = world.castRayAndGetNormal(new RAPIER.Ray({
+          x: site.x + ray.origin.x * site.dirZ + ray.origin.z * site.dirX,
+          y: site.y + ray.origin.y,
+          z: site.z - ray.origin.x * site.dirX + ray.origin.z * site.dirZ,
+        }, ray.direction), 50, true)
+        expect(hit?.timeOfImpact).toBeCloseTo(drawn, 3)
+        expect(hit?.normal.y).toBeGreaterThan(0.65)
+        return (25 - drawn) / site.scale
+      }
+      for (const [i, start] of samples.slice(0, -1).entries()) {
+        const end = samples[i + 1]
+        for (const t of [0.001, 0.2, 0.6, 0.99]) {
+          const z = start.z + (end.z - start.z) * t
+          expect(surface(0.41, z)).toBeCloseTo(start.y + (end.y - start.y) * t, 5)
+          for (const side of [-1, 1]) {
+            const crown = surface(side * (halfW + 0.8), z)
+            if (i === 0 && t === 0.001) {
+              expect(crown).toBeLessThan(ground(side * (halfW + 0.8), z))
+              expect(crown).toBeGreaterThan(ground(side * (halfW + 0.8), z) - 0.06)
+            }
+            if (i > 0) {
+              expect(crown).toBeGreaterThan(surface(side * halfW, z))
+              expect(crown).toBeGreaterThan(surface(side * (halfW + 1.5), z))
+            }
+          }
+        }
+      }
+      const lip = samples.at(-1)!
+      const behind = new Ray(new Vector3(0.31, (lip.y - 1.4) * site.scale, lip.z * site.scale + 3), new Vector3(0, 0, -1))
+      expect(hits(behind).filter(d => Math.abs(d - 3) < 0.001)).toHaveLength(1)
+    } finally {
+      world.free()
+    }
+  })
+
   it('places deterministic grounded structures clear of spawns, roads, and landmarks on all 9 planets', () => {
     for (const planet of PLANETS) {
       applyPlanet(planet.id, 17)
