@@ -126,14 +126,19 @@ export interface CapOptions {
 export function capBounce(w: World, o: CapOptions): Goal {
   const m = o.cap, top = m.y + m.height
   return {
-    name: 'cap-bounce', dims: 5,
+    name: 'cap-bounce', dims: 8,
     take(p) {
       const h = o.heading !== undefined ? o.heading + lerp(-(o.spread ?? 0.25), o.spread ?? 0.25, p[0]) : p[0] * Math.PI * 2
       const u = dirOf(h), D = lerp(25, o.reach ?? 160, p[1])
       const start = { x: m.x - u.x * D, z: m.z - u.z * D, heading: h }
       const trim = lerp(-0.06, 0.06, p[2]), y = lerp(0.6, 1, p[3]), release = lerp(2, 14, p[4])
-      const axes: AxisKey[] = [{ at: 0, x: +trim.toFixed(3), y: +y.toFixed(2), ease: 'linear' }, { at: +release.toFixed(2), x: +trim.toFixed(3), y: +y.toFixed(2), ease: 'out' }, { at: +(release + 0.4).toFixed(2), x: 0, y: 0 }]
-      return { kind: o.kind, start, axes, duration: +(release + 6).toFixed(2) }
+      // After the run-up, airborne control to come off the cap upright: pitch (y) and steer (x),
+      // eased in from `airAt` seconds after the release and held to the end.
+      const airY = +lerp(-1, 1, p[5]).toFixed(2), airX = +lerp(-0.5, 0.5, p[6]).toFixed(2), airAt = lerp(0.2, 2.5, p[7])
+      const r2 = (v: number) => +v.toFixed(2)
+      const axes: AxisKey[] = [{ at: 0, x: +trim.toFixed(3), y: +y.toFixed(2), ease: 'linear' }, { at: r2(release), x: +trim.toFixed(3), y: +y.toFixed(2), ease: 'out' },
+        { at: r2(release + 0.4), x: 0, y: 0, ease: 'linear' }, { at: r2(release + 0.4 + airAt), x: 0, y: 0, ease: 'inOut' }, { at: r2(release + 0.7 + airAt), x: airX, y: airY }]
+      return { kind: o.kind, start, axes, duration: r2(release + 6) }
     },
     judge(s): Verdict {
       if (s.length < 10) return { score: 1e4, success: false, notes: { reason: 'no samples' } }

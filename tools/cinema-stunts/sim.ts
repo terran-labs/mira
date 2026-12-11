@@ -203,11 +203,12 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
           let onCap = false, capTilt = 0
           if (springs) {
             // SpringFlora's active plants (private in the game's class): its touching set and hinge pose.
-            const active = (springs as unknown as { activeList: { touchingBodies: Set<number>; hinge: RAPIER.RigidBody }[] }).activeList
+            // A mushroom bends by its `lean` (the colliders follow it, bendMushroomColliders, and the
+            // renderer draws it); its hinge body does not turn.
+            const active = (springs as unknown as { activeList: { touchingBodies: Set<number>; lean: { x: number; z: number } }[] }).activeList
             for (const e of active) {
               if (e.touchingBodies.has(v.body.handle)) onCap = true
-              const r = e.hinge.rotation()
-              capTilt = Math.max(capTilt, 2 * Math.acos(Math.min(1, Math.abs(r.w))) * 180 / Math.PI - 0)
+              capTilt = Math.max(capTilt, Math.hypot(e.lean.x, e.lean.z) * 180 / Math.PI)
             }
           } else if (capHandles.size) {
             for (let c = 0; c < v.body.numColliders(); c++) world.contactPairsWith(v.body.collider(c), (other) => { if (capHandles.has(other.handle)) onCap = true })
