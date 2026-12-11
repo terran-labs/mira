@@ -59,7 +59,7 @@ segs.forEach((s, k) => {
   }
   speed = Math.round(speed * 1000) / 1000
   notes.push(`${s.shot}: ${r2(s.start)} to ${r2(to)} s, source from ${r2(inPt)} s at ${speed}x`)
-  timeline.push({ shot: s.shot, in: r2(inPt), speed, at: r2(s.start), ...(s.zoom ? { zoom: s.zoom } : {}), ...(s.crop != null ? { crop: s.crop } : {}), ...(k === 0 ? {} : { transition: 'cut' }) })
+  timeline.push({ shot: s.shot, in: r2(inPt), speed, at: r2(s.start), ...(s.zoom ? { zoom: s.zoom } : {}), ...(s.crop != null ? { crop: s.crop } : {}), ...(s.trim ? { trim: s.trim } : {}), ...(k === 0 ? {} : { transition: 'cut' }) })
 })
 
 // Captions: each sung line from its first word to just before the next line (at most 0.4 s after its
