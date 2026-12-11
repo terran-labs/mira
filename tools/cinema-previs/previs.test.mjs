@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { moveKey, sceneKeys, sceneSpan } from './lib/adapter.mjs'
+import { cameraLanes, moveKey, sceneKeys, sceneSpan } from './lib/adapter.mjs'
 import { gameScale, lineAt, placement, readWords, recordedOfSim, shotInOut, simOfRecorded, songToTimeline, sungLines, timelineToSong } from './lib/song.mjs'
 import { parseYaml, setTimelineValue } from './lib/yaml-lite.mjs'
 import { readFilm } from './lib/film.mjs'
@@ -198,4 +198,22 @@ test('a film reads entries without at after the one before, and a cut planned by
     assert.equal(teaser.editable, false)
     assert.deepEqual(teaser.entries.map((e) => [e.kind, e.songAt, e.songOut, e.clipIn ?? null, e.speed ?? null]), [['shot', 100, 104, 2, 0.5], ['card', 104, 115, null, null]])
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('rig shots (cinema/tools-rig): every curve is a lane of draggable keys, places are not curves', () => {
+  const scene = { name: 'rig', duration: 8, camera: { shots: [
+    { at: 0, type: 'free', keys: [{ t: 0, position: [0, 1, 0], target: [1, 0, 0] }] },
+    { at: 2, type: 'rig', subject: 0, path: [[0, 0], [10, 10]],
+      follow: { offset: { keys: [[0, [0, 1.5, 10]], [4, [2, 6, 0]]], start: 'moving' } }, crane: [[0, 0], [4, 16], [6, 0]], look: { smooth: 0.4, path: [[1, 2], [3, 4]] }, fov: 45 },
+  ] } }
+  assert.deepEqual(cameraLanes(scene), ['keys', 'follow.offset', 'crane'])
+  const rig = sceneKeys(scene).filter((k) => k.id.includes('/rig/'))
+  assert.deepEqual(rig.map((k) => [k.id, k.lane, k.t]), [
+    ['camera/1/rig/follow.offset/0', 1, 2], ['camera/1/rig/follow.offset/1', 1, 6],
+    ['camera/1/rig/crane/0', 2, 2], ['camera/1/rig/crane/1', 2, 6], ['camera/1/rig/crane/2', 2, 8]])
+  const moved = moveKey(scene, 'camera/1/rig/crane/1', 7)
+  assert.deepEqual(moved.camera.shots[1].crane, [[0, 0], [5, 16], [6, 0]])
+  assert.equal(moveKey(scene, 'camera/1/rig/crane/1', 20).camera.shots[1].crane[1][0], 5.99, 'held before the next key')
+  assert.equal(moveKey(scene, 'camera/1/rig/follow.offset/1', 7.5).camera.shots[1].follow.offset.keys[1][0], 5.5)
+  assert.deepEqual(moved.camera.shots[1].path, [[0, 0], [10, 10]])
 })

@@ -4,10 +4,10 @@
  * Dragging a key reports its new time (the page writes the scene file); dragging the in or out
  * reports the new placement; a click anywhere else seeks.
  */
-import { KEY_ROWS, sceneKeys, sceneSpan } from './lib/adapter.mjs'
+import { KEY_ROWS, cameraLanes, cameraShots, sceneKeys, sceneSpan } from './lib/adapter.mjs'
 import { recordedOfSim, scaleAt, shotInOut, songToTimeline, timelineToSong } from './lib/song.mjs'
 
-const ROW = 22, SONG = 52, AXIS = 18, LABEL = 64
+const ROW = 22, SONG = 52, AXIS = 18, LABEL = 64, LANE = 22
 const COLORS = { speed: '#ff8a65', camera: '#f2c14e', cues: '#7fd1b9', input: '#c38ef0', axes: '#6fa8ff', shot: '#ffffff' }
 
 export class Timeline {
@@ -42,7 +42,17 @@ export class Timeline {
   x(t) { const [a, b] = this.range, w = this.canvas.clientWidth - LABEL; return LABEL + (t - a) / (b - a) * w }
   t(x) { const [a, b] = this.range, w = this.canvas.clientWidth - LABEL; return a + (x - LABEL) / w * (b - a) }
   /** Row heights: the time scale row is taller, to read a ramp. */
-  rowH(row) { return row === 'speed' ? ROW * 2 : ROW }
+  rowH(row) {
+    if (row === 'speed') return ROW * 2
+    if (row === 'camera') { const lanes = this.raw ? cameraLanes(this.raw) : []; return lanes.some((l) => l !== 'keys') ? lanes.length * LANE + 4 : ROW }
+    return ROW
+  }
+  /** The y of a key's centre: on the time scale curve, in its camera lane, or mid row. */
+  keyY(k) {
+    if (k.row === 'speed') return this.speedY(k.scale)
+    if (k.row === 'camera' && this.rowH('camera') !== ROW) return this.rowY('camera') + 2 + Math.max(0, k.lane) * LANE + 2 + (1 - (k.norm ?? 0.5)) * (LANE - 4)
+    return this.rowY(k.row) + ROW / 2
+  }
   rowY(row) {
     let y = AXIS + SONG
     for (const r of ['shot', ...KEY_ROWS]) { if (r === row) return y; y += this.rowH(r) }
@@ -129,9 +139,29 @@ export class Timeline {
       }
       g.stroke(); g.lineWidth = 1
     }
+    // Rig curves (camera rig shots): a lane each, named, a sketch of a number's course between its
+    // keys (straight between keys; the rig's own curve is smooth through them), vectors as a line.
+    if (this.rowH('camera') !== ROW) {
+      const lanes = cameraLanes(this.raw), y0 = this.rowY('camera') + 2
+      g.save(); g.beginPath(); g.rect(LABEL, y0, w - LABEL, lanes.length * LANE); g.clip()
+      lanes.forEach((name, i) => { g.fillStyle = '#777'; g.font = '10px system-ui, sans-serif'; g.fillText(name, LABEL + 4, y0 + i * LANE + LANE / 2) })
+      for (const shot of cameraShots(this.raw.camera)) for (const c of shot.curves) {
+        const lane = lanes.indexOf(c.field), top = y0 + lane * LANE + 2, h = LANE - 4
+        const nums = c.keys.map((k) => (typeof k[1] === 'number' ? k[1] : null))
+        const scalar = nums.every((v) => v !== null)
+        const lo = scalar ? Math.min(...nums) : 0, hi = scalar ? Math.max(...nums) : 0
+        g.strokeStyle = 'rgba(242,193,78,0.6)'; g.beginPath()
+        c.keys.forEach((k, j) => {
+          const x = this.x(shot.at + k[0]), y = scalar && hi > lo ? top + h - (k[1] - lo) / (hi - lo) * h : top + h / 2
+          if (j === 0) g.moveTo(x, y); else g.lineTo(x, y)
+        })
+        g.stroke()
+      }
+      g.restore()
+    }
     for (const k of keys) {
       const t = this.drag?.kind === 'key' && this.drag.id === k.id ? this.drag.t : k.t
-      const x = this.x(t), y = k.row === 'speed' ? this.speedY(k.scale) : this.rowY(k.row) + ROW / 2
+      const x = this.x(t), y = this.keyY(k)
       g.fillStyle = COLORS[k.row]
       g.beginPath(); g.moveTo(x, y - 6); g.lineTo(x + 5, y); g.lineTo(x, y + 6); g.lineTo(x - 5, y); g.closePath(); g.fill()
     }
@@ -156,7 +186,7 @@ export class Timeline {
     }
     for (const k of sceneKeys(this.raw)) {
       const ky = this.rowY(k.row)
-      if (y >= ky && y < ky + this.rowH(k.row) && Math.abs(this.x(k.t) - x) < 7) return { kind: 'key', id: k.id, t: k.t, key: k }
+      if (y >= ky && y < ky + this.rowH(k.row) && Math.abs(this.keyY(k) - y) < (k.row === 'camera' ? LANE / 2 + 2 : 99) && Math.abs(this.x(k.t) - x) < 7) return { kind: 'key', id: k.id, t: k.t, key: k }
     }
     return { kind: 'seek', t: this.t(x), x }
   }

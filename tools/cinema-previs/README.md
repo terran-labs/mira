@@ -63,7 +63,14 @@ framing to the owner.
 
 Song waveform with the sung lines and word ticks, the shot's in and out, the time scale as a
 curve (log scale, 0.05 to 4, with a line at real time) and one row each of time scale keys, camera
-keys, bot cues, `input` keys and `axes` keys. Drag a key to move it: snapped to the
+keys, bot cues, `input` keys and `axes` keys. A camera rig shot (`"type": "rig"`, branch cinema/tools-rig) has no keys of its own: each of
+its curves (`crane`, `follow.offset`, `orbit.angle`, `focal` and the rest, written
+`[[t, value], ...]`) gets a lane of its own in the camera row, named, with a sketch of a number's
+course between its keys (straight lines; the rig's own curve is smooth through them). Its places
+(`path`, `look.path`) are not curves and are not shown. Playing a rig shot needs a build with the
+rig in it.
+
+Drag a key to move it: snapped to the
 nearest sung word within 6 pixels (hold Alt to place it freely), clamped so camera keys stay in
 order. On release the scene is checked by `readScene`, written to its file (2-space JSON) and
 replayed. **Undo** puts back the file as it was before the last write.
