@@ -227,8 +227,11 @@ draft drops them, so give a draft `--subframes 16` or more. Full syntax in
 are timeline seconds; focus eases in dioptres and the f-number in stops. The blur is a real
 lens's: the focal length comes from the shot's field of view on the sensor, so a wide shot
 needs a close focus or a low f-number to show much. Each take prints how wide a point at
-infinity blurs and how many sub-frames would melt its copies into one blur; at 16 the copies
-show as faint repeats in a strongly blurred background.
+infinity blurs and how many sub-frames would melt its copies into one blur. At f/1.4 focused at
+1.6 m (a 23.5 px blur at 1080p) 16 sub-frames left fine repeated lines in a blurred cliff and 64
+looked clean. A 4K master doubles the blur in pixels, so 64, the most a scene can ask for,
+leaves the copies as far apart as 16 does at 1080p: at 4K use a smaller aperture (f/2.8 halves
+the blur) or keep the background nearer the focus.
 
 `"matte": true` (or `--matte`) writes `<name>-matte.<ext>` beside the take, vehicles white and
 creatures mid grey on black, drawn from the shutter's middle sub-frame without the lens, and

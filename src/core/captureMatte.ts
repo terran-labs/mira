@@ -18,7 +18,7 @@
  */
 
 import * as THREE from 'three/webgpu'
-import { uniform, vec4 } from 'three/tsl'
+import { floor, mod, uniform, vec4 } from 'three/tsl'
 
 export type MatteKind = 'vehicle' | 'creature'
 
@@ -93,10 +93,10 @@ export class SubjectMatte {
     for (let i = 0; i < BOX_WORDS; i += 5) this.initBoxes.set([0xffffffff, 0xffffffff, 0, 0, 0], i)
     const lookup = this.lookup
     // Read for each object drawn (an object-scope uniform), so one material serves the whole scene.
-    const level = uniform(0).onObjectUpdate(({ object }) => (object && lookup.get(object)?.[0]) ?? 0)
-    const subject = uniform(0).onObjectUpdate(({ object }) => (object && lookup.get(object)?.[1]) ?? 0)
+    // One uniform carries both, level * 256 + subject, so the two can never come from different objects.
+    const id = uniform(0).onObjectUpdate(({ object }) => { const v = object && lookup.get(object); return v ? v[0] * 256 + v[1] : 0 })
     const m = new THREE.MeshBasicNodeMaterial()
-    m.colorNode = vec4(level.div(255), subject.div(255), 0, 1)
+    m.colorNode = vec4(floor(id.div(256)).div(255), mod(id, 256).div(255), 0, 1)
     m.fog = false
     m.toneMapped = false
     m.side = THREE.DoubleSide

@@ -22,8 +22,8 @@
  * A key sets `focus`, `fStop` or both; each runs between the keys that name it, shaped by the
  * earlier key's `ease` (linear, in, out, inOut; default inOut). Focus is eased in dioptres (one
  * over the distance), as a focus ring turns, so a pull from 2 m to 40 m spends its time where the
- * picture changes. The f-number is eased in stops. The first sub-frame count that looks clean is
- * set by the blur's size (tools/cinema.mjs prints it): at least 16, more for wide apertures.
+ * picture changes. The f-number is eased in stops. The sub-frame count that looks clean is set by
+ * the blur's size (tools/cinema.mjs prints it): at least 16; a wide f/1.4 shot needed about 48 to 64.
  *
  * Mattes, a scene's `matte` (or --matte): true, or { "creatures": false } to leave creatures out.
  * Each take then writes `<name>-matte.<ext>` (vehicles white, creatures mid grey, on black) and
@@ -145,14 +145,19 @@ export function blendFocus(a, b, u) {
   return 1 / ((1 - u) / a + u / b)
 }
 
+/** Copies of a blurred point this close, in pixels, read as one blur (measured below). */
+export const LENS_CLEAN_GAP_PX = 3
+
 /**
  * Blur across a point at infinity, and the gap between its copies, in pixels, for `subframes`
- * aperture samples: the copies sit about diameter * sqrt(pi / 4n) apart. Under about 1.5 pixels
- * they melt into one blur. Returns the sub-frames that would get there.
+ * aperture samples: the copies sit about diameter * sqrt(pi / 4n) apart. Measured 11 December
+ * 2026 on alpine 7 at f/1.4 (a 23.5 px blur at 1080p): copies 5.2 px apart (16 sub-frames) showed
+ * as fine repeated lines on a striped cliff, 2.6 px apart (64) read as a smooth blur. Returns the
+ * sub-frames that bring the gap to LENS_CLEAN_GAP_PX.
  */
 export function lensCleanliness(blurPx, subframes) {
   const gap = blurPx * Math.sqrt(Math.PI / (4 * Math.max(1, subframes)))
-  const clean = Math.ceil(Math.PI * blurPx * blurPx / (4 * 1.5 * 1.5))
+  const clean = Math.ceil(Math.PI * blurPx * blurPx / (4 * LENS_CLEAN_GAP_PX * LENS_CLEAN_GAP_PX))
   return { blurPx, gapPx: gap, cleanSubframes: Math.max(LENS_MIN_SUBFRAMES, clean) }
 }
 
