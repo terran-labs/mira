@@ -548,8 +548,13 @@ the noon release.
 **Decided** by the owner, in the coordinator thread: "the film renders are authorized for
 priority when they need it."
 
+He then set the limit: "You should of course only allow priority for film renders when I
+specifically request it, but I should be able to request it from that thread or this thread and
+you should trust that thread."
+
 **What it changes.** A weekly video render may run through `tools/heavy.sh` with
-`MIRA_HEAVY_PRIORITY=1`, the lane until now kept for release-path jobs. It covers renders of
-the film, when one is needed against a deadline. It does not cover film drafts, tool demos,
-browser captures or any other job, and a release's own job still outranks it. Use it for the
-render that needs it, not as the film lane's default.
+`MIRA_HEAVY_PRIORITY=1`, the lane until now kept for release-path jobs, only when the owner
+has asked for priority for that render. He may ask in the coordinator thread or in the weekly
+video thread, and the coordinator takes the weekly video coordinator's word that he asked. It
+is per request, never the film lane's default, and it does not cover drafts, tool demos or
+browser captures. A release's own job still outranks it.
