@@ -1,18 +1,17 @@
 /**
  * Shared industrial track-pod mounting and animation helpers for Cyber (#450) and Omega (#451).
  *
- * Both trucks mount the exact same texture-free GLB track pod (/models/vehicles/cyber-wheel-track.glb)
- * parameterized to the owner's chamfer-a stance:
- *   - 1.65 m pod length (auto-derived from Track_Belt's bounding box so both the 1.095 m pod and
- *     the upcoming 1.65 m showroom industrial Mattracks truss GLB mount at exact target length)
- *   - 0.39 m belt width (0.195 m half-width), bottom of belt anchored flush to -targetRadius
- *   - +0.15 m suspension lift, tucked hub stance, +/-15 deg all-4-tracks counter-phase & crab steer
- *   - Left/right mirroring with matched world-travel sprocket spin and belt UV scroll direction
+ * Each corner has its own steering, pitch, sprocket and belt scroll. The trucks
+ * share the pod geometry and map its material roles to their own showroom palettes.
  */
 import * as T from 'three/webgpu'
+import { retainVehicleGeometry } from './skins/geometryLifetime'
 
-/** Shared texture-free track pod GLB path (allowlisted in tools/runtime-assets-check.mjs). */
-export const SHARED_TRACK_POD_GLB = '/models/vehicles/cyber-wheel-track.glb'
+/** Only the selected Tracks configuration needs the authored running gear. */
+export async function loadTrackPod(): Promise<T.Group> {
+  const { stockTrackPod } = await import('./tracks/stockTrackPod')
+  return stockTrackPod()
+}
 
 /** Owner-locked chamfer-a track pod geometry & steering envelope. */
 export const TRACK_POD_TARGET_LENGTH = 1.65
@@ -65,6 +64,7 @@ export function mountTrackPodCorner(opts: MountTrackPodOptions): TrackPodHandle 
   const srcSprocket = wheelRootSrc.getObjectByName('Track_Sprocket') ?? null
   const invSprocket = srcSprocket ? srcSprocket.matrixWorld.clone().invert() : null
   const mLocal = new T.Matrix4()
+  const identity = new T.Matrix4()
 
   const root = new T.Group()
   root.name = opts.namePrefix
@@ -94,15 +94,11 @@ export function mountTrackPodCorner(opts: MountTrackPodOptions): TrackPodHandle 
     if (!(o instanceof T.Mesh)) return
     const srcMat = Array.isArray(o.material) ? o.material[0] : o.material
     const mat = opts.mapMaterial(srcMat?.name ?? '')
-    const geo = o.geometry.clone()
     const inSprocket = isDescendantOf(o, srcSprocket) || o.name === 'Track_SprocketMesh'
-    if (inSprocket && invSprocket) {
-      mLocal.multiplyMatrices(invSprocket, o.matrixWorld)
-      geo.applyMatrix4(mLocal)
-    } else {
-      mLocal.multiplyMatrices(invWheel, o.matrixWorld)
-      geo.applyMatrix4(mLocal)
-    }
+    mLocal.multiplyMatrices(inSprocket && invSprocket ? invSprocket : invWheel, o.matrixWorld)
+    const geo = mLocal.equals(identity)
+      ? retainVehicleGeometry(o.geometry)
+      : o.geometry.clone().applyMatrix4(mLocal)
     opts.owned.push(geo)
     const mesh = new T.Mesh(geo, mat)
     mesh.name = o.name
@@ -115,7 +111,7 @@ export function mountTrackPodCorner(opts: MountTrackPodOptions): TrackPodHandle 
       if (isBelt) {
         mesh.userData.trackScroll = 0
         belts.push(mesh)
-        geo.computeBoundingBox()
+        if (!geo.boundingBox) geo.computeBoundingBox()
         if (geo.boundingBox) beltBox.union(geo.boundingBox)
       }
       sideFlip.add(mesh)

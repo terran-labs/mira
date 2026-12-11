@@ -72,7 +72,7 @@ import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, wh
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
 import { loadOmegaGlb } from './omegaGlb'
-import { SHARED_TRACK_POD_GLB } from '../trackPod'
+import { loadTrackPod } from '../trackPod'
 
 /** The standard build's weight in the game's mass units (the buggy is 30, the tank 241), and in kilograms. */
 export const OMEGA_MASS = 118
@@ -358,15 +358,15 @@ export class Omega extends Vehicle {
       : Promise.all([
         import('./stockBase').then(module => module.loadOmegaShape(build.id)),
         build.gear === 'tracks'
-          ? loadOmegaGlb(SHARED_TRACK_POD_GLB).catch(err => {
-            console.warn('Shared track pod GLB failed to load; keeping fallback pod', err)
+          ? loadTrackPod().catch(err => {
+            console.warn('Shared track pod could not be built; keeping fallback pod', err)
             return null
           })
           : Promise.resolve(null),
-      ]).then(([[baseScene, deltaScene], podGltf]) => {
+      ]).then(([[baseScene, deltaScene], pod]) => {
         if (this.gone) return false
         // The mount validates required nodes before replacing the fallback.
-        this.mountSculpted(baseScene, podGltf?.scene, deltaScene)
+        this.mountSculpted(baseScene, pod ?? undefined, deltaScene)
         return true
       }).catch(err => {
         console.warn('Omega mesh failed to load or mount; keeping the box build', err)
@@ -377,7 +377,7 @@ export class Omega extends Vehicle {
   /**
    * Mount the procedural base and optional configuration delta over the box build: the
    * body's close and distant builds, road/offroad wheels, and (for Tracks) the shared industrial
-   * track-pod GLB when supplied. The showroom comes off first and goes back on after, so every
+   * track pod when supplied. The showroom comes off first and goes back on after, so every
    * new surface gets its look. The vehicle tests exercise the same mount path.
    */
   mountSculpted(baseScene: THREE.Object3D, trackPodScene?: THREE.Object3D, deltaScene?: THREE.Object3D | null): void {

@@ -1,36 +1,14 @@
 /** Cyber configuration geometry, showroom materials, moving gear and shared resource ownership. */
-import fs from 'node:fs'
-import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
-import { SHARED_TRACK_POD_GLB } from '../../src/vehicles/trackPod'
+import { loadTrackPod } from '../../src/vehicles/trackPod'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import { roleOf } from '../../src/vehicles/skins/showroom'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
-
-const PUBLIC_ROOT = path.resolve(__dirname, '../../public')
-const loader = new GLTFLoader()
-
-function readGlbJson(filePath: string): Record<string, unknown> {
-  const buf = fs.readFileSync(filePath)
-  expect(buf.readUInt32LE(0)).toBe(0x46546c67) // 'glTF'
-  expect(buf.readUInt32LE(4)).toBe(2)
-  const jsonLen = buf.readUInt32LE(12)
-  expect(buf.readUInt32LE(16)).toBe(0x4e4f534a) // 'JSON'
-  return JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as Record<string, unknown>
-}
-
-function parseGlb(publicUrl: string): Promise<GLTF> {
-  const filePath = path.join(PUBLIC_ROOT, publicUrl.replace(/^\//, ''))
-  const buf = fs.readFileSync(filePath)
-  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
-  return new Promise((resolve, reject) => loader.parse(ab, '', resolve, reject))
-}
 
 function countTriangles(root: THREE.Object3D): number {
   let n = 0
@@ -75,16 +53,6 @@ function mountedZRange(root: THREE.Object3D, material: THREE.Material): { min: n
 }
 
 describe('Cyber procedural base and configuration meshes', () => {
-  it('keeps the shared track pod free of embedded images, textures and Draco', () => {
-    const filePath = path.join(PUBLIC_ROOT, SHARED_TRACK_POD_GLB)
-    expect(fs.existsSync(filePath)).toBe(true)
-    const json = readGlbJson(filePath)
-    expect((json.images as unknown[] | undefined) ?? []).toHaveLength(0)
-    expect((json.textures as unknown[] | undefined) ?? []).toHaveLength(0)
-    const exts = (json.extensionsRequired as string[] | undefined) ?? []
-    expect(exts).not.toContain('KHR_draco_mesh_compression')
-  })
-
   it.each([CYBER_CONFIG.standard, CYBER_CONFIG.knobby, CYBER_CONFIG.leviathan])(
     'keeps another truck drawn and independently painted after a configuration %i truck leaves', async cfg => {
       const six = cfg === CYBER_CONFIG.leviathan
@@ -122,10 +90,10 @@ describe('Cyber procedural base and configuration meshes', () => {
   ])('mounts the generated %s with Mira orientation, procedural showroom PBR, dark automotive glass, and LOD budgets', async (_label, cfg, layout, shape, maxLod0Tris) => {
     const [[base, delta, wheelSource], pod] = await Promise.all([
       loadCyberShape(cfg),
-      cfg === CYBER_CONFIG.tracks ? parseGlb(SHARED_TRACK_POD_GLB) : null,
+      cfg === CYBER_CONFIG.tracks ? loadTrackPod() : null,
     ])
     const body = delta ?? base
-    const wheels = pod?.scene ?? wheelSource!
+    const wheels = pod ?? wheelSource!
     base.updateMatrixWorld(true)
     body.updateMatrixWorld(true)
 

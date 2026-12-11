@@ -103,3 +103,6 @@ The three `omega-delta-*.glb` originals are controls for the generated Behemoth,
 
 The authored `cyber-base.glb` is the comparison control for Cyber’s procedural stock body, cabin, wheels and distant meshes.
 The three `cyber-delta-*.glb` originals preserve the authored Behemoth, Tracks and Leviathan configurations.
+
+The authored `cyber-wheel-track.glb` preserves the shared mechanical track pod from
+`src/vehicles/tracks/blender/track_pod.py` for comparison with the runtime generator.

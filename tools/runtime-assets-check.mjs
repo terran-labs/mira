@@ -49,11 +49,6 @@ export const ALLOWLIST = [
   // ever sees used weights). Licence: public/fonts/OFL-Barlow.txt.
   { kind: 'font', pattern: /^\/fonts\/barlow-(400|500|600)-latin\.woff2$/, why: 'Barlow UI text faces, owner accepted', term: 'permanent' },
   { kind: 'font', pattern: /^\/fonts\/barlow-condensed-(500|600)-latin\.woff2$/, why: 'Barlow Condensed headings, owner accepted', term: 'permanent' },
-  // Dated exception (8 December 2026): the owner explicitly authorized pre-generated geometry-only
-  // GLB meshes under public/models/vehicles/. The shared track pod remains, with zero
-  // embedded images/textures (all materials and textures remain 100% procedural showroom PBR).
-  // Held by tests/ops/runtime-assets.test.ts. All other models stay forbidden.
-  { kind: 'model', pattern: /^\/models\/vehicles\/cyber-wheel-track\.glb$/, why: 'Shared mechanical track pod (procedural textures only, 8 Dec 2026)', term: 'dated 2026-12-08' },
   // Permanent. Desktop Chrome itself fetches the apple-touch-icon named by the <link> tag in
   // index.html (resource type "other": the browser, not game code). The owner's brief accepts
   // icon link tags. It still costs that visitor 42 KB, so it stays visible in the report.

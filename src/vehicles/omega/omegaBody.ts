@@ -401,7 +401,7 @@ export class OmegaBody {
     return (this.palette as Record<string, T.MeshStandardMaterial | undefined>)[name]
   }
 
-  /** Map shared cyber-wheel-track.glb material names onto Omega's procedural showroom materials. */
+  /** Map shared track pod material names onto Omega's procedural showroom materials. */
   trackPodMaterial(name: string): T.MeshStandardMaterial {
     if (!this.trackBeltMat) {
       const m = craftMaterial('track', 0x17191d, { roughness: 0.90, metalness: 0.02 })
