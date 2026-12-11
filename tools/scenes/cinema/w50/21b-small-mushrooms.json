@@ -1,7 +1,7 @@
 {
   "name": "w50-21b-small-mushrooms",
   "channel": "beta",
-  "about": "Set 1 plants couplet, hero beat: the player's buggy runs at a cluster of small mushrooms on alpine 7 at (-285, -636); each stalk bends 69 degrees as the body pushes through (measured on v26.12.1012), the buggy is popped upward, and the stalks spring back with one back-swing. Real slow motion (0.3) through the contact. Low side-on camera.",
+  "about": "Set 1 plants couplet, hero beat: the player's buggy runs through three small mushrooms on alpine 7 at (461 to 469, -243 to -248); each stalk bends about 69 degrees as the body pushes through (measured on v26.12.1012), the buggy is popped upward, and the stalks spring back with one back-swing. The spiral skydeck stands behind. Real slow motion (0.3) through the contact. Low camera.",
   "world": {
     "planet": "alpine",
     "seed": 7,
@@ -13,7 +13,7 @@
       "bots.count": 0
     }
   },
-  "timeOfDay": 12.0,
+  "timeOfDay": 8.0,
   "resolution": "3840x2160",
   "fps": 30,
   "duration": 9.0,
@@ -59,12 +59,12 @@
         "bot": "player",
         "place": {
           "at": [
-            -321,
-            -636.5
+            431.9,
+            -223.7
           ],
           "face": [
-            -250,
-            -635.5
+            480,
+            -255.4
           ],
           "speed": 12
         }
@@ -78,8 +78,8 @@
       {
         "t": 0,
         "position": {
-          "x": -289,
-          "z": -643,
+          "x": 452,
+          "z": -257,
           "up": 0.6
         },
         "aim": [
@@ -87,14 +87,14 @@
           0.6,
           0
         ],
-        "fov": 40,
+        "fov": 44,
         "ease": "inOut"
       },
       {
         "t": 4,
         "position": {
-          "x": -286.5,
-          "z": -642.5,
+          "x": 455,
+          "z": -257.5,
           "up": 0.5
         },
         "aim": [
@@ -102,7 +102,7 @@
           0.7,
           0
         ],
-        "fov": 38
+        "fov": 40
       }
     ]
   }
