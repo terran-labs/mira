@@ -36,8 +36,9 @@ Lanes run their own tests; the Orchestrator owns combined acceptance. Heavy jobs
 allows three at once machine-wide. Always call it by the trunk path,
 `/Users/vtn/dev/Syn3h/tools/heavy.sh`, never a worktree copy: only the trunk's carries the time
 limit, the reaping of a finished job's leftovers and the priority lane (`MIRA_HEAVY_PRIORITY=1`,
-for release-path jobs, and for the weekly video's renders when they need it, by the owner on
-11 December 2026; nothing else), and a waiter on an old copy does not honour the lane (26 November
+for release-path jobs, and for a weekly video render the owner has specifically asked to
+prioritise, in the coordinator's thread or the weekly video thread, 11 December 2026; nothing
+else), and a waiter on an old copy does not honour the lane (26 November
 2026). `tools/heavy.sh status` shows holders, ages and waiters without taking a slot.
 Every job is stopped after 30 minutes unless it sets `MIRA_HEAVY_TIMEOUT_S`: a production-tier run
 (the full browser set, the 5x6 performance matrix) sets its own, for example 3600, or it is cut
