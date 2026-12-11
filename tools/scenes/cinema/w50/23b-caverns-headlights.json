@@ -1,6 +1,6 @@
 {
-  "name": "w50-23-caverns",
-  "about": "Set 1 caverns couplet: 'I dug a bunch of caverns underneath the hills this week / Bring your headlights, it's too dark in there for hide and seek'. A buggy drives through volcanic 7's cavern on its headlights toward the daylight at the mouth; it comes at the camera out of the dark on its headlights, beams lighting the tunnel walls, then the camera turns with it, stops inside the mouth and lets it go. Beta v26.12.1012.",
+  "name": "w50-23b-caverns-behind",
+  "about": "Set 1 caverns couplet: 'I dug a bunch of caverns underneath the hills this week / Bring your headlights, it's too dark in there for hide and seek'. The camera rides behind a buggy deep inside volcanic 7's cavern, its headlights lighting the tunnel walls, as it climbs toward the daylight at the mouth and drives out; the camera eases back to let it go. Fix build, beta.",
   "world": {
     "planet": "volcanic",
     "seed": 7,
@@ -16,8 +16,9 @@
   "quality": 5,
   "motionBlur": false,
   "camera": {
-    "type": "track",
+    "type": "follow",
     "subject": 0,
+    "frame": "heading",
     "safety": {
       "ground": true,
       "liquid": true,
@@ -26,60 +27,46 @@
     "keys": [
       {
         "t": 0,
-        "position": [
-          268.5,
-          75.9,
-          -886.9
+        "offset": [
+          0.5,
+          1.5,
+          5.0
         ],
         "aim": [
           0,
-          0.6,
-          0
+          0.9,
+          -12
         ],
-        "fov": 42
+        "fov": 50,
+        "ease": "inOut"
       },
       {
-        "t": 3.6,
-        "position": [
-          270.0,
-          75.9,
-          -886.9
-        ],
-        "aim": [
-          0,
-          0.7,
-          0
-        ],
-        "fov": 42
-      },
-      {
-        "t": 6.2,
-        "position": [
-          280.21,
-          75.8,
-          -887.9
-        ],
-        "aim": [
-          0,
-          0.8,
-          0
-        ],
-        "fov": 42,
-        "ease": "out"
-      },
-      {
-        "t": 9.0,
-        "position": [
-          282.21,
-          75.84,
-          -887.49
+        "t": 6.0,
+        "offset": [
+          0.5,
+          1.6,
+          5.5
         ],
         "aim": [
           0,
           1.0,
-          0
+          -12
         ],
-        "fov": 40
+        "fov": 50
+      },
+      {
+        "t": 9.0,
+        "offset": [
+          0.4,
+          2.2,
+          9.5
+        ],
+        "aim": [
+          0,
+          1.0,
+          -14
+        ],
+        "fov": 46
       }
     ]
   },
