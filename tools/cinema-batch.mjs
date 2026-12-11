@@ -52,7 +52,7 @@ export function readArgs(argv) {
   return { shots, pass, jobs, port }
 }
 /** cinema.mjs flags that take no value. */
-const VALUELESS = new Set(['--draft', '--film', '--no-stills', '--no-blur', '--matte', '--no-lens', '--force', '--check'])
+const VALUELESS = new Set(['--draft', '--film', '--no-stills', '--no-blur', '--matte', '--no-lens', '--force', '--check', '--no-take'])
 
 /** Scene files from paths: a scene, a film ({ "shots": [...] }, relative to it) or a folder of scenes. */
 export async function expandShots(paths) {

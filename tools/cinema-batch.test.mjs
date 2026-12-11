@@ -26,3 +26,9 @@ test('a film file lists shots relative to itself, and a folder gives its scenes 
     assert.deepEqual(await expandShots([join(dir, 'w')]), [join(dir, 'w', 'a.json'), join(dir, 'w', 'b.json')])
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
+
+test('a take flag that takes no value does not swallow the scene after it', () => {
+  const a = readArgs(['--no-take', 'a.json', '--replay', 't.take.json.gz', 'b.json'])
+  assert.deepEqual(a.shots, ['a.json', 'b.json'])
+  assert.deepEqual(a.pass, ['--no-take', '--replay', 't.take.json.gz'])
+})
