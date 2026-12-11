@@ -40,6 +40,8 @@
  *               this scene's camera, lens and time ramp (tools/lib/cinema-take.mjs)
  *   --no-take   do not write the take; by default every run that is not a replay writes one,
  *               <film>.take.json.gz, beside its record
+ *   --matte     also write a subject matte clip and per-frame boxes (a scene's "matte"; issue 619)
+ *   --no-lens   ignore the scene's lens (depth of field; issue 619)
  *
  * How a frame is made. Chrome runs headed on the real GPU (a software adapter is refused). The
  * game opens with ?capture=1, enters its world and settles on the browser's own clock: shaders
@@ -66,6 +68,7 @@ import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
 // Takes (issue 619): record every capture's vehicles, replay one with another camera.
 import { drawnDifference, readTake, replayScene, writeTake } from './lib/cinema-take.mjs'
 import { ACCUMULATION_PARAMS, ENCODERS, applyAxes, axesAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
+import { LENS_MIN_SUBFRAMES, apertureSamples, blendFocus, lensAt, lensCleanliness, subjectBoxes } from './lib/cinema-lens.mjs'
 
 const FFMPEG = process.env.FFMPEG ?? '/opt/homebrew/bin/ffmpeg'
 // The same Chrome as tools/showcase.mjs: WebGPU on Metal, never throttled in the background.
@@ -80,7 +83,7 @@ let server = null, ffmpeg = null, browser = null, sink = null, served = null
 const base = () => typeof options.url === 'string' ? options.url : served
 const stopServer = () => { if (server && server.exitCode === null) server.kill('SIGTERM') }
 const stopFfmpeg = () => { if (ffmpeg && ffmpeg.exitCode === null && ffmpeg.signalCode === null) ffmpeg.kill('SIGTERM') }
-process.on('exit', () => { stopFfmpeg(); stopServer() })
+process.on('exit', () => { stopFfmpeg(); stopServer(); try { if (matteFfmpeg?.exitCode === null) matteFfmpeg.kill('SIGTERM') } catch { /* not started */ } })
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => {
     console.error(`cinema: ${signal}, stopping`)
@@ -124,7 +127,7 @@ function within(promise, ms, what) {
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'replay', 'no-take'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'replay', 'no-take', 'matte', 'no-lens'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
@@ -155,6 +158,13 @@ if (options.frames !== undefined) {
   if (!Number.isInteger(n) || n < 1) throw new Error('--frames takes a whole number')
   scene.frames = Math.min(scene.frames, n)
 }
+// --- issue 619: the lens needs sub-frames to average; a matte can come with any take ---
+if (options['no-lens']) scene.lens = null
+if (options.matte) scene.matte ??= { creatures: true }
+const lensWarnings = []
+if (scene.lens && !scene.blur) { lensWarnings.push('the scene\'s lens is ignored: depth of field needs sub-frames (motion blur, or --subframes 16 or more)'); scene.lens = null }
+else if (scene.lens && scene.blur.subframes < LENS_MIN_SUBFRAMES) lensWarnings.push(`only ${scene.blur.subframes} sub-frames for the lens: out-of-focus areas will show separate copies; use ${LENS_MIN_SUBFRAMES} or more`)
+// --- end issue 619 ---
 const channel = typeof options.channel === 'string' ? options.channel : scene.channel ?? 'production'
 if (channel !== 'production' && channel !== 'beta') throw new Error('--channel takes production or beta')
 const encoder = typeof options.encoder === 'string' ? options.encoder : draft ? 'hevc_videotoolbox' : 'prores_ks'
@@ -166,6 +176,9 @@ const runTag = Date.now().toString(36)
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')
 const baseName = `${scene.name}-${stamp}${draft ? '-draft' : ''}${scene.blur ? `-blur${scene.blur.subframes}` : ''}`
 const output = join(outDir, `${baseName}.${ENCODERS[encoder].ext}`)
+// Issue 619: the matte clip and its boxes, beside the film.
+const matteOutput = scene.matte ? join(outDir, `${baseName}-matte.${ENCODERS[encoder].ext}`) : null
+const boxesOutput = scene.matte ? join(outDir, `${baseName}-boxes.json`) : null
 const steps = frameSteps(scene.fps, scene.blur)
 const hashAt = new Set(hashedFrames(scene.frames))
 const t0 = Date.now()
@@ -228,6 +241,28 @@ function onFrame(socket, frame) {
   if (backlog <= QUEUE_FRAMES) reply()
   else held.push(reply)
 }
+
+// --- issue 619: the matte sink, one byte a pixel, each frame's boxes sent as text just before it ---
+let matteFfmpeg = null, matteDone = null, matteError = ''
+const matteBoxes = []
+let matteReceived = 0, matteBoxesPending = null
+function startMatteFfmpeg() {
+  matteFfmpeg = spawn(FFMPEG, encoderArgs({ width: scene.width, height: scene.height, fps: scene.fps, output: matteOutput, encoder, input: 'gray' }), { stdio: ['pipe', 'ignore', 'pipe'] })
+  matteFfmpeg.stderr.on('data', (d) => { matteError += d })
+  matteFfmpeg.stdin.on('error', (e) => { matteError += `\nstdin: ${e.message}` })
+  matteDone = new Promise((ok, fail) => matteFfmpeg.on('close', (code, signal) => code === 0 ? ok() : fail(new Error(`matte ffmpeg exited ${code ?? signal}: ${matteError.trim().slice(0, 800)}`))))
+  matteDone.catch(() => {})
+}
+function onMatte(socket, data, binary) {
+  if (!binary) { matteBoxesPending = JSON.parse(String(data)); return }
+  if (data.length !== scene.width * scene.height) { socket.send(`error matte ${matteReceived}: ${data.length} bytes, expected ${scene.width * scene.height}`); return }
+  matteBoxes.push(subjectBoxes(matteReceived, scene.fps, matteBoxesPending ?? [], scene.crops))
+  matteBoxesPending = null
+  matteReceived++
+  // Answered once ffmpeg has the bytes: the matte is small, and the page waits on it alongside the frame.
+  matteFfmpeg.stdin.write(data, () => socket.send('ok'))
+}
+// --- end issue 619 ---
 
 /* eslint-disable no-undef */
 // --- in-page steps -------------------------------------------------------------------------
@@ -346,7 +381,7 @@ async function beginShot({ scene, steps, take }) {
  * in flight). Progress goes out as console lines the tool reads; the tool can stop it with
  * __cinema.abort.
  */
-async function recordShot({ frames, steps, sink, every, trace, timeScale, fps }) {
+async function recordShot({ frames, steps, sink, every, trace, timeScale, fps, lens, lensSamples, matte }) {
   // Slow motion (scene timeScale): a recorded frame's steps are scaled by the time scale at that
   // point in the film, so it advances simulation time by scale / fps; the shutter, a share of the
   // frame, covers that share of the scaled time. The same linear keys as cinema-scene.mjs timeScaleAt.
@@ -378,6 +413,34 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps })
     socket.send(pixels)
   })
   let sending = null
+  // Issue 619: the lens for each sub-frame, the subjects for the matte and the matte's own socket.
+  const V = s.game.camera.position.constructor
+  const subjectOf = (who) => who === 'player' ? s.player?.object : s.bots.vehicles[who]?.object
+  const metres = (f, camera) => {
+    if (typeof f === 'number') return f
+    const at = Array.isArray(f) ? new V(f[0], f[1], f[2]) : subjectOf(f.subject)?.getWorldPosition(new V())
+    return at ? at.sub(camera.getWorldPosition(new V())).dot(camera.getWorldDirection(new V())) : 1e6
+  }
+  const lensFor = (k) => {
+    if (!lens) return undefined
+    const L = window.__cinemaLensAt(lens.keys, (cin.shotMs + steps[k].dtMs) / 1000)
+    return { sample: lensSamples[k], fStop: L.fStop, sensorMm: lens.sensorMm, focus: (camera) => window.__cinemaBlendFocus(metres(L.focus.a, camera), metres(L.focus.b, camera), L.focus.u) }
+  }
+  const subjects = () => [['player', s.player], ...s.bots.vehicles.map((b, i) => [`bot${i}`, b])]
+    .filter(([, v]) => v?.object).map(([id, v]) => ({ object: v.object, id, kind: 'vehicle' }))
+  const matteMid = Math.floor(steps.length / 2)
+  let matteSocket = null, matteAnswer = null
+  if (matte) {
+    matteSocket = new WebSocket(sink + '/matte')
+    matteSocket.binaryType = 'arraybuffer'
+    await new Promise((ok, fail) => { matteSocket.onopen = ok; matteSocket.onerror = () => fail(new Error('The matte sink did not answer')) })
+    matteSocket.onmessage = (m) => { const a = matteAnswer; matteAnswer = null; a?.(String(m.data)) }
+  }
+  const sendMatte = (frame) => new Promise((ok, fail) => {
+    matteAnswer = (reply) => reply === 'ok' ? ok() : fail(new Error(reply.replace(/^error /, '')))
+    matteSocket.send(JSON.stringify(frame.boxes))
+    matteSocket.send(frame.pixels)
+  })
   try {
     for (let index = 0; index < frames; index++) {
       if (cin.abort) throw new Error(cin.abort)
@@ -391,7 +454,8 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps })
         }
         // Analogue controls (scene axes): into the player's Input.external, the path the touch sticks use.
         if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, window.__cinemaAxesAt(cin.axes, cin.shotMs / 1000))
-        if (!c.step(dtMs, { grab: true, jitter: st.jitter, frameStart: k === 0 })) throw new Error(`frame ${index}: the world was not drawn`)
+        if (!c.step(dtMs, { grab: true, jitter: st.jitter, frameStart: k === 0, lens: lensFor(k), matte: matte && k === matteMid ? subjects : undefined })) throw new Error(`frame ${index}: the world was not drawn`)
+        if (index === 0 && k === 0 && lens) console.log('cinema:lens ' + JSON.stringify(s.game.captureLensView))
         // --trace N: every sub-frame of frame N. --trace N-M: the first sub-frame of each frame N to M.
         if (index >= trace[0] && index <= trace[1] && (trace[0] === trace[1] || k === 0)) {
           const r = (v) => [v.x, v.y, v.z].map((n) => n.toFixed(3)).join(' ')
@@ -409,6 +473,7 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps })
       const frame = await c.frame('rgb')
       const d = wall()
       if (frame.width !== s.game.canvas.width || frame.height !== s.game.canvas.height) throw new Error(`frame ${index} came back ${frame.width} x ${frame.height}`)
+      if (matte) { const m = await s.game.captureMatte(); await sendMatte(m) }
       if (sending) await sending
       const e = wall()
       sending = send(frame.pixels)
@@ -422,6 +487,7 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps })
     // The shot is over: every axis goes back to the player.
     if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, {})
     socket.close()
+    matteSocket?.close()
   }
   return { width: s.game.canvas.width, height: s.game.canvas.height, phases }
 }
@@ -436,7 +502,10 @@ try {
   await mkdir(outDir, { recursive: true })
   sink = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: frameBytes + 1024 })
   await new Promise((ok, fail) => { sink.once('listening', ok); sink.once('error', fail) })
-  sink.on('connection', (socket) => socket.on('message', (data, binary) => { if (binary) onFrame(socket, data) }))
+  sink.on('connection', (socket, request) => {
+    if (request.url === '/matte') socket.on('message', (data, binary) => onMatte(socket, data, binary)) // issue 619
+    else socket.on('message', (data, binary) => { if (binary) onFrame(socket, data) })
+  })
   const sinkUrl = `ws://127.0.0.1:${sink.address().port}`
   // What is filmed, stated before anything renders (the owner, 10 December 2026): a served dist/
   // must be built from a committed checkout whose shipped version the ledgers name; a running game
@@ -499,6 +568,7 @@ try {
     ...(scene.blur ? ACCUMULATION_PARAMS : {}),
     ...scene.params,
   }
+  for (const w of lensWarnings) log(`warning: ${w}`)
   const missing = await page.evaluate(setParams, look)
   if (missing.length) log(`not in this build, skipped: ${missing.join(', ')}`)
   record.params = look
@@ -523,7 +593,7 @@ try {
 
   // The analogue controls' functions, by their source, so the page runs exactly what cinema-scene.mjs tests.
   // Installed before the shot begins: a scene lead applies them inside the preroll.
-  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}`), 30000, 'Installing the analogue controls')
+  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}`), 30000, 'Installing the analogue controls and the lens')
   const prerollStart = Date.now()
   // Take (issue 619): what a recorded take keeps to be replayed later, or the take to replay.
   const take = replayTake ? { replay: replayTake, meta: null }
@@ -541,22 +611,40 @@ try {
   log(`capture began; ${scene.prerollFrames} preroll frames in ${((Date.now() - prerollStart) / 1000).toFixed(1)} s (${shot.fresh} pipelines built in them, ${shot.waitedMs} ms waited for terrain and shaders)${shot.hooks.length ? `; started ${shot.hooks.join(', ')}` : ''}`)
 
   startFfmpeg()
+  if (scene.matte) startMatteFfmpeg()
   const recordStart = Date.now()
   const progress = (text) => {
     const p = JSON.parse(text), spent = (Date.now() - recordStart) / 1000, each = spent / p.done
     log(`frame ${p.done}/${scene.frames}: ${(each * 1000).toFixed(0)} ms a frame (${breakdown(p, p.done)}), about ${Math.round(each * (scene.frames - p.done))} s to go; load ${load()}`)
   }
-  page.on('console', (m) => { const t = m.text(); if (t.startsWith('cinema:progress ')) progress(t.slice(16)); else if (t.startsWith('cinema:trace ')) log(t.slice(7)) })
+  page.on('console', (m) => {
+    const t = m.text()
+    if (t.startsWith('cinema:progress ')) progress(t.slice(16))
+    else if (t.startsWith('cinema:trace ')) log(t.slice(7))
+    else if (t.startsWith('cinema:lens ')) { // issue 619: how big the blur is and what count makes it clean
+      const v = JSON.parse(t.slice(12)), c = v && lensCleanliness(v.infinityBlurPx, steps.length)
+      if (v) { record.lens = { ...v, ...c }; log(`lens: ${v.focalMm.toFixed(1)} mm, pupil ${(v.pupilM * 1000).toFixed(1)} mm, focus ${v.focusM.toFixed(2)} m; a point at infinity blurs ${c.blurPx.toFixed(1)} px across, copies about ${c.gapPx.toFixed(1)} px apart at ${steps.length} sub-frames; about ${c.cleanSubframes} would melt them`) }
+    }
+  })
   // A WebGPU error mid-shot means a frame may be stale: stop the recording rather than keep it.
   const watch = setInterval(() => { if (errors.gpu.length) page.evaluate((m) => { window.__cinema.abort = m }, `WebGPU error while recording: ${errors.gpu[0]}`).catch(() => {}) }, 1000)
   let shotResult
   // Generous: a minute for each sub-frame of each frame, and ten more, on the most loaded machine.
-  try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: traceRange(options.trace), timeScale: scene.timeScale, fps: scene.fps }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
+  try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: traceRange(options.trace), timeScale: scene.timeScale, fps: scene.fps,
+    lens: scene.lens, lensSamples: scene.lens ? apertureSamples(steps.length, scene.lens.bokeh, scene.random) : null, matte: scene.matte }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
   finally { clearInterval(watch) }
   if (errors.gpu.length) throw new Error(`${errors.gpu.length} WebGPU errors while recording, first: ${errors.gpu[0]}`)
   if (received !== scene.frames) throw new Error(`the sink received ${received} of ${scene.frames} frames`)
   ffmpeg.stdin.end()
   await within(ffmpegDone, 600000, 'ffmpeg finishing the film')
+  if (scene.matte) { // issue 619
+    if (matteReceived !== scene.frames) throw new Error(`the matte sink received ${matteReceived} of ${scene.frames} mattes`)
+    matteFfmpeg.stdin.end()
+    await within(matteDone, 600000, 'ffmpeg finishing the matte')
+    await writeFile(boxesOutput, JSON.stringify({ width: scene.width, height: scene.height, fps: scene.fps, crops: scene.crops, levels: { vehicle: 255, creature: 128 }, frames: matteBoxes }) + '\n')
+    record.matte = { film: matteOutput, boxes: boxesOutput }
+    log(`matte ${matteOutput}, boxes ${boxesOutput}`)
+  }
   record.recordSeconds = Math.round((Date.now() - recordStart) / 100) / 10
   record.msPerFrame = Math.round(record.recordSeconds * 1000 / scene.frames)
   record.phaseMsPerFrame = Object.fromEntries(Object.entries(shotResult.phases).map(([k, v]) => [k, Math.round(v / scene.frames * 10) / 10]))
@@ -604,6 +692,7 @@ try {
     stopFfmpeg()
     await within(new Promise((ok) => { if (ffmpeg.exitCode !== null || ffmpeg.signalCode !== null) ok(); else ffmpeg.once('close', ok) }), 10000, 'ffmpeg stopping').catch(() => {})
     await rm(output, { force: true })
+    if (matteFfmpeg) { if (matteFfmpeg.exitCode === null) matteFfmpeg.kill('SIGTERM'); await rm(matteOutput, { force: true }) } // issue 619
     if (ffmpegError.trim()) console.error(`ffmpeg said: ${ffmpegError.trim().slice(0, 800)}`)
     console.error(`removed the partial film ${output}`)
   }
