@@ -472,6 +472,8 @@ export abstract class Vehicle implements System {
         this.flipReadyFor = canFlipNow ? this.flipReadyFor + dt : 0
       }
     }
+    // Take hook (issue 619, core/captureTake.ts): a capture records these controls, or a replay sets them.
+    this.game.captureTake?.input(this)
     this.body.resetForces(true)
     this.body.resetTorques(true)
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing

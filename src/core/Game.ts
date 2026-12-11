@@ -49,6 +49,7 @@ import { thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
 import { advanceCaptureClock, beginCaptureClock, capturing, endCaptureClock, enterCaptureStep, leaveCaptureStep } from './clock'
 import type { CapturedFrame, FrameGrabber } from './captureFrame'
+import type { Vehicle } from '../vehicles/Vehicle'
 
 /**
  * Phase-locked frame-rate pacer for `gfx.frameCap`.
@@ -700,6 +701,12 @@ export class Game {
   captureHidesMarkers = true
   /** The frame grabber's module, loaded only when a capture begins (not in the first bundle). */
   private grabberModule: typeof import('./captureFrame') | null = null
+  /**
+   * Take hook (issue 619; captureTake.ts, loaded on first use): a recorder or a replay of a take
+   * while a capture runs. Every vehicle calls `input` in its fixed step before applying forces, and
+   * the loop calls `afterPhysics` right after the world steps. Null in play; endCapture clears it.
+   */
+  captureTake: { input(vehicle: Vehicle): void; afterPhysics(): void } | null = null
 
   /** True while a capture owns the loop (beginCapture to endCapture). */
   get capturing(): boolean { return this.captureLoop !== null }
@@ -890,6 +897,8 @@ export class Game {
     if (!loop) return
     this.captureLoop = null
     this.captureEnded = reason
+    // Take hook (issue 619): a recording or replay never outlives its capture.
+    this.captureTake = null
     loop.unlisten()
     endCaptureClock()
     try { loop.grabber?.dispose() } catch { /* The clocks are back; nothing else to restore. */ }
@@ -1012,6 +1021,8 @@ export class Game {
       const physicsStep = longFrames.start()
       const stepStart = profile ? performance.now() : 0
       stepPhysicsWorld(this.world)
+      // Take hook (issue 619): record every body, or put recorded ones back, before anything reads them.
+      this.captureTake?.afterPhysics()
       if (profile) profile.add(Phase.Physics, performance.now() - stepStart)
       longFrames.end('Physics step', physicsStep)
       if (longFrames.tracing) this.traceSystems(this.postPhysicsSystems, 'postPhysics', FIXED_DT, 0, profile)

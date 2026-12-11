@@ -36,6 +36,10 @@
  *   --compare   a previous run's .json: report whether this run's hashed frames match it
  *   --trace N   log the player's and every bot's drawn and physics position at each sub-frame of
  *               recorded frame N; N-M logs the first sub-frame of each frame from N to M
+ *   --replay    a take file to replay (as a scene's "replay"): the same moment again, filmed with
+ *               this scene's camera, lens and time ramp (tools/lib/cinema-take.mjs)
+ *   --no-take   do not write the take; by default every run that is not a replay writes one,
+ *               <film>.take.json.gz, beside its record
  *
  * How a frame is made. Chrome runs headed on the real GPU (a software adapter is refused). The
  * game opens with ?capture=1, enters its world and settles on the browser's own clock: shaders
@@ -59,6 +63,8 @@ import { tsImport } from 'tsx/esm/api'
 import { WebSocketServer } from 'ws'
 import { parseArgs } from './lib/showcase-scenes.mjs'
 import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
+// Takes (issue 619): record every capture's vehicles, replay one with another camera.
+import { drawnDifference, readTake, replayScene, writeTake } from './lib/cinema-take.mjs'
 import { ACCUMULATION_PARAMS, ENCODERS, applyAxes, axesAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 
 const FFMPEG = process.env.FFMPEG ?? '/opt/homebrew/bin/ffmpeg'
@@ -118,11 +124,19 @@ function within(promise, ms, what) {
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'replay', 'no-take'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
-const rawScene = JSON.parse(await readFile(scenePath, 'utf8'))
+let rawScene = JSON.parse(await readFile(scenePath, 'utf8'))
+// A replay (issue 619): the recording's scene, with this scene's camera, lens and timing over it.
+const replayFile = typeof options.replay === 'string' ? resolve(options.replay) : typeof rawScene.replay === 'string' ? resolve(scenePath, '..', rawScene.replay) : null
+const replayTake = replayFile ? await readTake(replayFile) : null
+if (replayTake) {
+  const { scene: merged, ignored } = replayScene(rawScene, replayTake.meta.scene)
+  if (ignored.length) console.log(`cinema: a replay keeps the recording's ${ignored.join(', ')}; this scene's are not used`)
+  rawScene = merged
+}
 if (options['open-gate'] !== undefined) rawScene.openGate = options['open-gate']
 if (options.film) rawScene.film = true
 let scene = readScene(rawScene)
@@ -266,7 +280,7 @@ async function settle({ quiet, max }) {
  * then take the loop, put the player where the scene says, and run the fixed preroll. The camera
  * path and the bot timeline start together at the first recorded frame.
  */
-async function beginShot({ scene, steps }) {
+async function beginShot({ scene, steps, take }) {
   const s = window.mira, c = s.capture
   const count = typeof scene.bots?.bots === 'number' ? scene.bots.bots : Number(s.params.get('bots.count')?.value ?? 0)
   if (typeof s.bots.setCapture === 'function' && !s.bots.capturing) s.bots.setCapture({ count, kinds: scene.bots?.kinds })
@@ -298,6 +312,9 @@ async function beginShot({ scene, steps }) {
   // t 0 places are in the world when frame 0 is drawn (without this the camera of frame 0 aimed at
   // bots not yet placed). Every cue is 20 ms early, which no shot can show.
   if (scene.bots && typeof s.bots?.choreo?.play === 'function') { await s.bots.choreo.play(scene.bots, { at: at - 0.02 }); hooks.push('bots.choreo.play') }
+  // Take (issue 619): record every vehicle from the first step, or replay a take, lined up on the timeline's start.
+  let takeStart = null
+  if (take && typeof c.take === 'function') { takeStart = await c.take({ replay: take.replay, timelineAt: at, meta: take.meta }); hooks.push(take.replay ? 'capture.take (replay)' : 'capture.take (record)') }
   // A fixed number of preroll steps, so every run steps alike; after each, the wall clock waits (no
   // stepping) for terrain the camera asked for and shaders being built, so neither arrives mid-shot.
   const wall = window.__cinemaWall
@@ -320,7 +337,7 @@ async function beginShot({ scene, steps }) {
     while (busy() && wall() - start < 10000) await new Promise((ok) => setTimeout(ok, 20))
     waitedMs += wall() - start
   }
-  return { drawn, fresh, waitedMs: Math.round(waitedMs), hooks, canvas: [s.game.canvas.width, s.game.canvas.height] }
+  return { drawn, fresh, waitedMs: Math.round(waitedMs), hooks, takeStart, canvas: [s.game.canvas.width, s.game.canvas.height] }
 }
 
 /**
@@ -384,6 +401,8 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps })
         }
         cin.shotMs += dtMs
       }
+      // Take (issue 619): where every vehicle is drawn in this frame, for comparing runs.
+      c.takeSample?.()
       const b = wall()
       if (device) await device.queue.onSubmittedWorkDone()
       const g = wall()
@@ -506,9 +525,19 @@ try {
   // Installed before the shot begins: a scene lead applies them inside the preroll.
   await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}`), 30000, 'Installing the analogue controls')
   const prerollStart = Date.now()
-  const shot = await within(page.evaluate(beginShot, { scene, steps }), 600000, 'Beginning the shot')
+  // Take (issue 619): what a recorded take keeps to be replayed later, or the take to replay.
+  const take = replayTake ? { replay: replayTake, meta: null }
+    : options['no-take'] ? null : { replay: null, meta: { scene: rawScene, build: record.build, recorded: new Date().toISOString() } }
+  if (replayTake) {
+    record.replay = { file: replayFile, recordedFrom: replayTake.meta.build ?? null, steps: replayTake.steps, keys: replayTake.keys }
+    const was = replayTake.meta.build?.commit, now = record.build?.commit
+    if (was && now && was !== now) log(`warning: the take was recorded at ${String(was).slice(0, 9)}, this build is ${String(now).slice(0, 9)}; vehicles follow the take, the rest is this build's`)
+  }
+  const shot = await within(page.evaluate(beginShot, { scene, steps, take }), 600000, 'Beginning the shot')
   record.hooks = shot.hooks
   record.prerollPipelines = shot.fresh
+  if (shot.takeStart) log(replayTake ? `replaying ${replayFile}: ${shot.takeStart.steps} steps of ${shot.takeStart.keys.join(', ')}, offset ${shot.takeStart.offset} steps` : `recording a take of ${shot.takeStart.keys.join(', ')}`)
+  else if (take) log('warning: this build has no takes (capture.take); none recorded or replayed')
   log(`capture began; ${scene.prerollFrames} preroll frames in ${((Date.now() - prerollStart) / 1000).toFixed(1)} s (${shot.fresh} pipelines built in them, ${shot.waitedMs} ms waited for terrain and shaders)${shot.hooks.length ? `; started ${shot.hooks.join(', ')}` : ''}`)
 
   startFfmpeg()
@@ -534,6 +563,22 @@ try {
   record.encoder = { name: encoder, msPerFrame: Math.round(sinkStats.encodeMs / scene.frames * 10) / 10,
     fps: Math.round(scene.frames / Math.max(1e-3, (sinkStats.lastDoneAt - sinkStats.firstWriteAt) / 1000) * 10) / 10 }
   record.loadAtEnd = load()
+  // Take (issue 619): the recorded take, written beside the record, or what the replay did.
+  const takeOut = await page.evaluate(() => window.mira.capture.takeEnd?.() ?? null)
+  if (takeOut) {
+    record.drawn = { keys: takeOut.keys, positions: takeOut.drawn }
+    if (takeOut.take) {
+      const file = join(outDir, `${baseName}.take.json.gz`)
+      const bytes = await writeTake(file, takeOut.take)
+      record.take = { file, steps: takeOut.take.steps, keys: takeOut.take.keys, bytes }
+      log(`take: ${takeOut.take.steps} steps of ${takeOut.take.keys.join(', ')}, ${(bytes / 1024).toFixed(0)} KiB, ${file}`)
+    }
+    if (takeOut.report) {
+      record.replay.report = takeOut.report
+      const r = takeOut.report
+      log(`replay: ${r.played} of ${r.steps} steps played (${r.before} held before the take, ${r.after} after it), ${r.bodies} bodies and ${r.inputs} controls set, ${r.keyframes} keyframes (${r.leavesSet} values set, ${r.leavesSkipped} not), ${r.buildMismatches} build mismatches${r.mismatchExamples.length ? ` (${r.mismatchExamples.join('; ')})` : ''}, clock offset ${r.clockOffset} s, ${r.clockMismatches} clock mismatches`)
+    }
+  }
   record.captureEnded = await page.evaluate(() => { window.mira.capture.end(); return window.mira.capture.ended ?? null })
   record.bytes = (await stat(output)).size
   if (!options['no-stills']) record.stills = await reviewStills(output, baseName, scene.frames / scene.fps)
@@ -549,6 +594,9 @@ try {
     const before = JSON.parse(await readFile(resolve(options.compare), 'utf8')).hashes ?? {}
     const same = Object.keys(hashes).filter((i) => before[i] === hashes[i]), differ = Object.keys(hashes).filter((i) => i in before && before[i] !== hashes[i])
     log(`compared with ${options.compare}: ${same.length} hashed frames the same, ${differ.length} different${differ.length ? ` (${differ.join(', ')})` : ''}`)
+    // Take (issue 619): where the two runs drew their vehicles.
+    const moved = drawnDifference(JSON.parse(await readFile(resolve(options.compare), 'utf8')).drawn, record.drawn)
+    if (moved) log(`drawn vehicles against ${options.compare}: largest difference ${moved.max.toFixed(6)} m (${moved.key}, frame ${moved.frame}) over ${moved.frames} frames of ${moved.keys.join(', ')}`)
   }
 } catch (error) {
   // No half-written film is left behind: ffmpeg stopped and waited for, then its file removed.
