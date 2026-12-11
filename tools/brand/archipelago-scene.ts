@@ -10,6 +10,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createTerrainMeshes } from '../../src/world/terrain/mesh'
 import { paletteFor } from '../../src/world/terrain/palettes'
+import { Clipmap, clipmapLayoutFor } from '../../src/world/water/clipmap'
 import { createWaterSurface } from '../../src/world/water/surface'
 import { buildBedTexture } from '../../src/world/water/bed'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
@@ -33,6 +34,8 @@ export async function capture() {
   const camera = new T.PerspectiveCamera(43, 16 / 9, 0.1, 12000)
   const recipe = planetById('archipelago')!
   for (const [id, value] of Object.entries(recipe.values)) params.set(id, value)
+  // Keep the foreground shallows clear while absorbing the distant seabed silhouette.
+  params.set('water.clarity', 3)
   const data = generateTerrain(11, settingsForRecipe(recipe))
   const heights = new HeightSampler(data)
   const ground = createTerrainMaterial()
@@ -74,21 +77,9 @@ export async function capture() {
   sea.setBed(buildBedTexture(data, 0))
   sea.setSun(dir, sun.color)
   sea.setEnvironment(scene.environment)
-  const ocean = new T.PlaneGeometry(2048, 2048, 256, 256).rotateX(-Math.PI / 2)
-  const vertices = ocean.attributes.position
-  const bed = new Float32Array(vertices.count)
-  // Concentrate vertices at the vehicles so the near wave crests remain smooth.
-  const stretch = (v: number) => Math.sign(v) * (0.08 * Math.abs(v) + 0.92 * v * v / 1024)
-  for (let i = 0; i < vertices.count; i++) {
-    const x = shore.x + stretch(vertices.getX(i))
-    const z = shore.z + stretch(vertices.getZ(i))
-    vertices.setXYZ(i, x, 0, z)
-    bed[i] = heights.heightAt(x, z)
-  }
-  ocean.setAttribute('groundHeight', new T.BufferAttribute(bed, 1))
-  const water = new T.Mesh(ocean, sea.material)
-  water.renderOrder = -2
-  scene.add(water)
+  const ocean = new Clipmap(clipmapLayoutFor(3), sea.material)
+  ocean.renderOrder = -2
+  scene.add(ocean.group)
   sea.update(0)
 
   const buggy = new MiraBuggySkin()
@@ -110,6 +101,7 @@ export async function capture() {
   scene.add(hover.object)
   camera.position.set(x + 4.7, 3.2, z - 6.1)
   camera.lookAt(x, 1.6, z + 2)
+  ocean.update(camera.position.x, camera.position.z, 0)
   islands.updateLod(camera.position)
   ground.updateRoadCamera(camera.position.x, camera.position.z)
   sky.position.copy(camera.position)
