@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, dot, float, max, min, mix, normalView, positionViewDirection, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, If, abs, attribute, dot, float, max, min, mix, normalView, positionGeometry, positionViewDirection, smoothstep, uniform, uv, vec3 } from 'three/tsl'
 import { defineParam, localizedThermals, worldSeed } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
@@ -77,6 +77,19 @@ for (let i = 0; i < 8; i++) {
   BUB_RADIUS[i] = (1 + (i % 4)) * 0.75
   BUB_WSCALE[i] = 0.12 + (i % 3) * 0.09
 }
+// Centre xyz, the planar basis (xx, xy, yy; yx is always -xy), and linear RGB.
+const PLUME_STRIDE = 9
+function plumeGeometry(records: THREE.InstancedInterleavedBuffer): THREE.InstancedBufferGeometry {
+  const plane = new THREE.PlaneGeometry()
+  const geometry = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
+  plane.dispose()
+  geometry.setAttribute('plumeCentre', new THREE.InterleavedBufferAttribute(records, 3, 0))
+  geometry.setAttribute('plumeBasis', new THREE.InterleavedBufferAttribute(records, 3, 3))
+  geometry.setAttribute('color', new THREE.InterleavedBufferAttribute(records, 3, 6))
+  geometry.instanceCount = 0
+  return geometry
+}
+
 export class ThermalPlumes implements System {
   private time = 0
   private readonly calibrated = uniform(0)
@@ -84,7 +97,12 @@ export class ThermalPlumes implements System {
   private readonly material = new THREE.MeshBasicNodeMaterial({
     color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
   })
-  private readonly mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(), this.material, 12 * Math.max(flecks, SPARKLE.count))
+  private readonly plumeData = new THREE.InstancedInterleavedBuffer(
+    new Float32Array(12 * Math.max(flecks, SPARKLE.count) * PLUME_STRIDE), PLUME_STRIDE,
+  ).setUsage(THREE.StreamDrawUsage)
+  private readonly mesh = new THREE.Mesh(plumeGeometry(this.plumeData), this.material)
+  private readonly cameraRight = uniform(new THREE.Vector3(1, 0, 0))
+  private readonly cameraUp = uniform(new THREE.Vector3(0, 1, 0))
   private readonly tint = new THREE.Color()
   private readonly bubbles = new THREE.InstancedMesh(
     new THREE.SphereGeometry(1, 12, 8),
@@ -105,6 +123,14 @@ export class ThermalPlumes implements System {
   private readonly point = new THREE.Object3D()
 
   constructor(private readonly game: Game, private readonly terrain: Terrain, private readonly sunDirection: THREE.Vector3) {
+    const centre = attribute('plumeCentre', 'vec3')
+    const basis = attribute('plumeBasis', 'vec3')
+    this.material.positionNode = Fn(() => {
+      const dx = positionGeometry.x.mul(basis.x).sub(positionGeometry.y.mul(basis.y))
+      const dy = positionGeometry.x.mul(basis.y).add(positionGeometry.y.mul(basis.z))
+      return centre.add(this.cameraRight.mul(dx)).add(this.cameraUp.mul(dy))
+    })()
+    this.material.vertexColors = true
     this.material.opacityNode = Fn(() => {
       const out = float(0).toVar()
       const local = uv().sub(0.5).toVar()
@@ -129,9 +155,6 @@ export class ThermalPlumes implements System {
       return out
     })()
     this.mesh.name = 'thermal-plumes'
-    this.mesh.setColorAt(0, steam)
-    this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
-    this.mesh.instanceColor?.setUsage(THREE.StreamDrawUsage)
     applyCurve(this.material)
     this.mesh.frustumCulled = false
     registerAcrossWater(this.mesh, 'above')
@@ -148,28 +171,21 @@ export class ThermalPlumes implements System {
 
   update(dt: number): void {
     this.time += dt
-    const active = atmosphereValue() > 0.05 && thermals.value > 0
-    if (!active && this.mesh.count === 0 && this.bubbles.count === 0) return
+    const columns = atmosphereValue() > 0.05 && thermals.value > 0 ? thermalColumns(this.terrain, worldSeed.value) : null
+    if (!columns?.length && this.mesh.geometry.instanceCount === 0 && this.bubbles.count === 0) return
     const localized = localizedThermals.value > 0
     this.calibrated.value = localized ? 1 : 0
     this.plumeGain.value = localized ? 1 : 0.23
     const camera = this.game.camera
     let count = 0
     let bubbleCount = 0
-    if (active) {
+    if (columns?.length) {
       const size = this.terrain.wrapSize
       const camX = camera.position.x, camZ = camera.position.z
-      // Precompute camera billboard orthonormal basis once per frame instead of 192x Object3D.updateMatrix().
-      const cq = camera.quaternion
-      const x2 = cq.x + cq.x, y2 = cq.y + cq.y, z2 = cq.z + cq.z
-      const xx = cq.x * x2, xy = cq.x * y2, xz = cq.x * z2
-      const yy = cq.y * y2, yz = cq.y * z2, zz = cq.z * z2
-      const wx = cq.w * x2, wy = cq.w * y2, wz = cq.w * z2
-      const bx0 = 1 - (yy + zz), bx1 = xy + wz, bx2 = xz - wy
-      const by0 = xy - wz, by1 = 1 - (xx + zz), by2 = yz + wx
-      const bz0 = xz + wy, bz1 = yz - wx, bz2 = 1 - (xx + yy)
-      const meshMat = this.mesh.instanceMatrix.array as Float32Array
-      const meshCol = this.mesh.instanceColor?.array as Float32Array | undefined
+      // All quads face the game camera, including when an auxiliary camera draws this scene.
+      this.cameraRight.value.set(1, 0, 0).applyQuaternion(camera.quaternion)
+      this.cameraUp.value.set(0, 1, 0).applyQuaternion(camera.quaternion)
+      const records = this.plumeData.array
       const bubMat = this.bubbles.instanceMatrix.array as Float32Array
       const pPos = this.point.position
       const halfSize = size ? size * 0.5 : 0
@@ -185,9 +201,8 @@ export class ThermalPlumes implements System {
       const regTintR = regTint.r, regTintG = regTint.g, regTintB = regTint.b
       const steamTint = this.tint.copy(look).lerp(SPARKLE_STEAM, 0.4).lerp(SPARKLE_NIGHT, nightMix)
       const steamTintR = steamTint.r, steamTintG = steamTint.g, steamTintB = steamTint.b
-      const cols = thermalColumns(this.terrain, worldSeed.value)
-      for (let ci = 0; ci < cols.length; ci++) {
-        const c = cols[ci]
+      for (let ci = 0; ci < columns.length; ci++) {
+        const c = columns[ci]
         let x = c.x, z = c.z
         if (size) {
           const rx = x - camX, rz = z - camZ
@@ -259,15 +274,10 @@ export class ThermalPlumes implements System {
             const cosA = SP_COS_A[i], sinA = SP_SIN_A[i]
             const cr = (cCos * cosA - cSin * sinA) * size
             const sr = (cSin * cosA + cCos * sinA) * size
-            const o = count * 16
-            meshMat[o] = bx0 * cr + by0 * sr; meshMat[o + 1] = bx1 * cr + by1 * sr; meshMat[o + 2] = bx2 * cr + by2 * sr; meshMat[o + 3] = 0
-            meshMat[o + 4] = -bx0 * sr + by0 * cr; meshMat[o + 5] = -bx1 * sr + by1 * cr; meshMat[o + 6] = -bx2 * sr + by2 * cr; meshMat[o + 7] = 0
-            meshMat[o + 8] = bz0; meshMat[o + 9] = bz1; meshMat[o + 10] = bz2; meshMat[o + 11] = 0
-            meshMat[o + 12] = px; meshMat[o + 13] = py; meshMat[o + 14] = pz; meshMat[o + 15] = 1
-            if (meshCol) {
-              const c3 = count * 3
-              meshCol[c3] = tintR * light; meshCol[c3 + 1] = tintG * light; meshCol[c3 + 2] = tintB * light
-            }
+            const o = count * PLUME_STRIDE
+            records[o] = px; records[o + 1] = py; records[o + 2] = pz
+            records[o + 3] = cr; records[o + 4] = sr; records[o + 5] = cr
+            records[o + 6] = tintR * light; records[o + 7] = tintG * light; records[o + 8] = tintB * light
             count++
           }
           continue
@@ -279,15 +289,10 @@ export class ThermalPlumes implements System {
           const width = Math.sin(Math.PI * phase) * thermGain
           const ember = i % 3 === 0
           const sx = width * (ember ? 0.17 : 0.7), sy = width * (ember ? 0.26 : 2.1)
-          const o = count * 16
-          meshMat[o] = bx0 * sx; meshMat[o + 1] = bx1 * sx; meshMat[o + 2] = bx2 * sx; meshMat[o + 3] = 0
-          meshMat[o + 4] = by0 * sy; meshMat[o + 5] = by1 * sy; meshMat[o + 6] = by2 * sy; meshMat[o + 7] = 0
-          meshMat[o + 8] = bz0; meshMat[o + 9] = bz1; meshMat[o + 10] = bz2; meshMat[o + 11] = 0
-          meshMat[o + 12] = pPos.x + offX; meshMat[o + 13] = pPos.y; meshMat[o + 14] = pPos.z + offZ; meshMat[o + 15] = 1
-          if (meshCol) {
-            const c3 = count * 3
-            meshCol[c3] = col.r; meshCol[c3 + 1] = col.g; meshCol[c3 + 2] = col.b
-          }
+          const o = count * PLUME_STRIDE
+          records[o] = pPos.x + offX; records[o + 1] = pPos.y; records[o + 2] = pPos.z + offZ
+          records[o + 3] = sx; records[o + 4] = 0; records[o + 5] = sy
+          records[o + 6] = col.r; records[o + 7] = col.g; records[o + 8] = col.b
           count++
         }
       }
@@ -299,17 +304,12 @@ export class ThermalPlumes implements System {
       this.bubbles.instanceMatrix.addUpdateRange(0, bubbleCount * 16)
       this.bubbles.instanceMatrix.needsUpdate = true
     }
-    this.mesh.count = count
+    this.mesh.geometry.instanceCount = count
     this.mesh.visible = count > 0
     if (count) {
-      this.mesh.instanceMatrix.clearUpdateRanges()
-      this.mesh.instanceMatrix.addUpdateRange(0, count * 16)
-      this.mesh.instanceMatrix.needsUpdate = true
-      if (this.mesh.instanceColor) {
-        this.mesh.instanceColor.clearUpdateRanges()
-        this.mesh.instanceColor.addUpdateRange(0, count * 3)
-        this.mesh.instanceColor.needsUpdate = true
-      }
+      this.plumeData.clearUpdateRanges()
+      this.plumeData.addUpdateRange(0, count * PLUME_STRIDE)
+      this.plumeData.needsUpdate = true
     }
   }
 
@@ -328,7 +328,6 @@ export class ThermalPlumes implements System {
     this.bubbles.material.dispose()
     unregisterAcrossWater(this.mesh)
     this.mesh.removeFromParent()
-    this.mesh.dispose()
     this.mesh.geometry.dispose()
     this.material.dispose()
   }
