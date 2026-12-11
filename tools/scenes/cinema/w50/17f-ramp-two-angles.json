@@ -1,0 +1,243 @@
+{
+  "name": "w50-17f-ramp-two-angles",
+  "about": "Bots couplet (owner, cut 12: follow them up the ramp, then a different angle for an expansive jump): the pair on archipelago 7's launch ramp (scene 17), already rolling on frame one; shot A follows them up the ramp, a hard cut at the lip to shot B, a wide side angle 40 m off for the flight and the landing on the strip. Beta v26.12.1100 bots (no #596 fix).",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0
+    }
+  },
+  "timeOfDay": 6.107,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 8.5,
+  "preroll": 4,
+  "quality": 5,
+  "motionBlur": false,
+  "camera": {
+    "shots": [
+      {
+        "at": 0,
+        "type": "track",
+        "subject": 0,
+        "keys": [
+          {
+            "t": 0,
+            "position": {
+              "x": 924.7,
+              "z": 147.4,
+              "up": 5
+            },
+            "aim": [
+              0,
+              1,
+              0
+            ],
+            "fov": 46,
+            "ease": "in"
+          },
+          {
+            "t": 4.5,
+            "position": {
+              "x": 948.8,
+              "z": 200.2,
+              "up": 9
+            },
+            "aim": [
+              0,
+              1,
+              0
+            ],
+            "fov": 46
+          },
+          {
+            "t": 5.3999999999999995,
+            "position": {
+              "x": 950.5,
+              "z": 214.0,
+              "up": 9.5
+            },
+            "aim": [
+              0,
+              1,
+              0
+            ],
+            "fov": 46
+          }
+        ]
+      },
+      {
+        "at": 5.3999999999999995,
+        "type": "track",
+        "subject": 0,
+        "keys": [
+          {
+            "t": 0,
+            "position": {
+              "x": 994.0,
+              "z": 236.0,
+              "up": 3.0
+            },
+            "aim": [
+              0,
+              1.0,
+              0
+            ],
+            "fov": 50,
+            "ease": "inOut"
+          },
+          {
+            "t": 6.2,
+            "position": {
+              "x": 996.0,
+              "z": 246.0,
+              "up": 3.4
+            },
+            "aim": [
+              0,
+              0.8,
+              0
+            ],
+            "fov": 46
+          }
+        ]
+      }
+    ]
+  },
+  "bots": {
+    "bots": 2,
+    "kinds": [
+      "buggy",
+      "buggy"
+    ],
+    "end": 11.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1
+        ],
+        "place": [
+          {
+            "at": [
+              925.3,
+              168.8
+            ],
+            "face": [
+              949.0,
+              226.1
+            ],
+            "speed": 13.3
+          },
+          {
+            "at": [
+              922.1,
+              168.0
+            ],
+            "face": [
+              946.6,
+              227.1
+            ],
+            "speed": 13.3
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 13.3,
+        "points": [
+          [
+            937.5,
+            198.4
+          ],
+          [
+            949.0,
+            226.1
+          ],
+          [
+            952.8,
+            235.3
+          ],
+          [
+            965.1,
+            264.9
+          ],
+          [
+            975.8,
+            290.8
+          ]
+        ]
+      },
+      {
+        "t": 5.2,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 40,
+        "points": [
+          [
+            965.1,
+            264.9
+          ],
+          [
+            979.6,
+            300.0
+          ]
+        ]
+      },
+      {
+        "t": 5.2,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 40,
+        "points": [
+          [
+            962.7,
+            265.9
+          ],
+          [
+            977.2,
+            301.0
+          ]
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 13.3,
+        "points": [
+          [
+            935.1,
+            199.4
+          ],
+          [
+            946.6,
+            227.1
+          ],
+          [
+            950.4,
+            236.3
+          ],
+          [
+            962.7,
+            265.9
+          ],
+          [
+            973.4,
+            291.8
+          ]
+        ]
+      }
+    ]
+  },
+  "channel": "beta",
+  "lead": 3.0
+}
