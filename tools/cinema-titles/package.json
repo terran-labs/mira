@@ -1,0 +1,12 @@
+{
+  "name": "mira-cinema-titles",
+  "private": true,
+  "type": "module",
+  "description": "Titles for Mira's weekly video: a JSON of words and beat times rendered over footage or as alpha overlays (README.md).",
+  "scripts": {
+    "samples": "node samples/render-samples.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.65.1"
+  }
+}

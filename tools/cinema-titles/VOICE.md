@@ -1,9 +1,17 @@
 # Voice for on-screen text in the weekly videos
 
-The weekly video is Aubrey's note to the people who play Mira: what he made this week and is
+The weekly video is the owner's note to the people who play Mira: what he made this week and is
 sharing with them. Every line on screen is him, speaking in the first person singular, directly
 to the viewer. This page describes that voice from his own published writing. Lines here that
 are not quoted are proposals for his approval, never words put in his mouth.
+
+## His choices, 10 December 2026
+
+- **The most playful register** (COPY.md Set 3). Write every future week that way: still dry,
+  still true, with the joke in the plain fact ("The hovercraft is also a submarine.", "Bots jump
+  the ramps in pairs, which is as good as it sounds.").
+- **No name on screen.** No signature and no typed name anywhere in the titles or the end card.
+  The first person voice carries it alone.
 
 ## Sources
 

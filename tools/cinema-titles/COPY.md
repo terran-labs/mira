@@ -1,9 +1,12 @@
 # Episode 1 copy: three sets for the owner to choose from
 
+**Chosen: Set 3, most playful (the owner, 10 December 2026), throughout. No name on screen (the
+owner, 10 December 2026): no signature and no typed name.** Set 3 is the renderer's default copy
+(copy/set3.json). Sets 1 and 2 stay below as the record of what he chose between.
+
 All three are in his voice (VOICE.md), first person singular, and every claim is checked against
 release-notes/days/2026-12-02.md to 2026-12-09.md (the source for each is listed once, below the
-sets). None contains a banned word, an em dash, an en dash or a double hyphen. The signature
-line is a proposal: it becomes his real signature only when he supplies one (PROPOSAL.md).
+sets). None contains a banned word, an em dash, an en dash or a double hyphen.
 
 Quiet marker on every set, under the opening line:
 
@@ -19,12 +22,11 @@ Quiet marker on every set, under the opening line:
 | Ramp bots | Bots take the ramps in pairs. |
 | Hovercraft | The hovercraft dives now. |
 | New vehicles | Experimental new vehicles, open to everyone. |
-| Mars | Mars. Dust devils included. |
+| Mars | Mars. A smaller sun, and room to jump. |
 | High orbit | Climb to high orbit. Look back at where you were. |
 | Auroras and wildflowers | Auroras overhead. Wildflowers underfoot. |
 | Close | Thanks for playing. Same time next week. |
 | Close, small | mira.cc · Free in your browser · No install · Captured in-engine |
-| Signature | Aubrey |
 
 ## Set 2: warmest
 
@@ -36,14 +38,13 @@ Quiet marker on every set, under the opening line:
 | Ramp bots | The bots learned to jump ramps together. |
 | Hovercraft | The hovercraft can dive. Take it under. |
 | New vehicles | New vehicles, still experimental. Try them and tell me. |
-| Mars | Mars, with dust devils and a blue sunset. |
+| Mars | Mars. Take the dunes at speed, under a smaller sun. |
 | High orbit | Fly high enough and the whole world curls up beneath you. |
 | Auroras and wildflowers | Auroras at night. Wildflowers by day. |
 | Close | Thank you for exploring with me. Mira is free, and it will stay free. |
 | Close, small | mira.cc · Play in your browser · No install · Captured in-engine |
-| Signature | Aubrey Falconer |
 
-## Set 3: most playful
+## Set 3: most playful (chosen)
 
 | Where | Line |
 |---|---|
@@ -53,12 +54,20 @@ Quiet marker on every set, under the opening line:
 | Ramp bots | Bots jump the ramps in pairs, which is as good as it sounds. |
 | Hovercraft | The hovercraft is also a submarine. |
 | New vehicles | Experimental vehicles. Everyone gets the keys. |
-| Mars | Mars. Smaller sun, bigger dust. |
+| Mars | Mars. Smaller sun, bigger air. |
 | High orbit | High orbit. The view is the point. |
 | Auroras and wildflowers | Auroras up top. Wildflowers down below. |
 | Close | That is the week. Thanks for playing. |
 | Close, small | mira.cc · Free in your browser · No install · Captured in-engine |
-| Signature | Aubrey |
+
+## One rule for every label
+
+A line promises only what its picture shows (the coordinator, 10 December 2026). The lines above
+are written for this week's clips: caverns over the cavern drive, the hovercraft line over its
+dive, Mars over a dune jump against a low sun. If a clip changes, its line is checked again.
+
+Mars, checked against the clip: no dust plume is visible, only the small low sun and a big jump,
+so Set 3's line is "Mars. Smaller sun, bigger air." rather than "bigger dust".
 
 ## Chapter markers: none
 
@@ -77,8 +86,8 @@ world might earn one quiet place name ("Mars"), set in the label style, not a ca
   wait for you to cross their run-up and land their jumps" (12-04).
 - Hovercraft: "The hovercraft learned to be a submarine" (12-05).
 - New vehicles: "Omega is now open to every player" (12-09). "Experimental new vehicles" is his label.
-- Mars: "roaming dust devils", "a smaller Martian sun drops into butterscotch-to-blue twilight",
-  "fuller iron-oxide plumes" (12-09).
+- Mars: "a smaller Martian sun", "wind-sculpted sand ripples" (12-09). The Mars clip shows a dune
+  jump against a low sun, so the lines name the sun and the jump, not dust devils or the sunset.
 - High orbit: "you can climb to a high orbit and look back at where you were" (12-04); "climbs
   until the whole planet curls up beneath you" (Welcome, the Jet).
 - Auroras and wildflowers: "auroras" (12-02), "wildflowers", "auroras with depth" (12-05).
