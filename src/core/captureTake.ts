@@ -28,8 +28,10 @@
  *
  * Not reproduced, by design or not yet: bots' gear and tag beams (a mind's own actions; scenes for
  * film turn them off), grapple and tow cords, chat and banter, anything a person in the room does,
- * marks left on the ground before the capture began, and a vehicle kind the replay's fleet does not
- * have at that step (reported, not overridden). Effects that draw from Math.random inside a stepped
+ * and a vehicle kind the replay's fleet does not have at that step (reported, not overridden). Picture
+ * systems that count their own time from page load differ between runs whatever the take holds; the
+ * clouds, aurora clock, reflection cadence and grass now restart with a capture (Environment.ts,
+ * groundcover.ts), the rest are listed in tools/scenes/cinema/README.md. Effects that draw from Math.random inside a stepped
  * frame use the capture's seeded stream (clock.ts); a different camera can change what is culled
  * and so how far down that stream a frame reads, but no picture system found here draws from it
  * (11 December 2026: the callers are audio, interface text, room naming and world generation).

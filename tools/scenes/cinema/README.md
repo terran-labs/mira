@@ -238,8 +238,18 @@ with `--replay` on that take, films the same jump from across the landing strip.
 b.json`) reports the hashed frames, PSNR and the largest distance between where the two runs drew
 each vehicle, frame by frame.
 
+Measured 11 December 2026 on the ramp jump (1920 x 1080 draft, 30 fps, 180 frames, v26.12.1100 beta
+source, `beta.localhost`): every vehicle was drawn in the same place, to the micrometre, in every frame
+of the recording, three replays with its camera and one with another camera; same-camera replays agreed
+at 41 to 42 dB PSNR on average (worst frame 30 dB), and the recording against a replay at 41 dB.
+
 Not reproduced: the bots' gear and tag beams, grapple and tow cords (a mind's own actions; film
-scenes turn them off), marks left on the ground before the capture began, anything a person in the
-room does, and the player's own first step's safety checks (they read the pose before the take sets
-it). A replay built from another game commit warns: the vehicles follow the take, the rest is the
+scenes turn them off), anything a person in the room does, and the player's own first step's safety
+checks (they read the pose before the take sets it). Cloud drift, the aurora's clock, the reflection
+cadence, the grass's gust and the trails vehicles press into it used to run from page load; a capture
+now starts them at zero. What still differs between runs of one take: thin edges and fine patterns (the
+striped lip of the ramp most of all, from anti-aliasing history and textures settling before the
+capture), and anything else that counts its own time from page load: deep-sea creatures
+(`AbyssalFauna`), thermal plumes, water mist, spray particle ages and the sky's environment map
+cadence. A replay built from another game commit warns: the vehicles follow the take, the rest is the
 new build's.
