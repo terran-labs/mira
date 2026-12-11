@@ -490,6 +490,69 @@ export function mushroomHop(w: World, o: QueryOptions = {}): Candidate[] {
   return suppress(w, out, Number(o.spacing ?? 20), top)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Kelp lane: a straight lane through water `--minDepth` to `--maxDepth` deep, clear of kelp by
+// `--clear` metres from a hull `--hull` metres half-wide, ranked by how much kelp stands within
+// `--reach` metres of it (what fills a submerged frame), with creatures near and no structure.
+// ---------------------------------------------------------------------------------------------
+export function kelpLane(w: World, o: QueryOptions = {}): Candidate[] {
+  activate(w)
+  frameAspect = Number(o.aspect ?? 16 / 9)
+  const hour = o.hour ?? 12.5, fov = o.fov ?? 55, top = o.top ?? 5
+  const dMin = Number(o.minDepth ?? 4), dMax = Number(o.maxDepth ?? 8), len = Number(o.length ?? 50)
+  const clear = Number(o.clear ?? 3) + Number(o.hull ?? 1.3), reach = Number(o.reach ?? 15)
+  const sc = scenery(w), list = structures(w)
+  const creatures = new PointGrid([...sc.jellies.map(j => ({ x: j.x, z: j.z })), ...sc.mantas.map(m => ({ x: m.cx, z: m.cz, manta: true }))], 32)
+  const out: Omit<Candidate, 'rank'>[] = []
+  for (let z = -w.half; z < w.half; z += 6) for (let x = -w.half; x < w.half; x += 6) {
+    const d0 = depthAt(w, x, z)
+    if (d0 < dMin || d0 > dMax) continue
+    if (sc.kelp.count(x, z, len / 2 + reach) < 8) continue
+    for (let a = 0; a < 180; a += 10) {
+      const h = a / R2D, u = dirOf(h), nx = -u.z, nz = u.x
+      let ok = true, minD = Infinity, maxD = 0
+      for (let s = -len / 2; s <= len / 2 && ok; s += 2) {
+        const dd = depthAt(w, x + u.x * s, z + u.z * s)
+        if (dd < dMin || dd > dMax) ok = false
+        minD = Math.min(minD, dd); maxD = Math.max(maxD, dd)
+      }
+      if (!ok) continue
+      let near = 0, minClear = Infinity, tall = 0
+      for (const k of sc.kelp.near(x, z, len / 2 + reach + 2)) {
+        const dx = w.delta(x, k.x), dz = w.delta(z, k.z), along = dx * u.x + dz * u.z, across = Math.abs(dx * nx + dz * nz)
+        // Clearance is to the kelp's fronds: its stalk distance less its spread (girth x frond, SceneryCatalog.kelp radius 1).
+        const sa = Math.max(0, Math.abs(along) - len / 2), dist = Math.hypot(sa, across)
+        minClear = Math.min(minClear, dist - k.girth * Number(o.frond ?? 1))
+        if (dist <= reach) { near++; if (k.height >= 0.6 * w.depth(k.x, k.z)) tall++ }
+      }
+      if (minClear < clear) continue
+      const cr = creatures.near(x, z, 90), mantas = cr.filter(c => (c as { manta?: boolean }).manta).length, jellies = cr.length - mantas
+      const { tod, s } = sunFields(w, x, z, hour)
+      const side = (nx * s.x + nz * s.z) >= 0 ? 1 : -1, sea = w.liquid(x, z)
+      const cx = x + nx * side * 20, cz = z + nz * side * 20
+      const cam = cameraFrom(w, cx, Math.max(sea, w.ground(cx, cz)) + 2.5, cz, x, sea - 2.5, z, fov)
+      const seen = structuresInView(w, cam, list)
+      if (seen.length && !o.allowStructures) continue
+      out.push({
+        score: near + 0.5 * tall + 0.2 * Math.min(jellies, 30) + 1.5 * Math.min(mantas, 6),
+        place: { x: r1(x), y: r1(sea), z: r1(z) }, heading: h, bearingDeg: bearing(h),
+        camera: { position: [r1(cam.x), r1(cam.y), r1(cam.z)], aim: [r1(x), r1(sea - 2.5), r1(z)], fov },
+        hour: r1(s.localHour), timeOfDay: Math.round(tod * 100) / 100, sun: { elevationDeg: r1(s.elevationDeg), azimuthDeg: r1(s.azimuthDeg) },
+        why: [
+          `lane ${len} m, ${r1(minD)} to ${r1(maxD)} m deep; nearest kelp fronds ${r1(minClear)} m from the centreline (${r1(minClear - Number(o.hull ?? 1.3))} m from the hull)`,
+          `kelp within ${reach} m of the lane: ${near} (${tall} reaching at least 60% of the water depth)`,
+          `creatures within 90 m: ${jellies} jellies, ${mantas} mantas`,
+          seen.length ? `in frame: ${seen.map(t => t.kind).join(', ')}` : 'no structure in frame',
+        ],
+        metrics: { kelpNear: near, kelpTall: tall, laneClear: r1(minClear), minDepth: r1(minD), maxDepth: r1(maxD), jellies, mantas, structuresInView: seen.length,
+          settings: 'world.spaceBases, water.surfBreaks (beta), sun.timeOfDay' },
+        path: [[r1(x - u.x * len / 2), r1(z - u.z * len / 2)], [r1(x + u.x * len / 2), r1(z + u.z * len / 2)]],
+      })
+    }
+  }
+  return suppress(w, out, Number(o.spacing ?? 60), top)
+}
+
 export const QUERIES: Record<string, { run: (w: World, o: QueryOptions) => Candidate[]; about: string }> = {
   shelf: { run: shelfChannel, about: 'shoreline shelf 3 to 6 m deep, dense kelp and coral beside a clear channel, sun on the camera side, no structure in view' },
   rise: { run: riseRunout, about: 'a rise that launches a vehicle at --speed, then a level sunlit run-out with a long view behind it' },
@@ -498,6 +561,7 @@ export const QUERIES: Record<string, { run: (w: World, o: QueryOptions) => Candi
   mushroom: { run: mushroomHop, about: 'a small rise that lands a buggy on a giant mushroom cap' },
   ridge: { run: (w, o) => ridge(w, o), about: 'a drivable hilltop or ridge to stop on, sun on the camera side, a tall distant backdrop with depth' },
   sunrise: { run: (w, o) => sunriseDive(w, o), about: 'a jet dive toward a landmark (--landmark, --distance) with a low sun ahead along the whole path' },
+  kelplane: { run: kelpLane, about: 'a lane --minDepth to --maxDepth deep (4 to 8), --clear m from hull to kelp fronds (3), ranked by kelp within --reach m (15): a kelp-filled submerged frame' },
   orbit: { run: (w, o) => orbitPullAway(w, o), about: 'an orbit pull-away climbing above a beach: heading and pitch that frame the sun and neighbouring planets' },
 }
 export type { Mushroom, Structure }
