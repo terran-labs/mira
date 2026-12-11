@@ -20,7 +20,7 @@ const D2R = Math.PI / 180
 const smooth = (u: number) => { const c = Math.min(1, Math.max(0, u)); return c * c * (3 - 2 * c) }
 
 export interface Cues { throttleAt: number; throttleRamp: number; rollAt: number; rollTime: number; pullTime: number; rollBackTime: number; diveAt: number; cut: number }
-export interface JetPlan { lead: number; fps: number; glideThrottle: number; diveDeg: number; target: [number, number, number]; x0: number; cues: Cues }
+export interface JetPlan { lead: number; fps: number; glideThrottle: number; diveDeg: number; diveThrottle?: number; target: [number, number, number]; x0: number; cues: Cues }
 
 /** Fly the shot closed-loop from `place`; returns samples and the per-frame commands. */
 function fly(stage: Awaited<ReturnType<typeof makeStage>>, w: World, p: JetPlan, placeZ: number, placeY: number, speed: number) {
@@ -73,6 +73,8 @@ function fly(stage: Awaited<ReturnType<typeof makeStage>>, w: World, p: JetPlan,
       const qDot = (pitchErr - prevPitchErr) / frame; prevPitchErr = pitchErr
       cmd.y = Math.max(-1, Math.min(1, -(pitchErr * 3.0 + qDot * 0.25)))
       cmd.z = f < c.throttleAt ? p.glideThrottle : p.glideThrottle + (1 - p.glideThrottle) * smooth((f - c.throttleAt) / c.throttleRamp)
+      // Optionally ease the throttle back once the pull begins, so the dive does not run away.
+      if (p.diveThrottle !== undefined && f >= pullStart) cmd.z = 1 + (p.diveThrottle - 1) * smooth((f - pullStart) / 1.5)
       if (t < p.lead) { cmd.x = Math.max(-1, Math.min(1, (phiT - phiUnwrap) * 1.6 - phiDot * 0.12)) }
       rec.push({ t: Math.round(fi * frame * 1e6) / 1e6, ...cmd })
     }
@@ -101,6 +103,8 @@ function measure(w: World, s: Sample[], p: JetPlan) {
   const film = s.filter(x => x.t >= p.lead && x.t - p.lead <= p.cues.cut + 1e-6)
   const minAglTo26 = Math.min(...film.filter(x => x.t - p.lead <= 26).map(agl)), minAgl = Math.min(...film.map(agl))
   const low = film.reduce((b, x) => (agl(x) < agl(b) ? x : b), film[0])
+  const rollWin = film.filter(x => x.t - p.lead >= p.cues.rollAt && x.t - p.lead <= p.cues.rollAt + 2.71)
+  const minAglRoll = Math.min(...rollWin.map(agl)), maxY = Math.max(...s.filter(x => x.t - p.lead <= p.cues.cut + 1e-6).map(x => x.y))
   const dive = at(p.cues.diveAt), cut = at(p.cues.cut)
   const pitchOf = (x: Sample) => Math.atan2(x.vy, Math.hypot(x.vx, x.vz)) / D2R
   const bearingTo = (x: Sample) => { const dx = p.target[0] - x.x, dz = p.target[2] - x.z; return Math.atan2(-dx, -dz) / D2R }
@@ -109,7 +113,7 @@ function measure(w: World, s: Sample[], p: JetPlan) {
   const reversed = film.some(x => Math.abs(((x.heading / D2R) + 540) % 360 - 180) > 120)
   return {
     speedFrame0: +Math.hypot(at(0).vx, at(0).vy, at(0).vz).toFixed(1),
-    minAglTo26: +minAglTo26.toFixed(0), minAgl: +minAgl.toFixed(0), lowest: { film: +(low.t - p.lead).toFixed(2), x: +low.x.toFixed(0), y: +low.y.toFixed(0), z: +low.z.toFixed(0) },
+    maxAltitude: +maxY.toFixed(0), minAglRoll: +minAglRoll.toFixed(0), minAglTo26: +minAglTo26.toFixed(0), minAgl: +minAgl.toFixed(0), lowest: { film: +(low.t - p.lead).toFixed(2), x: +low.x.toFixed(0), y: +low.y.toFixed(0), z: +low.z.toFixed(0) },
     diveAt: { film: p.cues.diveAt, pathPitchDeg: +pitchOf(dive).toFixed(1), aimErrorDeg: +aimErr(dive).toFixed(1), upY: +dive.upY.toFixed(2), x: +dive.x.toFixed(0), y: +dive.y.toFixed(0), z: +dive.z.toFixed(0), distanceToTarget: +Math.hypot(p.target[0] - dive.x, p.target[1] - dive.y, p.target[2] - dive.z).toFixed(0) },
     cut: { film: p.cues.cut, pathPitchDeg: +pitchOf(cut).toFixed(1), aimErrorDeg: +aimErr(cut).toFixed(1), upY: +cut.upY.toFixed(2), x: +cut.x.toFixed(0), y: +cut.y.toFixed(0), z: +cut.z.toFixed(0), distanceToTarget: +Math.hypot(p.target[0] - cut.x, p.target[1] - cut.y, p.target[2] - cut.z).toFixed(0), bearingToTarget: +bearingTo(cut).toFixed(0) },
     xRange: [+Math.min(...film.map(x => x.x)).toFixed(0), +Math.max(...film.map(x => x.x)).toFixed(0)], headingRange: [+Math.min(...headings).toFixed(0), +Math.max(...headings).toFixed(0)], reversed,
@@ -124,7 +128,7 @@ async function main() {
   const w = loadWorld({ kind, seed, channel, params })
   const target = String(opt.target ?? '614,40,-219').split(',').map(Number) as [number, number, number]
   const p: JetPlan = {
-    lead: Number(opt.lead ?? 2), fps: Number(opt.fps ?? 30), glideThrottle: Number(opt.glide ?? 0.3), diveDeg: Number(opt.diveDeg ?? 40), target, x0: Number(opt.x ?? 640),
+    lead: Number(opt.lead ?? 2), fps: Number(opt.fps ?? 30), glideThrottle: Number(opt.glide ?? 0.3), diveThrottle: opt.diveThrottle !== undefined ? Number(opt.diveThrottle) : undefined, diveDeg: Number(opt.diveDeg ?? 40), target, x0: Number(opt.x ?? 640),
     cues: { throttleAt: 10.76, throttleRamp: 1.5, rollAt: 19.29, rollTime: Number(opt.rollTime ?? 1.75), pullTime: Number(opt.pullTime ?? 1.6), rollBackTime: Number(opt.rollBackTime ?? 1.6), diveAt: 24.65, cut: 28.19 },
   }
   let y0 = Number(opt.y ?? 520)
@@ -133,9 +137,11 @@ async function main() {
   const aglTo26 = Number(opt.agl26 ?? 250), aglEnd = Number(opt.aglEnd ?? 120)
   // With --solveY, raise the start height until the clearances hold (the dive keeps its angle and aim).
   const solveY = Boolean(opt.solveY)
+  // With --ceiling, start as high as keeps the whole flight under it (the sky darkens above it).
+  const ceiling = opt.ceiling !== undefined ? Number(opt.ceiling) : 0, aglRoll = Number(opt.aglRoll ?? 200)
   let speed = speed0 + 8, z = Number(opt.z ?? 1300)
   let flown = fly(stage, w, p, z, y0, speed), m = measure(w, flown.samples, p)
-  for (let attempt = 0; attempt < (solveY ? 30 : 1); attempt++) {
+  for (let attempt = 0; attempt < (solveY || ceiling ? 30 : 1); attempt++) {
   // Search: the place speed for `speed0` on frame 0, then the start z for the dive angle at `diveAt`.
   flown = fly(stage, w, p, z, y0, speed); m = measure(w, flown.samples, p)
   for (let i = 0; i < 3; i++) { speed += speed0 - m.speedFrame0; flown = fly(stage, w, p, z, y0, speed); m = measure(w, flown.samples, p) }
@@ -149,6 +155,14 @@ async function main() {
       const ang = -m.diveAt.pathPitchDeg
       if (ang > p.diveDeg) lo = mid; else hi = mid
     }
+  }
+  if (ceiling) {
+    const ok = m.maxAltitude <= ceiling && m.minAglRoll >= aglRoll && m.minAgl >= aglEnd && m.cut.distanceToTarget > 150 && !m.reversed
+    console.error(`  start ${y0} m: max ${m.maxAltitude}, roll clearance ${m.minAglRoll}, least ${m.minAgl}, dive ${m.diveAt.pathPitchDeg} deg, cut ${m.cut.distanceToTarget} m${ok ? ' OK' : ''}`)
+    if (ok) break
+    y0 -= m.maxAltitude > ceiling ? Math.max(5, m.maxAltitude - ceiling) : 0
+    if (m.maxAltitude <= ceiling) { console.error('  clearances fail under the ceiling at this dive angle'); break }
+    continue
   }
   if (!solveY || (m.minAglTo26 >= aglTo26 && m.minAgl >= aglEnd && m.cut.distanceToTarget > 150)) break
   y0 += 25
