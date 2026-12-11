@@ -1,0 +1,173 @@
+import { buggyAirGyroPitch, buggyAirGyroRoll } from '../../../shared/params'
+import type { InputState } from '../../core/Input'
+import type { Vehicle } from '../../vehicles/Vehicle'
+import type { Terrain } from '../../world/Terrain'
+import type { PilotPose } from './types'
+
+const TURN = 2 * Math.PI
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+const clamp = (a: number, limit: number) => Math.max(-limit, Math.min(limit, a))
+// The Buggy tapers torque in the direction of rotation toward 4.2 rad/s. Opposing
+// torque has its full authority. Leave some margin for steering and the wheel spin kick.
+const BUGGY_GYRO_LIMIT = 4.2
+const LANDING_RESERVE = 0.4
+
+type Point = PilotPose['pos']
+type Rotation = PilotPose['rot']
+
+function surface(terrain: Terrain, x: number, z: number) {
+  const ground = terrain.heightAt(x, z)
+  const liquid = terrain.liquidKindAt && !terrain.liquidKindAt(x, z) ? -Infinity : (terrain.liquidHeightAt?.(x, z) ?? -Infinity)
+  return Math.max(ground, liquid)
+}
+
+/** First intersection along the flight path. Sampling also catches rising ground before the
+ * ballistic arc would reach the height directly under the vehicle. */
+function touchdown(terrain: Terrain, p: Point, v: Point, gravity: number, clearance: number) {
+  const gap = (t: number) => p.y + (v.y - gravity * t * 0.5) * t - clearance - surface(terrain, p.x + v.x * t, p.z + v.z * t)
+  const step = Math.min(0.1, 2 / (Math.hypot(v.x, v.z) || 1))
+  let leftGround = gap(0) > 0
+  for (let t = step; t <= 5; t += step) {
+    const g = gap(t)
+    if (g > 0) { leftGround = true; continue }
+    if (!leftGround) {
+      if (v.y <= gravity * t) return 0
+      continue
+    }
+    let lo = t - step, hi = t
+    for (let j = 0; j < 5; j++) {
+      const mid = (lo + hi) * 0.5
+      if (gap(mid) > 0) lo = mid
+      else hi = mid
+    }
+    return hi
+  }
+  return Infinity
+}
+
+/** Estimate the time to rotate and stop using the same tapered drive and full reverse authority
+ * the pitch controller has. The estimate excludes wheel-spin assistance. */
+function rotationTime(angle: number, rate: number, drive: number, brake: number) {
+  const step = 0.04
+  for (let t = 0; t < 5; t += step) {
+    if (angle <= Math.max(0, rate) ** 2 / (2 * brake)) return t + Math.max(0, rate) / brake
+    rate += step * (drive * (rate > 0 ? Math.max(0, 1 - rate / BUGGY_GYRO_LIMIT) : 1) - 0.2 * rate)
+    angle -= rate * step
+  }
+  return Infinity
+}
+
+/** Only the closed-wing Buggy variants use this calibration. The pilot reads the car and
+ * writes the same pedals and wheel inputs a driver has. */
+export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
+  let groundedFor = 0, age = 0, pitch = 0, lastPitch = 0, headingX = 0, headingZ = -1
+  let nextEstimate = 0, contactAt = 0, grade = 0, reachable = false, chosen = false, groundedLaunch = false
+  let stunt = 0, target = 0
+  let crossing = 0
+
+  return {
+    reset() { groundedFor = age = 0; crossing = 0 },
+    ground(dt: number) { age = 0; groundedFor += dt },
+    drive(p: Point, v: Point, r: Rotation, input: InputState, dt: number, allowStunt: boolean) {
+      const liquid = vehicle.liquidState
+      const gain = buggyAirGyroPitch.value
+      if (gain <= 0 || input.special || vehicle.wingsOpen || vehicle.zorbed || ('inLiquid' in vehicle && vehicle.inLiquid) ||
+        liquid.lavaDepth > 0 || liquid.skipping > 0 || liquid.skimT > 0 || liquid.hullWet > 0 || liquid.hull.mean > 0) {
+        age = groundedFor = 0
+        return false
+      }
+
+      const { x, y, z, w } = r
+      const rightX = 1 - 2 * (y * y + z * z), rightY = 2 * (x * y + w * z), rightZ = 2 * (x * z - w * y)
+      const forwardY = 2 * (w * x - y * z), upY = 1 - 2 * (x * x + z * z)
+      const angle = Math.atan2(forwardY, upY)
+      const clearance = vehicle.restHeight()
+      const height = p.y - surface(terrain, p.x, p.z)
+      // A car resting on its roof or door can have zero wheel rays. Give it back to the normal
+      // recovery path as soon as it is down, including when a jump ended body-first.
+      if (upY < 0.2 && height < clearance + 0.2 && v.y < 0.5) {
+        age = groundedFor = 0
+        return false
+      }
+      const angular = vehicle.body.angvel()
+      const rate = angular.x * rightX + angular.y * rightY + angular.z * rightZ
+      const drive = gain * 0.88, brake = gain * 0.82
+      if (age === 0) {
+        groundedLaunch = groundedFor >= 0.18
+        groundedFor = 0
+        lastPitch = pitch = angle
+        const right = Math.hypot(rightX, rightZ) || 1
+        headingX = rightZ / right; headingZ = -rightX / right
+        nextEstimate = 0
+        chosen = false
+        stunt = 0
+      }
+      pitch += wrapAngle(angle - lastPitch)
+      lastPitch = angle
+      age += dt
+
+      if (age >= nextEstimate) {
+        const t = touchdown(terrain, p, v, -vehicle.worldGravityY, clearance)
+        contactAt = age + t
+        nextEstimate = age + 0.08
+        if (Number.isFinite(t)) {
+          const tx = p.x + v.x * t, tz = p.z + v.z * t
+          // About a wheelbase along the body's heading, even when its nose is inverted.
+          const reach = 1.3
+          const near = terrain.heightAt(tx - headingX * reach, tz - headingZ * reach)
+          const far = terrain.heightAt(tx + headingX * reach, tz + headingZ * reach)
+          const from = terrain.heightAt(tx, tz)
+          const slope = Math.atan2(far - near, 2 * reach)
+          grade = clamp(slope, 0.5)
+          reachable = Math.abs(slope) < 0.48 && Math.abs(from - (near + far) * 0.5) < 0.35 && surface(terrain, tx, tz) <= from + 0.05
+        } else {
+          grade = 0
+          reachable = false
+        }
+      }
+
+      const timeLeft = contactAt - age
+      if (!chosen && age >= 0.1) {
+        chosen = true
+        if (vehicle.botDriven && allowStunt && groundedLaunch && reachable && Math.abs(rightY) < 0.18 && Math.abs(pitch) < 0.8) {
+          // Vary the decision by takeoff location and the bot's previous eligible flights.
+          // A repeated route is reproducible without making every bot stunt on the same jump.
+          let draw = Math.imul(Math.round(p.x * 4), 73856093) ^ Math.imul(Math.round(p.z * 4), 19349663) ^ Math.imul(crossing++, 83492791)
+          draw ^= draw >>> 16
+          if ((draw & 3) < 2) {
+            const dir = (draw & 1) === 0 ? 1 : -1
+            const finish = grade + dir * TURN
+            if (timeLeft > rotationTime((finish - pitch) * dir, rate * dir, drive, brake) + LANDING_RESERVE) {
+              stunt = dir
+              target = finish
+            }
+          }
+        }
+      }
+
+      if (stunt) {
+        const remaining = (target - pitch) * stunt
+        // When the prediction changes, commit only while the intended finish is reachable.
+        // The ordinary recovery below picks an upright orientation accounting for momentum.
+        if (remaining <= 0.18 || (timeLeft < 0.7 && remaining > 0.75) || !reachable) stunt = 0
+        else {
+          const stopping = Math.max(0, rate * stunt) ** 2 / (2 * brake) + Math.max(0, rate * stunt) * 0.09
+          input.y = remaining > stopping ? stunt : -stunt
+          input.x = 0
+          return true
+        }
+      }
+
+      const stopPitch = pitch + rate * Math.abs(rate) / (2 * brake)
+      const landingPitch = grade + TURN * Math.round((stopPitch - grade) / TURN)
+      const error = landingPitch - pitch
+      const wantRate = clamp(error * 3.6, Math.sqrt(2 * brake * Math.abs(error)))
+      input.y = clamp((wantRate - rate) * 3.2 / gain, 1)
+      // While generally upright, use the same steering gyro to reduce bank and roll rate.
+      const rollGain = buggyAirGyroRoll.value
+      const rollRate = -angular.x * 2 * (x * z + w * y) + angular.y * forwardY + angular.z * (1 - 2 * (x * x + y * y))
+      input.x = rollGain > 0 && upY > 0.45 ? clamp((rightY * 5 + rollRate * 2.5) / rollGain, 0.5) : 0
+      return true
+    },
+  }
+}

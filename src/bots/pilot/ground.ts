@@ -5,6 +5,8 @@
  */
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
+import type { Terrain } from '../../world/Terrain'
+import { createGroundAirPilot } from './groundAir'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
 
 export const GROUND_PROFILE: NavProfile = { maxGrade: 0.45, liquid: 'blocked', flies: false, roadCost: 0.35, cruiseAltitude: 0 }
@@ -28,14 +30,16 @@ export function headingError(forward: { x: number; z: number }, delta: { x: numb
   return Math.atan2(forward.x * delta.z - forward.z * delta.x, forward.x * delta.x + forward.z * delta.z)
 }
 
-export function createGroundPilot(vehicle: Vehicle): Pilot {
+export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
   const status: PilotStatus = { stuckFor: 0, airborne: false, flipped: false }
+  const air = terrain && (vehicle.kind === 'buggy' || vehicle.kind === 'buggy-syn3h')
+    ? createGroundAirPilot(vehicle, terrain) : undefined
   let checkTime = 0, reverseTime = 0, brakeTime = 0, lastX = NaN, lastZ = NaN
   // What the driver's hands and feet are doing now; controls move toward what is wanted.
   let steer = 0, throttle = 0, braking = false
   return {
     profile: GROUND_PROFILE,
-    reset() { status.stuckFor = 0; checkTime = reverseTime = brakeTime = 0; lastX = lastZ = NaN; steer = throttle = 0; braking = false },
+    reset() { status.stuckFor = 0; checkTime = reverseTime = brakeTime = 0; lastX = lastZ = NaN; steer = throttle = 0; braking = false; air?.reset() },
     drive(goal: DriveGoal, input: InputState, dt: number): PilotStatus {
       const pose = goal.pose
       const here = pose ? pose.pos : vehicle.body.translation()
@@ -49,6 +53,16 @@ export function createGroundPilot(vehicle: Vehicle): Pilot {
       input.brakes = input.fire = false
       input.special = Boolean(goal.special)
       if (Number.isNaN(lastX)) { lastX = here.x; lastZ = here.z }
+
+      if (!status.airborne) air?.ground(dt)
+      else if (air?.drive(here, pose ? pose.linvel : vehicle.body.linvel(), r, input, dt, goal.stopWithin === undefined)) {
+        // A transient inversion during a flight must not ask Mind for a rescue.
+        status.flipped = false
+        status.stuckFor = 0; checkTime = 0; lastX = here.x; lastZ = here.z
+        steer = approach(steer, 0, 2 * dt)
+        throttle = 0; braking = false
+        return status
+      }
 
       if (goal.stopWithin !== undefined && distSq <= goal.stopWithin * goal.stopWithin) {
         // Arrived: hold still. Standing here on purpose is not being stuck.
