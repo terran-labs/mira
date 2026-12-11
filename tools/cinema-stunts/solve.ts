@@ -107,7 +107,8 @@ async function main() {
   if (goalName === 'slide') {
     const [x, z] = pair(opt.crest)
     const heading = Number(opt.bearing ?? 0) * Math.PI / 180
-    goal = landAndSlide(w, { kind: vehicle, crest: { x, z }, heading, runout: Number(opt.runout ?? 40), halfWidth: Number(opt.halfWidth ?? 7), sideways: Number(opt.sideways ?? 90), runIn: opt.runIn ? pair(opt.runIn) : undefined })
+    goal = landAndSlide(w, { kind: vehicle, crest: { x, z }, heading, runout: Number(opt.runout ?? 40), halfWidth: Number(opt.halfWidth ?? 7), sideways: Number(opt.sideways ?? 90), runIn: opt.runIn ? pair(opt.runIn) : undefined,
+      hot: opt.hot ? { airtime: Number(opt.airtime ?? 0.5), tipUp: [Number(opt.tipMin ?? 0.57), Number(opt.tipMax ?? 0.9)] as [number, number], slideMetres: Number(opt.slide ?? 10) } : undefined })
     cx = x; cz = z
   } else if (goalName === 'cap') {
     const [x, z] = pair(opt.cap)

@@ -53,6 +53,10 @@ export interface RunSpec {
   settle?: number
   /** The scene's frame rate: the capture applies axes and keys once a recorded frame (default 60). */
   fps?: number
+  /** A bots-timeline `place` for the player at timeline 0 (choreo.ts place): teleport, then velocity along the heading. */
+  place?: { at: [number, number, number]; headingDeg: number; speed: number }
+  /** Absolute start height (the capture's start is ground plus clearance); used before a place. */
+  startY?: number
 }
 
 export interface Sample {
@@ -69,6 +73,9 @@ export interface Sample {
   onCap: boolean
   /** Largest tilt of any mushroom's spring hinge this step, degrees: how far the caps sway. */
   capTilt: number
+  /** Wheels on the ground (Vehicle.wheelsGrounded), and the nose's pitch (forward.y). */
+  wheels: number
+  noseY: number
 }
 
 /** The surface kind as ProceduralTerrain.surfaceAt reads it (without inland ice). */
@@ -168,7 +175,7 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
       const input = new Input(new EventTarget() as unknown as Window)
       const game = { world, scene: new THREE.Scene(), input, time: 0, camera: null } as unknown as Game & { time: number }
       const g0 = Math.max(w.ground(spec.start.x, spec.start.z), liquidKind(spec.start.x, spec.start.z) ? w.liquid(spec.start.x, spec.start.z) : -Infinity)
-      const pos = new THREE.Vector3(spec.start.x, g0 + (spec.start.clearance ?? 1.2), spec.start.z)
+      const pos = new THREE.Vector3(spec.start.x, spec.startY ?? g0 + (spec.start.clearance ?? 1.2), spec.start.z)
       const v = createVehicle(game, terrain, spec.kind, pos, spec.start.heading, spec.config ?? 0)
       v.isLocal = true
       v.teleport(pos, spec.start.heading)
@@ -194,6 +201,12 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
           }
           st.x = a.x ?? 0; st.y = a.y ?? 0; st.z = a.z ?? 0; st.w = a.w ?? 0
           if (pilot && t >= 0) pilot(t, v, st)
+          // The place cue fires one step before timeline 0 (tools/cinema.mjs starts the timeline 20 ms early).
+          if (spec.place && i === -1) {
+            const h = spec.place.headingDeg * Math.PI / 180
+            v.teleport(new THREE.Vector3(...spec.place.at), h)
+            v.body.setLinvel({ x: -Math.sin(h) * spec.place.speed, y: 0, z: -Math.cos(h) * spec.place.speed }, true)
+          }
           st.brakes = held.has('ShiftLeft') || held.has('ShiftRight')
           st.special = special
           springs?.step(v.body, FIXED_DT)
@@ -222,7 +235,7 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
           }
           const s: Sample = {
             t, x: p.x, y: p.y, z: p.z, vx: lv.x, vy: lv.y, vz: lv.z, upY: up.y, heading: Math.atan2(-fwd.x, -fwd.z),
-            clear: p.y - Math.max(w.ground(p.x, p.z), liquidKind(p.x, p.z) ? w.liquid(p.x, p.z) : -Infinity), onCap, capTilt,
+            clear: p.y - Math.max(w.ground(p.x, p.z), liquidKind(p.x, p.z) ? w.liquid(p.x, p.z) : -Infinity), onCap, capTilt, wheels: (v as unknown as { wheelsGrounded?: number }).wheelsGrounded ?? NaN, noseY: fwd.y,
           }
           if (!Number.isFinite(s.x + s.y + s.z)) break
           out.push(s)

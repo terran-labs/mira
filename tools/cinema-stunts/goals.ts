@@ -38,6 +38,9 @@ export interface SlideOptions {
   sideways?: number
   /** Run-in length range before the crest, metres (sets the crest speed). */
   runIn?: [number, number]
+  /** A hot arrival: all wheels off for this long at least, a nose-down landing that tips one side up
+   * (body up between these), and at least `slideMetres` travelled broadside (over 45 deg slip). */
+  hot?: { airtime: number; tipUp: [number, number]; slideMetres: number }
 }
 
 export function landAndSlide(w: World, o: SlideOptions): Goal {
@@ -68,7 +71,7 @@ export function landAndSlide(w: World, o: SlideOptions): Goal {
         tLand = l ? s[l.i].t : -1
         pilots.set(key, tLand)
       }
-      const tS = Math.max(0.5, (tLand > 0 ? tLand : 12) + lerp(0, 1.4, p[2]))
+      const tS = Math.max(0.5, (tLand > 0 ? tLand : 12) + (o.hot ? lerp(-0.6, 1.0, p[2]) : lerp(0, 1.4, p[2])))
       const sign = p[3] < 0.5 ? -1 : 1, steer = Math.round(sign * lerp(0.5, 1, Math.abs(p[3] - 0.5) * 2) * 1000) / 1000
       const r3 = (v: number) => Math.round(v * 1000) / 1000
       const hb = lerp(0.3, 1.6, p[4]), after = r3(lerp(-1, 1, p[5]) * Math.abs(steer)), crab = r3(sign * lerp(0, 1, p[6]))
@@ -93,9 +96,27 @@ export function landAndSlide(w: World, o: SlideOptions): Goal {
       const upAfter = l ? s[Math.min(s.length - 1, l.i + 15)].upY : 0
       const wet = s.some(x => w.depth(x.x, x.z) > 0.3)
       const boxErr = Math.max(0, 4 - stopAlong) + Math.max(0, stopAlong - (runout + 8)) + Math.max(0, Math.abs(stopAcross) - half)
+      // Hot arrival measures: time with no wheel down after the crest, the nose at touchdown, the body's
+      // lowest up in the second after it, the distance slid broadside, and when it stops.
+      let airAll = 0, run = 0
+      for (let i = 0; i < s.length; i++) { const a = along(s[i]); if (a > -5 && a < 70 && s[i].wheels === 0) { run += 1 / 50; airAll = Math.max(airAll, run) } else run = 0 }
+      const noseAtLand = l ? s[l.i].noseY : 0
+      let tipMin = 1
+      if (l) for (let i = l.i; i < Math.min(s.length, l.i + 50); i++) tipMin = Math.min(tipMin, s[i].upY)
+      let slide = 0
+      for (let i = 1; i < s.length; i++) {
+        const sp = speedOf(s[i]); if (sp < 0.5) continue
+        const slip = Math.abs(wrapAngle(Math.atan2(-s[i].vx, -s[i].vz) - s[i].heading))
+        if (slip > Math.PI / 4 && slip < Math.PI * 3 / 4) slide += Math.hypot(s[i].x - s[i - 1].x, s[i].z - s[i - 1].z)
+      }
+      let stopT = NaN
+      for (let i = s.length - 1; i > 0; i--) { if (speedOf(s[i]) > 0.3) { stopT = s[Math.min(s.length - 1, i + 1)].t; break } }
+      const hot = o.hot
+      const hotOk = !hot || (airAll >= hot.airtime && tipMin >= hot.tipUp[0] && tipMin <= hot.tipUp[1] && slide >= hot.slideMetres && noseAtLand < 0)
+      const hotScore = !hot ? 0 : Math.max(0, hot.airtime - airAll) * 30 + Math.max(0, hot.tipUp[0] - tipMin) * 200 + Math.max(0, tipMin - hot.tipUp[1]) * 25 + Math.max(0, hot.slideMetres - slide) * 1.5 + (noseAtLand < 0 ? 0 : 5)
       const airborne = !!l, landedUp = upAfter > 0.85
-      const success = airborne && landedUp && minUp > 0.6 && v < 0.5 && sideErr < 30 && boxErr === 0 && !wet
-      const score = (minUp < 0.5 ? 200 : 0) + (airborne ? 0 : 80) + (landedUp ? 0 : 30) + 6 * v + 0.5 * sideErr + 3 * boxErr + (wet ? 50 : 0) + (minUp < 0.75 ? 20 * (0.75 - minUp) : 0)
+      const success = airborne && landedUp && minUp > (hot ? hot.tipUp[0] - 0.01 : 0.6) && v < 0.5 && sideErr < 30 && boxErr === 0 && !wet && hotOk
+      const score = hotScore + (minUp < (hot ? hot.tipUp[0] - 0.05 : 0.5) ? 200 : 0) + (airborne ? 0 : 80) + (landedUp ? 0 : 30) + 6 * v + 0.5 * sideErr + 3 * boxErr + (wet ? 50 : 0) + (!hot && minUp < 0.75 ? 20 * (0.75 - minUp) : 0)
       return {
         score, success, notes: {
           airborne, landedUpright: landedUp, minUp: +minUp.toFixed(2), finalSpeed: +v.toFixed(2), sidewaysDeg: +(Math.abs(d) / D2R).toFixed(1),
@@ -103,7 +124,8 @@ export function landAndSlide(w: World, o: SlideOptions): Goal {
           airtime: l ? +(s[l.i].t - s[l.peak].t).toFixed(2) : 0, peakClear: l ? +s[l.peak].clear.toFixed(2) : 0,
           crestSpeed: +speedOf(s.reduce((b, x) => (Math.abs(along(x)) < Math.abs(along(b)) ? x : b), s[0])).toFixed(1),
           stopX: +last.x.toFixed(1), stopZ: +last.z.toFixed(1), stopHeading: +last.heading.toFixed(3), stopAlong: +stopAlong.toFixed(1), stopAcross: +stopAcross.toFixed(1), wet,
-          duration: spec.duration,
+          duration: spec.duration, allWheelsOffS: +airAll.toFixed(2), noseAtLanding: +noseAtLand.toFixed(2), lowestUpAfterLanding: +tipMin.toFixed(2),
+          broadsideSlideM: +slide.toFixed(1), stopT: +stopT.toFixed(2), landSpeed: l ? +speedOf(s[l.i]).toFixed(1) : NaN, landVy: l ? +s[l.i].vy.toFixed(1) : NaN,
         },
       }
     },
