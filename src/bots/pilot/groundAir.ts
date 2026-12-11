@@ -19,6 +19,13 @@ type Rotation = PilotPose['rot']
 
 const normalSpeed = (vy: number, speed: number, slope: number) => (vy - speed * slope) / Math.hypot(1, slope)
 
+function pathGrade(terrain: Terrain, x: number, z: number, v: Point, speed: number) {
+  const reach = 1.3
+  const dx = speed > 0 ? v.x * reach / speed : 0
+  const dz = speed > 0 ? v.z * reach / speed : 0
+  return (terrain.heightAt(x + dx, z + dz) - terrain.heightAt(x - dx, z - dz)) / (2 * reach)
+}
+
 function surface(terrain: Terrain, x: number, z: number) {
   const ground = terrain.heightAt(x, z)
   const liquid = terrain.liquidKindAt && !terrain.liquidKindAt(x, z) ? -Infinity : (terrain.liquidHeightAt?.(x, z) ?? -Infinity)
@@ -82,17 +89,20 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
 
   return {
     reset() { groundedFor = age = rebound = settled = previousNormal = previousVy = 0; crossing = 0; seenGround = false },
-    ground(dt: number) {
+    ground(dt: number, forwardX: number, forwardZ: number) {
       if (age >= 0.1 && previousNormal < -HARD_CONTACT_SPEED) startRebound(-previousNormal)
       age = 0; groundedFor += dt; seenGround = true
       rebound = Math.max(0, rebound - dt)
       if (rebound === 0) return false
-      const v = vehicle.body.linvel(), a = vehicle.body.angvel()
-      const supported = Math.abs(normalSpeed(v.y, Math.hypot(v.x, v.z), pathSlope)) < 2
+      const p = vehicle.body.translation(), v = vehicle.body.linvel(), a = vehicle.body.angvel()
+      const speed = Math.hypot(v.x, v.z)
+      const supported = Math.abs(normalSpeed(v.y, speed, pathGrade(terrain, p.x, p.z, v, speed))) < 2
       const quiet = Math.hypot(a.x, a.y, a.z) < 1.2
       settled = supported && quiet ? settled + dt : 0
       if (settled >= SETTLED_TIME) rebound = 0
-      return rebound > 0
+      // A slope can send the car downhill backwards. Once the wheels touch, let the ground
+      // driver pull back toward its route, while keeping pitch recovery armed for another bounce.
+      return rebound > 0 && v.x * forwardX + v.z * forwardZ >= 0
     },
     drive(p: Point, v: Point, r: Rotation, input: InputState, dt: number, allowStunt: boolean) {
       const liquid = vehicle.liquidState
@@ -165,9 +175,7 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
           grade = clamp(slope, 0.5)
           // The grade in the direction of travel determines how fast the surface comes up to
           // meet the tires. It can differ from the pitch target if the vehicle drifts sideways.
-          const sx = speed > 0 ? v.x * reach / speed : 0
-          const sz = speed > 0 ? v.z * reach / speed : 0
-          pathSlope = (terrain.heightAt(tx + sx, tz + sz) - terrain.heightAt(tx - sx, tz - sz)) / (2 * reach)
+          pathSlope = pathGrade(terrain, tx, tz, v, speed)
           closing = -normalSpeed(v.y - gravity * t, speed, pathSlope)
           reachable = Math.abs(slope) < 0.48 && Math.abs(from - (near + far) * 0.5) < 0.35 && surface(terrain, tx, tz) <= from + 0.05
         } else {

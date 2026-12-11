@@ -60,7 +60,7 @@ it('allows normal recovery for a buggy lying on its roof with no wheel contact',
   } finally { w.free() }
 })
 
-it('keeps countering pitch on the first airborne step after a hard contact', () => {
+it.each([false, true])('keeps countering pitch through rebound after a hard contact (sliding backward: %s)', slidingBack => {
   const w = testWorld(() => 0, 80)
   try {
     const v = new MiraBuggy(w.game, w.terrain, new THREE.Vector3(0, 6, 0))
@@ -72,10 +72,11 @@ it('keeps countering pitch on the first airborne step after a hard contact', () 
     v.body.setLinvel({ x: 0, y: -20, z: -10 }, true)
     for (let i = 0; i < 10; i++) pilot.drive(goal, v.input, FIXED_DT)
     v.wheelsGrounded = 4
-    v.body.setLinvel({ x: 0, y: 5, z: -10 }, true)
+    v.body.setLinvel({ x: 0, y: 5, z: slidingBack ? 10 : -10 }, true)
     v.body.setAngvel({ x: 2, y: 0, z: 0 }, true)
     pilot.drive(goal, v.input, FIXED_DT)
-    expect(v.input.y).toBe(0)
+    if (slidingBack) expect(v.input.y).toBeGreaterThan(0)
+    else expect(v.input.y).toBe(0)
     v.wheelsGrounded = 0
     pilot.drive(goal, v.input, FIXED_DT)
     expect(v.input.y).toBeLessThan(0)

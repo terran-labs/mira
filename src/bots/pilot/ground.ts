@@ -47,6 +47,8 @@ export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
       const qx = r.x, qy = r.y, qz = r.z, qw = r.w
       const upY = 1 - 2 * (qx * qx + qz * qz)
       const dx = goal.x - here.x, dz = goal.z - here.z, distSq = dx * dx + dz * dz
+      const arrived = goal.stopWithin !== undefined && distSq <= goal.stopWithin * goal.stopWithin
+      const fwdX = -2 * (qx * qz + qw * qy), fwdZ = -(1 - 2 * (qx * qx + qy * qy))
       status.flipped = upY < 0.2
       status.airborne = vehicle.wheelsGrounded === 0
       input.x = input.y = input.z = input.w = 0
@@ -55,7 +57,7 @@ export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
       if (Number.isNaN(lastX)) { lastX = here.x; lastZ = here.z }
 
       if (!status.airborne) {
-        if (vehicle.botDriven && air?.ground(dt) && !status.flipped) {
+        if (vehicle.botDriven && air?.ground(dt, fwdX, fwdZ) && !status.flipped && !arrived) {
           // Coast through the short, loaded part of a hard bounce. Ground steering and power
           // resume once the wheels and body have settled.
           status.stuckFor = 0; checkTime = 0; lastX = here.x; lastZ = here.z
@@ -72,14 +74,13 @@ export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
         return status
       }
 
-      if (goal.stopWithin !== undefined && distSq <= goal.stopWithin * goal.stopWithin) {
+      if (arrived) {
         // Arrived: hold still. Standing here on purpose is not being stuck.
         input.brakes = true
         status.stuckFor = 0; checkTime = 0; reverseTime = 0; lastX = here.x; lastZ = here.z
         return status
       }
 
-      const fwdX = -2 * (qx * qz + qw * qy), fwdZ = -(1 - 2 * (qx * qx + qy * qy))
       const cross = fwdX * dz - fwdZ * dx
       const dotFwd = fwdX * dx + fwdZ * dz
       const error = Math.atan2(cross, dotFwd)
