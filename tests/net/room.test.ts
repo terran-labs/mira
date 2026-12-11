@@ -395,7 +395,7 @@ describe('Room identity', () => {
     // sends one, or junk, planting a trim; a third entry breaking the colour pair older rooms check.
     const a = join('A', {}, { kind: 'buggy', colors: ['#112233', '#445566'], trim: '#AA00CC' })
     const b = join('B', {}, { kind: 'buggy', colors: ['#112233', '#445566'] })
-    const c = join('C', {}, { kind: 'buggy', colors: ['#112233', '#445566'], trim: 'purple' })
+    const c = join('C', {}, { kind: 'buggy', colors: ['#112233', '#445566'], trim: 'purple', largeWelcome: true })
     const players = c.peer.last('welcome')!.players
     expect(players[0]).toMatchObject({ colors: ['#112233', '#445566'], trim: '#aa00cc' })
     expect(players[0].colors).toHaveLength(2)
@@ -415,7 +415,7 @@ describe('Room identity', () => {
     // client plants an arbitrary value in every other player's player list (issue 450).
     const a = join('A', {}, { kind: 'buggy', vcfg: 3 })
     const b = join('B', {}, { kind: 'buggy', vcfg: 99 })
-    const c = join('C', {}, { kind: 'buggy', vcfg: '2' })
+    const c = join('C', {}, { kind: 'buggy', vcfg: '2', largeWelcome: true })
     const players = c.peer.last('welcome')!.players
     expect(players[0].vcfg).toBe(3)
     expect('vcfg' in players[1]).toBe(false)
@@ -456,7 +456,7 @@ describe('Room bots', () => {
     const got = decodeState(b.peer.bin.at(-1)!)!
     expect(got).toMatchObject({ id: BOT_ID_BASE, bot: true })
     // A late joiner learns about the bot.
-    expect(join('Late').peer.last('welcome')!.players.some((p) => p.bot)).toBe(true)
+    expect(join('Late', {}, { largeWelcome: true }).peer.last('welcome')!.players.some((p) => p.bot)).toBe(true)
   })
 
   it('counts rams and laser hits against bots, judged by the host', () => {
@@ -502,7 +502,7 @@ describe('Room bots', () => {
     room.receive(host.peer, botState(0, [0, 0, 0]))
     send(host.peer, { type: 'bot-leave', bot: BOT_ID_BASE })
     expect(b.peer.last('leave')).toEqual({ type: 'leave', id: BOT_ID_BASE })
-    expect(join('Late').peer.last('welcome')!.players.some((p) => p.bot)).toBe(false)
+    expect(join('Late', {}, { largeWelcome: true }).peer.last('welcome')!.players.some((p) => p.bot)).toBe(false)
   })
 
   it('does not let anyone but the host remove a bot', () => {
@@ -1329,18 +1329,18 @@ describe('Room with strangers', () => {
   })
 
   it('tells players with the same name apart', () => {
-    const names = ['Sam', 'sam', 'Sam', 'Sam 2'].map((n) => join(n).peer.last('welcome')!)
+    const names = ['Sam', 'sam', 'Sam', 'Sam 2'].map((n) => join(n, {}, { largeWelcome: true }).peer.last('welcome')!)
     const list = names.at(-1)!.players.map((p) => p.name)
     expect(list).toEqual(['Sam', 'sam 2', 'Sam 3', 'Sam 2 2'])
     // The number fits inside the name limit.
     const long = 'x'.repeat(24)
     join(long)
-    const twin = join(long).peer.last('welcome')!.players.at(-1)!.name
+    const twin = join(long, {}, { largeWelcome: true }).peer.last('welcome')!.players.at(-1)!.name
     expect(twin).toBe(`${'x'.repeat(22)} 2`)
     // A name freed by leaving can be taken again.
     const c = join('Casey')
     room.disconnect(c.peer)
-    expect(join('Casey').peer.last('welcome')!.players.at(-1)!.name).toBe('Casey')
+    expect(join('Casey', {}, { largeWelcome: true }).peer.last('welcome')!.players.at(-1)!.name).toBe('Casey')
   })
 
   it('passes "it" on when its holder parks for eight seconds, and not before', () => {
