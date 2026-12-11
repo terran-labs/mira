@@ -19,7 +19,7 @@
  * one instanced draw a material. Track pods keep the shapes here, whose belt runs link by link.
  */
 import * as T from 'three/webgpu'
-import { retainOmegaGeometry, releaseOmegaGeometry } from './geometryLifetime'
+import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
 import { Batch, craftMaterial, disposeCraft } from './craftKit'
 import { OMEGA, OMEGA_COLOURS } from './omegaBody'
 import type { OmegaRunningGear } from './omegaChassis'
@@ -258,7 +258,7 @@ export class OmegaWheels {
     if (this.gear !== 'tracks' || this.glbPods.length > 0) return
     for (const mesh of this.meshes) {
       mesh.removeFromParent()
-      releaseOmegaGeometry(mesh.geometry)
+      releaseVehicleGeometry(mesh.geometry)
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
       mesh.dispose()
     }
@@ -295,7 +295,7 @@ export class OmegaWheels {
     const keepSharedMaterials = this.mirrored
     for (const mesh of this.meshes) {
       mesh.removeFromParent()
-      releaseOmegaGeometry(mesh.geometry)
+      releaseVehicleGeometry(mesh.geometry)
       if (!keepSharedMaterials) {
         for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
       }
@@ -303,7 +303,7 @@ export class OmegaWheels {
     }
     this.meshes.length = 0
     for (const { geometry, role } of surfaces) {
-      const mesh = new T.InstancedMesh(retainOmegaGeometry(geometry), map(role), this.count)
+      const mesh = new T.InstancedMesh(retainVehicleGeometry(geometry), map(role), this.count)
       mesh.name = `${this.object.name}:${role}`
       mesh.castShadow = mesh.receiveShadow = true
       mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)

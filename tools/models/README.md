@@ -99,3 +99,5 @@ offset follows contact speed. This is the legacy Mars Explorer tank, not a recov
 
 The authored `omega-base.glb` is the comparison control for the procedural Omega base.
 It contains the stock body, front and rear hardware, glass, roof, steering, road wheel and both distant meshes.
+
+The authored `cyber-base.glb` is the comparison control for Cyber’s procedural stock body, cabin, wheels and distant meshes.

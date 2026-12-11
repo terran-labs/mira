@@ -1,0 +1,304 @@
+import * as T from 'three/webgpu'
+import { box, carve, intersect, offset, solidGroup, type Solid } from './cyberSolid'
+import { stockCyberEnvelope } from './stockHull'
+import { buildCyberWindowCutters } from './stockGlassCuts'
+import { StockParts, type Point } from '../omega/stockGeometry'
+
+const tau = Math.PI * 2
+type Pair = readonly [number, number]
+
+function named(name: string, parts: StockParts) {
+  const node = parts.build()
+  node.name = name
+  return node
+}
+
+// Blender's folded cabin panels have flat face normals. Building separate named groups keeps the
+// driver's seat hideable in cockpit view and the stationary caliper independent of wheel spin.
+function cabin() {
+  const interior = new StockParts(),
+    trim = new StockParts(),
+    seats = new StockParts()
+  const driver = new StockParts(),
+    screen = new StockParts()
+  const box = (parts: StockParts, role: string, size: Point, at: Point, turn: Point = [0, 0, 0]) =>
+    parts.box(role, size, at, 0, turn, 0)
+  const slab = (parts: StockParts, role: string, width: number, profile: Pair[]) =>
+    parts.rings(
+      role,
+      [-width, width].map((x) => profile.map(([y, z]): Point => [x, y, z])),
+      0,
+    )
+
+  box(interior, 'CyberInterior', [1.76, 2.28, 0.06], [0, 0.3, 0.48])
+  slab(interior, 'CyberInterior', 0.88, [
+    [1.9, 1.1],
+    [1.9, 1.128],
+    [1.32, 1.062],
+    [1.26, 1.05],
+    [1.28, 1.03],
+    [1.6, 1.045],
+  ])
+  slab(trim, 'CyberInteriorLight', 0.86, [
+    [1.32, 1.062],
+    [1.26, 1.05],
+    [1.262, 1.064],
+    [1.322, 1.073],
+  ])
+  box(interior, 'CyberInterior', [0.8, 0.36, 0.22], [0, 1.42, 0.9])
+  box(interior, 'CyberHeadLamp', [1.5, 0.01, 0.01], [0, 1.262, 1.04])
+  box(interior, 'CyberInterior', [0.3, 1.3, 0.22], [0, 0.62, 0.61])
+  box(seats, 'CyberSeat', [0.26, 0.42, 0.05], [0, 0.42, 0.745])
+  box(interior, 'CyberLiner', [1.1, 0.012, 0.3], [0, -0.948, 1.22])
+  for (const z of [1.382, 1.058]) box(trim, 'CyberInteriorLight', [1.14, 0.014, 0.024], [0, -0.946, z])
+  for (const side of [-1, 1]) {
+    box(trim, 'CyberInteriorLight', [0.024, 0.014, 0.33], [side * 0.57, -0.946, 1.22])
+    box(trim, 'CyberInteriorLight', [0.03, 0.1, 0.44], [side * 0.86, -0.075, 1.3], [0, side * 0.36, 0])
+    box(interior, 'CyberInterior', [0.03, 1.1, 0.4], [side * 0.9, 0.26, 0.83])
+    box(trim, 'CyberInteriorLight', [0.03, 1.6, 0.05], [side * 0.91, 0.3, 1.055])
+    box(screen, 'CyberScreen', [0.008, 1, 0.008], [side * 0.884, 0.26, 0.99])
+    box(screen, 'CyberScreen', [0.008, 1.1, 0.008], [side * 0.152, 0.66, 0.705])
+    const x = side * 0.42
+    box(seats, 'CyberSeat', [0.5, 0.5, 0.13], [x, 0.54, 0.62])
+    const dst = side < 0 ? driver : seats,
+      role = side < 0 ? 'CyberDriverSeat' : 'CyberSeat'
+    box(dst, role, [0.48, 0.12, 0.62], [x, 0.25, 0.96], [-0.16, 0, 0])
+    box(dst, role, [0.24, 0.09, 0.16], [x, 0.185, 1.33], [-0.16, 0, 0])
+  }
+  box(screen, 'CyberScreen', [0.4, 0.02, 0.24], [0.02, 1.215, 1.12], [-0.3, 0, 0])
+  for (const [size, at] of [
+    [
+      [0.34, 0.03, 0.035],
+      [-0.42, 1.06, 1.005],
+    ],
+    [
+      [0.24, 0.03, 0.03],
+      [-0.42, 1.06, 0.915],
+    ],
+    [
+      [0.035, 0.03, 0.12],
+      [-0.575, 1.06, 0.96],
+    ],
+    [
+      [0.035, 0.03, 0.12],
+      [-0.265, 1.06, 0.96],
+    ],
+  ] as [Point, Point][])
+    box(interior, 'CyberInterior', size, at, [-0.35, 0, 0])
+  box(interior, 'CyberInterior', [0.05, 0.22, 0.05], [-0.42, 1.17, 0.94], [0.35, 0, 0])
+  box(seats, 'CyberSeat', [1.5, 0.48, 0.13], [0, -0.46, 0.62])
+  box(seats, 'CyberSeat', [1.5, 0.12, 0.56], [0, -0.74, 0.93], [-0.12, 0, 0])
+  for (const x of [-0.5, 0, 0.5]) box(seats, 'CyberSeat', [0.24, 0.08, 0.14], [x, -0.785, 1.25], [-0.12, 0, 0])
+  return [
+    named('Shared_Interior', interior),
+    named('Shared_Trim', trim),
+    named('Shared_Seats', seats),
+    named('Shared_DriverSeat', driver),
+    named('Shared_Screen', screen),
+  ]
+}
+
+function thrusters() {
+  const parts = new StockParts()
+  const profile = [
+    [0, 0.03],
+    [0.055, 0.038],
+    [0.095, 0.052],
+    [0.114, 0.064],
+    [0.119, 0.062],
+    [0.112, 0.054],
+    [0.075, 0.036],
+    [0.02, 0.02],
+  ]
+  function bell(mouth: Point, dy: number, dz: number, segments: number, radial: number, axial: number, mouthDistance: number) {
+    const points: Point[] = [],
+      faces: number[][] = [],
+      roles: string[] = []
+    for (const [s, r] of profile)
+      for (let j = 0; j < segments; j++) {
+        const angle = (tau * j) / segments,
+          length = s * axial - mouthDistance
+        points.push([
+          mouth[0] + r * radial * Math.cos(angle),
+          mouth[1] + dy * length + dz * r * radial * Math.sin(angle),
+          mouth[2] + dz * length - dy * r * radial * Math.sin(angle),
+        ])
+      }
+    for (let k = 1; k < profile.length; k++)
+      for (let j = 0; j < segments; j++) {
+        const a = (k - 1) * segments + j,
+          b = (k - 1) * segments + ((j + 1) % segments)
+        faces.push([a, b, b + segments, a + segments])
+        roles.push(k < 5 ? 'CyberAlloy' : 'CyberLiner')
+      }
+    for (const k of [0, profile.length - 1]) {
+      const length = profile[k][0] * axial - mouthDistance
+      const centre = points.push([mouth[0], mouth[1] + dy * length, mouth[2] + dz * length]) - 1
+      for (let j = 0; j < segments; j++) {
+        const a = k * segments + j,
+          b = k * segments + ((j + 1) % segments)
+        faces.push(k === 0 ? [centre, b, a] : [centre, a, b])
+        roles.push(k === 0 ? 'CyberAlloy' : 'CyberLiner')
+      }
+    }
+    parts.surface(roles, points, faces, 0)
+  }
+  const angle = (20 * Math.PI) / 180,
+    diffuser = -2.745,
+    my = diffuser + 0.105
+  const mz = 0.355 + ((0.425 - 0.105) / 0.425) * 0.145 - 0.01
+  for (const x of [-0.6, -0.2, 0.2, 0.6]) bell([x, my, mz], -Math.cos(angle), -Math.sin(angle), 14, 1, 1, 0.114)
+  for (const x of [-0.6, 0.6]) for (const y of [0.997, -0.889]) bell([x, y, 0.4], 0, -1, 16, 1.35, 0.8, 0.119 * 0.8)
+  return named('Shared_Thruster', parts)
+}
+
+function aeroWheel() {
+  const spin = new StockParts(),
+    caliper = new StockParts()
+  const radius = 0.45,
+    hw = 0.152,
+    rim = 0.258,
+    face = hw * 0.82
+  // Revolve each closed radial section around the axle, welding the centre at each end of a cap.
+  function lathe(role: string, profile: Pair[], segments: number, smooth = false) {
+    const points: Point[] = [],
+      faces: number[][] = []
+    const rings = profile.map(([r, x]) => {
+      if (r === 0) return Array<number>(segments).fill(points.push([x, 0, 0]) - 1)
+      return Array.from({ length: segments }, (_, j) => {
+        const a = (tau * j) / segments
+        return points.push([x, r * Math.sin(a), r * Math.cos(a)]) - 1
+      })
+    })
+    let area = 0
+    profile.forEach(([r, x], i) => {
+      const [r1, x1] = profile[(i + 1) % profile.length]
+      area += r * x1 - r1 * x
+    })
+    for (let i = 0; i < rings.length; i++)
+      for (let j = 0; j < segments; j++) {
+        const next = (i + 1) % rings.length,
+          k = (j + 1) % segments
+        const ids = [...new Set([rings[i][j], rings[next][j], rings[next][k], rings[i][k]])]
+        if (ids.length >= 3) faces.push(area > 0 ? ids : ids.reverse())
+      }
+    spin.surface(role, points, faces, smooth ? 180 : 0)
+  }
+  lathe(
+    'CyberTyre',
+    [
+      [rim, -hw * 0.82],
+      [rim + 0.022, -hw * 0.94],
+      [radius * 0.78, -hw * 1.02],
+      [radius * 0.93, -hw * 0.99],
+      [radius * 0.985, -hw * 0.89],
+      [radius, -hw * 0.74],
+      [radius, hw * 0.74],
+      [radius * 0.985, hw * 0.89],
+      [radius * 0.93, hw * 0.99],
+      [radius * 0.78, hw * 1.02],
+      [rim + 0.022, hw * 0.94],
+      [rim, hw * 0.82],
+    ],
+    32,
+    true,
+  )
+  lathe(
+    'CyberAlloy',
+    [
+      [rim, -hw * 0.82],
+      [rim - 0.022, -hw * 0.7],
+      [rim - 0.026, face - 0.045],
+      [rim - 0.01, face - 0.01],
+      [rim, face],
+    ],
+    24,
+  )
+  lathe(
+    'CyberLiner',
+    [
+      [rim - 0.026, face - 0.045],
+      [rim * 0.52, face - 0.095],
+      [0.085, face - 0.075],
+      [0, face - 0.065],
+      [0, face - 0.09],
+      [rim - 0.026, face - 0.065],
+    ],
+    24,
+  )
+  lathe(
+    'CyberRotor',
+    [
+      [0.065, face - 0.115],
+      [0.195, face - 0.115],
+      [0.195, face - 0.09],
+      [0.065, face - 0.09],
+    ],
+    20,
+  )
+  const bladeRotation = new T.Quaternion().setFromEuler(new T.Euler(0, 0.08, 0.14, 'ZYX'))
+  for (let j = 0; j < 7; j++) {
+    const axis = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), (tau * j) / 7)
+    const at = new T.Vector3(face - 0.012, 0.014, 0.056 + (rim - 0.068) * 0.5).applyQuaternion(axis)
+    const rotation = new T.Euler().setFromQuaternion(axis.multiply(bladeRotation), 'ZYX')
+    spin.box('CyberAlloy', [0.024, 0.052, rim - 0.068], [at.x, at.y, at.z], 0, [rotation.x, rotation.y, rotation.z], 0)
+  }
+  lathe(
+    'CyberCladding',
+    [
+      [0, face + 0.012],
+      [0.068, face + 0.008],
+      [0.074, face - 0.018],
+      [0, face - 0.018],
+    ],
+    7,
+  )
+  caliper.box('CyberAccent', [0.056, 0.135, 0.082], [face - 0.102, -0.158, 0.035], 0, [0.22, 0, 0], 0)
+  return [named('Wheel_Spin', spin), named('Wheel_Caliper', caliper)]
+}
+
+function lightsAndGlass() {
+  const { hull, cabin: cavity } = stockCyberEnvelope()
+  const windows = buildCyberWindowCutters().map((slab) => carve(intersect(hull, slab), [cavity]))
+  function material(s: Solid, name: string): Solid {
+    return s.map((f) => ({ ...f, mat: name }))
+  }
+  function slice(lo: Point, hi: Point, grow: number, role: string) {
+    const low = new T.Vector3(...lo),
+      high = new T.Vector3(...hi)
+    const clipBox = box(high.clone().sub(low), high.clone().add(low).multiplyScalar(0.5), role)
+    return material(offset(intersect(hull, clipBox), grow), role)
+  }
+  const front = slice([-0.97, 2.4, 0.968], [0.97, 2.9, 0.992], 0.0045, 'CyberHeadLamp')
+  const rear = slice([-0.99, -2.94, 1.286], [0.99, -2.76, 1.343], 0.0045, 'CyberTailLamp')
+  const bumper = slice([-1.3, 2.25, 0.36], [1.3, 3.0, 0.665], 0.014, 'CyberCladding')
+  function noseY(x: number, z: number) {
+    const ray = new T.Ray(new T.Vector3(x, 3.8, z), new T.Vector3(0, -1, 0))
+    const hit = new T.Vector3()
+    let closest = -Infinity
+    for (const { pts } of bumper)
+      for (let i = 1; i + 1 < pts.length; i++) {
+        if (ray.intersectTriangle(pts[0], pts[i], pts[i + 1], false, hit)) closest = Math.max(closest, hit.y)
+      }
+    return Number.isFinite(closest) ? closest : 2.8
+  }
+  const lamps = new StockParts()
+  for (const x of [-0.4, 0.4]) {
+    const turn = Math.atan2(noseY(x + 0.12, 0.575) - noseY(x - 0.12, 0.575), 0.24)
+    lamps.box('CyberHeadLamp', [0.27, 0.03, 0.036], [x, noseY(x, 0.575) - 0.035, 0.575], 0, [0, 0, turn], 0)
+  }
+  const headlamps = solidGroup('Shared_FrontLight', [front])
+  headlamps.add(...lamps.build().children.slice())
+  return [
+    solidGroup(
+      'Shared_Window',
+      windows.map((w) => material(w, 'CyberGlass')),
+    ),
+    headlamps,
+    solidGroup('Shared_RearLight', [rear]),
+  ]
+}
+
+export function buildCyberHardware() {
+  return [...lightsAndGlass(), ...cabin(), thrusters(), ...aeroWheel()]
+}
