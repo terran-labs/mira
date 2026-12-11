@@ -1,0 +1,247 @@
+{
+  "name": "w50-18S-cold-open-original-synced",
+  "channel": "beta",
+  "about": "Cold open, the original refined (owner: 'modify the original shot... turn a little slowly and more gracefully, perfectly synchronize flipping upside down with the words... tighten in the camera on the jet a little more... when the song talks about add more throttle'): the friends-cut original (archipelago 7, timeOfDay 6.9, the jet east into the sunrise from (-400, 382, 256)) run natively at the friends cut's 0.4495x (two clocks, world and camera) over the full 28.19 s; throttle eased up on 'Easy on the throttle' (10.76), one smooth eased roll beginning on 'roll' (19.29), the pull into the dive on 'Pull it down' (23.55); camera as the original, easing about a third closer from 10.76 to the roll, banking with it.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "vehicle": "jet",
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 6.9,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 28.19,
+  "preroll": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "w50-18-cold-open-flight",
+  "input": [
+    {
+      "at": 0.05,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 0.15,
+      "code": "Space",
+      "down": false
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -400,
+            382,
+            256
+          ],
+          "heading": -90,
+          "speed": 70
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "world",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          -16,
+          3,
+          7
+        ],
+        "aim": [
+          14,
+          0,
+          0
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 7.167,
+        "offset": [
+          -14.6,
+          2.6,
+          6.2
+        ],
+        "aim": [
+          14,
+          0,
+          0
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 11.0,
+        "offset": [
+          -10.5,
+          2.5,
+          4.6
+        ],
+        "aim": [
+          11,
+          0,
+          0
+        ],
+        "roll": 0,
+        "fov": 40
+      },
+      {
+        "t": 11.6,
+        "offset": [
+          -9.5,
+          4,
+          6.5
+        ],
+        "aim": [
+          8,
+          0,
+          0
+        ],
+        "roll": -15,
+        "fov": 41
+      },
+      {
+        "t": 12.25,
+        "offset": [
+          -8,
+          6,
+          7
+        ],
+        "aim": [
+          6,
+          -4,
+          0
+        ],
+        "roll": -25,
+        "fov": 42
+      },
+      {
+        "t": 12.915,
+        "offset": [
+          -5,
+          11,
+          7
+        ],
+        "aim": [
+          2,
+          -16,
+          0
+        ],
+        "roll": -32,
+        "fov": 44
+      },
+      {
+        "t": 13.515,
+        "offset": [
+          -3,
+          14,
+          6
+        ],
+        "aim": [
+          0,
+          -24,
+          0
+        ],
+        "roll": -40,
+        "fov": 45
+      },
+      {
+        "t": 15.0,
+        "offset": [
+          2,
+          14,
+          3
+        ],
+        "aim": [
+          0,
+          -50,
+          0
+        ],
+        "roll": 0,
+        "fov": 46
+      }
+    ]
+  },
+  "epoch": "2026-12-09T00:00:00Z",
+  "matte": true,
+  "lead": 2.33,
+  "clocks": {
+    "world": 0.4495,
+    "camera": 0.4495
+  },
+  "axes": [
+    {
+      "at": 0.0,
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.5
+    },
+    {
+      "at": 7.167,
+      "z": 0.5,
+      "ease": "inOut"
+    },
+    {
+      "at": 7.817,
+      "z": 1.0
+    },
+    {
+      "at": 11.0,
+      "x": 0.0,
+      "ease": "inOut"
+    },
+    {
+      "at": 11.3,
+      "x": 1.0
+    },
+    {
+      "at": 11.95,
+      "x": 1.0,
+      "ease": "inOut"
+    },
+    {
+      "at": 12.25,
+      "x": 0.0
+    },
+    {
+      "at": 12.915,
+      "y": 0.0,
+      "ease": "inOut"
+    },
+    {
+      "at": 13.215,
+      "y": -1.0
+    },
+    {
+      "at": 14.015,
+      "y": -1.0,
+      "ease": "inOut"
+    },
+    {
+      "at": 14.315,
+      "y": -0.2
+    },
+    {
+      "at": 15.2,
+      "x": 0.0,
+      "y": -0.2,
+      "z": 1.0
+    }
+  ]
+}
