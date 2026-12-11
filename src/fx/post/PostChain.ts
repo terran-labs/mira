@@ -80,7 +80,7 @@ import { rayGlowShare } from '../../world/sky/skyMath'
 import { sunOpticsLive } from '../../world/sky/sunOptics'
 import { CLOUD_AIR_SHARE, SHADE_CORE_COS, SHADE_GONE_COS, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
-import { seaShieldOpen, seaShieldOpenSoft } from '../../world/water/seaShield'
+import { seaShieldDistanceNode, seaShieldOpen, seaShieldOpenSoft } from '../../world/water/seaShield'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { cloudShade } from '../../world/weather/cloudShadow'
 import { FroxelFogNode } from './froxelFog'
@@ -2266,14 +2266,18 @@ export class PostChain {
         const out = vec3(inHdr).toVar()
         If(froxelFog.active.greaterThan(0.5), () => {
           ctx.ensureView()
+          ctx.ensureRay()
+          // The translucent sea leaves the seabed in the depth buffer. Stop the air path at the
+          // sea as the ray-marched fog does, so distant bed silhouettes cannot modulate water.
+          const distance = min(ctx.dist, seaShieldDistanceNode(u.camPos.y, ctx.ray.y)).toVar()
           const dry = ctx.vis
           if (froxelSun) {
             // Material fog already accounts for the scene's base extinction.
-            const mist = froxelFog.lookupVolume(ctx.p, ctx.dist).toVar()
+            const mist = froxelFog.lookupVolume(ctx.p, distance).toVar()
             const weight = dry.mul(u.fog).toVar()
             out.assign(inHdr.mul(float(1).sub(mist.a.mul(weight))).add(mist.rgb.mul(weight)))
           } else {
-            out.addAssign(froxelFog.lookup(ctx.p, ctx.dist).mul(dry))
+            out.addAssign(froxelFog.lookup(ctx.p, distance).mul(dry))
           }
         })
         return out

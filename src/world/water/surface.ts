@@ -387,7 +387,7 @@ export const WATER_HAZE = { near: 0.15, from: 300, to: 1600 }
  * scene's air fog mixes a pixel toward the haze colour by a factor f; mixing that result back
  * toward the unfogged colour by `keep` is the same as applying the haze at f * (1 - keep). So
  * near the camera the water takes only WATER_HAZE.near of it, easing to all of it by
- * WATER_HAZE.to metres and at the horizon, where it meets the land's haze exactly. No change
+ * WATER_HAZE.to metres and at the horizon, where it takes the full air path. No change
  * while the camera is in the water (the medium there is the fog). Under the weather fog
  * (fogLayersOf), the curve eases only the height haze; fog banks apply in full. With no scene fog (a lab,
  * a test, a world built before Environment) this is exactly the default. It wraps whatever
@@ -411,9 +411,8 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
       return mix(fogged as THREE.Node<'vec4'>, output as THREE.Node<'vec4'>, keep)
     }
     const plain = output as THREE.Node<'vec4'>
-    // A small world's tangent can be much closer than the haze's distance scale, so the sea melts into
-    // the horizon's haze by its own geometry: over the last quarter of the way to its horizon, whatever
-    // the camera's height.
+    // At a low eye the tangent is close. Restore the full fog along that ray instead of painting the
+    // sky's horizon colour across the sea at full opacity (#612).
     const meltWidth = () => horizonMeltWidth(positionWorld, cameraPosition).mul(horizonWaterUniform.w)
     const evalTangent = () => (typeof sea === 'boolean'
       ? (sea ? float(1).sub(smoothstep(0, meltWidth(), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
@@ -435,7 +434,7 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
         const tang = evalTangent().toVar()
         const skyBlend = horizonWaterUniform.z
         const horizonTarget = mix(L.hazeColor, L.skyHorizonColor, skyBlend)
-        const horizon = mix(eased, horizonTarget, tang)
+        const horizon = mix(eased, mix(seenRgb, horizonTarget, L.hazeFactor), tang)
         if (!L.hasBanks) return horizon
         // Ease fog-bank washout on near water so nearby sea stays vivid while coastal/far banks stay natural (#559).
         const bankScale = float(1).sub(keep.mul(horizonWaterUniform.y))
@@ -464,7 +463,7 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
     whole.assign(fogged as THREE.Node<'vec4'>)
     const hazed = mix(fogInput.rgb, layers.hazeColor as THREE.Node<'vec3'>, layers.hazeFactor as THREE.Node<'vec3'>)
     const eased = mix(hazed, plain.rgb, keep)
-    const horizon = mix(eased, layers.hazeColor as THREE.Node<'vec3'>, evalTangent())
+    const horizon = mix(eased, hazed, evalTangent())
     const above = vec4(mix(horizon, layers.bankColor as THREE.Node<'vec3'>, layers.bankFactor as THREE.Node<'float'>), plain.a)
     // Seen from under the water near its surface, the underside's haze grows with the water the
     // sight line crosses (drawnSurface.ts undersideHaze), so it grades instead of reading as a stripe.
