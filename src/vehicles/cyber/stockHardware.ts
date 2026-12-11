@@ -152,12 +152,13 @@ function thrusters() {
   return named('Shared_Thruster', parts)
 }
 
-function aeroWheel() {
+type WheelLathe = (role: string, profile: Pair[], segments: number, smooth?: boolean) => void
+
+/** Build the shared carcass, rim barrel, rotor and stationary caliper around the X axle. */
+export function buildCyberWheel(hw: number, rim: number, finish: (spin: StockParts, face: number, lathe: WheelLathe) => void) {
   const spin = new StockParts(),
     caliper = new StockParts()
   const radius = 0.45,
-    hw = 0.152,
-    rim = 0.258,
     face = hw * 0.82
   // Revolve each closed radial section around the axle, welding the centre at each end of a cap.
   function lathe(role: string, profile: Pair[], segments: number, smooth = false) {
@@ -236,25 +237,32 @@ function aeroWheel() {
     ],
     20,
   )
-  const bladeRotation = new T.Quaternion().setFromEuler(new T.Euler(0, 0.08, 0.14, 'ZYX'))
-  for (let j = 0; j < 7; j++) {
-    const axis = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), (tau * j) / 7)
-    const at = new T.Vector3(face - 0.012, 0.014, 0.056 + (rim - 0.068) * 0.5).applyQuaternion(axis)
-    const rotation = new T.Euler().setFromQuaternion(axis.multiply(bladeRotation), 'ZYX')
-    spin.box('CyberAlloy', [0.024, 0.052, rim - 0.068], [at.x, at.y, at.z], 0, [rotation.x, rotation.y, rotation.z], 0)
-  }
-  lathe(
-    'CyberCladding',
-    [
-      [0, face + 0.012],
-      [0.068, face + 0.008],
-      [0.074, face - 0.018],
-      [0, face - 0.018],
-    ],
-    7,
-  )
+  finish(spin, face, lathe)
   caliper.box('CyberAccent', [0.056, 0.135, 0.082], [face - 0.102, -0.158, 0.035], 0, [0.22, 0, 0], 0)
   return [named('Wheel_Spin', spin), named('Wheel_Caliper', caliper)]
+}
+
+export function aeroWheel() {
+  const rim = 0.258
+  return buildCyberWheel(0.152, rim, (spin, face, lathe) => {
+    const bladeRotation = new T.Quaternion().setFromEuler(new T.Euler(0, 0.08, 0.14, 'ZYX'))
+    for (let j = 0; j < 7; j++) {
+      const axis = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), (tau * j) / 7)
+      const at = new T.Vector3(face - 0.012, 0.014, 0.056 + (rim - 0.068) * 0.5).applyQuaternion(axis)
+      const rotation = new T.Euler().setFromQuaternion(axis.multiply(bladeRotation), 'ZYX')
+      spin.box('CyberAlloy', [0.024, 0.052, rim - 0.068], [at.x, at.y, at.z], 0, [rotation.x, rotation.y, rotation.z], 0)
+    }
+    lathe(
+      'CyberCladding',
+      [
+        [0, face + 0.012],
+        [0.068, face + 0.008],
+        [0.074, face - 0.018],
+        [0, face - 0.018],
+      ],
+      7,
+    )
+  })
 }
 
 function lightsAndGlass() {
@@ -299,6 +307,6 @@ function lightsAndGlass() {
   ]
 }
 
-export function buildCyberHardware() {
-  return [...lightsAndGlass(), ...cabin(), thrusters(), ...aeroWheel()]
+export function buildCyberSharedHardware() {
+  return [...lightsAndGlass(), ...cabin(), thrusters()]
 }

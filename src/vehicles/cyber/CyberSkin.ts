@@ -10,7 +10,7 @@
  *     reflections, subtle interior visibility, ZERO force-field hex).
  *   - Discrete LOD0 / LOD1 / LOD2 registered with registerVehicleDetail (zero DynamicDrawUsage).
  *   - Headless Node environments (no DOM/fetch) fall back to a lightweight procedural stand-in and
- *     tests can also call attachGlbAssets() directly with parsed GLB scenes from disk.
+ *     tests can also call attachGlbAssets() directly with generated scenes and a local track pod.
  */
 import * as T from 'three/webgpu'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
@@ -27,6 +27,7 @@ import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
 import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
 import type { CyberThrusterMode } from './Cyber'
+import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { trimTint } from '../skins/trimTint'
@@ -36,37 +37,12 @@ import {
   mountTrackPodCorner, updateTrackPodScroll, type TrackPodHandle,
 } from '../trackPod'
 
-/** Configuration deltas composed with the procedural stock body. */
-export const CYBER_DELTA_GLBS: Readonly<Record<number, string | null>> = {
-  [CYBER_CONFIG.standard]: null,
-  [CYBER_CONFIG.knobby]: '/models/vehicles/cyber-delta-behemoth.glb',
-  [CYBER_CONFIG.tracks]: '/models/vehicles/cyber-delta-tracks.glb',
-  [CYBER_CONFIG.leviathan]: '/models/vehicles/cyber-delta-leviathan.glb',
-}
-
-export const CYBER_WHEEL_GLBS: Readonly<Record<'aero' | 'baja' | 'track', string | null>> = {
-  aero: null,
-  baja: CYBER_DELTA_GLBS[CYBER_CONFIG.knobby],
-  track: SHARED_TRACK_POD_GLB,
-}
-
-/** Exact affine carry mapping Standard-frame `Shared_*` nodes into Leviathan 6x6's stretched frame (+X right, +Y up, -Z forward). */
-const LEVIATHAN_KA = (3.02 + 4.0) / (2.80 + 2.84)
-const LEVIATHAN_KB = 3.02 - 2.80 * LEVIATHAN_KA
-const LEVIATHAN_CARRY = new T.Matrix4()
-  .makeTranslation(0, 0, -LEVIATHAN_KB)
-  .multiply(new T.Matrix4().makeScale(1.23, 1.145, LEVIATHAN_KA))
-
-/** Reference dimensions baked into the canonical road/off-road wheel GLBs. */
+/** Reference dimensions of the authored road and off-road wheels. */
 const WHEEL_GLB_BASE_RADIUS = 0.45
 export const WHEEL_GLB_BASE_HALF_W: Record<'aero' | 'baja' | 'track', number> = {
   aero: 0.152,
   baja: 0.175,
   track: TRACK_POD_HALF_WIDTH,
-}
-
-export function cyberDeltaGlbUrl(config: number): string | null {
-  return CYBER_DELTA_GLBS[config] ?? null
 }
 
 /** Fleet Tire Standard (PATTERN.md Rule 10): smooth road carcass on Standard, hybrid macro-shoulder off-road on Behemoth & Leviathan, shared track pods on Tracks. */
@@ -76,25 +52,13 @@ export function cyberWheelKind(config: number): 'aero' | 'baja' | 'track' {
   return 'aero'
 }
 
-export function cyberWheelGlbUrl(config: number): string | null {
-  return CYBER_WHEEL_GLBS[cyberWheelKind(config)]
-}
+let trackPod: Promise<GLTF> | undefined
 
-/** Shared GLB promise cache so swaps and multiple vehicles never re-fetch or re-parse a GLB. */
-const glbCache = new Map<string, Promise<GLTF>>()
-let sharedLoader: GLTFLoader | null = null
-
-function loadCyberGlb(url: string): Promise<GLTF> {
-  let pending = glbCache.get(url)
-  if (!pending) {
-    if (!sharedLoader) sharedLoader = new GLTFLoader()
-    pending = sharedLoader.loadAsync(url).catch(err => {
-      glbCache.delete(url)
-      throw err
-    })
-    glbCache.set(url, pending)
-  }
-  return pending
+function loadTrackPod(): Promise<GLTF> {
+  return trackPod ??= new GLTFLoader().loadAsync(SHARED_TRACK_POD_GLB).catch(error => {
+    trackPod = undefined
+    throw error
+  })
 }
 
 /**
@@ -363,16 +327,14 @@ export class CyberSkin implements BuggySkin {
     this.setLights(false, false)
 
     if (typeof window !== 'undefined') {
-      const deltaUrl = cyberDeltaGlbUrl(config)
-      const wheelUrl = cyberWheelGlbUrl(config)
       this.ready = Promise.all([
-        import('./stockBase').then(module => module.stockCyberBase()),
-        deltaUrl ? loadCyberGlb(deltaUrl) : null,
-        wheelUrl && wheelUrl !== deltaUrl ? loadCyberGlb(wheelUrl) : null,
-      ]).then(([base, delta, wheel]) => {
+        import('./stockBase').then(module => module.loadCyberShape(config)),
+        config === CYBER_CONFIG.tracks ? loadTrackPod() : null,
+      ]).then(([[base, delta, wheels], pod]) => {
         if (this.disposed) return
-        const wheelScene = wheel?.scene ?? (wheelUrl ? delta?.scene : null) ?? base
-        this.attachGlbAssets(base, wheelScene, delta?.scene)
+        const wheelScene = pod?.scene ?? wheels
+        if (!wheelScene) throw new Error('Cyber configuration is missing its running gear')
+        this.attachGlbAssets(base, wheelScene, delta)
       })
     } else {
       this.buildFallback()
@@ -439,7 +401,7 @@ export class CyberSkin implements BuggySkin {
   }
 
   /**
-   * Attach parsed modular base + optional config-delta + wheel/pod GLB scenes with 100% procedural
+   * Mount the shared cabin, configuration body and wheels or track pods with procedural
    * showroom PBR materials, static per-LOD batching, and discrete LOD1/LOD2.
    */
   attachGlbAssets(baseScene: T.Object3D, wheelScene: T.Object3D, deltaScene?: T.Object3D | null): void {
