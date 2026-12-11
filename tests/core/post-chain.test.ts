@@ -1,16 +1,51 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { vec3 } from 'three/tsl'
 // Three does not ship a declaration for the r187 nested render-context cache.
 // @ts-expect-error internal renderer module
 import RenderContexts from 'three/src/renderers/common/RenderContexts.js'
 import { params, type Param, type ParamValue } from '../../shared/params'
 import type { QualityLevel } from '../../src/core/quality'
-import { FOCUS_BILINEAR_OFFSET, FOCUS_FULL, PostChain as LivePostChain, type PostGraphPreset, updateFocusPass } from '../../src/fx/post/PostChain'
+import { FOCUS_BILINEAR_OFFSET, FOCUS_FULL, PostChain as LivePostChain, postDisplayMapping, type PostGraphPreset, updateFocusPass } from '../../src/fx/post/PostChain'
 import { addFroxelLamp, beginFroxelLamps, froxelLampsActive } from '../../src/fx/post/froxelLamps'
 import * as P from '../../src/fx/post/params'
 import { drawFrame, type PostChain } from '../../src/core/renderOptions'
 
 describe('post chain hook', () => {
+  it('encodes AgX output for an sRGB display even when the post pipeline builds with linear output', () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    renderer.toneMapping = THREE.AgXToneMapping
+    Object.assign(renderer, { _bindings: undefined })
+    const material = new THREE.MeshBasicNodeMaterial()
+    material.fragmentNode = postDisplayMapping(vec3(0.018), THREE.AgXToneMapping, renderer)
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(), material)
+    const pipeline = new THREE.RenderPipeline(renderer, material.fragmentNode!)
+    pipeline.outputColorTransform = false
+    const draw = vi.spyOn(renderer, 'render').mockImplementation(() => {
+      expect(renderer.outputColorSpace).toBe(THREE.LinearSRGBColorSpace)
+      const builder = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+        camera: THREE.Camera
+        scene: THREE.Scene
+        build(): void
+        fragmentShader: string
+      }
+      builder.camera = new THREE.PerspectiveCamera()
+      builder.scene = new THREE.Scene()
+      builder.build()
+      expect(builder.fragmentShader).toContain('12.92')
+    })
+    try {
+      pipeline.render()
+      expect(draw).toHaveBeenCalledOnce()
+    } finally {
+      draw.mockRestore()
+      pipeline.dispose()
+      mesh.geometry.dispose()
+      material.dispose()
+    }
+  })
+
   it('keeps bilinear lobes contiguous and some sharp detail halfway through the focal range', () => {
     // Beyond two texels a bright point can skip the adjacent lobe entirely.
     expect(FOCUS_BILINEAR_OFFSET).toBeGreaterThan(0)

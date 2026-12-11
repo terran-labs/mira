@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { GameAudio } from '../../src/audio'
 import { Composer, MODES, STEPS_PER_SECTION } from '../../src/audio/score/Composer'
-import { lobbyGlass, lobbyHall, lobbyPad, lobbyShimmer } from '../../src/audio/score/Score'
+import { lobbyGlass, lobbyHall, lobbyPad, lobbyShimmer, lobbyStyle } from '../../src/audio/score/Score'
+import { getSoundscapeVariation } from '../../src/audio/score/soundscapes'
 import { Game } from '../../src/core/Game'
 import { lobbyWorldPreload } from '../../src/core/quality'
 
@@ -126,15 +127,27 @@ describe('#505 pre-entry lobby music tick and ambient score', () => {
     expect(scoreUpdate).toHaveBeenCalledTimes(1)
   })
 
-  it('enriches lobby ambient defaults and emits in-mode answering glass tones', () => {
-    expect(lobbyGlass.def.default).toBeGreaterThan(1)
-    expect(lobbyShimmer.def.default).toBeGreaterThan(0.5)
-    expect(lobbyHall.def.default).toBeGreaterThan(1.4)
-    expect(lobbyPad.def.default).toBeGreaterThan(1)
+  it('defaults lobby music to the warm Solar Drift profile and keeps answering glass tones in-mode', () => {
+    expect(lobbyStyle.def.default).toBe(0)
+    expect(lobbyGlass.def.default).toBeGreaterThan(0.5)
+    expect(lobbyShimmer.def.default).toBeGreaterThan(0.1)
+    expect(lobbyHall.def.default).toBeGreaterThan(0.8)
+    expect(lobbyPad.def.default).toBeGreaterThan(0.5)
+
+    const solarDrift = getSoundscapeVariation('lobby', 0)
+    expect(solarDrift.name).toBe('Solar Drift')
+    expect(solarDrift.calmMode).toBe('lydian')
+    expect(solarDrift.choirFloor).toBe(0)
+    expect(solarDrift.haloFloor).toBe(0)
+
+    const classicBeta = getSoundscapeVariation('lobby', 3)
+    expect(classicBeta.choirFloor).toBeCloseTo(0.2, 5)
+    expect(classicBeta.haloFloor).toBeCloseTo(0.055, 5)
 
     const composer = new Composer(77)
+    composer.setProfile(solarDrift)
     composer.allow = role => role === 'still'
-    const mood = { intensity: 0.06, lift: 0, darkness: 0.3, triumph: 0 }
+    const mood = { intensity: 0.06, lift: 0, darkness: 0.1, triumph: 0 }
     let scale = new Set<number>()
     let glassCount = 0
     for (let i = 0; i < STEPS_PER_SECTION * 2; i++) {
@@ -145,11 +158,10 @@ describe('#505 pre-entry lobby music tick and ambient score', () => {
         expect(scale.has(((step.glass.midi % 12) + 12) % 12)).toBe(true)
       }
     }
-    // Two chords per 64 steps -> at least 2 glass swells per chord (downbeat + answering tone).
-    expect(glassCount).toBeGreaterThanOrEqual(16)
+    expect(glassCount).toBeGreaterThanOrEqual(8)
 
     const synthSource = readFileSync(new URL('../../src/audio/score/ScoreSynth.ts', import.meta.url), 'utf8')
-    expect(synthSource).toContain('0.055 * lobby.pad * trim.pad')
-    expect(synthSource).toContain('(lobby ? 0.35 : 0)')
+    expect(synthSource).toContain('haloFloor')
+    expect(synthSource).toContain('hallDecayScale')
   })
 })

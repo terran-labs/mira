@@ -255,14 +255,14 @@ async function main(): Promise<void> {
 
     const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
     // The vehicle comes from ?vehicle=..., else the choice saved by the lobby, else the Mira buggy.
-    const choice = saved ? { vehicleKind: saved.kind, bodyColor: saved.colors.body, accentColor: saved.colors.accent } : readVehicleChoice()
+    const choice = saved ? { vehicleKind: saved.kind, bodyColor: saved.colors.body, accentColor: saved.colors.accent, ...(saved.colors.trim ? { trimColor: saved.colors.trim } : {}) } : readVehicleChoice()
     if (saved) saveVehicleChoice(choice)
     const kind = resolveInitialVehicleKind(query.get('vehicle'), choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, choice.vehicleConfigs?.[kind] ?? 0)
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true
-    const tint = saved ? { body: choice.bodyColor, accent: choice.accentColor } : tintFor(choice as VehicleChoice, kind)
-    player.setColors?.(tint.body, tint.accent)
+    const tint = saved ? { body: choice.bodyColor, accent: choice.accentColor, trim: saved.colors.trim } : tintFor(choice as VehicleChoice, kind)
+    player.setColors?.(tint.body, tint.accent, tint.trim)
     game.add(player, 'Player vehicle')
     // Everything that follows the player reads it from this slot, so the vehicle can be changed
     // in place without rebuilding those systems. `player` is only the vehicle spawned first.
@@ -561,7 +561,7 @@ async function main(): Promise<void> {
     }
     const name = shell.playerName
     player.name = name
-    player.setColors?.(shell.bodyColor, shell.accentColor)
+    player.setColors?.(shell.bodyColor, shell.accentColor, shell.trimColor)
     let chat: ChatCard | undefined
     const pendingVoice: { current: { body: HTMLElement; summary: () => string } | null } = { current: null }
     let notifyVoice: (() => void) | undefined
@@ -586,7 +586,7 @@ async function main(): Promise<void> {
       onBanishes: list => shell.setBanishes(list.map(b => ({ id: b.ref, name: b.name, until: b.seconds === null ? null : Date.now() + b.seconds * 1000 })), ref => connection.unbanish(ref)),
       onBanishRefused: () => shell.showRoomNotice('The banish list is full. Lift a permanent banish to add another.', []),
       kind: player.kind,
-      colors: { body: shell.bodyColor, accent: shell.accentColor },
+      colors: { body: shell.bodyColor, accent: shell.accentColor, trim: shell.trimColor },
       name,
       room: target.room,
       // A full room: on to a parallel universe (or, failing every room, the local play

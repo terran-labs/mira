@@ -83,6 +83,7 @@ export class PerformanceHistory {
   }
   ignored = false
   recommendation: Readonly<PerformanceRecommendation> | null = null
+  latestThermalHeadroom: number | null = null
   get history(): readonly PerformancePoint[] {
     return this.cachedHistory ??= Object.freeze(this.points.slice())
   }
@@ -116,7 +117,9 @@ export class PerformanceHistory {
     const p95 = sorted[Math.min(n - 1, (n * 0.95) | 0)]
     const tStatus = thermalStatus()
     const tHeadroom = tStatus !== null ? thermalHeadroom() : NaN
-    const point = Object.freeze({ timeMs: this.clock, frameMs: this.elapsed*invN, p50Ms: p50, p90Ms: p90, p95Ms: p95, physicsMs: this.physics*invN, drawCalls: this.draws*invN, triangles: this.triangles*invN, stalls: this.stalls, frames: n, pipelinesCreated: this.pipelineWindow, thermal: tStatus, thermalHeadroom: Number.isFinite(tHeadroom) ? tHeadroom : null })
+    const validHeadroom = Number.isFinite(tHeadroom) ? tHeadroom : null
+    this.latestThermalHeadroom = validHeadroom
+    const point = Object.freeze({ timeMs: this.clock, frameMs: this.elapsed*invN, p50Ms: p50, p90Ms: p90, p95Ms: p95, physicsMs: this.physics*invN, drawCalls: this.draws*invN, triangles: this.triangles*invN, stalls: this.stalls, frames: n, pipelinesCreated: this.pipelineWindow, thermal: tStatus, thermalHeadroom: validHeadroom })
     this.points.push(point)
     if (this.points.length > PERFORMANCE_POLICY.historyPoints) this.points.shift()
     this.cachedHistory = null

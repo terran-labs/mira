@@ -1,8 +1,17 @@
 import { CARD_CLOSE } from './cardClose'
 import { creatorKeyRow, PORTAL_TITLE } from './creatorKeyRow'
 
-export function bindPortalHeading(heading: HTMLElement, signal: AbortSignal,
-  open = () => openPortal(heading, signal), now = () => performance.now()): void {
+export interface OpenPortalOptions {
+  readonly onBeforeOpen?: () => void
+  readonly onClose?: () => void
+}
+
+export function bindPortalHeading(
+  heading: HTMLElement,
+  signal: AbortSignal,
+  open: () => unknown = () => openPortal(heading, signal),
+  now = () => performance.now(),
+): void {
   const taps: number[] = []
   heading.addEventListener('click', () => {
     const time = now()
@@ -15,41 +24,87 @@ export function bindPortalHeading(heading: HTMLElement, signal: AbortSignal,
   }, { signal })
 }
 
-function openPortal(heading: HTMLElement, signal: AbortSignal): void {
+export function openPortal(
+  heading: HTMLElement,
+  signal: AbortSignal,
+  options: OpenPortalOptions = {},
+): HTMLDialogElement | null {
+  const surface = heading.closest?.('.mira-shell') ?? document.body
+  if (surface.querySelector('dialog.creator-portal[open]')) return null
+
+  options.onBeforeOpen?.()
+
   const dialog = document.createElement('dialog')
-  dialog.className = 'creator-portal wi-glass modal-card'
+  dialog.className = 'creator-portal modal-card wi-glass'
   dialog.setAttribute('closedby', 'any')
-  const title = document.createElement('h2')
-  title.textContent = PORTAL_TITLE
-  dialog.setAttribute('aria-label', PORTAL_TITLE)
-  const lifetime = new AbortController()
-  const dispose = () => {
-    lifetime.abort()
-    dialog.remove()
-  }
+  dialog.setAttribute('aria-labelledby', 'creator-portal-title')
+
   const head = document.createElement('header')
+  const title = document.createElement('h2')
+  title.id = 'creator-portal-title'
+  title.textContent = PORTAL_TITLE
+
   const close = document.createElement('button')
   close.type = 'button'
   close.className = 'card-close'
   close.setAttribute('aria-label', 'Close')
+  close.setAttribute('data-tip', 'Close')
   close.innerHTML = CARD_CLOSE
-  close.onclick = () => dialog.close()
+
+  const lifetime = new AbortController()
+  let disposed = false
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    lifetime.abort()
+    dialog.remove()
+    options.onClose?.()
+  }
+
+  const closeDialog = () => {
+    if (disposed) return
+    if (typeof dialog.close === 'function') {
+      try {
+        dialog.close()
+        return
+      } catch {
+        /* Environments without native dialog.close fall through. */
+      }
+    }
+    dialog.removeAttribute('open')
+    dispose()
+  }
+
+  close.addEventListener('click', closeDialog, { signal: lifetime.signal })
   head.append(title, close)
   dialog.append(head, creatorKeyRow(lifetime.signal))
-  const surface = heading.closest('.lobby-settings, dialog') ?? heading.closest('.mira-shell') ?? document.body
   surface.append(dialog)
+
   dialog.addEventListener('close', dispose, { once: true })
-  dialog.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { event.preventDefault(); dialog.close() }
-    event.stopPropagation()
-  })
-  signal.addEventListener('abort', dispose, { signal: lifetime.signal })
-  window.addEventListener('pointerdown', event => {
-    const r = dialog.getBoundingClientRect()
-    if (event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom) return
+  dialog.addEventListener('cancel', event => {
     event.preventDefault()
-    event.stopImmediatePropagation()
-    dialog.close()
-  }, { capture: true, signal: lifetime.signal })
-  dialog.showModal()
+    closeDialog()
+  }, { signal: lifetime.signal })
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) {
+      event.preventDefault()
+      event.stopPropagation()
+      closeDialog()
+    }
+  }, { signal: lifetime.signal })
+  dialog.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeDialog()
+    }
+    event.stopPropagation()
+  }, { signal: lifetime.signal })
+  signal.addEventListener('abort', dispose, { signal: lifetime.signal })
+
+  if (typeof dialog.showModal === 'function') dialog.showModal()
+  else dialog.setAttribute('open', '')
+
+  const focusTarget = dialog.querySelector<HTMLElement>('.creator-key-input, .creator-key-button') ?? close
+  focusTarget.focus?.({ preventScroll: true })
+  return dialog
 }

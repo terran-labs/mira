@@ -5,7 +5,7 @@ import { vehicleDecoration } from './decoration'
 import { addLavaGlow, heatOwner } from './lavaGlow'
 import { mergedSurfaces } from './mergeStatic'
 import { addNightReadability } from './nightReadability'
-import { applyShowroom, twinSources, type Decorate } from './showroom'
+import { applyShowroom, roleOf, twinSources, type Decorate } from './showroom'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 
@@ -223,7 +223,17 @@ export function dressSilhouette(mesh: T.Mesh<T.BufferGeometry, StandardNode>, pa
  * vehicles' plain shader nodes without sharing that ownership or changing other vehicles.
  * The regular showroom already shares the higher-tier graphs by their source signatures.
  */
-export function applySharedPlainShowroom(root: T.Object3D): () => void {
+export function applySharedPlainShowroom(root: T.Object3D, options: { metallicPaint?: boolean } = {}): () => void {
+  // A vehicle asking for metallic paint (Omega, issue 532) tags its paint surfaces, merged ones
+  // included; showroom.ts draws them multi-layer from the clear coat tier up (paint.metallicClearcoat).
+  if (options.metallicPaint) {
+    root.traverse(object => {
+      if (!(object instanceof T.Mesh) || Array.isArray(object.material)) return
+      for (const s of mergedSurfaces.get(object.material) ?? [object.material]) {
+        if (s instanceof T.MeshStandardMaterial && roleOf(s, object.name) === 'paint') s.userData.metallicPaint = true
+      }
+    })
+  }
   if (!heatOwner(root)) return applyShowroom(root, vehicleDecoration)
   const plain = new Set<T.Material>()
   root.traverse(object => {

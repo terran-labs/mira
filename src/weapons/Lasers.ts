@@ -47,6 +47,8 @@ export interface LaserHooks {
   onWorldHit?(bodyHandle: number, at: THREE.Vector3, dir: THREE.Vector3, red: boolean): void
   /** A shot hit a vehicle this client judges. `dir` is the shot's unit direction; `red` for Big Red. */
   onHit(shooter: number, shot: number, victim: number, at: THREE.Vector3, dir: THREE.Vector3, red: boolean): void
+  /** Optional velocity-scaled personal shield interception (Rey #459): returns deflected velocity if blocked. */
+  interceptShot?(victim: number, at: THREE.Vector3, vel: THREE.Vector3, red: boolean): { deflected: boolean; newVel: [number, number, number]; normal: [number, number, number] } | null
   /**
    * A shot ended at `at`, on anything; once per shot on every client. For the impact push;
    * `share` of the full push (a Plasma Thunder skip pushes less than its detonation).
@@ -590,6 +592,13 @@ export class Lasers implements System {
     if (p.red && crossAt > 0 && !(parent0 && this.hooks.judgedId(parent0.handle) !== null)) {
       const wide = this.wideCatch(p, dir, Math.min(hit ? hit.timeOfImpact : dist, crossAt), shooterBody)
       if (wide) {
+        const shield = this.hooks.interceptShot?.(wide.victim, wide.point, p.vel, true)
+        if (shield?.deflected) {
+          p.vel.set(shield.newVel[0], shield.newVel[1], shield.newVel[2])
+          p.pos.copy(wide.point).addScaledVector(this.tmp.set(shield.normal[0], shield.normal[1], shield.normal[2]), 0.55)
+          p.tied = false
+          return
+        }
         // Contact with a vehicle: it goes off at once, armed or not.
         this.hooks.onHit(p.shooter, p.id, wide.victim, wide.point, dir.clone(), true)
         this.detonate(p, wide.point, dir.clone().negate(), 'contact', wide.victim)
@@ -601,6 +610,14 @@ export class Lasers implements System {
       const parent = hit.collider.parent()
       const victim = parent ? this.hooks.judgedId(parent.handle) : null
       if (victim !== null) {
+        const shield = this.hooks.interceptShot?.(victim, point, p.vel, p.red)
+        if (shield?.deflected) {
+          // Dune personal shield reflects fast projectiles safely away with zero violence (#459).
+          p.vel.set(shield.newVel[0], shield.newVel[1], shield.newVel[2])
+          p.pos.copy(point).addScaledVector(this.tmp.set(shield.normal[0], shield.normal[1], shield.normal[2]), 0.45)
+          p.tied = false
+          return
+        }
         this.hooks.onHit(p.shooter, p.id, victim, point, dir.clone(), p.red)
         if (p.red) this.detonate(p, point, dir.clone().negate(), 'contact', victim)
         else { this.impact(p.shooter, p.id, point, dir.clone().negate(), false, true); this.kill(this.shots.indexOf(p)) }

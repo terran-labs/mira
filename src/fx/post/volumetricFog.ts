@@ -42,11 +42,12 @@
  * are no shafts to cut, so the sun's share is left out and only the sky-lit mist remains. With
  * the lens in water or lava the pass is neither drawn nor read.
  */
-import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector3, type DirectionalLight, type Node, type Texture } from 'three/webgpu'
+import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, type DirectionalLight, type Node, type Texture } from 'three/webgpu'
 import {
-  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, renderGroup, rtt, screenCoordinate,
-  smoothstep, texture, uniform, uniformArray, uv, vec2, vec3, vec4,
+  Fn, If, Loop, acos, clamp, dot, exp, float, floor, getViewPosition, inverseSqrt, ivec2, max, min, renderGroup, rtt, screenCoordinate,
+  select, smoothstep, step as tslStep, texture, uniform, uniformArray, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { curveFactor } from '../../world/curve'
 import { lightHandover, nightAmount } from '../../world/sky/skyMath'
 import { seaLevel } from '../../world/seaLevel'
@@ -199,9 +200,39 @@ export function usableCascades(light: DirectionalLight | null, shadowsEnabled: b
  * whose four samples match it (a thin spire between two columns) takes the nearest match, where
  * a hard cut-off would leave it with no fog at all: a dark block on the silhouette.
  */
+const fogBilateralWeightF16 = wgslFn(`
+fn fogBilateralWeightF16(dist : f32, here : f32, scale : f32, wx : f32, wy : f32) -> f32 {
+  let diff = abs(dist - here) * scale;
+  let alike = 1.0h / (f16(min(diff, 60000.0)) + 0.02h);
+  let w = (f16(wx) * f16(wy) + 0.001h) * alike;
+  return f32(w);
+}
+`)
+
+const fogBilateralResolveF16 = wgslFn(`
+fn fogBilateralResolveF16(sum : vec4<f32>, weights : f32, visibility : f32) -> vec4<f32> {
+  let invW = 1.0h / max(f16(min(weights, 60000.0)), 0.0001h);
+  let scale = invW * f16(visibility);
+  return vec4<f32>(vec4<f16>(min(sum, vec4<f32>(60000.0))) * scale);
+}
+`)
+
+const fogHgPhaseF16 = wgslFn(`
+fn fogHgPhaseF16(cosine : f32, gIn : f32, phaseCap : f32) -> f32 {
+  let g = f16(gIn);
+  let g2 = g * g;
+  let base = max(1.0h + g2 - g * f16(cosine) * 2.0h, 0.0001h);
+  let invSqrtBase = inverseSqrt(base);
+  let phase = (1.0h - g2) * invSqrtBase * invSqrtBase * invSqrtBase * ${ (1 / (4 * Math.PI)).toFixed(6) }h;
+  return f32(min(phase, f16(phaseCap)));
+}
+`)
+
 export function sampleCompositeFog(volume: N, depth: N, projInv: N, visibility: N): N {
   const reach = uniform(600).setGroup(renderGroup).onRenderUpdate(() => Math.max(20, postVolumetricFogDistance.value))
-  return Fn(() => {
+  return Fn((_: unknown[], builder: N) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
     const p = uv()
     const out = vec4(0).toVar()
     // Uniform guard skips volume + 5 depth fetches and bilateral upsample whenever fog is faded out.
@@ -243,18 +274,25 @@ export function sampleCompositeFog(volume: N, depth: N, projInv: N, visibility: 
           const scale = float(FOG_EDGE_SHARPNESS).div(here.max(1)).toVar()
           const fx1 = fraction.x.oneMinus().toVar(), fy1 = fraction.y.oneMinus().toVar()
           const sum = vec4(0).toVar(), weights = float(0).toVar()
-          const taps: [N, N, N, N][] = [
-            [tap00, d00, fx1, fy1],
-            [tap10, d10, fraction.x, fy1],
-            [tap01, d01, fx1, fraction.y],
-            [tap11, d11, fraction.x, fraction.y],
-          ]
-          for (const [tap, td, wx, wy] of taps) {
-            const alike = float(1).div(within(tap, td).sub(here).abs().mul(scale).add(0.02))
-            const weight = wx.mul(wy).add(0.001).mul(alike).toVar()
+          // Roll all 4 bilateral taps into one Loop body (matching sampleCompositeCloud) instead of
+          // inlining 4 full copies of getViewPosition + dot + sqrt into PostChain's full-res shader.
+          Loop(4, ({ i }) => {
+            const i0 = i.equal(0)
+            const i1 = i.equal(1)
+            const i2 = i.equal(2)
+            const tap = select(i0, tap00, select(i1, tap10, select(i2, tap01, tap11))).toVar()
+            const td = select(i0, d00, select(i1, d10, select(i2, d01, d11))).toVar()
+            const wx = select(i0.or(i2), fx1, fraction.x)
+            const wy = select(i0.or(i1), fy1, fraction.y)
+            const tapDist = within(tap, td)
+            const weight = useF16
+              ? (fogBilateralWeightF16({ dist: tapDist, here, scale, wx, wy }) as N).toVar()
+              : wx.mul(wy).add(0.001).mul(float(1).div(tapDist.sub(here).abs().mul(scale).add(0.02))).toVar()
             sum.addAssign(volume.sample(tap).level(float(0)).mul(weight)); weights.addAssign(weight)
-          }
-          out.assign(sum.mul(float(1).div(weights.max(1e-6))).mul(visibility))
+          })
+          out.assign(useF16
+            ? fogBilateralResolveF16({ sum, weights, visibility })
+            : sum.mul(float(1).div(weights.max(1e-6))).mul(visibility))
         })
       })
     })
@@ -288,7 +326,7 @@ export function volumetricFog(
     const standIn = new DepthTexture(1, 1)
     standIn.name = 'Fog shadow stand-in'
     standIn.compareFunction = inputs.reversedDepth ? GreaterEqualCompare : LessEqualCompare
-    return { standIn, map: texture(standIn) as N, matrix: new Matrix4(), bias: 0 }
+    return { standIn, map: texture(standIn) as N, matrix: new Matrix4(), bias: 0, size: new Vector2(1, 1) }
   })
   let cascadeCount = 0
   let syncedRender = -1
@@ -315,7 +353,14 @@ export function volumetricFog(
       const slot = slots[i], cascade = cascades[i]
       const map = cascade?.map?.depthTexture ?? slot.standIn
       if (slot.map.value !== map) slot.map.value = map
-      if (cascade) { slot.matrix.copy(cascade.matrix); slot.bias = cascade.bias }
+      if (cascade) {
+        slot.matrix.copy(cascade.matrix)
+        slot.bias = cascade.bias
+        const img = (map as Texture & { image?: { width?: number; height?: number } }).image
+        slot.size.set(Math.max(1, img?.width ?? 1), Math.max(1, img?.height ?? 1))
+      } else {
+        slot.size.set(1, 1)
+      }
     }
     const air = Math.min(1.5, Math.max(0, atmosphereValue()))
     // A look scales the sliders (weather/shaftLooks.ts).
@@ -359,6 +404,7 @@ export function volumetricFog(
   const count = synced(0, () => cascadeCount)
   const matrices = slots.map(slot => synced(slot.matrix, () => slot.matrix))
   const biases = slots.map(slot => synced(0, () => slot.bias))
+  const sizes = slots.map(slot => synced(slot.size, () => slot.size))
 
   // A look scales the sliders (weather/shaftLooks.ts): all uniforms, so a change of look builds nothing.
   const density = synced(0, () => paramsState.density)
@@ -406,7 +452,12 @@ export function volumetricFog(
   }
 
   const shade = source.terrainShade
-  const volume = Fn(() => {
+  const volume = Fn((_: unknown[], builder: N) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
+    const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend && typeof builder?.enableDirective === 'function')
+    const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
+    const useDirectLoad = isWebGPU && !hasCompare
     const out = vec4(0, 0, 0, 0).toVar()
     const canShade = count.greaterThan(0.5).and(lightUp.greaterThan(0)).toVar()
     If(density.greaterThan(1e-7).or(hazeDensity.greaterThan(1e-7).and(canShade)).and(inputs.amount.greaterThan(0.001)), () => {
@@ -421,10 +472,14 @@ export function volumetricFog(
       const viewLen = min(viewLenSq.mul(invViewLen), seaShieldDistanceNode(origin.y, direction.y)).toVar()
       const end = min(viewLen, reach).toVar()
       const cosine = dot(direction, towardLight).toVar()
-      const g2 = g.mul(g).toVar()
-      const base = float(1).add(g2).sub(g.mul(cosine).mul(2)).max(1e-4).toVar()
-      const invSqrtBase = inverseSqrt(base).toVar()
-      const phase = float(1).sub(g2).mul(invSqrtBase).mul(invSqrtBase).mul(invSqrtBase).mul(1 / (4 * Math.PI)).min(phaseCap).toVar()
+      const phase = useF16
+        ? (fogHgPhaseF16({ cosine, gIn: g, phaseCap }) as N).toVar()
+        : (() => {
+            const g2 = g.mul(g).toVar()
+            const base = float(1).add(g2).sub(g.mul(cosine).mul(2)).max(1e-4).toVar()
+            const invSqrtBase = inverseSqrt(base).toVar()
+            return float(1).sub(g2).mul(invSqrtBase).mul(invSqrtBase).mul(invSqrtBase).mul(1 / (4 * Math.PI)).min(phaseCap).toVar()
+          })()
       // Skip all shadow-cascade lookups and haze darkening when shadows are off or sun shafts are zero.
       const hasShadow = canShade
       // Without shadow maps there is nothing to cut the light into shafts: leave the sun out.
@@ -523,7 +578,14 @@ export function volumetricFog(
                 If(inside, () => {
                   // The same lookup three's ShadowNode makes: y flipped, bias toward the light.
                   const z = inputs.reversedDepth ? c.z.sub(biases[i]) : c.z.add(biases[i])
-                  lit.mulAssign(slots[i].map.sample(vec2(c.x, c.y.oneMinus())).compare(z))
+                  if (useDirectLoad) {
+                    const sz = sizes[i]
+                    const texel = clamp(floor(vec2(c.x, c.y.oneMinus()).mul(sz) as N) as N, vec2(0), sz.sub(1) as N) as N
+                    const sampled = slots[i].map.load(ivec2(texel)).r
+                    lit.mulAssign(inputs.reversedDepth ? tslStep(sampled, z) : tslStep(z, sampled))
+                  } else {
+                    lit.mulAssign(slots[i].map.sample(vec2(c.x, c.y.oneMinus())).compare(z))
+                  }
                   found.assign(1)
                 })
               })

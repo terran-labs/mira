@@ -127,7 +127,7 @@ export const HULL = { x: 1.0, z: 1.5, bottom: -0.35, height: 0.85 }
  */
 export const CAPSIZE = { below: 0.3, arm: 0.6 }
 
-const fwd = new THREE.Vector3(), up = new THREE.Vector3(), side = new THREE.Vector3()
+const fwd = new THREE.Vector3(), up = new THREE.Vector3(), side = new THREE.Vector3(), waveNormal = new THREE.Vector3(0, 1, 0)
 const flow = { x: 0, z: 0 }
 const f = { x: 0, y: 0, z: 0 }
 const forceScratch = { x: 0, y: 0, z: 0 }
@@ -307,6 +307,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const upColX = up.x * colBottom, upColY = up.y * colBottom, upColZ = up.z * colBottom
   const upColHeight = up.y * colHeight
   const invColSpan = 1 / Math.max(0.2, Math.abs(upColHeight))
+  let avgWaveNx = 0, avgWaveNy = 0, avgWaveNz = 0, waveWeight = 0
   let total = 0
   for (let i = 0; i < 4; i++) {
     const sx = i & 1 ? 1 : -1, front = i < 2
@@ -376,10 +377,37 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
       else { const u = (sub - 0.9) * 10; under = u * u * (3 - 2 * u) }
     }
     const heave = Math.min(maxDrag, ((p.heave * (1 - under) + (p.sunkHeave ?? 0) * under) * sub + p.deep * Math.max(0, sub - 0.9) * 10) * bulk)
-    f.x = -vx * drag * share
-    f.z = -vz * drag * share
+    let surfFace = 0, surfDragScale = 1, waveSlopeSq = 0
+    if (liquid === 'water' && terrain.liquidNormalAt) {
+      terrain.liquidNormalAt(bx, bz, waveNormal)
+      avgWaveNx += waveNormal.x * sub
+      avgWaveNy += waveNormal.y * sub
+      avgWaveNz += waveNormal.z * sub
+      waveWeight += sub
+      waveSlopeSq = waveNormal.x * waveNormal.x + waveNormal.z * waveNormal.z
+      if (waveSlopeSq > 0.02) {
+        const u = Math.min(1, (waveSlopeSq - 0.02) / 0.12)
+        surfFace = u * u * (3 - 2 * u)
+        // Riding down a steep wave face keeps the hull gliding in the moving water frame instead of braking on flat drag.
+        const downSlope = vx * waveNormal.x + vz * waveNormal.z
+        if (downSlope > 0) surfDragScale = 1 - 0.58 * surfFace * Math.min(1, downSlope * 0.2)
+      }
+    }
+    const effDrag = drag * surfDragScale
+    f.x = -vx * effDrag * share
+    f.z = -vz * effDrag * share
     const rise = heave > 0 ? (terrain.liquidVerticalSpeedAt?.(bx, bz) ?? 0) : 0
     f.y = buoyGShare * s.wet[i] - (vpy - (Number.isFinite(rise) ? rise : 0)) * heave * share
+    if (liquid === 'water' && terrain.liquidNormalAt && waveSlopeSq > 1e-4) {
+      // Full horizontal buoyancy slope component lets hulls catch and slide down steep wave faces below planing speed.
+      const surfPush = buoyGShare * s.wet[i]
+      f.x += waveNormal.x * surfPush
+      f.z += waveNormal.z * surfPush
+      // Anti-pearling bow flare lift resists digging the nose into steep wave troughs.
+      if (front && forward > 2 && waveSlopeSq > 0.02) {
+        f.y += gShare * Math.min(1.1, Math.sqrt(waveSlopeSq) * 2.2) * Math.min(1, forward * 0.1) * Math.min(1, sub * 2) * (1 - sub * 0.45)
+      }
+    }
     // Turned wheels moving through the liquid act as a rudder too, a little, even coasting.
     if (front && steerSin !== 0) {
       const rudder = rudderScale * Math.min(1, sub * 1.5)
@@ -413,7 +441,8 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     if (effort > 0) {
       // In a turn the outside wheels dig in harder and the inside ones ease off.
       const bite = (1 + p.waddle * sway * sx) * (1 - steerDiff * sx)
-      const push = paddleBase * Math.min(1, sub * 1.5) * bite
+      const effPaddle = throttle > 0 && slip < 0 && surfFace > 0 ? paddleBase * (1 - surfFace) : paddleBase
+      const push = effPaddle * Math.min(1, sub * 1.5) * bite
       // Steered front wheels throw their wash where they point, so lock turns the bow.
       const dx = front ? steerCos : 1, dy = front ? steerSin : 0
       f.x += (fwd.x * dx + side.x * dy) * push
@@ -459,10 +488,24 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   }
   // Report the drier axle's wetness: once either pair of wheels is on the bank, it may climb.
   s.axle = Math.min(s.wet[0] + s.wet[1], s.wet[2] + s.wet[3]) * 0.5
-  // Righting: a buoyant hull floats right way up. Weak, so it rocks; enough to undo a flip.
-  // up x (0, 1, 0) = (-up.z, 0, up.x).
+  // Righting: a buoyant hull floats right way up (aligned slightly to local water wave slope). Weak, so it rocks; enough to undo a flip.
+  // up x targetUp.
   const rightScale = m * 6 * mean * (up.y < 0.3 ? 3 : 1)
   let rtx = -up.z * rightScale, rty = 0, rtz = up.x * rightScale
+  if (liquid === 'water' && waveWeight > 0 && up.y >= CAPSIZE.below) {
+    const invW = 1 / waveWeight
+    const blend = 0.72
+    let tx = avgWaveNx * invW * blend
+    let ty = 1 - blend + avgWaveNy * invW * blend
+    let tz = avgWaveNz * invW * blend
+    const tLen = Math.hypot(tx, ty, tz)
+    if (tLen > 1e-4) {
+      tx /= tLen; ty /= tLen; tz /= tLen
+      rtx = (up.y * tz - up.z * ty) * rightScale
+      rty = (up.z * tx - up.x * tz) * rightScale
+      rtz = (up.x * ty - up.y * tx) * rightScale
+    }
+  }
   // Capsized: the buggy's weight sits low in its chassis, so upside down its centre of mass
   // rides above the hull's centre of buoyancy and the liquid rolls it back over, harder the
   // more the liquid lifts it. Without this a flipped hull in lava, which floats high, rested

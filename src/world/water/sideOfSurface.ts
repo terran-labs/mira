@@ -17,9 +17,12 @@
  * add to one at every fragment, so drawing both is drawing the thing once.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, float, mix, output, positionWorld, renderGroup, select, sin, uniform, vec2, vec4 } from 'three/tsl'
+import { Fn, If, abs, float, floor, mix, output, positionWorld, renderGroup, select, sin, uniform, vec2, vec4 } from 'three/tsl'
+import { worldGravity } from '../../../shared/params'
+import { MAX_SURF_BREAKS, SURF_GROUP_K_RATIO, SURF_HARMONIC_ALPHA, SURF_HARMONIC_R, packSurfUniformFrame, surfMaxAmplitude } from '../../../shared/water/surfBreaks'
 import { liquidWaves, type LiquidBody } from './liquidWaves'
-import { SEA_COMPONENTS } from './seaWaves'
+import { SEA_COMPONENTS, waterTime, waveScale } from './seaWaves'
+import { waterSeaFrozen } from './params'
 import { cameraInWaterNode } from './daylight'
 import { BELOW_WATER_SHIFT, orderFor } from './acrossSurface'
 
@@ -74,7 +77,7 @@ const SWELL_CULL_MARGIN = 4
 function liveCullMargin(): number {
   if (splitState.swell < 0.5) return SWELL_CULL_MARGIN
   const comps = liquidWaves(SEA).components
-  let sum = 0
+  let sum = surfMaxAmplitude(waterSeaFrozen.value, false)
   for (let i = 0; i < comps.length; i++) sum += Math.abs(comps[i]?.amplitude ?? 0)
   return Math.max(SWELL_CULL_MARGIN, sum + 1)
 }
@@ -152,6 +155,11 @@ export function mayHaveWaterSplit(): boolean {
 }
 
 const swellVecs = Array.from({ length: SEA_COMPONENTS }, () => new THREE.Vector4())
+const splitSurfGeomVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THREE.Vector4())
+const splitSurfDirVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THREE.Vector4(1, 0, 0, 1))
+const splitSurfPhaseVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THREE.Vector4())
+const splitSurfWorldVec = new THREE.Vector4(2048, 1 / 2048, 3.0, 1 / 4.5)
+let splitSurfActiveVal = 0
 let swellMarginVal = SWELL_CULL_MARGIN
 let syncedSwellFrame = -1
 
@@ -162,7 +170,7 @@ function syncSwell(frame?: { frameId?: number }): void {
   if (fid >= 0 && fid === syncedSwellFrame) return
   syncedSwellFrame = fid
   const comps = liquidWaves(SEA).components
-  let sum = 0
+  let sum = surfMaxAmplitude(waterSeaFrozen.value, false)
   for (let i = 0; i < SEA_COMPONENTS; i++) {
     const c = comps[i]
     if (c) {
@@ -172,11 +180,41 @@ function syncSwell(frame?: { frameId?: number }): void {
       swellVecs[i].set(0, 0, 0, 0)
     }
   }
+  splitSurfActiveVal = packSurfUniformFrame(waterTime(), worldGravity.value, waterSeaFrozen.value, false, splitSurfGeomVecs, splitSurfDirVecs, splitSurfPhaseVecs, splitSurfWorldVec, waveScale())
   swellMarginVal = sum + 1.0
 }
 
 /** The sea's swell components now, one vec4 (kx, kz, phase, amplitude) each, refreshed once per frame. */
 const swell = swellVecs.map((v) =>
+  uniform(v).setGroup(renderGroup).onRenderUpdate((frame) => {
+    syncSwell(frame)
+    return v
+  }),
+)
+const splitSurfActive = uniform(0).setGroup(renderGroup).onRenderUpdate((frame) => {
+  syncSwell(frame)
+  return splitSurfActiveVal
+})
+const splitSurfWorld = uniform(splitSurfWorldVec).setGroup(renderGroup).onRenderUpdate((frame) => {
+  syncSwell(frame)
+  return splitSurfWorldVec
+})
+// Plain renderGroup uniforms pack into NodeUniformsGroup (VERTEX | FRAGMENT | COMPUTE visibility);
+// avoid uniformArray().setGroup(renderGroup) here because Three.js caches shared renderGroup
+// BindGroupLayouts without stage visibility across vertex-stage and fragment-stage waterHalfWeight callers.
+const splitSurfGeom = splitSurfGeomVecs.map((v) =>
+  uniform(v).setGroup(renderGroup).onRenderUpdate((frame) => {
+    syncSwell(frame)
+    return v
+  }),
+)
+const splitSurfDir = splitSurfDirVecs.map((v) =>
+  uniform(v).setGroup(renderGroup).onRenderUpdate((frame) => {
+    syncSwell(frame)
+    return v
+  }),
+)
+const splitSurfPhase = splitSurfPhaseVecs.map((v) =>
   uniform(v).setGroup(renderGroup).onRenderUpdate((frame) => {
     syncSwell(frame)
     return v
@@ -191,6 +229,31 @@ function swellHeightNode(xz: N): N {
       h.addAssign(u.w.mul(sin(u.x.mul(xz.x).add(u.y.mul(xz.y)).add(u.z))))
     })
   }
+  If(splitSurfActive.greaterThan(0.5), () => {
+    const invTile = splitSurfWorld.y, tile = splitSurfWorld.x
+    for (let i = 0; i < MAX_SURF_BREAKS; i++) {
+      const geom = splitSurfGeom[i]
+      const sPhase = splitSurfPhase[i]
+      const sDir = splitSurfDir[i]
+      If(sPhase.z.greaterThan(0.0001), () => {
+        const rawDx = xz.x.sub(geom.x), rawDz = xz.y.sub(geom.y)
+        const dx = rawDx.sub(floor(rawDx.mul(invTile).add(0.5)).mul(tile)).toVar()
+        const dz = rawDz.sub(floor(rawDz.mul(invTile).add(0.5)).mul(tile)).toVar()
+        const along = dx.mul(sDir.x).add(dz.mul(sDir.y)).toVar()
+        const across = dz.mul(sDir.x).sub(dx.mul(sDir.y)).toVar()
+        const r2 = along.mul(along).mul(geom.z).add(across.mul(across).mul(geom.w)).toVar()
+        If(r2.lessThan(1), () => {
+          const tM = float(1).sub(r2).toVar()
+          const mask = tM.mul(tM).mul(float(1).add(r2.mul(2)))
+          const theta = sDir.z.mul(along).add(sPhase.x).toVar()
+          const uEnv = float(0.5).add(float(0.5).mul(sin(sDir.z.mul(SURF_GROUP_K_RATIO).mul(along).add(sPhase.y))))
+          const sEnv = float(0.4).add(float(0.6).mul(uEnv.mul(uEnv)))
+          const wv = sin(theta).sub(sin(theta.mul(2).add(SURF_HARMONIC_ALPHA)).mul(SURF_HARMONIC_R))
+          h.addAssign(sPhase.z.mul(mask).mul(sEnv).mul(wv))
+        })
+      })
+    }
+  })
   return h
 }
 

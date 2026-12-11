@@ -20,7 +20,8 @@
  * for the fog node and the sky band, so the two can never drift apart.
  */
 import { defineParam } from '../../../shared/params'
-import { Fn, If, dot, exp, float, max, min, mix, pow, smoothstep, sqrt, vec2, vec3 } from 'three/tsl'
+import { Fn, If, dot, exp, float, max, min, mix, pow, smoothstep, sqrt, vec2, vec3, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 
 type N = any // TSL node
 
@@ -48,6 +49,35 @@ export interface HazeColourInputs {
   lit?: N
 }
 
+const hazeDirectionalF16 = wgslFn(`
+fn hazeDirectionalF16(
+  viewV : vec3<f32>, elev : f32, hasMid : f32,
+  midCol : vec3<f32>, sideCol : vec3<f32>,
+  sunXZ : vec2<f32>, lobe : f32,
+  towardDelta : vec3<f32>, awayDelta : vec3<f32>
+) -> vec3<f32> {
+  if (hasMid > 0.5 && elev >= 0.35) { return midCol; }
+  var out = vec3<f16>(sideCol);
+  let c = dot(viewV.xz, sunXZ);
+  if (c > 0.05) {
+    var lobeW : f32;
+    if (lobe <= 4.001) {
+      let c2 = c * c;
+      lobeW = c2 * c2;
+    } else {
+      lobeW = pow(c, lobe);
+    }
+    out = out + vec3<f16>(towardDelta) * f16(lobeW);
+  } else if (c < -0.001) {
+    out = out + vec3<f16>(awayDelta) * f16(-c);
+  }
+  if (hasMid > 0.5 && elev > 0.03) {
+    return vec3<f32>(mix(out, vec3<f16>(midCol), f16(smoothstep(0.03, 0.35, elev))));
+  }
+  return vec3<f32>(out);
+}
+`)
+
 /**
  * The haze colour toward a unit view direction, before the tint. The horizontal part of the
  * view is used as it is, not normalised: a view looking down at the ground near the camera
@@ -74,8 +104,22 @@ export function hazeDirectionalColour(view: N, u: HazeColourInputs, horizonY?: N
     })
     return out
   }
-  return Fn(() => {
+  return Fn((_: unknown[], builder: N) => {
     const viewV = vec3(view).toVar() as N
+    if (!u.lit && useShaderF16(builder)) {
+      enableF16(builder)
+      return hazeDirectionalF16({
+        viewV,
+        elev: horizonY ?? viewV.y,
+        hasMid: float(u.mid ? 1 : 0),
+        midCol: u.mid ?? vec3(0),
+        sideCol: u.side,
+        sunXZ: u.sunXZ,
+        lobe: u.lobe,
+        towardDelta: u.towardDelta ?? u.toward.sub(u.side),
+        awayDelta: u.awayDelta ?? u.away.sub(u.side),
+      })
+    }
     if (!u.mid) return evalHorizon(viewV)
     const elev = (horizonY ?? viewV.y).toVar() as N
     const res = vec3(0).toVar() as N

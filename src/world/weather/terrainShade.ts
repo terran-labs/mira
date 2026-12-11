@@ -46,7 +46,8 @@
  */
 import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
-import { Fn, If, clamp, float, mix, positionWorld, renderGroup, texture, uniform } from 'three/tsl'
+import { Fn, If, clamp, float, mix, positionWorld, renderGroup, texture, uniform, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam } from '../../../shared/params'
 import type { Terrain } from '../Terrain'
 import { curveFactor } from '../curve'
@@ -161,12 +162,46 @@ export function terrainShadeCeiling(map: N, uv: N): N {
 
 /** The land shadow's strength now, 0 when off: a uniform for a shader to skip the lookup with. */
 export const landShadowNow: N = landAmount
+const landShadeF16 = wgslFn(`
+fn landShadeF16(
+  cell : vec4<f32>, blendIn : f32, height : f32,
+  soft : f32, invSoft : f32, invSpan : f32
+) -> f32 {
+  let b = f16(blendIn);
+  let cellEdge = mix(f16(cell.g), f16(cell.a), b);
+  let e = clamp((cellEdge * f16(invSpan) - ${LAND_EDGE_FROM.toFixed(4)}h) * ${LAND_EDGE_INV_SPAN.toFixed(4)}h, 0.0h, 1.0h);
+  if (e <= 0.001h) {
+    return 0.0;
+  }
+  var edge : f16 = 1.0h;
+  if (e < 1.0h) {
+    edge = e * e * (3.0h - e * 2.0h);
+  }
+  let cellTop = mix(cell.r, cell.b, blendIn);
+  let u = f16(clamp((cellTop + soft - height) * invSoft, 0.0, 1.0));
+  var under : f16 = 1.0h;
+  if (u < 1.0h) {
+    under = u * u * (3.0h - u * 2.0h);
+  }
+  return f32(edge * under);
+}
+`)
+
 /**
  * Share of the sun reaching a point of the flat world (positionWorld; curve.ts bends only what
  * is projected): 1 in sunlight, 1 - strength deep in a land shadow. One texture read.
  */
 export function landSunlight(world: N): N {
-  return float(1).sub(landAmount.mul(landShadeOf(landCellNow(landMap.sample(world.xz.mul(landInvSize).add(0.5)).level(float(0))), world.y)))
+  const sample = landMap.sample(world.xz.mul(landInvSize).add(0.5)).level(float(0))
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return float(1).sub(landAmount.mul(landShadeF16({
+        cell: sample, blendIn: landBlend, height: world.y, soft: landSoft, invSoft: landInvSoft, invSpan: landInvSpan,
+      })))
+    }
+    return float(1).sub(landAmount.mul(landShadeOf(landCellNow(sample), world.y)))
+  })()
 }
 const landShadeFn = Fn(([cellTop, cellEdge, height, soft, invSoft, invSpan]: [N, N, N, N, N, N]) => {
   const out = float(0).toVar()
@@ -193,11 +228,20 @@ const landShadeOf = (now: N, height: N): N => landShadeFn(now.x, now.y, height, 
 // The same lookup at the surface being drawn, as one node: the sun's shadow and the sky's light
 // both read it, and a shader that uses both reads the texture once. Guarded behind landAmount /
 // landSky so night frames and presets without land shadows skip the texture read completely.
-const landShadeHere = Fn(() => {
+export const landShadeHere = Fn((_: unknown[], builder: N) => {
+  const useF16 = useShaderF16(builder)
+  if (useF16) enableF16(builder)
   const shade = float(0).toVar()
   If(landAmount.greaterThan(0.001).or(landSky.greaterThan(0.001)), () => {
-    const cell = landCellNow(landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0))).toVar()
-    shade.assign(landShadeOf(cell, positionWorld.y))
+    const raw = landMap.sample(positionWorld.xz.mul(landInvSize).add(0.5)).level(float(0))
+    if (useF16) {
+      shade.assign(landShadeF16({
+        cell: raw, blendIn: landBlend, height: positionWorld.y, soft: landSoft, invSoft: landInvSoft, invSpan: landInvSpan,
+      }))
+    } else {
+      const cell = landCellNow(raw).toVar()
+      shade.assign(landShadeOf(cell, positionWorld.y))
+    }
   })
   return shade
 })().toVar()
@@ -526,8 +570,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   const data32 = new Uint32Array(data.buffer)
   const staged32 = new Uint32Array(staged.buffer)
   const dirtyTiles = new Uint8Array(SHADE_TILES * SHADE_TILES)
-  // Scratch buffer sized for one full tile-row (256 x 32 rgba16float = 64 KB) so adjacent dirty tiles pack into one writeTexture.
-  const tileScratch = new Uint32Array(cells * SHADE_TILE * 2)
+  // Scratch buffer sized for 2D coalesced dirty tile rects so vertical + horizontal runs pack into one writeTexture.
+  const tileScratch = new Uint32Array(count * 2)
   let dirtyCount = 0
   let partialActive = false
   let uploadedGpuTex: GPUTexture | null = null
@@ -573,6 +617,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       dirtyCount = 0
       writeDest.origin.x = 0
       writeDest.origin.y = 0
+      writeLayout.offset = 0
       writeLayout.bytesPerRow = cells * 8
       writeLayout.rowsPerImage = cells
       writeSize.width = cells
@@ -580,8 +625,6 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       queue.writeTexture(writeDest, data, writeLayout, writeSize)
       return true
     }
-    writeLayout.rowsPerImage = SHADE_TILE
-    writeSize.height = SHADE_TILE
     const rowWords = cells * 2
     for (let ty = 0; ty < SHADE_TILES; ty++) {
       const rowBase = ty * SHADE_TILES
@@ -589,24 +632,46 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       while (tx < SHADE_TILES) {
         if (!dirtyTiles[rowBase + tx]) { tx++; continue }
         const startTx = tx
-        while (tx < SHADE_TILES && dirtyTiles[rowBase + tx]) {
-          dirtyTiles[rowBase + tx] = 0
-          tx++
+        while (tx < SHADE_TILES && dirtyTiles[rowBase + tx]) tx++
+        let endTy = ty + 1
+        while (endTy < SHADE_TILES) {
+          const nextBase = endTy * SHADE_TILES
+          let allDirty = true
+          for (let x = startTx; x < tx; x++) {
+            if (!dirtyTiles[nextBase + x]) { allDirty = false; break }
+          }
+          if (!allDirty) break
+          endTy++
+        }
+        for (let y = ty; y < endTy; y++) {
+          const b = y * SHADE_TILES
+          for (let x = startTx; x < tx; x++) dirtyTiles[b + x] = 0
         }
         const spanTiles = tx - startTx
+        const spanRows = endTy - ty
         const spanTexels = spanTiles * SHADE_TILE
-        const spanWords = spanTexels * 2
+        const spanHeight = spanRows * SHADE_TILE
         const y0 = ty * SHADE_TILE
-        const xWord0 = startTx * SHADE_TILE * 2
-        for (let r = 0; r < SHADE_TILE; r++) {
-          const srcOff = (y0 + r) * rowWords + xWord0
-          tileScratch.set(data32.subarray(srcOff, srcOff + spanWords), r * spanWords)
-        }
         writeDest.origin.x = startTx * SHADE_TILE
         writeDest.origin.y = y0
-        writeLayout.bytesPerRow = spanTexels * 8
+        writeLayout.rowsPerImage = spanHeight
         writeSize.width = spanTexels
-        queue.writeTexture(writeDest, tileScratch.subarray(0, spanWords * SHADE_TILE), writeLayout, writeSize)
+        writeSize.height = spanHeight
+        if (spanTiles === SHADE_TILES) {
+          writeLayout.offset = y0 * cells * 8
+          writeLayout.bytesPerRow = cells * 8
+          queue.writeTexture(writeDest, data, writeLayout, writeSize)
+        } else {
+          const spanWords = spanTexels * 2
+          const xWord0 = startTx * SHADE_TILE * 2
+          for (let r = 0; r < spanHeight; r++) {
+            const srcOff = (y0 + r) * rowWords + xWord0
+            tileScratch.set(data32.subarray(srcOff, srcOff + spanWords), r * spanWords)
+          }
+          writeLayout.offset = 0
+          writeLayout.bytesPerRow = spanTexels * 8
+          queue.writeTexture(writeDest, tileScratch.subarray(0, spanWords * spanHeight), writeLayout, writeSize)
+        }
       }
     }
     dirtyCount = 0

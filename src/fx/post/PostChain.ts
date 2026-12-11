@@ -57,9 +57,9 @@ import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, abs, sin, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
-  builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, uniform, uv, vec2, vec3, vec4, wgslFn,
+  builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { fastBloom } from './FastBloomNode'
 import { sunProbeCloudOpen } from './sunGlare'
 import { PreparedGTAONode } from './PreparedGTAONode'
@@ -162,6 +162,136 @@ fn rcasCombineF16(cIn: vec3<f32>, nIn: vec3<f32>, sIn: vec3<f32>, wIn: vec3<f32>
 }
 `)
 
+// Single-pass FXAA-lite edge smoothing in hardware f16 (runs on 100% of full-res pixels on Mobile Minimal..Medium).
+// Scales neighbor averages and 2nd-difference terms by 0.5h before summing so HalfFloatType HDR pixels cannot overflow.
+const edgeAaF16 = wgslFn(`
+fn edgeAaF16(cMIn: vec3<f32>, cNIn: vec3<f32>, cSIn: vec3<f32>, cWIn: vec3<f32>, cEIn: vec3<f32>) -> vec3<f32> {
+  let cM = vec3<f16>(cMIn);
+  let cN = vec3<f16>(cNIn);
+  let cS = vec3<f16>(cSIn);
+  let cW = vec3<f16>(cWIn);
+  let cE = vec3<f16>(cEIn);
+  let k = vec3<f16>(0.299h, 0.587h, 0.114h);
+  let lM = dot(cM, k);
+  let lN = dot(cN, k);
+  let lS = dot(cS, k);
+  let lW = dot(cW, k);
+  let lE = dot(cE, k);
+  let lMin = min(lM, min(min(lN, lS), min(lW, lE)));
+  let lMax = max(lM, max(max(lN, lS), max(lW, lE)));
+  let rng = lMax - lMin;
+  let edgeLo = max(0.0312h, lMax * 0.125h);
+  if (rng <= edgeLo) { return cMIn; }
+  let edgeHi = max(0.0625h, lMax * 0.25h);
+  var edge: f16 = 1.0h;
+  if (rng < edgeHi) { edge = smoothstep(edgeLo, edgeHi, rng); }
+  let horiz = abs(lN * 0.5h + lS * 0.5h - lM);
+  let vert = abs(lW * 0.5h + lE * 0.5h - lM);
+  let avgH = cW * 0.5h + cE * 0.5h;
+  let avgV = cN * 0.5h + cS * 0.5h;
+  let blended = select(avgV, avgH, horiz >= vert);
+  return vec3<f32>(mix(cM, blended, edge * 0.5h));
+}
+`)
+
+// Reworked & classic lens flare pattern in hardware f16 (runs on full-res screen pixels whenever sun is visible).
+const flarePatternReworkF16 = wgslFn(`
+fn flarePatternReworkF16(pIn: vec2<f32>, sunUvIn: vec2<f32>, aspectIn: f32) -> vec3<f32> {
+  let aspect2 = vec2<f16>(f16(aspectIn), 1.0h);
+  let view = (vec2<f16>(pIn) - vec2<f16>(0.5h)) * aspect2;
+  let sunView = (vec2<f16>(sunUvIn) - vec2<f16>(0.5h)) * aspect2;
+  let toSun = view - sunView;
+  let ay = abs(toSun.y);
+  let dA = view - sunView * 0.45h; let dA2 = dot(dA, dA);
+  let dB = view + sunView * 0.25h; let dB2 = dot(dB, dB);
+  let dC = view + sunView * 0.8h;  let dC2 = dot(dC, dC);
+  let inStreak = ay < 0.3h;
+  let inA = dA2 < 0.0025h;
+  let inB = dB2 < 0.000484h;
+  let inC = dC2 > 0.002025h && dC2 < 0.0081h;
+  if (!inStreak && !inA && !inB && !inC) { return vec3<f32>(0.0); }
+  var pat = vec3<f16>(0.0h);
+  if (inStreak) {
+    let ax = abs(toSun.x);
+    let soft = exp(ay * -24.0h + ax * -3.6h) * 0.05h + exp(ay * -70.0h + ax * -6.0h) * 0.05h;
+    pat += vec3<f16>(1.0h, 0.84h, 0.6h) * soft;
+  }
+  if (inA) {
+    var gA: f16 = 1.0h;
+    if (dA2 > 0.001225h) { gA = 1.0h - smoothstep(0.035h, 0.05h, sqrt(dA2)); }
+    pat += vec3<f16>(0.4h, 0.7h, 1.0h) * (gA * 0.154h);
+  }
+  if (inB) {
+    var gB: f16 = 1.0h;
+    if (dB2 > 0.000144h) { gB = 1.0h - smoothstep(0.012h, 0.022h, sqrt(dB2)); }
+    pat += vec3<f16>(1.0h, 0.6h, 0.3h) * (gB * 0.264h);
+  }
+  if (inC) {
+    let ringD = sqrt(dC2);
+    var gC: f16 = 0.0h;
+    if (ringD < 0.07h) { gC = smoothstep(0.045h, 0.07h, ringD); }
+    else { gC = 1.0h - smoothstep(0.07h, 0.09h, ringD); }
+    pat += vec3<f16>(0.6h, 1.0h, 0.8h) * (gC * 0.044h);
+  }
+  return vec3<f32>(pat);
+}
+`)
+
+const flarePatternClassicF16 = wgslFn(`
+fn flarePatternClassicF16(pIn: vec2<f32>, sunUvIn: vec2<f32>, aspectIn: f32) -> vec3<f32> {
+  let aspect2 = vec2<f16>(f16(aspectIn), 1.0h);
+  let view = (vec2<f16>(pIn) - vec2<f16>(0.5h)) * aspect2;
+  let sunView = (vec2<f16>(sunUvIn) - vec2<f16>(0.5h)) * aspect2;
+  let toSun = view - sunView;
+  let ay = abs(toSun.y);
+  let dA = view - sunView * 0.45h; let dA2 = dot(dA, dA);
+  let dB = view + sunView * 0.25h; let dB2 = dot(dB, dB);
+  let dC = view + sunView * 0.8h;  let dC2 = dot(dC, dC);
+  let inStreak = ay < 0.11h;
+  let inA = dA2 < 0.0025h;
+  let inB = dB2 < 0.000484h;
+  let inC = dC2 > 0.002025h && dC2 < 0.0081h;
+  if (!inStreak && !inA && !inB && !inC) { return vec3<f32>(0.0); }
+  var pat = vec3<f16>(0.0h);
+  if (inStreak) {
+    let streak = exp(ay * -140.0h + abs(toSun.x) * -2.4h);
+    pat += vec3<f16>(0.75h, 0.88h, 1.0h) * (streak * 0.35h);
+  }
+  if (inA) {
+    var gA: f16 = 1.0h;
+    if (dA2 > 0.001225h) { gA = 1.0h - smoothstep(0.035h, 0.05h, sqrt(dA2)); }
+    pat += vec3<f16>(0.4h, 0.7h, 1.0h) * (gA * 0.154h);
+  }
+  if (inB) {
+    var gB: f16 = 1.0h;
+    if (dB2 > 0.000144h) { gB = 1.0h - smoothstep(0.012h, 0.022h, sqrt(dB2)); }
+    pat += vec3<f16>(1.0h, 0.6h, 0.3h) * (gB * 0.264h);
+  }
+  if (inC) {
+    let ringD = sqrt(dC2);
+    var gC: f16 = 0.0h;
+    if (ringD < 0.07h) { gC = smoothstep(0.045h, 0.07h, ringD); }
+    else { gC = 1.0h - smoothstep(0.07h, 0.09h, ringD); }
+    pat += vec3<f16>(0.6h, 1.0h, 0.8h) * (gC * 0.044h);
+  }
+  return vec3<f32>(pat);
+}
+`)
+
+const heatShimmerHotF16 = wgslFn(`
+fn heatShimmerHotF16(belowIn: vec3<f32>) -> f32 {
+  if (belowIn.r <= 0.6 || belowIn.r * 0.75 - belowIn.b <= 0.00025) { return 0.0; }
+  let br = f16(min(belowIn.r, 64.0));
+  let bb = f16(clamp(belowIn.b, 0.0, 64.0));
+  var redHot: f16 = 1.0h;
+  if (br < 2.2h) { redHot = smoothstep(0.6h, 2.2h, br); }
+  let oFrac = (br - bb) / (br + 0.001h);
+  var orange: f16 = 1.0h;
+  if (oFrac < 0.6h) { orange = smoothstep(0.25h, 0.6h, oFrac); }
+  return f32(redHot * orange);
+}
+`)
+
 /**
  * The waterline film's blur: (offset as a share of water.meniscusBlur, weight) for the centre tap
  * and each mirrored pair, a 5 tap Gaussian whose weights sum to 1.
@@ -249,6 +379,19 @@ export interface SunSource {
 
 /** three's tone mapping constants for post.toneMap 0, 1, 2. */
 const TONE_MAPS = [THREE.ACESFilmicToneMapping, THREE.AgXToneMapping, THREE.NeutralToneMapping]
+
+export function postDisplayMapping(hdr: N, toneMap: THREE.ToneMapping, renderer: Pick<THREE.WebGPURenderer, 'outputColorSpace'>): N {
+  // RenderPipeline switches the renderer to linear output while compiling and drawing this pass.
+  const outputColorSpace = renderer.outputColorSpace
+  const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && outputColorSpace === THREE.SRGBColorSpace
+  return Fn((_: unknown[], builder: N) => {
+    if (useF16Aces && useShaderF16(builder)) {
+      enableF16(builder)
+      return vec4(acesToSrgbF16({ rawIn: hdr, exposure: toneMappingExposure }) as N, float(1))
+    }
+    return renderOutput(vec4(hdr, 1), toneMap, outputColorSpace)
+  })()
+}
 
 /** Fully resolved preset values, including player overrides. Undefined falls back to the live value. */
 export interface PostGraphPreset {
@@ -443,6 +586,9 @@ export class PostChain {
     bloom: uniform(0.5),
     bloomThreshold: uniform(3),
     bloomRadius: uniform(0.4),
+    bloomChroma: uniform(0),
+    bloomKnee: uniform(0.01),
+    bloomAnamorphic: uniform(0),
     shafts: uniform(0.7),
     shaftLength: uniform(0.75),
     shaftHaze: uniform(0.35),
@@ -760,6 +906,9 @@ export class PostChain {
     u.bloom.value = P.postBloom.value * fade
     u.bloomThreshold.value = P.postBloomThreshold.value
     u.bloomRadius.value = P.postBloomRadius.value
+    u.bloomChroma.value = P.postBloomChroma.value
+    u.bloomKnee.value = P.postBloomKnee.value
+    u.bloomAnamorphic.value = tier === 'full' ? P.postBloomAnamorphic.value : 0
     u.sharpen.value = spec.sharpenOn ? P.postSharpen.value : 0
     // The burst needs the sun on screen (its openness march aims at it); past 1 it deepens.
     // Reworked shafts are light through air: with none in view (an airless world, space), or none the
@@ -941,10 +1090,13 @@ export class PostChain {
       }
       if (!reworkShaftsActive) u.shafts.value = 0
     }
-    updateFocusPass(built.maskTex, sunLit && (reworkShaftsActive || debugView === 3) ? 1 : 0)
-    updateFocusPass(built.sunSeenTex, sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0)
-    updateFocusPass(built.raysTex, sunLit && reworkShaftsActive ? 1 : 0)
-    updateFocusPass(built.raysFirstTex, sunLit && reworkShaftsActive ? 1 : 0)
+    // Keep shaft passes active during covered entry and quality veils so entering or switching
+    // quality at night / away from the sun compiles them behind the veil instead of hitching mid-play.
+    const warmShafts = this.covered ? 1 : 0
+    updateFocusPass(built.maskTex, warmShafts || (sunLit && (reworkShaftsActive || debugView === 3) ? 1 : 0))
+    updateFocusPass(built.sunSeenTex, warmShafts || (sunLit && (u.glare.value > 0 || u.flare.value > 0 || debugView === 3) ? 1 : 0))
+    updateFocusPass(built.raysTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
+    updateFocusPass(built.raysFirstTex, warmShafts || (sunLit && reworkShaftsActive ? 1 : 0))
     // In air the blur is neither redrawn nor read (the composite branches on the same strength).
     // The active and manually pinned levels prepare through ordinary covered draws.
     // Only neighbouring presets necessarily pass through renderCovered.
@@ -1835,27 +1987,37 @@ export class PostChain {
     // camera motion blur smears it. A vehicle touching or going into a liquid never blurs or
     // tints the frame: only the camera itself crossing a surface changes the picture, and that
     // is the scene fog's job (src/world/water/underwater.ts), not a screen effect.
-    const base = Fn(() => {
+    const base = Fn((_: unknown[], builder: N) => {
       const p = uv().toVar()
       // Heat shimmer: air above glowing lava bends. Look a little below this pixel on screen
       // (uv grows downward); if that is lava-hot (bright and orange, so white headlights do
       // not count), wobble where this pixel reads from. One extra tap; strength follows heat.
       If(u.heat.greaterThan(0.001), () => {
         const below = color.sample(p.add(vec2(0, 0.025))).rgb.mul(u.exposure).toVar()
-        // Skip redHot Hermite, orange division, and three full-res sines on the ~95% of volcanic pixels not above orange lava.
-        If(below.r.greaterThan(0.6).and(below.r.mul(0.75).sub(below.b).greaterThan(0.00025)), () => {
-          const redHot = float(1).toVar()
-          If(below.r.lessThan(2.2), () => { redHot.assign(hermite(below.r, 0.6, 1 / 1.6)) })
-          const oFrac = below.r.sub(below.b).div(below.r.add(0.001)).toVar()
-          const orange = float(1).toVar()
-          If(oFrac.lessThan(0.6), () => { orange.assign(hermite(oFrac, 0.25, 1 / 0.35)) })
-          const hot = redHot.mul(orange).toVar()
+        if (useShaderF16(builder)) {
+          enableF16(builder)
+          const hot = (heatShimmerHotF16({ belowIn: below }) as N).toVar()
           If(hot.greaterThan(0.001), () => {
             const t = u.time
             const wob = vec2(sin(p.y.mul(170).add(t.mul(7.3))).add(sin(p.y.mul(97).sub(t.mul(4.1))).mul(0.6)), sin(p.x.mul(130).add(t.mul(5.7))))
             p.addAssign(wob.mul(hot).mul(u.heat).mul(0.0011))
           })
-        })
+        } else {
+          // Skip redHot Hermite, orange division, and three full-res sines on the ~95% of volcanic pixels not above orange lava.
+          If(below.r.greaterThan(0.6).and(below.r.mul(0.75).sub(below.b).greaterThan(0.00025)), () => {
+            const redHot = float(1).toVar()
+            If(below.r.lessThan(2.2), () => { redHot.assign(hermite(below.r, 0.6, 1 / 1.6)) })
+            const oFrac = below.r.sub(below.b).div(below.r.add(0.001)).toVar()
+            const orange = float(1).toVar()
+            If(oFrac.lessThan(0.6), () => { orange.assign(hermite(oFrac, 0.25, 1 / 0.35)) })
+            const hot = redHot.mul(orange).toVar()
+            If(hot.greaterThan(0.001), () => {
+              const t = u.time
+              const wob = vec2(sin(p.y.mul(170).add(t.mul(7.3))).add(sin(p.y.mul(97).sub(t.mul(4.1))).mul(0.6)), sin(p.x.mul(130).add(t.mul(5.7))))
+              p.addAssign(wob.mul(hot).mul(u.heat).mul(0.0011))
+            })
+          })
+        }
       })
       const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, prevClipFromView: u.prevClipFromView, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax }) : color.sample(p).rgb).toVar()
       return c
@@ -1869,9 +2031,18 @@ export class PostChain {
       invDist: N
       dist: N
       ray: N
+      sampleDepth: (at: N) => N
+      ensureDepth: () => void
       ensureView: () => void
       ensureRay: () => void
     }
+    const sampleDepthFn = (at: N) => depth.sample(at).level(float(0)).r
+    // Pure typed helper (zero captured uniforms) safe across multiple NodeBuilder instances.
+    const viewInvDistFn = Fn(([at, d, projInv]: [N, N, N]) => {
+      const v = getViewPosition(at, d, projInv).toVar()
+      const sq = dot(v, v).max(1e-10).toVar()
+      return vec4(v, inverseSqrt(sq))
+    }, { at: 'vec2', d: 'float', projInv: 'mat4', return: 'vec4' })
     const hdrStages: Array<(inHdr: N, ctx: HdrPixelCtx) => N> = []
     // Share one vertex-hoisted 4-neighbor UV varying when FXAA-lite or RCAS runs at full resolution.
     const vNbrUv: N = (aaMode === 2 || sharpenOn)
@@ -1879,13 +2050,17 @@ export class PostChain {
       : null
     if (aaMode === 2) {
       // Single-pass FXAA-lite edge smoothing (MSAA off, zero extra render target).
-      const edgeAA = Fn(([cM]: [N]) => {
-        const out = vec3(cM).toVar()
+      const edgeAA = Fn(([cM]: [N], b: N) => {
         const p = uv().toVar()
         const cN = color.sample(vec2(p.x, vNbrUv.z)).level(float(0)).rgb.toVar()
         const cS = color.sample(vec2(p.x, vNbrUv.w)).level(float(0)).rgb.toVar()
         const cW = color.sample(vec2(vNbrUv.x, p.y)).level(float(0)).rgb.toVar()
         const cE = color.sample(vec2(vNbrUv.y, p.y)).level(float(0)).rgb.toVar()
+        if (useShaderF16(b)) {
+          enableF16(b)
+          return edgeAaF16({ cMIn: cM, cNIn: cN, cSIn: cS, cWIn: cW, cEIn: cE })
+        }
+        const out = vec3(cM).toVar()
         const luma = (v: N) => dot(v, vec3(0.299, 0.587, 0.114))
         const lM = luma(cM).toVar(), lN = luma(cN).toVar(), lS = luma(cS).toVar(), lW = luma(cW).toVar(), lE = luma(cE).toVar()
         const lMin = min(lM, min(min(lN, lS), min(lW, lE)))
@@ -1957,35 +2132,39 @@ export class PostChain {
         const weights = skyBanks.openBank!.input.weights
         If(unifiedFogOn.greaterThan(0.5).and(weights.x.add(weights.y).greaterThan(0)), () => {
           const p = ctx.p
-          const d0 = ctx.d0
-          const cloudNeed = cloud.a.greaterThan(0.003).and(d0.lessThan(0.99995)).toVar()
-          const far = float(d0).toVar()
-          const edge = float(1).toVar()
           const openSkyAboveSea = float(0).toVar()
-          // Test seaShieldOpen before the 4-neighbour full-res depth reads: pixels below the
-          // horizon (~55-65% of the screen) and underwater pixels (vis == 0) always have
-          // skyOpen == false, saving ~2.5M full-res depth loads/frame with identical output.
+          // Test seaShieldOpen using vertex-interpolated ctx.ray BEFORE touching the full-res depth
+          // buffer: pixels below the horizon (~55-65% of the screen) with no cloud skip ALL depth reads.
           If(vis.greaterThan(0.0005), () => {
             ctx.ensureRay()
             openSkyAboveSea.assign(seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y))
-            if (tier !== 'base') If(far.lessThan(0.99995).and(openSkyAboveSea.greaterThan(0.005)), () => {
+          })
+          const hasCloud = cloud.a.greaterThan(0.003).toVar()
+          const aboveSea = openSkyAboveSea.greaterThan(0.005).toVar()
+          If(hasCloud.or(aboveSea), () => {
+            ctx.ensureDepth()
+            const d0 = ctx.d0
+            const cloudNeed = hasCloud.and(d0.lessThan(0.99995)).toVar()
+            const far = float(d0).toVar()
+            const edge = float(1).toVar()
+            if (tier !== 'base') If(aboveSea.and(far.lessThan(0.99995)), () => {
               edge.assign(0.5)
               const t = u.invScreenSize
               far.assign(max(
-                max(depth.sample(p.add(vec2(t.x, 0))).level(float(0)).r, depth.sample(p.sub(vec2(t.x, 0))).level(float(0)).r),
-                max(depth.sample(p.add(vec2(0, t.y))).level(float(0)).r, depth.sample(p.sub(vec2(0, t.y))).level(float(0)).r),
+                max(sampleDepthFn(p.add(vec2(t.x, 0))), sampleDepthFn(p.sub(vec2(t.x, 0)))),
+                max(sampleDepthFn(p.add(vec2(0, t.y))), sampleDepthFn(p.sub(vec2(0, t.y)))),
               ))
             })
-          })
-          const skyOpen = far.greaterThanEqual(0.99995).and(openSkyAboveSea.greaterThan(0.005)).toVar()
-          If(cloudNeed.or(skyOpen), () => {
-            ctx.ensureRay()
-            const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.toVar()
-            If(cloudNeed.and(share.greaterThan(0.0005)), () => {
-              cloud.assign(vec4(mix(cloud.rgb, skyBanks.bankColor.mul(cloud.a), share), cloud.a))
-            })
-            If(skyOpen, () => {
-              bankShare.assign(share.mul(edge).mul(vis).mul(openSkyAboveSea))
+            const skyOpen = far.greaterThanEqual(0.99995).and(aboveSea).toVar()
+            If(cloudNeed.or(skyOpen), () => {
+              ctx.ensureRay()
+              const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.toVar()
+              If(cloudNeed.and(share.greaterThan(0.0005)), () => {
+                cloud.assign(vec4(mix(cloud.rgb, skyBanks.bankColor.mul(cloud.a), share), cloud.a))
+              })
+              If(skyOpen, () => {
+                bankShare.assign(share.mul(edge).mul(vis).mul(openSkyAboveSea))
+              })
             })
           })
         })
@@ -2022,14 +2201,15 @@ export class PostChain {
             ctx.ensureRay()
             const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
             If(openSkyAboveSea.greaterThan(0.005), () => {
+              ctx.ensureDepth()
               const far = ctx.d0.toVar()
               const edge = float(1).toVar()
               if (tier !== 'base') If(far.lessThan(0.99995), () => {
                 edge.assign(0.5)
                 const t = u.invScreenSize
                 far.assign(max(
-                  max(depth.sample(p.add(vec2(t.x, 0))).level(float(0)).r, depth.sample(p.sub(vec2(t.x, 0))).level(float(0)).r),
-                  max(depth.sample(p.add(vec2(0, t.y))).level(float(0)).r, depth.sample(p.sub(vec2(0, t.y))).level(float(0)).r),
+                  max(sampleDepthFn(p.add(vec2(t.x, 0))), sampleDepthFn(p.sub(vec2(t.x, 0)))),
+                  max(sampleDepthFn(p.add(vec2(0, t.y))), sampleDepthFn(p.sub(vec2(0, t.y)))),
                 ))
               })
               If(far.greaterThanEqual(0.99995), () => {
@@ -2295,16 +2475,19 @@ export class PostChain {
       // Geometry only: open sky (depth at the far plane) never feeds the glow. Facing a low
       // sun, the sky round it is past any useful threshold and bloomed into a white-out over
       // the whole frame; the sun's own light is the shafts' and the flare's job.
-      // Check depth first so sky pixels (~45% of Bloom.bright) skip the full-res HDR color fetch.
-      const exposed = Fn(() => {
-        const out = vec3(0).toVar()
-        const p = uv().toVar()
-        If(depth.sample(p).level(float(0)).r.lessThan(0.99995), () => {
-          out.assign(min(color.sample(p).level(float(0)).rgb.mul(u.exposure), vec3(hot)))
-        })
-        return out
-      })()
-      const glow: N = fastBloom(vec4(exposed, 1), u.bloom, u.bloomRadius, u.bloomThreshold)
+      // Pass a UV-parameterized depth-masked sampler so FastBloomNode's Pass 1 runs the full
+      // Jimenez (2014) 13-tap Karis prefilter at quarter resolution without subpixel flicker (#537).
+      const sampleExposed = (p: N) => {
+        const clampedUv = p.clamp(vec2(0, 0), vec2(1, 1))
+        const mask = step(depth.sample(clampedUv).level(float(0)).r, float(0.99995))
+        return min(color.sample(clampedUv).level(float(0)).rgb.mul(u.exposure), vec3(hot)).mul(mask)
+      }
+      const glow: N = fastBloom(vec4(0, 0, 0, 1), u.bloom, u.bloomRadius, u.bloomThreshold, {
+        sampleAt: sampleExposed,
+        chromaWeight: u.bloomChroma,
+        knee: u.bloomKnee,
+        anamorphic: u.bloomAnamorphic,
+      })
       // Quarter-res Dual-Kawase bloom on lite/base tiers and 0.35x on full Cinematic/Ultra
       // cuts 5 full render passes per frame (12 -> 7) without depending on live taauScale.
       // Cap the base long edge so high-DPR Retina phones and 4K displays do not scale soft bloom
@@ -2343,6 +2526,7 @@ export class PostChain {
       // smoke are 0.
       // u.camWorld is an orthonormal rigid transform, so rotating a unit vector preserves unit length.
       const skyDirection = (p: N) => u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz
+      const skyDirectionVarying = (name: string) => u.camWorld.mul(vec4(getViewPosition(uv(), float(0.5), u.projInv), 0)).xyz.toVarying(name).normalize()
       // Cloud that looks solid blocks the sun outright; only thin edges let some through.
       const cloudAt = (p: N, direction: N) => {
         const cloud = float(0).toVar()
@@ -2370,7 +2554,7 @@ export class PostChain {
       // corona and forward lobe, godRays.ts) times how open the pixel is; g and a that openness.
       const emitterMask = Fn(() => {
         const p = uv().toVar()
-        const direction = skyDirection(p).toVar()
+        const direction = skyDirectionVarying('vGodRayMaskDir').toVar()
         const cosAngle = dot(direction, this.burst.sun).toVar()
         const out = vec4(0).toVar()
         // godRayShade only acts inside 45 deg of the sun and radial blurs march strictly toward the sun
@@ -2399,7 +2583,7 @@ export class PostChain {
         // Skip skyDirection (projInv + normalize + camWorld) on solid ground pixels when rayShare is 0.
         const needDir = sky ? open.greaterThan(0.001).or(u.rayShare.greaterThan(0.0001)) : open.greaterThan(0.001)
         If(needDir, () => {
-          const direction = skyDirection(p).toVar()
+          const direction = skyDirectionVarying('vGodRayMaskDir').toVar()
           // Far-plane depth is the sky only where the sea is not in the way (water/seaShield.ts, #414).
           open.mulAssign(seaShieldOpen(u.camPos.y, direction.y))
           // Skip cloud field evaluation on solid ground/vehicle pixels (~55% of the screen).
@@ -2452,7 +2636,7 @@ export class PostChain {
       // Guard each 12-tap loop to a generous cone around the sun (56.6 deg for pass 1, 51.7 deg for pass 2)
       // because godRayShade only reads within 45 deg and all taps march toward the sun.
       const raysFirst: N = shaftRework
-        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null, dot(skyDirection(uv()), this.burst.sun).greaterThan(0.55)), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null, dot(skyDirectionVarying('vGodRayBlur1Dir'), this.burst.sun).greaterThan(0.55)), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
         : null
       if (raysFirst) { disposables.push(raysFirst); raysFirstRef = raysFirst }
       // How open the way to the sun is, judged near the sun: the march averages the mask's
@@ -2494,7 +2678,7 @@ export class PostChain {
         return vec4(open.mul(open), edged, 0, 1)
       })
       const raysTex: N = shaftRework
-        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z, dot(skyDirection(uv()), this.burst.sun).greaterThan(0.62)), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z, dot(skyDirectionVarying('vGodRayBlur2Dir'), this.burst.sun).greaterThan(0.62)), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
         : rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, depthBuffer: false })
       disposables.push(raysTex)
       raysRef = raysTex
@@ -2509,25 +2693,41 @@ export class PostChain {
           const sunSample = sunProbe.toVar()
           const seenSun = sunSample.r
           If(u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005)), () => {
-            const at = ctx.p
-            const d = ctx.d0
-            const solid = float(1).sub(step(0.99995, d)).toVar()
-            // The open ocean past the seabed's horizon is at the far plane too, and is not sky: without
-            // this the glare and the whole of the shafts were laid over the water (water/seaShield.ts, #414).
-            If(solid.lessThan(0.5), () => {
-              ctx.ensureRay()
-              solid.assign(float(1).sub(seaShieldOpen(u.camPos.y, ctx.ray.y)))
-            })
             // Light through air: at a surface the rays stop per pixel at the waterline (the whole-lens
-            // case is the CPU's dryness, already in u.shafts). Skip shaft and glare math below the waterline.
+            // case is the CPU's dryness, already in u.shafts). Check inAir, glareActive, and the 45 deg
+            // sun cone (using vertex-interpolated ctx.ray) BEFORE touching the full-res depth buffer so
+            // ~75-95% of screen pixels skip textureLoad(depth) whenever the sun is unobstructed.
             const inAir = float(1).sub(postWaterMedium(ctx.pw, float(0))).toVar()
             If(inAir.greaterThan(0.001), () => {
-              const reworkShafts = () => If(u.shafts.greaterThan(0.0005).and(this.godRays.light.y.greaterThan(1e-5)), () => {
-                // godRayShade only acts inside the 1.5..45 deg ring around the sun (SHADE_GONE_COS..SHADE_CORE_COS).
-                // Check cosSun FIRST so ~75-95% of full-res screen pixels skip haze exp() and all 5 half-float fetches.
-                ctx.ensureRay()
-                const cosSun = dot(ctx.ray, this.burst.sun).toVar()
-                If(cosSun.greaterThan(SHADE_GONE_COS).and(cosSun.lessThan(SHADE_CORE_COS)), () => {
+              const at = ctx.p
+              const glareRaw = u.glare.mul(float(1).sub(seenSun)).mul(inAir).toVar()
+              const glareActive = glareRaw.greaterThan(0.0005).toVar()
+              const reworkEligible = shaftRework
+                ? u.shafts.greaterThan(0.0005).and(this.godRays.light.y.greaterThan(1e-5)).toVar()
+                : float(0).greaterThan(1)
+              const cosSun = float(0).toVar()
+              const reworkInCone = float(0).greaterThan(1).toVar()
+              if (shaftRework) {
+                If(reworkEligible, () => {
+                  ctx.ensureRay()
+                  cosSun.assign(dot(ctx.ray, this.burst.sun))
+                  reworkInCone.assign(cosSun.greaterThan(SHADE_GONE_COS).and(cosSun.lessThan(SHADE_CORE_COS)))
+                })
+              }
+              const needsSunDepth = shaftRework
+                ? glareActive.or(reworkInCone)
+                : glareActive.or(u.shafts.greaterThan(0.0005))
+              If(needsSunDepth, () => {
+                ctx.ensureDepth()
+                const d = ctx.d0
+                const solid = float(1).sub(step(0.99995, d)).toVar()
+                // The open ocean past the seabed's horizon is at the far plane too, and is not sky: without
+                // this the glare and the whole of the shafts were laid over the water (water/seaShield.ts, #414).
+                If(solid.lessThan(0.5), () => {
+                  ctx.ensureRay()
+                  solid.assign(float(1).sub(seaShieldOpen(u.camPos.y, ctx.ray.y)))
+                })
+                const reworkShafts = () => If(reworkInCone, () => {
                   // The reworked shafts: the cascade's light, smooth (no streak pattern, issue 470),
                   // under a shoulder. Open sky takes it whole; cloud and distant terrain take the
                   // haze share (the lit air in front of them); near things such as the vehicle none.
@@ -2562,132 +2762,145 @@ export class PostChain {
                     })
                   })
                 })
-              })
-              if (!shaftRework) If(u.shafts.greaterThan(0.0005), () => {
-                // The burst: the streak pattern round the sun, fixed in the world (burstAcross and
-                // burstUp span the plane square to the sun), mean 1. It moves the glow up in bright
-                // streaks and down in dark ones, as far as the way to the sun is open, so where it is
-                // shut the sky is as drawn. In front of cloud or distant terrain a share of it shows (the
-                // haze lit between them and the eye); near things such as the vehicle get none.
-                ctx.ensureRay()
-                // Two octaves at every tier: the third's fine streaks read as hard spokes.
-                const pattern = burstSwing(ctx.ray, this.burst, 2).toVar()
-                // Skip maskTex + 5x raysTex fetches and haze exp() whenever the burst pattern is zero.
-                If(abs(pattern).greaterThan(1e-4), () => {
-                  const haze = u.shaftHaze.toVar()
-                  If(solid.greaterThan(0.5), () => {
-                    haze.assign(u.shaftHaze.mul(float(1).sub(exp(ctx.dist.mul(-1 / SHAFT_HAZE_DEPTH)))))
-                  })
-                  // On near solid ground/vehicle pixels with zero haze, open == 0: skip maskTex + 5x raysTex.
-                  If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
-                    const here = maskTex.sample(at).level(float(0)).toVar()
-                    // The mask is coarser than the screen: at a ridge its openness bleeds onto the terrain
-                    // pixels next to the sky. Solid pixels take only the haze share, never the mask's own.
-                    // Open sky keeps RAY_SKY_FLOOR of the burst even where the march finds the way shut, so a
-                    // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
-                    // A small cross blur at the rays target's own texel size hides the march's dither, which
-                    // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
-                    const raysStep = u.invScreenSize.mul(tier === 'full' ? 3 : 6).toVar()
-                    const stepX = vec2(raysStep.x, 0).toVar()
-                    const stepY = vec2(0, raysStep.y).toVar()
-                    const blurred = raysTex.sample(at).level(float(0)).mul(0.4)
-                      .add(
-                        raysTex.sample(at.add(stepX)).level(float(0))
-                          .add(raysTex.sample(at.sub(stepX)).level(float(0)))
-                          .add(raysTex.sample(at.add(stepY)).level(float(0)))
-                          .add(raysTex.sample(at.sub(stepY)).level(float(0)))
-                          .mul(0.15),
-                      ).toVar()
-                    const marched = blurred.r
-                    // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
-                    // burst (post.gapShafts, post.gapContrast).
-                    const gap = mix(float(1), u.gapGain, hermite(blurred.g, 0.05, 1 / 0.45))
-                    const skyOpen = here.a.mul(float(1).sub(solid))
-                    const open = mix(marched.mul(haze), max(marched, float(RAY_SKY_FLOOR)), skyOpen)
-                    // Over terrain a streak may at most double the pixel's own light; anywhere it removes at
-                    // most RAY_DARK of the light it carries.
-                    const swing = clamp(pattern.mul(open).mul(u.shafts).mul(gap), -RAY_DARK, mix(float(1e4), float(1), solid)).toVar()
-                    // Bright streaks in open sky add the glow, the approved look. Anywhere else (every dark
-                    // streak, and bright ones over terrain) the streak scales the pixel by up to the glow's
-                    // share of its light. That keeps the pixel's own hue: subtracting the sky's glow from
-                    // terrain, which holds far less light, drove channels negative and the tone mapper
-                    // turned them into cyan and red teeth along sunlit ridges (v26.11.1701).
-                    const moved = vec3(0).toVar()
-                    If(swing.greaterThanEqual(0).and(solid.lessThan(0.5)), () => {
-                      moved.assign(here.rgb.mul(swing).mul(inAir))
-                    }).Else(() => {
-                      const lumWeights = vec3(0.2126, 0.7152, 0.0722)
-                      const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
-                      moved.assign(out.mul(swing.mul(share)).mul(inAir))
+                if (!shaftRework) If(u.shafts.greaterThan(0.0005), () => {
+                  // The burst: the streak pattern round the sun, fixed in the world (burstAcross and
+                  // burstUp span the plane square to the sun), mean 1. It moves the glow up in bright
+                  // streaks and down in dark ones, as far as the way to the sun is open, so where it is
+                  // shut the sky is as drawn. In front of cloud or distant terrain a share of it shows (the
+                  // haze lit between them and the eye); near things such as the vehicle get none.
+                  ctx.ensureRay()
+                  // Two octaves at every tier: the third's fine streaks read as hard spokes.
+                  const pattern = burstSwing(ctx.ray, this.burst, 2).toVar()
+                  // Skip maskTex + 5x raysTex fetches and haze exp() whenever the burst pattern is zero.
+                  If(abs(pattern).greaterThan(1e-4), () => {
+                    const haze = u.shaftHaze.toVar()
+                    If(solid.greaterThan(0.5), () => {
+                      ctx.ensureView()
+                      haze.assign(u.shaftHaze.mul(float(1).sub(exp(ctx.dist.mul(-1 / SHAFT_HAZE_DEPTH)))))
                     })
-                    // No channel reaches the tone mapper below zero.
-                    out.assign(max(inHdr.add(moved), vec3(0)))
+                    // On near solid ground/vehicle pixels with zero haze, open == 0: skip maskTex + 5x raysTex.
+                    If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
+                      const here = maskTex.sample(at).level(float(0)).toVar()
+                      // The mask is coarser than the screen: at a ridge its openness bleeds onto the terrain
+                      // pixels next to the sky. Solid pixels take only the haze share, never the mask's own.
+                      // Open sky keeps RAY_SKY_FLOOR of the burst even where the march finds the way shut, so a
+                      // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
+                      // A small cross blur at the rays target's own texel size hides the march's dither, which
+                      // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
+                      const raysStep = u.invScreenSize.mul(tier === 'full' ? 3 : 6).toVar()
+                      const stepX = vec2(raysStep.x, 0).toVar()
+                      const stepY = vec2(0, raysStep.y).toVar()
+                      const blurred = raysTex.sample(at).level(float(0)).mul(0.4)
+                        .add(
+                          raysTex.sample(at.add(stepX)).level(float(0))
+                            .add(raysTex.sample(at.sub(stepX)).level(float(0)))
+                            .add(raysTex.sample(at.add(stepY)).level(float(0)))
+                            .add(raysTex.sample(at.sub(stepY)).level(float(0)))
+                            .mul(0.15),
+                        ).toVar()
+                      const marched = blurred.r
+                      // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
+                      // burst (post.gapShafts, post.gapContrast).
+                      const gap = mix(float(1), u.gapGain, hermite(blurred.g, 0.05, 1 / 0.45))
+                      const skyOpen = here.a.mul(float(1).sub(solid))
+                      const open = mix(marched.mul(haze), max(marched, float(RAY_SKY_FLOOR)), skyOpen)
+                      // Over terrain a streak may at most double the pixel's own light; anywhere it removes at
+                      // most RAY_DARK of the light it carries.
+                      const swing = clamp(pattern.mul(open).mul(u.shafts).mul(gap), -RAY_DARK, mix(float(1e4), float(1), solid)).toVar()
+                      // Bright streaks in open sky add the glow, the approved look. Anywhere else (every dark
+                      // streak, and bright ones over terrain) the streak scales the pixel by up to the glow's
+                      // share of its light. That keeps the pixel's own hue: subtracting the sky's glow from
+                      // terrain, which holds far less light, drove channels negative and the tone mapper
+                      // turned them into cyan and red teeth along sunlit ridges (v26.11.1701).
+                      const moved = vec3(0).toVar()
+                      If(swing.greaterThanEqual(0).and(solid.lessThan(0.5)), () => {
+                        moved.assign(here.rgb.mul(swing).mul(inAir))
+                      }).Else(() => {
+                        const lumWeights = vec3(0.2126, 0.7152, 0.0722)
+                        const share = min(dot(here.rgb, lumWeights).div(max(dot(out, lumWeights), 1e-6)), 1)
+                        moved.assign(out.mul(swing.mul(share)).mul(inAir))
+                      })
+                      // No channel reaches the tone mapper below zero.
+                      out.assign(max(inHdr.add(moved), vec3(0)))
+                    })
                   })
                 })
+                // The sun's glare: with its disc covered, the frame round it loses that share of its light
+                // (post.sunGlare); with the disc in view or on solid pixels nothing changes.
+                // Never more than the setting's own ceiling: on a dense-air world the air's share
+                // took this past 1, and the frame round a covered sun went black (issue 327).
+                const glareWeight = glareRaw.mul(float(1).sub(solid)).min(0.9).toVar()
+                If(glareWeight.greaterThan(0.0005), () => {
+                  const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).mul(u.negInvGlareReach))
+                  out.mulAssign(float(1).sub(glareWeight.mul(glareAt)))
+                })
+                // Reworked: drawn after the glare, so the rays a covered sun throws past a ridge are
+                // not dimmed along with the lens's own glare from its disc.
+                if (shaftRework) reworkShafts()
               })
-              // The sun's glare: with its disc covered, the frame round it loses that share of its light
-              // (post.sunGlare); with the disc in view or on solid pixels nothing changes.
-              // Never more than the setting's own ceiling: on a dense-air world the air's share
-              // took this past 1, and the frame round a covered sun went black (issue 327).
-              const glareWeight = u.glare.mul(float(1).sub(seenSun)).mul(inAir).mul(float(1).sub(solid)).min(0.9).toVar()
-              If(glareWeight.greaterThan(0.0005), () => {
-                const glareAt = exp(length(at.sub(u.sunUv).mul(vec2(u.aspect, 1))).mul(u.negInvGlareReach))
-                out.mulAssign(float(1).sub(glareWeight.mul(glareAt)))
-              })
-              // Reworked: drawn after the glare, so the rays a covered sun throws past a ridge are
-              // not dimmed along with the lens's own glare from its disc.
-              if (shaftRework) reworkShafts()
             })
           })
 
           if (flareOn) {
             If(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)).and(seenSun.greaterThan(0.001)), () => {
-              const p = uv().toVar()
-              const aspect2 = vec2(u.aspect, 1)
-              const view = p.sub(0.5).mul(aspect2).toVar()
-              const sunView = u.sunUv.sub(0.5).mul(aspect2).toVar()
-              const toSun = view.sub(sunView).toVar()
-              // Anamorphic streak is < 2e-7 outside |toSun.y| < 0.11; ghosts live in tiny discs.
-              const dA = view.sub(sunView.mul(0.45)).toVar(), dA2 = dot(dA, dA).toVar()
-              const dB = view.add(sunView.mul(0.25)).toVar(), dB2 = dot(dB, dB).toVar()
-              const dC = view.add(sunView.mul(0.8)).toVar(), dC2 = dot(dC, dC).toVar()
-              // Reworked: a wide soft warm glow along the lens's axis in place of the thin blue streak.
-              const ay = abs(toSun.y).toVar()
-              const inStreak = ay.lessThan(shaftRework ? 0.3 : 0.11).toVar()
-              const inA = dA2.lessThan(0.05 * 0.05).toVar()
-              const inB = dB2.lessThan(0.022 * 0.022).toVar()
-              const inC = dC2.greaterThan(0.045 * 0.045).and(dC2.lessThan(0.09 * 0.09)).toVar()
-              // Skip 2x exp(), 3x sqrt(), screenMedium(), and exposure divide on ~85% of screen pixels.
-              If(inStreak.or(inA).or(inB).or(inC), () => {
-                const sunLight = min(sunSample.gba.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seenSun)
+              const evalFlarePattern = Fn((_: unknown[], builder: N) => {
+                if (useShaderF16(builder)) {
+                  enableF16(builder)
+                  return (shaftRework ? flarePatternReworkF16 : flarePatternClassicF16)({
+                    pIn: uv(), sunUvIn: u.sunUv, aspectIn: u.aspect,
+                  })
+                }
+                const p = uv().toVar()
+                const aspect2 = vec2(u.aspect, 1)
+                const view = p.sub(0.5).mul(aspect2).toVar()
+                const sunView = u.sunUv.sub(0.5).mul(aspect2).toVar()
+                const toSun = view.sub(sunView).toVar()
+                // Anamorphic streak is < 2e-7 outside |toSun.y| < 0.11; ghosts live in tiny discs.
+                const dA = view.sub(sunView.mul(0.45)).toVar(), dA2 = dot(dA, dA).toVar()
+                const dB = view.add(sunView.mul(0.25)).toVar(), dB2 = dot(dB, dB).toVar()
+                const dC = view.add(sunView.mul(0.8)).toVar(), dC2 = dot(dC, dC).toVar()
+                // Reworked: a wide soft warm glow along the lens's axis in place of the thin blue streak.
+                const ay = abs(toSun.y).toVar()
+                const inStreak = ay.lessThan(shaftRework ? 0.3 : 0.11).toVar()
+                const inA = dA2.lessThan(0.05 * 0.05).toVar()
+                const inB = dB2.lessThan(0.022 * 0.022).toVar()
+                const inC = dC2.greaterThan(0.045 * 0.045).and(dC2.lessThan(0.09 * 0.09)).toVar()
                 const flarePattern = vec3(0).toVar()
-                if (shaftRework) If(inStreak, () => {
-                  // No line: two soft layers, the tighter one still tens of pixels tall, both gone within a third of the frame's width.
-                  const ax = abs(toSun.x).toVar()
-                  const soft = exp(ay.mul(-24).add(ax.mul(-3.6))).mul(0.05).add(exp(ay.mul(-70).add(ax.mul(-6))).mul(0.05))
-                  flarePattern.addAssign(vec3(1.0, 0.84, 0.6).mul(soft))
+                // Skip 2x exp(), 3x sqrt(), screenMedium(), and exposure divide on ~85% of screen pixels.
+                If(inStreak.or(inA).or(inB).or(inC), () => {
+                  if (shaftRework) If(inStreak, () => {
+                    // No line: two soft layers, the tighter one still tens of pixels tall, both gone within a third of the frame's width.
+                    const ax = abs(toSun.x).toVar()
+                    const soft = exp(ay.mul(-24).add(ax.mul(-3.6))).mul(0.05).add(exp(ay.mul(-70).add(ax.mul(-6))).mul(0.05))
+                    flarePattern.addAssign(vec3(1.0, 0.84, 0.6).mul(soft))
+                  })
+                  else If(inStreak, () => {
+                    const streak = exp(ay.mul(-140).add(abs(toSun.x).mul(-2.4)))
+                    flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
+                  })
+                  If(inA, () => {
+                    const gA = float(1).toVar()
+                    If(dA2.greaterThan(0.035 * 0.035), () => { gA.assign(invHermite(dA2.sqrt(), 0.035, 1 / 0.015)) })
+                    flarePattern.addAssign(vec3(0.4, 0.7, 1.0).mul(gA).mul(0.07 * 2.2))
+                  })
+                  If(inB, () => {
+                    const gB = float(1).toVar()
+                    If(dB2.greaterThan(0.012 * 0.012), () => { gB.assign(invHermite(dB2.sqrt(), 0.012, 100)) })
+                    flarePattern.addAssign(vec3(1.0, 0.6, 0.3).mul(gB).mul(0.12 * 2.2))
+                  })
+                  If(inC, () => {
+                    const ringD = dC2.sqrt().toVar()
+                    const gC = float(0).toVar()
+                    If(ringD.lessThan(0.07), () => { gC.assign(hermite(ringD, 0.045, 40)) })
+                      .Else(() => { gC.assign(invHermite(ringD, 0.07, 50)) })
+                    flarePattern.addAssign(vec3(0.6, 1.0, 0.8).mul(gC).mul(0.02 * 2.2))
+                  })
                 })
-                else If(inStreak, () => {
-                  const streak = exp(ay.mul(-140).add(abs(toSun.x).mul(-2.4)))
-                  flarePattern.addAssign(vec3(0.75, 0.88, 1.0).mul(streak).mul(0.35))
-                })
-                If(inA, () => {
-                  const gA = float(1).toVar()
-                  If(dA2.greaterThan(0.035 * 0.035), () => { gA.assign(invHermite(dA2.sqrt(), 0.035, 1 / 0.015)) })
-                  flarePattern.addAssign(vec3(0.4, 0.7, 1.0).mul(gA).mul(0.07 * 2.2))
-                })
-                If(inB, () => {
-                  const gB = float(1).toVar()
-                  If(dB2.greaterThan(0.012 * 0.012), () => { gB.assign(invHermite(dB2.sqrt(), 0.012, 100)) })
-                  flarePattern.addAssign(vec3(1.0, 0.6, 0.3).mul(gB).mul(0.12 * 2.2))
-                })
-                If(inC, () => {
-                  const ringD = dC2.sqrt().toVar()
-                  const gC = float(0).toVar()
-                  If(ringD.lessThan(0.07), () => { gC.assign(hermite(ringD, 0.045, 40)) })
-                    .Else(() => { gC.assign(invHermite(ringD, 0.07, 50)) })
-                  flarePattern.addAssign(vec3(0.6, 1.0, 0.8).mul(gC).mul(0.02 * 2.2))
-                })
+                return flarePattern
+              })()
+              const flarePattern = (evalFlarePattern as N).toVar()
+              If(dot(flarePattern, vec3(1)).greaterThan(0), () => {
+                const sunLight = min(sunSample.gba.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seenSun)
                 // A sun seen from under the line throws no flare; above it, as in air.
                 const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
                 out.addAssign(sunLight.mul(flarePattern).mul(u.flare).mul(u.sunVis).mul(sunInAir).mul(u.invExposure))
@@ -2704,10 +2917,23 @@ export class PostChain {
     // once at root scope so clouds, sky banks, froxels, and shafts never repeat getViewPosition or camWorld*vec4.
     const needsSharedView = Boolean(froxelFog || shaftsOn || skyBanks?.openBank || inlineCloud)
     const needsSharedVis = Boolean(inlineCloud || skyBanks?.openBank || fogSteps > 0 || froxelFog)
+    // Unproject a finite-depth view ray once per fullscreen vertex and linearly interpolate across
+    // the screen: normalizing yields the exact world view ray with zero depth load and zero mat4
+    // multiplies per fragment (allowing sky-bank & sun-cone guards to reject before touching depth).
+    const vPostWorldRay: N = needsSharedView
+      ? u.camWorld.mul(vec4(getViewPosition(uv(), float(0.5), u.projInv), 0)).xyz.toVarying('vPostWorldRay')
+      : null
     const hdr: N = Fn(() => {
       const p = uv().toVar()
       const pw = evalPostWaterSurface(p, u.projInv, u.camWorld).toVar()
-      const d0 = depth.sample(p).level(float(0)).r.toVar()
+      const d0 = float(1).toVar()
+      const hasDepth = float(0).toVar()
+      const ensureDepth = () => {
+        If(hasDepth.lessThan(0.5), () => {
+          d0.assign(sampleDepthFn(p))
+          hasDepth.assign(1)
+        })
+      }
       const vis = needsSharedVis ? float(1).sub(postWaterMedium(pw, wholeLens)).toVar() : float(1)
       const view = needsSharedView ? vec3(0).toVar() : vec3(0)
       const invDist = needsSharedView ? float(1).toVar() : float(1)
@@ -2718,29 +2944,28 @@ export class PostChain {
       const ensureView = () => {
         if (!needsSharedView) return
         If(hasView.lessThan(0.5), () => {
-          view.assign(getViewPosition(p, d0, u.projInv))
-          const sq = dot(view, view).max(1e-10).toVar()
-          invDist.assign(inverseSqrt(sq))
-          dist.assign(sq.mul(invDist))
+          ensureDepth()
+          const vd = viewInvDistFn(p, d0, u.projInv).toVar()
+          view.assign(vd.xyz)
+          invDist.assign(vd.w)
+          dist.assign(dot(vd.xyz, vd.xyz).max(1e-10).mul(vd.w))
           hasView.assign(1)
         })
       }
       const ensureRay = () => {
         if (!needsSharedView) return
         If(hasRay.lessThan(0.5), () => {
-          ensureView()
-          ray.assign(u.camWorld.mul(vec4(view.mul(invDist), 0)).xyz)
+          ray.assign(vPostWorldRay.normalize())
           hasRay.assign(1)
         })
       }
-      const ctx: HdrPixelCtx = { p, pw, d0, vis, view, invDist, dist, ray, ensureView, ensureRay }
+      const ctx: HdrPixelCtx = { p, pw, d0, vis, view, invDist, dist, ray, sampleDepth: sampleDepthFn, ensureDepth, ensureView, ensureRay }
       let cur: N = composeOn ? base() : color.rgb
       for (const stage of hdrStages) cur = stage(cur, ctx)
       return cur
     })()
 
-    // Tone map and convert as renderer.render would, then grade the display values.
-    const mapped: N = renderOutput(vec4(hdr, 1), toneMap, renderer.outputColorSpace)
+    const mapped = postDisplayMapping(hdr, toneMap, renderer)
     const sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
     const graded = Fn((_: unknown[], builder: N) => {
       const p = uv()
@@ -2765,7 +2990,7 @@ export class PostChain {
       }
       const cX = vec3(c3).toVar()
       if (sanctuaryOptics) If(u.xray.greaterThan(0), () => {
-        const edge = clamp(fwidth(lum).mul(6).add(fwidth(depth.r).mul(180)), 0, 1)
+        const edge = clamp(fwidth(lum).mul(6).add(fwidth(sampleDepthFn(p)).mul(180)), 0, 1)
         const film = mix(vec3(0.025, 0.008, 0.12), vec3(0.18, 0.48, 0.62), float(1).sub(lum))
         cX.assign(mix(c3, film.add(vec3(0.45, 0.95, 1).mul(edge)), u.xray))
       })

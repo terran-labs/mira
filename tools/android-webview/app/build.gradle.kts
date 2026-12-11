@@ -6,7 +6,7 @@ android {
     namespace = "cc.mira.app"
     compileSdk = 37
     defaultConfig {
-        minSdk = 33
+        minSdk = 31
         targetSdk = 37
         versionName = miraVersion
         versionCode = providers.gradleProperty("miraVersionCode").get().toInt()

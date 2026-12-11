@@ -1,6 +1,7 @@
 /** Runtime settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 import './hoverSubParams'
+import './water/surfParams'
 
 export const underwaterReachScale = defineParam<number>({
   id: 'light.underwaterReachScale', label: 'Underwater headlight range multiplier', group: 'Vehicle looks', scope: 'world',
@@ -301,6 +302,16 @@ export const macroShapes = defineParam<number>({
 export const massifStyle = defineParam<number>({
   id: 'terrain.massifStyle', label: 'Central mountain: 0 classic, 1 by biome, 2 breached caldera, 3 twin peaks, 4 rift mesa',
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 4, step: 1,
+})
+
+export const alpineGranite = defineParam<number>({
+  id: 'terrain.alpineGranite', label: 'Alpine granite cliffs and benches',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const alpineIceLine = defineParam<number>({
+  id: 'terrain.alpineIceLine', label: 'Freeze Alpine inland water above the snow line',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -1062,4 +1073,34 @@ export const skyMarsWispsDrawn = defineParam<number>({
 /** The size of the wisps' pattern. */
 export const skyMarsCirrusScale = defineParam<number>({
   id: 'sky.marsCirrusScale', label: 'Mars: ice wisp size', group: 'Sky', scope: 'world', default: 1, min: 0.3, max: 3, step: 0.01,
+})
+
+/**
+ * Issue 542 (Phase 2). Seed-driven procedural sci-fi space bases with connected multi-structure
+ * elevated decks, guard railings, Buckminster Fuller geodesic domes, and living biosphere
+ * greenhouse domes (ferns, succulents, swirling interior mist, fluttering butterflies).
+ * World-scoped so host and guest share identical placements and terrain plinth grading.
+ */
+export const worldSpaceBases = defineParam<number>({
+  id: 'world.spaceBases', label: 'Procedural sci-fi space bases and biosphere domes (preview)',
+  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Issue 559 (Balanced A, owner-selected 10 December 2026). Smooth distant horizon blending and
+ * strictly distance-monotonic aerial depth across biomes (src/world/weather/horizonBlend.ts):
+ * keeps near water vivid while melting curved oceans into the directional sky horizon color,
+ * and adds a distance-monotonic Beer-Lambert terrain aerial veil (1200 m scale height, skyline
+ * cap 0.72) while easing shallow near-slope haze so far ridges never read clearer than nearer
+ * slopes. 0 preserves the shipped production look; 1 enables Balanced A in beta.
+ */
+export const weatherHorizonBlend = defineParam<number>({
+  id: 'weather.horizonBlend', label: 'Balanced horizon blending and aerial depth (preview)',
+  group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+/** Build the connected court around the primary arrival pad without moving the pad. */
+export const worldArrivalCourt = defineParam<number>({
+  id: 'world.arrivalCourt', label: 'Connected arrival base (preview)',
+  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })

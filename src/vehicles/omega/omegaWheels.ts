@@ -3,8 +3,9 @@
  * the rubber and the metal, so four wheels or six cost the same. Each instance is placed once
  * a frame from the suspension: where its hub is, how far it is steered, how far it has turned.
  *
- *   road     a squared tyre with tread blocks on a five spoke wheel
- *   offroad  the same wheel, drawn larger and wider, with two rows of tall knobs
+ *   road     smooth tire carcass on a five spoke wheel (unified procedural `tyre` shader supplies tread)
+ *   offroad  the same wheel, drawn larger and wider, with macro 3D outer-shoulder buttress lugs only
+ *            (Option A Hybrid: smooth crown driven by the unified `tyre` shader, zero double-stacking)
  *   tracks   a triangular pod on each hub: a rubber belt round a drive sprocket and two idlers.
  *            A pod does not spin; it rocks on its hub to lie along the ground, and its belt
  *            runs: the belt is BELT_LINKS rigid links, each with a cleat, carried round the
@@ -136,7 +137,7 @@ export class OmegaWheels {
     this.commit()
   }
 
-  /** A wheel at the standard size: the tyre, its tread, a dark rim, a steel hub and five spokes. */
+  /** A wheel at the standard size (Option A Hybrid): smooth crown for the unified `tyre` shader, macro outer-shoulder lugs on offroad only, dark rim, steel hub and five spokes. */
   private wheel(b: Batch, rubber: T.Material, steel: T.Material, knobbly: boolean): void {
     const r = OMEGA.wheelRadius, w = OMEGA.wheelWidth, side: [number, number, number] = [0, 0, Math.PI / 2]
     b.add(rubber, new T.CylinderGeometry(r, r, w, 24, 1, true), [0, 0, 0], side)
@@ -150,12 +151,19 @@ export class OmegaWheels {
         b.box(steel, [0.02, r * 0.5, 0.06], [end * (w / 2 - 0.04), Math.cos(a) * r * 0.35, Math.sin(a) * r * 0.35], [a, 0, 0])
       }
     }
-    // Tread: blocks round the tyre, so a turning wheel is seen to turn. Knobbly tyres carry two staggered rows of tall ones.
-    const blocks = knobbly ? 14 : 18, tall = knobbly ? 0.05 : 0.016
-    for (let row = 0; row < (knobbly ? 2 : 1); row++) for (let s = 0; s < blocks; s++) {
-      const a = (s + row * 0.5) / blocks * Math.PI * 2
-      const x = knobbly ? (row ? 1 : -1) * w * 0.25 : 0
-      b.box(rubber, [knobbly ? w * 0.42 : w * 0.9, tall, knobbly ? 0.09 : 0.07], [x, Math.cos(a) * (r + tall / 2), Math.sin(a) * (r + tall / 2)], [a, 0, 0])
+    // Option A Hybrid (PATTERN.md Rule 10): road tyres stay 100% smooth; off-road adds macro 3D
+    // outer-shoulder buttress lugs strictly on the sidewall edge (never on the crown!).
+    if (knobbly) {
+      const count = 16, pitch = (Math.PI * 2 * r) / count
+      for (const sgn of [-1, 1]) {
+        const half = sgn < 0 ? 0 : 0.5
+        for (let k = 0; k < count; k++) {
+          const a = ((k + half) / count) * Math.PI * 2
+          const deep = r * (k % 2 === 0 ? 0.14 : 0.09)
+          const rc = r * 0.96 - deep * 0.45
+          b.box(rubber, [0.028, deep, pitch * 0.44], [sgn * w * 0.495, Math.cos(a) * rc, Math.sin(a) * rc], [a, 0, 0])
+        }
+      }
     }
   }
 
@@ -247,15 +255,24 @@ export class OmegaWheels {
    * ground where the suspension's ray does, and `set` scales it as before. Call with the
    * showroom detached, then place every wheel again.
    */
-  adoptGlb(node: T.Object3D, width: number, map: (name: string) => T.Material): void {
-    if (this.gear === 'tracks' || this.mirrored) return
+  adoptGlb(node: T.Object3D, width: number, map: (name: string) => T.Material, replace = false): void {
+    if (this.gear === 'tracks' || (this.mirrored && !replace)) return
     const baked = bakeGlbNode(node, map, this.object.name)
     const k = OMEGA.wheelRadius / outerRadius(baked)
-    const normal = new T.Matrix4().makeScale(1 / width, k, k)
+    let sx = 1 / width
+    if (replace) {
+      const box = new T.Box3().setFromObject(baked)
+      const bakedWidth = box.max.x - box.min.x
+      if (bakedWidth > 1e-4) sx = OMEGA.wheelWidth / bakedWidth
+    }
+    const normal = new T.Matrix4().makeScale(sx, k, k)
+    const keepSharedMaterials = this.mirrored
     for (const mesh of this.meshes) {
       mesh.removeFromParent()
       mesh.geometry.dispose()
-      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
+      if (!keepSharedMaterials) {
+        for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
+      }
       mesh.dispose()
     }
     this.meshes.length = 0

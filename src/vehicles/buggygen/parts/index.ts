@@ -22,8 +22,9 @@ export interface PartsCandidate { id: string; build(detail: 0 | 1 | 2): PartPiec
  * found on it. Without it the shipped body's positions are used.
  */
 export function buildParts(detail: 0 | 1 | 2, body?: THREE.BufferGeometry[]): { pieces: PartPiece[]; shockTops: [number, number, number][] } {
-  const sockets = buildSockets(detail, body)
-  const pieces: PartPiece[] = [...buildStrut(detail), ...buildShock(detail), ...buildStator(detail), ...buildWings(detail), ...buildInterior(detail), ...buildCanopy(detail, body?.length ? Surface.from(body) : undefined), ...sockets.pieces]
+  const surface = body?.length ? Surface.from(body) : undefined
+  const sockets = buildSockets(detail, surface)
+  const pieces: PartPiece[] = [...buildStrut(detail), ...buildShock(detail), ...buildStator(detail), ...buildWings(detail), ...buildInterior(detail), ...buildCanopy(detail, surface), ...sockets.pieces]
   return { pieces, shockTops: sockets.shockTops }
 }
 

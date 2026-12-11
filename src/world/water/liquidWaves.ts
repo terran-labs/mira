@@ -19,6 +19,8 @@
  *  - a frozen body has no waves and is not liquid at all (see `LiquidBody.frozen`).
  */
 import { worldGravity, worldSeed } from '../../../shared/params'
+import { waterSurfHeight } from '../../../shared/water/surfParams'
+import { SURF_SHOAL_MIN, evalSurfField, getActiveSurfBreaks, surfBreaksActive, type SurfSample } from '../../../shared/water/surfBreaks'
 import { FAN_SECONDS, seaWaves, waterTime, waveScale } from './seaWaves'
 import { waterWaveHeight, waterWaveLength, waterWaveTurn } from './params'
 import { prevailingWindHeading, prevailingWindStrength, weatherTime, windDirection } from '../weather'
@@ -375,12 +377,76 @@ export function liquidShoal(f: LiquidWaveField, depth: number): number {
   return lip * (f.shoalFloor + (1 - f.shoalFloor) * deep)
 }
 
+const surfSampleScratch: SurfSample = {
+  height: 0, dhdx: 0, dhdz: 0, dhdt: 0, crest: 0, foam: 0, weight: 0,
+}
+
+function seaSurfEval(body: LiquidBody, x: number, z: number, depth: number): boolean {
+  if (body.kind !== 'sea' || body.liquid !== 'water' || body.frozen || !seaWaves.enabled) return false
+  if (!surfBreaksActive(false, false) || !(depth > SURF_SHOAL_MIN)) return false
+  const { breaks, tileSize: surfTile } = getActiveSurfBreaks()
+  evalSurfField(breaks, surfTile, x, z, depth, waterTime(), worldGravity.value, waterSurfHeight.value * waveScale(), surfSampleScratch)
+  return true
+}
+
 /** Wave height above the body's rest height at (x, z) where the water is `depth` deep at rest. */
 export function liquidWaveOffset(body: LiquidBody, x: number, z: number, depth: number): number {
-  return fieldOffset(liquidWaves(body), x, z, depth)
+  let h = fieldOffset(liquidWaves(body), x, z, depth)
+  if (seaSurfEval(body, x, z, depth)) h += surfSampleScratch.height
+  return h
 }
 
 /** Vertical speed of the surface (m/s) at (x, z), shoaled like the height. */
 export function liquidWaveSpeed(body: LiquidBody, x: number, z: number, depth: number): number {
-  return fieldSpeed(liquidWaves(body), x, z, depth)
+  let v = fieldSpeed(liquidWaves(body), x, z, depth)
+  if (seaSurfEval(body, x, z, depth)) v += surfSampleScratch.dhdt
+  return v
+}
+
+/** Analytic slope (dh/dx, dh/dz) of a liquid body at (x, z) including active localized surf breaks. */
+export function liquidWaveSlope(
+  body: LiquidBody,
+  x: number,
+  z: number,
+  depth: number,
+  out: { sx: number; sz: number } = { sx: 0, sz: 0 },
+): { sx: number; sz: number } {
+  const f = liquidWaves(body)
+  let sx = 0
+  let sz = 0
+  const comps = f.components
+  const len = comps.length
+  if (len > 0) {
+    const s = liquidShoal(f, depth)
+    if (s > 0) {
+      const packed = packedOf(f)
+      if (packed && len <= MAX_PACKED) {
+        const n = packed.count
+        const pkx = packed.kx, pkz = packed.kz, pamp = packed.amp, pph = packed.phase
+        for (let i = 0; i < n; i++) {
+          const c = pamp[i] * Math.cos(pkx[i] * x + pkz[i] * z + pph[i])
+          sx += c * pkx[i]
+          sz += c * pkz[i]
+        }
+      } else {
+        for (let i = 0; i < len; i++) {
+          const comp = comps[i]
+          if (comp.amplitude !== 0) {
+            const c = comp.amplitude * Math.cos(comp.kx * x + comp.kz * z + comp.phase)
+            sx += c * comp.kx
+            sz += c * comp.kz
+          }
+        }
+      }
+      sx *= s
+      sz *= s
+    }
+  }
+  if (seaSurfEval(body, x, z, depth)) {
+    sx += surfSampleScratch.dhdx
+    sz += surfSampleScratch.dhdz
+  }
+  out.sx = sx
+  out.sz = sz
+  return out
 }

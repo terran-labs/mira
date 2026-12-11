@@ -2,6 +2,7 @@ import { Scene } from 'three/webgpu'
 import { Emitters } from '../../fx/Emitters'
 import type { VentOptions } from '../../fx/Emitters'
 import { fireStyle, flameBody, flameHeight, flameTurbulence, particleBudget, windX, windZ } from '../../fx/params'
+import { waterSplashLook } from '../../world/water/spray'
 import type { Exhibit } from './types'
 
 const ventControls = [fireStyle.def.id, particleBudget.def.id, windX.def.id, windZ.def.id]
@@ -35,4 +36,13 @@ export const exhibits: Exhibit[] = [
     ...ventControls, flameHeight.def.id,
   ]),
   vent('Vent smoke', { kind: 'smoke', radius: 2.2, height: 16, intensity: 1 }),
+  {
+    id: 'water-splashes',
+    label: 'Water splashes (3 looks)',
+    category: 'FX',
+    parameters: [waterSplashLook.def.id],
+    build() {
+      return { object: new Scene(), radius: 12 }
+    },
+  },
 ]

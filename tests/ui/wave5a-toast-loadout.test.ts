@@ -151,10 +151,11 @@ describe('#544 preserve matching vehicle loadout/config names on vehicle switch'
     expect(carryOverVehicleConfig('cyber', CYBER_CONFIG.standard, 'omega', 1)).toBe(0)
   })
 
-  it('falls back cleanly to the target vehicle saved or default config when no matching loadout exists', () => {
+  it('carries Behemoth across Cyber <-> Omega and falls back cleanly when no matching loadout exists', () => {
     expect(carryOverVehicleConfig('omega', 1, 'cyber', CYBER_CONFIG.knobby)).toBe(CYBER_CONFIG.knobby)
-    expect(carryOverVehicleConfig('omega', 1, 'cyber', 0)).toBe(0)
-    expect(carryOverVehicleConfig('cyber', CYBER_CONFIG.knobby, 'omega', 1)).toBe(1)
+    expect(carryOverVehicleConfig('omega', 1, 'cyber', 0)).toBe(CYBER_CONFIG.knobby)
+    expect(carryOverVehicleConfig('cyber', CYBER_CONFIG.knobby, 'omega', 0)).toBe(1)
     expect(carryOverVehicleConfig('cyber', CYBER_CONFIG.leviathan, 'jet', 0)).toBe(0)
+    expect(carryOverVehicleConfig('omega', 3, 'buggy', 0)).toBe(0)
   })
 })

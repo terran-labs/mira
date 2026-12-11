@@ -12,7 +12,7 @@
  * crossing or a respawn cannot fill the frame with streaks. Seam jumps and teleports are
  * caught on the CPU and skip one frame of blur entirely.
  */
-import { Fn, If, abs, dot, float, getScreenPosition, getScreenPositionFromClip, getViewPosition, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, abs, dot, float, getScreenPosition, getScreenPositionFromClip, getViewPosition, interleavedGradientNoise, inverseSqrt, max, screenCoordinate, vec2, vec3, vec4 } from 'three/tsl'
 
 type N = any // TSL node
 
@@ -91,11 +91,12 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
           const step = motion.mul(INV_MOTION_TAPS).toVar()
           const sampleUv = uvN.sub(step.mul(j.sub(HALF_MOTION_TAPS))).toVar()
           const acc = vec3(c).toVar()
-          for (let i = 0; i < MOTION_TAPS; i++) {
+          // Roll all 10 taps into one Loop body instead of unrolling 10 copies into RenderPipeline WGSL.
+          Loop(MOTION_TAPS, () => {
             // Taps from -0.5 to +0.5 of the motion, offset per pixel by the noise.
             acc.addAssign(colorTex.sample(sampleUv).level(float(0)).rgb)
-            if (i < MOTION_TAPS - 1) sampleUv.subAssign(step)
-          }
+            sampleUv.subAssign(step)
+          })
           c.assign(acc.mul(INV_MOTION_SAMPLES))
         })
       })

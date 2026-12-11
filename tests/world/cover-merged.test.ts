@@ -28,7 +28,7 @@ function coverAt(merge: boolean) {
   cover.sliceMs = Infinity
   cover.update()
   const layers = (cover as unknown as { layers: LayerView[] }).layers.filter((l) => l.kind !== 'motes')
-  return { cover, scene, layers, batches: layers.flatMap((l) => l.allBatches) }
+  return { cover, scene, camera, layers, batches: layers.flatMap((l) => l.allBatches) }
 }
 
 /** Every plant a cover draws, as sorted text. */
@@ -202,6 +202,89 @@ describe('merged ground cover draw', () => {
       cover.update()
       m.layOutFor(camera)
       expect(m.drawnVertices).toBe(before)
+    } finally { cover.dispose() }
+  })
+
+  it('updates only dirty 16x16 coverTex tiles and streams bit-identical mipmaps on WebGPU', () => {
+    const { cover, camera } = coverAt(false)
+    try {
+      const priv = cover as unknown as {
+        coverTex: THREE.DataTexture
+        coverMips: { data: Uint8Array; width: number; height: number }[]
+      }
+      const mips = priv.coverMips
+      const gpuMips = mips.map((m) => new Uint8Array(m.width * m.height))
+      let uploadedBytes = 0
+      const fakeTex = { id: 'cover-tex' }
+      const renderer = {
+        backend: {
+          isWebGPUBackend: true,
+          has: (t: unknown) => t === priv.coverTex,
+          get: (t: unknown) => (t === priv.coverTex ? { texture: fakeTex } : undefined),
+          device: {
+            queue: {
+              writeTexture(
+                dest: { texture: unknown; mipLevel: number; origin: { x: number; y: number; z: number } },
+                data: ArrayBufferView,
+                layout: { offset: number; bytesPerRow: number },
+                size: { width: number; height: number },
+              ) {
+                expect(dest.texture).toBe(fakeTex)
+                const dst = gpuMips[dest.mipLevel]
+                const mw = mips[dest.mipLevel].width
+                const src = new Uint8Array(data.buffer, data.byteOffset + layout.offset)
+                for (let r = 0; r < size.height; r++) {
+                  const sOff = r * layout.bytesPerRow
+                  const dOff = (dest.origin.y + r) * mw + dest.origin.x
+                  dst.set(src.subarray(sOff, sOff + size.width), dOff)
+                }
+                uploadedBytes += size.width * size.height
+              },
+            },
+          },
+        },
+      }
+      const assertExactMips = () => {
+        // Verify CPU mip chain matches full reference downsample bit-for-bit, and GPU mirror equals CPU.
+        const ref: Uint8Array[] = [new Uint8Array(mips[0].data)]
+        for (let level = 1; level < mips.length; level++) {
+          const prev = mips[level - 1], cur = mips[level]
+          const src = ref[level - 1], dst = new Uint8Array(cur.width * cur.height)
+          for (let y = 0; y < cur.height; y++) {
+            const y0 = y << 1, y1 = y0 + 1 < prev.height ? y0 + 1 : y0
+            for (let x = 0; x < cur.width; x++) {
+              const x0 = x << 1, x1 = x0 + 1 < prev.width ? x0 + 1 : x0
+              dst[y * cur.width + x] = (src[y0 * prev.width + x0] + src[y0 * prev.width + x1] + src[y1 * prev.width + x0] + src[y1 * prev.width + x1] + 2) >> 2
+            }
+          }
+          ref.push(dst)
+          expect(cur.data).toEqual(dst)
+        }
+        for (let level = 0; level < mips.length; level++) expect(gpuMips[level]).toEqual(mips[level].data)
+      }
+      // Initial full upload simulated through Three, then enable WebGPU sub-rect streaming.
+      for (let level = 0; level < mips.length; level++) gpuMips[level].set(mips[level].data)
+      cover.uploadCover(renderer)
+      assertExactMips()
+
+      uploadedBytes = 0
+      const vBefore = priv.coverTex.version
+      const cx0 = camera.position.x, cz0 = camera.position.z
+      for (let step = 1; step <= 6; step++) {
+        camera.position.set(cx0 + step * 5, 10, cz0 + step * 4)
+        cover.update()
+        cover.uploadCover(renderer)
+        assertExactMips()
+      }
+      // Version never bumped (no Three full-chain re-upload) and streamed bytes are smaller than 6 full 41 KB chains.
+      expect(priv.coverTex.version).toBe(vBefore)
+      expect(uploadedBytes).toBeLessThan(6 * 41000)
+
+      // Rebuild clears and repopulates cleanly through full GPU flush.
+      cover.rebuild()
+      cover.update()
+      cover.uploadCover(renderer)
+      assertExactMips()
     } finally { cover.dispose() }
   })
 })

@@ -200,10 +200,28 @@ export const CYBER_CRAB: Accessory = {
   shown: vehicle => Boolean(vehicle.hasCrabToggle),
 }
 
+const REY_BOARD: Accessory = {
+  id: 'hoverboard',
+  name: 'Board',
+  cap: 'Space',
+  code: 'Space',
+  title: 'Energy hoverboard: toggle gliding hoverboard mode (auto-deploys for maglev cliff landings).',
+  read(_vehicle, input, out) {
+    out.on = input.special && !input.zorb
+    out.value = input.zorb ? 'Stowed' : input.special ? 'Active' : 'On foot'
+    out.level = -1
+    out.moving = -1
+    out.unavailable = input.zorb ? 'In Zorb' : ''
+    return out
+  },
+  toggle: flipSpecial,
+}
+
 const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, FLIP]
 const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, FLIP]
 const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, FLIP]
 const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, FLIP]
+const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, ZORB, FLIP]
 
 /**
  * The registry: each vehicle kind's accessories, in the order the HUD lists them. Kinds not
@@ -218,6 +236,7 @@ export const ACCESSORIES: Readonly<Record<VehicleKind, readonly Accessory[]>> = 
   tank: DEFAULT_ACCESSORIES,
   cyber: CYBER_ACCESSORIES,
   omega: OMEGA_ACCESSORIES,
+  rey: REY_ACCESSORIES,
 }
 
 /** The accessories of a vehicle, by its kind. */

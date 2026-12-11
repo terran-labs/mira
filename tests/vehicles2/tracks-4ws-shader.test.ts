@@ -18,12 +18,12 @@ import {
 import { Cyber, CYBER_TRACKS_CHASSIS, CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE } from '../../src/vehicles/cyber/shape'
-import { CyberSkin, cyberBodyGlbUrl } from '../../src/vehicles/cyber/CyberSkin'
+import { CYBER_BASE_GLB, CyberSkin, cyberDeltaGlbUrl } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CRAB } from '../../src/vehicles/accessories'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA } from '../../src/vehicles/omega/omegaBody'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
-import { OMEGA_GLBS } from '../../src/vehicles/omega/omegaGlb'
+import { OMEGA_BASE_GLB, OMEGA_DELTA_GLBS } from '../../src/vehicles/omega/omegaGlb'
 import { POD_RADIUS } from '../../src/vehicles/omega/omegaWheels'
 import { harness } from './harness'
 
@@ -86,15 +86,17 @@ describe('Procedural 3D Kevlar chevron track tread shader', () => {
 
 describe('Shared GLB track pod mounting across Cyber and Omega', () => {
   it('mounts cyber-wheel-track.glb at exact 1.65 m chamfer-a length and ground contact on BOTH Cyber and Omega with matched left/right scroll', async () => {
-    const [cyberBody, omegaBody, trackPod] = await Promise.all([
-      parseGlb(cyberBodyGlbUrl(CYBER_CONFIG.tracks)),
-      parseGlb(OMEGA_GLBS[2]),
+    const [cyberBase, cyberTracksDelta, omegaBase, omegaTracksDelta, trackPod] = await Promise.all([
+      parseGlb(CYBER_BASE_GLB),
+      parseGlb(cyberDeltaGlbUrl(CYBER_CONFIG.tracks)!),
+      parseGlb(OMEGA_BASE_GLB),
+      parseGlb(OMEGA_DELTA_GLBS[2]!),
       parseGlb(SHARED_TRACK_POD_GLB),
     ])
 
     // 1. Cyber Tracks
     const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.tracks)
-    skin.attachGlbAssets(cyberBody.scene, trackPod.scene)
+    skin.attachGlbAssets(cyberBase.scene, trackPod.scene, cyberTracksDelta.scene)
     const cyberWheels = skin.object.getObjectByName('cyber-wheels')!
     expect(cyberWheels.children).toHaveLength(4)
     skin.setWheel(0, new THREE.Vector3(-0.955, 0, -1.924), 0, -2.0) // left (-X), forward roll (spin < 0)
@@ -118,7 +120,7 @@ describe('Shared GLB track pod mounting across Cyber and Omega', () => {
     const h = harness()
     const omega = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, 2)
     expect(omega.gear.hasGlbPods).toBe(false) // Headless fallback intact before mountSculpted
-    omega.mountSculpted(omegaBody.scene, trackPod.scene)
+    omega.mountSculpted(omegaBase.scene, trackPod.scene, omegaTracksDelta.scene)
     expect(omega.gear.hasGlbPods).toBe(true)
     expect(omega.gear.meshes).toHaveLength(0)
 
@@ -168,13 +170,13 @@ describe('All-4-tracks steering (+/-15 deg counter-phase + 4-track diagonal crab
     expect((OMEGA.track + omegaTracks.outset) - sweptHalf).toBeGreaterThan(0.54)
   })
 
-  it('Cyber Tracks steers counter-phase <= 15 deg normally and walks diagonally with Q / E held while Space stays on the thrusters', () => {
+  it('Cyber Tracks steers counter-phase <= 15 deg normally and walks diagonally with Q / E held (thrusters disabled on non-Standard Cyber)', () => {
     const h = harness()
     const cyber = new Cyber(h.game, h.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, CYBER_CONFIG.tracks)
     cyber.isLocal = false
     expect(cyber.hasCrabToggle).toBe(true)
     expect(CYBER_CRAB.shown?.(cyber)).toBe(true)
-    expect(cyber.hasThrusters).toBe(true)
+    expect(cyber.hasThrusters).toBe(false)
 
     // Standard config does NOT show Cyber Tracks crab toggle.
     const std = new Cyber(h.game, h.terrain, new THREE.Vector3(10, 1.8, 0), 0, undefined, CYBER_CONFIG.standard)
@@ -212,11 +214,11 @@ describe('All-4-tracks steering (+/-15 deg counter-phase + 4-track diagonal crab
     expect(pos.z).toBeLessThan(-3)
     expect(Math.abs(pos.x)).toBeGreaterThan(0.5)
 
-    // 3. Space cold-gas thrusters still fire cleanly on Cyber Tracks.
+    // 3. Space cold-gas thrusters stay disabled on Cyber Tracks (#450: Standard Cyber only).
     cyber.input.w = 0
     cyber.input.special = true
     h.step(cyber, 10)
-    expect(cyber.thrusterActive).toBeGreaterThan(0)
+    expect(cyber.thrusterActive).toBe(0)
 
     cyber.dispose()
     h.world.free()

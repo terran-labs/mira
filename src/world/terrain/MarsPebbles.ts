@@ -33,6 +33,7 @@ import {
   terrainMarsPebbleSize, terrainMarsRealism,
 } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
+import { useRoughEnvironment } from './vegBlend'
 import type { ClipmapField } from './clipmapField'
 import { MORPH_START } from './clipmapGrid'
 import { MICRO_FADE_START, MICRO_HEIGHT } from './clipmapMicro'
@@ -184,6 +185,7 @@ export class MarsPebbles implements System {
   private createMaterial(): THREE.MeshStandardNodeMaterial {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0 })
     mat.name = 'Mars pebbles'
+    useRoughEnvironment(mat)
     const s0 = attribute('aStone0', 'vec4') as N, s1 = attribute('aStone1', 'vec4') as N
     const s2 = attribute('aStone2', 'vec4') as N, s3 = attribute('aStone3', 'vec4') as N
     const origin = s0.xyz.toVar()

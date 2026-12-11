@@ -1,6 +1,7 @@
 import { currentTint, glassShaderSelected, onPaintedTint, presentLiquid, respectReducedTransparency } from '../../ui/glassMaterial'
 import * as THREE from 'three/webgpu'
-import { float, max, renderOutput, rtt, uniform, uv, vec3, vec4 } from 'three/tsl'
+import { Fn, float, max, renderOutput, rtt, toneMappingExposure, uniform, uv, vec3, vec4 } from 'three/tsl'
+import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { registerCoveredComposite } from '../../core/coveredPipelines'
 import { composeGlass } from '../../liquid-glass/compose'
@@ -201,10 +202,21 @@ export class GlassPost {
     const finished: N = this.mode === 'target' ? rtt(out, null, null, { type: THREE.HalfFloatType, depthBuffer: false }) : null
     if (finished) disposables.push(finished)
     const original = finished ? finished.sample(uv()) : out
+    const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && renderer.outputColorSpace === THREE.SRGBColorSpace
+    const toneMapRgb = (raw: N) => Fn((_: unknown[], builder: N) => {
+      if (useF16Aces && useShaderF16(builder)) {
+        enableF16(builder)
+        return acesToSrgbF16({ rawIn: raw, exposure: toneMappingExposure }) as N
+      }
+      return renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
+    })()
+    // Reuse `color.rgb` (already sampled at uv() by PostChain's HDR stage) instead of issuing
+    // a second full-res HDR textureSample at uv().
+    const baseSceneRgb = color.rgb
     const sample = (at: N) => {
       if (finished) return finished.sample(at).rgb
-      const display = (coord: N) => renderOutput(vec4(color.sample(coord).rgb, 1), toneMap, renderer.outputColorSpace).rgb
-      return original.rgb.add(display(at).sub(display(uv())))
+      const display = (coord: N) => toneMapRgb(color.sample(coord).rgb)
+      return original.rgb.add(display(at).sub(toneMapRgb(baseSceneRgb)))
     }
     // Under trial: generate lower levels of the source already used by the
     // composite, and sample those for frost without another full-size target.
@@ -228,17 +240,26 @@ export class GlassPost {
           const raw = useMips
             ? source.sample(coord).level(max(footprint.mul(this.sourcePerPoint), 1).log2()).rgb
             : source.sample(coord).level(0).rgb
-          return finished ? raw : renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
+          return finished ? raw : toneMapRgb(raw)
         }
         const blurSample = (coord: N) => {
           const raw = useMips
             ? source.sample(coord).level(this.blurMipLevel).rgb
             : source.sample(coord).level(0).rgb
-          return finished ? raw : renderOutput(vec4(raw, 1), toneMap, renderer.outputColorSpace).rgb
+          return finished ? raw : toneMapRgb(raw)
         }
-        const correction = finished ? vec3(0) : original.rgb.sub(renderOutput(vec4(color.sample(uv()).rgb, 1), toneMap, renderer.outputColorSpace).rgb).toVar()
+        // In flatMode, blurred() is called strictly inside composeFlatGlass's per-surface
+        // coverage hit branch: avoid .toVar() here so Three.js does not hoist a second ACES +
+        // linear-to-sRGB conversion above the loop onto the 80-85% open driving viewport.
+        const correction = finished
+          ? vec3(0)
+          : flatMode
+            ? original.rgb.sub(toneMapRgb(baseSceneRgb))
+            : original.rgb.sub(toneMapRgb(baseSceneRgb)).toVar()
         if (!useMips && (flatMode || !glass.clearMaterial)) {
-          blur = createGlassGaussian(blurSample, glass.viewport, this.frost, glass.bounds)
+          blur = createGlassGaussian(blurSample, glass.viewport, this.frost, {
+            bounds: glass.bounds, boxes: glass.boxes, surfaceCount: glass.surfaceCount,
+          })
           // Pre-size blur targets to the live viewport before covered warm-up so they do not
           // compile once at 1x1 during renderPlain and rebuild at quarter-res on the first frame.
           const initW = glass.viewport.value.x || (typeof window !== 'undefined' ? window.innerWidth : 0)

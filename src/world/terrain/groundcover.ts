@@ -26,6 +26,7 @@
  * shade on the ground under a lone plant, and light through the tips. Off, the cover is drawn
  * as shipped: the same shader takes either path by a uniform, so the switch builds nothing.
  */
+import { RUT_HALF_TRACK } from './ruts'
 import { longFrames } from '../../core/longFrames'
 import { nearCavern } from './caves/cavernLayout'
 import * as THREE from 'three/webgpu'
@@ -34,8 +35,9 @@ import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalize, renderGroup, sin, storage, texture, time, uint,
-  uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex,
+  uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, wgslFn,
 } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { markRange } from '../../fx/updateRanges'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
@@ -61,12 +63,13 @@ import { terrainFloraHue, terrainFloraSeed, terrainFlowers, terrainGroundCover, 
 import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
 import { storminess } from '../weather/params'
 import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, type Footprint } from './swish'
+import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
 import { retire } from '../../core/retire'
 import { deviceClassSync } from '../../core/device'
 import { fireflyGlades, hoverJumpGrassRadius, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
-  PUDDLE_DEPTH, PUDDLE_REACH, type PuddleField, blendU, clumpShadeNode, puddleShadeNode, puddles, rootMixNode, seatDropNode,
-  syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
+  CLUMP_SHADE, CLUMP_SHADE_AT, CLUMP_SHADE_TOP, PUDDLE_DEPTH, PUDDLE_REACH, ROOT_SHARPNESS, type PuddleField, blendU, clumpShadeNode, puddleShadeNode,
+  puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
 } from './vegBlend'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -134,12 +137,13 @@ const SHORE_MARGIN = 1.8
 const ROAD_CLEAR = 7.5
 
 /**
- * Beside a worn track (two wheel ruts about 1.3 m either side of the centreline, worn
+ * Beside a worn track (two wheel ruts RUT_HALF_TRACK either side of the centreline, worn
  * ground fading out by 3.6 to 5 m): short grass on the crown between the ruts, bare ruts,
  * and growth thinning back in from TRACK_RUTS to TRACK_CLEAR.
  */
 const TRACK_CROWN = 0.6
-const TRACK_RUTS = 2.2
+/** Bare ground to 0.75 m past the ruts' line, as it was when they ran 1.3 m out (issue 531). */
+const TRACK_RUTS = RUT_HALF_TRACK + 0.75
 const TRACK_CLEAR = 4.5
 
 /** Whether this planet's roads are drawn as worn tracks: its palette, unless the shared slider overrides it. */
@@ -173,6 +177,8 @@ export const CLUMP = 3.2
  * repeat wrapping. Every world's shading layer must use this grid.
  */
 const SHADE_N = 176
+const COVER_TILE = 16
+const COVER_TILES = SHADE_N / COVER_TILE
 const SHADE_SPACING = 0.8
 const SHADE_REACH = SHADE_N * SHADE_SPACING * 0.5
 
@@ -345,7 +351,11 @@ const FOOTPRINTS: Record<string, { halfLength: number; halfWidth: number }> = {
   tank: { halfLength: 2.9, halfWidth: 1.75 },
 }
 /** What a vehicle tells the grass about itself (Vehicle.ts sets userData.vehicleTouch). */
-interface VehicleTouch { kind: string; zorbRadius: number; grounded: number }
+interface VehicleTouch {
+  kind: string; zorbRadius: number; grounded: number
+  /** Every wheel or track pod, in the body's frame (Vehicle.getWaterWheels), where the vehicle reports them (issue 533). */
+  wheels?: readonly PrintWheel[]
+}
 
 /** A rotation of linear RGB about the grey axis by `degrees`: hue changes, brightness and greys do not. */
 export function hueMatrix(degrees: number, out = new THREE.Matrix3()): THREE.Matrix3 {
@@ -662,14 +672,18 @@ export class MergedCover {
     this.centre[i * 2] = cx; this.centre[i * 2 + 1] = cz
     const O = batch.originArr, Q = batch.paramArr, T = batch.tintArr, G = batch.groundArr
     const keyOf = this.sortKey, counts = this.counts, ks = i * (KEYS + 1), kl = i * KEYS
+    const keyLow = this.keyLow, keyHigh = this.keyHigh
     counts.fill(0)
-    this.keyLow.fill(Infinity, kl, kl + KEYS); this.keyHigh.fill(-Infinity, kl, kl + KEYS)
+    keyLow.fill(Infinity, kl, kl + KEYS); keyHigh.fill(-Infinity, kl, kl + KEYS)
+    const nearDiscSq = NEAR_DISC * NEAR_DISC
+    const invSectorRad = SECTORS / (2 * Math.PI)
     let far = 0
     for (let k = 0; k < count; k++) {
-      const dx = O[k * 3] - cx, dz = O[k * 3 + 2] - cz, r2 = dx * dx + dz * dz, y = O[k * 3 + 1]
+      const k3 = k * 3
+      const dx = O[k3] - cx, dz = O[k3 + 2] - cz, r2 = dx * dx + dz * dz, y = O[k3 + 1]
       let key = 0
-      if (r2 >= NEAR_DISC * NEAR_DISC) {
-        key = 1 + Math.floor((Math.atan2(dz, dx) + Math.PI) * (SECTORS / (2 * Math.PI)))
+      if (r2 >= nearDiscSq) {
+        key = 1 + Math.floor((Math.atan2(dz, dx) + Math.PI) * invSectorRad)
         if (key > SECTORS) key = SECTORS
         if (r2 > far) far = r2
       }
@@ -677,8 +691,9 @@ export class MergedCover {
       if (!(y === y) || !(r2 === r2)) key = 0
       keyOf[k] = key
       counts[key]++
-      if (y < this.keyLow[kl + key]) this.keyLow[kl + key] = y
-      if (y > this.keyHigh[kl + key]) this.keyHigh[kl + key] = y
+      const idx = kl + key
+      if (y < keyLow[idx]) keyLow[idx] = y
+      if (y > keyHigh[idx]) keyHigh[idx] = y
     }
     this.farR[i] = Math.sqrt(far)
     let run = 0
@@ -893,6 +908,11 @@ class Layer {
   private readonly clumpPeriod: number
   private readonly clumpSeed: number
   private readonly usesClump: boolean
+  private readonly usesPatch: boolean
+  private readonly usesRegion: boolean
+  private readonly usesFlow: boolean
+  private readonly maxRoll22: number
+  private readonly maxHeight: number
   /** The main grass (it shades the ground), night life, or the flowers and other small plants. */
   readonly kind: 'grass' | 'motes' | 'plants'
   private emptyBound = false
@@ -904,6 +924,8 @@ class Layer {
     /** Roads on this planet are worn tracks, so growth comes up to them. */
     private readonly tracks = false,
     private readonly mushrooms?: SceneryOccupancy,
+    /** Dirty 16x16 tile flags for `cover` (11x11 tiles), set only when a cover byte changes. */
+    private readonly coverDirtyTiles: Uint8Array | null = null,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const count = spec.n * spec.n
@@ -951,7 +973,12 @@ class Layer {
     this.halfN = spec.n * 0.5
     this.clumpPeriod = Math.round(data.size / CLUMP)
     this.clumpSeed = (data.seed * 7 + 5) | 0
-    this.usesClump = !spec.motes
+    this.usesClump = spec.clumps ?? !spec.motes
+    this.usesPatch = spec.patch ?? true
+    this.usesRegion = spec.region ?? true
+    this.usesFlow = spec.flow ?? true
+    this.maxRoll22 = spec.maxRoll22 ?? 1
+    this.maxHeight = spec.maxHeight ?? Infinity
     this.forestOcc = forestOccupancy(data)
     if (data.arches && data.arches.length) {
       for (const a of data.arches) {
@@ -1105,9 +1132,10 @@ class Layer {
     // left out as too far away may have come into reach, and a camera faster than the
     // budget (a low jet) never finishes a lap but still sees what has been replanted.
     const movedDx = camX - this.drawnX, movedDz = camZ - this.drawnZ
-    const step = this.hasFar ? this.margin * 0.5 : this.margin
-    // A layer with a far shape rewrites twice as often, so plants change shape close to
-    // their own distance and not a block late.
+    // Keep wide-block layers (wildflowers, 12.8 m margin) stepping every 6.4 m for LOD swaps,
+    // while aligning dense grass (6.4 m margin, 9.6 m randomized LOD transition band) with its
+    // 6.4 m treadmill block so driving does not trigger an extra full buffer re-sort & upload every 3.2 m.
+    const step = this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
     if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) return false
     const changed = this.dirty
     this.dirty = false
@@ -1396,6 +1424,19 @@ class Layer {
         if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius })
       }
     }
+    const spaceBases = data.spaceBases
+    if (spaceBases && spaceBases.length) {
+      for (let i = 0; i < spaceBases.length; i++) {
+        const sb = spaceBases[i]
+        const clearR = sb.plinthRadius + 4
+        const cr = treadRad + clearR
+        let dx = cx - sb.x
+        if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+        let dz = cz - sb.z
+        if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: sb.x, z: sb.z, r2: clearR * clearR })
+      }
+    }
 
     const nearPiers = this.nearPiers
     nearPiers.length = 0
@@ -1546,6 +1587,18 @@ class Layer {
     return t * t
   }
 
+  private writeCover(s: number, value: number): void {
+    const cover = this.cover
+    if (!cover || cover[s] === value) return
+    cover[s] = value
+    const tiles = this.coverDirtyTiles
+    if (tiles) {
+      const y = (s / SHADE_N) | 0
+      const x = s - y * SHADE_N
+      tiles[(y >> 4) * COVER_TILES + (x >> 4)] = 1
+    }
+  }
+
   private plantCell(
     s: number,
     cx: number,
@@ -1557,7 +1610,7 @@ class Layer {
   ): void {
     if (!this.tryPlantCell(s, cx, cz, amount, treeLine, sea, rivers)) {
       this.setActive(s, false)
-      if (this.cover) this.cover[s] = 0
+      this.writeCover(s, 0)
     }
   }
 
@@ -1576,11 +1629,12 @@ class Layer {
     const data = this.sampler.data
     const { spacing } = this.spec
     const h = phash2(cx, cz, this.seed, cells)
+    if (this.maxRoll22 < 1 && unit(h, 22) > this.maxRoll22) return false
     const x = (cx + 0.1 + 0.8 * unit(h, 0)) * spacing
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
-    // Combined height + normal lookup rejects underwater, shore, and steep cliff cells immediately.
+    // Combined height + normal lookup rejects underwater, shore, above-treeline, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
-    if (y < sea + SHORE_MARGIN || UP.y < 0.84) return false
+    if (y < sea + SHORE_MARGIN || y > this.maxHeight || UP.y < 0.84) return false
     const worldSize = data.size, halfWorld = this.halfSize
     const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
     const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
@@ -1686,10 +1740,10 @@ class Layer {
     g.x = x; g.z = z; g.y = y
     g.treeLine = treeLine
     g.rock = data.volcanic[gi]
-    g.patch = 0.5 + 0.5 * pperlin(x * this.pcInv, z * this.pcInv, this.seed + 9, this.pc, this.pc)
-    g.region = 0.5 + 0.5 * pperlin(x * this.rcInv, z * this.rcInv, 4242, this.rc, this.rc)
-    g.flow = this.flowAtNear(wx, wz, y - sea)
-    // Grass, wildflowers, and lupins read clumpD/clump/outX/outZ; skip 9x phash2 + sqrt on motes.
+    g.patch = this.usesPatch ? 0.5 + 0.5 * pperlin(x * this.pcInv, z * this.pcInv, this.seed + 9, this.pc, this.pc) : 0
+    g.region = this.usesRegion ? 0.5 + 0.5 * pperlin(x * this.rcInv, z * this.rcInv, 4242, this.rc, this.rc) : 0
+    g.flow = this.usesFlow ? this.flowAtNear(wx, wz, y - sea) : 0
+    // Only layers that use clump fields pay for the 9-point Voronoi search + sqrt.
     if (this.usesClump) clumpAt(g, x, z, this.clumpPeriod, this.clumpSeed)
     if (this.spec.pockets) {
       g.pocket = 0.5 + 0.5 * pperlin(x * this.kcInv, z * this.kcInv, this.seed + 21, this.kc, this.kc)
@@ -1719,7 +1773,7 @@ class Layer {
     T[s * 3] = p.r; T[s * 3 + 1] = p.g; T[s * 3 + 2] = p.b
     const G = this.slotGround
     G[s * 4] = UP.x; G[s * 4 + 1] = UP.y; G[s * 4 + 2] = UP.z; G[s * 4 + 3] = g.rock
-    if (this.cover) this.cover[s] = Math.min(255, Math.round(180 * Math.min(1.4, p.scale)))
+    this.writeCover(s, Math.min(255, Math.round(180 * Math.min(1.4, p.scale))))
     return true
   }
 
@@ -2134,31 +2188,27 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   })())
   // The pixel. With the preview off every weight is 0: skip rootMixNode pow(), clumpShade, and
   // both mixes via a uniform branch so default grass pixels output vSoil directly.
-  const showMine = Fn(() => {
-    const out = float(0).toVar()
+  // On shader-f16 WebGPU, fuse rootMix, soil tinting, clumpShade, and roughness into one native f16 call.
+  const coverSurface = (Fn((_: unknown[], builder: GroundNode) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return coverSurfaceF16({ vSoil, vMine: vMine.xyz, vPack, shadeTint, shadeStrength, blendU })
+    }
+    const sm = float(0).toVar()
     If(blendU.x.greaterThan(0.5).and(vPack.z.greaterThan(0.001)).and(vPack.x.greaterThan(0.001)), () => {
-      out.assign(rootMixNode(vPack.x).mul(vPack.z))
+      sm.assign(rootMixNode(vPack.x).mul(vPack.z))
     })
-    return out
-  })().toVar()
-  material.colorNode = Fn(() => {
-    // Anchor showMine once at top-level so colorNode and roughnessNode share one evaluation
-    // instead of duplicating rootMixNode pow() in both material properties.
-    const sm = showMine.toVar()
-    const out = vSoil.xyz.toVar()
+    const outCol = vSoil.xyz.toVar()
+    const outRough = float(1).toVar()
     If(blendU.x.greaterThan(0.5), () => {
       const soilShaded = vSoil.xyz.mul(mix(vec3(1), shadeTint, vPack.w.mul(shadeStrength).mul(0.75)))
-      out.assign(mix(soilShaded, vMine.xyz, sm).mul(clumpShadeNode(vPack.y, vPack.w)))
+      outCol.assign(mix(soilShaded, vMine.xyz, sm).mul(clumpShadeNode(vPack.y, vPack.w)))
+      outRough.assign(mix(vSoil.w, float(1), sm))
     })
-    return out
-  })()
-  material.roughnessNode = Fn(() => {
-    const out = float(1).toVar()
-    If(blendU.x.greaterThan(0.5), () => {
-      out.assign(mix(vSoil.w, float(1), showMine))
-    })
-    return out
-  })()
+    return vec4(outCol, outRough)
+  })() as GroundNode).toVar()
+  material.colorNode = coverSurface.xyz
+  material.roughnessNode = coverSurface.w
   if (deviceClassSync() !== 'desktop') useMattePlantLighting(material, vMine.w)
   else useRoughPlantLighting(material, vMine.w)
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
@@ -2189,9 +2239,83 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   return material
 }
 
+const coverSurfaceF16 = wgslFn(`
+fn coverSurfaceF16(
+  vSoil : vec4<f32>, vMine : vec3<f32>, vPack : vec4<f32>,
+  shadeTint : vec3<f32>, shadeStrength : f32, blendU : vec4<f32>
+) -> vec4<f32> {
+  if (blendU.x <= 0.5) {
+    return vec4<f32>(vSoil.xyz, 1.0);
+  }
+  var sm : f16 = 0.0h;
+  if (vPack.z > 0.001 && vPack.x > 0.001) {
+    let u = 1.0h - clamp(f16(vPack.x), 0.0h, 1.0h);
+    var rm : f16 = 1.0h;
+    if (u > 0.001h) {
+      let p = f16(blendU.y);
+      if (abs(p - ${ROOT_SHARPNESS.toFixed(1)}h) < 0.001h) {
+        rm = 1.0h - u * u * u;
+      } else {
+        rm = 1.0h - pow(u, p);
+      }
+    }
+    sm = rm * f16(vPack.z);
+  }
+  let tintW = f16(vPack.w) * f16(shadeStrength) * 0.75h;
+  let soilShaded = vec3<f16>(vSoil.xyz) * mix(vec3<f16>(1.0h), vec3<f16>(shadeTint), tintW);
+  var col = mix(soilShaded, vec3<f16>(vMine), sm);
+  let h = vPack.y;
+  if (h > 0.0001 && h < ${CLUMP_SHADE_TOP.toFixed(4)} && vPack.w > 0.001 && blendU.z > 0.001) {
+    let hf = f16(h);
+    var bump : f16 = 0.0h;
+    if (hf < ${CLUMP_SHADE_AT.toFixed(4)}h) {
+      let t = clamp(hf * ${(1 / CLUMP_SHADE_AT).toFixed(4)}h, 0.0h, 1.0h);
+      bump = t * t * (3.0h - t * 2.0h);
+    } else {
+      let t = clamp((${CLUMP_SHADE_TOP.toFixed(4)}h - hf) * ${(1 / (CLUMP_SHADE_TOP - CLUMP_SHADE_AT)).toFixed(4)}h, 0.0h, 1.0h);
+      bump = t * t * (3.0h - t * 2.0h);
+    }
+    col = col * (1.0h - min(f16(vPack.w) * f16(blendU.z) * ${CLUMP_SHADE.toFixed(4)}h, 0.9h) * bump);
+  }
+  let rough = mix(f16(vSoil.w), 1.0h, sm);
+  return vec4<f32>(vec3<f32>(col), f32(rough));
+}
+`)
+
+const coverTerrainShadeF16 = wgslFn(`
+fn coverTerrainShadeF16(baseCol : vec3<f32>, dIn : f32, nearIn : f32, shadeTint : vec3<f32>, shadeStrength : f32) -> vec3<f32> {
+  var shadeW : f16 = 1.0h;
+  if (dIn < 0.8) {
+    let t = clamp((f16(dIn) - 0.1h) * ${(1 / 0.7).toFixed(4)}h, 0.0h, 1.0h);
+    shadeW = t * t * (3.0h - t * 2.0h);
+  }
+  let w = shadeW * f16(nearIn) * f16(shadeStrength) * 0.75h;
+  return vec3<f32>(vec3<f16>(baseCol) * mix(vec3<f16>(1.0h), vec3<f16>(shadeTint), w));
+}
+`)
+
 /** The ground's tint under dense growth, and how strongly it is applied. */
 const shadeTint = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
-const shadeStrength = uniform(1).setGroup(renderGroup)
+interface CoverTexBackend {
+  isWebGPUBackend?: boolean
+  device?: {
+    queue: {
+      writeTexture(
+        dest: { texture: unknown; mipLevel: number; origin: { x: number; y: number; z: number } },
+        data: ArrayBufferView,
+        layout: { offset: number; bytesPerRow: number; rowsPerImage: number },
+        size: { width: number; height: number; depthOrArrayLayers: number },
+      ): void
+    }
+  }
+  has?(tex: unknown): boolean
+  get?(tex: unknown): { texture?: unknown } | undefined
+}
+
+let activeCoverUpload: ((renderer: { backend?: unknown }) => void) | null = null
+const shadeStrength = uniform(1).setGroup(renderGroup).onRenderUpdate(({ renderer }) => {
+  if (renderer && activeCoverUpload) activeCoverUpload(renderer)
+})
 
 // ---------------------------------------------------------------------------------------
 
@@ -2259,6 +2383,21 @@ export class GroundCover implements System {
   })()
   private plantedMushrooms?: SceneryOccupancy
   private readonly coverTex = new THREE.DataTexture(this.cover, SHADE_N, SHADE_N, THREE.RedFormat, THREE.UnsignedByteType)
+  private readonly coverDirtyTiles = new Uint8Array(COVER_TILES * COVER_TILES)
+  private readonly coverGpuDirtyTiles = new Uint8Array(COVER_TILES * COVER_TILES)
+  private coverGpuDirtyCount = 0
+  private coverGpuFull = true
+  private coverSubWrites = false
+  private coverLastGpuTex: unknown = null
+  private readonly coverStripScratch = new Uint8Array(SHADE_N * SHADE_N)
+  private readonly coverRectX = new Uint8Array(COVER_TILES * COVER_TILES)
+  private readonly coverRectY = new Uint8Array(COVER_TILES * COVER_TILES)
+  private readonly coverRectW = new Uint8Array(COVER_TILES * COVER_TILES)
+  private readonly coverRectH = new Uint8Array(COVER_TILES * COVER_TILES)
+  private readonly coverDest = { texture: null as unknown, mipLevel: 0, origin: { x: 0, y: 0, z: 0 } }
+  private readonly coverLayout = { offset: 0, bytesPerRow: SHADE_N, rowsPerImage: SHADE_N }
+  private readonly coverSize = { width: SHADE_N, height: SHADE_N, depthOrArrayLayers: 1 }
+  private readonly boundCoverUpload = (renderer: { backend?: unknown }) => this.uploadCover(renderer)
   private readonly unregisterPrePassSkip: () => void
 
   /**
@@ -2285,11 +2424,14 @@ export class GroundCover implements System {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     t.mipmaps = this.coverMips as any
     t.needsUpdate = true
+    activeCoverUpload = this.boundCoverUpload
     look?.setCoverShade((at: GroundNode, col: GroundNode) => {
-      // Five taps spread over about three cells: the shade follows the density of the
-      // growth, not each tuft, so it reads as a damp, shaded meadow floor, not as spots.
-      // Guard all 5 texture fetches behind distance so terrain beyond the cover reach skips them.
-      return Fn(() => {
+      // One hardware trilinear mip read over the CPU-mipmapped 176x176 coverage texture
+      // (matching coverMaterial's level(1.5) root lookup): eliminates 4 extra texture fetches
+      // per foreground terrain pixel while keeping the same ~3-cell soft meadow floor shade.
+      return Fn((_: unknown[], builder: GroundNode) => {
+        const useF16 = useShaderF16(builder)
+        if (useF16) enableF16(builder)
         const baseCol = vec3(col).toVar()
         const out = vec3(baseCol).toVar()
         // Uniform guard skips distance checks on worlds/levels with cover shade off;
@@ -2302,8 +2444,8 @@ export class GroundCover implements System {
           If(d2.lessThan(maxR.mul(maxR)), () => {
             const halfReach = shadeReach.mul(0.5).toVar()
             const near = float(1).toVar()
-            const mip = float(0).toVar()
-            // Foreground terrain within min(20 m, halfReach) has near === 1 and mip === 0: skip sqrt() and both Hermites.
+            const mip = float(1.5).toVar()
+            // Foreground terrain within min(20 m, halfReach) has near === 1 and mip === 1.5: skip sqrt() and both Hermites.
             If(d2.greaterThan(400).or(d2.greaterThan(halfReach.mul(halfReach))), () => {
               const dist = d2.sqrt().toVar()
               If(dist.greaterThan(halfReach), () => {
@@ -2311,26 +2453,25 @@ export class GroundCover implements System {
               })
               If(dist.greaterThan(20), () => {
                 If(dist.lessThan(65), () => {
-                  mip.assign(hermite(dist, 20, 1 / 45).mul(1.5))
+                  mip.assign(hermite(dist, 20, 1 / 45).add(1.5))
                 }).Else(() => {
-                  mip.assign(1.5)
+                  mip.assign(2.5)
                 })
               })
             })
-            const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING)).toVar()
-            const o = 1.6 / SHADE_N
-            const d = texture(t, uv).level(mip).r
-              .add(texture(t, uv.add(vec2(o, o))).level(mip).r)
-              .add(texture(t, uv.add(vec2(-o, o))).level(mip).r)
-              .add(texture(t, uv.add(vec2(o, -o))).level(mip).r)
-              .add(texture(t, uv.add(vec2(-o, -o))).level(mip).r).mul(0.2).toVar()
+            const uv = vec2(at.x, at.z).mul(1 / (SHADE_N * SHADE_SPACING))
+            const d = texture(t, uv).level(mip).r.toVar()
             // Bare ground/roads/rocks (d <= 0.1) have zero cover shade: skip Hermite, mix, and vec3 multiply.
             If(d.greaterThan(0.1), () => {
-              const shadeW = float(1).toVar()
-              If(d.lessThan(0.8), () => {
-                shadeW.assign(hermite(d, 0.1, 1 / 0.7))
-              })
-              out.assign(baseCol.mul(mix(vec3(1), shadeTint, shadeW.mul(near).mul(shadeStrength).mul(0.75))))
+              if (useF16) {
+                out.assign(coverTerrainShadeF16({ baseCol, dIn: d, nearIn: near, shadeTint, shadeStrength }) as GroundNode)
+              } else {
+                const shadeW = float(1).toVar()
+                If(d.lessThan(0.8), () => {
+                  shadeW.assign(hermite(d, 0.1, 1 / 0.7))
+                })
+                out.assign(baseCol.mul(mix(vec3(1), shadeTint, shadeW.mul(near).mul(shadeStrength).mul(0.75))))
+              }
             })
           })
         })
@@ -2430,8 +2571,38 @@ export class GroundCover implements System {
   }
 
   private updateCoverMipmaps(): void {
+    const dirty = this.coverDirtyTiles
+    let anyDirty = false
+    for (let i = 0; i < dirty.length; i++) {
+      if (dirty[i]) { anyDirty = true; break }
+    }
+    if (!anyDirty) return
     const mips = this.coverMips
-    for (let level = 1; level < mips.length; level++) {
+    // Mips 1..4 (88, 44, 22, 11) align exactly on the 11x11 tile grid (176 = 11 * 16): update only dirty tiles.
+    for (let level = 1; level <= 4 && level < mips.length; level++) {
+      const prev = mips[level - 1], cur = mips[level]
+      const src = prev.data, dst = cur.data
+      const sw = prev.width, dw = cur.width
+      const tw = COVER_TILE >> level
+      for (let ty = 0; ty < COVER_TILES; ty++) {
+        const tileRow = ty * COVER_TILES
+        const y0 = ty * tw
+        for (let tx = 0; tx < COVER_TILES; tx++) {
+          if (!dirty[tileRow + tx]) continue
+          const x0 = tx * tw
+          for (let dy = 0; dy < tw; dy++) {
+            const y = y0 + dy
+            const r0 = (y << 1) * sw, r1 = r0 + sw, dr = y * dw
+            for (let dx = 0; dx < tw; dx++) {
+              const x = x0 + dx, sx = x << 1
+              dst[dr + x] = (src[r0 + sx] + src[r0 + sx + 1] + src[r1 + sx] + src[r1 + sx + 1] + 2) >> 2
+            }
+          }
+        }
+      }
+    }
+    // Mips 5..7 (5x5, 2x2, 1x1 = 30 bytes total): recompute whole so odd dimensions stay bit-identical.
+    for (let level = 5; level < mips.length; level++) {
       const prev = mips[level - 1], cur = mips[level]
       const src = prev.data, dst = cur.data
       const sw = prev.width, sh = prev.height, dw = cur.width, dh = cur.height
@@ -2446,12 +2617,194 @@ export class GroundCover implements System {
         }
       }
     }
-    this.coverTex.needsUpdate = true
+    if (this.coverSubWrites) {
+      const gpuDirty = this.coverGpuDirtyTiles
+      for (let i = 0; i < dirty.length; i++) {
+        if (dirty[i]) {
+          dirty[i] = 0
+          if (!gpuDirty[i]) { gpuDirty[i] = 1; this.coverGpuDirtyCount++ }
+        }
+      }
+    } else {
+      dirty.fill(0)
+      this.coverTex.needsUpdate = true
+    }
+  }
+
+  /**
+   * Flush only the changed 16x16 tiles (and their aligned mips) straight into the WebGPU
+   * coverage texture instead of re-uploading all 8 full mip levels on every scroll step.
+   */
+  uploadCover(renderer: { backend?: unknown }): void {
+    const backend = renderer.backend as CoverTexBackend | undefined
+    const queue = backend?.isWebGPUBackend ? backend.device?.queue : undefined
+    if (!queue || !backend?.has?.(this.coverTex)) return
+    const gpuTex = backend.get?.(this.coverTex)?.texture
+    if (!gpuTex) return
+    if (!this.coverSubWrites) {
+      this.coverLastGpuTex = gpuTex
+      this.coverSubWrites = true
+      this.coverGpuFull = false
+      this.coverGpuDirtyTiles.fill(0)
+      this.coverGpuDirtyCount = 0
+      return
+    }
+    if (this.coverLastGpuTex !== gpuTex) {
+      this.coverLastGpuTex = gpuTex
+      this.coverGpuFull = true
+      this.coverGpuDirtyTiles.fill(0)
+      this.coverGpuDirtyCount = 0
+    }
+    if (!this.coverGpuFull && this.coverGpuDirtyCount === 0) return
+    const mips = this.coverMips
+    const dest = this.coverDest, layout = this.coverLayout, size = this.coverSize
+    dest.texture = gpuTex
+    size.depthOrArrayLayers = 1
+    if (this.coverGpuFull || this.coverGpuDirtyCount >= COVER_TILES * COVER_TILES) {
+      dest.origin.x = 0
+      dest.origin.y = 0
+      layout.offset = 0
+      for (let level = 0; level < mips.length; level++) {
+        const mip = mips[level]
+        dest.mipLevel = level
+        layout.bytesPerRow = mip.width
+        layout.rowsPerImage = mip.height
+        size.width = mip.width
+        size.height = mip.height
+        queue.writeTexture(dest, mip.data, layout, size)
+      }
+      this.coverGpuFull = false
+      this.coverGpuDirtyTiles.fill(0)
+      this.coverGpuDirtyCount = 0
+      return
+    }
+    const gpuDirty = this.coverGpuDirtyTiles
+    const scratch = this.coverStripScratch
+    // Coalesce adjacent dirty 16x16 tiles into maximal 2D rectangles (horizontal + vertical runs)
+    // so vertical scrolling strips upload in one writeTexture call per mip instead of 11.
+    const rX = this.coverRectX, rY = this.coverRectY, rW = this.coverRectW, rH = this.coverRectH
+    let rectCount = 0
+    let minTx = COVER_TILES, maxTx = -1, minTy = COVER_TILES, maxTy = -1
+    for (let ty = 0; ty < COVER_TILES; ty++) {
+      const rowBase = ty * COVER_TILES
+      let tx = 0
+      while (tx < COVER_TILES) {
+        if (!gpuDirty[rowBase + tx]) { tx++; continue }
+        const startTx = tx
+        while (tx < COVER_TILES && gpuDirty[rowBase + tx]) tx++
+        let endTy = ty + 1
+        while (endTy < COVER_TILES) {
+          const nextBase = endTy * COVER_TILES
+          let allDirty = true
+          for (let x = startTx; x < tx; x++) {
+            if (!gpuDirty[nextBase + x]) { allDirty = false; break }
+          }
+          if (!allDirty) break
+          endTy++
+        }
+        for (let y = ty; y < endTy; y++) {
+          const b = y * COVER_TILES
+          for (let x = startTx; x < tx; x++) gpuDirty[b + x] = 0
+        }
+        rX[rectCount] = startTx
+        rY[rectCount] = ty
+        rW[rectCount] = tx - startTx
+        rH[rectCount] = endTy - ty
+        rectCount++
+        if (startTx < minTx) minTx = startTx
+        if (tx - 1 > maxTx) maxTx = tx - 1
+        if (ty < minTy) minTy = ty
+        if (endTy - 1 > maxTy) maxTy = endTy - 1
+      }
+    }
+    this.coverGpuDirtyCount = 0
+    if (rectCount === 0) return
+
+    for (let level = 0; level <= 1 && level < mips.length; level++) {
+      const mip = mips[level]
+      const data = mip.data, mw = mip.width
+      const tw = COVER_TILE >> level
+      dest.mipLevel = level
+      for (let i = 0; i < rectCount; i++) {
+        const startTx = rX[i], startTy = rY[i], spanTiles = rW[i], spanRows = rH[i]
+        const spanW = spanTiles * tw
+        const spanH = spanRows * tw
+        const y0 = startTy * tw
+        dest.origin.x = startTx * tw
+        dest.origin.y = y0
+        layout.rowsPerImage = spanH
+        size.width = spanW
+        size.height = spanH
+        if (spanTiles === COVER_TILES) {
+          layout.offset = y0 * mw
+          layout.bytesPerRow = mw
+          queue.writeTexture(dest, data, layout, size)
+        } else {
+          const x0 = startTx * tw
+          for (let r = 0; r < spanH; r++) {
+            const srcOff = (y0 + r) * mw + x0
+            scratch.set(data.subarray(srcOff, srcOff + spanW), r * spanW)
+          }
+          layout.offset = 0
+          layout.bytesPerRow = spanW
+          queue.writeTexture(dest, scratch.subarray(0, spanW * spanH), layout, size)
+        }
+      }
+    }
+    // Mip 2 (44x44): upload one single bounding rect covering all dirty tiles (<= 1.9 KB).
+    if (2 < mips.length) {
+      const mip = mips[2]
+      const data = mip.data, mw = mip.width
+      const tw = COVER_TILE >> 2
+      const spanTiles = maxTx - minTx + 1
+      const spanW = spanTiles * tw
+      const spanH = (maxTy - minTy + 1) * tw
+      const x0 = minTx * tw, y0 = minTy * tw
+      dest.mipLevel = 2
+      dest.origin.x = x0
+      dest.origin.y = y0
+      layout.rowsPerImage = spanH
+      size.width = spanW
+      size.height = spanH
+      if (spanTiles === COVER_TILES) {
+        layout.offset = y0 * mw
+        layout.bytesPerRow = mw
+        queue.writeTexture(dest, data, layout, size)
+      } else {
+        for (let r = 0; r < spanH; r++) {
+          const srcOff = (y0 + r) * mw + x0
+          scratch.set(data.subarray(srcOff, srcOff + spanW), r * spanW)
+        }
+        layout.offset = 0
+        layout.bytesPerRow = spanW
+        queue.writeTexture(dest, scratch.subarray(0, spanW * spanH), layout, size)
+      }
+    }
+    // Mips 3..7 (22x22 down to 1x1 = 635 bytes total): 1 whole-mip write each instead of tiny 2x2 tiles.
+    dest.origin.x = 0
+    dest.origin.y = 0
+    layout.offset = 0
+    for (let level = 3; level < mips.length; level++) {
+      const mip = mips[level]
+      dest.mipLevel = level
+      layout.bytesPerRow = mip.width
+      layout.rowsPerImage = mip.height
+      size.width = mip.width
+      size.height = mip.height
+      queue.writeTexture(dest, mip.data, layout, size)
+    }
   }
 
   private clearCover(): void {
     for (let i = 0; i < this.coverMips.length; i++) this.coverMips[i].data.fill(0)
-    this.coverTex.needsUpdate = true
+    this.coverDirtyTiles.fill(0)
+    if (this.coverSubWrites) {
+      this.coverGpuFull = true
+      this.coverGpuDirtyTiles.fill(0)
+      this.coverGpuDirtyCount = 0
+    } else {
+      this.coverTex.needsUpdate = true
+    }
   }
 
   /** The terrain changed: replant for the new world. */
@@ -2482,7 +2835,7 @@ export class GroundCover implements System {
       }
       const shading = !!spec.shade
       if (shading && (spec.n !== SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
-      const layer = new Layer(spec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms)
+      const layer = new Layer(spec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
@@ -2672,6 +3025,12 @@ export class GroundCover implements System {
         if (d2 > 8100) continue
         // Whatever rolls on the ground (wheels, treads, a Zorb) leaves a track; see swish.ts.
         const touch = (o.userData.vehicleTouch as (() => VehicleTouch) | undefined)?.()
+        // Each wheel or pod presses its own patch, laid along the travel (issue 533). A vehicle with
+        // wheels never flutters the grass from its middle; one with none (a jet, a hovercraft) does.
+        if (touch && touch.zorbRadius <= 0 && touch.wheels && touch.wheels.length > 0 && coverWheelPrints.value > 0) {
+          prints += this.wheelPrints(o, touch.wheels, prints, d2, dt)
+          continue
+        }
         // Only sample terrain height when clearance is actually needed (airborne wheeled/zorb prints within track range, or wash vehicles).
         const isTracked = touch ? (touch.zorbRadius > 0 || FOOTPRINTS[touch.kind] !== undefined) : false
         const needsClearance = !isTracked || (d2 <= swishFootprintReachSq && (touch!.zorbRadius > 0 || touch!.grounded <= 0))
@@ -2827,6 +3186,33 @@ export class GroundCover implements System {
     return 'printed'
   }
 
+  private readonly trails = new WeakMap<THREE.Object3D, WheelTrail>()
+
+  /** Write a footprint for each of a vehicle's wheels that is down into `prints[at]` onward; how many. */
+  private wheelPrints(o: THREE.Object3D, wheels: readonly PrintWheel[], at: number, d2: number, dt: number): number {
+    const x = o.position.x, z = o.position.z
+    let was = this.last.get(o)
+    if (!was) { was = { x, z, vx: 0, vz: 0 }; this.last.set(o, was) }
+    const dmx = x - was.x, dmz = z - was.z, maxMove = 2 + 80 * dt
+    if (dt > 0 && dmx * dmx + dmz * dmz < maxMove * maxMove) {
+      const blend = -Math.expm1(-dt * (1 / 0.14))
+      was.vx += (dmx / dt - was.vx) * blend
+      was.vz += (dmz / dt - was.vz) * blend
+    } else was.vx = was.vz = 0
+    was.x = x; was.z = z
+    const trail = wheelTrail(wheels.length, this.trails.get(o))
+    this.trails.set(o, trail)
+    if (d2 > GroundCover.SWISH_FOOTPRINT_REACH_SQ) { trail.fill(NaN); return 0 }
+    // The way it is going on the ground; its heading while it barely moves.
+    const q = o.quaternion, speedSq = was.vx * was.vx + was.vz * was.vz
+    let tx = -2 * (q.x * q.z + q.w * q.y), tz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+    if (speedSq > 0.36) { const inv = 1 / Math.sqrt(speedSq); tx = was.vx * inv; tz = was.vz * inv } else {
+      const n = Math.hypot(tx, tz)
+      if (n > 1e-6) { tx /= n; tz /= n } else { tx = 0; tz = -1 }
+    }
+    return wheelFootprints(o.position, q, wheels, this.heightAtBound, tx, tz, trail, this.prints, at, coverTrackTurn.value)
+  }
+
   /** How bent the grass is in a ground vehicle's track at a point, 0..1, and the way it was pushed. For tests and the lab. */
   tracked(x: number, z: number): { bend: number; push: { x: number; z: number } } {
     return { bend: swish.bendAt(x, z), push: swish.pushAt(x, z) }
@@ -2852,6 +3238,7 @@ export class GroundCover implements System {
     this.flyLook = null
     this.look?.setCoverShade(null)
     puddles.setDepth(0)
+    if (activeCoverUpload === this.boundCoverUpload) activeCoverUpload = null
     this.coverTex.dispose()
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)

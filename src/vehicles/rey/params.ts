@@ -1,0 +1,62 @@
+/**
+ * Live-tunable parameters for Rey, the playable Space Gecko on foot and on his glowing
+ * energy hoverboard (#459). Imported by server/room.ts so the room validates world params.
+ * Zero Three.js imports.
+ */
+import { defineParam } from '../../../shared/params'
+
+/** Standing body origin height above level ground (metres), matched to Rey's capsule & boots. */
+export const REY_REST_HEIGHT = 0.92
+/** Default luminous energy tint fallback if all vehicle colour channels are black. */
+export const REY_DEFAULT_ENERGY = '#49e6ff'
+
+/**
+ * Pick a non-black luminous hex tint from preferred + fallback colours so Rey's collar rim,
+ * energy hoverboard, and Dune personal shield never disappear on dark or stealth colour pairs.
+ */
+export function pickReyEnergyHex(preferred: string, fallbacks: readonly (string | undefined)[] = []): string {
+  const candidates = [preferred, ...fallbacks]
+  for (const raw of candidates) {
+    if (!raw || typeof raw !== 'string') continue
+    const clean = raw.trim().replace(/^#/, '')
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) continue
+    const r = parseInt(clean.slice(0, 2), 16) / 255
+    const g = parseInt(clean.slice(2, 4), 16) / 255
+    const b = parseInt(clean.slice(4, 6), 16) / 255
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    const peak = Math.max(r, g, b)
+    if (luma >= 0.09 || peak >= 0.24) return `#${clean.toLowerCase()}`
+  }
+  return REY_DEFAULT_ENERGY
+}
+
+// --- On-foot movement ---
+export const reyWalkSpeed = defineParam({ id: 'rey.walkSpeed', label: 'Walk speed (m/s)', group: 'Rey', scope: 'world', default: 7.5, min: 2, max: 20, step: 0.5 })
+export const reyRunSpeed = defineParam({ id: 'rey.runSpeed', label: 'Run speed (m/s)', group: 'Rey', scope: 'world', default: 14, min: 4, max: 35, step: 0.5 })
+export const reyStrafeSpeed = defineParam({ id: 'rey.strafeSpeed', label: 'Strafe speed (m/s)', group: 'Rey', scope: 'world', default: 7, min: 2, max: 20, step: 0.5 })
+export const reyJumpSpeed = defineParam({ id: 'rey.jumpSpeed', label: 'Jump velocity (m/s)', group: 'Rey', scope: 'world', default: 9.5, min: 3, max: 22, step: 0.5 })
+export const reyTurnRate = defineParam({ id: 'rey.turnRate', label: 'Turn rate (deg/s)', group: 'Rey', scope: 'world', default: 165, min: 60, max: 320, step: 5 })
+
+// --- Energy Hoverboard (glide-only + grapple/wakeboard carving + snow/skate stunts) ---
+export const reyHoverHeight = defineParam({ id: 'rey.hoverHeight', label: 'Hoverboard ride height (m)', group: 'Rey', scope: 'world', default: 0.58, min: 0.25, max: 1.4, step: 0.02 })
+export const reyHoverCarve = defineParam({ id: 'rey.hoverCarve', label: 'Hoverboard carve turn authority', group: 'Rey', scope: 'world', default: 1.25, min: 0.3, max: 3, step: 0.05 })
+export const reyHoverDrag = defineParam({ id: 'rey.hoverDrag', label: 'Hoverboard glide drag', group: 'Rey', scope: 'world', default: 0.055, min: 0.01, max: 0.4, step: 0.005 })
+export const reyHoverSideGrip = defineParam({ id: 'rey.hoverSideGrip', label: 'Hoverboard edge carving grip', group: 'Rey', scope: 'world', default: 18, min: 4, max: 45, step: 1 })
+export const reyHoverOllie = defineParam({ id: 'rey.hoverOllie', label: 'Hoverboard ollie pop (m/s)', group: 'Rey', scope: 'world', default: 10.8, min: 4, max: 22, step: 0.4 })
+export const reyHoverAirSpin = defineParam({ id: 'rey.hoverAirSpin', label: 'Air spin & flip rate (deg/s)', group: 'Rey', scope: 'world', default: 270, min: 60, max: 540, step: 10 })
+
+// --- Hovercraft Wakeboarding ---
+export const reyWakeCarve = defineParam({ id: 'rey.wakeCarve', label: 'Wakeboard carving response', group: 'Rey', scope: 'world', default: 1.4, min: 0.4, max: 3, step: 0.05 })
+export const reyWakeRampBoost = defineParam({ id: 'rey.wakeRampBoost', label: 'Stern wake ramp flip boost', group: 'Rey', scope: 'world', default: 1.35, min: 0.5, max: 3, step: 0.05 })
+export const reyWakeDamping = defineParam({ id: 'rey.wakeDamping', label: 'Wakeboard tow stability damping', group: 'Rey', scope: 'world', default: 0.9, min: 0.1, max: 2.5, step: 0.05 })
+
+// --- Precipice Gliding & Automatic Maglev Landing Cushion ---
+export const reyGlideLift = defineParam({ id: 'rey.glideLift', label: 'Precipice glide lift', group: 'Rey', scope: 'world', default: 0.9, min: 0, max: 2.5, step: 0.05 })
+export const reyGlideSink = defineParam({ id: 'rey.glideSink', label: 'Precipice glide max sink (m/s)', group: 'Rey', scope: 'world', default: 4.2, min: 1.5, max: 12, step: 0.2 })
+export const reyMaglevCushion = defineParam({ id: 'rey.maglevCushion', label: 'Automatic maglev landing cushion', group: 'Rey', scope: 'world', default: 1.45, min: 0.4, max: 3, step: 0.05 })
+
+// --- Velocity-Scaled Dune Personal Energy Shield ---
+export const reyShieldThreshold = defineParam({ id: 'rey.shieldThreshold', label: 'Shield activation closing speed (m/s)', group: 'Rey', scope: 'world', default: 4.5, min: 1, max: 15, step: 0.25 })
+export const reyShieldBaseRange = defineParam({ id: 'rey.shieldBaseRange', label: 'Shield base stand-off (m)', group: 'Rey', scope: 'world', default: 0.95, min: 0.5, max: 3, step: 0.05 })
+export const reyShieldVelGain = defineParam({ id: 'rey.shieldVelGain', label: 'Shield reach per m/s closing speed (s)', group: 'Rey', scope: 'world', default: 0.26, min: 0.05, max: 0.8, step: 0.01 })
+export const reyShieldDeflect = defineParam({ id: 'rey.shieldDeflect', label: 'Shield deflection strength', group: 'Rey', scope: 'world', default: 1.2, min: 0.3, max: 3, step: 0.05 })

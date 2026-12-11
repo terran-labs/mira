@@ -1,0 +1,936 @@
+/**
+ * Solar Audio Lab (`?section=audio` / `?forge=audio`):
+ * Live studio workbench to audition Mira's Lobby music and all ten planetary biomes across
+ * four creative variations per environment, real-time gameplay state radios (explore, cruise,
+ * high altitude, laser battle, submerged, lava, KOTH, midnight, landmark), and mix sliders.
+ *
+ * Uses 100% live Web Audio synthesis matching gameplay (`Score`, `ScoreSynth`, `BiomeAmbience`,
+ * `UnderwaterAmbience`, `LandmarkVoice`, `synthCue`). AudioContext initializes lazily inside the
+ * first Play click to satisfy Safari and iPadOS autoplay rules.
+ */
+import { params, worldSeed } from '../../../shared/params'
+import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
+import { PLANETS } from '../../world/planets'
+import { AtmosphericMix } from '../../audio/AtmosphericMix'
+import { airGain, atmoDensity } from '../../audio/atmoAcoustics'
+import { BiomeAmbience } from '../../audio/BiomeAmbience'
+import { synthCue } from '../../audio/Cues'
+import { noiseBuffer, unit } from '../../audio/Engine'
+import { LandmarkVoice } from '../../audio/landmarkVoice'
+import { UnderwaterAmbience } from '../../audio/UnderwaterAmbience'
+import { landmarkResonance } from '../../world/terrain/landmarkResonance'
+import { GROUNDS } from '../../audio/score/demo'
+import {
+  Score,
+  biomeVariation,
+  lobbyGlass,
+  lobbyHall,
+  lobbyPad,
+  lobbyPluck,
+  lobbyShimmer,
+  lobbyStyle,
+  scoreEnergy,
+  scoreLite,
+  scoreNetworkHall,
+  scoreReverb,
+  scoreTagNotes,
+  scoreTempo,
+  scoreWeather,
+  type ScoreInput,
+} from '../../audio/score/Score'
+import { LAYERS, applySubmerge, type Layer } from '../../audio/score/ScoreSynth'
+import {
+  GAMEPLAY_STATES,
+  SOUNDSCAPE_CATALOG,
+  SOUNDSCAPE_TARGETS,
+  cleanSoundscapeTarget,
+  cleanVariationIndex,
+  gameplayStateById,
+  getSavedVariationIndex,
+  getSoundscapeVariation,
+  readSavedVariations,
+  setSavedVariationIndex,
+  type GameplayStateId,
+  type SoundscapeProfile,
+  type SoundscapeTarget,
+  type VariationIndex,
+} from '../../audio/score/soundscapes'
+
+interface LabAudioState {
+  target: SoundscapeTarget
+  variation: VariationIndex
+  gameplayState: GameplayStateId
+  seed: number
+  speed: number
+  throttle: number
+  airborne: boolean
+  clearance: number
+  altitude: number
+  submerged: number
+  lava: number
+  heat: number
+  holding: boolean
+  contested: boolean
+  progress: number
+  wind: number
+  hour: number
+  landmarkDist: number
+  growth: number
+  autoBattle: boolean
+  ground: number
+  masterVolume: number
+  warmth: number
+  shimmer: number
+  ambienceLevel: number
+  enableScore: boolean
+  enableBiome: boolean
+  enableUnderwater: boolean
+  enableLandmark: boolean
+  enableBattleSfx: boolean
+}
+
+function warmthForProfile(p: SoundscapeProfile): number {
+  return unit(0.85 - (p.padQ - 0.75) * 0.35)
+}
+
+function buildScoreInput(state: LabAudioState, profile: SoundscapeProfile): ScoreInput {
+  const playing = state.target !== 'lobby'
+  return {
+    playing,
+    speed: playing ? state.speed : 0,
+    throttle: playing ? state.throttle : 0,
+    airborne: playing && state.airborne,
+    clearance: playing && state.airborne ? state.clearance : 0,
+    altitude: playing ? state.altitude : 0,
+    submerged: playing ? state.submerged : 0,
+    lava: playing ? state.lava : 0,
+    wind: playing ? state.wind : 0,
+    air: playing && state.target === 'moon' ? 0.015 : playing && state.target === 'ares' ? 0.32 : 1,
+    biome: playing ? state.target as RecipeId : undefined,
+    profile,
+    hourOverride: state.hour,
+    growthOverride: playing ? state.growth : 0,
+    warmthOverride: state.warmth,
+    shimmerOverride: state.shimmer,
+    relief: playing ? Object.values(GROUNDS)[Math.round(state.ground)] : undefined,
+  }
+}
+
+export async function mountAudio(
+  panel: HTMLElement,
+  q: URLSearchParams,
+  signal: AbortSignal,
+  portal: boolean,
+): Promise<void> {
+  const initialTarget = cleanSoundscapeTarget(q.get('world'))
+  const initialVar: VariationIndex = q.has('variation')
+    ? cleanVariationIndex(q.get('variation'))
+    : (initialTarget === 'lobby' ? cleanVariationIndex(lobbyStyle.value) : getSavedVariationIndex(initialTarget))
+  const initialPreset = gameplayStateById(q.get('state'))
+  const rawSeed = Number(q.get('seed'))
+  const initialSeed = Number.isInteger(rawSeed) && rawSeed >= 1 && rawSeed <= 999998 ? rawSeed : (worldSeed.value || 1234)
+  const initialProfile = getSoundscapeVariation(initialTarget, initialVar)
+
+  const state: LabAudioState = {
+    target: initialTarget,
+    variation: initialVar,
+    gameplayState: initialPreset.id,
+    seed: initialSeed,
+    speed: initialPreset.speed,
+    throttle: initialPreset.throttle,
+    airborne: initialPreset.airborne,
+    clearance: initialPreset.clearance,
+    altitude: initialPreset.altitude,
+    submerged: initialPreset.submerged,
+    lava: initialPreset.lava,
+    heat: initialPreset.heat,
+    holding: initialPreset.holding,
+    contested: initialPreset.contested,
+    progress: initialPreset.progress,
+    wind: initialPreset.wind,
+    hour: initialPreset.hour,
+    landmarkDist: initialPreset.landmarkDist,
+    growth: initialPreset.growth,
+    autoBattle: initialPreset.autoBattle,
+    ground: 1,
+    masterVolume: 0.72,
+    warmth: warmthForProfile(initialProfile),
+    shimmer: initialProfile.shimmerGain,
+    ambienceLevel: initialProfile.ambienceGain,
+    enableScore: true,
+    enableBiome: true,
+    enableUnderwater: true,
+    enableLandmark: true,
+    enableBattleSfx: true,
+  }
+
+  panel.innerHTML = `
+    <article class="audio-stage">
+      <header class="audio-hero">
+        <div class="audio-hero-meta">
+          <small id="audio-eyebrow"></small>
+          <span class="audio-mode-pill" id="audio-mode-badge"></span>
+        </div>
+        <h2 id="audio-title"></h2>
+        <p id="audio-desc" class="audio-desc"></p>
+      </header>
+
+      <div class="audio-transport">
+        <button type="button" class="audio-play-btn" id="audio-play">Play Soundscape</button>
+        <div class="audio-cycle">
+          <button type="button" id="audio-prev-var" title="Previous variation">Prev</button>
+          <button type="button" id="audio-next-var" title="Next variation">Next Variation</button>
+        </div>
+        <button type="button" id="audio-copy-picks">Copy Saved Picks</button>
+      </div>
+
+      <div class="audio-viz-wrap">
+        <canvas id="audio-viz" width="720" height="170" aria-label="Live frequency and waveform monitor"></canvas>
+        <pre id="audio-readout" class="audio-readout">Press Play Soundscape to initialize Web Audio synthesis</pre>
+      </div>
+
+      <section class="audio-section" aria-labelledby="audio-var-heading">
+        <div class="audio-section-head">
+          <h3 id="audio-var-heading">Creative Variations</h3>
+          <small id="audio-var-note">Switch live to compare musical direction and texture</small>
+        </div>
+        <div class="variation-grid" id="audio-variations" role="radiogroup" aria-labelledby="audio-var-heading"></div>
+      </section>
+
+      <section class="audio-section" aria-labelledby="audio-cue-heading">
+        <div class="audio-section-head">
+          <h3 id="audio-cue-heading">Live Event Triggers</h3>
+          <small>Audition combat lasers, flight surges, and thematic releases on top of the active variation</small>
+        </div>
+        <div class="audio-triggers">
+          <button type="button" id="trig-laser">Laser Burst</button>
+          <button type="button" id="trig-hit">Take Hit</button>
+          <button type="button" id="trig-surge">Take-Off Surge</button>
+          <button type="button" id="trig-climb">Build to Release</button>
+          <button type="button" id="trig-win">Victory Release</button>
+          <button type="button" id="trig-splash">Water Splash</button>
+          <button type="button" id="trig-reseed">New Theme Seed</button>
+        </div>
+      </section>
+
+      <details class="audio-mixer-fold">
+        <summary>Instrument Layers &amp; Engine Options</summary>
+        <div class="audio-mixer-body">
+          <div class="audio-bus-toggles" id="audio-buses">
+            <label class="check"><input type="checkbox" data-bus="enableScore" checked>Adaptive Score</label>
+            <label class="check"><input type="checkbox" data-bus="enableBiome" checked>Biome Ambience Bed</label>
+            <label class="check"><input type="checkbox" data-bus="enableUnderwater" checked>Underwater Reef / Creak</label>
+            <label class="check"><input type="checkbox" data-bus="enableLandmark" checked>Landmark Chord</label>
+            <label class="check"><input type="checkbox" data-bus="enableBattleSfx" checked>Laser &amp; Cues SFX</label>
+          </div>
+          <div class="audio-layers-grid" id="audio-layers"></div>
+          <div class="audio-engine-row">
+            <label>Seed <input type="number" id="audio-seed" min="1" max="999998" step="1"></label>
+            <label class="check"><input type="checkbox" id="audio-lite">Lighter phone synth</label>
+            <label class="check"><input type="checkbox" id="audio-fdn">Algorithmic hall (FDN)</label>
+            <label class="check"><input type="checkbox" id="audio-tags">Tag beams play notes</label>
+            <label class="check"><input type="checkbox" id="audio-weather">High-altitude space weather</label>
+          </div>
+        </div>
+      </details>
+    </article>
+
+    <aside class="bench audio-bench">
+      <h2>Audio Console</h2>
+
+      <fieldset>
+        <legend>Environment</legend>
+        <button type="button" class="audio-lobby-btn" id="audio-pick-lobby">Galaxy Lobby (Home Screen)</button>
+        <div class="planet-picker audio-world-grid" id="audio-world-grid" role="group" aria-label="Choose a biome"></div>
+        <select id="audio-world-select" class="planet-select" aria-label="Choose environment"></select>
+      </fieldset>
+
+      <fieldset id="audio-state-fieldset">
+        <legend>Gameplay State Mode</legend>
+        <p class="audio-hint" id="audio-state-hint"></p>
+        <div class="state-radios" id="audio-states" role="radiogroup" aria-label="Gameplay states"></div>
+      </fieldset>
+
+      <fieldset id="audio-world-sliders">
+        <legend>World State Controls</legend>
+        <div id="audio-state-dials"></div>
+        <div class="dayparts" id="audio-dayparts" aria-label="Time of day"></div>
+        <label class="check"><input type="checkbox" id="audio-autobattle">Auto-fire plasma battle lasers</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Soundscape Mix &amp; Lobby Knobs</legend>
+        <div id="audio-mix-dials"></div>
+        <div id="audio-lobby-dials"></div>
+      </fieldset>
+    </aside>`
+
+  const find = <T extends HTMLElement>(id: string) => panel.querySelector<T>('#' + id)!
+  const playBtn = find<HTMLButtonElement>('audio-play')
+  const readout = find<HTMLElement>('audio-readout')
+  const viz = find<HTMLCanvasElement>('audio-viz')
+  const vctx = viz.getContext('2d')!
+  const variationsBox = find<HTMLElement>('audio-variations')
+  const statesBox = find<HTMLElement>('audio-states')
+  const worldGrid = find<HTMLElement>('audio-world-grid')
+  const worldSelect = find<HTMLSelectElement>('audio-world-select')
+  const lobbyPickBtn = find<HTMLButtonElement>('audio-pick-lobby')
+  const stateFieldset = find<HTMLFieldSetElement>('audio-state-fieldset')
+  const worldSlidersFieldset = find<HTMLFieldSetElement>('audio-world-sliders')
+  const stateHint = find<HTMLElement>('audio-state-hint')
+  const stateDialsBox = find<HTMLElement>('audio-state-dials')
+  const mixDialsBox = find<HTMLElement>('audio-mix-dials')
+  const lobbyDialsBox = find<HTMLElement>('audio-lobby-dials')
+  const layersBox = find<HTMLElement>('audio-layers')
+  const seedInput = find<HTMLInputElement>('audio-seed')
+  const autoBattleCheck = find<HTMLInputElement>('audio-autobattle')
+
+  function saveUrl(): void {
+    q.set('section', 'audio')
+    q.set('world', state.target)
+    q.set('variation', String(state.variation))
+    q.set('state', state.gameplayState)
+    q.set('seed', String(state.seed))
+    history.replaceState(null, '', '?' + q)
+  }
+
+  function currentProfile(): SoundscapeProfile {
+    return getSoundscapeVariation(state.target, state.variation)
+  }
+
+  function targetAccentHex(): string {
+    if (state.target === 'lobby') return '#d4a656'
+    const recipe = PLANETS.find(p => p.id === state.target)
+    return recipe ? '#' + recipe.swatch[0].toString(16).padStart(6, '0') : '#5fd4ff'
+  }
+
+  function targetTitle(): string {
+    if (state.target === 'lobby') return 'Galaxy Lobby'
+    return PLANETS.find(p => p.id === state.target)?.label ?? state.target
+  }
+
+  // Build world selector buttons + mobile select
+  worldSelect.add(new Option('Galaxy Lobby (Home)', 'lobby'))
+  for (const recipe of PLANETS) {
+    worldSelect.add(new Option(recipe.label, recipe.id))
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.textContent = recipe.label
+    btn.dataset.world = recipe.id
+    btn.style.setProperty('--planet-ink', '#' + recipe.swatch[0].toString(16).padStart(6, '0'))
+    btn.addEventListener('click', () => selectTarget(recipe.id as RecipeId), { signal })
+    worldGrid.append(btn)
+  }
+  lobbyPickBtn.addEventListener('click', () => selectTarget('lobby'), { signal })
+  worldSelect.addEventListener('change', () => selectTarget(cleanSoundscapeTarget(worldSelect.value)), { signal })
+
+  // Build gameplay state radio cards
+  const stateRadios = new Map<GameplayStateId, HTMLInputElement>()
+  for (const preset of GAMEPLAY_STATES) {
+    const label = document.createElement('label')
+    label.className = 'state-radio-pill'
+    label.title = preset.description
+    const input = document.createElement('input')
+    input.type = 'radio'
+    input.name = 'audio-state'
+    input.value = preset.id
+    input.checked = preset.id === state.gameplayState
+    input.addEventListener('change', () => {
+      if (input.checked) applyGameplayPreset(preset.id)
+    }, { signal })
+    const text = document.createElement('span')
+    text.textContent = preset.label
+    label.append(input, text)
+    statesBox.append(label)
+    stateRadios.set(preset.id, input)
+  }
+
+  // Dial helper
+  type DialBinding = {
+    get: () => number
+    set: (v: number) => void
+    format: (v: number) => string
+    input: HTMLInputElement
+    output: HTMLOutputElement
+  }
+  const dialBindings: DialBinding[] = []
+
+  function addDial(
+    parent: HTMLElement,
+    id: string,
+    labelText: string,
+    min: number,
+    max: number,
+    step: number,
+    get: () => number,
+    set: (v: number) => void,
+    format: (v: number) => string,
+  ): DialBinding {
+    const label = document.createElement('label')
+    label.className = 'dial'
+    label.textContent = labelText
+    const output = document.createElement('output')
+    output.htmlFor = id
+    const input = document.createElement('input')
+    input.id = id
+    input.type = 'range'
+    input.min = String(min)
+    input.max = String(max)
+    input.step = String(step)
+    input.value = String(get())
+    output.value = format(get())
+    input.addEventListener('input', () => {
+      set(input.valueAsNumber)
+      output.value = format(input.valueAsNumber)
+    }, { signal })
+    label.append(output, input)
+    parent.append(label)
+    const binding = { get, set, format, input, output }
+    dialBindings.push(binding)
+    return binding
+  }
+
+  function refreshDials(): void {
+    for (const d of dialBindings) {
+      const val = d.get()
+      d.input.value = String(val)
+      d.output.value = d.format(val)
+    }
+    autoBattleCheck.checked = state.autoBattle
+    seedInput.value = String(state.seed)
+  }
+
+  const pctFmt = (v: number) => `${Math.round(v * 100)}%`
+  const hourFmt = (h: number) => `${String(Math.floor(h % 24)).padStart(2, '0')}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`
+
+  // World state dials
+  addDial(stateDialsBox, 'dial-speed', 'Speed (m/s)', 0, 60, 1, () => state.speed, v => {
+    state.speed = v
+    state.throttle = unit(v / 55)
+  }, v => `${Math.round(v)} m/s`)
+  addDial(stateDialsBox, 'dial-altitude', 'Altitude (m)', -20, 600, 5, () => state.altitude, v => {
+    state.altitude = v
+  }, v => `${Math.round(v)} m`)
+  addDial(stateDialsBox, 'dial-clearance', 'Airborne Height (m)', 0, 200, 1, () => state.clearance, v => {
+    state.clearance = v
+    state.airborne = v > 2
+  }, v => `${Math.round(v)} m`)
+  addDial(stateDialsBox, 'dial-heat', 'Laser Battle Heat', 0, 1, 0.01, () => state.heat, v => {
+    state.heat = v
+    if (score) score.mood.heat = Math.max(score.mood.heat, v)
+  }, pctFmt)
+  addDial(stateDialsBox, 'dial-submerged', 'Submersion Depth (m)', 0, 30, 0.5, () => state.submerged, v => {
+    state.submerged = v
+  }, v => `${v.toFixed(1)} m`)
+  addDial(stateDialsBox, 'dial-lava', 'Lava Proximity', 0, 1, 0.01, () => state.lava, v => {
+    state.lava = v
+  }, pctFmt)
+  addDial(stateDialsBox, 'dial-wind', 'Wind Strength', 0, 1, 0.01, () => state.wind, v => {
+    state.wind = v
+  }, pctFmt)
+  addDial(stateDialsBox, 'dial-hour', 'Local Hour', 0, 23.75, 0.25, () => state.hour, v => {
+    state.hour = v
+  }, hourFmt)
+  addDial(stateDialsBox, 'dial-landmark', 'Landmark Distance (m)', 5, 500, 5, () => state.landmarkDist, v => {
+    state.landmarkDist = v
+  }, v => `${Math.round(v)} m`)
+  addDial(stateDialsBox, 'dial-growth', 'Arc Build Progress', 0, 1, 0.01, () => state.growth, v => {
+    state.growth = v
+  }, pctFmt)
+
+  // Daypart buttons
+  const dayparts = find<HTMLElement>('audio-dayparts')
+  for (const [name, h] of [['Dawn', 6], ['Noon', 13], ['Dusk', 18], ['Midnight', 23.5]] as const) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = name
+    b.addEventListener('click', () => { state.hour = h; refreshDials() }, { signal })
+    dayparts.append(b)
+  }
+  autoBattleCheck.addEventListener('change', () => { state.autoBattle = autoBattleCheck.checked }, { signal })
+
+  // Soundscape Mix dials
+  addDial(mixDialsBox, 'dial-master', 'Master Volume', 0, 1, 0.01, () => state.masterVolume, v => {
+    state.masterVolume = v
+    if (masterGain && ctx) masterGain.gain.setTargetAtTime(v, ctx.currentTime, 0.03)
+  }, pctFmt)
+  addDial(mixDialsBox, 'dial-energy', 'Score Intensity', 0, 2, 0.02, () => scoreEnergy.value, v => {
+    params.set(scoreEnergy.def.id, v)
+  }, v => `${v.toFixed(2)}x`)
+  addDial(mixDialsBox, 'dial-tempo', 'Tempo Scale', 0.6, 1.4, 0.02, () => scoreTempo.value, v => {
+    params.set(scoreTempo.def.id, v)
+  }, v => `${v.toFixed(2)}x`)
+  addDial(mixDialsBox, 'dial-reverb', 'Hall Size', 0, 1.5, 0.02, () => scoreReverb.value, v => {
+    params.set(scoreReverb.def.id, v)
+  }, v => `${v.toFixed(2)}`)
+  addDial(mixDialsBox, 'dial-warmth', 'Pad Warmth', 0, 1, 0.01, () => state.warmth, v => {
+    state.warmth = v
+  }, pctFmt)
+  addDial(mixDialsBox, 'dial-shimmer', 'Shimmer Glow', 0, 1, 0.01, () => state.shimmer, v => {
+    state.shimmer = v
+  }, pctFmt)
+  addDial(mixDialsBox, 'dial-ambience', 'Biome Ambience', 0, 1.5, 0.02, () => state.ambienceLevel, v => {
+    state.ambienceLevel = v
+  }, pctFmt)
+
+  // Lobby fine tuning dials (syncs live with lobby parameters)
+  const lobbyHeader = document.createElement('p')
+  lobbyHeader.className = 'audio-sublegend'
+  lobbyHeader.textContent = 'Lobby Fine Balance'
+  lobbyDialsBox.append(lobbyHeader)
+  addDial(lobbyDialsBox, 'dial-l-pad', 'Pads & Drone', 0, 1.5, 0.02, () => lobbyPad.value, v => params.set(lobbyPad.def.id, v), v => v.toFixed(2))
+  addDial(lobbyDialsBox, 'dial-l-glass', 'Glass Chimes', 0, 2, 0.02, () => lobbyGlass.value, v => params.set(lobbyGlass.def.id, v), v => v.toFixed(2))
+  addDial(lobbyDialsBox, 'dial-l-shim', 'Lobby Shimmer', 0, 1, 0.01, () => lobbyShimmer.value, v => params.set(lobbyShimmer.def.id, v), v => v.toFixed(2))
+  addDial(lobbyDialsBox, 'dial-l-hall', 'Lobby Hall Send', 0.5, 2, 0.02, () => lobbyHall.value, v => params.set(lobbyHall.def.id, v), v => v.toFixed(2))
+  addDial(lobbyDialsBox, 'dial-l-pluck', 'Harp / Plucked Note', 0, 1, 0.01, () => lobbyPluck.value, v => params.set(lobbyPluck.def.id, v), v => v.toFixed(2))
+
+  // Layer & engine options
+  const layerChecks = new Map<Layer, HTMLInputElement>()
+  for (const name of LAYERS) {
+    const label = document.createElement('label')
+    label.className = 'check'
+    const cb = document.createElement('input')
+    cb.type = 'checkbox'
+    cb.checked = true
+    cb.addEventListener('change', () => {
+      if (score) score.synth.trim[name] = cb.checked ? 1 : 0
+    }, { signal })
+    label.append(cb, name)
+    layersBox.append(label)
+    layerChecks.set(name, cb)
+  }
+  for (const cb of panel.querySelectorAll<HTMLInputElement>('[data-bus]')) {
+    const key = cb.dataset.bus as 'enableScore' | 'enableBiome' | 'enableUnderwater' | 'enableLandmark' | 'enableBattleSfx'
+    cb.checked = state[key]
+    cb.addEventListener('change', () => { state[key] = cb.checked }, { signal })
+  }
+
+  const liteCb = find<HTMLInputElement>('audio-lite')
+  const fdnCb = find<HTMLInputElement>('audio-fdn')
+  const tagsCb = find<HTMLInputElement>('audio-tags')
+  const weatherCb = find<HTMLInputElement>('audio-weather')
+  liteCb.checked = scoreLite.value
+  fdnCb.checked = scoreNetworkHall.value
+  tagsCb.checked = scoreTagNotes.value
+  weatherCb.checked = scoreWeather.value
+  liteCb.addEventListener('change', () => {
+    params.set(scoreLite.def.id, liteCb.checked)
+    for (const cb of layerChecks.values()) cb.checked = true
+  }, { signal })
+  fdnCb.addEventListener('change', () => {
+    params.set(scoreNetworkHall.def.id, fdnCb.checked)
+    for (const cb of layerChecks.values()) cb.checked = true
+  }, { signal })
+  tagsCb.addEventListener('change', () => params.set(scoreTagNotes.def.id, tagsCb.checked), { signal })
+  weatherCb.addEventListener('change', () => params.set(scoreWeather.def.id, weatherCb.checked), { signal })
+  seedInput.addEventListener('change', () => {
+    state.seed = Math.max(1, Math.min(999998, Math.round(seedInput.valueAsNumber) || 1))
+    seedInput.value = String(state.seed)
+    score?.setSeed(state.seed)
+    saveUrl()
+  }, { signal })
+
+  // Audio graph (lazy created on Play click)
+  let ctx: AudioContext | undefined
+  let masterGain: GainNode | undefined
+  let musicGain: GainNode | undefined
+  let cueBus: GainNode | undefined
+  let worldBus: GainNode | undefined
+  let submergeFilter: BiquadFilterNode | undefined
+  let analyser: AnalyserNode | undefined
+  let noiseBuf: AudioBuffer | undefined
+  let score: Score | undefined
+  let biomeAmbience: BiomeAmbience | undefined
+  let underwaterAmbience: UnderwaterAmbience | undefined
+  let landmarkVoice: LandmarkVoice | undefined
+  let atmoMix: AtmosphericMix | undefined
+  let isPlaying = false
+  let nextAutoShot = 0
+  let startedAt = 0
+
+  function notifyPortalAudio(active: boolean): void {
+    if (portal) parent.postMessage({ type: 'mira-lab-audio', active }, location.origin)
+  }
+
+  function ensureAudio(): void {
+    if (ctx) return
+    ctx = new AudioContext()
+    const limiter = ctx.createDynamicsCompressor()
+    limiter.threshold.value = -6
+    limiter.knee.value = 0
+    limiter.ratio.value = 20
+    limiter.attack.value = 0.003
+    limiter.release.value = 0.15
+
+    analyser = ctx.createAnalyser()
+    analyser.fftSize = 2048
+    masterGain = ctx.createGain()
+    masterGain.gain.value = state.masterVolume
+
+    submergeFilter = ctx.createBiquadFilter()
+    submergeFilter.type = 'lowpass'
+    submergeFilter.frequency.value = 20000
+
+    musicGain = ctx.createGain()
+    musicGain.gain.value = 1
+    cueBus = ctx.createGain()
+    cueBus.gain.value = 0.72
+    worldBus = ctx.createGain()
+    worldBus.gain.value = 0.85
+
+    atmoMix = new AtmosphericMix(ctx, submergeFilter)
+    musicGain.connect(submergeFilter)
+    cueBus.connect(submergeFilter)
+    worldBus.connect(atmoMix.filter)
+    submergeFilter.connect(masterGain).connect(limiter).connect(analyser).connect(ctx.destination)
+
+    noiseBuf = noiseBuffer(ctx)
+    score = new Score(ctx, musicGain, state.seed)
+    for (const [layer, cb] of layerChecks) score.synth.trim[layer] = cb.checked ? 1 : 0
+    biomeAmbience = new BiomeAmbience(ctx, worldBus, noiseBuf)
+    underwaterAmbience = new UnderwaterAmbience(ctx, masterGain, noiseBuf, state.seed)
+    landmarkVoice = new LandmarkVoice(ctx, worldBus)
+    startedAt = performance.now()
+    Object.assign(window, { audioLab: { score, context: ctx, biomeAmbience, underwaterAmbience, landmarkVoice, state } })
+  }
+
+  function fireBeam(hit: boolean): void {
+    if (!ctx || !cueBus || !noiseBuf || !isPlaying) return
+    if (state.enableBattleSfx) synthCue(ctx, cueBus, hit ? 'tagged' : 'beam', noiseBuf)
+    score?.combat(hit ? 0.35 : 0.16)
+    state.heat = Math.min(1, state.heat + (hit ? 0.28 : 0.12))
+    refreshDials()
+  }
+
+  function renderVariations(): void {
+    const list = SOUNDSCAPE_CATALOG[state.target]
+    variationsBox.replaceChildren()
+    for (const profile of list) {
+      const card = document.createElement('label')
+      card.className = 'variation-card'
+      card.dataset.variation = String(profile.index)
+      const radio = document.createElement('input')
+      radio.type = 'radio'
+      radio.name = 'audio-variation'
+      radio.value = String(profile.index)
+      radio.checked = profile.index === state.variation
+      radio.addEventListener('change', () => {
+        if (radio.checked) selectVariation(profile.index)
+      }, { signal })
+
+      const head = document.createElement('div')
+      head.className = 'variation-head'
+      const dot = document.createElement('span')
+      dot.className = 'variation-radio-dot'
+      dot.setAttribute('aria-hidden', 'true')
+      const title = document.createElement('strong')
+      title.textContent = `${profile.index + 1}. ${profile.name}`
+      const tag = document.createElement('span')
+      tag.className = 'variation-mode'
+      tag.textContent = profile.calmMode
+      head.append(dot, title, tag)
+
+      const tagline = document.createElement('small')
+      tagline.className = 'variation-tagline'
+      tagline.textContent = profile.tagline
+
+      const desc = document.createElement('p')
+      desc.className = 'variation-desc'
+      desc.textContent = profile.description
+
+      card.append(radio, head, tagline, desc)
+      variationsBox.append(card)
+    }
+  }
+
+  function syncUI(): void {
+    const profile = currentProfile()
+    const accent = targetAccentHex()
+    panel.style.setProperty('--audio-accent', accent)
+    find('audio-eyebrow').textContent = state.target === 'lobby'
+      ? 'Lobby Soundscape · Solar Lab'
+      : `${targetTitle()} Biome · Soundscape Lab`
+    find('audio-title').textContent = `${profile.index + 1}. ${profile.name}`
+    find('audio-desc').textContent = profile.description
+    find('audio-mode-badge').textContent = state.target === 'lobby'
+      ? `${profile.calmMode} · ${profile.tempoRange[0]} BPM`
+      : `${profile.calmMode} / ${profile.altitudeMode} / ${profile.combatMode}`
+
+    const inLobby = state.target === 'lobby'
+    lobbyPickBtn.setAttribute('aria-pressed', String(inLobby))
+    for (const btn of worldGrid.querySelectorAll<HTMLButtonElement>('button')) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.world === state.target))
+    }
+    worldSelect.value = state.target
+    stateFieldset.disabled = inLobby
+    worldSlidersFieldset.disabled = inLobby
+    lobbyDialsBox.hidden = !inLobby
+    stateHint.textContent = inLobby
+      ? 'Lobby stays serene at rest. Pick any planet above to audition flight, battle, water, and lava.'
+      : `Testing live ${targetTitle()} states (${gameplayStateById(state.gameplayState).label})`
+
+    for (const [id, radio] of stateRadios) radio.checked = id === state.gameplayState
+    renderVariations()
+    refreshDials()
+    saveUrl()
+  }
+
+  function applyVariationMix(p: SoundscapeProfile): void {
+    state.warmth = warmthForProfile(p)
+    state.shimmer = p.shimmerGain
+    state.ambienceLevel = p.ambienceGain
+    if (state.target === 'lobby') {
+      params.set(lobbyStyle.def.id, p.index)
+      params.set(scoreReverb.def.id, Math.max(0.45, Math.min(1.4, p.hallDecayScale)))
+      params.set(lobbyShimmer.def.id, p.shimmerGain)
+      params.set(lobbyGlass.def.id, p.glassGain)
+      params.set(lobbyHall.def.id, p.hallSend)
+      params.set(lobbyPluck.def.id, p.lobbyPulse ? p.pluckGain : 0)
+    } else {
+      params.set(biomeVariation.def.id, p.index)
+    }
+  }
+
+  function selectTarget(next: SoundscapeTarget): void {
+    state.target = next
+    state.variation = next === 'lobby'
+      ? cleanVariationIndex(lobbyStyle.value)
+      : getSavedVariationIndex(next)
+    const p = currentProfile()
+    applyVariationMix(p)
+    if (score && state.heat > 0) score.mood.heat = state.heat
+    syncUI()
+  }
+
+  function selectVariation(idx: VariationIndex): void {
+    state.variation = idx
+    setSavedVariationIndex(state.target, idx)
+    const p = currentProfile()
+    applyVariationMix(p)
+    syncUI()
+  }
+
+  function applyGameplayPreset(id: GameplayStateId): void {
+    const preset = gameplayStateById(id)
+    state.gameplayState = preset.id
+    state.speed = preset.speed
+    state.throttle = preset.throttle
+    state.airborne = preset.airborne
+    state.clearance = preset.clearance
+    state.altitude = preset.altitude
+    state.submerged = preset.submerged
+    state.lava = preset.lava
+    state.heat = preset.heat
+    state.holding = preset.holding
+    state.contested = preset.contested
+    state.progress = preset.progress
+    state.wind = preset.wind
+    state.hour = preset.hour
+    state.landmarkDist = preset.landmarkDist
+    state.growth = preset.growth
+    state.autoBattle = preset.autoBattle
+    if (score) {
+      score.mood.heat = preset.heat
+      score.setMatch({ holding: preset.holding, contested: preset.contested, progress: preset.progress })
+    }
+    syncUI()
+  }
+
+  async function togglePlay(): Promise<void> {
+    ensureAudio()
+    await ctx!.resume()
+    isPlaying = !isPlaying
+    if (isPlaying) {
+      if (state.target === 'lobby') score!.cue('still')
+      nextAutoShot = ctx!.currentTime + 0.4
+    }
+    score!.setActive(isPlaying && state.enableScore, 0.8)
+    playBtn.textContent = isPlaying ? 'Pause Soundscape' : 'Play Soundscape'
+    playBtn.setAttribute('aria-pressed', String(isPlaying))
+    notifyPortalAudio(isPlaying)
+  }
+
+  playBtn.addEventListener('click', () => void togglePlay(), { signal })
+  find('audio-prev-var').addEventListener('click', () => selectVariation(((state.variation + 3) % 4) as VariationIndex), { signal })
+  find('audio-next-var').addEventListener('click', () => selectVariation(((state.variation + 1) % 4) as VariationIndex), { signal })
+
+  find('trig-laser').addEventListener('click', async () => {
+    if (!isPlaying) await togglePlay()
+    for (let i = 0; i < 4; i++) setTimeout(() => fireBeam(i === 2), i * 110)
+  }, { signal })
+  find('trig-hit').addEventListener('click', async () => {
+    if (!isPlaying) await togglePlay()
+    fireBeam(true)
+  }, { signal })
+  find('trig-surge').addEventListener('click', async () => {
+    if (!isPlaying) await togglePlay()
+    score?.cue('surge')
+  }, { signal })
+  find('trig-climb').addEventListener('click', async () => {
+    if (!isPlaying) await togglePlay()
+    score?.cue('climb')
+  }, { signal })
+  find('trig-win').addEventListener('click', async () => {
+    if (!isPlaying) await togglePlay()
+    score?.accent(1)
+  }, { signal })
+  find('trig-splash').addEventListener('click', async () => {
+    if (!isPlaying) await togglePlay()
+    if (ctx && cueBus && noiseBuf) synthCue(ctx, cueBus, 'splash', noiseBuf)
+  }, { signal })
+  find('trig-reseed').addEventListener('click', () => {
+    state.seed = 1 + Math.floor(Math.random() * 999998)
+    score?.setSeed(state.seed)
+    refreshDials()
+    saveUrl()
+  }, { signal })
+
+  find('audio-copy-picks').addEventListener('click', async () => {
+    const saved = readSavedVariations()
+    const lines = ['## Mira Audio Soundscape Picks', '']
+    for (const target of SOUNDSCAPE_TARGETS) {
+      const idx = saved[target] ?? (target === state.target ? state.variation : 0)
+      const prof = getSoundscapeVariation(target, idx)
+      const label = target === 'lobby' ? 'Galaxy Lobby' : (PLANETS.find(p => p.id === target)?.label ?? target)
+      lines.push(`- **${label}**: Variation ${prof.index + 1} (${prof.name})`)
+    }
+    const text = lines.join('\n')
+    let ok = false
+    try { await navigator.clipboard.writeText(text); ok = true } catch { /* clipboard optional */ }
+    const copyBtn = find<HTMLButtonElement>('audio-copy-picks')
+    copyBtn.textContent = ok ? 'Copied Picks!' : 'Saved to Browser'
+    setTimeout(() => { copyBtn.textContent = 'Copy Saved Picks' }, 2000)
+  }, { signal })
+
+  window.addEventListener('keydown', (event) => {
+    if (event.code === 'Space' && !event.repeat && !['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(document.activeElement?.tagName ?? '')) {
+      event.preventDefault()
+      void togglePlay()
+    }
+  }, { signal })
+
+  syncUI()
+
+  const bins = new Uint8Array(1024)
+  const wave = new Float32Array(1024)
+  const lmState = { ...landmarkResonance, active: true, effect: 1, x: 0, y: 140, z: -400 }
+  const lisPos = { x: 0, y: 140, z: 0 }
+  const lisRot = { x: 0, y: 0, z: 0, w: 1 }
+
+  let raf = 0
+  const frame = () => {
+    if (signal.aborted) return
+    raf = requestAnimationFrame(frame)
+    const accent = targetAccentHex()
+
+    if (ctx && score && submergeFilter && analyser) {
+      const now = ctx.currentTime
+      const elapsed = (performance.now() - startedAt) / 1000
+      const playingWorld = state.target !== 'lobby'
+      const profile = currentProfile()
+
+      if (musicGain) musicGain.gain.setTargetAtTime(isPlaying && state.enableScore ? 1 : 0, now, 0.08)
+      if (state.enableScore !== score.playing && isPlaying) score.setActive(state.enableScore, 0.25)
+
+      score.setMatch(playingWorld ? { holding: state.holding, contested: state.contested, progress: state.progress } : null)
+      const scoreInput = buildScoreInput(state, profile)
+      score.update(scoreInput, now)
+      applySubmerge(submergeFilter, playingWorld ? score.mood.depth : 0, now)
+
+      const surfAir = state.target === 'moon' ? 0 : state.target === 'ares' ? 0.32 : state.target === 'swamp' ? 1.65 : 1
+      const density = playingWorld ? atmoDensity(Math.max(0, state.altitude), surfAir) : 1
+      atmoMix?.update(playingWorld && state.submerged <= 0 ? density : undefined, now)
+
+      biomeAmbience?.update(
+        isPlaying && playingWorld && state.enableBiome ? state.target : 'lobby',
+        state.altitude,
+        state.submerged,
+        state.wind,
+        isPlaying && playingWorld && state.enableBiome,
+        state.ambienceLevel,
+        now,
+      )
+
+      underwaterAmbience?.update(
+        isPlaying && playingWorld && state.enableUnderwater ? state.submerged : 0,
+        Math.max(0.5, 14 - state.submerged * 0.4),
+        isPlaying && playingWorld && state.enableUnderwater ? state.masterVolume : 0,
+      )
+
+      const biomeIdx = playingWorld ? Math.max(0, RECIPE_IDS.indexOf(state.target as RecipeId)) : 0
+      lmState.active = isPlaying && playingWorld && state.enableLandmark
+      lmState.kind = biomeIdx
+      lmState.seed = state.seed
+      lmState.z = -state.landmarkDist
+      lmState.swell = state.landmarkDist < 80 ? 0.85 : 0.2
+      lmState.clock = elapsed
+      landmarkVoice?.update(lmState, lisPos, lisRot, lmState.active, now, state.ambienceLevel, airGain(density))
+
+      if (isPlaying && playingWorld && state.autoBattle && now >= nextAutoShot) {
+        fireBeam(Math.floor(elapsed * 2) % 4 === 3)
+        nextAutoShot = now + 0.55 + (Math.sin(elapsed * 3.1) * 0.5 + 0.5) * 0.65
+      }
+
+      const m = score.mood
+      const pct = (v: number) => `${Math.round(v * 100)}%`.padStart(4)
+      readout.textContent = [
+        `${isPlaying ? 'PLAYING' : 'PAUSED'}  mode ${score.mode.padEnd(10)}  section ${score.role.padEnd(9)}  ${Math.round(score.tempo)} bpm`,
+        `intensity ${pct(m.intensity)}   heat ${pct(m.heat)}   lift ${pct(m.lift)}   darkness ${pct(m.darkness)}   submerged ${pct(m.depth)}`,
+      ].join('\n')
+
+      analyser.getByteFrequencyData(bins)
+      analyser.getFloatTimeDomainData(wave)
+      vctx.fillStyle = '#12100d'
+      vctx.fillRect(0, 0, viz.width, viz.height)
+      vctx.fillStyle = accent
+      vctx.globalAlpha = 0.86
+      const bars = 120
+      const stepW = viz.width / bars
+      for (let i = 0; i < bars; i++) {
+        const bin = Math.min(1023, Math.floor(2 * (460 ** (i / bars))))
+        const h = (bins[bin] / 255) * (viz.height - 28)
+        vctx.fillRect(i * stepW + 1, viz.height - h, Math.max(2, stepW - 2), h)
+      }
+      vctx.globalAlpha = 0.9
+      vctx.strokeStyle = '#fff3d6'
+      vctx.lineWidth = 1.6
+      vctx.beginPath()
+      const midY = viz.height * 0.44
+      for (let x = 0; x < viz.width; x += 2) {
+        const idx = Math.floor((x / viz.width) * wave.length)
+        const y = midY + wave[idx] * (viz.height * 0.34)
+        if (x === 0) vctx.moveTo(x, y)
+        else vctx.lineTo(x, y)
+      }
+      vctx.stroke()
+      vctx.globalAlpha = 1
+    } else {
+      vctx.fillStyle = '#14120f'
+      vctx.fillRect(0, 0, viz.width, viz.height)
+      vctx.strokeStyle = accent
+      vctx.globalAlpha = 0.45
+      vctx.lineWidth = 2
+      vctx.beginPath()
+      const mid = viz.height * 0.5
+      for (let x = 0; x < viz.width; x += 4) {
+        const y = mid + Math.sin(x * 0.024) * 14
+        if (x === 0) vctx.moveTo(x, y)
+        else vctx.lineTo(x, y)
+      }
+      vctx.stroke()
+      vctx.globalAlpha = 1
+    }
+  }
+  raf = requestAnimationFrame(frame)
+
+  signal.addEventListener('abort', () => {
+    cancelAnimationFrame(raf)
+    notifyPortalAudio(false)
+    biomeAmbience?.dispose()
+    underwaterAmbience?.dispose()
+    landmarkVoice?.dispose()
+    atmoMix?.dispose()
+    score?.dispose()
+    if (ctx) void ctx.close().catch(() => {})
+  }, { once: true })
+}

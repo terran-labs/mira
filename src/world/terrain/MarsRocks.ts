@@ -14,18 +14,19 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, color, float, mix, normalView, normalWorld, positionView, positionWorld, smoothstep, vec2, vec3,
+  Fn, If, cameraPosition, color, float, mix, normalView, normalWorld, positionView, positionWorld, smoothstep, vec2, vec3, wgslFn,
 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import RAPIER from '@dimforge/rapier3d-compat'
 import type { System } from '../../core/Game'
 import { nearestImage } from '../../../shared/wrap'
-import { fastNoise3 } from '../../core/shaderF16'
+import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { params } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
+import { useAdaptiveRoughEnvironment } from './vegBlend'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_DUST_ROUGHNESS, marsRealismActive,
 } from './marsRegolith'
@@ -42,6 +43,24 @@ const ROCK_NEAR = 60
 const ROCK_FAR = 260
 const ROCK_NEAR_SQ = ROCK_NEAR * ROCK_NEAR
 const ROCK_FAR_SQ = ROCK_FAR * ROCK_FAR
+
+const marsLinH = (hex: number): string => {
+  const c = new THREE.Color(hex)
+  return `vec3<f16>(${c.r.toFixed(5)}h, ${c.g.toFixed(5)}h, ${c.b.toFixed(5)}h)`
+}
+
+const marsRockSurfaceF16 = wgslFn(`
+fn marsRockSurfaceF16(broad : f32, micro : f32, ny : f32) -> vec4<f32> {
+  let b = f16(broad);
+  let m = f16(micro);
+  let darkBasalt = mix(${marsLinH(0x2e2523)}, ${marsLinH(0x57463e)}, b * 0.65h + m * 0.35h);
+  let dustMask = smoothstep(0.24h, 0.72h, f16(ny) + (b - 0.5h) * 0.30h + (m - 0.5h) * 0.16h);
+  let ochreDust = mix(${marsLinH(0x9a5430)}, ${marsLinH(MARS_COLORS.ochreCrest)}, b * 0.55h + 0.25h);
+  let col = mix(darkBasalt, ochreDust, dustMask * 0.84h);
+  let rough = clamp(mix(${MARS_BASALT_ROUGHNESS.toFixed(4)}h + (m - 0.5h) * 0.14h, ${MARS_DUST_ROUGHNESS.toFixed(4)}h, dustMask * 0.85h), 0.52h, 0.96h);
+  return vec4<f32>(vec3<f32>(col), f32(rough));
+}
+`)
 
 interface FracturePlane {
   nx: number
@@ -204,6 +223,7 @@ export class MarsRocks implements System {
   private createMaterial(): THREE.MeshStandardNodeMaterial {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.78, metalness: 0.04 })
     mat.name = 'Mars basalt float rocks'
+    useAdaptiveRoughEnvironment(mat, 0.84)
     const p = positionWorld as N
     const nW = normalWorld as N
     const camDist = p.sub(cameraPosition).length().toVarying('vMarsRockDist')
@@ -221,22 +241,30 @@ export class MarsRocks implements System {
     })().toVar()
 
     // Fractured dark charcoal-brown basalt on wind-scoured steep & lower facets (warm iron patina, never pure black).
-    const darkBasalt = mix(
-      color(0x2e2523),
-      color(0x57463e),
-      broad.mul(0.65).add(micro.mul(0.35)),
-    )
     // Iron-oxide ochre dust mantle accumulated on upward-facing facets (`normalWorld.y > 0.26`).
-    const dustMask = smoothstep(float(0.24), float(0.72), nW.y.add(broad.sub(0.5).mul(0.30)).add(micro.sub(0.5).mul(0.16))).toVar()
-    const ochreDust = mix(color(0x9a5430), color(MARS_COLORS.ochreCrest), broad.mul(0.55).add(0.25))
-    const col = mix(darkBasalt, ochreDust, dustMask.mul(0.84))
-
     // Dust-mantled tops stay matte (~0.92); fractured wind-scoured basalt sides glint crisply (~0.58).
-    const rough = mix(
-      float(MARS_BASALT_ROUGHNESS).add(micro.sub(0.5).mul(0.14)),
-      float(MARS_DUST_ROUGHNESS),
-      dustMask.mul(0.85),
-    ).clamp(0.52, 0.96)
+    const surf = Fn((_: unknown[], builder: N) => {
+      if (useShaderF16(builder)) {
+        enableF16(builder)
+        return marsRockSurfaceF16({ broad, micro, ny: nW.y })
+      }
+      const darkBasalt = mix(
+        color(0x2e2523),
+        color(0x57463e),
+        broad.mul(0.65).add(micro.mul(0.35)),
+      )
+      const dustMask = smoothstep(float(0.24), float(0.72), nW.y.add(broad.sub(0.5).mul(0.30)).add(micro.sub(0.5).mul(0.16))).toVar()
+      const ochreDust = mix(color(0x9a5430), color(MARS_COLORS.ochreCrest), broad.mul(0.55).add(0.25))
+      const c = mix(darkBasalt, ochreDust, dustMask.mul(0.84))
+      const r = mix(
+        float(MARS_BASALT_ROUGHNESS).add(micro.sub(0.5).mul(0.14)),
+        float(MARS_DUST_ROUGHNESS),
+        dustMask.mul(0.85),
+      ).clamp(0.52, 0.96)
+      return (c as N).xyz.toVec4(r)
+    })().toVar()
+    const col = surf.xyz
+    const rough = surf.w
 
     // Close-up basalt fracture & vesicular pitting bump normal (fades cleanly by 55 m).
     const bumpH = Fn(() => {

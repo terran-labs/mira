@@ -26,7 +26,7 @@ import { hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetH
 import { FIXED_DT } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import { atmosphereValue } from '../../world/weather/params'
-import { jetCruiseSpeed } from '../params'
+import { jetCruiseSpeed, jetTerrainClearance, jetTowClearance } from '../params'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
 
 /** Tuning, shared by every jet pilot. Values a lead might put on sliders. */
@@ -52,6 +52,41 @@ export const jetPilotTuning = {
   heightGain: 1.1,
   /** Seconds of travel ahead along the velocity scanned for rising ground. */
   lookAheadTime: 4,
+  /**
+   * Terrain avoidance along the wanted path (issue 525). The path is scanned at least this far,
+   * metres, and further with speed (lookAheadTime of travel plus the stopping distance).
+   */
+  pathLookMin: 36,
+  pathLookMax: 260,
+  /** Metres the jet climbs past the height a rise needs, so it is clear of it and moves on. */
+  pathMargin: 2,
+  /** Speed, m/s, at which a jet drifting toward ground above it backs away. */
+  backOff: 3,
+  /** Steepest lean, degrees, when braking for terrain, and the speed excess, m/s, that counts as braking. */
+  brakeTilt: 38,
+  brakeMargin: 6,
+  /** Horizontal metres kept from ground the jet cannot yet clear: it stops short and climbs. */
+  terrainStandoff: 14,
+  /** Fraction of maxClimb the path plan counts on, leaving the rest as margin. */
+  climbPlan: .6,
+  /**
+   * Towing (a grappled vehicle hanging off the jet): the climb counted on is scaled by towClimb,
+   * the path scanned towLookAhead times further and the speed scaled by towSpeed. The extra
+   * clearance is the registry's bots.jetTowClearance.
+   */
+  towClimb: .5,
+  towLookAhead: 1.5,
+  towSpeed: .75,
+  /** Forward flight: seconds of travel ahead inside which ground the track cannot climb means brake and climb, not bank. */
+  flightCommitTime: 5,
+  /** Forward flight: climb gradient (rise over run) counted on to clear ground ahead. */
+  flightGradient: .3,
+  /** Forward flight: seconds before a pull-up reaches its climb gradient. */
+  flightClimbLag: .8,
+  /** Forward flight: vertical acceleration counted on to pull out of a dive, in g. */
+  flightPullUp: 1.2,
+  /** Forward flight: the fastest turn, rad/s, the centre scan bends with. */
+  maxTurnScan: .5,
   /** Seconds ahead the followed surface is read, to cancel the climb lag. */
   leadTime: .6,
   /**
@@ -85,6 +120,11 @@ const flightRollTorque = () => 200 * jetSteer.value * .75 * jetControlResponse.v
 /** Body origin height when resting on the deployed landing gear, at the jet's design size. */
 const GEAR_HEIGHT_AT_DESIGN = 1.3
 const DEG = Math.PI / 180
+/** Height samples along the wanted path each hover step. */
+const PATH_SAMPLES = 6
+/** Metres to keep above the ground along the path: the cruise floor, never less than the registry's minimum, more when towing. */
+const pathClearance = (altitude: number, towing: boolean) =>
+  Math.max(altitude * .6, jetTerrainClearance.value) + (towing ? jetTowClearance.value : 0)
 const clamp = THREE.MathUtils.clamp
 /** Air density at a height, matching Jet.ts including the planet's `world.atmosphere`. */
 const densityAt = (y: number, air: number) => (y < 15240 ? THREE.MathUtils.lerp(1.225, .18756, Math.max(0, y) / 15240) : .18756) * air
@@ -126,6 +166,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   // Forward flight state. 'launch' is hover mode building speed and height before the wings open.
   let mode: 'hover' | 'launch' | 'flight' = 'hover'
   let gammaIntegral = 0
+  let trackHx = NaN, trackHz = NaN, trackTurn = 0
   let escaping = false
   let climbOutY = -Infinity
   const escapeGoal: DriveGoal = { x: 0, z: 0, speed: 10 }
@@ -218,7 +259,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const altitude = goal.altitude ?? tune.cruiseAltitude
     // A filmed timeline's height rule (DriveGoal.heightRule) sets the height to fly at outright.
     const rule = goal.heightRule
-    const flightAltitude = rule ? rule.clearance : Math.max(altitude, tune.flightAltitude)
+    const flightAltitude = rule ? rule.clearance : Math.max(altitude, tune.flightAltitude) + (goal.tow ? jetTowClearance.value : 0)
     const keepWings = Boolean(goal.keepWings && goal.stopWithin === undefined)
     const far = keepWings || dist > Math.max(tune.returnDistance, speedNow * 4)
     let noseClearanceCached = Number.NaN
@@ -257,7 +298,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       const minSpeed = keepWings ? 20 : 21
       const minHeight = rule ? Math.max(gearHeight * 2, rule.clearance * .5) : keepWings ? 8 : 10
       const minUp = keepWings ? .25 : .3
-      if (mode === 'launch' && hs > 17 && turn < launchTurn && height > flightAltitude * launchFloor && up.y > .8) { mode = 'flight'; gammaIntegral = 0 }
+      if (mode === 'launch' && hs > 17 && turn < launchTurn && height > flightAltitude * launchFloor && up.y > .8) { mode = 'flight'; gammaIntegral = 0; trackHx = NaN; trackTurn = 0 }
       else if (mode === 'flight' && (speedNow < minSpeed || height < minHeight || up.y < minUp || turn > maxTurnDeg * DEG)) mode = 'launch'
     }
     input.special = mode === 'flight'
@@ -265,9 +306,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     if (mode === 'flight') flightControl(goal, input, dt, dist, flightAltitude, keepWings, groundHere, speedNow)
     else if (mode === 'launch') {
       // Hover flat out toward the goal and climb, so the wings open above stall speed.
-      hoverGoal.x = goal.x; hoverGoal.z = goal.z; hoverGoal.speed = 30; hoverGoal.altitude = flightAltitude; hoverGoal.stopWithin = undefined
+      hoverGoal.x = goal.x; hoverGoal.z = goal.z; hoverGoal.speed = 30; hoverGoal.altitude = flightAltitude; hoverGoal.stopWithin = undefined; hoverGoal.tow = goal.tow
       hoverGoal.heightRule = rule
-      hoverControl(hoverGoal, input, dt, dist, height, groundHere)
+      hoverControl(hoverGoal, input, dt, dist, height, groundHere, true)
     } else if (escaping) {
       const edx = escapeGoal.x - pos.x, edz = escapeGoal.z - pos.z
       hoverControl(escapeGoal, input, dt, Math.sqrt(edx * edx + edz * edz), height, groundHere)
@@ -297,7 +338,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   }
 
   /** Hover mode: the cascade described at the top of this file. */
-  function hoverControl(goal: DriveGoal, input: InputState, dt: number, dist: number, height: number, groundHere: number): void {
+  function hoverControl(goal: DriveGoal, input: InputState, dt: number, dist: number, height: number, groundHere: number, launching = false): void {
     const mass = cachedMass, g = 9.81
     const tune = jetPilotTuning
     const dx = goal.x - pos.x, dz = goal.z - pos.z
@@ -311,7 +352,64 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       const ahead = Math.max(0, dist - hSpeed * tune.stopLead)
       speed = Math.min(speed, Math.sqrt(2 * tune.stopAccel * ahead), ahead * .6)
     }
+    // Terrain along the path (issue 525): the wanted direction when slow, the velocity when fast.
+    // Slow so every rise on it is climbed before it is reached; a rise the jet cannot yet clear
+    // stops it short, where it climbs straight up.
+    const rule = goal.heightRule
+    const altitude = rule ? rule.clearance : goal.altitude ?? tune.cruiseAltitude
+    const towing = goal.tow === true
+    const clearance = pathClearance(altitude, towing)
+    let pathTarget = -Infinity
+    let px = vel.x + ux * 4, pz = vel.z + uz * 4
+    const pLen = Math.sqrt(px * px + pz * pz)
+    if (pLen > .5) {
+      px /= pLen; pz /= pLen
+      const climbPlan = tune.maxClimb * tune.climbPlan * (towing ? tune.towClimb : 1)
+      const brake = 9.81 * Math.tan(tune.maxTilt * DEG) * .7
+      // Far enough to stop from this speed and then some; faster means further.
+      const look = Math.min(tune.pathLookMax, Math.max(tune.pathLookMin, hSpeed * tune.lookAheadTime + hSpeed * hSpeed / (2 * brake)) * (towing ? tune.towLookAhead : 1))
+      const standoff = tune.terrainStandoff * (towing ? 1.5 : 1)
+      let prev = 0
+      for (let k = 1; k <= PATH_SAMPLES; k++) {
+        const f = k / PATH_SAMPLES, d = look * f * Math.sqrt(f)
+        const h = stillSurface(pos.x + px * d, pos.z + pz * d), need = h + clearance
+        const rise = need - pos.y
+        // Only rising ground: a jet merely below its cruise height (taking off) climbs as it goes.
+        if (rise > 0 && h > groundHere + 1) {
+          // A wall may stand anywhere between the last sample and this one. The jet stops short
+          // of a wall by the standoff, of a small rise by less.
+          const room = Math.max(0, prev - Math.min(standoff, rise))
+          // A launch run builds wing speed for a rise forward flight will climb: it is not slowed for it.
+          const wingsClimb = launching && rise <= tune.flightGradient * room
+          // Slow enough to climb it in time and, for a wall, to stop short of it.
+          let cap = room <= 0 ? 0 : wingsClimb ? speed : climbPlan * room / rise
+          if (rise > standoff && cap > 0) cap = Math.min(cap, Math.sqrt(2 * brake * room))
+          if (cap < speed) speed = cap
+          // Height wanted now: the rise, less what the planned climb gains before it is reached
+          // (all of it once the jet is stopped short of it), plus a margin so the climb ends above it.
+          const want = need + tune.pathMargin - climbPlan * room / Math.max(speed, 1)
+          if (want > pathTarget) pathTarget = want
+        }
+        prev = d
+      }
+      if (towing) speed *= tune.towSpeed
+    }
+    // Shedding a lot of speed for terrain: lean harder than cruising allows to stop in time.
+    let braking = hSpeed - speed > tune.brakeMargin
     let vxWant = ux * speed, vzWant = uz * speed
+    // Drifting toward ground above the jet (a swinging load, a gust of momentum): stop closing
+    // on it and back off, since a jet that cannot climb fast enough can still stop.
+    if (hSpeed > 1.5) {
+      const invH = 1 / hSpeed, hx = vel.x * invH, hz = vel.z * invH
+      const near = Math.max(hSpeed, 4)
+      const top = Math.max(stillSurface(pos.x + hx * near, pos.z + hz * near), stillSurface(pos.x + hx * near * 2, pos.z + hz * near * 2))
+      if (top + clearance * .5 > pos.y) {
+        const closing = vxWant * hx + vzWant * hz
+        const shed = Math.max(0, closing) + tune.backOff
+        vxWant -= hx * shed; vzWant -= hz * shed
+        braking = true
+      }
+    }
     const recovering = up.y < .6
     // On the ground (or nearly), climb first: leaning on the gear just scrapes.
     const aheadSurface = surface(pos.x + ux * 8, pos.z + uz * 8)
@@ -325,7 +423,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       cachedMaxTilt = tune.maxTilt
       cachedMaxTiltTan = Math.tan(cachedMaxTilt * DEG)
     }
-    const maxTiltTan = cachedMaxTiltTan
+    const maxTiltTan = braking && tune.brakeTilt > tune.maxTilt ? Math.tan(tune.brakeTilt * DEG) : cachedMaxTiltTan
     const aMax = g * maxTiltTan * (recovering ? 0 : lowFactor)
     const aSq = ax * ax + az * az
     if (aSq > aMax * aMax) { const s = aMax / Math.max(Math.sqrt(aSq), 1e-6); ax *= s; az *= s }
@@ -335,9 +433,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     ax = leanX; az = leanZ
 
     // Vertical plan: hold altitude above the highest surface ahead.
-    const rule = goal.heightRule
-    const altitude = rule ? rule.clearance : goal.altitude ?? tune.cruiseAltitude
-    const target = rule?.floor === 'below' ? groundHere + rule.clearance : Math.max(targetHeight(altitude, groundHere), aheadSurface + altitude * .6)
+    const target = rule?.floor === 'below' ? groundHere + rule.clearance : Math.max(targetHeight(altitude, groundHere), aheadSurface + altitude * .6, pathTarget)
     let vyWant = clamp((target - pos.y) * tune.heightGain + clamp(surfaceRate, -tune.maxSink, tune.maxClimb), -tune.maxSink, tune.maxClimb)
     // Never sink fast near the surface.
     if (height < 5) vyWant = Math.max(vyWant, -1)
@@ -424,22 +520,61 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const rule = goal.heightRule, below = rule?.floor === 'below'
     // Under a `below` height rule only the ground beneath counts: no crest scan, no climb out.
     const samples = below ? 0 : keepWings ? 12 : 10
-    const halfSpeed = speed * .5, gearHeight2 = gearHeight * 2
+    const towing = goal.tow === true
+    // Half a second of travel between samples, further when towing: faster sees further.
+    const spacing = speed * .5 * (towing ? tune.towLookAhead : 1), gearHeight2 = gearHeight * 2
+    // Climb gradient the jet can hold, lower under a towed load, and the distance it needs to
+    // bank onto a flank heading: ground inside it that the track cannot climb is not avoidable
+    // by turning, so the jet brakes into hover and climbs (issue 525).
+    const gradient = tune.flightGradient * (towing ? tune.towClimb : 1)
+    const commit = speed * tune.flightCommitTime
+    // Height the track can reach by each sample: a dive must first be pulled out of (losing
+    // height while it is), then the climb holds the gradient; the ground must stay the terrain
+    // clearance below it, more with a load hanging underneath.
+    const sink = Math.max(0, -vel.y)
+    // A climb already under way needs less of the lag before it holds the gradient.
+    const pullOut = tune.flightClimbLag * clamp(1 - vel.y / (gradient * speed), 0, 1) + sink / (g * tune.flightPullUp)
+    const lag = speed * pullOut, drop = sink * pullOut * .5
+    const margin = Math.max(gearHeight2, jetTerrainClearance.value) + (towing ? jetTowClearance.value : 0)
+    // The flank the jet is about to turn into: a turn sweeps the track across it.
+    const invDistF = 1 / Math.max(dist, 1e-3)
+    let ux = (goal.x - pos.x) * invDistF, uz = (goal.z - pos.z) * invDistF
+    const goalTurn = headingError(hx, hz, ux, uz)
+    const turning = Math.abs(goalTurn) > .2
+    let turnBlocked = false
+    // The centre track follows the current turn, so a turn already under way is scanned where it goes.
+    // Turn rate of the track itself, from the last step's heading (positive turns left).
+    if (Number.isFinite(trackHx)) trackTurn += ((trackHz * hx - trackHx * hz) / Math.max(dt, 1e-3) - trackTurn) * Math.min(1, dt / .25)
+    trackHx = hx; trackHz = hz
+    const turnStep = clamp(trackTurn, -tune.maxTurnScan, tune.maxTurnScan) * spacing / speed
+    const turnCos = Math.cos(turnStep), turnSin = Math.sin(turnStep)
+    let cx = pos.x, cz = pos.z, ax = hx, az = hz
     for (let i = 1; i <= samples; i++) {
-      const scan = halfSpeed * i
-      centerPeak = Math.max(centerPeak, stillSurface(pos.x + hx * scan, pos.z + hz * scan))
+      const scan = spacing * i
+      const nx = ax * turnCos + az * turnSin
+      az = -ax * turnSin + az * turnCos; ax = nx
+      cx += ax * spacing; cz += az * spacing
+      centerPeak = Math.max(centerPeak, stillSurface(cx, cz))
       leftPeak = Math.max(leftPeak, stillSurface(pos.x + lx * scan, pos.z + lz * scan))
       rightPeak = Math.max(rightPeak, stillSurface(pos.x + rx * scan, pos.z + rz * scan))
+      const reach = pos.y - drop + Math.max(0, scan - lag) * gradient - margin
+      if (scan <= commit) {
+        if (centerPeak > reach) {
+          climbOutY = centerPeak + altitude
+          break
+        }
+        if (turning && (goalTurn > 0 ? rightPeak : leftPeak) > reach) turnBlocked = true
+      }
       // All three paths exceed the available climb gradient. Brake in hover until above the crest.
       const lowestCrest = Math.min(centerPeak, leftPeak, rightPeak)
-      if (lowestCrest + gearHeight2 > pos.y + scan * .3) {
+      if (lowestCrest > reach) {
         climbOutY = lowestCrest + altitude
         break
       }
     }
     const ground = Math.max(centerPeak, leftPeak, rightPeak)
-    const invDistF = 1 / Math.max(dist, 1e-3)
-    let ux = (goal.x - pos.x) * invDistF, uz = (goal.z - pos.z) * invDistF
+    // Hold the heading while the side it would turn toward is too high: climb first, turn after.
+    if (turnBlocked) { ux = hx; uz = hz }
     if (!below && centerPeak - Math.min(leftPeak, rightPeak) > 8 && centerPeak - pos.y > -10) {
       const clearLeft = leftPeak <= rightPeak
       ux = clearLeft ? lx : rx
@@ -518,7 +653,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     // Yaw only through thrust vectoring: a little, to keep the nose on the flight path.
     input.w = clamp(-(2 * e.y - localSpin.y) * 2, -1, 1)
     const defaultCruise = keepWings ? Math.max(goal.speed, jetCruiseSpeed.value) : Math.max(goal.speed, tune.flightSpeed)
-    const cruise = goal.matchSpeed !== undefined ? clamp(goal.matchSpeed, 24, 95) : defaultCruise
+    let cruise = goal.matchSpeed !== undefined ? clamp(goal.matchSpeed, 24, 95) : defaultCruise
+    if (goal.tow) cruise = Math.max(24, cruise * tune.towSpeed)
     // Feed forward the throttle that holds this speed against the jet's drag (Jet.ts: a velocity
     // change of -v * drag * density every step, against thrust of flightThrust * 2g * .99).
     const hold = speed * jetDrag.value * rho / FIXED_DT / (jetFlightThrust.value * 2 * g * .99)
@@ -527,6 +663,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
 
   function reset(): void {
     best = Infinity; goalX = NaN; goalZ = NaN; heldHeading = NaN; leanX = 0; leanZ = 0; mode = 'hover'; gammaIntegral = 0
+    trackHx = NaN; trackHz = NaN; trackTurn = 0
     escaping = false
     climbOutY = -Infinity
     status.stuckFor = 0; status.airborne = false; status.flipped = false

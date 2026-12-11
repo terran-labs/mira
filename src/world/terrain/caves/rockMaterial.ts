@@ -16,6 +16,7 @@ import { attribute, float, Fn, If, mix, normalGeometry, positionWorld, renderGro
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { stoneLook } from '../BenthicReef'
+import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { TerrainMaterial } from '../material'
 
 export interface CaveRock {
@@ -58,6 +59,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(a0)).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
+  useAdaptiveRoughEnvironment(material, 0.84)
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
   // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.
@@ -95,8 +97,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     const g = glow.mul(lavaGlow).toVar()
-    If(g.greaterThan(0.001), () => {
-      out.assign(vec3(1.25, 0.28, 0.03).mul(g).mul(sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)))
+    const mag = g.abs().toVar()
+    If(mag.greaterThan(0.001), () => {
+      // Positive glow: warm magma cavern bounce; negative glow: cool bioluminescent water spring bounce (#519).
+      const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
+      const tint = select(g.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
+      out.assign(tint.mul(mag).mul(pulse))
     })
     return out
   })(), vec3(0))

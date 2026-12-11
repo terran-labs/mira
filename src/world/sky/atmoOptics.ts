@@ -1,7 +1,8 @@
 /** Analytic optics in linear sky radiance. Directions are unit world vectors, with +Y up.
  * The dome supplies the local air column, body visibility and ice/cloud eligibility.
  * Each inactive effect is an identity or zero, including in the reflection capture. */
-import { Fn, If, dot, exp, float, inverseSqrt, max, mix, smoothstep, sqrt, vec3 } from 'three/tsl'
+import { Fn, If, dot, exp, float, inverseSqrt, max, mix, smoothstep, sqrt, vec3, wgslFn } from 'three/tsl'
+import { enableF16, useShaderF16 } from '../../core/shaderF16'
 
 type N = any // TSL node
 type RGB = readonly [number, number, number]
@@ -68,8 +69,47 @@ const twilightSkyFn = Fn(([baseCol, rayDir, sunDir, strVal, winVal, horizonY]: [
   return result
 }, { baseCol: 'vec3', rayDir: 'vec3', sunDir: 'vec3', strVal: 'float', winVal: 'float', horizonY: 'float', return: 'vec3' })
 
+const h16 = (x: number) => `${x.toFixed(6)}h`
+
+const twilightSkyF16 = wgslFn(`
+fn twilightSkyF16(
+  baseCol : vec3<f32>, rayDir : vec3<f32>, sunDir : vec3<f32>,
+  strVal : f32, winVal : f32, horizonY : f32
+) -> vec3<f32> {
+  let w = clamp(f16(strVal), 0.0h, 1.0h) * f16(winVal);
+  if (w <= 0.0h) { return baseCol; }
+  let hy = f16(horizonY);
+  let horizon = smoothstep(-0.045h, 0.018h, hy);
+  let az = f16(dot(rayDir.xz, sunDir.xz));
+  let sunward = smoothstep(0.0h, 0.85h, az) * (1.0h - smoothstep(0.03h, 0.50h, hy));
+  let path = f16(inverseSqrt(sunDir.y * sunDir.y + 0.017) * 0.14)
+    * (smoothstep(0.01h, 0.78h, hy) * 0.82h + 0.18h) * (1.0h - sunward * 0.86h);
+  let anti = smoothstep(0.10h, 0.88h, -az);
+  let negSunY = f16(-sunDir.y);
+  let top = max(0.0h, negSunY) * 1.42h * anti + 0.016h;
+  let dusk = w * horizon * anti * smoothstep(-0.015h, 0.028h, negSunY);
+  let height = hy - top;
+  let shadow = dusk * (1.0h - smoothstep(-0.048h, 0.095h, height));
+  let rose = dusk * smoothstep(${h16(BELT[0])}, ${h16(BELT[1])}, height) * (1.0h - smoothstep(${h16(BELT[1])}, ${h16(BELT[2])}, height));
+  let baseH = vec3<f16>(clamp(baseCol, vec3<f32>(0.0), vec3<f32>(65000.0)));
+  let atten = exp(max(vec3<f16>(${h16(OZONE[0])}, ${h16(OZONE[1])}, ${h16(OZONE[2])}) * (-path * w * horizon), vec3<f16>(-16.0h)));
+  let outH = baseH * atten * mix(vec3<f16>(1.0h), vec3<f16>(${h16(SHADOW[0])}, ${h16(SHADOW[1])}, ${h16(SHADOW[2])}), shadow)
+    + vec3<f16>(${h16(INDIGO[0])}, ${h16(INDIGO[1])}, ${h16(INDIGO[2])}) * shadow
+    + vec3<f16>(${h16(ROSE[0])}, ${h16(ROSE[1])}, ${h16(ROSE[2])}) * rose;
+  return vec3<f32>(outH);
+}
+`)
+
 export function twilightSkyNode(base: N, ray: N, sun: N, strength: N, window?: N, horizonY?: N): N {
-  return twilightSkyFn(base, ray, sun, strength, window ?? windowNode(sun.y, TW), horizonY ?? ray.y)
+  const win = window ?? windowNode(sun.y, TW)
+  const hy = horizonY ?? ray.y
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return twilightSkyF16({ baseCol: base, rayDir: ray, sunDir: sun, strVal: strength, winVal: win, horizonY: hy }) as N
+    }
+    return twilightSkyFn(base, ray, sun, strength, win, hy)
+  })()
 }
 
 const AUREOLE: RGB = [0.095, 0.12, 0.165]
@@ -97,8 +137,32 @@ const lunarAureoleFn = Fn(([rayDir, bodyDir, radVal, phaseVal, strVal]: [N, N, N
   return out
 }, { rayDir: 'vec3', bodyDir: 'vec3', radVal: 'float', phaseVal: 'float', strVal: 'float', return: 'vec3' })
 
+const lunarAureoleF16 = wgslFn(`
+fn lunarAureoleF16(rayDir : vec3<f32>, bodyDir : vec3<f32>, radVal : f32, phaseVal : f32, strVal : f32) -> vec3<f32> {
+  if (strVal <= 0.0 || phaseVal <= 0.0) { return vec3<f32>(0.0); }
+  let chord2 = (1.0 - clamp(dot(rayDir, bodyDir), -1.0, 1.0)) * 2.0;
+  let rad = max(radVal, 0.0);
+  let far = rad + 0.19;
+  let limit = far * far;
+  if (chord2 >= limit) { return vec3<f32>(0.0); }
+  let width = rad * 0.55 + 0.017;
+  let width2 = width * width;
+  let q = f16(width2 / (width2 + chord2));
+  let p = clamp(f16(phaseVal), 0.0h, 1.0h);
+  let fall = 1.0h - f16(smoothstep(limit * 0.65, limit, chord2));
+  let gain = clamp(f16(strVal), 0.0h, 1.0h) * (p * (p * 0.75h + 0.25h)) * (q * sqrt(q)) * fall;
+  return vec3<f32>(vec3<f16>(${h16(AUREOLE[0])}, ${h16(AUREOLE[1])}, ${h16(AUREOLE[2])}) * gain);
+}
+`)
+
 export function lunarAureoleNode(ray: N, body: N, radius: N, phase: N, strength: N): N {
-  return lunarAureoleFn(ray, body, radius, phase, strength)
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return lunarAureoleF16({ rayDir: ray, bodyDir: body, radVal: radius, phaseVal: phase, strVal: strength }) as N
+    }
+    return lunarAureoleFn(ray, body, radius, phase, strength)
+  })()
 }
 
 const EARTH: RGB = [0.035, 0.061, 0.099]
@@ -142,6 +206,29 @@ const iceHaloFn = Fn(([rayDir, sunDir, strVal, winVal, horizonY]: [N, N, N, N, N
   return out
 }, { rayDir: 'vec3', sunDir: 'vec3', strVal: 'float', winVal: 'float', horizonY: 'float', return: 'vec3' })
 
+const iceHaloF16 = wgslFn(`
+fn iceHaloF16(rayDir : vec3<f32>, sunDir : vec3<f32>, strVal : f32, winVal : f32, horizonY : f32) -> vec3<f32> {
+  let w = clamp(f16(strVal), 0.0h, 1.0h) * f16(winVal);
+  if (w <= 0.0h) { return vec3<f32>(0.0); }
+  let delta = (${COS22} - clamp(dot(rayDir, sunDir), -1.0, 1.0)) * ${INV_SIN22 / DEG};
+  if (abs(delta) >= 2.0) { return vec3<f32>(0.0); }
+  let dK = max(1.0h - f16((rayDir.y - sunDir.y) * ${(1 / 0.029).toFixed(6)}) * f16((rayDir.y - sunDir.y) * ${(1 / 0.029).toFixed(6)}), 0.0h);
+  let dogs = dK * dK * 2.3h * (1.0h - smoothstep(0.10h, 0.32h, f16(sunDir.y))) + 1.0h;
+  let offset = (vec3<f16>(f16(delta)) - vec3<f16>(${h16(EDGE[0])}, ${h16(EDGE[1])}, ${h16(EDGE[2])})) * ${h16(1 / 1.1)};
+  let k = max(vec3<f16>(1.0h) - offset * offset, vec3<f16>(0.0h));
+  let outH = vec3<f16>(${h16(HALO[0])}, ${h16(HALO[1])}, ${h16(HALO[2])}) * (k * k) * (w * dogs * smoothstep(-0.035h, 0.018h, f16(horizonY)));
+  return vec3<f32>(outH);
+}
+`)
+
 export function iceHaloNode(ray: N, sun: N, strength: N, window?: N, horizonY?: N): N {
-  return iceHaloFn(ray, sun, strength, window ?? windowNode(sun.y, ICE), horizonY ?? ray.y)
+  const win = window ?? windowNode(sun.y, ICE)
+  const hy = horizonY ?? ray.y
+  return Fn((_: unknown[], builder: N) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      return iceHaloF16({ rayDir: ray, sunDir: sun, strVal: strength, winVal: win, horizonY: hy }) as N
+    }
+    return iceHaloFn(ray, sun, strength, win, hy)
+  })()
 }

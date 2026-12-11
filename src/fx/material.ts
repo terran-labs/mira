@@ -1,7 +1,7 @@
 import type { Node, Texture } from 'three/webgpu'
 import { Color, DoubleSide, MeshBasicNodeMaterial, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
-  Discard, Fn, If, attribute, cameraPosition, exp, faceDirection, float, floor, fract, length, max, min, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, sin,
+  Discard, Fn, If, attribute, cameraPosition, exp, faceDirection, float, floor, fract, length, max, min, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, select, sin,
   smoothstep, texture, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
@@ -339,6 +339,13 @@ const lavaUniform = ((value: unknown) => (uniform as (v: unknown) => { setGroup(
 export function createLavaMaterial(options: LavaOptions | boolean = {}, legacyShoreline = false, legacyFar = false) {
   const o: LavaOptions = typeof options === 'boolean' ? { river: options, shoreline: legacyShoreline, far: legacyFar } : options
   const river = !!o.river
+  // Unify Volcanic lava sea (clipmap + far + shoreline) and inland lava rivers/pools (river + shoreline + confluence)
+  // into one identical WGSL shader and WebGPU pipeline via a render-group mode uniform.
+  // Clipmap rings and the horizon apron already carry uv, edge=1e4, and confluence=(1,1) attributes.
+  const unified = Boolean(o.shoreline && (o.clipmap || (river && o.confluence)))
+  const lavaModeU = unified ? lavaUniform(new Vector4(o.clipmap ? 1 : 0, o.far ? 1 : 0, o.shoreline ? 1 : 0, river ? 1 : 0)) : null
+  const uIsClipmap = lavaModeU ? lavaModeU.x.greaterThan(0.5) : null
+  const uHasFar = lavaModeU ? lavaModeU.y.greaterThan(0.5) : null
   const clock = lavaUniform(0), speed = lavaUniform(0), scale = lavaUniform(0), crust = lavaUniform(0), glow = lavaUniform(0)
   // 0..1: turns the glow down when the camera's exposure is turned up at night, so lava stays
   // orange instead of burning out to white, and drops cooled crust emission much further.
@@ -425,7 +432,35 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // DoubleSide so a sub-lava camera (Omega, #477) sees the incandescent molten ceiling overhead;
   // from above, back faces curving past the horizon are discarded via cameraInLavaNode.
   const material = new MeshBasicNodeMaterial({ side: DoubleSide })
-  if (o.clipmap) {
+  if (unified) {
+    const grid = clipmapNodes()
+    const spacingVec = new Vector2(9, 0.5 / 3)
+    const spacingParams = uniform(spacingVec).onObjectUpdate(({ object }) => {
+      const s = (object?.userData as { spacing?: number } | undefined)?.spacing ?? 3
+      return spacingVec.set(s * 3, 0.5 / Math.max(s, 1e-5))
+    })
+    material.positionNode = Fn(() => {
+      const w = vec2(0).toVar()
+      const c3 = float(9).toVar()
+      const invCell2 = float(0.5 / 3).toVar()
+      const baseY = float(0).toVar()
+      const basePos = vec3(positionLocal).toVar()
+      If(uIsClipmap!, () => {
+        w.assign(grid.world)
+        c3.assign(grid.fadeCell.mul(3))
+        invCell2.assign(float(0.5).div(grid.fadeCell.max(1e-5)))
+        baseY.assign(altitude)
+        basePos.assign(vec3(grid.local.x, 0, grid.local.y))
+      }).Else(() => {
+        w.assign(modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz)
+        c3.assign(spacingParams.x)
+        invCell2.assign(spacingParams.y)
+        baseY.assign(positionGeometry.y)
+      })
+      const lift = swellAt(w, c3, invCell2, baseY.sub(bedAt(w, true)))
+      return vec3(basePos.x, basePos.y.add(lift), basePos.z)
+    })()
+  } else if (o.clipmap) {
     const grid = clipmapNodes()
     const w = grid.world
     material.positionNode = vec3(grid.local.x, swellAt(w, grid.fadeCell.mul(3), float(0.5).div(grid.fadeCell.max(1e-5)), altitude.sub(bedAt(w, true))), grid.local.y)
@@ -445,9 +480,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const toCam = positionWorld.sub(cameraPosition).toVar()
   const distSq = toCam.dot(toCam).toVar()
   // Defer distSq.sqrt() to the active fade band (250..1400 m) on horizon seas, skipping sqrt on near, far, and all pools/rivers.
-  const farFade = (o.far ? Fn(() => {
+  const farFade = (unified || o.far ? Fn(() => {
     const f = float(0).toVar()
-    If(distSq.greaterThan(62500), () => {
+    const farDist = unified ? uHasFar!.and(distSq.greaterThan(62500)) : distSq.greaterThan(62500)
+    If(farDist, () => {
       If(distSq.lessThan(1960000), () => { f.assign(hermite(distSq.sqrt(), 250, 1 / 1150)) })
         .Else(() => { f.assign(1) })
     })
@@ -609,7 +645,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
 
   // Lava over the bed here, for the shore (one read of the bed texture; explicit mip 0 when
   // evaluated inside the near-distance guard so WebGPU uniformity stays intact).
-  const shoreDepthNode = o.shoreline ? (o.clipmap ? altitude : positionWorld.y).sub(bedAt(positionWorld.xz, !!o.far)) : null
+  const shoreDepthNode = o.shoreline
+    ? (unified ? select(uIsClipmap!, altitude, positionWorld.y) : (o.clipmap ? altitude : positionWorld.y)).sub(bedAt(positionWorld.xz, unified || !!o.far))
+    : null
 
   /**
    * The surface's colour for one pattern: `metres` are its coordinates and `dir` the way it
@@ -636,12 +674,14 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const a = noise(q).toVar(), b = noise(q.mul(2.17).add(offset.mul(0.43))).toVar()
     // A third, finer layer so the surface still has detail when a vehicle is sitting in it.
     // On the horizon lava sea, fade out this sub-pixel 6.3x octave past 80..140 m to skip 4 sin hashes; test distSq before sqrt.
-    const c = o.far
+    const c = (unified || o.far)
       ? Fn(() => {
         const out = float(0.5).toVar()
-        If(distSqArg.lessThan(19600), () => {
+        const nearEnough = unified ? uHasFar!.not().or(distSqArg.lessThan(19600)) : distSqArg.lessThan(19600)
+        If(nearEnough, () => {
           const n63 = noise(q.mul(6.3).sub(offset.mul(1.7)))
-          If(distSqArg.lessThanEqual(6400), () => {
+          const fullDetail = unified ? uHasFar!.not().or(distSqArg.lessThanEqual(6400)) : distSqArg.lessThanEqual(6400)
+          If(fullDetail, () => {
             out.assign(n63)
           }).Else(() => {
             out.assign(mix(float(0.5), n63, invHermite(distSqArg.sqrt(), 80, 1 / 60)))
@@ -794,7 +834,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     shadeFn(metres, dir, offset, depthVal, coolVal, farFade, distSq, bVal, rimVal, coreVal, bandVal) as unknown as Node<'vec3'>
 
   let near: Node<'vec3'>
-  if (river && o.confluence) {
+  if (unified || (river && o.confluence)) {
     // (blend, fade) from falls.ts confluenceLine; lava is opaque and uses the blend alone.
     const settle = attribute<'vec2'>('confluence', 'vec2').x
     const edgeAttr = attribute<'float'>('edge', 'float')
@@ -973,7 +1013,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     return out
   }
   // Unlit HDR colour is emissive without adding any real lights or requiring sunlight.
-  material.colorNode = o.far
+  material.colorNode = (unified || o.far)
     ? Fn(() => {
       const far = farColour.toVar()
       const ff = float(farFade).toVar()
@@ -982,7 +1022,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // the detail then thins away inside them: no band where two unrelated patterns overlap.
       const shade = float(1).toVar()
       // Only where the far colour shows at all, so the near band pays nothing for it.
-      If(macroStyle.greaterThan(0.5).and(ff.greaterThan(0.001)), () => {
+      const showFarMacro = unified
+        ? uHasFar!.and(macroStyle.greaterThan(0.5)).and(ff.greaterThan(0.001))
+        : macroStyle.greaterThan(0.5).and(ff.greaterThan(0.001))
+      If(showFarMacro, () => {
         far.assign(farMacro())
         If(ff.lessThan(0.999), () => {
           const weight = vec3(0.5, 0.4, 0.1)

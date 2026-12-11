@@ -201,3 +201,4 @@ export const waterBioWake = defineParam({
 export const waterVehicleCutout = defineParam<number>({
   id: 'water.vehicleCutout', label: 'Keep water out of the cockpit (preview)', group: 'Water', scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
+export { waterSurfBreaks, waterSurfHeight } from '../../../shared/water/surfParams'
