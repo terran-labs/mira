@@ -39,6 +39,7 @@ import { waterUnderwater } from '../water/underwater'
 import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
 import { qualityLevel } from '../../core/quality'
 import { liquidWaves, type LiquidBody } from '../water/liquidWaves'
+import { surfMaxAmplitude } from '../../../shared/water/surfBreaks'
 import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
@@ -853,7 +854,7 @@ export class Volcanics implements System {
       const field = liquidWaves(SEA_BODY)
       let nearBand = false
       if (waterUnderwater.value && !SEA_BODY.frozen) {
-        let reach = VISUAL_DETAIL_MAX
+        let reach = VISUAL_DETAIL_MAX + surfMaxAmplitude(SEA_BODY.frozen, this.seaIsLava)
         for (let i = 0; i < field.components.length; i++) reach += Math.abs(field.components[i].amplitude)
         nearBand = Math.abs(cam.y - level) < LENS_BAND + reach
       }
@@ -866,10 +867,12 @@ export class Volcanics implements System {
       if (nearBand) {
         const depth = level - this.sampler.heightAt(wrapCoord(cam.x, this.sampler.data.size), wrapCoord(cam.z, this.sampler.data.size))
         opts.shoal = shoal(depth, field)
+        opts.lensDepth = depth
         opts.near = depth > 0
       } else {
         // Camera is outside the sea surface band (~98% of frames): skip heightAt + shoal.
         opts.shoal = 0
+        opts.lensDepth = 0
         opts.near = false
       }
       updateDrawnSea(opts)
@@ -877,6 +880,7 @@ export class Volcanics implements System {
       opts.level = level
       opts.components = EMPTY_COMPONENTS
       opts.shoal = 0
+      opts.lensDepth = 0
       opts.cell = 1
       opts.near = false
       updateDrawnSea(opts)

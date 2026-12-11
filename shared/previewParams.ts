@@ -1,6 +1,7 @@
 /** Runtime settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 import './hoverSubParams'
+import './water/surfParams'
 
 export const underwaterReachScale = defineParam<number>({
   id: 'light.underwaterReachScale', label: 'Underwater headlight range multiplier', group: 'Vehicle looks', scope: 'world',
