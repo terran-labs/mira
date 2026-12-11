@@ -344,6 +344,43 @@ describe('WGSL & GLSL shader compilation and single-pipeline parity', () => {
       river.material.dispose()
     }
   }, 60_000)
+
+  it('keeps shared renderGroup bindings on beyondSurfaceNode visible to all shader stages', () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    Object.assign(renderer, { _bindings: undefined })
+    Object.assign(renderer.backend, { renderer })
+    renderer.hasFeature = () => false
+    ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), sky = new THREE.HemisphereLight()
+    const geo = new THREE.BoxGeometry(2, 2, 2)
+    const mat = new THREE.MeshBasicNodeMaterial({ transparent: true })
+    mat.opacityNode = beyondSurfaceNode(positionWorld)
+    const mesh = new THREE.Mesh(geo, mat)
+    scene.add(mesh, sky)
+    try {
+      const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+        scene: THREE.Scene
+        camera: THREE.Camera
+        lightsNode: THREE.LightsNode
+        build(): void
+        getBindings(): Array<{ name: string; bindings: Array<{ visibility: number }> }>
+      }
+      b.scene = scene
+      b.camera = camera
+      b.lightsNode = new THREE.LightsNode().setLights([sky])
+      b.build()
+      const renderGroupBindings = b.getBindings().find((g) => g.name === 'render')
+      expect(renderGroupBindings).toBeDefined()
+      expect(renderGroupBindings!.bindings).toHaveLength(1)
+      for (const binding of renderGroupBindings!.bindings) {
+        expect(binding.visibility).toBe(7)
+      }
+    } finally {
+      scene.remove(mesh, sky)
+      geo.dispose()
+      mat.dispose()
+    }
+  })
 })
 
 function setupSurfTestTerrain(brk: SurfBreak, baseSea = 12) {

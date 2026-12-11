@@ -17,7 +17,7 @@
  * add to one at every fragment, so drawing both is drawing the thing once.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, abs, float, floor, mix, output, positionWorld, renderGroup, select, sin, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { Fn, If, abs, float, floor, mix, output, positionWorld, renderGroup, select, sin, uniform, vec2, vec4 } from 'three/tsl'
 import { worldGravity } from '../../../shared/params'
 import { MAX_SURF_BREAKS, SURF_GROUP_K_RATIO, SURF_HARMONIC_ALPHA, SURF_HARMONIC_R, packSurfUniformFrame, surfMaxAmplitude } from '../../../shared/water/surfBreaks'
 import { liquidWaves, type LiquidBody } from './liquidWaves'
@@ -199,15 +199,27 @@ const splitSurfWorld = uniform(splitSurfWorldVec).setGroup(renderGroup).onRender
   syncSwell(frame)
   return splitSurfWorldVec
 })
-const splitSurfGeomArr = (uniformArray(splitSurfGeomVecs, 'vec4') as N).setGroup(renderGroup).onRenderUpdate((frame: { frameId?: number }) => {
-  syncSwell(frame)
-})
-const splitSurfDirArr = (uniformArray(splitSurfDirVecs, 'vec4') as N).setGroup(renderGroup).onRenderUpdate((frame: { frameId?: number }) => {
-  syncSwell(frame)
-})
-const splitSurfPhaseArr = (uniformArray(splitSurfPhaseVecs, 'vec4') as N).setGroup(renderGroup).onRenderUpdate((frame: { frameId?: number }) => {
-  syncSwell(frame)
-})
+// Plain renderGroup uniforms pack into NodeUniformsGroup (VERTEX | FRAGMENT | COMPUTE visibility);
+// avoid uniformArray().setGroup(renderGroup) here because Three.js caches shared renderGroup
+// BindGroupLayouts without stage visibility across vertex-stage and fragment-stage waterHalfWeight callers.
+const splitSurfGeom = splitSurfGeomVecs.map((v) =>
+  uniform(v).setGroup(renderGroup).onRenderUpdate((frame) => {
+    syncSwell(frame)
+    return v
+  }),
+)
+const splitSurfDir = splitSurfDirVecs.map((v) =>
+  uniform(v).setGroup(renderGroup).onRenderUpdate((frame) => {
+    syncSwell(frame)
+    return v
+  }),
+)
+const splitSurfPhase = splitSurfPhaseVecs.map((v) =>
+  uniform(v).setGroup(renderGroup).onRenderUpdate((frame) => {
+    syncSwell(frame)
+    return v
+  }),
+)
 
 function swellHeightNode(xz: N): N {
   const h: N = float(0).toVar()
@@ -219,11 +231,11 @@ function swellHeightNode(xz: N): N {
   }
   If(splitSurfActive.greaterThan(0.5), () => {
     const invTile = splitSurfWorld.y, tile = splitSurfWorld.x
-    Loop(MAX_SURF_BREAKS, ({ i }) => {
-      const geom = splitSurfGeomArr.element(i).toVar()
-      const sPhase = splitSurfPhaseArr.element(i).toVar()
+    for (let i = 0; i < MAX_SURF_BREAKS; i++) {
+      const geom = splitSurfGeom[i]
+      const sPhase = splitSurfPhase[i]
+      const sDir = splitSurfDir[i]
       If(sPhase.z.greaterThan(0.0001), () => {
-        const sDir = splitSurfDirArr.element(i).toVar()
         const rawDx = xz.x.sub(geom.x), rawDz = xz.y.sub(geom.y)
         const dx = rawDx.sub(floor(rawDx.mul(invTile).add(0.5)).mul(tile)).toVar()
         const dz = rawDz.sub(floor(rawDz.mul(invTile).add(0.5)).mul(tile)).toVar()
@@ -240,7 +252,7 @@ function swellHeightNode(xz: N): N {
           h.addAssign(sPhase.z.mul(mask).mul(sEnv).mul(wv))
         })
       })
-    })
+    }
   })
   return h
 }
