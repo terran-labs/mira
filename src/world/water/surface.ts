@@ -55,7 +55,8 @@ import { useWaterLighting } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
-import { horizonWaterUniform } from '../weather/horizonBlend'
+import { HORIZON_BALANCED_A, horizonTerrainUniform, horizonWaterUniform } from '../weather/horizonBlend'
+import { seaLevel } from '../seaLevel'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
 import { enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
@@ -381,6 +382,17 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
 /** Share of the scene's aerial haze the water takes at the camera, and the distances it eases over. */
 export const WATER_HAZE = { near: 0.15, from: 300, to: 1600 }
 
+const inlandSeaLevel = uniform(0).setGroup(renderGroup).onRenderUpdate(seaLevel)
+
+/** Inland water shares the banks' distance veil after the nearby water haze eases in. */
+export function inlandAerialVeil(distance: N, heightAboveSea: N, profile: N): N {
+  const farShare = hermite(distance, WATER_HAZE.from, 1 / (WATER_HAZE.to - WATER_HAZE.from))
+  const d = max(distance.sub(profile.x), 0)
+  const altitude = exp(max(heightAboveSea, 0).mul(-HORIZON_BALANCED_A.terrainAerialInvH))
+  const depth = d.mul(profile.y).mul(altitude.mul(0.35).add(0.65))
+  return min(float(1).sub(exp(depth.negate())), profile.z).mul(farShare)
+}
+
 /**
  * Haze over water on its own curve. The weather's sea-level haze is right for land but washes
  * a sea seen from a few tens of metres up into milk, hiding its colour and its swell. The
@@ -429,13 +441,21 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
     // Fast single-scope path: evaluates air fog + fog banks ONCE and shares them between the
     // water's eased haze curve and the underwater overlay (saves ~35 KB WGSL and 2x fog work/px).
     if (layers.evalInScope) {
-      const composeAbove = (seenRgb: N, L: { hazeColor: N; hazeFactor: N; skyHorizonColor: N; bankColor: N; bankFactor: N; hasBanks: boolean }) => {
+      const composeAbove = (seenRgb: N, L: { hazeColor: N; hazeFactor: N; skyHorizonColor: N; bankColor: N; bankFactor: N; hasBanks: boolean; dist: N; hasAir: N }) => {
         const hazed = mix(seenRgb, L.hazeColor, L.hazeFactor)
         const eased = mix(hazed, plain.rgb, keep)
         const tang = evalTangent().toVar()
         const skyBlend = horizonWaterUniform.z
         const horizonTarget = mix(L.hazeColor, L.skyHorizonColor, skyBlend)
-        const horizon = mix(eased, horizonTarget, tang)
+        const horizon = mix(eased, horizonTarget, tang).toVar()
+        if (sea !== true) {
+          const farInland = L.dist.greaterThan(WATER_HAZE.from).and(L.hasAir).and(horizonTerrainUniform.y.greaterThan(1e-6))
+          const inland = typeof sea === 'boolean' ? farInland : farInland.and(sea.lessThanEqual(0.5))
+          If(inland, () => {
+            const veil = inlandAerialVeil(L.dist, positionWorld.y.sub(inlandSeaLevel), horizonTerrainUniform)
+            horizon.assign(mix(horizon, L.skyHorizonColor, veil))
+          })
+        }
         if (!L.hasBanks) return horizon
         // Ease fog-bank washout on near water so nearby sea stays vivid while coastal/far banks stay natural (#559).
         const bankScale = float(1).sub(keep.mul(horizonWaterUniform.y))
