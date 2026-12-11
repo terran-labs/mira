@@ -5,7 +5,7 @@
   "quality": 5,
   "motionBlur": false,
   "name": "w50-26e-close-meadow-cliffs",
-  "about": "Closing shot (owner, cut 12): the 04-night composition on alpine 7 with the aurora band echoing the cliff line; buggy idling with lamps on at its old spot; camera about 4 m higher than 04-night so ground shows under the wheels; a super slow orbit, 10 degrees over 24 s; aurora nearly still (sky.auroraSpeed 0.05). Heading to be checked by still so the geodesic base and the sun-through-hill fault stay out of frame.",
+  "about": "Closing shot (owner, cut 12): the 04-night composition on alpine 7 with the aurora band echoing the cliff line; buggy idling with lamps on at its old spot; camera about 4 m higher than 04-night so ground shows under the wheels; a super slow orbit, 10 degrees over 24 s; aurora nearly still (sky.auroraSpeed 0.05). Heading to be checked by still so the geodesic base and the sun-through-hill fault stay out of frame. world.spaceBases 0 (production's shipped default): the beta's geodesic base otherwise fills the right third of this composition.",
   "world": {
     "planet": "alpine",
     "seed": 7,
@@ -22,7 +22,8 @@
       "post.volumetricFogDensity": 0,
       "weather.fogDensity": 4e-05,
       "bots.count": 1,
-      "sky.auroraSpeed": 0.05
+      "sky.auroraSpeed": 0.05,
+      "world.spaceBases": 0
     }
   },
   "timeOfDay": 2.22,
