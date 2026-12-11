@@ -13,7 +13,7 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { configureWorldWater } from '../../src/world/terrain/ProceduralTerrain'
-import { params, worldSeed } from '../../shared/params'
+import { applyChannelDefaults, params, worldSeed } from '../../shared/params'
 import { wrapCoord } from '../../shared/wrap'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
@@ -26,6 +26,8 @@ export interface WorldSpec {
   seed: number
   /** Extra registry values, as a scene's world.params would set them (for example world.spaceBases 0). */
   params?: Record<string, number | boolean | string>
+  /** Release channel whose defaults the world is built with (the capture's --channel; default production). */
+  channel?: 'production' | 'beta'
 }
 
 export interface World {
@@ -55,10 +57,11 @@ export interface World {
 const cache = new Map<string, World>()
 let activeKey = ''
 
-const keyOf = (spec: WorldSpec) => `${spec.kind}|${spec.seed}|${JSON.stringify(spec.params ?? {})}`
+const keyOf = (spec: WorldSpec) => `${spec.channel ?? 'production'}|${spec.kind}|${spec.seed}|${JSON.stringify(spec.params ?? {})}`
 
 /** Put this world's recipe, seed and extra settings in the registry, as the game would have them. */
 function applySpec(spec: WorldSpec): void {
+  applyChannelDefaults(spec.channel ?? 'production')
   applyPlanet(spec.kind, spec.seed, { source: 'preset' })
   for (const [id, v] of Object.entries(spec.params ?? {})) if (params.get(id)) params.set(id, v as never, 'preset')
   snapSeaLevel()

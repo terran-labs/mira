@@ -56,14 +56,15 @@ async function main() {
   }
   const kind = String(opt.world ?? 'alpine'), seed = Number(opt.seed ?? 7)
   const t0 = Date.now()
-  const w = loadWorld({ kind, seed, params: worldParams(opt.param as string[] | undefined) })
+  const channel = opt.channel === 'beta' ? 'beta' as const : 'production' as const
+  const w = loadWorld({ kind, seed, channel, params: worldParams(opt.param as string[] | undefined) })
   const o: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(opt)) if (!['world', 'seed', 'json', 'map', 'param'].includes(k)) o[k] = Number.isFinite(Number(v)) ? Number(v) : v
+  for (const [k, v] of Object.entries(opt)) if (!['world', 'seed', 'json', 'map', 'param', 'channel'].includes(k)) o[k] = Number.isFinite(Number(v)) ? Number(v) : v
   if (typeof o.speeds === 'string') o.speeds = (o.speeds as string).split(',').map(Number)
   const rows = QUERIES[q].run(w, o)
   console.log(`${q} on ${kind} seed ${seed}: ${rows.length} candidates in ${((Date.now() - t0) / 1000).toFixed(1)} s`)
   console.log(table(rows))
-  if (opt.json) writeFileSync(String(opt.json), JSON.stringify({ query: q, world: { kind, seed, params: worldParams(opt.param as string[] | undefined) }, options: o, candidates: rows }, null, 2))
+  if (opt.json) writeFileSync(String(opt.json), JSON.stringify({ query: q, world: { kind, seed, channel, params: worldParams(opt.param as string[] | undefined) }, options: o, candidates: rows }, null, 2))
   if (opt.map) await renderMap(w, rows, String(opt.map))
 }
 
