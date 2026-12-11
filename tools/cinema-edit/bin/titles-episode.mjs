@@ -46,10 +46,11 @@ writeFileSync(lyricsFile, sheet.join('\n'))
 const closeLine = align.lines.find(l => l.section === 'close' && l.start != null)
 const firstSung = align.lines.find(l => l.start != null)?.start
 const rel = p => p.replace(`${paths.root}/`, '')
-// --place <week file>: per-section placements, plus "end" for the closing card's anchor and avoid,
-// checked against one frame per shot. Keys starting with _ are notes.
+// --place <week file>: per-section placements, plus "end" for the closing card's anchor and avoid and
+// "opening" for the opening's marker, anchor and avoid, checked against one frame per shot. Keys
+// starting with _ are notes.
 const placeFile = opt('place') ? JSON.parse(readFileSync(join(paths.root, opt('place')), 'utf8')) : {}
-const { end: endPlace = {}, ...rest } = placeFile
+const { end: endPlace = {}, opening: openingPlace = {}, ...rest } = placeFile
 const sectionPlace = Object.fromEntries(Object.entries(rest).filter(([k]) => !k.startsWith('_')))
 const episode = {
   name,
@@ -60,7 +61,7 @@ const episode = {
   music: { analysis: `${archive}/analysis.json`, musicIn: 0 },
   // The opening clears 0.8 s before the first sung word (a bar number from the renderer's own beat grid
   // ran past an early vocal in week 50's synth-pop take).
-  opening: { in: { bar: 1 }, out: Math.round((firstSung - 0.8) * 100) / 100, anchor: 'top' },
+  opening: { in: { bar: 1 }, out: Math.round((firstSung - 0.8) * 100) / 100, anchor: 'top', ...openingPlace },
   lyrics: {
     text: rel(lyricsFile),
     timings: `${archive}/response.json`,

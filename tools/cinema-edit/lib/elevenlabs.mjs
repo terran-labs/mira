@@ -7,6 +7,11 @@
 //        respect_sections_durations (plan, music_v1 only).
 //   POST https://api.elevenlabs.io/v1/music/stem-separation?output_format=<fmt>   multipart/form-data `file`,
 //        reply: a ZIP of stems.
+//   POST https://api.elevenlabs.io/v1/music/upload   multipart/form-data `file` (+ `with_timestamps`),
+//        reply JSON { song_id, words_timestamps? }. Priced like a generation (read 11 December 2026).
+//        The song_id then works in a music_v2 / music_v2_5 composition plan as an audio-reference chunk
+//        { song_id, range: { start_ms, end_ms } }, kept as it is, between new generation chunks
+//        (inpainting; the guide's generation chunks take context_adherence, default high, for smooth joins).
 //   Header: xi-api-key (as in the reference's request examples).
 //
 // Composition plans: music_v2 / music_v2_5 take { chunks: [{ text, duration_ms (3000..120000),
@@ -222,6 +227,17 @@ export async function subscriptionUsage(key, { fetchImpl = fetch } = {}) {
   if (!res.ok) throw new Error(`ElevenLabs subscription returned ${res.status}`)
   const j = await res.json()
   return { tier: j.tier, status: j.status, characterCount: j.character_count, characterLimit: j.character_limit, nextReset: j.next_character_count_reset_unix }
+}
+
+/** Store an existing track for inpainting. Returns the reply JSON ({ song_id, words_timestamps? }). */
+export async function uploadSong(audio, filename, { key, withTimestamps = false, fetchImpl = fetch, timeoutMs = 600000 } = {}) {
+  const form = new FormData()
+  form.append('file', new Blob([audio]), filename)
+  if (withTimestamps) form.append('with_timestamps', 'true')
+  const res = await fetchImpl(`${API}/v1/music/upload`, { method: 'POST', headers: { 'xi-api-key': key }, body: form, signal: AbortSignal.timeout(timeoutMs) })
+  const text = await res.text()
+  if (!res.ok) throw new Error(`ElevenLabs upload returned ${res.status}: ${text.slice(0, 1000)}`)
+  return JSON.parse(text)
 }
 
 /** Separate a track into stems. Returns the ZIP as a Buffer. */
