@@ -12,7 +12,7 @@
   "resolution": "3840x2160",
   "fps": 30,
   "duration": 9.0,
-  "preroll": 3,
+  "preroll": 4,
   "quality": 5,
   "motionBlur": false,
   "camera": {
@@ -55,7 +55,7 @@
     "kinds": [
       "buggy"
     ],
-    "end": 11.0,
+    "end": 13.0,
     "cues": [
       {
         "t": 0,
@@ -69,14 +69,14 @@
             269.89,
             -889.17
           ],
-          "speed": 3
+          "speed": 5
         }
       },
       {
         "t": 0,
         "bot": 0,
         "do": "waypoints",
-        "speed": 8,
+        "speed": 6,
         "points": [
           [
             263.59,
@@ -107,5 +107,5 @@
     ]
   },
   "channel": "beta",
-  "lead": 1.5
+  "lead": 3.2
 }
