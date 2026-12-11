@@ -203,7 +203,7 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 
 - The air is a shell round the sphere the terrain is drawn on (`src/world/sky/planetaryAtmo.ts`): the horizon dips where the land's does, and nothing is drawn level with the eye that is not there.
 - From the ground the sky keeps each planet's own colours and the brightness it had. The sun's light, the sky's light and the exposure do not change with the preview.
-- From a jet's hover height the air is a rim of light on the planet's edge, brightest and palest against the surface, thinning to its own blue (or the planet's hue) and then to black. Stars show by day wherever the sky is dark, and never in front of the planet.
+- From a jet's hover height the air is a rim of light on the planet's edge, brightest and palest against the surface, thinning to its own blue (or the planet's hue) and then to black. Daylight stars fade in near the top of the air, and stars emerge through twilight as the sun reaches the horizon (#556). The planet always hides the stars it covers.
 - From high up it is a small planet with a glow round it against space.
 - A world with no air has none of it at any height: black sky and stars from the ground up.
 - Land and sea seen from above stay crisp and in their own colours under a thin veil that thickens only toward the planet's edge. Haze that hides the island from above is a fault.
