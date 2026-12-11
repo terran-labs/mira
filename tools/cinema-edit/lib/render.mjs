@@ -36,10 +36,14 @@ function reframe(src, W, H, crop, L, zoom, wideRect = null) {
     return `scale=${zw}:${zh}:force_original_aspect_ratio=increase:flags=lanczos,crop=${W}:${H}:${Math.round((zw - W) * (z.x ?? 0.5))}:${Math.round((zh - H) * (z.y ?? 0.5))}`
   }
   if (outPortrait) {
-    // 16:9 master to 9:16: a full-height crop whose centre may move linearly across the shot.
+    // 16:9 or 4:3 master to 9:16: a full-height crop whose centre may move linearly across the shot.
+    // zoom { scale, y } punches in, keeping the point at height y fixed (y 0 keeps the top edge): a
+    // draft's version stamp in the bottom corner stays out with { scale: 1.06, y: 0 }.
     const [a, b] = crop
     const cx = a === b ? `${a}` : `(${a}+(${b - a})*min(t/${sec(L)},1))`
-    return `crop=w=ih*${W}/${H}:h=ih:x='clip(${cx}*iw-ow/2,0,iw-ow)':y=0,scale=${W}:${H}:flags=lanczos`
+    const z = zoom?.scale > 1 ? zoom.scale : 1
+    const zy = zoom?.y ?? 0.5
+    return `crop=w=ih/${z}*${W}/${H}:h=ih/${z}:x='clip(${cx}*iw-ow/2,0,iw-ow)':y='(ih-oh)*${zy}',scale=${W}:${H}:flags=lanczos`
   }
   // A 9:16 clip in a 16:9 cut: the clip centred over a blurred, darkened fill of itself.
   return `split[fg][bg];[bg]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},gblur=sigma=${Math.round(W / 60)},colorlevels=romax=0.55:gomax=0.55:bomax=0.55[bgb];[fg]scale=-2:${H}:flags=lanczos[fgs];[bgb][fgs]overlay=(W-w)/2:0`
