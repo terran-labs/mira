@@ -1,7 +1,7 @@
 {
   "name": "w50-21-plants-alpine",
   "channel": "beta",
-  "about": "Set 1 plants couplet: 'The plants are native to each world, and they react to you / Touchy little things, they lean away when you drive through'. The player's buggy drives straight through alpine 7's fairy ring of giant mushrooms at (91, 206), striking the two largest; they lean away and spring back (3, 6 and 8 December). Low camera outside the ring. Beta v26.12.1012.",
+  "about": "Set 1 plants couplet: 'The plants are native to each world, and they react to you / Touchy little things, they lean away when you drive through'. The player's buggy skims past alpine 7's fairy ring of giant mushrooms at (91, 206) through the wildflower meadow; the flowers and grass lean away and spring back (3, 6 and 8 December). Low camera outside the ring. Beta v26.12.1012.",
   "world": {
     "planet": "alpine",
     "seed": 7,
@@ -37,12 +37,12 @@
         "bot": "player",
         "place": {
           "at": [
-            153.9,
-            196.0
+            152,
+            193
           ],
           "face": [
-            75,
-            214
+            30,
+            193
           ],
           "speed": 9
         }
@@ -56,13 +56,13 @@
       {
         "t": 0,
         "position": {
-          "x": 104,
-          "z": 195,
-          "up": 1.3
+          "x": 95,
+          "z": 188.5,
+          "up": 0.45
         },
         "aim": [
           0,
-          1.0,
+          0.6,
           0
         ],
         "fov": 40,
@@ -71,16 +71,16 @@
       {
         "t": 9,
         "position": {
-          "x": 90,
-          "z": 197,
-          "up": 1.1
+          "x": 88,
+          "z": 188.5,
+          "up": 0.4
         },
         "aim": [
           0,
-          1.0,
+          0.6,
           0
         ],
-        "fov": 36
+        "fov": 38
       }
     ]
   }
