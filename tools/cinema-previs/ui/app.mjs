@@ -188,7 +188,11 @@ async function still() {
   }
   // Where and when, small, bottom left.
   const T = view.time
-  const label = `${read.name}  timeline ${T === null ? '--' : T.toFixed(2)} s  song ${s === null ? '--' : s.toFixed(2)} s  quality ${view.quality}`
+  // The lens, in numbers: a frame of sky over a cloud deck can read as looking up when it looks down.
+  const cam = view.mira.game.camera, dir = new cam.position.constructor(0, 0, -1).applyQuaternion(cam.quaternion)
+  const terrain = view.mira.terrain, below = Math.max(terrain.heightAt(cam.position.x, cam.position.z), terrain.liquidHeightAt?.(cam.position.x, cam.position.z) ?? -Infinity)
+  const lens = `pitch ${(Math.asin(Math.max(-1, Math.min(1, dir.y))) * 180 / Math.PI).toFixed(1)} deg  ${(cam.position.y - below).toFixed(0)} m above the surface`
+  const label = `${read.name}  timeline ${T === null ? '--' : T.toFixed(2)} s  song ${s === null ? '--' : s.toFixed(2)} s  ${lens}  quality ${view.quality}`
   g.font = `${Math.round(Math.max(11, 20 * k))}px system-ui, sans-serif`; g.textBaseline = 'bottom'
   g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(0, c.height - 30 * k - 6, g.measureText(label).width + 16 * k, 30 * k + 6)
   g.fillStyle = '#fff'; g.fillText(label, 8 * k, c.height - 6 * k)
