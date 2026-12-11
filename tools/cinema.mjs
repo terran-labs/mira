@@ -40,6 +40,8 @@
  *   --no-lens   ignore the scene's lens (depth of field; issue 619)
  *   --force     film the shot even when a clip of exactly this shot exists (issue 619 item 9:
  *               otherwise a shot whose scene, build, settings and tool are unchanged is skipped)
+ *   --check     only say whether the shot needs filming: exit 0 if unchanged, 3 if not (the batch
+ *               tool asks this before queueing a shot for a heavy slot)
  *   --segment N frames a resumable part holds (default 60): an interrupted take keeps its finished
  *               parts and the next run of the same shot records from where they end
  *
@@ -126,7 +128,7 @@ function within(promise, ms, what) {
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'matte', 'no-lens', 'force', 'segment'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'matte', 'no-lens', 'force', 'segment', 'check'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
@@ -496,6 +498,7 @@ if (identity && !options.force && options.trace === undefined && options.compare
   const prev = await findUnchanged(outDir, identity.hash, { matte: Boolean(scene.matte) })
   if (prev) { log(`unchanged since ${prev.record.output} (${prev.file}): scene, build, settings and tool all the same; skipped (--force to film it again)`); process.exit(0) }
 }
+if (options.check) { log(identity ? 'needs filming' : 'needs filming (a running game is never skipped)'); process.exit(3) }
 const segment = options.segment === undefined ? DEFAULT_SEGMENT_FRAMES : Number(options.segment)
 if (!Number.isInteger(segment) || segment < 1) throw new Error('--segment takes a whole number of frames')
 const parts = identity ? await openParts(outDir, scene.name, identity.hash, scene.matte ? ['film', 'matte'] : ['film']) : null

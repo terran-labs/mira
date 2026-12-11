@@ -52,7 +52,7 @@ export function readArgs(argv) {
   return { shots, pass, jobs, port }
 }
 /** cinema.mjs flags that take no value. */
-const VALUELESS = new Set(['--draft', '--film', '--no-stills', '--no-blur', '--matte', '--no-lens', '--force'])
+const VALUELESS = new Set(['--draft', '--film', '--no-stills', '--no-blur', '--matte', '--no-lens', '--force', '--check'])
 
 /** Scene files from paths: a scene, a film ({ "shots": [...] }, relative to it) or a folder of scenes. */
 export async function expandShots(paths) {
@@ -95,11 +95,23 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const children = new Set()
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { for (const c of children) c.kill(signal); setTimeout(() => process.exit(130), 15000) })
   const ports = new Set()
-  const run = (scene) => new Promise((done) => {
+  /** Whether a shot needs filming, asked of cinema.mjs directly (a hash, no browser), so an
+   *  unchanged shot never waits for a heavy slot. */
+  const needsFilming = (scene) => new Promise((ok) => {
+    const c = spawn(process.execPath, [join(here, 'cinema.mjs'), '--scene', scene, '--check', ...pass], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let text = ''
+    c.stdout.on('data', (d) => { text += d }); c.stderr.on('data', (d) => { text += d })
+    c.on('close', (code) => ok({ film: code !== 0, text: text.trim(), failed: code !== 0 && code !== 3 }))
+  })
+  const run = (scene) => new Promise(async (done) => {
+    const name = basename(scene, '.json')
+    const check = await needsFilming(scene)
+    if (check.failed) { process.stderr.write(`[${name}] ${check.text.split('\n').join(`\n[${name}] `)}\n`); results.push({ name, outcome: 'failed (scene)', seconds: 0 }); done(); return }
+    if (!check.film) { process.stdout.write(`[${name}] ${check.text}\n`); results.push({ name, outcome: 'unchanged', seconds: 0 }); done(); return }
     let p = port
     while (ports.has(p)) p++
     ports.add(p)
-    const name = basename(scene, '.json'), t0 = Date.now()
+    const t0 = Date.now()
     const args = [join(here, 'cinema.mjs'), '--scene', scene, '--port', String(p), ...pass]
     // One heavy job a shot, with heavy.sh's own time limit sized for a long take.
     const child = nested ? spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] })
