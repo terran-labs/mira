@@ -504,16 +504,26 @@ export function addCurvePivots(geometry: BufferGeometry, count: number): void {
 }
 export function writeCurvePivot(geometry: BufferGeometry, index: number, owner: Matrix4): void {
   if (!rigidCurve.value) return
-  const pivots = geometry.getAttribute('curvePivot')
+  const pivots = geometry.getAttribute('curvePivot') as InstancedBufferAttribute | undefined
   if (!pivots) return
   const m = owner.elements
   const arr = pivots.array as Float32Array
   const base = index * 3
-  const x = m[12], y = m[13], z = m[14]
+  const x = Math.fround(m[12]), y = Math.fround(m[13]), z = Math.fround(m[14])
   if (arr[base] === x && arr[base + 1] === y && arr[base + 2] === z) return
   arr[base] = x
   arr[base + 1] = y
   arr[base + 2] = z
+  // Keep one upload per attribute. Hidden batches can collect writes across frames
+  // before either renderer consumes the range (including the shared glare geometry).
+  const pending = pivots.updateRanges[0]
+  if (pending) {
+    const end = Math.max(pending.start + pending.count, base + 3)
+    pending.start = Math.min(pending.start, base)
+    pending.count = end - pending.start
+  } else {
+    pivots.addUpdateRange(base, 3)
+  }
   pivots.needsUpdate = true
 }
 
