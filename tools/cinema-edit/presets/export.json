@@ -196,5 +196,34 @@
       "file": "long-vertical-poster-1080x1920.jpg"
     }
   ],
-  "archive43": []
+  "archive43": [],
+  "share-1080": [
+    {
+      "id": "share-1080p",
+      "file": "long-share-1920x1080p30.mp4",
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "grain": true,
+      "video": {
+        "codec": "libx264",
+        "crf": 16,
+        "preset": "slow",
+        "profile": "high",
+        "maxrate": "24M",
+        "bufsize": "48M",
+        "pixFmt": "yuv420p"
+      },
+      "audio": {
+        "codec": "aac",
+        "bitrate": "256k"
+      }
+    },
+    {
+      "id": "poster",
+      "kind": "poster",
+      "from": "share-1080p",
+      "file": "long-share-poster-1920x1080.jpg"
+    }
+  ]
 }

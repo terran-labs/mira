@@ -81,7 +81,9 @@ const doc = {
   gameAudio: { enabled: false },
   look: { version: 2 },
   shots: [...used].map(id => shots[id]),
-  cuts: { long: { musicIn: 0, until: end, fadeIn: 0.3, musicFadeIn: 0.02, musicFadeOut: 0.3, posterAt: r2(captions[Math.floor(captions.length / 2)]?.start ?? 1), captions, ...(closing ? { closing } : {}), timeline } },
+  cuts: { long: { musicIn: 0, until: end, fadeIn: 0.3, musicFadeIn: 0.02, musicFadeOut: 0.3, posterAt: r2(captions[Math.floor(captions.length / 2)]?.start ?? 1), captions,
+    // --overlay <16:9 alpha overlay from tools/cinema-titles>: laid over every delivery from frame 0.
+    ...(opt('overlay') ? { overlay: { '16x9': opt('overlay') } } : {}), ...(closing ? { closing } : {}), timeline } },
 }
 const header = `# Lyric preview for ${songPath}, written by bin/lyric-preview.mjs. Each shot starts on its couplet's\n# first sung word (word timings: ${opt('alignment')}). Captions follow the sung lines.\n# ${notes.join('\n# ')}\n`
 writeFileSync(join(paths.root, opt('out')), header + YAML.stringify(doc, { lineWidth: 0 }))

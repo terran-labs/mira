@@ -5,6 +5,8 @@
 //
 //   --only long|teaser   render one cut
 //   --draft              quarter size at 30 fps, review proxies only (minutes instead of tens of minutes)
+//   --format WxH@fps     render every cut at this size and rate (e.g. 1920x1080@30 for a share copy)
+//   --presets <group>    deliver with this group from presets/export.json instead of the cut's own
 //   --music-dry-run      for the elevenlabs source: write the exact request to music/ and stop
 //   --plan-only          stop after printing the plans
 //   --stills-only        render the look's reference stills and stop
@@ -60,6 +62,9 @@ const raw = shotsFile.endsWith('.json') ? JSON.parse(readFileSync(shotsFile, 'ut
 const edit = normaliseEdit(raw, paths.root)
 if (only) for (const k of Object.keys(edit.cuts)) if (k !== only) delete edit.cuts[k]
 if (draft) for (const c of Object.values(edit.cuts)) c.format = { ...c.format, width: c.format.width / 4, height: c.format.height / 4, fps: 30 }
+const forced = opt('format')?.match(/^(\d+)x(\d+)@(\d+)$/)
+if (opt('format') && !forced) throw new Error('--format wants WxH@fps, e.g. 1920x1080@30')
+if (forced) for (const c of Object.values(edit.cuts)) c.format = { ...c.format, width: +forced[1], height: +forced[2], fps: +forced[3] }
 
 // Title copy: the same cards every week; only this changes.
 const { number } = weekRange(week)
@@ -134,7 +139,8 @@ for (const plan of Object.values(plans)) {
   const t0 = Date.now()
   const mixWav = join(paths.work, `${name}-mix.wav`)
   const master = join(paths.out, 'archive', `${name}-master-notitles-${plan.format.width}x${plan.format.height}p${plan.format.fps}.mov`)
-  let presets = exportPresets[name]
+  let presets = exportPresets[opt('presets') ?? name]
+  if (!presets) throw new Error(`No export presets named ${opt('presets') ?? name}`)
   if (draft) presets = presets.filter(p => p.id === 'review-proxy' || (p.kind === 'poster')).map(p => (p.kind === 'poster' ? { ...p, from: 'review-proxy', file: p.file.replace(/\.jpg$/, '-draft.jpg') } : p))
   let files = [], picture = null, mixed, delivered
   if (qcOnly) {
