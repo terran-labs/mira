@@ -396,33 +396,6 @@ function cladding(hull: Solid, level: number) {
   solids.push(level ? plate : carve(plate, bellyCuts(16)))
   return solids
 }
-/** The far build merges nearby corners before triangulating its folded panels.
- * Window panes and lamp bars stay independent so the narrow strips survive. */
-function distantFacets(faces: Solid, step: number): Solid {
-  const buckets = new Map<string, { sum: T.Vector3; samples: Set<string> }>()
-  const key = (p: T.Vector3) => [p.x, p.y, p.z].map((a) => Math.round(a / step)).join(',')
-  for (const f of faces)
-    for (const p of f.pts) {
-      const k = key(p)
-      let bucket = buckets.get(k)
-      if (!bucket) buckets.set(k, (bucket = { sum: v(0, 0, 0), samples: new Set() }))
-      const sample = [p.x, p.y, p.z].map((a) => Math.round(a * 1e6)).join(',')
-      if (!bucket.samples.has(sample)) {
-        bucket.sum.add(p)
-        bucket.samples.add(sample)
-      }
-    }
-  for (const b of buckets.values()) b.sum.divideScalar(b.samples.size)
-  const result: Solid = []
-  for (const f of faces) {
-    const loop = [...new Set(f.pts.map((p) => buckets.get(key(p))!.sum))]
-    for (let i = 2; i < loop.length; i++) {
-      const face = facet([loop[0], loop[i - 1], loop[i]], f.mat)
-      if (face.plane.normal.dot(f.plane.normal) > 0.01) result.push(face)
-    }
-  }
-  return result
-}
 /** The belly plate is viewed from below. Four square mouths represent the
  * same thruster clearances that use sixteen sides in the near build. */
 function farBellyPlate(): Solid {
@@ -446,12 +419,10 @@ function farBellyPlate(): Solid {
   )
   const coords = [...outline, ...holes.flat()]
   const at = (p: T.Vector2, z: number) => v(p.x, p.y, z)
-  const faces = T.ShapeUtils.triangulateShape(outline, holes).map((t) =>
-    facet(
-      t.reverse().map((i) => at(coords[i], 0.395)),
-      clad
-    )
-  )
+  const faces = T.ShapeUtils.triangulateShape(outline, holes).flatMap((t) => [
+    facet(t.map((i) => at(coords[i], 0.428)), clad),
+    facet(t.map((i) => at(coords[i], 0.395)).reverse(), clad)
+  ])
   for (const hole of holes)
     hole.forEach((p, i) => {
       const q = hole[(i + 1) % hole.length]
@@ -460,122 +431,149 @@ function farBellyPlate(): Solid {
   return faces
 }
 
-/** Blender's final collapse joins the lower steel across the tops of the
- * wheels. The corresponding far fenders are tapered ribbons, and the narrow
- * diffuser strakes remain visible below the tail. */
-function farFoldedShell(hull: Solid, cabin: Solid) {
-  const folded = transform(hull, (p) => {
-    const nose = Math.max(0, (p.y - 2.49) / 0.31)
-    const rocker = Math.max(0, Math.min(1, (0.76 - p.z) / 0.32))
-    const back = Math.max(0, Math.min(1, (0.36 - p.y) / 2.8))
-    const tailFold = Math.max(0, (-p.y - 2.3) / 0.54) * Math.min(1, Math.max(0, (1.358 - p.z) / 0.65))
-    const y = p.y - 0.12 * nose + 0.18 * tailFold
-    const roof = p.y > 2.49 && Math.abs(p.z - frontZ(p.y)) < 0.001
-    return v(p.x, y, roof ? frontZ(y) : p.z + rocker * (0.068 + 0.075 * back))
-  })
-  const shell = steelShell(folded, cabin, [], false)
-  const archesFar: Solid[] = []
-  for (const side of [-1, 1])
+/** At silhouette distance Blender's collapse leaves broad folded panels. Build
+ * those spans directly from the roof planes, wheel openings and sill stations.
+ * The glass and light bars are added by distant() with their own materials. */
+function farFoldedShell(): Solid[] {
+  const panels: Solid = []
+  // Split twisted panels along their fold, retaining a flat normal on each half.
+  function panel(mat: string, outward: T.Vector3, ...corners: T.Vector3[]) {
+    for (let i = 2; i < corners.length; i++) {
+      const triangle = [corners[0], corners[i - 1], corners[i]]
+      const face = facet(triangle, mat)
+      if (face.plane.normal.dot(outward) < 0) {
+        face.pts.reverse()
+        face.plane.negate()
+      }
+      panels.push(face)
+    }
+  }
+  const up = v(0, 0, 1), ahead = v(0, 1, 0), behind = v(0, -1, 0), down = v(0, 0, -1)
+  const mirror = (p: T.Vector3) => v(-p.x, p.y, p.z)
+  function span(mat: string, normal: T.Vector3, a: T.Vector3, b: T.Vector3) {
+    panel(mat, normal, a, mirror(a), mirror(b), b)
+  }
+  const roofFront = (x: number, y: number) => v(x, y, frontZ(y))
+  const roofRear = (x: number, y: number) => v(x, y, deckZ(y))
+  const peak = roofFront(0.77, 0.39), deck = roofRear(0.78, -0.86)
+  const brow = roofFront(0.885, 2.665), shoulder = roofFront(1.016, 2.49)
+  const windshield = roofFront(0.915, 1.90), nose = v(0.966, 2.53, 0.51)
+  const tail = v(0.98, -2.84, 1.34), tailFoot = v(0.89, -2.61, 0.665)
+  const rearSill = v(0.93, arches[1].points.at(-1)![0], 0.59)
+  const rearHaunch = v(0.84, arches[1].points[0][0] - 0.08, 0.63)
+  const door = v(1.01, -0.07, 1.30), quarter = v(0.99, -1, 1.36)
+  const glassFront = v(0.965, 2.015, 1.195), glassRear = v(0.86, -0.94, 1.58)
+  const pillarTop = v(0.83, -0.12, deckZ(-0.12) - 0.045)
+  const noseFloor = v(0.54, 2.54, 0.50), floorFront = v(0.70, 1.1, 0.42)
+  const floorRear = v(0.70, -0.99, 0.45)
+  // The glazing dips to a V at the base of the windshield. Keep the hood
+  // below that edge and carry the narrow steel bridge across the roof peak.
+  const windshieldToe = roofFront(0, 2.0)
+  panel(steel, up, brow, mirror(brow), windshieldToe)
+  panel(steel, up, brow, windshieldToe, windshield)
+  panel(steel, up, mirror(brow), mirror(windshield), windshieldToe)
+  span(steel, up, peak, roofRear(0.745, 0.36))
+  span('CyberTonneau', up, deck, tail)
+  // Opposite ends of the lower folds meet different stations on the
+  // collapsed pan. Their diagonal crease breaks the broad bumper highlight.
+  panel(steel, ahead, nose, brow, mirror(brow))
+  panel(steel, ahead, nose, mirror(brow), mirror(noseFloor))
+  panel(steel, ahead, mirror(nose), mirror(noseFloor), mirror(brow))
+  const tailCorner = (side: number) => v(side * tailFoot.x, tailFoot.y - side * 0.135, tailFoot.z + side * 0.065)
+  panel(steel, behind, tail, mirror(tail), tailCorner(-1))
+  panel(steel, behind, tail, tailCorner(-1), tailCorner(1))
+  span(steel, down, noseFloor, floorFront)
+  span(steel, down, floorFront, floorRear)
+  span(steel, down, floorRear, rearHaunch)
+  panel(steel, down, rearHaunch, mirror(rearHaunch), tailCorner(-1), tailCorner(1))
+
+  // The cabin stays open under the separate panes. The deep dash and rear
+  // bulkhead give the glazing its dark backing without carving an inner hull.
+  const dash = v(0.96, 1.36, 0.87), seatFloor = v(0.85, -0.96, 0.47)
+  const footwell = v(0.51, dash.y, 0.525), dashLip = v(0.51, 1.55, 1.0)
+  span(interior, up, footwell, seatFloor)
+  span(interior, behind, dash, footwell)
+  span(interior, up, dashLip, dash)
+  span(interior, up, glassFront, dashLip)
+  span(interior, down, windshield, glassFront)
+  span(interior, ahead, seatFloor, glassRear)
+  for (const side of [-1, 1]) {
+    const flank = v(side, 0, 0)
+    // The sill on the right collapses into the floor at the front arch.
+    // The left retains the higher outer edge, changing the highlight for
+    // someone approaching the same fold from the other side.
+    const frontSill = v(0.875 - side * 0.085, arches[0].points[0][0], 0.475 - side * 0.065)
+    const frontFold = v(1.016 - side * 0.01, 1.10 + side * 0.04, 1.07 - side * 0.08)
+    const handed = (p: T.Vector3) => side > 0 ? p : mirror(p)
+    function sidePanel(mat: string, ...points: T.Vector3[]) {
+      panel(mat, mat === interior ? flank.clone().negate() : flank, ...points.map(handed))
+    }
+    sidePanel(steel, shoulder, brow, nose)
+    sidePanel(steel, windshield, brow, shoulder)
+    sidePanel(steel, peak, windshield, shoulder)
+    sidePanel(steel, peak, shoulder, glassFront)
+    sidePanel(steel, door, glassFront, shoulder, frontFold)
+    sidePanel(steel, door, frontFold, rearSill, quarter)
+    sidePanel(steel, frontFold, shoulder, nose, frontSill)
+    sidePanel(steel, frontFold, frontSill, rearSill)
+    sidePanel(steel, rearSill, frontSill, floorFront, floorRear)
+    sidePanel(steel, quarter, rearSill, rearHaunch, tail)
+    panel(steel, flank, handed(rearHaunch), tailCorner(side), handed(tail))
+    sidePanel(steel, tail, deck, peak)
+    sidePanel(steel, quarter, tail, glassRear)
+    const roofLip = v(0.79, 0.37, 1.75), backSill = v(0.95, -0.12, 1.34)
+    sidePanel(steel, glassFront, roofLip, peak)
+    sidePanel(steel, door, peak, pillarTop, backSill)
+    sidePanel(steel, glassRear, pillarTop, peak, tail)
+    sidePanel(steel, quarter, door, backSill)
+    sidePanel(steel, quarter, backSill, v(0.97, -0.9, 1.39))
+    sidePanel(clad, door, glassFront, v(0.93, -0.04, 1.34))
+    sidePanel(clad, peak, door, v(0.79, -0.07, pillarTop.z))
+    // The outer fender collapses against the steel on the left. At the
+    // opposite wheel its liner opens back from the outboard lip to the pan.
+    if (side > 0) sidePanel(liner, frontFold, frontSill, noseFloor, nose)
+    else sidePanel(steel, nose, frontSill, noseFloor)
+    sidePanel(liner, rearSill, floorRear, rearHaunch)
+    sidePanel(interior, footwell, dash, seatFloor)
+    sidePanel(interior, quarter, seatFloor, dash, glassFront)
+    sidePanel(interior, quarter, glassRear, seatFloor)
+    // Each wheel arch collapses to a single dark fold. The inner station
+    // turns behind the steel flank; only the outer shoulder breaks its outline.
     for (const { axle, points } of arches) {
       const fore = axle > 0
-      const y0 = points[0][0],
-        y1 = points[points.length - 1][0],
-        span = y1 - y0
-      const band = fore
-        ? [
-            [0, 0.54, 0.03],
-            [0.75, 0.89, 0.076],
-            [1, 1.04, 0.06]
-          ]
-        : [
-            [0, 0.85, 0.025],
-            [0.45, 0.82, 0.17],
-            [1, 0.64, 0.024]
-          ]
-      const sections = band.map(([t, z, thickness]) => {
-        const y = y0 + t * span
-        const x0 = surface(hull, 'x', v(0, y, z), true)
-        const flare = fore ? 0.005 + 0.08 * t : 0.018
-        return [
-          v(side * (x0 - 0.07), y, z),
-          v(side * (x0 + flare), y, z),
-          v(side * (x0 + flare), y, z + thickness),
-          v(side * (x0 - 0.07), y, z + thickness)
-        ]
-      })
-      archesFar.push(convex(sections.flat(), clad))
+      const root = fore ? v(1, points[0][0] - 0.06, 0.51) : v(0.98, points.at(-1)![0] + 0.04, 0.65)
+      const lip = fore ? v(1.10, axle + 0.47, 0.96) : v(1.09, axle - 0.025, 1.13)
+      const inner = fore ? v(0.77, axle - 0.13, 1.10) : v(0.92, points[0][0] + 0.04, 0.88)
+      const stations = [root, lip, inner].map(handed)
+      panel(clad, fore ? flank.clone().negate() : flank, ...stations)
     }
-  // Keep the separate sill and diffuser profiles; the near full-width
-  // bumpers collapse out of the far model around the retained lamp bars.
-  const sillTrim = [-1, 1].map((s) =>
-    convex(
-      [0.9, 1.005].flatMap((x) => [
-        v(s * x, 1.3, 0.34),
-        v(s * x, 1.3, 0.46),
-        v(s * x, -1.19, 0.397),
-        v(s * x, -1.19, 0.41)
-      ]),
-      clad
-    )
-  )
-  const diffuser = [-0.8, -0.4, 0, 0.4, 0.8].map((x) =>
-    prism(
-      [
-        [-2.3, 0.355],
-        [-2.732, 0.43],
-        [-2.732, 0.505]
-      ],
-      x - 0.011,
-      x + 0.011,
-      clad
-    )
-  )
-  const rearPan = prism(
-    [
-      [-2.22, 0.405],
-      [-2.65, 0.5],
-      [-2.7, 0.55],
-      [-2.48, 0.65],
-      [-2.22, 0.65]
-    ],
-    -0.68,
-    0.68,
-    clad
-  )
-  const chin = prism(
-    [
-      [2.44, 0.47],
-      [2.59, 0.5],
-      [2.71, 0.6],
-      [2.55, 0.63]
-    ],
-    -0.7,
-    0.7,
-    clad
-  )
-  const pillars: Solid = []
-  for (const side of [-1, 1]) {
-    const upper = (y: number) => deckZ(y) - 0.045
-    const points = [
-      [-0.04, 1.34],
-      [0.12, upper(0.12)],
-      [-0.2, upper(-0.2)]
-    ]
-    const p = points.map(([y, z]) => v(side * (surface(hull, 'x', v(0, y, z), true) + 0.001), y, z))
-    pillars.push(facet(side < 0 ? p.reverse() : p, steel))
+    const rocker = [v(0.95, rearSill.y, 0.4), v(0.955 - side * 0.015, frontSill.y, 0.34), v(0.96, frontSill.y, 0.46)]
+    panel(clad, v(-1, 0, 0), ...rocker.map(handed))
   }
-  const inner = shell.filter((f) => f.mat === interior || f.mat === liner)
-  return [
-    shell.filter((f) => f.mat !== interior && f.mat !== liner),
-    distantFacets(inner, 0.23),
-    ...archesFar,
-    ...sillTrim,
-    ...diffuser,
-    rearPan,
-    farBellyPlate(),
-    chin,
-    pillars
-  ]
+  const chin = v(0.925, 2.54, 0.465), chinTip = v(0.43, 2.735, 0.625)
+  span(clad, ahead, chin, chinTip)
+  const chinRear = v(0.52, 2.34, 0.59)
+  span(clad, down, chin, chinRear)
+  span(clad, up, chinTip, chinRear)
+  for (const side of [-1, 1]) {
+    const cap = [chin, chinTip, chinRear].map((p) => side > 0 ? p : mirror(p))
+    panel(clad, v(side, 0, 0), ...cap)
+  }
+  const panEdge = v(0.67, -2.75, 0.525)
+  const panTop = v(0.55, -2.22, 0.76), panFloor = v(0.54, -2.23, 0.41)
+  span(clad, behind, panEdge, panTop)
+  for (const side of [-1, 1]) {
+    const cap = [panEdge, panTop, panFloor].map((p) => side > 0 ? p : mirror(p))
+    panel(clad, v(side, 0, 0), ...cap)
+  }
+  span(clad, down, panEdge, panFloor)
+  for (const x of [-0.8, -0.4, 0, 0.4, 0.8]) {
+    for (const side of [-1, 1]) {
+      const edge = x + side * 0.006
+      panel(clad, v(side, 0, 0), v(edge, -2.32, 0.365), v(edge, -2.72, 0.41), v(edge, -2.73, 0.52))
+    }
+  }
+  return [panels, farBellyPlate()]
 }
 function distant(geometry: Solid[], hardware: readonly T.Group[], level: number) {
   const g = solidGroup('LOD' + level, geometry)
@@ -589,7 +587,7 @@ export function buildCyberHull(hardware: readonly T.Group[]): T.Group[] {
   const trim = solidGroup('LOD0_Cladding', cladding(hull, 0))
   const midTrim = cladding(rough, 1)
   const medium = distant([steelShell(rough, cabin, wells, false), ...midTrim], hardware, 1)
-  const farGeometry = farFoldedShell(rough, cabin)
+  const farGeometry = farFoldedShell()
   const far = distant(farGeometry, hardware, 2)
   return [skin, trim, medium, far]
 }
