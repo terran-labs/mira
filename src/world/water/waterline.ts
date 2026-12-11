@@ -9,7 +9,8 @@
  *
  * The meniscus has no light of its own (issue 278: it was unlit HDR white, a glowing bar at
  * night). It is a band several pixels wide, shaded with the liquid's colour as the lens sees it,
- * which follows daylight, with a faint lit lip on its air side. Lava's film glows as lava does.
+ * which follows daylight, with a faint lit lip on its air side. The scene remains visible
+ * through the water film. Lava's film glows as lava does.
  * The post chain softens the picture under the band where it runs (PostChain.ts).
  *
  * After surfacing, a brief draining wet film and aspect-corrected procedural drops run down the
@@ -20,7 +21,7 @@ import { surfacingDrops } from '../../../shared/previewParams'
 import { GatedViewportTexture, midPassCopyAllowed } from '../../core/midPassCopy'
 import * as T from 'three/webgpu'
 import {
-  abs, dot, float, floor, Fn, fract, If, mat3, max, mix, renderGroup, screenUV, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
+  abs, dot, float, floor, Fn, fract, If, mat3, max, mix, positionLocal, renderGroup, screenUV, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { liquidDaylightNode } from './daylight'
@@ -43,6 +44,8 @@ const FILM_BODY = 1
 const FILM_LIP = 1.12
 const FILM_LIP_SKY = 0.03
 const FILM_LIP_CAP = 0.8
+/** Maximal tint strength on the water film. A wet lens still transmits the scene behind it. */
+const WATER_FILM_ALPHA = 0.25
 /** Lava's film, as multiples of its glow: the cooler skin at the glass, and its hotter lip. */
 const LAVA_FILM_BODY = 0.6
 const LAVA_FILM_LIP = 0.9
@@ -273,19 +276,27 @@ export class Waterline {
     }
     const material = new T.MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false })
     material.fog = false
+    // The capture camera can widen the projection after update() fits the sheet (#563).
+    // Scale its vertices and the fitted liquid plane by the same render-time factor.
+    const viewScale = uniform(1).setGroup(renderGroup).onRenderUpdate(({ camera }) => {
+      const projectedHeight = this.tanHalfFov * Math.abs(camera?.projectionMatrix.elements[5] ?? 0)
+      return projectedHeight > 1e-4 ? 1 / projectedHeight : 1
+    })
+    material.positionNode = positionLocal.mul(vec3(viewScale, viewScale, 1))
     const behind = new GatedViewportTexture()
     behind.gate = renderer => this.previewFilm.value > 0 && midPassCopyAllowed() && renderer.getRenderTarget() !== null
     const refracting = uniform(0).setGroup(renderGroup).onRenderUpdate(({ renderer }) => renderer && behind.gate(renderer) ? 1 : 0)
 
     // Hoist view-constant waterline plane metrics and film colours to vertex varyings.
-    const gradV = vec2(this.plane.y, this.plane.z).length().max(1e-6)
+    const planeSlope = vec2(this.plane.y, this.plane.z).mul(viewScale)
+    const gradV = planeSlope.length().max(1e-6)
     const invGradV = float(1).div(gradV).toVar()
     const nearV = invHermite(abs(this.plane.x).mul(invGradV), 0.9, 1 / 0.3).mul(this.crossing).toVar()
     const notSeaV = float(1).sub(lensNearSea)
     const filmNearV = mix(nearV, float(1), lensNearSea)
     const vPlaneMeta = vec4(invGradV, nearV, filmNearV, notSeaV).toVarying('vWlPlaneMeta')
     const sVert = uv().mul(2).sub(1)
-    const vSigned = this.plane.x.add(this.plane.y.mul(sVert.x)).add(this.plane.z.mul(sVert.y)).mul(invGradV).toVarying('vWlSigned')
+    const vSigned = this.plane.x.add(dot(planeSlope, sVert)).mul(invGradV).toVarying('vWlSigned')
     const waterLipV = this.tint.mul(FILM_LIP).add(vec3(0.8, 0.9, 1).mul(liquidDaylightNode).mul(FILM_LIP_SKY)).min(vec3(FILM_LIP_CAP))
     const vFilmBody = mix(this.tint.mul(FILM_BODY), this.tint.mul(LAVA_FILM_BODY), this.lava).toVarying('vWlFilmBody')
     const vFilmLip = mix(waterLipV, this.tint.mul(LAVA_FILM_LIP), this.lava).toVarying('vWlFilmLip')
@@ -330,7 +341,8 @@ export class Waterline {
             })
             const film = meniscusProfile(surfPx, meniscusWidthNode)
             lineColour.assign(mix(vFilmBody, vFilmLip, film.sheen))
-            lineAlpha.assign(film.shade.mul(meniscusOpacityNode).mul(vPlaneMeta.z))
+            const filmStrength = mix(float(WATER_FILM_ALPHA), float(1), this.lava)
+            lineAlpha.assign(film.shade.mul(meniscusOpacityNode).mul(vPlaneMeta.z).mul(filmStrength))
           })
 
           const dropColOut = vec3(0).toVar()
