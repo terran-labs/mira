@@ -74,6 +74,12 @@ const invHermite = (x: N, lo: N, invSpan: N): N => float(1).sub(hermite(x, lo, i
 
 /** Most a thin layer (mid or cirrus) hides of what is behind it: the sun shows through as a veiled disc. */
 export const THIN_LAYER_CAP = 0.45
+/**
+ * Where a thin layer (mid or cirrus) lets go on the planet's far side, as the angle round the
+ * planet from the point under the camera: whole to 100 degrees, gone by 126 (issue 556). Past
+ * about 90 degrees tilePlace's map is stretched by angle / sin(angle), and at 180 it is a point.
+ */
+export const FAR_SIDE_COS_FROM = Math.cos(100 * Math.PI / 180), FAR_SIDE_COS_TO = Math.cos(126 * Math.PI / 180)
 
 /** A folded octave averages lower than a plain one; this much is added back so coverage holds. */
 const FOLD_LIFT = 0.05
@@ -1002,6 +1008,16 @@ export function cloudVolumeStrata(
       const overPlanet = float(1).toVar()
       If(invR.greaterThan(0).and(origin.y.greaterThan(altitude)), () => {
         overPlanet.assign(hermite(planetShareFrom(direction, relSq, b), 0, 1 / 0.06))
+      })
+      // Seen from under the shell of a small planet, a sight line past the planet's edge meets the
+      // layer on the far side. tilePlace lays the shell on the tile round the camera by angle, and
+      // that map gathers to a point at the camera's antipode, where the streaks wrapped into
+      // concentric rings over the jet's sunrise climb (issue 556). The layer lets go there: from
+      // FAR_SIDE_FROM to FAR_SIDE_TO of the way round. From above, the far side is behind the planet.
+      If(invR.greaterThan(0), () => {
+        const radial = point.sub(centre)
+        const cosRound = radial.y.mul(inverseSqrt(dot(radial, radial).max(1e-8)))
+        overPlanet.mulAssign(hermite(cosRound, FAR_SIDE_COS_TO, 1 / (FAR_SIDE_COS_FROM - FAR_SIDE_COS_TO)))
       })
       const alpha = float(1).sub(exp(tau.div(across.max(0.3)).negate())).mul(seen).mul(hermite(across, 0.04, 1 / 0.18)).mul(overPlanet).min(THIN_LAYER_CAP).toVar()
       // Skip Henyey-Greenstein scattering, 2x exp(), ambient, and haze mix on zero-alpha limb/space pixels.

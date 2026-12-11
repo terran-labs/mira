@@ -311,7 +311,7 @@ export interface AtmoState {
 }
 
 export function createAtmoState(): AtmoState {
-  return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1, local: 0, dust: createDustOptics(), daylight: { strength: 0, from: 0.4, to: 0.8 } }
+  return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1, local: 0, dust: createDustOptics(), daylight: { strength: 0, from: 0.2, to: 0.8 } }
 }
 
 interface AtmoCacheKey {

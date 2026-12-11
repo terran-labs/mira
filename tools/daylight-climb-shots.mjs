@@ -6,6 +6,7 @@
  * not a check.
  *
  *   tools/heavy.sh node tools/daylight-climb-shots.mjs /tmp/out [--desktop|--phone] [--tag=name] [--no-sweep] [--set=id=value] [--query=a=b]
+ *     [--at=x,z] [--heights=a,b] [--pitches=a,b] [--face=dx,dz] [--fov=deg]
  *
  * Serves this checkout with a private vite cache and stops it when done. Writes PNGs and
  * report.json (per frame: height, sun elevation, the air left at the camera, star gains and
@@ -26,12 +27,19 @@ const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, heigh
 setTimeout(() => { console.log('daylight-climb-shots: deadline reached, giving up'); process.exit(2) }, 40 * 60 * 1000).unref()
 
 // The film's pose (tools/scenes/cinema/w50/18b-cold-open-sunrise.json on cinema/scenes-w50-sky).
-const X = 640, Z = 845, TIME = 23.8
+// --at=x,z --heights=a,b --pitches=a,b move the stills (cold open 18d: --at=645,2156 --heights=500,520,536 --pitches=6,35,88).
+const list = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3).split(',').map(Number) ?? fallback
+const [X, Z] = list('at', [640, 845]), TIME = 23.8
+// The film's clock (scene epochMs 1796774400000), so the sun's season is the same in every run.
+const EPOCH = 1796774400
 // Heights for stills: ground, the film's blue, black and dark reports, the shell top, orbit.
-const STILLS = [0, 300, 420, 520, 650, 900, 1600]
+const STILLS = list('heights', [0, 300, 420, 520, 650, 900, 1600])
 // Report which settings were live.
 const WATCH = ['sky.upperDaylight', 'sky.upperDaylightFrom', 'sky.upperDaylightTo', 'sky.planetaryAtmo', 'sky.orbitalTerminator']
-const PITCHES = [6, 35]
+const PITCHES = list('pitches', [6, 35])
+// --face=dx,dz looks along a fixed ground bearing instead of the sun's (cold open 18d flies heading 0: --face=0,-1).
+const FACE = list('face', null)
+const [FOV] = list('fov', [50])
 const SWEEP = Array.from({ length: 57 }, (_, i) => 200 + i * 25) // 200 to 1600 m
 
 await mkdir(out, { recursive: true })
@@ -48,16 +56,18 @@ const ticks = async (page, n) => {
 const helpers = async () => {
   const s = window.mira, V = s.game.camera.position.constructor
   window.atmoMod = await import('/src/world/sky/planetaryAtmo.ts')
+  window.dayMod = await import('/src/world/sky/dayCycle.ts')
+  window.pinClock = epoch => window.dayMod.setDayClock(() => epoch)
   window.hideUi = () => {
     const canvas = document.querySelector('canvas')
     for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
   }
   window.skyMesh = () => { let sky = null; s.game.scene.traverse(o => { if (o.sunDirection?.value && o.cloudCoverage) sky = o }); return sky }
   window.sunNow = () => { const d = window.skyMesh().sunDirection.value, l = Math.hypot(d.x, d.z) || 1; return [d.x / l, d.z / l, d.y] }
-  window.pose = (x, y, z, pitchDeg) => {
-    const [bx, bz] = window.sunNow(), p = pitchDeg * Math.PI / 180
+  window.pose = (x, y, z, pitchDeg, face, fov = 50) => {
+    const [bx, bz] = face ? [face[0] / Math.hypot(...face), face[1] / Math.hypot(...face)] : window.sunNow(), p = pitchDeg * Math.PI / 180
     const eye = new V(x, y, z)
-    s.camera.setCinematicPose(eye, new V(x + bx * Math.cos(p) * 1000, y + Math.sin(p) * 1000, z + bz * Math.cos(p) * 1000), 50)
+    s.camera.setCinematicPose(eye, new V(x + bx * Math.cos(p) * 1000, y + Math.sin(p) * 1000, z + bz * Math.cos(p) * 1000), fov)
     s.game.input.external.brakes = true
   }
   window.state = () => {
@@ -66,7 +76,7 @@ const helpers = async () => {
       y: +s.game.camera.position.y.toFixed(1), sunDeg: +(Math.asin(sun[2]) * 180 / Math.PI).toFixed(2),
       air: +a.air.toFixed(4), shell: a.height, starGain: +a.starGain.toFixed(4),
       daylightStarGain: +(sky.daylightStarGain?.value ?? NaN).toFixed(4), starFieldGain: +(sky.starFieldGain?.value ?? NaN).toFixed(4),
-      exposure: +s.game.renderer.toneMappingExposure.toFixed(3), level: s.game.quality.governor.level, lift: +a.daylightLift.toFixed(3),
+      exposure: +s.game.renderer.toneMappingExposure.toFixed(3), level: s.game.quality.governor.level, lift: +(a.daylightLift ?? 0).toFixed(3),
     }
   }
 }
@@ -105,10 +115,12 @@ try {
       window.hideUi()
     }, { TIME, sets })
     await ticks(page, 30)
+    await page.evaluate(e => window.pinClock(e), EPOCH)
     const backend = await page.evaluate(() => window.mira.game.backend)
     for (const h of STILLS) for (const pitch of PITCHES) {
+      await page.evaluate(e => window.pinClock(e), EPOCH)
       const y = h === 0 ? await page.evaluate(({ X, Z }) => Math.max(window.mira.terrain.heightAt(X, Z), 0) + 30, { X, Z }) : h
-      await page.evaluate(({ X, y, Z, pitch }) => window.pose(X, y, Z, pitch), { X, y, Z, pitch })
+      await page.evaluate(({ X, y, Z, pitch, FACE, FOV }) => window.pose(X, y, Z, pitch, FACE, FOV), { X, y, Z, pitch, FACE, FOV })
       await ticks(page, 150)
       const file = `${tag}-${size}-y${h}-p${pitch}.png`
       const png = await page.screenshot({ path: `${out}/${file}` })
@@ -117,7 +129,7 @@ try {
     }
     if (sweep && size === 'desktop') {
       for (const y of SWEEP) {
-        await page.evaluate(({ X, y, Z }) => window.pose(X, y, Z, 20), { X, y, Z })
+        await page.evaluate(({ X, y, Z, EPOCH }) => { window.pinClock(EPOCH); window.pose(X, y, Z, 20) }, { X, y, Z, EPOCH })
         await ticks(page, 45)
         const png = await page.screenshot()
         const row = { kind: 'sweep', size, backend, y, ...(await page.evaluate(() => window.state())), sky: await skyStats(png), errors: errors.splice(0) }
