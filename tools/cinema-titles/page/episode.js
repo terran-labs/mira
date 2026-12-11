@@ -1,6 +1,6 @@
 // The weekly video's titles, as the owner chose them on 11 December 2026: the opening line, feature
 // lines and sung lines in style C (Signal: condensed capitals that cut in on the beat with a short
-// punch of scale and light), and the closing card in style A (Letter: the wordmark draws on, the
+// punch of scale and light), and the closing card in style A (Letter: the wordmark fades in, the
 // words come into focus). No name on screen. Nothing slides: motion is opacity, focus, scale about a
 // word's own centre and light.
 //
@@ -497,12 +497,13 @@ function poseSignal(it, t) {
   it.box.style.setProperty('--scrim', gone ? '0' : it.item.kind === 'opening' ? String(easeOut(ramp(local, 0, WM_IN * 0.7))) : '1')
 }
 
-// A, Letter, for the closing card: the wordmark draws on, the closing words come into focus a
+// A, Letter, for the closing card: the wordmark fades in, the closing words come into focus a
 // quarter beat apart, then the small line and the domain. It stays to the end of the cut.
 function poseLetterEnd(it, local) {
   const beat = MODEL.beat
-  it.wm.path.style.strokeDashoffset = String(it.wm.len * (1 - easeOut(ramp(local, 0.05, 1.1))))
-  it.wm.path.style.fillOpacity = String(easeOut(ramp(local, 0.9, 0.6)))
+  // The wordmark fades in whole, no outline drawn first (the owner, 11 December 2026: "just fade it in").
+  it.wm.path.style.strokeDashoffset = '0'; it.wm.path.style.fillOpacity = '1'
+  it.wm.svg.style.opacity = String(easeOut(ramp(local, 0.05, 0.9)))
   const step = Math.max(beat / 4, 0.12)
   it.words.forEach((w, i) => {
     const x = easeOut(ramp(local, 0.6 + i * step, 0.55))

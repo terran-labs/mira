@@ -4,7 +4,7 @@ The words on screen in each weekly episode, made from one JSON file per episode.
 choices (10 and 11 December 2026): the most playful copy (COPY.md Set 3, the default in
 `copy/set3.json`), his name only in the closing card's credit, the opening line and feature lines in style C (Signal:
 condensed capitals that cut in on the beat with a short punch of scale and light), and the
-closing card in style A (Letter: the wordmark draws on and the words come into focus). Nothing
+closing card in style A (Letter: the wordmark fades in and the words come into focus). Nothing
 slides. The voice is in VOICE.md; the plan is PROPOSAL.md.
 
 ## The command
