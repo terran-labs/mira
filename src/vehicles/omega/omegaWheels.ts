@@ -19,6 +19,7 @@
  * one instanced draw a material. Track pods keep the shapes here, whose belt runs link by link.
  */
 import * as T from 'three/webgpu'
+import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
 import { Batch, craftMaterial, disposeCraft } from './craftKit'
 import { OMEGA, OMEGA_COLOURS } from './omegaBody'
 import type { OmegaRunningGear } from './omegaChassis'
@@ -27,6 +28,39 @@ import {
   TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
   mountTrackPodCorner, updateTrackPodAnim, type TrackPodHandle,
 } from '../trackPod'
+
+interface WheelSurface {
+  role: string
+  geometry: T.BufferGeometry
+}
+
+const wheelTemplates = new WeakMap<T.Object3D, Map<string, WheelSurface[]>>()
+
+function wheelSurfaces(node: T.Object3D, width: number, fitWidth: boolean): WheelSurface[] {
+  let variants = wheelTemplates.get(node)
+  const key = `${fitWidth ? "fit" : "stock"}:${width}`
+  const cached = variants?.get(key)
+  if (cached) return cached
+
+  const baked = bakeGlbNode(node, null, 'omega-wheel')
+  const radialScale = OMEGA.wheelRadius / outerRadius(baked)
+  let axialScale = 1 / width
+  if (fitWidth) {
+    const box = new T.Box3().setFromObject(baked)
+    const measured = box.max.x - box.min.x
+    if (measured > 1e-4) axialScale = OMEGA.wheelWidth / measured
+  }
+  const surfaces: WheelSurface[] = []
+  for (const mesh of baked.children) {
+    if (mesh instanceof T.Mesh) surfaces.push({
+      role: mesh.material.name,
+      geometry: mesh.geometry.scale(axialScale, radialScale, radialScale),
+    })
+  }
+  if (!variants) wheelTemplates.set(node, variants = new Map())
+  variants.set(key, surfaces)
+  return surfaces
+}
 
 /** A pod's belt runs round these three centres (z along the body, y up from the hub), at POD_CORNER. */
 const POD_CENTRES: readonly (readonly [number, number])[] = [[0, 0.02], [-0.5, -0.34], [0.5, -0.34]]
@@ -104,7 +138,7 @@ export class OmegaWheels {
   /** The sculpted wheel is a left-hand one (hub face toward -X): right-hand instances turn half round. */
   private mirrored = false
   private treadProfile?: Map<number, number>
-  /** Shared GLB Mattracks pod handles when mounted in place of the headless fallback links. */
+  /** Shared track pod handles when mounted in place of the headless fallback links. */
   private readonly glbPods: TrackPodHandle[] = []
   private readonly ownedPodGeos: T.BufferGeometry[] = []
   private static readonly X = new T.Vector3(1, 0, 0)
@@ -236,7 +270,7 @@ export class OmegaWheels {
   }
 
   /**
-   * Mount the shared GLB track pod (/models/vehicles/cyber-wheel-track.glb) in place of the
+   * Mount the generated track pod in place of the
    * headless fallback links so Cyber and Omega run identical industrial Mattracks pods with
    * spinning Track_Sprocket and scrolling Track_Belt. Call with showroom detached.
    */
@@ -249,7 +283,7 @@ export class OmegaWheels {
     if (this.gear !== 'tracks' || this.glbPods.length > 0) return
     for (const mesh of this.meshes) {
       mesh.removeFromParent()
-      mesh.geometry.dispose()
+      releaseVehicleGeometry(mesh.geometry)
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
       mesh.dispose()
     }
@@ -282,30 +316,20 @@ export class OmegaWheels {
    */
   adoptGlb(node: T.Object3D, width: number, map: (name: string) => T.Material, replace = false): void {
     if (this.gear === 'tracks' || (this.mirrored && !replace)) return
-    const baked = bakeGlbNode(node, map, this.object.name)
-    const k = OMEGA.wheelRadius / outerRadius(baked)
-    let sx = 1 / width
-    if (replace) {
-      const box = new T.Box3().setFromObject(baked)
-      const bakedWidth = box.max.x - box.min.x
-      if (bakedWidth > 1e-4) sx = OMEGA.wheelWidth / bakedWidth
-    }
-    const normal = new T.Matrix4().makeScale(sx, k, k)
+    const surfaces = wheelSurfaces(node, width, replace)
     const keepSharedMaterials = this.mirrored
     for (const mesh of this.meshes) {
       mesh.removeFromParent()
-      mesh.geometry.dispose()
+      releaseVehicleGeometry(mesh.geometry)
       if (!keepSharedMaterials) {
         for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
       }
       mesh.dispose()
     }
     this.meshes.length = 0
-    for (const part of [...baked.children]) {
-      if (!(part instanceof T.Mesh)) continue
-      part.geometry.applyMatrix4(normal)
-      const mesh = new T.InstancedMesh(part.geometry, part.material, this.count)
-      mesh.name = part.name
+    for (const { geometry, role } of surfaces) {
+      const mesh = new T.InstancedMesh(retainVehicleGeometry(geometry), map(role), this.count)
+      mesh.name = `${this.object.name}:${role}`
       mesh.castShadow = mesh.receiveShadow = true
       mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)
       this.meshes.push(mesh)
@@ -336,7 +360,9 @@ export class OmegaWheels {
 
   dispose(): { geometries: number; materials: number } {
     for (const mesh of this.meshes) mesh.dispose()
-    for (const geo of this.ownedPodGeos) geo.dispose()
+    // Body materials belong to OmegaBody. Each pod corner retained its own geometry reference.
+    for (const pod of this.glbPods) pod.root.removeFromParent()
+    for (const geo of this.ownedPodGeos) releaseVehicleGeometry(geo)
     this.ownedPodGeos.length = 0
     this.glbPods.length = 0
     return disposeCraft(this.object)

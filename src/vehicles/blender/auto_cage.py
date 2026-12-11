@@ -25,7 +25,7 @@ import bpy
 import bmesh
 from mathutils import Matrix, Vector
 
-MAX_GLB_BYTES = 1024 * 1024  # 1.0 MiB blocking per-GLB ceiling (AGENTS.md)
+MAX_GLB_BYTES = 1024 * 1024  # Default budget for an authored GLB export
 
 
 def _to_vec3(p: Sequence[float] | Vector) -> Vector:
@@ -591,7 +591,7 @@ def export_glb_bundle(
 ) -> GlbExportStat:
     """
     Export a selected set of Blender objects to a single binary `.glb` in Mira's Y-up frame,
-    computing exact raw + gzip byte sizes and checking the blocking `<= 1.0 MiB` per-GLB gate.
+    computing exact raw + gzip byte sizes and checking the authoring export budget.
     """
     path = Path(out_path)
     path.parent.mkdir(parents=True, exist_ok=True)

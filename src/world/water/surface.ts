@@ -42,6 +42,7 @@ import {
 import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveFactor, curveInverseRadius, horizonMeltWidth } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
+import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, undersideHaze, waterlineProbe } from './drawnSurface'
@@ -54,6 +55,7 @@ import { useWaterLighting } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
+import { horizonWaterUniform } from '../weather/horizonBlend'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
 import { enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
@@ -82,6 +84,7 @@ export interface WaterSurface {
   update(level: number): void
   /** The bed under the water, from `buildBedTexture`: depth per pixel, not per sea vertex. */
   setBed(bed: WaterBed): void
+  setIceLine(line: number): void
   /** The sky reflection capture. Mirrored at full strength, not at the scene's subdued fill. */
   setEnvironment(texture: THREE.Texture | null): void
   /** Direction toward the active directional light (sun/moon) and its linear radiance. */
@@ -398,7 +401,7 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
   m.setupFog = function waterFog(builder, output) {
     if (!builder.fogNode) return base.call(this, builder, output)
     const viewDist = precomputedViewDist ?? positionView.length()
-    const share = mix(float(WATER_HAZE.near), float(1), hermite(viewDist, WATER_HAZE.from, 1 / (WATER_HAZE.to - WATER_HAZE.from)))
+    const share = mix(horizonWaterUniform.x, float(1), hermite(viewDist, WATER_HAZE.from, 1 / (WATER_HAZE.to - WATER_HAZE.from)))
     // The medium this pixel is seen from (drawnSurface.ts): per pixel at the sea's surface.
     const inWater = mediumHere(cameraInWaterNode, 1)
     const keep = float(1).sub(share).mul(float(1).sub(inWater))
@@ -411,13 +414,14 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
     // A small world's tangent can be much closer than the haze's distance scale, so the sea melts into
     // the horizon's haze by its own geometry: over the last quarter of the way to its horizon, whatever
     // the camera's height.
+    const meltWidth = () => horizonMeltWidth(positionWorld, cameraPosition).mul(horizonWaterUniform.w)
     const evalTangent = () => (typeof sea === 'boolean'
-      ? (sea ? float(1).sub(smoothstep(0, horizonMeltWidth(positionWorld, cameraPosition), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
+      ? (sea ? float(1).sub(smoothstep(0, meltWidth(), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
         .mul(hermite(viewDist, 12, 1 / 68)) : float(0))
       : Fn(() => {
         const out = float(0).toVar()
         If(sea.greaterThan(0.5), () => {
-          out.assign(float(1).sub(smoothstep(0, horizonMeltWidth(positionWorld, cameraPosition), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
+          out.assign(float(1).sub(smoothstep(0, meltWidth(), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
             .mul(hermite(viewDist, 12, 1 / 68)))
         })
         return out
@@ -425,11 +429,18 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
     // Fast single-scope path: evaluates air fog + fog banks ONCE and shares them between the
     // water's eased haze curve and the underwater overlay (saves ~35 KB WGSL and 2x fog work/px).
     if (layers.evalInScope) {
-      const composeAbove = (seenRgb: N, L: { hazeColor: N; hazeFactor: N; bankColor: N; bankFactor: N; hasBanks: boolean }) => {
+      const composeAbove = (seenRgb: N, L: { hazeColor: N; hazeFactor: N; skyHorizonColor: N; bankColor: N; bankFactor: N; hasBanks: boolean }) => {
         const hazed = mix(seenRgb, L.hazeColor, L.hazeFactor)
         const eased = mix(hazed, plain.rgb, keep)
-        const horizon = mix(eased, L.hazeColor, evalTangent())
-        return L.hasBanks ? mix(horizon, L.bankColor, L.bankFactor) : horizon
+        const tang = evalTangent().toVar()
+        const skyBlend = horizonWaterUniform.z
+        const horizonTarget = mix(L.hazeColor, L.skyHorizonColor, skyBlend)
+        const horizon = mix(eased, horizonTarget, tang)
+        if (!L.hasBanks) return horizon
+        // Ease fog-bank washout on near water so nearby sea stays vivid while coastal/far banks stay natural (#559).
+        const bankScale = float(1).sub(keep.mul(horizonWaterUniform.y))
+        const bankEff = L.bankFactor.mul(bankScale).mul(float(1).sub(tang.mul(skyBlend)))
+        return mix(horizon, L.bankColor, bankEff)
       }
       const composer = waterFogComposerOf(builder.fogNode)
       if (composer) {
@@ -946,6 +957,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   const sunPathParams = uniform(computeSunPathParams(sunDir.value.y, sunLightCol.value, new THREE.Vector4())).setGroup(renderGroup)
   const sunPathStrength = uniform(waterSunPath.value).setGroup(renderGroup).onRenderUpdate(() => waterSunPath.value)
+  const inlandIce = uniform(new THREE.Vector2(0, 0)).setGroup(renderGroup)
   // Vertex: unified swell and detail displacement for Ocean ('sea') and Inland water ('river').
   // Uniform-branching clipmap vs mesh geometry inside one vertex shader lets Ocean and Inland water
   // share ONE compiled 166 KB GPURenderPipeline instead of compiling two separate PowerVR pipelines.
@@ -1027,6 +1039,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           })
         })
         lift.assign(baseLift.add(surfLift))
+      })
+      If(inlandIce.x.greaterThan(0.5).and(uIsSea.not()), () => {
+        lift.mulAssign(smoothstep(0, ICE_WAVE_BLEND, inlandIce.y.sub(baseY)))
       })
       return basePos.add(vec3(0, lift, 0))
     })()
@@ -1906,6 +1921,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)
     },
+    setIceLine(line: number) { inlandIce.value.set(Number.isFinite(line) ? 1 : 0, Number.isFinite(line) ? line : 0) },
     setEnvironment(texture: THREE.Texture | null) {
       material.envMapIntensity = waterReflection.value
       if (material.envMap === texture) return

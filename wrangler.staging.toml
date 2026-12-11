@@ -10,7 +10,7 @@ preview_urls = false
 [assets]
 directory = "./dist"
 binding = "ASSETS"
-run_worker_first = ["/ws", "/status", "/presence", "/", "/index.html", "/build.json", "/models/*", "/v/*", "/webgpu-present-test.html", "/assets/creation-*", "/e", "/overflow"]
+run_worker_first = ["/ws", "/status", "/presence", "/", "/index.html", "/build.json", "/models/*", "/brand/mira3-apple-touch-icon.png", "/brand/mira3-icon-192.png", "/brand/mira3-icon-512.png", "/brand/mira3-icon-maskable-512.png", "/v/*", "/webgpu-present-test.html", "/assets/creation-*", "/e", "/overflow"]
 
 # Launch analytics (server/analytics.ts): rows written by the room objects, the registry and
 # POST /e into Workers Analytics Engine. The dataset is created on the first write. Query it

@@ -35,6 +35,7 @@ import { cavernPass } from './caves/cavernLayout'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
+import { graniteBench } from './alpineGranite'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
 
@@ -745,9 +746,10 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   const radius = v.radius * (1 + v.gentleStretch * gentle)
   const t = r / radius
   let volcanic = 0
+  const granite = s.kind === KIND_ALPINE && s.alpineGranite === 1
   if (L.massif) {
     if (r < v.radius * 1.3) {
-      h += massifRelief(L, x, localZ, s.roughness)
+      h += massifRelief(L, x, localZ, s.roughness, granite, h)
       volcanic = smoothstep(1, 0.45, t)
     }
   } else if (t < 1) {
@@ -831,8 +833,13 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
         }
         // A cliff base from the mask edge, then the peaks on top.
         const base = s.kind === KIND_ALPINE ? 0.12 : 0.34
-        const body = base * smoothstep(0, 0.6, mask) + (1 - base) * relief * mask
-        h += s.mesaHeight * body * (0.75 + 0.45 * smoothstep(-0.2, 0.6, m))
+        const scale = 0.75 + 0.45 * smoothstep(-0.2, 0.6, m)
+        let body = base * smoothstep(0, 0.6, mask) + (1 - base) * relief * mask
+        if (granite) {
+          const exposure = smoothstep(0.12, 0.28, body) * smoothstep(0.52, 0.86, mask)
+          body = graniteBench(body, m, exposure, x, h + s.mesaHeight * body * scale, z)
+        }
+        h += s.mesaHeight * body * scale
         if (mask * 0.35 > volcanic) volcanic = mask * 0.35
       }
     }

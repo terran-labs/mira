@@ -22,11 +22,11 @@ const ALLOWED = new Map<string, string>([
   // dashboard/assets/mira-logo.svg since the rename, from tools/brand/generate.ts.)
   ['dashboard/assets/terran-labs-logo.png', 'Orchestrator'],
   ['dashboard/assets/terran-labs-wordmark.png', 'Orchestrator'],
-  // The active mira3 install icon set (legacy sets and static mira3-share.png purged in #476).
-  ['public/brand/mira3-apple-touch-icon.png', 'UX'],
-  ['public/brand/mira3-icon-192.png', 'UX'],
-  ['public/brand/mira3-icon-512.png', 'UX'],
-  ['public/brand/mira3-icon-maskable-512.png', 'UX'],
+  // Original reference renders for the platform icons and native desktop builds.
+  ['tools/brand/originals/mira3-apple-touch-icon.png', 'UX'],
+  ['tools/brand/originals/mira3-icon-192.png', 'UX'],
+  ['tools/brand/originals/mira3-icon-512.png', 'UX'],
+  ['tools/brand/originals/mira3-icon-maskable-512.png', 'UX'],
 ])
 /** The list may never be longer than it was on the day it was written. */
 const CEILING = 6

@@ -10,6 +10,8 @@ Last reviewed: 2026-12-04. This is a living document (`AGENTS.md`, Living docume
 
 Give the central mountain a silhouette and a road suited to its biome. On volcanic worlds, break the caldera wall so lava can reach the sea. Alpine climbs should reveal the saddle between unequal peaks. Mesa roads should follow the gorge and its rim. Leave broad faces untouched by the road. Owner direction, 5 December 2026, issue #318.
 
+Keep Alpine's visible banded rhythm from the valley to the summit. Group broad, curved exfoliation sheets and let individual sheets terminate against oblique fracture joints. Leave broad faces of lighter, varied granite between the groups. Step ledges where the relief supports them, and let some summit shoulders taper. Preserve driveable grades, legible relief in shade and shelf snow above the snow line. Owner direction, 10 December 2026, issue #572.
+
 On every screen, the loading point opens into the sun at the center of the lobby. At rest, center the Mira wordmark vertically between the top safe area and the top of the outer orbit. Owner direction, 5 December 2026, issue #321.
 
 Entering the lobby Sun takes the player through soft plasma and a golden-white corona into The Forge. Keep the stage warm and alabaster, with a faint ground reflection beneath each specimen. Reduced motion uses a brief crossfade. Owner direction, 6 December 2026, issues #394 and #395. The owner named this space The Forge on 7 December 2026 (#418).
@@ -25,6 +27,7 @@ The round planet keeps its spherical terrain from the ground to orbit. Vehicles,
 - A monument rewards someone who lingers inside it. Its answer can lift the vehicle, shift its colours, reveal an X-ray view or call down lightning and thunder. Leave the player free to drive out (owner direction, 5 December 2026, #339).
 
 - **Intentional sharp angles:** Constructed alien/sci-fi monoliths (`monumentShapes.ts`), launch ramps and bridges (`architectureShapes.ts`), pads (`MaterializationPad.ts`), and starship/gate wrecks (`sunkenStructures.ts`) intentionally wear sharp bevelled geometry, dark basalt or obsidian plating, machined joints, and restrained glowing accent inlays.
+- **Primary arrival court (owner, 10 December 2026, #567):** Keep the materialization pad in an open court with a clear forward vista and several independent ground exits. Separate pavilions and biosphere decks flank the court. Drivers can take the ramps and bridges, including a spur to the outlying stepped lookout.
 - **No floating or harsh seams:** Every structure must integrate with the terrain underneath and around it physically (site grading/aprons), collider-wise (buried lead-in wedges with zero snagging lips), and visually (ground-creep moss, silt, or dust blending into local soil and rock shaders, plus feathered groundcover clearing).
 
 ## 3. Natural Rocks, Boulders, Cobbles, Arches, and Mountains

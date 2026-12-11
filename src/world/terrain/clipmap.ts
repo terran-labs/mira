@@ -19,6 +19,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   const group = new T.Group()
   group.name = 'terrain-clipmap'
   const sampler = new HeightSampler(data)
+  field.setCavity(terrainCavityAO.value > 0.5)
   field.update(data)
   const lattice = createClipmapLattice()
   const rings: T.Mesh[] = []

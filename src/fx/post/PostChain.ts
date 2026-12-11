@@ -379,6 +379,19 @@ export interface SunSource {
 /** three's tone mapping constants for post.toneMap 0, 1, 2. */
 const TONE_MAPS = [THREE.ACESFilmicToneMapping, THREE.AgXToneMapping, THREE.NeutralToneMapping]
 
+export function postDisplayMapping(hdr: N, toneMap: THREE.ToneMapping, renderer: Pick<THREE.WebGPURenderer, 'outputColorSpace'>): N {
+  // RenderPipeline switches the renderer to linear output while compiling and drawing this pass.
+  const outputColorSpace = renderer.outputColorSpace
+  const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && outputColorSpace === THREE.SRGBColorSpace
+  return Fn((_: unknown[], builder: N) => {
+    if (useF16Aces && useShaderF16(builder)) {
+      enableF16(builder)
+      return vec4(acesToSrgbF16({ rawIn: hdr, exposure: toneMappingExposure }) as N, float(1))
+    }
+    return renderOutput(vec4(hdr, 1), toneMap, outputColorSpace)
+  })()
+}
+
 /** Fully resolved preset values, including player overrides. Undefined falls back to the live value. */
 export interface PostGraphPreset {
   shed?: boolean
@@ -697,8 +710,9 @@ export class PostChain {
   }
   /** The drawn graph's scene pass sample count (0 under temporal AA), or null before one is built. */
   sceneSamples(): number | null { return this.built?.scenePass?.renderTarget?.samples ?? null }
+  drawnSceneTarget() { return this.drewGraph ? this.built?.scenePass?.renderTarget ?? null : null }
   /** The scene pass colour this frame's graph drew, or null when the frame did not go through a graph (?frameProbe=1, core/frameProbe.ts). */
-  drawnSceneTexture(): THREE.Texture | null { return this.drewGraph ? (this.built?.scenePass as { renderTarget?: { texture?: THREE.Texture } } | null)?.renderTarget?.texture ?? null : null }
+  drawnSceneTexture(): THREE.Texture | null { return this.drawnSceneTarget()?.texture ?? null }
   /** The graph used for the live scene, excluding parked and warm-up graphs. */
   get activeGraphKey(): string { return this.drewGraph && this.built ? this.built.key : 'off' }
   /** The actual scene-pass identity used to prepare vehicles. Direct draws use the renderer itself. */
@@ -2944,15 +2958,7 @@ export class PostChain {
       return cur
     })()
 
-    // Tone map and convert as renderer.render would (in hardware f16 for ACES+sRGB on WebGPU), then grade display values.
-    const useF16Aces = toneMap === THREE.ACESFilmicToneMapping && renderer.outputColorSpace === THREE.SRGBColorSpace
-    const mapped: N = Fn((_: unknown[], builder: N) => {
-      if (useF16Aces && useShaderF16(builder)) {
-        enableF16(builder)
-        return vec4(acesToSrgbF16({ rawIn: hdr, exposure: toneMappingExposure }) as N, float(1))
-      }
-      return renderOutput(vec4(hdr, 1), toneMap, renderer.outputColorSpace)
-    })()
+    const mapped = postDisplayMapping(hdr, toneMap, renderer)
     const sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
     const graded = Fn((_: unknown[], builder: N) => {
       const p = uv()
