@@ -1,7 +1,7 @@
 {
   "name": "w50-22b-omega-skydeck",
   "channel": "beta",
-  "about": "Set 1 vehicles couplet: 'Experimental vehicles, and everyone gets keys / Drive them like you borrowed them, return them when you please'. The public Omega builds on alpine 7 charging uphill away from the spiral skydeck toward a low camera: the player's six-wheel Leviathan (selected the way a player selects it, by the saved choice) leading two Stock Omegas driven by bots. Beta v26.12.1012.",
+  "about": "Set 1 vehicles couplet: one public Omega build at a time (bots cannot drive Omegas on v26.12.1012), charging uphill away from alpine 7's spiral skydeck toward a low camera, then an orbit to its front three-quarter at rest with the base behind. Build and colour come from the player's saved choice, as a player sets them. Beta v26.12.1012.",
   "world": {
     "planet": "alpine",
     "seed": 7,
@@ -10,7 +10,7 @@
       "weather": "0"
     },
     "params": {
-      "bots.count": 2,
+      "bots.count": 0,
       "bots.tagBeams": false,
       "bots.freeSpirit": 0
     }
@@ -32,120 +32,35 @@
   "motionBlur": false,
   "input": [
     {
-      "at": 0.0,
-      "code": "KeyW",
-      "down": true
-    },
-    {
-      "at": 4.0,
-      "code": "KeyW",
-      "down": false
-    },
-    {
-      "at": 5.6,
+      "at": 5.2,
       "code": "ShiftLeft",
       "down": true
     },
     {
-      "at": 8.0,
+      "at": 7.5,
       "code": "ShiftLeft",
       "down": false
     }
   ],
   "bots": {
-    "bots": 2,
+    "bots": 0,
     "player": true,
-    "kinds": [
-      "omega",
-      "omega"
-    ],
-    "end": 10,
+    "end": 0.5,
     "cues": [
       {
         "t": 0,
         "bot": "player",
         "place": {
           "at": [
-            538,
-            -235
+            540,
+            -205
           ],
           "face": [
             440,
-            -235
+            -205
           ],
-          "speed": 12
+          "speed": 10
         }
-      },
-      {
-        "t": 0,
-        "bot": [
-          0,
-          1
-        ],
-        "place": [
-          {
-            "at": [
-              546,
-              -228
-            ],
-            "face": [
-              440,
-              -228
-            ],
-            "speed": 12
-          },
-          {
-            "at": [
-              548,
-              -243
-            ],
-            "face": [
-              440,
-              -243
-            ],
-            "speed": 12
-          }
-        ]
-      },
-      {
-        "t": 0,
-        "bot": 0,
-        "do": "waypoints",
-        "speed": 16,
-        "points": [
-          [
-            500,
-            -228
-          ],
-          [
-            470,
-            -227
-          ],
-          [
-            455,
-            -226
-          ]
-        ]
-      },
-      {
-        "t": 0,
-        "bot": 1,
-        "do": "waypoints",
-        "speed": 15,
-        "points": [
-          [
-            500,
-            -243
-          ],
-          [
-            472,
-            -244
-          ],
-          [
-            458,
-            -245
-          ]
-        ]
       }
     ]
   },
@@ -156,38 +71,24 @@
       {
         "t": 0,
         "position": {
-          "x": 492,
-          "z": -252,
-          "up": 1.0
+          "x": 468,
+          "z": -196,
+          "up": 0.9
         },
         "aim": [
           0,
           1.4,
           0
         ],
-        "fov": 40,
+        "fov": 34,
         "ease": "inOut"
       },
       {
         "t": 5,
         "position": {
-          "x": 482,
-          "z": -252,
-          "up": 1.0
-        },
-        "aim": [
-          0,
-          1.4,
-          0
-        ],
-        "fov": 40
-      },
-      {
-        "t": 10,
-        "position": {
-          "x": 478,
-          "z": -252,
-          "up": 1.1
+          "x": 472,
+          "z": -195,
+          "up": 0.9
         },
         "aim": [
           0,
@@ -197,5 +98,19 @@
         "fov": 40
       }
     ]
-  }
+  },
+  "axes": [
+    {
+      "at": 0,
+      "y": 0.6
+    },
+    {
+      "at": 4.6,
+      "y": 0.6
+    },
+    {
+      "at": 5.2,
+      "y": 0.0
+    }
+  ]
 }
