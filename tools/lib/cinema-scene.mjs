@@ -24,6 +24,9 @@
  *     "fps": 60,                           // 60, 30 or 24
  *     "duration": 10,                      // seconds recorded
  *     "preroll": 1,                        // seconds stepped before the first recorded frame
+ *     "lead": 3,                           // optional: the timeline (camera, cues, input, axes) starts
+ *              // this many seconds before the first recorded frame, inside the preroll, so
+ *              // vehicles are already moving on frame 0; times stay timeline times
  *     "epoch": "2026-12-09T00:00:00Z",     // the capture's Date.now at its first frame
  *     "random": "ridge-run",               // Math.random seed during the capture
  *     "motionBlur": { "subframes": 16, "shutter": 180 },   // or false for one draw a frame
@@ -41,6 +44,8 @@
  *              // loads, exactly as a player's own saved choice would be; the game sanitises it
  *     "channel": "beta",                   // optional: production (default) or beta, whose defaults
  *              // the game runs with (tools/cinema.mjs --channel overrides it)
+ *     "film": true,                        // optional: the film look (FILM_PARAMS), Ultra with its
+ *              // ranges and steps raised to their registry maxima; the scene's params win
  *     "params": { "bots.count": 0 },       // optional registry values, set before the capture
  *     "query": { "weather": "0.4" },       // optional extra address parameters
  *     "camera": { ... },                   // opaque: window.mira.camera.playPath(camera), if present
@@ -57,6 +62,17 @@
  * crop, the 16:9 wide frame whole, 4:5 for feeds, 9:16, and 4:3 as wide foldables show it.
  */
 export const OPEN_GATE_ASPECT = 4 / 3
+
+/**
+ * The film look (tools/cinema.mjs --film, a scene's "film": true): Ultra with the ranges and step
+ * counts that the registry lets go higher raised to their maxima. The real game: the same assets
+ * and shaders, only further and finer. Measured 10 December 2026 against Ultra's own values
+ * (src/core/quality.ts PRESET_TABLE): full plant shapes 40 to 60 m (cover.detail), other vehicles'
+ * full detail and shadows 110 to 250 m, cloud steps 24 to 32, volumetric fog steps 16 to 24.
+ * The larger caps (far objects at 1.8 km, sun shadows at 1 km, grass at about 67 m, half-resolution
+ * clouds and ambient occlusion) are fixed in the game's code and are not raised here.
+ */
+export const FILM_PARAMS = { 'cover.detail': 60, 'vehicle.detailNear': 250, 'vehicle.shadowFar': 250, 'post.cloudSteps': 32, 'post.volumetricFogSteps': 24 }
 /** A draft's long side: 1920 x 1080 or 1080 x 1920, whatever the scene's own size. */
 export const DRAFT_LONG_SIDE = 1920
 
@@ -97,6 +113,8 @@ export function readScene(raw) {
   need(duration > 0 && duration <= 600, 'duration: seconds, more than 0 and at most 600')
   const preroll = Number(raw.preroll ?? 1)
   need(preroll >= 0 && preroll <= 60, 'preroll: 0 to 60 seconds')
+  const lead = Number(raw.lead ?? 0)
+  need(lead >= 0 && lead <= preroll, 'lead: seconds, 0 to the preroll')
   const quality = Number(raw.quality ?? 5)
   need(Number.isInteger(quality) && quality >= 0 && quality <= 5, 'quality: 0 to 5')
   const timeOfDay = raw.timeOfDay === undefined ? null : Number(raw.timeOfDay)
@@ -123,6 +141,7 @@ export function readScene(raw) {
   need(raw.channel === undefined || raw.channel === 'production' || raw.channel === 'beta', 'channel: production or beta')
   need(raw.playerChoice === undefined || (isObject(raw.playerChoice) && typeof raw.playerChoice.vehicleKind === 'string'), 'playerChoice: { vehicleKind, bodyColor?, accentColor?, vehicleConfigs? }')
   need(raw.start === undefined || (isObject(raw.start) && Number.isFinite(raw.start.x) && Number.isFinite(raw.start.z)), 'start: { x, z, heading?, clearance? }')
+  need(raw.film === undefined || typeof raw.film === 'boolean', 'film: true or false')
   need(raw.params === undefined || isObject(raw.params), 'params: an object of registry ids and values')
   need(raw.query === undefined || isObject(raw.query), 'query: an object of address parameters')
   const world = raw.world === undefined || raw.world === null ? null : isObject(raw.world) ? raw.world : String(raw.world)
@@ -138,9 +157,10 @@ export function readScene(raw) {
     world: typeof world === 'string' ? world : null,
     planet: raw.planet ?? worldObject.planet ?? null, seed: raw.seed ?? worldObject.seed ?? null, vehicle: raw.vehicle ?? worldObject.vehicle ?? null,
     random: raw.random ?? name, start: raw.start ?? null, input: [...input].sort((a, b) => a.at - b.at), axes, channel: raw.channel ?? null, playerChoice: raw.playerChoice ?? null,
-    params: { ...(worldObject.params ?? {}), ...(raw.params ?? {}) }, query: { ...(worldObject.query ?? {}), ...(raw.query ?? {}) },
+    film: raw.film === true,
+    params: { ...(raw.film === true ? FILM_PARAMS : {}), ...(worldObject.params ?? {}), ...(raw.params ?? {}) }, query: { ...(worldObject.query ?? {}), ...(raw.query ?? {}) },
     camera: raw.camera ?? null, bots: raw.bots ?? null,
-    frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps), timeScale,
+    frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps), lead, leadFrames: Math.round(lead * fps), timeScale,
   }
 }
 
