@@ -1,14 +1,15 @@
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix, clamp, faceDirection, float,
-  getViewPosition, inverseSqrt, max, mix, positionView, renderGroup, screenUV, select, uniform, vec2, vec3, vec4,
+  Fn, If, cameraFar, cameraNear, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix, clamp,
+  faceDirection, float, getViewPosition, inverseSqrt, max, mix, perspectiveDepthToViewZ, positionView,
+  renderGroup, screenUV, select, smoothstep, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
 import { copyDevice, GatedViewportDepthTexture, GatedViewportTexture, midPassCopyAllowed, type CopyDevice } from '../../core/midPassCopy'
 import { cameraInWaterNode } from './daylight'
 import { mediumHere } from './drawnSurface'
-import { waterUnderDistortion } from './params'
+import { waterClarity, waterUnderDistortion } from './params'
 
 /**
  * Refraction: what lies under the water, seen from above, wobbles with the surface.
@@ -53,6 +54,7 @@ export const REFRACT_DEPTH = 3
 const REFRACT_SCALE = 0.25
 /** A sample point counts as under the water only this far (m) below the surface pixel. */
 const LEAK_MARGIN = 0.05
+const SKY_DEPTH = 0.9999
 
 interface GateRenderer { getRenderTarget(): unknown; backend?: object }
 
@@ -104,6 +106,7 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
   })
   const aboveScale = uniform(waterRefraction.value * REFRACT_SCALE).setGroup(renderGroup).onRenderUpdate(() => waterRefraction.value * REFRACT_SCALE)
   const underScale = uniform(-waterRefraction.value * waterUnderDistortion.value * REFRACT_SCALE).setGroup(renderGroup).onRenderUpdate(() => -waterRefraction.value * waterUnderDistortion.value * REFRACT_SCALE)
+  const clarity = uniform(waterClarity.value).setGroup(renderGroup).onRenderUpdate(() => waterClarity.value)
   const colour = new GatedViewportTexture(); colour.gate = refractGate
   const sceneDepth = new GatedViewportDepthTexture(); sceneDepth.gate = refractGate
 
@@ -138,6 +141,7 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
             const slopeSq = slope.x.mul(slope.x).add(slope.z.mul(slope.z)).toVar()
             const deep = select(fromAbove, clamp(depth.mul(1 / REFRACT_DEPTH), 0, 1), clamp(depth.mul(1 / 1.2), 0.3, 1)).toVar() as THREE.Node<'float'>
             const sampleUv = screenUV.toVar()
+            const sampleZ = positionView.z.toVar()
             If(slopeSq.greaterThan(1e-12).and(deep.greaterThan(1e-4)), () => {
               // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
               const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
@@ -161,7 +165,7 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
                 // Compare sampleY against the surface point in the same bent world space (not flat positionWorld.y)
                 // so planet curvature never causes a sharp distance/grazing cutoff or leaks dry land into water.
                 const sampleDepth = sceneDepth.sample(bent).level(float(0)).r.toVar()
-                const isSky = sampleDepth.greaterThanEqual(0.9999)
+                const isSky = sampleDepth.greaterThanEqual(SKY_DEPTH)
                 // Underwater Snell's window looking at open sky (~90% of window pixels) is valid
                 // without reconstructing bent view/world coordinates (skips 2 mat4 multiplies).
                 // Seen from above, a bent sample at the far plane is never something under the water: it is
@@ -179,6 +183,7 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
                       sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)),
                     )
                     validBent.assign(select(ok, float(1), float(0)))
+                    If(ok.and(fromAbove), () => { sampleZ.assign(view.z) })
                   }).Else(() => {
                     validBent.assign(float(0))
                   })
@@ -188,11 +193,26 @@ export function refractThrough(material: THREE.NodeMaterial, slope: { x: N; z: N
                 })
               })
             })
-            const seen = colour.sample(sampleUv).level(float(0)).rgb
-            // Colour lost with depth, red first (opticalLook.ts): from above only, and times exactly 1 with it off.
-            const behind = absorb ? seen.mul(select(fromAbove, absorb, vec3(1))) : seen
-            // What blending did, done here with the bent sample instead, and drawn whole.
-            res.assign(vec4(mix(behind, res.rgb, res.a), 1))
+            If(fromAbove, () => {
+              const sky = float(0).toVar()
+              If(sampleZ.equal(positionView.z), () => {
+                const straightDepth = sceneDepth.sample(screenUV).level(float(0)).r.toVar()
+                If(straightDepth.greaterThanEqual(SKY_DEPTH), () => { sky.assign(1) })
+                  .Else(() => { sampleZ.assign(perspectiveDepthToViewZ(straightDepth, cameraNear, cameraFar)) })
+              })
+              // Local water depth alone misses a distant bed behind a near, shallow patch.
+              // Fade transmission over the same clarity interval as the surface's bed sight line.
+              const travel = positionView.z.sub(sampleZ)
+              const opaque = max(sky, smoothstep(clarity.mul(1.2), clarity.mul(2.8), travel))
+              res.a.assign(mix(res.a, float(1), opaque))
+            })
+            If(res.a.lessThan(0.998), () => {
+              const seen = colour.sample(sampleUv).level(float(0)).rgb
+              // Colour lost with depth, red first (opticalLook.ts): from above only, and times exactly 1 with it off.
+              const behind = absorb ? seen.mul(select(fromAbove, absorb, vec3(1))) : seen
+              // What blending did, done here with the bent sample instead, and drawn whole.
+              res.assign(vec4(mix(behind, res.rgb, res.a), 1))
+            }).Else(() => { res.a.assign(1) })
           }).Else(() => {
             res.assign(vec4(res.rgb, 1))
           })
