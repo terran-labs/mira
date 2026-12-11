@@ -97,6 +97,8 @@ describe('takes', () => {
     expect(differ).toEqual([])
     // Never a WebAssembly pointer: one written back would point into another object's memory.
     expect(after.filter(([path]) => path.some(k => k.startsWith('__'))).map(([path]) => path.join('.'))).toEqual([])
+    // Nor a body's or collider's handle: another run's slot names another collider, or none.
+    expect(after.filter(([path]) => path.includes('handle')).map(([path]) => path.join('.'))).toEqual([])
     b.done()
   })
 

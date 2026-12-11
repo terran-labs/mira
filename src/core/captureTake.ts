@@ -148,7 +148,7 @@ export function decodeTake(encoded: EncodedTake): Take {
 const SKIP_KEYS = new Set([
   'game', 'terrain', 'world', 'body', 'state', 'object', 'skin', 'zorb', 'zorbShield', 'zorbView', 'matrixWalk', 'ridePosition',
   'visualDetails', 'visualDetailList', 'authoredShadow', 'id', 'name', 'isLocal', 'botDriven', 'config', 'kind', 'spawnSlot',
-  'disposed', 'detached', 'hiddenReasons', 'skinReady', 'skinAttempts', 'skinRetry', 'massRaw', 'surfaceResponse', 'throttleGesture',
+  'handle', 'disposed', 'detached', 'hiddenReasons', 'skinReady', 'skinAttempts', 'skinRetry', 'massRaw', 'surfaceResponse', 'throttleGesture',
 ])
 const MAX_DEPTH = 4
 const MAX_ARRAY = 4096
@@ -163,7 +163,9 @@ function opaque(value: object, root: object): boolean {
   if (typeof v.then === 'function' || typeof v.nodeType === 'number') return true
   // Rapier's objects: a handle into a set the world owns, or anything backed by WebAssembly memory
   // (a pointer written back would point into another object's memory).
-  if ('rawSet' in v || 'raw' in v || 'rawSnapshot' in v || '__wbg_ptr' in v) return true
+  // Bodies and colliders carry a `handle`: a slot in the world's sets that differs from run to run,
+  // so one written back would name another collider, or none (a Rapier panic, 11 December 2026).
+  if ('rawSet' in v || 'raw' in v || 'rawSnapshot' in v || '__wbg_ptr' in v || 'handle' in v || 'colliderSet' in v) return true
   // A ray's last result (rayCast.ts keeps one per slot): scratch, stale after a miss, not state.
   if ('timeOfImpact' in v || 'collider' in v) return true
   // Another vehicle (a tow target, a formation leader): never.
