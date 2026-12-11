@@ -29,6 +29,7 @@
  *               clip's record gives the master size and the 16:9, 4:5 and 9:16 crops (`crops`)
  *   --film      the film look: Ultra with its ranges and steps raised to the registry's maxima
  *               (FILM_PARAMS in tools/lib/cinema-scene.mjs); the scene's own params still win
+ *   --no-stills skip the review still and contact sheet written beside every film
  *   --no-blur   one draw a frame, whatever the scene says about motion blur
  *   --subframes N   sub-frames a frame for motion blur (overrides the scene)
  *   --frames N  record only the first N frames
@@ -83,13 +84,41 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 }
 
 /** `promise`, or an error naming `what` after `ms`. */
+/**
+ * The review still (the middle frame) and a contact sheet of twelve frames, beside the film, as
+ * 8-bit PNG (rgb24, the frame exactly as ffmpeg decodes it). A still taken from a 10-bit film with a plain ffmpeg command comes out as 16-bit
+ * PNG, which some image viewers draw with heavy banding (10 December 2026: footage was taken for
+ * posterised until the same stills were read at 8 bits). Masters stay as they are. A failure here
+ * is reported and leaves the film alone.
+ */
+async function reviewStills(film, base, seconds) {
+  const still = join(outDir, `${base}-still.png`), sheet = join(outDir, `${base}-sheet.png`)
+  const run = (args) => new Promise((ok, fail) => {
+    const p = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'ignore', 'pipe'] })
+    let err = ''
+    p.stderr.on('data', (d) => { err += d })
+    const timer = setTimeout(() => p.kill('SIGKILL'), 120000)
+    p.on('close', (code) => { clearTimeout(timer); code === 0 ? ok() : fail(new Error(err.trim().slice(0, 300) || `ffmpeg ${code}`)) })
+  })
+  const eightBit = ['-pix_fmt', 'rgb24']
+  try {
+    await run(['-ss', String(Math.max(0, seconds / 2)), '-i', film, '-frames:v', '1', ...eightBit, still])
+    await run(['-i', film, '-vf', `fps=${(12 / Math.max(seconds, 1e-3)).toFixed(6)},scale=640:-2,tile=4x3`, '-frames:v', '1', ...eightBit, sheet])
+    log(`review still ${still}, contact sheet ${sheet} (8-bit PNG)`)
+    return { still, sheet }
+  } catch (error) {
+    log(`warning: review stills not written: ${error.message}`)
+    return null
+  }
+}
+
 function within(promise, ms, what) {
   let timer
   return Promise.race([promise, new Promise((_, fail) => { timer = setTimeout(() => fail(new Error(`${what} took longer than ${Math.round(ms / 1000)} s`)), ms) })])
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
@@ -493,6 +522,7 @@ try {
   record.loadAtEnd = load()
   record.captureEnded = await page.evaluate(() => { window.mira.capture.end(); return window.mira.capture.ended ?? null })
   record.bytes = (await stat(output)).size
+  if (!options['no-stills']) record.stills = await reviewStills(output, baseName, scene.frames / scene.fps)
   record.hashes = hashes
   record.pageErrors = errors.page
   record.totalSeconds = Math.round((Date.now() - t0) / 100) / 10
