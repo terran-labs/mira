@@ -207,3 +207,39 @@ before anything moves, and refused, naming the cue and the place, where it would
 
 Formation spacing, catch-up and waypoint reach are on the parameter registry
 (`bots.choreo.spacing`, `bots.choreo.catchUp`, `bots.choreo.reach`).
+
+## Takes: film one moment again (issue 619)
+
+Bots and physics do not repeat between runs, so a moment caught once was lost when the camera
+needed changing. Now every run of `tools/cinema.mjs` that is not a replay writes a take beside its
+record, `<film>.take.json.gz` (about 100 KiB for a few vehicles over 10 s; `--no-take` skips it): for
+every fixed physics step, each vehicle's body (position, rotation, velocities) and the controls its
+forces were made from, plus each vehicle's own state (wheel spin, suspension, wings, roof, smoothing)
+at the step it first appears (src/core/captureTake.ts). A replay plays the take back: each step the
+vehicles get the recorded controls before their forces, and their bodies are put where the take says
+right after the physics steps, so nothing drifts. The bots' minds are quiet while it plays.
+
+```json
+{ "name": "ramp-jump-low", "replay": "take-ramp-jump-20261211-130000-draft.take.json.gz",
+  "camera": { "type": "free", "keys": [ ... ] }, "timeScale": [{ "at": 2, "scale": 1 }, { "at": 3, "scale": 0.25 }] }
+```
+
+`replay` is a path from the scene file (or `--replay <file>` on the command line, which wins). The
+replay films the recording's own scene with its own fields laid over it: camera, lens, time ramp,
+resolution, rate, motion blur, look and time of day are the replay's to change. The world, the fleet
+and its cues, the player's vehicle and placement, the epoch and the random seed are always the
+recording's; its keys and analogue controls are dropped (the take carries the controls). Steps are
+matched by their place on the timeline, so another preroll or lead still lines up; frames before the
+take hold its first step, and past its end the physics carries on from the last.
+
+`takes/take-ramp-jump.json` records the W50 ramp jump; `takes/take-ramp-jump-side.json`, replayed
+with `--replay` on that take, films the same jump from across the landing strip. To check a replay,
+`node tools/cinema.mjs ... --compare <other run>.json` (or `node tools/cinema-compare.mjs a.json
+b.json`) reports the hashed frames, PSNR and the largest distance between where the two runs drew
+each vehicle, frame by frame.
+
+Not reproduced: the bots' gear and tag beams, grapple and tow cords (a mind's own actions; film
+scenes turn them off), marks left on the ground before the capture began, anything a person in the
+room does, and the player's own first step's safety checks (they read the pose before the take sets
+it). A replay built from another game commit warns: the vehicles follow the take, the rest is the
+new build's.
