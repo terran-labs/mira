@@ -30,6 +30,11 @@
       "at": 0.0,
       "code": "KeyW",
       "down": true
+    },
+    {
+      "at": 8.6,
+      "code": "KeyW",
+      "down": false
     }
   ],
   "bots": {
