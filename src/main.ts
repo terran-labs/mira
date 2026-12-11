@@ -35,6 +35,7 @@ import { pwaInstall } from './ui/pwa/install'
 import { BotManager } from './bots/BotManager'
 import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
+import { setSucculentStudyMode, succulentStudySummary } from './world/terrain/succulentStudy'
 import { botCount, botsKeepCount } from './bots/params'
 import { ChaseCamera } from './core/ChaseCamera'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
@@ -759,7 +760,7 @@ async function main(): Promise<void> {
   // Handles for debugging and automated checks.
   // The game does not run in a background tab: one controller, obeyed by the loop here. Audio
   // and the lobby follow the same controller from their own modules.
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics } })
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, setSucculentStudyMode, succulentStudySummary } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

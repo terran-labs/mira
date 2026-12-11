@@ -58,6 +58,7 @@ import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { Grottos } from './Grottos'
+import { SucculentStudySystem } from './succulentStudy'
 import { MarsRocks } from './MarsRocks'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
@@ -183,6 +184,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly caveRock: CaveRock
   /** Mushroom grottos on land (#37). Off unless world.grottos is set: it builds nothing at 0. */
   private readonly grottos: Grottos
+  private readonly succulentStudy: SucculentStudySystem
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
   private readonly marsRocks: MarsRocks
   private readonly marsPebbles: MarsPebbles
@@ -288,6 +290,7 @@ export class ProceduralTerrain implements Terrain {
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock), 'Caverns')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Grottos')
+    this.succulentStudy = game.add(new SucculentStudySystem(game.scene, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, game.world), 'Succulent study')
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera), 'Mars basalt rocks')
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
     this.cover = game.add(new GroundCover(
@@ -772,6 +775,7 @@ export class ProceduralTerrain implements Terrain {
       this.arches.rebuild()
       this.caverns.rebuild()
       this.grottos.rebuild()
+      this.succulentStudy.rebuild()
       this.marsRocks.rebuild()
       this.marsPebbles.rebuild()
     } finally {
@@ -1448,6 +1452,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.arches)
     this.game.remove(this.caverns)
     this.game.remove(this.grottos)
+    this.game.remove(this.succulentStudy)
     this.game.remove(this.marsRocks)
     this.game.remove(this.marsPebbles)
     this.game.remove(this.cover)
