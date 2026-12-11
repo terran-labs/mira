@@ -20,18 +20,7 @@
   "preroll": 1,
   "quality": 5,
   "motionBlur": false,
-  "input": [
-    {
-      "at": 0.0,
-      "code": "KeyW",
-      "down": true
-    },
-    {
-      "at": 1.2,
-      "code": "KeyW",
-      "down": false
-    }
-  ],
+  "input": [],
   "bots": {
     "bots": 0,
     "player": true,
@@ -42,14 +31,14 @@
         "bot": "player",
         "place": {
           "at": [
-            136,
+            130,
             193
           ],
           "face": [
             30,
             193
           ],
-          "speed": 10
+          "speed": 8
         }
       }
     ]
