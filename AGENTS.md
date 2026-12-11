@@ -211,7 +211,10 @@ is not the record.
 - **Show it.** Any change a player can see carries matched before and after frames from the
   same pose, scene, time and quality, at desktop and phone size where both apply, each with a
   one-line caption saying what to look at. Include a short clip when the fault is in motion.
-- **Attach media to the comment.** Use GitHub's comment attachments. Never commit evidence
+- **Attach media to the comment.** Use GitHub's comment attachments through the installed
+  CLI: `gh issue comment <n> --body-file <file> --attach './frame.png#Alt text'` (images and
+  video; a `![alt](./frame.png)` reference in the body is rewritten to the uploaded asset;
+  see `gh issue comment --help`). Never commit evidence
   images to the repository (that needs the owner's say-so each time) and never link a path on
   the build machine as if a reader could open it.
 - **Say exactly what is true.** Each comment names the commit (read back from git), the
