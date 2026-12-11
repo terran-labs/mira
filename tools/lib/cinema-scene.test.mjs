@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ENCODERS, TIME_SCALE_RANGE, applyAxes, axesAt, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter, timeScaleAt } from './cinema-scene.mjs'
+import { ENCODERS, TIME_SCALE_RANGE, applyAxes, axesAt, crops, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter, timeScaleAt } from './cinema-scene.mjs'
 
 // Bugs caught: sub-frames that do not add up to one frame, so a shot drifts off its timeline and
 // out of step with sound; a master without its BT.709 limited-range tags, which an editor reads
@@ -40,8 +40,9 @@ test('a scene opens in capture mode in a room of its own, and bad scenes are ref
   assert.ok(url.searchParams.get('room').length <= 32)
   assert.throws(() => readScene({ fps: 50 }), /fps/)
   assert.throws(() => readScene({ resolution: '3841x2160' }), /resolution/)
-  // Bigger than the GPU frame sum holds by default (src/core/captureFrame.ts).
-  assert.throws(() => readScene({ resolution: '4096x2304' }), /storage binding/)
+  // The GPU sum is kept in bands (src/core/captureFrame.ts), so a size past one storage binding is taken.
+  assert.equal(readScene({ resolution: '4096x2304' }).width, 4096)
+  assert.throws(() => readScene({ resolution: '4098x2304' }), /resolution/)
   assert.deepEqual([draftOf(scene).width, draftOf(scene).height, draftOf(scene).blur], [1080, 1920, null])
 })
 
@@ -115,4 +116,26 @@ test('a scene can carry the player\'s saved vehicle choice, and a bad one is ref
   assert.deepEqual(readScene({ playerChoice: choice }).playerChoice, choice)
   assert.equal(readScene({}).playerChoice, null)
   assert.throws(() => readScene({ playerChoice: { bodyColor: '#fff' } }), /playerChoice/)
+})
+
+// Bugs caught: an open-gate master whose centre crop is not the frame the shot was composed for (a
+// recomposed shot), a crop off the master or with an odd side (no 4:2:0 encode takes it), and a
+// draft of a different shape from its master.
+test('an open gate films 4:3 with the composed frame and each delivery as exact centre crops', () => {
+  const wide = readScene({ resolution: '3840x2160', openGate: true })
+  assert.deepEqual([wide.width, wide.height, wide.openGate], [3840, 2880, 16 / 9])
+  assert.deepEqual(wide.crops, { '16x9': [0, 360, 3840, 2160], '4x5': [768, 0, 2304, 2880], '9x16': [1110, 0, 1620, 2880], composed: [0, 360, 3840, 2160] })
+  const tall = readScene({ resolution: '2160x3840', openGate: true })
+  assert.deepEqual([tall.width, tall.height], [2880, 3840])
+  assert.deepEqual(tall.crops.composed, [360, 0, 2160, 3840])
+  assert.deepEqual(readScene({ resolution: '3840x2880', openGate: '16x9' }).crops.composed, [0, 360, 3840, 2160])
+  assert.equal(readScene({ resolution: '3840x2160' }).openGate, null)
+  assert.throws(() => readScene({ openGate: 'wide' }), /openGate/)
+  for (const [w, h] of [[3840, 2880], [2880, 3840], [3840, 2160], [1920, 1440], [2160, 3840]]) {
+    for (const [x, y, cw, ch] of Object.values(crops(w, h, 16 / 9))) {
+      assert.ok(x >= 0 && y >= 0 && x + cw <= w && y + ch <= h && cw % 2 === 0 && ch % 2 === 0, `${w}x${h}`)
+    }
+  }
+  const d = draftOf(wide)
+  assert.deepEqual([d.width, d.height, d.crops.composed], [1920, 1440, [0, 180, 1920, 1080]])
 })

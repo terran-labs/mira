@@ -19,6 +19,12 @@
  * targets, not the canvas, and three issue 31658 reported it returning blank pixels on WebGPU.
  * WebGL 2: the canvas is copied to a 2D canvas in the same task and summed on the CPU, slower but
  * the same result.
+ *
+ * The sum takes 16 bytes a pixel, more than one storage binding holds by default (128 MiB) for a
+ * frame larger than 3840 x 2160 (a 3840 x 2880 master needs 177 MB). So it is kept in bands of
+ * rows, each its own buffer within the device's binding limit, added and finished band by band.
+ * No device limit is raised: ordinary play asks the GPU for nothing new, and any adapter can film
+ * any size up to the canvas's own limit.
  */
 
 import { realNow } from './clock'
@@ -41,6 +47,7 @@ export interface CapturedFrame {
 const ADD_WGSL = /* wgsl */`
 @group(0) @binding(0) var frame: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> sum: array<vec4<f32>>;
+// size: the frame's width, the band's rows, the band's first row.
 @group(0) @binding(2) var<uniform> size: vec4<u32>;
 fn toLinear(c: vec3<f32>) -> vec3<f32> {
   return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
@@ -48,14 +55,15 @@ fn toLinear(c: vec3<f32>) -> vec3<f32> {
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= size.x || id.y >= size.y) { return; }
-  let t = textureLoad(frame, vec2<i32>(id.xy), 0);
+  let t = textureLoad(frame, vec2<i32>(i32(id.x), i32(id.y + size.z)), 0);
   let c = clamp(t.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
   let i = id.y * size.x + id.x;
   sum[i] = sum[i] + vec4<f32>(toLinear(c), clamp(t.a, 0.0, 1.0));
 }`
 
 const FINISH_WGSL = /* wgsl */`
-struct Finish { width: u32, height: u32, scale: f32, pad: f32 }
+// width: the frame's; height: the band's rows; first: the band's first pixel in the frame.
+struct Finish { width: u32, height: u32, scale: f32, first: u32 }
 @group(0) @binding(0) var<storage, read> sum: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> bytes: array<u32>;
 @group(0) @binding(2) var<uniform> u: Finish;
@@ -69,7 +77,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let c = toSrgb(clamp(sum[i].rgb * u.scale, vec3<f32>(0.0), vec3<f32>(1.0)));
   // Alpha is the canvas's own, averaged: the colour is what the canvas holds (premultiplied, as
   // shown over the page's black), and alpha says whether any of it was see-through.
-  bytes[i] = pack4x8unorm(vec4<f32>(c, clamp(sum[i].a * u.scale, 0.0, 1.0)));
+  bytes[u.first + i] = pack4x8unorm(vec4<f32>(c, clamp(sum[i].a * u.scale, 0.0, 1.0)));
 }
 // Four pixels to three words: RGB with no alpha, a quarter fewer bytes to carry (tools/cinema.mjs).
 @compute @workgroup_size(64)
@@ -82,9 +90,11 @@ fn packRgb(@builtin(global_invocation_id) id: vec3<u32>) {
     let v = vec3<u32>(c * 255.0 + 0.5);
     b[k * 3u] = v.x; b[k * 3u + 1u] = v.y; b[k * 3u + 2u] = v.z;
   }
-  bytes[g * 3u] = b[0] | (b[1] << 8u) | (b[2] << 16u) | (b[3] << 24u);
-  bytes[g * 3u + 1u] = b[4] | (b[5] << 8u) | (b[6] << 16u) | (b[7] << 24u);
-  bytes[g * 3u + 2u] = b[8] | (b[9] << 8u) | (b[10] << 16u) | (b[11] << 24u);
+  // A band starts on a whole group of four pixels (its rows are even and the width is even).
+  let o = (u.first / 4u + g) * 3u;
+  bytes[o] = b[0] | (b[1] << 8u) | (b[2] << 16u) | (b[3] << 24u);
+  bytes[o + 1u] = b[4] | (b[5] << 8u) | (b[6] << 16u) | (b[7] << 24u);
+  bytes[o + 2u] = b[8] | (b[9] << 8u) | (b[10] << 16u) | (b[11] << 24u);
 }`
 
 /** GPUBufferUsage and GPUTextureUsage, as numbers, so this module loads where WebGPU does not exist. */
@@ -96,17 +106,13 @@ class GpuGrabber {
   private height = 0
   private format = ''
   private frame: GPUTexture | null = null
-  private sum: GPUBuffer | null = null
   private bytes: GPUBuffer | null = null
   private readable: GPUBuffer | null = null
-  private sizeUniform: GPUBuffer | null = null
-  private finishUniform: GPUBuffer | null = null
   private addPipeline: GPUComputePipeline | null = null
   private finishPipeline: GPUComputePipeline | null = null
-  private addGroup: GPUBindGroup | null = null
-  private finishGroup: GPUBindGroup | null = null
   private rgbPipeline: GPUComputePipeline | null = null
-  private rgbGroup: GPUBindGroup | null = null
+  /** The sum, in bands of rows: each its own buffer, uniforms and bind groups. */
+  private bands: Array<{ first: number; rows: number; sum: GPUBuffer; sizeUniform: GPUBuffer; finishUniform: GPUBuffer; addGroup: GPUBindGroup; finishGroup: GPUBindGroup; rgbGroup: GPUBindGroup }> = []
   samples = 0
 
   constructor(private readonly device: GPUDevice, private readonly canvas: HTMLCanvasElement) {}
@@ -119,42 +125,53 @@ class GpuGrabber {
 
   /** (Re)make the targets for this size and format; drops any sum in progress. */
   private fit(width: number, height: number, format: GPUTextureFormat): void {
-    if (width === this.width && height === this.height && format === this.format && this.sum) return
+    if (width === this.width && height === this.height && format === this.format && this.bands.length) return
     this.dispose()
-    const pixels = width * height
-    const limit = this.device.limits.maxStorageBufferBindingSize
-    if (pixels * 16 > limit) throw new Error(`A ${width} x ${height} sum needs ${pixels * 16} bytes of storage; this device binds at most ${limit}`)
     const d = this.device
+    const limit = Math.min(d.limits.maxStorageBufferBindingSize, d.limits.maxBufferSize)
+    // Rows a band can hold, even so every band starts on a whole group of four pixels (packRgb).
+    const rowsPerBand = Math.min(height, Math.floor(limit / (width * 16) / 2) * 2)
+    if (rowsPerBand < 2 || width * height * 4 > limit) throw new Error(`A ${width} x ${height} frame does not fit this device's storage limit (${limit} bytes)`)
     this.width = width; this.height = height; this.format = format
     this.frame = d.createTexture({ label: 'capture frame', size: [width, height], format, usage: T.COPY_DST | T.TEXTURE_BINDING })
-    this.sum = d.createBuffer({ label: 'capture sum', size: pixels * 16, usage: B.STORAGE | B.COPY_DST })
-    this.bytes = d.createBuffer({ label: 'capture bytes', size: pixels * 4, usage: B.STORAGE | B.COPY_SRC })
-    this.readable = d.createBuffer({ label: 'capture readback', size: pixels * 4, usage: B.MAP_READ | B.COPY_DST })
-    this.sizeUniform = d.createBuffer({ label: 'capture size', size: 16, usage: B.UNIFORM | B.COPY_DST })
-    this.finishUniform = d.createBuffer({ label: 'capture finish', size: 16, usage: B.UNIFORM | B.COPY_DST })
-    d.queue.writeBuffer(this.sizeUniform, 0, new Uint32Array([width, height, 0, 0]))
+    this.bytes = d.createBuffer({ label: 'capture bytes', size: width * height * 4, usage: B.STORAGE | B.COPY_SRC })
+    this.readable = d.createBuffer({ label: 'capture readback', size: width * height * 4, usage: B.MAP_READ | B.COPY_DST })
     this.addPipeline ??= d.createComputePipeline({ label: 'capture add', layout: 'auto', compute: { module: d.createShaderModule({ code: ADD_WGSL }), entryPoint: 'main' } })
     const finish = d.createShaderModule({ code: FINISH_WGSL })
     this.finishPipeline ??= d.createComputePipeline({ label: 'capture finish', layout: 'auto', compute: { module: finish, entryPoint: 'main' } })
     this.rgbPipeline ??= d.createComputePipeline({ label: 'capture finish rgb', layout: 'auto', compute: { module: finish, entryPoint: 'packRgb' } })
-    this.addGroup = d.createBindGroup({ layout: this.addPipeline.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: this.frame.createView() }, { binding: 1, resource: { buffer: this.sum } }, { binding: 2, resource: { buffer: this.sizeUniform } }] })
-    this.finishGroup = d.createBindGroup({ layout: this.finishPipeline.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: { buffer: this.sum } }, { binding: 1, resource: { buffer: this.bytes } }, { binding: 2, resource: { buffer: this.finishUniform } }] })
-    this.rgbGroup = d.createBindGroup({ layout: this.rgbPipeline.getBindGroupLayout(0), entries: [
-      { binding: 0, resource: { buffer: this.sum } }, { binding: 1, resource: { buffer: this.bytes } }, { binding: 2, resource: { buffer: this.finishUniform } }] })
+    const view = this.frame.createView()
+    for (let row = 0; row < height; row += rowsPerBand) {
+      const rows = Math.min(rowsPerBand, height - row)
+      const sum = d.createBuffer({ label: `capture sum rows ${row}+${rows}`, size: width * rows * 16, usage: B.STORAGE | B.COPY_DST })
+      const sizeUniform = d.createBuffer({ label: 'capture size', size: 16, usage: B.UNIFORM | B.COPY_DST })
+      const finishUniform = d.createBuffer({ label: 'capture finish', size: 16, usage: B.UNIFORM | B.COPY_DST })
+      d.queue.writeBuffer(sizeUniform, 0, new Uint32Array([width, rows, row, 0]))
+      const finishEntries = [{ binding: 0, resource: { buffer: sum } }, { binding: 1, resource: { buffer: this.bytes } }, { binding: 2, resource: { buffer: finishUniform } }]
+      this.bands.push({ first: row * width, rows, sum, sizeUniform, finishUniform,
+        addGroup: d.createBindGroup({ layout: this.addPipeline.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: view }, { binding: 1, resource: { buffer: sum } }, { binding: 2, resource: { buffer: sizeUniform } }] }),
+        finishGroup: d.createBindGroup({ layout: this.finishPipeline.getBindGroupLayout(0), entries: finishEntries }),
+        rgbGroup: d.createBindGroup({ layout: this.rgbPipeline.getBindGroupLayout(0), entries: finishEntries }) })
+    }
     this.samples = 0
   }
+
+  /** Bands of rows the sum is kept in at the current size (1 up to 3840 x 2160). */
+  get bandCount(): number { return this.bands.length }
 
   add(): void {
     const texture = this.context().getCurrentTexture()
     this.fit(texture.width, texture.height, texture.format)
     const encoder = this.device.createCommandEncoder({ label: 'capture add' })
-    if (this.samples === 0) encoder.clearBuffer(this.sum!)
+    if (this.samples === 0) for (const band of this.bands) encoder.clearBuffer(band.sum)
     encoder.copyTextureToTexture({ texture }, { texture: this.frame! }, [this.width, this.height])
     const pass = encoder.beginComputePass()
-    pass.setPipeline(this.addPipeline!); pass.setBindGroup(0, this.addGroup!)
-    pass.dispatchWorkgroups(Math.ceil(this.width / 8), Math.ceil(this.height / 8))
+    pass.setPipeline(this.addPipeline!)
+    for (const band of this.bands) {
+      pass.setBindGroup(0, band.addGroup)
+      pass.dispatchWorkgroups(Math.ceil(this.width / 8), Math.ceil(band.rows / 8))
+    }
     pass.end()
     this.device.queue.submit([encoder.finish()])
     this.samples++
@@ -168,16 +185,17 @@ class GpuGrabber {
     const length = width * height * (rgb ? 3 : 4)
     this.samples = 0
     const d = this.device
-    const scale = new Float32Array([0, 0, 1 / samples, 0]); new Uint32Array(scale.buffer).set([width, height], 0)
-    d.queue.writeBuffer(this.finishUniform!, 0, scale)
+    for (const band of this.bands) {
+      const u = new Float32Array([0, 0, 1 / samples, 0]); new Uint32Array(u.buffer).set([width, band.rows], 0); new Uint32Array(u.buffer).set([band.first], 3)
+      d.queue.writeBuffer(band.finishUniform, 0, u)
+    }
     const encoder = d.createCommandEncoder({ label: 'capture finish' })
     const pass = encoder.beginComputePass()
-    if (rgb) {
-      pass.setPipeline(this.rgbPipeline!); pass.setBindGroup(0, this.rgbGroup!)
-      pass.dispatchWorkgroups(Math.ceil(width * height / 4 / 64))
-    } else {
-      pass.setPipeline(this.finishPipeline!); pass.setBindGroup(0, this.finishGroup!)
-      pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8))
+    pass.setPipeline(rgb ? this.rgbPipeline! : this.finishPipeline!)
+    for (const band of this.bands) {
+      pass.setBindGroup(0, rgb ? band.rgbGroup : band.finishGroup)
+      if (rgb) pass.dispatchWorkgroups(Math.ceil(width * band.rows / 4 / 64))
+      else pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(band.rows / 8))
     }
     pass.end()
     encoder.copyBufferToBuffer(this.bytes!, 0, this.readable!, 0, length)
@@ -193,10 +211,10 @@ class GpuGrabber {
   }
 
   dispose(): void {
-    for (const b of [this.sum, this.bytes, this.readable, this.sizeUniform, this.finishUniform]) b?.destroy()
-    this.frame?.destroy()
-    this.frame = this.sum = this.bytes = this.readable = this.sizeUniform = this.finishUniform = null
-    this.addGroup = this.finishGroup = this.rgbGroup = null
+    for (const band of this.bands) { band.sum.destroy(); band.sizeUniform.destroy(); band.finishUniform.destroy() }
+    this.bands = []
+    this.bytes?.destroy(); this.readable?.destroy(); this.frame?.destroy()
+    this.frame = this.bytes = this.readable = null
     this.width = this.height = 0; this.format = ''; this.samples = 0
   }
 }
