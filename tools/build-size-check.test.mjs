@@ -24,12 +24,12 @@ describe('build-size-check (#476)', () => {
       'v/26.11.1503/assets/old.mp4': Buffer.alloc(1024, 0x42),
       'welcome/jet-formation-anim-1280.webp': Buffer.alloc(32 * 1024, 0x11),
       'brand/share-1234abcd.png': Buffer.alloc(280 * 1024, 0x22),
-      'models/vehicles/cyber-standard.glb': Buffer.alloc(512 * 1024, 0x33),
+      'v/26.11.1503/models/vehicles/cyber-standard.glb': Buffer.alloc(512 * 1024, 0x33),
     })
     try {
       const res = checkBuildSize(dir)
       assert.equal(res.ok, true, formatReport(res))
-      assert.equal(res.files, 5)
+      assert.equal(res.files, 4)
       assert.match(formatReport(res), /BUILD SIZE OK/)
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -51,9 +51,21 @@ describe('build-size-check (#476)', () => {
     }
   })
 
-  it('rejects oversized GLB, oversized image, and oversized total raw/gzip', () => {
+  it('reports even tiny GLBs in nested game and laboratory assets', () => {
+    const game = 'assets/models/unreferenced.glb'
+    const lab = 'assets/lab/models/unreferenced.GLB'
+    const dir = makeDist({ [game]: 'x', [lab]: 'x' })
+    try {
+      const res = checkBuildSize(dir)
+      assert.equal(res.ok, false)
+      assert.deepEqual(res.violations.sort(), [game, lab].map(path => `forbidden GLB in dist/: ${path} (1 B)`).sort())
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects oversized images and oversized total raw/gzip', () => {
     const dir = makeDist({
-      'models/vehicles/huge.glb': Buffer.alloc(LIMITS.maxGlbBytes + 64, 0x55),
       'welcome/huge.webp': Buffer.alloc(LIMITS.maxImageBytes + 64, 0x66),
       'brand/share-abcdef01.png': Buffer.alloc(LIMITS.maxShareCardBytes + 64, 0x77),
     })
@@ -61,10 +73,9 @@ describe('build-size-check (#476)', () => {
       const res = checkBuildSize(dir, {
         ...LIMITS,
         maxTotalRawBytes: 512 * 1024,
-        maxTotalGzipBytes: 1024,
+        maxTotalGzipBytes: 512,
       })
       assert.equal(res.ok, false)
-      assert.ok(res.violations.some(v => v.includes('GLB exceeds')))
       assert.ok(res.violations.some(v => v.includes('image exceeds')))
       assert.ok(res.violations.some(v => v.includes('share card exceeds')))
       assert.ok(res.violations.some(v => v.includes('total deployed raw size')))

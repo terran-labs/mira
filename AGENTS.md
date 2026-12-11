@@ -24,8 +24,8 @@ In practice:
   options with a seed, so it can be tuned and shared.
 - A generated thing must earn its place. Measure visual and audio quality as well as cost.
   Preserve supplied originals as source material; retaining a file does not authorize a
-  runtime request. The later owner direction prohibits ordinary-play binary asset loading,
-  subject to accepted exceptions such as the permitted vehicle meshes. Curated About images
+  runtime request. Ordinary play prohibits binary asset loading except where explicitly permitted.
+  The game and laboratory generate their vehicle meshes. Curated About images
   may load only after deliberate About entry, with zero image requests before that action.
   Lazy loading alone does not satisfy this exception.
 - Use current web platform features (WebGPU, WebGL 2, modern CSS, Web Audio) to cut
@@ -37,7 +37,7 @@ In practice:
   deployed build. Curated Welcome/About stills stay lightweight WebP files loaded strictly after
   deliberate entry, with zero requests before entry. Every release must pass the blocking
   `tools/build-size-check.mjs` gate (`<= 21.0 MiB` raw / `<= 8.2 MiB` gzip deployed `dist/`
-  excluding `.map`, `0` video binaries, `<= 1.0 MiB` per `.glb`, `<= 250 KiB` per non-share-card
+  excluding `.map` and frozen `v/` releases, `0` video binaries or GLBs, `<= 250 KiB` per non-share-card
   image).
 - **Zero third-party reference meshes in git (8 December 2026):** Keep all external reference
   `.glb`, `.fbx`, `.blend` or downloaded model files strictly outside the repository in `/tmp/`

@@ -387,7 +387,7 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   planet tap cancels pending slices. Covered entry finishes unconfirmed looks on the
   destination's actual rendering layout. Since 9 December 2026 (`src/vehicles/swap.ts`),
   covered entry warms only default shader-covering config 0 per vehicle kind (plus the
-  player's active non-zero config) and prefetches vehicle `.glb` meshes in parallel, because
+  player's active non-zero config), because
   alternate in-game builds reuse config 0's exact shaders and materials. Independent player
   vehicles, bot models, gear
   registrations and shield materials share a covered draw. A change of gear or detail on
@@ -509,7 +509,7 @@ Enforced today, so a change need not re-prove it:
 - `tools/build-size-check.mjs`, in `tools/release.sh` and `npm run test:tools` (settled owner
   rule, 8 December 2026, `#476`): enforces zero video/gif binaries in deployed `dist/`, total
   deployed `dist/` (excluding `.map` and `v/`) `<= 21.0 MiB` raw and `<= 8.2 MiB` gzip,
-  `<= 1.0 MiB` per `.glb`, `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
+  zero GLBs in the game and laboratory (#622), `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
   other deployed image. Welcome/About stills stay lightweight WebP files loaded only after
   deliberate entry, and external reference meshes stay outside git in `/tmp/`.
 
