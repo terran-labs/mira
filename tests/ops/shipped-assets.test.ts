@@ -23,7 +23,7 @@ const PAGE = '<meta property="og:image" content="https://mira.cc/brand/share-012
 const pngHeader = (w: number, h: number) => { const b = Buffer.alloc(33); Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(b); b.write('IHDR', 12); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b }
 
 it('passes a site that ships only code, vectors, fonts and the required bitmaps', () => {
-  for (const path of ['assets/app.js', 'brand/mira3-favicon.svg', 'brand/mira3-icon-192.png', 'fonts/barlow-400-latin.woff2', 'v/26.11.1503/models/jet.glb']) put(path)
+  for (const path of ['assets/app.js', 'brand/mira3-favicon.svg', 'brand/mira3-install1-icon-192.png', 'fonts/barlow-400-latin.woff2', 'v/26.11.1503/models/jet.glb']) put(path)
   writeFileSync(join(dir, 'index.html'), PAGE); writeFileSync(join(dir, 'brand/share-0123abcd.png'), pngHeader(1200, 630))
   expect(findForbidden(dir)).toEqual({ audio: [], images: [], models: [], waived: [] })
   expect(run(dir).status).toBe(0)
