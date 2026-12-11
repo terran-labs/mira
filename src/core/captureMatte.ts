@@ -47,13 +47,6 @@ export interface MatteFrame { width: number; height: number; /** One byte a pixe
  */
 export const MATTE_SEEN_MIN = 0.1
 
-/**
- * Instanced creature batches whose animals get boxes of their own: per instance, `faunaAt` holds
- * the position and scale and `faunaTint`'s fourth value its fade (src/world/water/AbyssalFauna.ts).
- * Below this fade an animal is not boxed.
- */
-export const INSTANCE_FADE_MIN = 0.01
-
 /** Subjects a matte numbers, at most (the subject number is one byte; 0 is no subject). */
 export const MAX_SUBJECTS = 254
 
@@ -102,7 +95,7 @@ export class SubjectMatte {
   private readonly material: THREE.MeshBasicNodeMaterial
   /** Each drawn mesh of a subject: its level and subject number, for the draw in progress. */
   private readonly lookup = new Map<THREE.Object3D, [number, number]>()
-  private pending: { width: number; height: number; subjects: Array<{ id: string; kind: MatteKind }>; instances: Array<{ id: string; subject: number; rect: [number, number, number, number] }> } | null = null
+  private pending: { width: number; height: number; subjects: Array<{ id: string; kind: MatteKind }> } | null = null
   /** The override for instanced creatures: the same level and number, cut by their visibility. */
   private readonly creatureMaterial: THREE.MeshBasicNodeMaterial
   private readonly initBoxes = new Uint32Array(BOX_WORDS)
@@ -226,8 +219,7 @@ export class SubjectMatte {
     encoder.copyBufferToBuffer(this.bytes!, 0, this.readable!, 0, width * height)
     encoder.copyBufferToBuffer(this.boxes!, 0, this.readable!, width * height, BOX_WORDS * 4)
     d.queue.submit([encoder.finish()])
-    const instances = all.flatMap((s, i) => s.kind === 'creature' ? instanceRects(s.object, camera, width, height).map((x) => ({ id: `${s.id}#${x.index}`, subject: i + 1, rect: x.rect })) : [])
-    this.pending = { width, height, subjects: all.map((s) => ({ id: s.id, kind: s.kind })), instances }
+    this.pending = { width, height, subjects: all.map((s) => ({ id: s.id, kind: s.kind })) }
   }
 
   /** The last matte drawn: its bytes and every subject seen in it (creatures merged by name). */
@@ -251,24 +243,11 @@ export class SubjectMatte {
         had.x1 = Math.max(had.x1, x1); had.y1 = Math.max(had.y1, y1); had.pixels += count
       })
       const boxes = [...byId.values()].map(({ x1, y1, ...b }) => ({ ...b, box: [b.box[0], b.box[1], x1 - b.box[0] + 1, y1 - b.box[1] + 1] as [number, number, number, number] }))
-      // A batch with instance data is boxed animal by animal: each one's projected bounds, cut to its
-      // batch's box and tightened to the creature pixels inside. Ids are batch#instance, numbered
-      // anew each frame (the batch repacks its animals), so they are not a track across frames.
-      const split = new Set<string>(), each: MatteBox[] = []
-      for (const inst of p.instances) {
-        const s = p.subjects[inst.subject - 1], b = inst.subject * 5
-        if (!words[b + 4]) continue
-        split.add(s.id)
-        const x0 = Math.max(inst.rect[0], words[b]), y0 = Math.max(inst.rect[1], words[b + 1])
-        const x1 = Math.min(inst.rect[2], words[b + 2]), y1 = Math.min(inst.rect[3], words[b + 3])
-        let mx = Infinity, my = Infinity, Mx = -1, My = -1, count = 0
-        for (let y = y0; y <= y1; y++) for (let x = x0, o = y * p.width + x0; x <= x1; x++, o++) {
-          if (pixels[o] !== MATTE_LEVELS.creature) continue
-          count++; if (x < mx) mx = x; if (x > Mx) Mx = x; if (y < my) my = y; if (y > My) My = y
-        }
-        if (count) each.push({ id: inst.id, kind: 'creature', box: [mx, my, Mx - mx + 1, My - my + 1], pixels: count })
-      }
-      return { width: p.width, height: p.height, pixels, boxes: [...boxes.filter((b) => !split.has(b.id)), ...each] }
+      // A creature batch (every jelly in one draw) is boxed animal by animal from its own pixels in
+      // the matte (creatureBlobs). Ids are batch#n, left to right in each frame: not a track.
+      const split = boxes.flatMap((b) => b.kind !== 'creature' ? [b] : creatureBlobs(pixels, p.width, b.box, MATTE_LEVELS.creature)
+        .map((c, n) => ({ id: `${b.id}#${n}`, kind: 'creature' as const, box: c.box, pixels: c.pixels })))
+      return { width: p.width, height: p.height, pixels, boxes: split }
     } finally { this.readable!.unmap() }
   }
 
@@ -280,37 +259,46 @@ export class SubjectMatte {
   dispose(): void { this.disposeTargets(); this.material.dispose(); this.creatureMaterial.dispose(); this.pending = null }
 }
 
-const _sphere = new THREE.Sphere(), _p = new THREE.Vector3(), _n = new THREE.Vector3()
-
 /**
- * Each visible animal of an instanced creature batch (faunaAt and faunaTint, see INSTANCE_FADE_MIN)
- * as a pixel rectangle [x0, y0, x1, y1], inclusive and inside the frame: its shape's bounding
- * sphere, scaled and padded for the shader's swim, projected through `camera`. [] for any other mesh.
+ * The separate creatures in one batch's box: 8-connected regions of `level` pixels, pieces whose
+ * boxes come within `gap` pixels merged (a jelly's tentacles, a manta's tail), regions under
+ * `minPixels` dropped. Boxes are [x, y, width, height], left to right. Pure: tested on its own.
  */
-export function instanceRects(object: THREE.Object3D, camera: THREE.Camera, width: number, height: number): Array<{ index: number; rect: [number, number, number, number] }> {
-  const geometry = (object as THREE.Mesh).geometry as THREE.InstancedBufferGeometry | undefined
-  const at = geometry?.getAttribute?.('faunaAt') as THREE.BufferAttribute | undefined
-  const tint = geometry?.getAttribute?.('faunaTint') as THREE.BufferAttribute | undefined
-  if (!geometry || !at || !tint) return []
-  if (!geometry.boundingSphere) geometry.computeBoundingSphere()
-  const shape = _sphere.copy(geometry.boundingSphere!)
-  camera.updateMatrixWorld()
-  const view = camera.matrixWorldInverse, proj = camera.projectionMatrix
-  const out: Array<{ index: number; rect: [number, number, number, number] }> = []
-  const count = Math.min(geometry.instanceCount ?? 0, at.count)
-  for (let i = 0; i < count; i++) {
-    if (!(tint.getW(i) > INSTANCE_FADE_MIN)) continue
-    const scale = at.getW(i), radius = shape.radius * scale * 1.3
-    _p.set(at.getX(i) + shape.center.x * scale, at.getY(i) + shape.center.y * scale, at.getZ(i) + shape.center.z * scale).applyMatrix4(view)
-    const depth = -_p.z
-    if (depth <= radius * 0.5) continue
-    // Pixels per metre at this depth along each axis, from the projection's own scale.
-    const sx = proj.elements[0] * width / 2 / depth, sy = proj.elements[5] * height / 2 / depth
-    _n.copy(_p).applyMatrix4(proj)
-    const cx = (_n.x + 1) / 2 * width, cy = (1 - _n.y) / 2 * height
-    const x0 = Math.max(0, Math.floor(cx - radius * sx)), x1 = Math.min(width - 1, Math.ceil(cx + radius * sx))
-    const y0 = Math.max(0, Math.floor(cy - radius * sy)), y1 = Math.min(height - 1, Math.ceil(cy + radius * sy))
-    if (x1 >= x0 && y1 >= y0) out.push({ index: i, rect: [x0, y0, x1, y1] })
+export function creatureBlobs(pixels: Uint8Array, width: number, box: readonly [number, number, number, number], level: number, gap = 6, minPixels = 4): Array<{ box: [number, number, number, number]; pixels: number }> {
+  const [bx, by, bw, bh] = box
+  const seen = new Uint8Array(bw * bh)
+  const found: Array<[number, number, number, number, number]> = []
+  const stack: number[] = []
+  for (let y0 = 0; y0 < bh; y0++) for (let x0 = 0; x0 < bw; x0++) {
+    const start = y0 * bw + x0
+    if (seen[start] || pixels[(by + y0) * width + bx + x0] !== level) continue
+    let x1 = x0, y1 = y0, x2 = x0, y2 = y0, count = 0
+    seen[start] = 1; stack.push(start)
+    while (stack.length) {
+      const k = stack.pop()!, x = k % bw, y = (k - x) / bw
+      count++
+      if (x < x1) x1 = x; if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy
+        if (nx < 0 || ny < 0 || nx >= bw || ny >= bh) continue
+        const n = ny * bw + nx
+        if (seen[n] || pixels[(by + ny) * width + bx + nx] !== level) continue
+        seen[n] = 1; stack.push(n)
+      }
+    }
+    found.push([x1, y1, x2, y2, count])
   }
-  return out
+  // Merge pieces that come within `gap` of each other until none do.
+  for (let merged = true; merged;) {
+    merged = false
+    for (let i = 0; i < found.length && !merged; i++) for (let j = i + 1; j < found.length; j++) {
+      const a = found[i], b = found[j]
+      if (a[0] - gap <= b[2] && b[0] - gap <= a[2] && a[1] - gap <= b[3] && b[1] - gap <= a[3]) {
+        found[i] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3]), a[4] + b[4]]
+        found.splice(j, 1); merged = true; break
+      }
+    }
+  }
+  return found.filter((f) => f[4] >= minPixels).sort((a, b) => a[0] - b[0])
+    .map((f) => ({ box: [bx + f[0], by + f[1], f[2] - f[0] + 1, f[3] - f[1] + 1] as [number, number, number, number], pixels: f[4] }))
 }
