@@ -869,7 +869,9 @@ export class ChaseCamera implements System {
     this.pathTime = time
     const pose = this.pathPose
     const player = this.vehicle && this.vehicle.body.isValid() ? this.vehicle : null
-    if (!path.sample(Math.min(time, path.path.duration), { terrain: this.terrain, player, alpha: blend }, pose)) return true // subject gone: hold the last pose
+    // Unclamped: every shot type holds its last keys past the end by itself, and a rig shot keeps
+    // following its moving subject (its smoothing needs time to go on) instead of freezing.
+    if (!path.sample(time, { terrain: this.terrain, player, alpha: blend }, pose)) return true // subject gone: hold the last pose
     const camera = this.game.camera
     this.restoreVisibility()
     camera.userData.firstPerson = false
