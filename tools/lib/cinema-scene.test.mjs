@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ENCODERS, TIME_SCALE_RANGE, applyAxes, axesAt, crops, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter, timeScaleAt } from './cinema-scene.mjs'
+import { ENCODERS, FILM_PARAMS, TIME_SCALE_RANGE, applyAxes, axesAt, crops, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter, timeScaleAt } from './cinema-scene.mjs'
 
 // Bugs caught: sub-frames that do not add up to one frame, so a shot drifts off its timeline and
 // out of step with sound; a master without its BT.709 limited-range tags, which an editor reads
@@ -138,4 +138,25 @@ test('an open gate films 4:3 with the composed frame and each delivery as exact 
   }
   const d = draftOf(wide)
   assert.deepEqual([d.width, d.height, d.crops.composed], [1920, 1440, [0, 180, 1920, 1080]])
+})
+
+// Bug caught: the film look overriding a value the scene set on purpose (a scene's fog density
+// turned back up), or a film value outside its registry range, which the game clamps silently.
+test('the film look layers under the scene\'s own params', () => {
+  const plain = readScene({})
+  assert.equal(plain.film, false); assert.ok(!('cover.detail' in plain.params))
+  const film = readScene({ film: true, world: { params: { 'post.cloudSteps': 16 } }, params: { 'cover.detail': 30 } })
+  assert.equal(film.params['cover.detail'], 30)
+  assert.equal(film.params['post.cloudSteps'], 16)
+  assert.equal(film.params['vehicle.detailNear'], FILM_PARAMS['vehicle.detailNear'])
+  assert.throws(() => readScene({ film: 'yes' }), /film/)
+})
+
+test('a scene lead starts the timeline inside the preroll, never before it', () => {
+  const scene = readScene({ name: 'run-in', fps: 30, preroll: 4, lead: 3 })
+  assert.equal(scene.lead, 3)
+  assert.equal(scene.leadFrames, 90)
+  assert.equal(scene.prerollFrames, 120)
+  assert.equal(readScene({ name: 'none' }).leadFrames, 0)
+  assert.throws(() => readScene({ preroll: 1, lead: 2 }), /lead/)
 })
