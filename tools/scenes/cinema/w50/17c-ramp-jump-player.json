@@ -1,6 +1,6 @@
 {
   "name": "w50-17c-ramp-jump-player",
-  "about": "Bots that jump launch ramps in pairs and land on the marked strip (3 and 4 December), in bullet time: the pair takes the archipelago launch ramp at the bots' own landing pace; at the apex time slows to 0.05 while the camera circles 150 degrees round them, then releases for the landing on the strip. 9:16 crop centre: on the pair.",
+  "about": "Bots that jump launch ramps in pairs and land on the marked strip (3 and 4 December), in bullet time: the pair takes the archipelago launch ramp at the bots' own landing pace; at the apex time slows to 0.05 while the camera circles 150 degrees round them, then releases for the landing on the strip. 9:16 crop centre: on the pair. Filmed on beta v26.12.1012; no surf or space base in frame.",
   "world": {
     "planet": "archipelago",
     "seed": 7,
@@ -13,7 +13,7 @@
       "bots.freeSpirit": 0
     }
   },
-  "timeOfDay": 5.75,
+  "timeOfDay": 8.0,
   "resolution": "3840x2160",
   "fps": 30,
   "duration": 12.7,
@@ -316,5 +316,6 @@
         ]
       }
     ]
-  }
+  },
+  "channel": "beta"
 }
