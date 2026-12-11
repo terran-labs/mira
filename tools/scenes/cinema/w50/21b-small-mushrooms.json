@@ -1,0 +1,109 @@
+{
+  "name": "w50-21b-small-mushrooms",
+  "channel": "beta",
+  "about": "Set 1 plants couplet, hero beat: the player's buggy runs at a cluster of small mushrooms on alpine 7 at (-285, -636); each stalk bends 69 degrees as the body pushes through (measured on v26.12.1012), the buggy is popped upward, and the stalks spring back with one back-swing. Real slow motion (0.3) through the contact. Low side-on camera.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "buggy",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 12.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 9.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 0.0,
+      "code": "KeyW",
+      "down": true
+    }
+  ],
+  "timeScale": [
+    {
+      "at": 0,
+      "scale": 1
+    },
+    {
+      "at": 2.2,
+      "scale": 1
+    },
+    {
+      "at": 2.7,
+      "scale": 0.3
+    },
+    {
+      "at": 7.6,
+      "scale": 0.3
+    },
+    {
+      "at": 8.4,
+      "scale": 1
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -321,
+            -636.5
+          ],
+          "face": [
+            -250,
+            -635.5
+          ],
+          "speed": 12
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": -289,
+          "z": -643,
+          "up": 0.6
+        },
+        "aim": [
+          0,
+          0.6,
+          0
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 4,
+        "position": {
+          "x": -286.5,
+          "z": -642.5,
+          "up": 0.5
+        },
+        "aim": [
+          0,
+          0.7,
+          0
+        ],
+        "fov": 38
+      }
+    ]
+  }
+}
