@@ -1,0 +1,246 @@
+{
+  "name": "w50-596-red-settling-preview",
+  "channel": "beta",
+  "about": "Candidate-only Red follow preview. Original launch inputs, with the waypoint pace reduced after Red is already airborne. Copied from the #596 builder preview the owner approved (red-tracking-rebound, candidate pilot 7a07bece9 with capture overlay 21c3cad34); repeat it on the beta that ships the bot fix.",
+  "world": {
+    "planet": "desert",
+    "seed": 2,
+    "vehicle": "buggy",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0
+    }
+  },
+  "timeOfDay": 12.3,
+  "resolution": "960x540",
+  "fps": 30,
+  "duration": 14.5,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "axes": [
+    {
+      "at": 0,
+      "y": 0.32
+    },
+    {
+      "at": 3.9,
+      "y": 0.32
+    },
+    {
+      "at": 4.2,
+      "y": 1.0
+    },
+    {
+      "at": 4.6,
+      "y": 1.0
+    },
+    {
+      "at": 5.0,
+      "y": 0.0
+    },
+    {
+      "at": 6.4,
+      "y": 0.0
+    },
+    {
+      "at": 6.8,
+      "y": 0.35
+    },
+    {
+      "at": 9.5,
+      "y": 0.6
+    }
+  ],
+  "bots": {
+    "bots": 1,
+    "player": true,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 14.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0
+        ],
+        "place": [
+          {
+            "at": [
+              304.9,
+              104.6
+            ],
+            "face": [
+              325.2,
+              153.6
+            ],
+            "speed": 11.0
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            296.6,
+            100.4
+          ],
+          "face": [
+            319.6,
+            155.8
+          ],
+          "speed": 11.0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 11.0,
+        "points": [
+          [
+            313.7,
+            125.8
+          ],
+          [
+            325.2,
+            153.6
+          ],
+          [
+            329.0,
+            162.8
+          ]
+        ]
+      },
+      {
+        "t": 4.3,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 40,
+        "points": [
+          [
+            401.8,
+            338.4
+          ],
+          [
+            447.7,
+            449.2
+          ]
+        ]
+      },
+      {
+        "t": 8.6,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 12,
+        "points": [
+          [
+            401.8,
+            338.4
+          ],
+          [
+            447.7,
+            449.2
+          ]
+        ]
+      }
+    ]
+  },
+  "camera": {
+    "type": "follow",
+    "subject": 0,
+    "frame": "world",
+    "duration": 14.5,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          -9,
+          3.8,
+          -4
+        ],
+        "aim": [
+          0,
+          0.2,
+          0
+        ],
+        "fov": 42
+      },
+      {
+        "t": 5.8,
+        "offset": [
+          -9,
+          3.8,
+          -4
+        ],
+        "aim": [
+          0,
+          0.2,
+          0
+        ],
+        "fov": 42
+      },
+      {
+        "t": 7.3,
+        "offset": [
+          -9,
+          3,
+          -1
+        ],
+        "aim": [
+          0,
+          0.2,
+          0
+        ],
+        "fov": 42
+      },
+      {
+        "t": 9,
+        "offset": [
+          -8,
+          2.5,
+          0
+        ],
+        "aim": [
+          0,
+          0.2,
+          0
+        ],
+        "fov": 42
+      },
+      {
+        "t": 11.5,
+        "offset": [
+          -8,
+          2.5,
+          -3
+        ],
+        "aim": [
+          0,
+          0.2,
+          0
+        ],
+        "fov": 42
+      },
+      {
+        "t": 14.5,
+        "offset": [
+          -8,
+          2.5,
+          -4
+        ],
+        "aim": [
+          0,
+          0.2,
+          0
+        ],
+        "fov": 42
+      }
+    ]
+  }
+}

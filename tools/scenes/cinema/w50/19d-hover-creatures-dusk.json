@@ -1,0 +1,161 @@
+{
+  "name": "w50-19d-hover-creatures-dusk",
+  "about": "Beat 2 of the hover couplet, to follow take 1's daylight skim and sink (cut on the waterline crossing at about 4.4 s): the same flight at dusk on the jelly swarm's line, the camera on the swarm's far side so the glowing jellies hang between lens and hull, the hull lit by its own lamps and headlight. Use from about 4.4 s; the last two seconds hold hull and creatures for 'say hello to every creature'.",
+  "channel": "beta",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "hovercraft",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0,
+      "water.abyssalFauna": 2
+    }
+  },
+  "timeOfDay": 17.6,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 9.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 0.0,
+      "code": "KeyW",
+      "down": true
+    },
+    {
+      "at": 1.5,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 1.6,
+      "code": "Space",
+      "down": false
+    },
+    {
+      "at": 4.6,
+      "code": "KeyW",
+      "down": false
+    }
+  ],
+  "axes": [
+    {
+      "at": 0.0,
+      "z": 0.0
+    },
+    {
+      "at": 2.7,
+      "z": 0.0,
+      "ease": "in"
+    },
+    {
+      "at": 3.4,
+      "z": -0.6
+    },
+    {
+      "at": 3.8,
+      "z": -0.6
+    },
+    {
+      "at": 4.5,
+      "z": 0.12
+    },
+    {
+      "at": 5.6,
+      "z": 0.05
+    },
+    {
+      "at": 9.0,
+      "z": 0.05
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -141,
+            357
+          ],
+          "heading": -90,
+          "speed": 10
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "heading",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          -9,
+          2.0,
+          6
+        ],
+        "aim": [
+          0,
+          0,
+          -3
+        ],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 4.4,
+        "offset": [
+          -9.5,
+          0.5,
+          2
+        ],
+        "aim": [
+          0,
+          0.5,
+          -2
+        ],
+        "fov": 46
+      },
+      {
+        "t": 7.0,
+        "offset": [
+          -9.5,
+          0.8,
+          0
+        ],
+        "aim": [
+          0,
+          0.8,
+          -2
+        ],
+        "fov": 46
+      },
+      {
+        "t": 9.0,
+        "offset": [
+          -9.5,
+          1.0,
+          -1.5
+        ],
+        "aim": [
+          0,
+          0.8,
+          -2.5
+        ],
+        "fov": 46
+      }
+    ]
+  }
+}

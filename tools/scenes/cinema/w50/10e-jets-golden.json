@@ -1,0 +1,260 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 4,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-10e-jets-golden",
+  "about": "Vehicles couplet (owner, cut 12: more sunlight), golden version: the same vee and pass as 10d at about 16:45 local, the camera on the north side of the path looking south so the low western sun sits ahead to one side of the jets, glittering on the sea and raking them; jets at speed on frame one (3 s lead), pass near 3.6 s for 'borrowed'.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 15.45,
+  "duration": 8.5,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "safety": {
+      "liquid": true,
+      "ground": true,
+      "clearance": 1.5
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          110,
+          8,
+          212
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 20,
+        "ease": "inOut"
+      },
+      {
+        "t": 3.0,
+        "position": [
+          110,
+          8,
+          212
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 20,
+        "ease": "inOut"
+      },
+      {
+        "t": 5.6,
+        "position": [
+          111,
+          8.5,
+          213
+        ],
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 30
+      },
+      {
+        "t": 7.5,
+        "position": [
+          113,
+          9.5,
+          214
+        ],
+        "aim": [
+          0,
+          2,
+          0
+        ],
+        "fov": 30
+      },
+      {
+        "t": 10.0,
+        "position": [
+          115,
+          11,
+          215
+        ],
+        "aim": [
+          0,
+          3,
+          0
+        ],
+        "fov": 24
+      },
+      {
+        "t": 11.5,
+        "position": [
+          115,
+          11,
+          215
+        ],
+        "aim": [
+          0,
+          3,
+          0
+        ],
+        "fov": 24
+      }
+    ]
+  },
+  "bots": {
+    "bots": 3,
+    "kinds": [
+      "jet",
+      "jet",
+      "jet"
+    ],
+    "end": 11.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2
+        ],
+        "place": [
+          {
+            "at": [
+              -152.0,
+              8,
+              256
+            ],
+            "heading": -90,
+            "speed": 44
+          },
+          {
+            "at": [
+              -166.0,
+              8,
+              270
+            ],
+            "heading": -90,
+            "speed": 44
+          },
+          {
+            "at": [
+              -166.0,
+              8,
+              242
+            ],
+            "heading": -90,
+            "speed": 44
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 44,
+        "altitude": 30,
+        "points": [
+          [
+            100,
+            8,
+            256
+          ],
+          [
+            340,
+            8,
+            256
+          ]
+        ],
+        "clearance": 8,
+        "floor": "below"
+      },
+      {
+        "t": 0,
+        "bot": [
+          1,
+          2
+        ],
+        "do": "formation",
+        "leader": 0,
+        "shape": "vee",
+        "spacing": 14,
+        "clearance": 8,
+        "floor": "below"
+      },
+      {
+        "t": 7.0,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 44,
+        "altitude": 60,
+        "points": [
+          [
+            200,
+            40,
+            360
+          ],
+          [
+            240,
+            80,
+            470
+          ]
+        ],
+        "clearance": 8,
+        "floor": "below"
+      },
+      {
+        "t": 7.0,
+        "bot": 2,
+        "do": "waypoints",
+        "speed": 44,
+        "altitude": 60,
+        "points": [
+          [
+            200,
+            40,
+            150
+          ],
+          [
+            240,
+            80,
+            40
+          ]
+        ],
+        "clearance": 8,
+        "floor": "below"
+      },
+      {
+        "t": 10.5,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 44,
+        "altitude": 40,
+        "points": [
+          [
+            420,
+            40,
+            256
+          ]
+        ],
+        "clearance": 8,
+        "floor": "below"
+      }
+    ]
+  },
+  "channel": "beta",
+  "lead": 3.0
+}

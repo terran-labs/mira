@@ -1,0 +1,101 @@
+{
+  "name": "w50-20-orbit-pullaway",
+  "about": "Set 1 orbit couplet: 'Climb until the planet curls up small enough to hold'. One continuous pull-away over archipelago 7: from 150 m over the main island's coast, cloud and surf filling the frame, the camera climbs and pulls back without pause, through the cloud deck and the air (the high-orbit view, 4 December), until the whole planet sits small among the stars with its weather fronts and day-night line. 8.5 s exactly. Beta v26.12.1012. Second take (Pico Factory, 11 December): the camera climbs straight up over its start (x 140) so the local hour, which follows longitude on this build, holds at about 15:26 and the lit face stays toward camera.",
+  "channel": "beta",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "params": {
+      "bots.count": 0
+    },
+    "query": {
+      "weather": "0"
+    }
+  },
+  "timeOfDay": 13.8,
+  "weather": 0.1,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 8.5,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0.0,
+        "position": [
+          140,
+          140,
+          -200
+        ],
+        "target": [
+          40,
+          0,
+          -380
+        ],
+        "fov": 50,
+        "ease": "in"
+      },
+      {
+        "t": 2.0,
+        "position": [
+          140,
+          700,
+          -200
+        ],
+        "target": [
+          20,
+          0,
+          -400
+        ],
+        "fov": 50
+      },
+      {
+        "t": 4.0,
+        "position": [
+          140,
+          2200,
+          -200
+        ],
+        "target": [
+          0,
+          0,
+          -420
+        ],
+        "fov": 48
+      },
+      {
+        "t": 6.2,
+        "position": [
+          140,
+          5000,
+          -200
+        ],
+        "target": [
+          0,
+          0,
+          -420
+        ],
+        "fov": 46
+      },
+      {
+        "t": 8.5,
+        "position": [
+          140,
+          8000,
+          -200
+        ],
+        "target": [
+          0,
+          0,
+          -420
+        ],
+        "fov": 44,
+        "ease": "out"
+      }
+    ]
+  }
+}

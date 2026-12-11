@@ -1,0 +1,111 @@
+{
+  "resolution": "3840x2160",
+  "fps": 60,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": {
+    "subframes": 16,
+    "shutter": 180
+  },
+  "name": "w50-01-cold-open-master",
+  "about": "MASTER of 01-cold-open.json (unchanged but for frame rate and sub-frames). Cold open: a jet climbs through layered clouds with the sun on them (5 December) into dawn light over the archipelago. 9:16 crop centre: frame centre (the jet, followed from behind).",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 7.3,
+  "duration": 10,
+  "camera": {
+    "type": "follow",
+    "subject": 0,
+    "frame": "heading",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          4,
+          -3,
+          17
+        ],
+        "aim": [
+          0,
+          3,
+          -40
+        ],
+        "fov": 44
+      },
+      {
+        "t": 10,
+        "offset": [
+          2.5,
+          -1,
+          13
+        ],
+        "aim": [
+          0,
+          2,
+          -40
+        ],
+        "fov": 38
+      }
+    ]
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "jet"
+    ],
+    "end": 10,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            -300,
+            230,
+            256
+          ],
+          "heading": -90,
+          "velocity": [
+            50,
+            12,
+            0
+          ]
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 50,
+        "points": [
+          [
+            -50,
+            320,
+            256
+          ],
+          [
+            250,
+            420,
+            256
+          ],
+          [
+            550,
+            520,
+            256
+          ],
+          [
+            850,
+            580,
+            256
+          ]
+        ]
+      }
+    ]
+  }
+}

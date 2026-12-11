@@ -1,0 +1,54 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-15-thermal",
+  "about": "Hot springs and thermals (3 December) with their faint rising sparkle (6 December): a slow crane from the bubbling spring up the column it lifts, at low sun. 9:16 crop centre: frame centre (the column).",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 13.4,
+  "duration": 9,
+  "camera": {
+    "type": "free",
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 350,
+          "z": -100,
+          "up": 2
+        },
+        "target": [
+          369,
+          14,
+          -115
+        ],
+        "fov": 40
+      },
+      {
+        "t": 9,
+        "position": {
+          "x": 340,
+          "z": -92,
+          "up": 40
+        },
+        "target": [
+          369,
+          90,
+          -117
+        ],
+        "fov": 42
+      }
+    ]
+  }
+}

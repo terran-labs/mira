@@ -1,0 +1,168 @@
+{
+  "name": "w50-22-omega-surf",
+  "channel": "beta",
+  "about": "Set 1 vehicles couplet: 'Experimental vehicles, and everyone gets keys / Drive them like you borrowed them, return them when you please'. Omega, open to every player (9 December), in its Stock build (a fresh profile's default), driven hard along the archipelago 7 waterline through the wash of the new surf break (live on v26.12.1012), its weight-scaled splashes and spray toward a low camera on the sand. Beta v26.12.1012.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "vehicle": "omega",
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 8.3,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 9.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 0.0,
+      "code": "KeyW",
+      "down": true
+    },
+    {
+      "at": 1.2,
+      "code": "KeyW",
+      "down": false
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            634,
+            40
+          ],
+          "face": [
+            590,
+            13
+          ],
+          "speed": 11
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "safety": {
+      "liquid": true,
+      "ground": true,
+      "clearance": 0.6
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 588,
+          "z": 27,
+          "up": 1.2
+        },
+        "aim": [
+          0,
+          1.4,
+          0
+        ],
+        "fov": 34,
+        "ease": "inOut"
+      },
+      {
+        "t": 5.0,
+        "position": {
+          "x": 587,
+          "z": 27,
+          "up": 1.25
+        },
+        "aim": [
+          0,
+          1.4,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 6.2,
+        "position": {
+          "x": 583.89,
+          "z": 32.07,
+          "up": 1.1
+        },
+        "aim": [
+          0,
+          1.3,
+          0
+        ],
+        "fov": 40
+      },
+      {
+        "t": 7.4,
+        "position": {
+          "x": 578.55,
+          "z": 34.72,
+          "up": 1.1
+        },
+        "aim": [
+          0,
+          1.3,
+          0
+        ],
+        "fov": 40
+      },
+      {
+        "t": 8.6,
+        "position": {
+          "x": 572.63,
+          "z": 34.14,
+          "up": 1.1
+        },
+        "aim": [
+          0,
+          1.3,
+          0
+        ],
+        "fov": 40
+      },
+      {
+        "t": 9.0,
+        "position": {
+          "x": 567.91,
+          "z": 30.51,
+          "up": 1.1
+        },
+        "aim": [
+          0,
+          1.3,
+          0
+        ],
+        "fov": 40
+      }
+    ]
+  },
+  "axes": [
+    {
+      "at": 0,
+      "x": 0.0
+    },
+    {
+      "at": 2.0,
+      "x": 0.0
+    },
+    {
+      "at": 3.2,
+      "x": -0.4
+    },
+    {
+      "at": 9,
+      "x": -0.4
+    }
+  ]
+}

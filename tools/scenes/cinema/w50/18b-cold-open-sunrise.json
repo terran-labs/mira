@@ -1,0 +1,227 @@
+{
+  "channel": "beta",
+  "name": "w50-18b-cold-open-sunrise",
+  "about": "Cold open: the player's jet glides at dawn, eases its throttle up, rolls inverted on the song's word 'roll' and pulls through a split-S into a dive at the spiral skydeck on 'dive'. Flown with eased analogue controls (scene axes), real physics.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "jet",
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 23.8,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 28.19,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 0.05,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 0.15,
+      "code": "Space",
+      "down": false
+    }
+  ],
+  "axes": [
+    {
+      "at": 0.0,
+      "z": 0.5
+    },
+    {
+      "at": 0.5,
+      "z": 0.25
+    },
+    {
+      "at": 15.09,
+      "z": 0.25
+    },
+    {
+      "at": 18.49,
+      "z": 1.0
+    },
+    {
+      "at": 19.29,
+      "x": 0.0,
+      "ease": "in"
+    },
+    {
+      "at": 21.09,
+      "x": 0.55
+    },
+    {
+      "at": 22.29,
+      "x": 0.55,
+      "y": 0.0,
+      "ease": "in"
+    },
+    {
+      "at": 23.09,
+      "x": 0.0,
+      "y": -0.3
+    },
+    {
+      "at": 23.75,
+      "y": -1.0
+    },
+    {
+      "at": 24.45,
+      "y": -1.0,
+      "ease": "inOut"
+    },
+    {
+      "at": 24.75,
+      "y": 0.0
+    },
+    {
+      "at": 28.19,
+      "y": 0.0
+    },
+    {
+      "at": 24.049999999999997,
+      "z": 1.0
+    },
+    {
+      "at": 25.45,
+      "z": 0.4
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            640,
+            356.2,
+            719.2
+          ],
+          "heading": 0,
+          "speed": 62
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "world",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          -10.5,
+          0.5,
+          4.5
+        ],
+        "aim": [
+          14,
+          1.2,
+          -4.0
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 15.29,
+        "offset": [
+          -8.5,
+          1.0,
+          5.5
+        ],
+        "aim": [
+          14,
+          1.0,
+          -5.5
+        ],
+        "fov": 40
+      },
+      {
+        "t": 18.79,
+        "offset": [
+          -6.0,
+          2.0,
+          10.0
+        ],
+        "aim": [
+          6,
+          0.5,
+          -9
+        ],
+        "roll": 0,
+        "fov": 40
+      },
+      {
+        "t": 20.689999999999998,
+        "offset": [
+          10.0,
+          9,
+          14.0
+        ],
+        "aim": [
+          0.0,
+          -6,
+          -6.0
+        ],
+        "roll": -20,
+        "fov": 42
+      },
+      {
+        "t": 24.25,
+        "offset": [
+          6.0,
+          14,
+          3.0
+        ],
+        "aim": [
+          0.0,
+          -12,
+          4.0
+        ],
+        "roll": -30,
+        "fov": 44
+      },
+      {
+        "t": 26.65,
+        "offset": [
+          1.0,
+          12,
+          -4.0
+        ],
+        "aim": [
+          0.0,
+          -12,
+          4.0
+        ],
+        "roll": -8,
+        "fov": 46
+      },
+      {
+        "t": 28.19,
+        "offset": [
+          -1.0,
+          9,
+          -8.0
+        ],
+        "aim": [
+          0.0,
+          -17,
+          10.0
+        ],
+        "roll": 0,
+        "fov": 40
+      }
+    ]
+  }
+}

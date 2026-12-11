@@ -1,0 +1,130 @@
+{
+  "name": "w50-21r-buggy-flowers-tracking",
+  "channel": "beta",
+  "about": "Plants couplet (owner: 'a happy little buggy driving through some beautiful flowers and having them bend down and spring back up, really slow and gentle'): alpine 7, the #619 scout's open-view flower drive at (266, 984): 34 flowers in 7 colours by the wheels, 1.9 km of open ground ahead and a 349 m snow peak low on the horizon, sun directly behind (11.88 = 15:00 local). The buggy at 2.5 m/s, already moving; a low tracking camera 3.5 m behind and 1.5 m left at 0.6 m, looking ahead along the path, so the flowers bending beside the wheels and rising slowly (cover.swishRise 9) fill the foreground with the view opening ahead. Bases off.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 1,
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0,
+      "world.spaceBases": 0,
+      "cover.swishRise": 9
+    }
+  },
+  "timeOfDay": 11.88,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 10.0,
+  "preroll": 4,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 15.0,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            243.8,
+            996.3
+          ],
+          "face": [
+            250.1,
+            992.3
+          ],
+          "speed": 2.5
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 2.5,
+        "points": [
+          [
+            250.1,
+            992.3
+          ],
+          [
+            255.1,
+            989.1
+          ],
+          [
+            260.5,
+            986.3
+          ],
+          [
+            266,
+            984
+          ],
+          [
+            271.7,
+            982.2
+          ],
+          [
+            277.6,
+            980.8
+          ],
+          [
+            283.5,
+            980
+          ]
+        ]
+      }
+    ]
+  },
+  "camera": {
+    "type": "rig",
+    "subject": 0,
+    "smooth": 0.4,
+    "safety": {
+      "ground": true,
+      "liquid": true,
+      "clearance": 0.3
+    },
+    "follow": {
+      "offset": {
+        "keys": [
+          [
+            0,
+            [
+              -1.6,
+              0.6,
+              3.6
+            ]
+          ],
+          [
+            13.0,
+            [
+              -1.4,
+              0.6,
+              3.2
+            ]
+          ]
+        ],
+        "start": "moving",
+        "end": "moving"
+      }
+    },
+    "look": {
+      "smooth": 0.5,
+      "aim": [
+        21.9,
+        0.6,
+        -1.9
+      ]
+    },
+    "focal": 22
+  }
+}

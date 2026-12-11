@@ -1,0 +1,114 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-16-breach",
+  "about": "Take a hovercraft up fast and it arcs out of the sea nose first (8 December): it dives, then drives up through the surface and breaches past a camera at the waterline. 9:16 crop centre: frame centre (the hovercraft).",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "hovercraft",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0,
+      "hover.subMode": true
+    }
+  },
+  "timeOfDay": 22.36,
+  "duration": 9,
+  "input": [
+    {
+      "at": 0.1,
+      "code": "KeyW",
+      "down": true
+    },
+    {
+      "at": 0.3,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 0.4,
+      "code": "Space",
+      "down": false
+    },
+    {
+      "at": 0.5,
+      "code": "KeyQ",
+      "down": true
+    },
+    {
+      "at": 2.6,
+      "code": "KeyQ",
+      "down": false
+    },
+    {
+      "at": 4.0,
+      "code": "KeyE",
+      "down": true
+    }
+  ],
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "safety": {
+      "liquid": true,
+      "ground": true,
+      "clearance": 0.8
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          -410,
+          1.2,
+          -860
+        ],
+        "aim": [
+          0,
+          0,
+          0
+        ],
+        "fov": 40
+      },
+      {
+        "t": 9,
+        "position": [
+          -412,
+          1.4,
+          -862
+        ],
+        "aim": [
+          0,
+          1,
+          0
+        ],
+        "fov": 46
+      }
+    ]
+  },
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -470,
+            0.6,
+            -830
+          ],
+          "heading": -60,
+          "speed": 6
+        }
+      }
+    ]
+  }
+}

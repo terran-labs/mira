@@ -1,0 +1,110 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-02-kelp",
+  "about": "The hovercraft as a submarine (5 December) dives onto Alpine's shelf among kelp (2 December), crystals and coral, which part round its hull and sway back in its wake (8 December). 9:16 crop centre: frame centre (the hovercraft, followed from behind).",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "hovercraft",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0,
+      "hover.subMode": true
+    }
+  },
+  "timeOfDay": 20.97,
+  "duration": 7,
+  "input": [
+    {
+      "at": 0.1,
+      "code": "KeyW",
+      "down": true
+    },
+    {
+      "at": 0.3,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 0.4,
+      "code": "Space",
+      "down": false
+    },
+    {
+      "at": 0.6,
+      "code": "KeyQ",
+      "down": true
+    },
+    {
+      "at": 2.6,
+      "code": "KeyQ",
+      "down": false
+    }
+  ],
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "heading",
+    "safety": {
+      "ground": true,
+      "liquid": false,
+      "clearance": 0.6
+    },
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          2.5,
+          1.5,
+          9
+        ],
+        "aim": [
+          0,
+          0,
+          -8
+        ],
+        "fov": 46
+      },
+      {
+        "t": 7,
+        "offset": [
+          3,
+          0.6,
+          8
+        ],
+        "aim": [
+          0,
+          -0.5,
+          -8
+        ],
+        "fov": 44
+      }
+    ]
+  },
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -424,
+            0.6,
+            -818
+          ],
+          "heading": 0,
+          "speed": 5
+        }
+      }
+    ]
+  }
+}
