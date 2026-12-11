@@ -1,0 +1,262 @@
+{
+  "channel": "beta",
+  "name": "w50-18c-cold-open-majestic",
+  "about": "Cold open (owner, cut 12): the jet glides at about 520 m over sunlit cloud tops, seen wide from well behind; on 'Easy on the throttle' it throttles up (bigger flame) and the camera eases in; it rolls on its back on 'roll' and pulls a shallow dive on 'dive' toward the spiral skydeck about a kilometre off, which grows in frame by the cut. Sky-candidate build.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "jet",
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 23.8,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 28.19,
+  "preroll": 3,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 2.05,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 2.15,
+      "code": "Space",
+      "down": false
+    }
+  ],
+  "axes": [
+    {
+      "at": 2.0,
+      "z": 0.5
+    },
+    {
+      "at": 2.5,
+      "z": 0.3
+    },
+    {
+      "at": 12.76,
+      "z": 0.3,
+      "ease": "in"
+    },
+    {
+      "at": 13.96,
+      "z": 0.85
+    },
+    {
+      "at": 20.49,
+      "z": 1.0
+    },
+    {
+      "at": 21.29,
+      "x": 0.0,
+      "ease": "in"
+    },
+    {
+      "at": 23.09,
+      "x": 0.55
+    },
+    {
+      "at": 24.29,
+      "x": 0.55,
+      "y": 0.0,
+      "ease": "in"
+    },
+    {
+      "at": 25.09,
+      "x": 0.0,
+      "y": -0.3
+    },
+    {
+      "at": 25.75,
+      "y": -0.8
+    },
+    {
+      "at": 26.05,
+      "z": 1.0
+    },
+    {
+      "at": 26.25,
+      "y": -0.8,
+      "ease": "inOut"
+    },
+    {
+      "at": 26.55,
+      "y": 0.25
+    },
+    {
+      "at": 27.45,
+      "z": 0.5
+    },
+    {
+      "at": 30.19,
+      "y": 0.25
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 2.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            614,
+            520,
+            -420
+          ],
+          "heading": 180,
+          "speed": 65
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "world",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          -6,
+          11,
+          -24
+        ],
+        "aim": [
+          8,
+          -5,
+          30
+        ],
+        "fov": 46,
+        "ease": "inOut"
+      },
+      {
+        "t": 2.0,
+        "offset": [
+          -6,
+          11,
+          -24
+        ],
+        "aim": [
+          8,
+          -5,
+          30
+        ],
+        "fov": 46,
+        "ease": "inOut"
+      },
+      {
+        "t": 12.76,
+        "offset": [
+          -6,
+          10,
+          -22
+        ],
+        "aim": [
+          8,
+          -5,
+          30
+        ],
+        "fov": 46
+      },
+      {
+        "t": 16.56,
+        "offset": [
+          -4,
+          7.5,
+          -15
+        ],
+        "aim": [
+          5,
+          -4,
+          24
+        ],
+        "fov": 40
+      },
+      {
+        "t": 20.69,
+        "offset": [
+          -4,
+          7,
+          -14
+        ],
+        "aim": [
+          5,
+          -4,
+          24
+        ],
+        "fov": 40,
+        "roll": 0
+      },
+      {
+        "t": 22.69,
+        "offset": [
+          -10.0,
+          9,
+          -14.0
+        ],
+        "aim": [
+          -0.0,
+          -6,
+          6.0
+        ],
+        "roll": -20,
+        "fov": 42
+      },
+      {
+        "t": 26.25,
+        "offset": [
+          -6.0,
+          14,
+          -3.0
+        ],
+        "aim": [
+          0.0,
+          -12,
+          -4.0
+        ],
+        "roll": -30,
+        "fov": 44
+      },
+      {
+        "t": 28.65,
+        "offset": [
+          -1.0,
+          12,
+          4.0
+        ],
+        "aim": [
+          0.0,
+          -12,
+          -4.0
+        ],
+        "roll": -8,
+        "fov": 46
+      },
+      {
+        "t": 30.19,
+        "offset": [
+          1.0,
+          9,
+          8.0
+        ],
+        "aim": [
+          0.0,
+          -17,
+          -10.0
+        ],
+        "roll": 0,
+        "fov": 40
+      }
+    ]
+  },
+  "lead": 2.0
+}
