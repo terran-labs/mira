@@ -1,0 +1,93 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-25b-aurora-close",
+  "about": "Set 1 aurora and closing couplets (the closing card sits over it): night on alpine 7, the aurora large in the upper centre over the ramp monolith and peak, a buggy idling with its lamps lit low right, a slow 24 s crane up. Lit to match the closing-card reference (blue-grey mountains, green grass); no space base (framed west of it). Beta v26.12.1012.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "aurora": "1",
+      "comet": "1",
+      "weather": "0"
+    },
+    "params": {
+      "sky.auroraActivity": 1,
+      "weather.auroraFrequency": 1,
+      "weather.cometFrequency": 1,
+      "bots.tagBeams": false,
+      "post.volumetricFogDensity": 0,
+      "weather.fogDensity": 4e-05
+    }
+  },
+  "timeOfDay": 23.6,
+  "duration": 24.0,
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": -442,
+          "z": -517,
+          "up": 1.2
+        },
+        "target": [
+          -424,
+          44,
+          -598
+        ],
+        "fov": 38,
+        "ease": "inOut"
+      },
+      {
+        "t": 24,
+        "position": {
+          "x": -440,
+          "z": -520,
+          "up": 4.2
+        },
+        "target": [
+          -424,
+          48,
+          -598
+        ],
+        "fov": 40
+      }
+    ]
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 24,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            -434.5,
+            -529.5
+          ],
+          "face": [
+            -470,
+            -540
+          ],
+          "speed": 0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "stay"
+      }
+    ]
+  },
+  "channel": "beta"
+}

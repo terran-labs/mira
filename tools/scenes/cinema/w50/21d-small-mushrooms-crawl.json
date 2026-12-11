@@ -1,0 +1,109 @@
+{
+  "name": "w50-21d-small-mushrooms-crawl",
+  "channel": "beta",
+  "about": "Set 1 plants couplet: the player's buggy creeps through two small mushrooms on alpine 7 at (465.8, -251.7) and (469.3, -248.3), clear of the giant stalks; each stalk bows about 69 degrees under the bumper and springs back with one back-swing (measured on v26.12.1012). Crawl speed on an eased analogue throttle, because above a crawl the mushroom pop flips the buggy. Slow motion 0.5 through the contact. Camera on the south-east side of the line, looking north-west, so no space base is in frame (the owner, 11 December 2026).",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "buggy",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 8.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 9.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [],
+  "timeScale": [
+    {
+      "at": 0,
+      "scale": 1
+    },
+    {
+      "at": 1.5,
+      "scale": 1
+    },
+    {
+      "at": 2.0,
+      "scale": 0.33
+    },
+    {
+      "at": 9.0,
+      "scale": 0.33
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            458.7,
+            -258.7
+          ],
+          "face": [
+            480.1,
+            -237.7
+          ],
+          "speed": 3.5
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 470.5,
+          "z": -258.0,
+          "up": 0.9
+        },
+        "aim": [
+          0,
+          0.0,
+          0
+        ],
+        "fov": 52,
+        "ease": "inOut"
+      },
+      {
+        "t": 4,
+        "position": {
+          "x": 471.2,
+          "z": -257.4,
+          "up": 0.85
+        },
+        "aim": [
+          0,
+          0.1,
+          0
+        ],
+        "fov": 48
+      }
+    ]
+  },
+  "axes": [
+    {
+      "at": 0,
+      "y": 0.3
+    },
+    {
+      "at": 9,
+      "y": 0.3
+    }
+  ]
+}

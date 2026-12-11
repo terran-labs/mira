@@ -1,0 +1,321 @@
+[
+{
+"world": {
+"planet": "archipelago",
+"seed": 7
+},
+"info": false,
+"probe": "(() => { const out = {}; window.mira.game.scene.traverse((o) => { if (!o.isInstancedMesh) return; const n = (o.name || o.material?.name || 'unnamed'); const e = o.instanceMatrix?.array; const pts = []; if (/kelp|lantern|plume|reef|coral/i.test(n) && e) { for (let i = 0; i < Math.min(o.count, 4000); i += Math.max(1, Math.floor(o.count / 300))) pts.push([Math.round(e[i*16+12]), Math.round(e[i*16+13]), Math.round(e[i*16+14])]) } const k = out[n] ?? (out[n] = { count: 0, meshes: 0, pts: [] }); k.count += o.count; k.meshes++; if (pts.length) k.pts = k.pts.concat(pts) }); return out })()",
+"timeOfDay": 14.0,
+"poses": [
+{
+"name": "orbit900",
+"position": [
+0,
+900,
+700
+],
+"target": [
+0,
+0,
+-450
+],
+"fov": 50,
+"steps": 40
+},
+{
+"name": "orbit1500-dawn",
+"params": {
+"sun.timeOfDay": 7.0
+},
+"position": [
+600,
+1500,
+900
+],
+"target": [
+0,
+0,
+-300
+],
+"fov": 45,
+"steps": 40
+},
+{
+"name": "ramp",
+"params": {
+"sun.timeOfDay": 17.91
+},
+"position": [
+-122,
+30,
+-680
+],
+"target": [
+-122,
+12,
+-729
+],
+"fov": 45,
+"steps": 30
+}
+]
+},
+{
+"world": {
+"planet": "volcanic",
+"seed": 7
+},
+"info": false,
+"timeOfDay": 12.48,
+"poses": [
+{
+"name": "cave-out",
+"position": [
+322.92,
+77.9,
+-870.834
+],
+"target": [
+280.6,
+76.4,
+-888.82
+],
+"fov": 45
+},
+{
+"name": "cave-in",
+"position": [
+255.392,
+75.9,
+-890.8439999999999
+],
+"target": [
+308.2,
+77.4,
+-877.09
+],
+"fov": 50
+},
+{
+"name": "rim-16.6",
+"params": {
+"sun.timeOfDay": 15.55
+},
+"position": {
+"landmark": "road",
+"road": "rim",
+"along": 30,
+"right": 5,
+"up": 1.0
+},
+"target": {
+"landmark": "road",
+"along": -20
+},
+"fov": 40,
+"steps": 25
+},
+{
+"name": "rim-17.0",
+"params": {
+"sun.timeOfDay": 15.95
+},
+"position": {
+"landmark": "road",
+"road": "rim",
+"along": 30,
+"right": 5,
+"up": 1.0
+},
+"target": {
+"landmark": "road",
+"along": -20
+},
+"fov": 40,
+"steps": 25
+},
+{
+"name": "rim-17.4",
+"params": {
+"sun.timeOfDay": 16.35
+},
+"position": {
+"landmark": "road",
+"road": "rim",
+"along": 30,
+"right": 5,
+"up": 1.0
+},
+"target": {
+"landmark": "road",
+"along": -20
+},
+"fov": 40,
+"steps": 25
+},
+{
+"name": "lake-over-rim",
+"params": {
+"sun.timeOfDay": 16.53
+},
+"position": {
+"landmark": "rim",
+"bearing": 20,
+"out": -4,
+"up": 2
+},
+"target": {
+"landmark": "summit",
+"up": -15
+},
+"fov": 45,
+"steps": 25
+}
+]
+},
+{
+"world": {
+"planet": "ares",
+"seed": 7
+},
+"info": false,
+"timeOfDay": 11.14,
+"poses": [
+{
+"name": "plain-16.8",
+"params": {
+"sun.timeOfDay": 10.94
+},
+"position": [
+560,
+22,
+-680
+],
+"target": [
+300,
+30,
+-690
+],
+"fov": 45,
+"steps": 25
+},
+{
+"name": "plain-17.4",
+"params": {
+"sun.timeOfDay": 11.54
+},
+"position": [
+560,
+22,
+-680
+],
+"target": [
+300,
+30,
+-690
+],
+"fov": 45,
+"steps": 25
+},
+{
+"name": "plain-17.9",
+"params": {
+"sun.timeOfDay": 12.04
+},
+"position": [
+560,
+22,
+-680
+],
+"target": [
+300,
+30,
+-690
+],
+"fov": 45,
+"steps": 25
+},
+{
+"name": "plain-18.3",
+"params": {
+"sun.timeOfDay": 12.44
+},
+"position": [
+560,
+22,
+-680
+],
+"target": [
+300,
+30,
+-690
+],
+"fov": 45,
+"steps": 25
+}
+]
+},
+{
+"world": {
+"planet": "alpine",
+"seed": 7,
+"query": {
+"aurora": "1",
+"comet": "1"
+}
+},
+"info": false,
+"timeOfDay": 15.88,
+"poses": [
+{
+"name": "meadow-night",
+"position": [
+468,
+18.5,
+20
+],
+"target": [
+480,
+16.5,
+6
+],
+"fov": 40,
+"steps": 40
+},
+{
+"name": "meadow-sky",
+"position": [
+470,
+18,
+24
+],
+"target": [
+500,
+40,
+-30
+],
+"fov": 50,
+"steps": 20
+},
+{
+"name": "meadow-dusk",
+"params": {
+"sun.timeOfDay": 13.68
+},
+"position": [
+468,
+18.5,
+20
+],
+"target": [
+480,
+16.5,
+6
+],
+"fov": 40,
+"steps": 40
+}
+]
+}
+]

@@ -1,0 +1,111 @@
+{
+  "name": "w50-26a-close-meadow-alpine",
+  "channel": "beta",
+  "about": "Closing shot: alpine 7 meadow at night, camera low in the grass and levelled (roll -6) on the hillside, buggy idling with lamps on mid-ground, aurora overhead; slow push and crane, settled for the last 3 s. No base, ramp or monolith.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "aurora": "1",
+      "comet": "1",
+      "weather": "0"
+    },
+    "params": {
+      "sky.auroraActivity": 1,
+      "weather.auroraFrequency": 1,
+      "weather.cometFrequency": 1,
+      "bots.tagBeams": false,
+      "post.volumetricFogDensity": 0,
+      "weather.fogDensity": 4e-05,
+      "bots.count": 1
+    }
+  },
+  "timeOfDay": 1.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 24.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 24,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            74.8,
+            188.0
+          ],
+          "face": [
+            65.9,
+            183.4
+          ],
+          "speed": 0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "stay"
+      }
+    ]
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 66.9,
+          "z": 200.2,
+          "up": 0.4
+        },
+        "target": {
+          "x": 95.2,
+          "z": 144.5,
+          "up": 22
+        },
+        "fov": 66,
+        "roll": -6,
+        "ease": "inOut"
+      },
+      {
+        "t": 21,
+        "position": {
+          "x": 68.0,
+          "z": 198.0,
+          "up": 1.2
+        },
+        "target": {
+          "x": 95.2,
+          "z": 144.5,
+          "up": 25
+        },
+        "fov": 58,
+        "roll": -6
+      },
+      {
+        "t": 24,
+        "position": {
+          "x": 68.0,
+          "z": 198.0,
+          "up": 1.2
+        },
+        "target": {
+          "x": 95.2,
+          "z": 144.5,
+          "up": 25
+        },
+        "fov": 58,
+        "roll": -6
+      }
+    ]
+  }
+}

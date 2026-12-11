@@ -1,0 +1,131 @@
+{
+  "name": "w50-23h-caverns-orbit-pan",
+  "about": "Caverns couplet (owner, cut 12: the camera stays in the cave): (owner on 23d: move a lot more, away from the wall): the same drive; the camera arcs the full 7 m from hard against the right wall (near rock sweeping across the frame edge), a little lower so the floor gives parallax too, out into the open middle of the cave while easing 1 m toward the mouth, the look panning with it so the bright mouth travels from about the left third to just right of centre, so the near rock recedes against the bright opening.",
+  "world": {
+    "planet": "volcanic",
+    "seed": 7,
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 9.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 8.5,
+  "preroll": 11.2,
+  "quality": 5,
+  "motionBlur": false,
+  "camera": {
+    "type": "rig",
+    "path": [
+      [
+        278.4,
+        77.45,
+        -883.4
+      ],
+      [
+        278.9,
+        77.5,
+        -886.9
+      ],
+      [
+        279.5,
+        77.55,
+        -890.4
+      ]
+    ],
+    "along": {
+      "keys": [
+        [
+          0,
+          0
+        ],
+        [
+          18.7,
+          1
+        ]
+      ],
+      "start": "moving",
+      "end": "moving"
+    },
+    "look": {
+      "path": [
+        [
+          322,
+          68.5,
+          -861.5
+        ],
+        [
+          322,
+          68.5,
+          -868.0
+        ],
+        [
+          322,
+          68.5,
+          -875.0
+        ]
+      ],
+      "smooth": 0.5
+    },
+    "focal": 24
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 18.7,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            252.4,
+            -891.47
+          ],
+          "face": [
+            269.89,
+            -889.17
+          ],
+          "speed": 3.2
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 3.2,
+        "points": [
+          [
+            263.59,
+            -889.7
+          ],
+          [
+            278.19,
+            -888.25
+          ],
+          [
+            289.8,
+            -884.91
+          ],
+          [
+            299.0,
+            -881.0
+          ],
+          [
+            311.88,
+            -875.53
+          ],
+          [
+            321.08,
+            -871.62
+          ]
+        ]
+      }
+    ]
+  },
+  "channel": "beta",
+  "lead": 10.2
+}

@@ -1,0 +1,63 @@
+{
+  "name": "scout-21s-cap-grove",
+  "channel": "beta",
+  "about": "Scout: the giant purple-cap grove on alpine 7 from 60 m, for a small rise that could launch a buggy onto a big cap.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "buggy",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 8.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 2.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": []
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          470,
+          60,
+          -215
+        ],
+        "target": [
+          466,
+          0,
+          -255
+        ],
+        "fov": 60
+      },
+      {
+        "t": 2,
+        "position": [
+          470,
+          60,
+          -215
+        ],
+        "target": [
+          466,
+          0,
+          -255
+        ],
+        "fov": 60
+      }
+    ]
+  }
+}

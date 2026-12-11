@@ -1,0 +1,161 @@
+{
+  "name": "w50-19f-hover-mantas-fast",
+  "about": "Set 1 hover couplet: 'I taught the hovercraft to sink on purpose, it's a feature / Take it down among the kelp and say hello to every creature'. The player's hovercraft skims the alpine 7 north shelf, turns submarine (5 December), eases down on 'sink on purpose' and glides through the kelp bed at (23, 378) in 16 m of water, kelp parting round the hull (8 December), passing under a manta circling 26 m north of the bed, silhouetted against the bright surface. Flown with keys and eased analogue trim (scene axes), real physics. Beta v26.12.1012. Faster variant (the owner: faster gives better dive waves): starts at 22 m/s with the throttle held, camera wider on the surface wake and entry.",
+  "channel": "beta",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "hovercraft",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0,
+      "water.abyssalFauna": 2
+    }
+  },
+  "timeOfDay": 12,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 9.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 0.0,
+      "code": "KeyW",
+      "down": true
+    },
+    {
+      "at": 1.5,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 1.6,
+      "code": "Space",
+      "down": false
+    },
+    {
+      "at": 5.0,
+      "code": "KeyW",
+      "down": false
+    }
+  ],
+  "axes": [
+    {
+      "at": 0.0,
+      "z": 0.0
+    },
+    {
+      "at": 2.7,
+      "z": 0.0,
+      "ease": "in"
+    },
+    {
+      "at": 3.4,
+      "z": -0.6
+    },
+    {
+      "at": 3.8,
+      "z": -0.6
+    },
+    {
+      "at": 4.5,
+      "z": 0.12
+    },
+    {
+      "at": 5.6,
+      "z": 0.05
+    },
+    {
+      "at": 9.0,
+      "z": 0.05
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -100,
+            402
+          ],
+          "heading": -90,
+          "speed": 22
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "heading",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          7.0,
+          2.8,
+          11.0
+        ],
+        "aim": [
+          0,
+          0.2,
+          -5
+        ],
+        "fov": 46,
+        "ease": "inOut"
+      },
+      {
+        "t": 2.8,
+        "offset": [
+          7.0,
+          1.6,
+          6.0
+        ],
+        "aim": [
+          0,
+          0,
+          -4
+        ],
+        "fov": 48
+      },
+      {
+        "t": 5.0,
+        "offset": [
+          8.0,
+          -8.0,
+          3.0
+        ],
+        "aim": [
+          0,
+          1.0,
+          -4
+        ],
+        "fov": 62
+      },
+      {
+        "t": 9.0,
+        "offset": [
+          8.0,
+          -8.5,
+          1.0
+        ],
+        "aim": [
+          0,
+          1.5,
+          -5
+        ],
+        "fov": 64
+      }
+    ]
+  }
+}
