@@ -169,6 +169,24 @@ export const skyPlanetaryAtmo = defineParam<number>({
   id: 'sky.planetaryAtmo', label: 'Planetary atmosphere (curved sky, clouds and haze)',
   group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
+/**
+ * Issue 556. The day sky stays blue for a flight over the cloud deck (planetaryAtmo.upperDaylightLift):
+ * thin sight lines are lit as if the camera were no higher than `sky.upperDaylightFrom` of the air's
+ * height, and let go to the black of space between `sky.upperDaylightTo` of it and its top. 0 is the
+ * shipped sky, black with stars by day from about 420 m on a 720 m shell.
+ */
+export const skyUpperDaylight = defineParam<number>({
+  id: 'sky.upperDaylight', label: 'Blue day sky over the clouds (preview)', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+export const skyUpperDaylightFrom = defineParam<number>({
+  id: 'sky.upperDaylightFrom', label: 'Blue day sky: held from (share of air height)', group: 'Sky', scope: 'client',
+  default: 0.4, min: 0.2, max: 0.9, step: 0.01,
+})
+export const skyUpperDaylightTo = defineParam<number>({
+  id: 'sky.upperDaylightTo', label: 'Blue day sky: space begins (share of air height)', group: 'Sky', scope: 'client',
+  default: 0.8, min: 0.3, max: 0.99, step: 0.01,
+})
 
 /**
  * Issue 327. The volumetric clouds as strata with sunlit scattering (src/fx/post/cloudStrata.ts):
