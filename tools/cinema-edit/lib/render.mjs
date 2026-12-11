@@ -25,9 +25,15 @@ const AUDIO_OUT = ['-c:a', 'pcm_s24le', '-ar', '48000', '-ac', '2']
 function reframe(src, W, H, crop, L, zoom, wideRect = null) {
   const srcPortrait = src.height > src.width, outPortrait = H > W
   // A 4:3 master in a 16:9 cut: the 16:9 rectangle its manifest records (else the centre, below).
-  if (!outPortrait && !srcPortrait && wideRect && !(zoom?.scale > 1) && Math.abs(src.width / src.height - W / H) > 0.01) {
+  if (!outPortrait && !srcPortrait && wideRect && Math.abs(src.width / src.height - W / H) > 0.01) {
     const r = wideRect
-    return `crop=${Math.round(src.width * r.w / 2) * 2}:${Math.round(src.height * r.h / 2) * 2}:${Math.round(src.width * r.x)}:${Math.round(src.height * r.y)},scale=${W}:${H}:flags=lanczos`
+    if (!(zoom?.scale > 1)) return `crop=${Math.round(src.width * r.w / 2) * 2}:${Math.round(src.height * r.h / 2) * 2}:${Math.round(src.width * r.x)}:${Math.round(src.height * r.y)},scale=${W}:${H}:flags=lanczos`
+    // Punched in on a subject: a 16:9 window 1/scale the size of the recorded rectangle, centred at
+    // height zoom.y (share of the frame) and at the shot's crop centre across, which may move (from, to).
+    const [a, b] = crop
+    const cx = a === b ? `${a}` : `(${a}+(${b - a})*min(t/${sec(L)},1))`
+    const cw = Math.round(src.width * r.w / zoom.scale / 2) * 2, ch = Math.round(src.height * r.h / zoom.scale / 2) * 2
+    return `crop=${cw}:${ch}:x='clip(${cx}*iw-ow/2,0,iw-ow)':y='clip(${zoom.y ?? 0.5}*ih-oh/2,0,ih-oh)',scale=${W}:${H}:flags=lanczos`
   }
   if (srcPortrait === outPortrait || (!outPortrait && Math.abs(src.width / src.height - W / H) < 0.01)) {
     const z = zoom?.scale > 1 ? zoom : null
