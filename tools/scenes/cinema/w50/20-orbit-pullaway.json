@@ -1,6 +1,6 @@
 {
   "name": "w50-20-orbit-pullaway",
-  "about": "Set 1 orbit couplet: 'Climb until the planet curls up small enough to hold'. One continuous pull-away over archipelago 7: from 150 m over the main island's coast, cloud and surf filling the frame, the camera climbs and pulls back without pause, through the cloud deck and the air (the high-orbit view, 4 December), until the whole planet sits small among the stars with its weather fronts and day-night line. 8.5 s exactly. Beta v26.12.1012.",
+  "about": "Set 1 orbit couplet: 'Climb until the planet curls up small enough to hold'. One continuous pull-away over archipelago 7: from 150 m over the main island's coast, cloud and surf filling the frame, the camera climbs and pulls back without pause, through the cloud deck and the air (the high-orbit view, 4 December), until the whole planet sits small among the stars with its weather fronts and day-night line. 8.5 s exactly. Beta v26.12.1012. Second take (Pico Factory, 11 December): the camera climbs straight up over its start (x 140) so the local hour, which follows longitude on this build, holds at about 15:26 and the lit face stays toward camera.",
   "channel": "beta",
   "world": {
     "planet": "archipelago",
@@ -42,9 +42,9 @@
       {
         "t": 2.0,
         "position": [
-          170,
+          140,
           700,
-          -180
+          -200
         ],
         "target": [
           20,
@@ -56,9 +56,9 @@
       {
         "t": 4.0,
         "position": [
-          200,
+          140,
           2200,
-          -150
+          -200
         ],
         "target": [
           0,
@@ -70,9 +70,9 @@
       {
         "t": 6.2,
         "position": [
-          260,
+          140,
           5000,
-          -120
+          -200
         ],
         "target": [
           0,
@@ -84,9 +84,9 @@
       {
         "t": 8.5,
         "position": [
-          420,
+          140,
           8000,
-          -100
+          -200
         ],
         "target": [
           0,
