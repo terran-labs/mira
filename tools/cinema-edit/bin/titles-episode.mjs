@@ -2,8 +2,9 @@
 // Write the episode JSON that tools/cinema-titles (the series title renderer, branch cinema/titles)
 // needs to letter one of our lyric previews: sung mode, the song's own beat analysis and word timings,
 // the opening line before the first sung word, captions for the sung sections, and the closing card from
-// the close couplet's first sung word over the last shot. Also writes a titles copy of the lyrics with
-// lines over 8 words split in two (long lines shrink in 9:16); the song's own sheet stays as sung.
+// the close couplet's first sung word over the last shot. Also writes the titles copy of the lyrics:
+// whole lines (16:9 keeps them; the renderer shows long lines in halves in 9:16, at a comma near the
+// middle when there is one).
 //
 //   node tools/cinema-edit/bin/titles-episode.mjs 2026-W50 --song-archive music/archive/<dir> \
 //        --cut out-preview-<name>/long-review-960x540.mp4 --name <name>
@@ -28,16 +29,6 @@ const cut = await probe(join(paths.root, opt('cut')))
 const dir = join(paths.root, 'titles', name)
 mkdirSync(dir, { recursive: true })
 
-// Titles copy of the lyrics: same sections and words, lines over 8 words split near the middle (at a
-// comma when there is one close by).
-const split = line => {
-  const words = line.split(' ')
-  if (words.length <= 8) return [line]
-  const mid = Math.round(words.length / 2)
-  let at = mid
-  for (const d of [0, -1, 1, -2, 2]) if (/[,.;!?]$/.test(words[mid + d - 1] ?? '')) { at = mid + d; break }
-  return [words.slice(0, at).join(' '), words.slice(at).join(' ')]
-}
 const bar = 240 / brief.tempo
 let from = 0
 const sheet = []
@@ -47,13 +38,19 @@ for (const s of brief.structure) {
   from += s.bars
   if (!(s.lines ?? []).length || s.name === 'close') continue
   sung.push(s.name)
-  sheet.push(`[${s.name}] ${a.toFixed(2)} to ${b.toFixed(2)} s\n${s.lines.flatMap(split).join('\n')}\n`)
+  sheet.push(`[${s.name}] ${a.toFixed(2)} to ${b.toFixed(2)} s\n${s.lines.join('\n')}\n`)
 }
 const lyricsFile = join(dir, `${name}.titles-lyrics.txt`)
 writeFileSync(lyricsFile, sheet.join('\n'))
 
 const closeLine = align.lines.find(l => l.section === 'close' && l.start != null)
+const firstSung = align.lines.find(l => l.start != null)?.start
 const rel = p => p.replace(`${paths.root}/`, '')
+// --place <week file>: per-section placements, plus "end" for the closing card's anchor and avoid,
+// checked against one frame per shot. Keys starting with _ are notes.
+const placeFile = opt('place') ? JSON.parse(readFileSync(join(paths.root, opt('place')), 'utf8')) : {}
+const { end: endPlace = {}, ...rest } = placeFile
+const sectionPlace = Object.fromEntries(Object.entries(rest).filter(([k]) => !k.startsWith('_')))
 const episode = {
   name,
   week: `weeks/${week}`,
@@ -61,20 +58,20 @@ const episode = {
   duration: Math.round(cut.duration * 1000) / 1000,
   fps: 30,
   music: { analysis: `${archive}/analysis.json`, musicIn: 0 },
-  opening: { in: { bar: 1 }, out: { bar: 5 }, anchor: 'top' },
+  // The opening clears 0.8 s before the first sung word (a bar number from the renderer's own beat grid
+  // ran past an early vocal in week 50's synth-pop take).
+  opening: { in: { bar: 1 }, out: Math.round((firstSung - 0.8) * 100) / 100, anchor: 'top' },
   lyrics: {
     text: rel(lyricsFile),
     timings: `${archive}/response.json`,
     offset: 0,
     sections: sung,
-    // Subjects sit near the middle of most of this week's shots; keep the words below them. --place
-    // <week file> adds per-section placements checked against one frame per shot.
-    place: { default: { anchor: 'bottom', avoid: { '16x9': [0.28, 0.25, 0.44, 0.5] } }, ...(opt('place') ? JSON.parse(readFileSync(join(paths.root, opt('place')), 'utf8')) : {}) },
+    // Subjects sit near the middle of most of this week's shots; keep the words below them.
+    place: { default: { anchor: 'bottom', avoid: { '16x9': [0.28, 0.25, 0.44, 0.5] } }, ...sectionPlace },
   },
-  end: { in: closeLine ? Math.round(closeLine.start * 100) / 100 : Math.round((cut.duration - 6) * 100) / 100 },
+  end: { ...endPlace, in: closeLine ? Math.round(closeLine.start * 100) / 100 : Math.round((cut.duration - 6) * 100) / 100 },
   preview: { '16x9': [{ clip: opt('cut'), in: 0, length: Math.round(cut.duration * 1000) / 1000 }] },
 }
 const file = join(dir, 'episode.json')
 writeFileSync(file, JSON.stringify(episode, null, 2))
-const firstSung = align.lines.find(l => l.start != null)?.start
-console.log(`wrote ${file}\n  media ${cinemaDir()}; opening bars 1 to 5; first sung word ${firstSung} s; closing card from ${episode.end.in} s; sections ${sung.join(', ')}`)
+console.log(`wrote ${file}\n  media ${cinemaDir()}; opening bar 1 to ${episode.opening.out} s; first sung word ${firstSung} s; closing card from ${episode.end.in} s; sections ${sung.join(', ')}`)
