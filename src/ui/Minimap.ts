@@ -3,7 +3,7 @@ import type { Terrain } from '../world/Terrain'
 
 /** What a marker stands for. People and bots are vehicles; a zone is a place (the hill). */
 /** A flare: where a Plasma Thunder burst went up, in its shooter's colour, fading. */
-export type MapKind = 'person' | 'bot' | 'zone' | 'flare' | 'landmark'
+export type MapKind = 'person' | 'bot' | 'zone' | 'flare' | 'landmark' | 'surf'
 export interface MapEntity {
   x: number; z: number; heading: number
   /** The vehicle's own tint, '#rrggbb'. Colour on the map means identity, never kind. */
@@ -149,6 +149,7 @@ export function markLook(kind: MapKind, fade: number, out: MarkLook = { radius: 
     out.alpha = luminance(96 * bent); out.radius = 2.2 + .9 * fade
   } else if (kind === 'zone' || kind === 'flare') { out.alpha = 1; out.radius = 4 }
   else if (kind === 'landmark') { out.alpha = 1; out.radius = 6 }
+  else if (kind === 'surf') { out.alpha = .85; out.radius = 6 }
   else { out.alpha = luminance(38 + 62 * fade); out.radius = 3.4 + 1.6 * fade }
   return out
 }
@@ -483,12 +484,12 @@ export class Minimap {
       slot.kind = kind; slot.it = Boolean(entity.it); slot.self = false
       if (slot.rawKind !== kind || slot.rawColor !== entity.color || slot.rawAccent !== entity.accent) {
         slot.rawKind = kind; slot.rawColor = entity.color; slot.rawAccent = entity.accent
-        slot.color = kind === 'zone' || kind === 'landmark'
-          ? (/^#[0-9a-f]{6}$/i.test(entity.color) ? entity.color : kind === 'landmark' ? '#f4d35e' : '#ffb814')
+        slot.color = kind === 'zone' || kind === 'landmark' || kind === 'surf'
+          ? (/^#[0-9a-f]{6}$/i.test(entity.color) ? entity.color : kind === 'landmark' ? '#f4d35e' : kind === 'surf' ? '#4ef2e8' : '#ffb814')
           : markColor(entity.color)
         slot.shades = markShades(slot.color)
         slot.accent = entity.accent ? markColor(entity.accent) : slot.shades[6]
-        slot.priority = kind === 'person' ? 0 : kind === 'zone' || kind === 'flare' || kind === 'landmark' ? 1 : 2
+        slot.priority = kind === 'person' ? 0 : kind === 'zone' || kind === 'flare' || kind === 'landmark' ? 1 : kind === 'surf' ? 3 : 2
       }
       slot.life = Math.min(1, Math.max(0, entity.fade ?? 1))
     }
@@ -628,7 +629,7 @@ export class Minimap {
       if (wdx > halfSize || wdx < -halfSize) wdx = wrapDelta(cx, s.x, size)
       if (wdz > halfSize || wdz < -halfSize) wdz = wrapDelta(cz, s.z, size)
       placeMark(wdx * cosT - wdz * sinT, wdx * sinT + wdz * cosT, unitsPerMetre, 0, s.place)
-      s.fade = s.kind === 'zone' || s.kind === 'flare' || s.kind === 'landmark' ? 1 : rimFade(s.place.distance, rimDistance, farthest); s.crowd = false
+      s.fade = s.kind === 'zone' || s.kind === 'flare' || s.kind === 'landmark' || s.kind === 'surf' ? 1 : rimFade(s.place.distance, rimDistance, farthest); s.crowd = false
       markLook(s.kind, s.fade, s.look)
       s.look.radius *= m; s.shown = s.look.alpha * s.place.blend > .01 || s.place.blend < 1
       if (s.shown && s.place.blend > 0) anyRim = true
@@ -642,7 +643,7 @@ export class Minimap {
       // past that they stack, the higher priority drawn on top.
       for (let a = 0; a < order.length; a++) {
         const s = this.slots[order[a]]
-        if (s.kind === 'landmark' || s.place.blend <= 0 || !s.shown || s.crowd || !this.collides(a, s)) continue
+        if (s.kind === 'landmark' || s.kind === 'surf' || s.place.blend <= 0 || !s.shown || s.crowd || !this.collides(a, s)) continue
         const x0 = s.place.x, y0 = s.place.y, radius = Math.sqrt(x0 * x0 + y0 * y0), turn = (2 * s.look.radius + 1.5) / Math.max(1, radius)
         let free = false
         for (let step = 1; step <= 8 && !free; step++) {
@@ -676,7 +677,7 @@ export class Minimap {
     const rim = this.rim; rim.length = 0
     for (let i = 0; i < this.count; i++) {
       const s = this.slots[i]
-      if (s.kind === 'zone' || s.kind === 'flare' || s.kind === 'landmark' || !s.shown || s.place.blend < .5) continue
+      if (s.kind === 'zone' || s.kind === 'flare' || s.kind === 'landmark' || s.kind === 'surf' || !s.shown || s.place.blend < .5) continue
       let j = rim.length; rim.push(i)
       while (j > 0 && this.slots[rim[j - 1]].place.bearing > s.place.bearing) { rim[j] = rim[j - 1]; j-- }
       rim[j] = i
@@ -925,8 +926,55 @@ export class Minimap {
     ctx.beginPath(); ctx.moveTo(dx * r10, dy * r10); ctx.lineTo(dx * r78, dy * r78); ctx.stroke()
     ctx.globalAlpha = 1
   }
+  /** Surf break curl mark rotated to swell heading inside the minimap. */
+  private surfWaveMark(ctx: CanvasRenderingContext2D, x: number, y: number, heading: number, color: string, alpha: number, m: number): void {
+    const k = this.marksK, c = UNITS * 0.5, rot = -(heading - this.turn)
+    const cos = Math.cos(rot), sin = Math.sin(rot)
+    ctx.globalAlpha = alpha * .35
+    ctx.drawImage(this.glow(color), x - 11 * m, y - 11 * m, 22 * m, 22 * m)
+    ctx.setTransform(k * cos, k * sin, -k * sin, k * cos, k * (c + x), k * (c + y))
+    ctx.lineCap = 'round'
+    for (const yOff of [-2.4 * m, 1.4 * m]) {
+      ctx.globalAlpha = alpha * .7
+      ctx.strokeStyle = HAIRLINE
+      ctx.lineWidth = 2.6 * this.px
+      ctx.beginPath()
+      ctx.moveTo(-6 * m, yOff + 1.4 * m)
+      ctx.quadraticCurveTo(0, yOff - 2.6 * m, 6 * m, yOff + 1.4 * m)
+      ctx.stroke()
+      ctx.globalAlpha = alpha
+      ctx.strokeStyle = yOff < 0 ? '#e6ffff' : color
+      ctx.lineWidth = 1.4 * this.px
+      ctx.stroke()
+    }
+    ctx.setTransform(k, 0, 0, k, k * c, k * c)
+    ctx.globalAlpha = 1
+  }
+  /** Aqua ring tick pointing out toward an off-map surf break. */
+  private surfRimMark(ctx: CanvasRenderingContext2D, s: Slot, alpha: number, m: number): void {
+    const rLen = Math.sqrt(s.place.x * s.place.x + s.place.y * s.place.y)
+    const dx = rLen > 1e-6 ? s.place.x / rLen : 1, dy = rLen > 1e-6 ? s.place.y / rLen : 0
+    const base = RIM_UNITS + 1.5 * this.px, tipR = base + 6.5 * m, halfW = 3.2 * m
+    ctx.globalAlpha = alpha * .75
+    ctx.fillStyle = s.color
+    ctx.beginPath()
+    ctx.moveTo(dx * base - dy * halfW, dy * base + dx * halfW)
+    ctx.lineTo(dx * tipR, dy * tipR)
+    ctx.lineTo(dx * base + dy * halfW, dy * base - dx * halfW)
+    ctx.closePath()
+    ctx.fill()
+    ctx.strokeStyle = HAIRLINE
+    ctx.lineWidth = this.px
+    ctx.stroke()
+    ctx.globalAlpha = 1
+  }
   private drawMark(ctx: CanvasRenderingContext2D, s: Slot, m: number, now: number): void {
     const { x, y, blend } = s.place, inside = 1 - blend, outside = blend * s.look.alpha
+    if (s.kind === 'surf') {
+      if (inside > .01) this.surfWaveMark(ctx, x, y, s.heading, s.color, inside * .88, m)
+      if (outside > .01) this.surfRimMark(ctx, s, outside * .82, m)
+      return
+    }
     if (s.kind === 'landmark') {
       if (inside > .01) this.landmarkFlag(ctx, x, y, s.color, inside, m)
       if (outside > .01) this.landmarkRimArrow(ctx, s, outside, m)

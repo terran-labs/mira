@@ -11,6 +11,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { SurfaceKind } from './terrain/surface'
+import type { SurfBreak } from '../../shared/water/surfBreaks'
 
 export interface SpawnPoint {
   position: THREE.Vector3
@@ -127,6 +128,10 @@ export interface Terrain {
   liquidLevelAt?(x: number, z: number): number
   /** Vertical speed of the liquid surface (its waves) at (x, z), m/s; 0 where it is still. */
   liquidVerticalSpeedAt?(x: number, z: number): number
+  /** Unit upward normal of the active liquid wave surface at (x, z), written into `out`. */
+  liquidNormalAt?(x: number, z: number, out: THREE.Vector3): THREE.Vector3
+  /** Active localized deep-water surf break zones in the current world, if any. */
+  surfBreaks?(): readonly SurfBreak[]
   /**
    * The world's colour seen from straight above at (x, z), as 0xRRGGBB, for maps: its own
    * ground palette by height and slope, snow above its snow line, its sea, lake and rivers as

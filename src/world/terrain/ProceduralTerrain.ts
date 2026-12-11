@@ -41,7 +41,8 @@ import { type CaveRock, createCaveRock } from './caves/rockMaterial'
 import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
 import { seaWaves, setWaterClock } from '../water/seaWaves'
-import { configureLiquidWaves, liquidWaveOffset, liquidWaveSpeed, type LiquidBody } from '../water/liquidWaves'
+import { configureLiquidWaves, liquidWaveOffset, liquidWaveSlope, liquidWaveSpeed, type LiquidBody } from '../water/liquidWaves'
+import { getActiveSurfBreaks, placeSurfBreaks, setActiveSurfBreaks, surfBreaksActive, type SurfBreak } from '../../../shared/water/surfBreaks'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { type TerrainData, generateTerrain } from './generate'
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
@@ -351,6 +352,7 @@ export class ProceduralTerrain implements Terrain {
       const t = performance.now()
       const data = generateTerrain(this.seed, currentTerrainSettings())
       configureWorldWater(data.size, this.seed)
+      this.syncSurfBreaks(data)
       // The far row and column are the image of the first: make them identical so the
       // height field, mesh and collider are exactly periodic.
       this.lastSeamCorrection = sealSeam(data)
@@ -698,6 +700,7 @@ export class ProceduralTerrain implements Terrain {
         this.prepared.delete(key)
         this.data = ready.data
         configureWorldWater(ready.data.size, this.seed)
+        this.syncSurfBreaks(ready.data)
         this.lastSeamCorrection = ready.seam
         this.lastGenerateMs = ready.ms
       } finally {
@@ -885,6 +888,26 @@ export class ProceduralTerrain implements Terrain {
     return liquidWaveSpeed(body, x, z, this.restSurface - this.restGround) + (body.kind === 'sea' ? seaLevelSpeed() : 0)
   }
 
+  /** Analytic wave normal at (x, z), falling back to +Y outside waves or over frozen liquid. */
+  liquidNormalAt(x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+    const body = this.liquidBodyAt(x, z)
+    if (!body || body.frozen) return out.set(0, 1, 0)
+    const slope = liquidWaveSlope(body, x, z, this.restSurface - this.restGround, this.liquidSlopeScratch)
+    return out.set(-slope.sx, 1, -slope.sz).normalize()
+  }
+
+  surfBreaks(): readonly SurfBreak[] {
+    if (!surfBreaksActive(waterSeaFrozen.value, (worldSeaKind.value as number) === 0)) return EMPTY_SURF_BREAKS
+    return this.activeSurfBreaks
+  }
+
+  private syncSurfBreaks(data: TerrainData): void {
+    this.activeSurfBreaks = placeSurfBreaks(data, 0)
+    setActiveSurfBreaks(this.activeSurfBreaks, data.size)
+  }
+
+  private activeSurfBreaks: SurfBreak[] = []
+  private readonly liquidSlopeScratch = { sx: 0, sz: 0 }
   private restSurface = 0
   private restGround = 0
   private inlandBoundsVer = -1
@@ -1459,5 +1482,8 @@ export class ProceduralTerrain implements Terrain {
     this.look.dispose()
     this.game.world.removeCollider(this.collider, false)
     if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
+    if (getActiveSurfBreaks().breaks === this.activeSurfBreaks) setActiveSurfBreaks([], 2048)
   }
 }
+
+const EMPTY_SURF_BREAKS: readonly SurfBreak[] = []

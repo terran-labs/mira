@@ -906,6 +906,12 @@ export class Spray {
     if (this.liquid === 'lava' || !(strength > 0)) return
     this.ripples.splash(x, z, .45, Math.min(.8, strength))
   }
+  /** Wind-blown sunlit spume/mist lifted from a breaking surf crest near the camera. */
+  crestMist(position: T.Vector3, vx: number, vy: number, vz: number, size: number) {
+    if (!waterSpray.value || this.liquid === 'lava') return
+    if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
+    this.sim!.fling(position.x, position.y, position.z, vx, vy, vz, size, waterSprayScale.value, true)
+  }
   /** The world moved by a whole tile under the player: move what spray has left behind with it. */
   shift(dx: number, dz: number) { this.sim?.shift(dx, dz) }
   private release() {

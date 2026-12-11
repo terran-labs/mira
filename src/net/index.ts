@@ -265,7 +265,7 @@ export interface MapMarker {
   heading: number
   color: string
   accent?: string
-  kind?: 'person' | 'bot' | 'zone' | 'flare' | 'landmark'
+  kind?: 'person' | 'bot' | 'zone' | 'flare' | 'landmark' | 'surf'
   /** A flare's remaining life, 1 new to 0 gone. */
   fade?: number
   zorbed?: boolean
@@ -1431,6 +1431,13 @@ export class NetClient implements System {
           const lm = landmarks[i]
           list.push({ x: lm.x, z: lm.z, heading: 0, color: lm.color ?? '#f4d35e', kind: 'landmark' })
         }
+      }
+    }
+    const surfBreaks = this.ctx.terrain.surfBreaks?.()
+    if (surfBreaks) {
+      for (let i = 0; i < surfBreaks.length; i++) {
+        const sb = surfBreaks[i]
+        list.push({ x: sb.cx, z: sb.cz, heading: Math.atan2(-sb.ux, -sb.uz), color: '#4ef2e8', kind: 'surf' })
       }
     }
     return list
