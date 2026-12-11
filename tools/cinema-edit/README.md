@@ -207,18 +207,19 @@ subject's box per frame, in the master and in each recorded crop. `lib/subjects.
   0.2 of the source width per second. Without boxes it falls back to the recorded 9:16 rectangle as
   before; a `crop` the edit gives always wins. The track is part of each segment's cache key.
 - **Caption places.** `node bin/subjects.mjs place <week> --episode <ep.json> --wide <shots.yaml> --tall
-  <shots-v.yaml>` finds, for each sung line and shape, the first band (bottom, bottom-left,
-  bottom-right, top, top-left, top-right; `--prefer` reorders) whose caption stays clear of every
-  subject, grown by `--margin` (0.02), for the line's whole span, inside the title renderer's safe area
-  (9:16 keeps out of the phone's bottom fifth). It writes `<ep>-auto.json` with the lyrics split one
+  <shots-v.yaml>` finds, for each sung line and shape, centred bottom or else centred top (captions
+  are always centred, the owner, 11 December 2026), whichever caption stays clear of every subject,
+  grown by `--margin` (0.02), for the line's whole span, inside the title renderer's safe area (9:16
+  keeps out of the phone's bottom fifth). It writes no `avoid`, since the renderer answers one by moving
+  a caption to a corner. It writes `<ep>-auto.json` with the lyrics split one
   section per line (`aurora~1`, ... keeping the renderer's stress on each second line) and a place for
-  each line. A place the episode already gives for the section or the line wins, shape by shape.
-  Where no band is clear it prints FRAMING FAULT and exits 1: reframe the shot rather than caption a
-  subject.
+  each line. A centred place the episode already gives for the section or the line wins, shape by
+  shape; a corner is dropped. Where neither centred place is clear it prints FRAMING FAULT and exits 1:
+  the shot is reframed rather than a caption put on a subject or in a corner.
 - **Check.** `node bin/subjects.mjs check <week> --wide <shots.yaml> --manifest <...-1920x1080-titles.json>
   [--tall <shots-v.yaml> --tall-manifest <...-1080x1920-titles.json>]` measures each caption's lettering
   from the titles overlay (opaque pixels of its last frame) and prints, per shot and shape, whether every
-  caption stays clear of every subject for its whole span; exit 1 when one does not. With `--episode`
+  caption stays clear of every subject for its whole span and is centred; exit 1 when one is not. With `--episode`
   instead of a manifest it uses the placement and the size estimate `place` uses. Seconds, no render.
 - `node bin/subjects.mjs track <clip> --shape 9x16` prints a clip's automatic crop track.
 

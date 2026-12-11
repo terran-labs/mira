@@ -257,7 +257,9 @@ export function blockSize(text, shape) {
   return { w: Math.min(m.maxRow, (n * m.charW * size) / rows) * 1.04, h: rows * m.rowH * size }
 }
 
-export const BANDS = ['bottom', 'bottom-left', 'bottom-right', 'top', 'top-left', 'top-right']
+// Captions are centred, always (the owner, 11 December 2026: "They looked better centered"): the only
+// places are centred bottom and centred top. A line clear in neither is a framing fault for the camera.
+export const BANDS = ['bottom', 'top']
 
 /** Where a block of size { w, h } stands at an anchor inside a shape's safe area: [x, y, w, h]. */
 export function bandRect(anchor, size, shape) {

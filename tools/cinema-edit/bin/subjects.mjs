@@ -9,8 +9,8 @@
 //
 //   node bin/subjects.mjs place <week> --episode <ep.json> --wide <shots.yaml> [--tall <shots-v.yaml>]
 //       [--out <ep-auto.json>] [--lyrics-out <file>] [--margin 0.02] [--prefer bottom,bottom-left,...]
-//       For each sung line and shape, the first band (top or bottom; left, centre or right) whose
-//       caption stays clear of every subject, with a margin, for the line's whole span, inside the
+//       For each sung line and shape, centred bottom or else centred top, whichever caption first
+//       stays clear of every subject, with a margin, for the line's whole span, inside the
 //       renderer's safe area. Writes an episode whose lyrics have one section per line, each placed;
 //       a placement the episode already gives for a line's section (or the line, "<section>~<n>") wins
 //       per shape. Prints each choice, and FRAMING FAULT where no band is clear.
@@ -32,7 +32,7 @@ import { weekPaths, resolveMedia, FFMPEG } from '../lib/paths.mjs'
 import { probe } from '../lib/ff.mjs'
 import { normaliseEdit, planManual } from '../lib/plan.mjs'
 import {
-  boxesFor, boxesPathFor, autoTrack, cropFor, subjectsInFrame, chooseBand, blockSize, bandRect, unionOf, overlapsRect,
+  boxesFor, boxesPathFor, autoTrack, cropFor, subjectsInFrame, chooseBand, blockSize, bandRect,
   lineSpans, parseLyricsFile, splitLyricsText, shapeOf, BANDS,
 } from '../lib/subjects.mjs'
 
@@ -133,12 +133,12 @@ if (cmd === 'track') {
         const own = manual[key] ?? manual[l.section]
         const size = blockSize(l.text, cut.shape)
         const { frames, shots, withBoxes } = subjectsOver(cut, l.in, l.out)
-        const given = pick(own?.anchor, cut.shape)
-        let note
+        let given = pick(own?.anchor, cut.shape)
+        let note, dropped = ''
+        // A manual place wins only if it is centred; a corner is dropped (captions are always centred).
+        if (given && !BANDS.includes(given)) { dropped = ` (manual ${given} dropped: captions are centred)`; given = null }
         if (given) {
           entry.anchor[cut.shape] = given
-          const av = pick(own?.avoid, cut.shape)
-          if (av) entry.avoid[cut.shape] = av
           if (withBoxes) {
             const r = chooseBand(frames, size, cut.shape, { prefer: [given], margin })
             note = `${given} (manual)${r.clear ? ', clear' : `, FRAMING FAULT: a subject covers ${pct(r.cover)} of the caption`}`
@@ -147,18 +147,16 @@ if (cmd === 'track') {
         } else if (!withBoxes) {
           const fallback = pick(manual.default?.anchor, cut.shape)
           if (fallback) entry.anchor[cut.shape] = fallback
-          note = `${fallback ?? 'renderer default'} (no boxes for ${shots.join(', ') || 'this span'})`
+          note = `${fallback ?? 'renderer default'} (no boxes for ${shots.join(', ') || 'this span'})${dropped}`
         } else {
           const r = chooseBand(frames, size, cut.shape, { prefer, margin })
+          // No avoid is written: the renderer answers an avoid by moving a caption to a corner, and
+          // captions stay centred; where neither centred place is clear it is a framing fault instead.
           entry.anchor[cut.shape] = r.anchor
-          // The renderer moves a caption off `avoid` by its own measurement; give it the subjects' union
-          // only where that union stays clear of the chosen band, so it can only help.
-          const u = unionOf(frames)
-          if (u && r.clear && !overlapsRect(r.rect, [u[0] - margin, u[1] - margin, u[2] + 2 * margin, u[3] + 2 * margin])) entry.avoid[cut.shape] = u.map((v) => +v.toFixed(3))
-          note = r.clear ? `${r.anchor} (auto), clear` : `${r.anchor} (auto, least covered), FRAMING FAULT: no band is clear; a subject covers ${pct(r.cover)} of the caption`
+          note = r.clear ? `${r.anchor} (auto), clear` : `${r.anchor} (auto, least covered), FRAMING FAULT: neither centred bottom nor centred top is clear; a subject covers ${pct(r.cover)} of the caption. Reframe the shot`
           if (!r.clear) bad++
         }
-        console.log(`${cut.shape}  ${l.in.toFixed(2)}-${l.out.toFixed(2)} s  ${shots.join('+').padEnd(16)} "${l.text.slice(0, 44)}": ${note}`)
+        console.log(`${cut.shape}  ${l.in.toFixed(2)}-${l.out.toFixed(2)} s  ${shots.join('+').padEnd(16)} "${l.text.slice(0, 44)}": ${note}${given ? '' : dropped}`)
       }
       if (!Object.keys(entry.avoid).length) delete entry.avoid
       if (Object.keys(entry.anchor).length) place[key] = entry
@@ -192,7 +190,12 @@ if (cmd === 'track') {
             const r = await letteringRect(join(dirname(mf), p.file), p, W, H)
             if (r) rect = rect ? [Math.min(rect[0], r[0]), Math.min(rect[1], r[1]), Math.max(rect[0] + rect[2], r[0] + r[2]) - Math.min(rect[0], r[0]), Math.max(rect[1] + rect[3], r[1] + r[3]) - Math.min(rect[1], r[1])] : r
           }
-          if (rect) caps.push({ in: g.start, out: g.end, rect, text: `caption ${g.start.toFixed(2)} s`, measured: true })
+          if (rect) {
+            caps.push({ in: g.start, out: g.end, rect, text: `caption ${g.start.toFixed(2)} s`, measured: true })
+            // Captions are centred: lettering whose middle is off the frame's by more than 3% is a fault.
+            const off = rect[0] + rect[2] / 2 - 0.5
+            if (Math.abs(off) > 0.03) { bad++; console.log(`${cut.shape}  NOT CENTRED: caption ${g.start.toFixed(2)} s sits ${pct(Math.abs(off))} ${off < 0 ? 'left' : 'right'} of centre`) }
+          }
         }
       } else if (opt('episode')) {
         const ep = JSON.parse(readFileSync(isAbsolute(opt('episode')) ? opt('episode') : join(root, opt('episode')), 'utf8'))
@@ -201,7 +204,7 @@ if (cmd === 'track') {
         for (const l of lines) {
           const own = place[`${l.section}~${l.li + 1}`] ?? place[l.section] ?? place.default ?? {}
           const anchor = pick(own.anchor, cut.shape) ?? 'bottom-left'
-          if (!BANDS.includes(anchor)) continue
+          if (!BANDS.includes(anchor)) { bad++; console.log(`${cut.shape}  NOT CENTRED: "${l.text.slice(0, 40)}" is placed ${anchor}; captions are centred`); continue }
           caps.push({ in: l.in, out: l.out, rect: bandRect(anchor, blockSize(l.text, cut.shape), cut.shape), text: `"${l.text.slice(0, 40)}" at ${anchor}`, measured: false })
         }
       } else { console.error(`${cut.shape}: give --manifest (or --tall-manifest) or --episode`); process.exit(2) }
