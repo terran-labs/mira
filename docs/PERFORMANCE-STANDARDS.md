@@ -426,7 +426,7 @@ be generated at run time is generated, because a shader or a few numbers arrive 
 bundle and a bitmap is a separate request and megabytes on a phone. What the build enforces:
 
 - **The startup set is counted** (`tools/boot-bytes.mjs`): the document, the entry script and
-  every chunk it imports statically with their CSS, and the veil's fonts. The total is written
+  every chunk it imports statically with their CSS. The total is written
   into the page for the loading bar, and the build fails if the emitted files do not add up to
   it. The physics WebAssembly, dynamically imported chunks, worklets and workers are outside it
   and load behind the lobby.

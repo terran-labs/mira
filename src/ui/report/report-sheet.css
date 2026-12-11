@@ -22,7 +22,7 @@ html .mira-shell.exploration-ui .report-sheet[open] { display: flex; flex-direct
   position: relative; flex: 0 0 auto;
   display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 9px 22px;
 }
-.mira-shell.exploration-ui .report-sheet h2 { margin: 0; outline: none; font: 500 13px/1.2 'Barlow', sans-serif; letter-spacing: .26em; text-transform: uppercase; color: var(--s3-accent); }
+.mira-shell.exploration-ui .report-sheet h2 { margin: 0; outline: none; font: 500 13px/1.2 system-ui, sans-serif; letter-spacing: .26em; text-transform: uppercase; color: var(--s3-accent); }
 .mira-shell .report-body {
   display: flex; flex-direction: column; gap: 10px; padding: 16px 22px 20px;
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgb(231 231 231 / .25) transparent;
@@ -35,12 +35,12 @@ html .mira-shell.exploration-ui .report-sheet[open] { display: flex; flex-direct
 .mira-shell .report-shot-wait { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--s3-dim); opacity: 0; transition: opacity .2s ease; }
 .mira-shell .report-sheet.is-capturing .report-shot-wait { opacity: 1; }
 /* Above the shell's general label rule (shell.css), which is larger. */
-.mira-shell .report-sheet .report-label { display: block; margin: 4px 0 0; font: 500 11px/1.2 'Barlow', sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--s3-dim); }
+.mira-shell .report-sheet .report-label { display: block; margin: 4px 0 0; font: 500 11px/1.2 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--s3-dim); }
 .mira-shell .report-sheet .report-label span { margin-left: 6px; letter-spacing: .04em; text-transform: none; opacity: .7; }
 .mira-shell .report-sheet :is(.report-what, .report-text) {
   margin: 0;
   box-sizing: border-box; width: 100%; padding: 10px 12px; border: 1px solid var(--s3-line); border-radius: 10px;
-  background: rgb(255 255 255 / .05); color: var(--s3-ink); font: 400 15px/1.35 'Barlow', sans-serif;
+  background: rgb(255 255 255 / .05); color: var(--s3-ink); font: 400 15px/1.35 system-ui, sans-serif;
 }
 /* 16 px: iOS Safari zooms the whole page into a smaller field when it takes focus. */
 .mira-shell .report-sheet .report-what { min-height: 44px; font-size: 16px; }
@@ -49,7 +49,7 @@ html .mira-shell.exploration-ui .report-sheet[open] { display: flex; flex-direct
 .mira-shell .report-sheet :is(.report-what, .report-text):focus-visible { outline: 2px solid var(--s3-accent); outline-offset: 2px; }
 .mira-shell .report-how { margin: 2px 0 0; font-size: 13.5px; line-height: 1.45; color: var(--s3-dim); }
 .mira-shell .report-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-html .mira-shell.exploration-ui .report-sheet button.panel-action, html[data-glass-material] .mira-shell.exploration-ui .report-sheet button.panel-action:not([hidden]) { min-height: 44px; padding: 8px 18px; font: 400 13.5px 'Barlow', sans-serif; letter-spacing: .04em; text-shadow: none; cursor: pointer; }
+html .mira-shell.exploration-ui .report-sheet button.panel-action, html[data-glass-material] .mira-shell.exploration-ui .report-sheet button.panel-action:not([hidden]) { min-height: 44px; padding: 8px 18px; font: 400 13.5px system-ui, sans-serif; letter-spacing: .04em; text-shadow: none; cursor: pointer; }
 /* Post in Discord is the primary action: wider, heavier, a brighter body. Still no text shadow. */
 html:is([data-glass-material], *) .mira-shell.exploration-ui .report-sheet .report-actions button.report-discord:not([hidden]) { flex: 1 1 auto; font-weight: 600; border-color: rgb(255 255 255 / .6); background: rgb(255 255 255 / .14); }
 html:is([data-glass-material], *) .mira-shell.exploration-ui .report-sheet .report-actions button.report-discord:not([hidden]):hover { background: rgb(255 255 255 / .2); }

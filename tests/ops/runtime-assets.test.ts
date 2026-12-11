@@ -37,9 +37,9 @@ describe('allowlist', () => {
       expect(entry.pattern).toBeInstanceOf(RegExp)
     }
   })
-  it('accepts the Barlow weights and rejects vehicle models', () => {
-    expect(allowed({ kind: 'font', path: '/fonts/barlow-400-latin.woff2' })).toBeTruthy()
-    expect(allowed({ kind: 'font', path: '/fonts/barlow-condensed-600-latin.woff2' })).toBeTruthy()
+  it('rejects font downloads and vehicle models', () => {
+    expect(allowed({ kind: 'font', path: '/fonts/barlow-400-latin.woff2' })).toBeNull()
+    expect(allowed({ kind: 'font', path: '/fonts/barlow-condensed-600-latin.woff2' })).toBeNull()
     expect(allowed({ kind: 'font', path: '/fonts/lato-thin.woff2' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/vehicles/cyber-wheel-track.glb' })).toBeNull()
     for (const build of ['behemoth', 'tracks', 'leviathan']) expect(allowed({ kind: 'model', path: `/models/vehicles/cyber-delta-${build}.glb` })).toBeNull()
@@ -75,7 +75,7 @@ describe('violations', () => {
       { kind: 'vector', path: '/brand/favicon.svg' },
       { kind: 'image', path: '', generated: true },
     ]
-    expect(violations(records).map((r: { kind: string }) => r.kind)).toEqual(['audio', 'image', 'video', 'font', 'model'])
+    expect(violations(records).map((r: { kind: string }) => r.kind)).toEqual(['audio', 'image', 'video', 'font', 'model', 'font'])
   })
   it('accepts WebAssembly only as the physics engine fetched from its own file', () => {
     const fine = [

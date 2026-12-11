@@ -9,7 +9,7 @@
   container: welcome / inline-size;
   --w-ink: var(--s3-ink, #f4f4f4); --w-dim: var(--s3-dim, #c4c4c4); --w-soft: var(--s3-soft, #a2a2a2);
   --w-line: var(--s3-line, rgb(225 225 225 / .28)); --w-quiet: var(--s3-line-quiet, rgb(225 225 225 / .15));
-  color: var(--w-dim); font: 400 15.5px/1.6 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif; letter-spacing: .005em;
+  color: var(--w-dim); font: 400 15.5px/1.6 system-ui, sans-serif; letter-spacing: .005em;
   text-align: left; overflow-wrap: break-word;
   /* The carousel's side pictures stand past the column (ring below): never a sideways scroll.
      As the lobby sheet's scroller this computes to hidden, which still shows its padding, where
@@ -20,10 +20,10 @@
 .welcome-body > :last-child { margin-bottom: 0; }
 /* Section headings: no rules between sections, space and a larger condensed heading instead (the
    owner, 25 November 2026: "larger, more interesting, accented text"). The interface's display
-   face (Barlow Condensed, as "Join this world") in the heading accent. */
+   face (condensed, as "Join this world") in the heading accent. */
 .mira-shell .welcome-body h3, .welcome-body h3 {
   margin: 56px 0 16px; padding: 0; border: 0;
-  font: 600 30px/1.05 'Barlow Condensed', 'Arial Narrow', sans-serif; letter-spacing: .03em; text-transform: uppercase; color: var(--s3-accent-2, #f7f7f7);
+  font: 600 30px/1.05 var(--font-condensed); letter-spacing: .03em; text-transform: uppercase; color: var(--s3-accent-2, #f7f7f7);
   text-wrap: balance;
 }
 @container welcome (max-width: 520px) { .mira-shell .welcome-body h3, .welcome-body h3 { margin-top: 44px; font-size: 25px; } }
@@ -31,12 +31,12 @@
 .welcome-body strong { color: var(--w-ink); font-weight: 500; }
 .welcome-body em { font-style: normal; color: var(--w-ink); }
 /* The hosts' older About rules size every p (lobby-sheet.css, theme-halo.css); these two differ on purpose. */
-.mira-shell .welcome-body.welcome-body p.welcome-lede, .welcome-body .welcome-lede { margin-bottom: 22px; font: 300 clamp(19px, 2.6cqi + 11px, 26px)/1.35 'Barlow', sans-serif; letter-spacing: .005em; color: var(--w-ink); max-width: 30ch; }
-.mira-shell .welcome-body.welcome-body p.welcome-close, .welcome-body .welcome-close { margin-top: 28px; color: var(--w-ink); font: 300 18px/1.45 'Barlow', sans-serif; max-width: 34ch; }
+.mira-shell .welcome-body.welcome-body p.welcome-lede, .welcome-body .welcome-lede { margin-bottom: 22px; font: 300 clamp(19px, 2.6cqi + 11px, 26px)/1.35 system-ui, sans-serif; letter-spacing: .005em; color: var(--w-ink); max-width: 30ch; }
+.mira-shell .welcome-body.welcome-body p.welcome-close, .welcome-body .welcome-close { margin-top: 28px; color: var(--w-ink); font: 300 18px/1.45 system-ui, sans-serif; max-width: 34ch; }
 .mira-shell .welcome-body.welcome-body p.welcome-note, .welcome-body .welcome-note { color: var(--w-soft); font-size: 13.5px; }
-.welcome-body .welcome-kicker { margin: 0 0 14px; font: 500 11.5px/1.2 'Barlow', sans-serif; letter-spacing: .2em; text-transform: uppercase; color: var(--w-soft); }
+.welcome-body .welcome-kicker { margin: 0 0 14px; font: 500 11.5px/1.2 system-ui, sans-serif; letter-spacing: .2em; text-transform: uppercase; color: var(--w-soft); }
 
-.welcome-body .welcome-pill { display: inline-block; padding: .25em .8em .15em; font: 500 11px/1.2 'Barlow', sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--w-ink); border: 1px solid var(--w-line); border-radius: 999px; }
+.welcome-body .welcome-pill { display: inline-block; padding: .25em .8em .15em; font: 500 11px/1.2 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--w-ink); border: 1px solid var(--w-line); border-radius: 999px; }
 
 /* Pictures: 16:9, rounded, the average colour until the picture arrives. */
 .welcome-shot { margin: 8px 0 22px; }
@@ -130,7 +130,7 @@
   display: grid; flex: 1; align-content: center; gap: 2px; margin: 0; max-width: none; text-align: center;
   height: calc(16px * 1.5 + 2px + 14px * 1.4 * 2);
 }
-.welcome-ring-caption strong { font: 600 16.5px/1.5 'Barlow', sans-serif; color: var(--w-ink); }
+.welcome-ring-caption strong { font: 600 16.5px/1.5 system-ui, sans-serif; color: var(--w-ink); }
 .welcome-ring-caption span { font-size: 14px; line-height: 1.4; color: var(--w-dim); }
 /* Round outlined arrows, the card chrome's hairline. */
 .mira-shell .welcome-body .welcome-ring-arrow.welcome-ring-arrow {
@@ -176,7 +176,7 @@ html .mira-shell .welcome-body .welcome-ring-dot.welcome-ring-dot:is(:hover, :ac
 /* One calm surface: the cards are a faint fill, no outline. */
 .welcome-cards li, .welcome-modes > div { padding: 14px 16px; border: 0; border-radius: 12px; background: rgb(255 255 255 / .04); }
 .welcome-machine-glyph { display: block; width: 40px; height: 23px; margin-bottom: 10px; fill: var(--w-ink); opacity: .9; }
-.welcome-cards strong, .welcome-modes dt { display: block; margin-bottom: 4px; font: 500 12px/1.3 'Barlow', sans-serif; letter-spacing: .2em; text-transform: uppercase; color: var(--w-ink); }
+.welcome-cards strong, .welcome-modes dt { display: block; margin-bottom: 4px; font: 500 12px/1.3 system-ui, sans-serif; letter-spacing: .2em; text-transform: uppercase; color: var(--w-ink); }
 .welcome-cards span { display: block; font-size: 14.5px; line-height: 1.5; }
 .welcome-modes { margin: 0 0 12px; display: grid; gap: 10px; }
 @container welcome (min-width: 560px) { .welcome-modes { grid-template-columns: repeat(3, 1fr); } }
@@ -211,7 +211,7 @@ html .mira-shell .welcome-body .welcome-ring-dot.welcome-ring-dot:is(:hover, :ac
 .welcome-touch .wt-knob { fill: none; stroke: var(--w-ink); stroke-width: 3; }
 .welcome-touch .wt-buttons circle { fill: none; stroke: var(--w-line); stroke-width: 3; }
 .welcome-touch .wt-buttons .wt-tag { stroke: var(--w-ink); }
-.welcome-touch text { fill: var(--w-dim); font: 500 22px 'Barlow', sans-serif; letter-spacing: .12em; text-anchor: middle; dominant-baseline: middle; text-transform: uppercase; }
+.welcome-touch text { fill: var(--w-dim); font: 500 22px system-ui, sans-serif; letter-spacing: .12em; text-anchor: middle; dominant-baseline: middle; text-transform: uppercase; }
 .welcome-touch .wt-labels text { font-size: 17px; fill: var(--w-ink); }
 .welcome-touch .wt-name { font-size: 18px; fill: var(--w-soft); }
 .welcome-touch .wt-note { font-size: 24px; fill: var(--w-soft); }
@@ -229,7 +229,7 @@ html .mira-shell .welcome-body .welcome-ring-dot.welcome-ring-dot:is(:hover, :ac
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 44px; box-sizing: border-box; padding: 0 18px;
   border: 1px solid var(--w-line); border-radius: 999px; background: rgb(255 255 255 / .02);
-  color: var(--w-ink); font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; text-decoration: none;
+  color: var(--w-ink); font: 500 12px/1 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; text-decoration: none;
   transition: border-color .2s ease, background-color .2s ease, box-shadow .2s ease, transform .2s var(--ease);
 }
 .mira-shell.exploration-ui .welcome-body .welcome-actions.about-links a.welcome-pill-icon, .welcome-body .welcome-actions a.welcome-pill-icon {
@@ -263,7 +263,7 @@ html .mira-shell .welcome-body .welcome-ring-dot.welcome-ring-dot:is(:hover, :ac
 .welcome-body .welcome-credits { margin-top: 24px; border: 1px solid var(--w-quiet); border-radius: 12px; font-size: 13.5px; color: var(--w-soft); }
 .welcome-body .welcome-credits > summary {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 0 16px;
-  list-style: none; cursor: pointer; color: var(--w-ink); font: 500 12px/1.3 'Barlow', sans-serif; letter-spacing: .2em; text-transform: uppercase; border-radius: 12px;
+  list-style: none; cursor: pointer; color: var(--w-ink); font: 500 12px/1.3 system-ui, sans-serif; letter-spacing: .2em; text-transform: uppercase; border-radius: 12px;
 }
 .welcome-body .welcome-credits > summary::-webkit-details-marker { display: none; }
 /* Keyboard focus on its row rings the whole card, open or closed, so the ring follows the card's

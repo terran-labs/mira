@@ -44,11 +44,6 @@ import { gzipSync } from 'node:zlib'
  * fails the gate.
  */
 export const ALLOWLIST = [
-  // Permanent. The owner accepted the Barlow faces as the UI type (only the weights the CSS
-  // uses; a declared face the page never renders is never downloaded, so this gate only
-  // ever sees used weights). Licence: public/fonts/OFL-Barlow.txt.
-  { kind: 'font', pattern: /^\/fonts\/barlow-(400|500|600)-latin\.woff2$/, why: 'Barlow UI text faces, owner accepted', term: 'permanent' },
-  { kind: 'font', pattern: /^\/fonts\/barlow-condensed-(500|600)-latin\.woff2$/, why: 'Barlow Condensed headings, owner accepted', term: 'permanent' },
   // Permanent. Desktop Chrome itself fetches the apple-touch-icon named by the <link> tag in
   // index.html (resource type "other": the browser, not game code). The owner's brief accepts
   // icon link tags. It still costs that visitor 42 KB, so it stays visible in the report.

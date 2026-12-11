@@ -86,7 +86,7 @@ async function contrastOverBusy(page, file) {
       background: 'repeating-linear-gradient(90deg, #fff 0 36px, #8fc3ee 36px 70px, #ffffff 70px 90px, #3d6e3a 90px 120px)' })
     const plate = document.querySelector('.vehicle-nameplate')?.cloneNode(true) ?? Object.assign(document.createElement('div'), { textContent: 'MIBIWISE' })
     plate.hidden = false
-    Object.assign(plate.style, { position: 'absolute', left: '10px', top: '90px', transform: 'none', font: '600 22px Barlow, sans-serif', color: '#fff' })
+    Object.assign(plate.style, { position: 'absolute', left: '10px', top: '90px', transform: 'none', font: '600 22px system-ui, sans-serif', color: '#fff' })
     for (let i = 0; i < 4; i++) { const p = plate.cloneNode(true); p.style.top = `${60 + i * 110}px`; fixture.append(p) }
     panel.parentElement.insertBefore(fixture, panel)
   })
