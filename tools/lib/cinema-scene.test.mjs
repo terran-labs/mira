@@ -151,3 +151,12 @@ test('the film look layers under the scene\'s own params', () => {
   assert.equal(film.params['vehicle.detailNear'], FILM_PARAMS['vehicle.detailNear'])
   assert.throws(() => readScene({ film: 'yes' }), /film/)
 })
+
+test('a scene lead starts the timeline inside the preroll, never before it', () => {
+  const scene = readScene({ name: 'run-in', fps: 30, preroll: 4, lead: 3 })
+  assert.equal(scene.lead, 3)
+  assert.equal(scene.leadFrames, 90)
+  assert.equal(scene.prerollFrames, 120)
+  assert.equal(readScene({ name: 'none' }).leadFrames, 0)
+  assert.throws(() => readScene({ preroll: 1, lead: 2 }), /lead/)
+})

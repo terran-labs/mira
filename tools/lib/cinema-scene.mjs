@@ -24,6 +24,9 @@
  *     "fps": 60,                           // 60, 30 or 24
  *     "duration": 10,                      // seconds recorded
  *     "preroll": 1,                        // seconds stepped before the first recorded frame
+ *     "lead": 3,                           // optional: the timeline (camera, cues, input, axes) starts
+ *              // this many seconds before the first recorded frame, inside the preroll, so
+ *              // vehicles are already moving on frame 0; times stay timeline times
  *     "epoch": "2026-12-09T00:00:00Z",     // the capture's Date.now at its first frame
  *     "random": "ridge-run",               // Math.random seed during the capture
  *     "motionBlur": { "subframes": 16, "shutter": 180 },   // or false for one draw a frame
@@ -110,6 +113,8 @@ export function readScene(raw) {
   need(duration > 0 && duration <= 600, 'duration: seconds, more than 0 and at most 600')
   const preroll = Number(raw.preroll ?? 1)
   need(preroll >= 0 && preroll <= 60, 'preroll: 0 to 60 seconds')
+  const lead = Number(raw.lead ?? 0)
+  need(lead >= 0 && lead <= preroll, 'lead: seconds, 0 to the preroll')
   const quality = Number(raw.quality ?? 5)
   need(Number.isInteger(quality) && quality >= 0 && quality <= 5, 'quality: 0 to 5')
   const timeOfDay = raw.timeOfDay === undefined ? null : Number(raw.timeOfDay)
@@ -155,7 +160,7 @@ export function readScene(raw) {
     film: raw.film === true,
     params: { ...(raw.film === true ? FILM_PARAMS : {}), ...(worldObject.params ?? {}), ...(raw.params ?? {}) }, query: { ...(worldObject.query ?? {}), ...(raw.query ?? {}) },
     camera: raw.camera ?? null, bots: raw.bots ?? null,
-    frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps), timeScale,
+    frames: Math.round(duration * fps), prerollFrames: Math.round(preroll * fps), lead, leadFrames: Math.round(lead * fps), timeScale,
   }
 }
 

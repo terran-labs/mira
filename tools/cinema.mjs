@@ -288,7 +288,11 @@ async function beginShot({ scene, steps }) {
   // both at the same simulation time: until then the camera holds its first pose (a path sampled
   // before its start is at its first key) and no cue has fired. So the preroll draws from where the
   // shot opens, and the terrain, ground cover and shaders there are built before frame 0.
-  const hooks = [], at = s.game.time + scene.prerollFrames * frameMs / 1000
+  // A scene `lead` starts the timeline (camera, cues, keys and axes) that many seconds before the
+  // first recorded frame, inside the preroll, so vehicles are already moving on frame 0; scene times
+  // stay timeline times and the film shows the timeline from `lead` on.
+  const leadFrames = scene.leadFrames ?? 0
+  const hooks = [], at = s.game.time + (scene.prerollFrames - leadFrames) * frameMs / 1000
   if (scene.camera && typeof s.camera?.playPath === 'function') { await s.camera.playPath(scene.camera, { at }); hooks.push('camera.playPath') }
   // The timeline one physics step earlier: a cue fires in the first step at or after its time, so its
   // t 0 places are in the world when frame 0 is drawn (without this the camera of frame 0 aimed at
@@ -299,14 +303,23 @@ async function beginShot({ scene, steps }) {
   const wall = window.__cinemaWall
   const busy = () => (s.game.performance.pipelinesFresh ?? 0) > 0 || s.terrain.ready === false || (s.terrain.preparing?.size ?? 0) > 0
   let drawn = 0, fresh = 0, waitedMs = 0
+  const cin = window.__cinema = { inputs: scene.input.slice(), axes: scene.axes, shotMs: 0 }
   for (let i = 0; i < scene.prerollFrames; i++) {
+    const running = i >= scene.prerollFrames - leadFrames
+    if (running) {
+      while (cin.inputs.length && cin.inputs[0].at * 1000 <= cin.shotMs) {
+        const e = cin.inputs.shift()
+        window.dispatchEvent(new KeyboardEvent(e.down ? 'keydown' : 'keyup', { code: e.code, bubbles: true }))
+      }
+      if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, window.__cinemaAxesAt(cin.axes, cin.shotMs / 1000))
+    }
     if (c.step(frameMs)) drawn++
+    if (running) cin.shotMs += frameMs
     fresh += s.game.performance.pipelinesFresh ?? 0
     const start = wall()
     while (busy() && wall() - start < 10000) await new Promise((ok) => setTimeout(ok, 20))
     waitedMs += wall() - start
   }
-  window.__cinema = { inputs: scene.input.slice(), axes: scene.axes, shotMs: 0 }
   return { drawn, fresh, waitedMs: Math.round(waitedMs), hooks, canvas: [s.game.canvas.width, s.game.canvas.height] }
 }
 
