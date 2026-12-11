@@ -30,6 +30,7 @@ import { atmosphereValue, storminess } from './params'
 import { unifiedFogOn } from './unifiedFog'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
 import { aerialLive, aerialOn, aerialScatteringNode, evalAerialInScope } from '../sky/aerialPerspective'
+import { HORIZON_BALANCED_A, horizonTerrainUniform } from './horizonBlend'
 
 type N = any // TSL node
 
@@ -421,6 +422,9 @@ export const weatherFogNode = Fn(([color, factor]: [N, N]) => vec4(mix((output a
 export interface FogLayerValues {
   hazeColor: N
   hazeFactor: N
+  skyHorizonColor: N
+  dist: N
+  hasAir: N
   bankColor: N
   bankFactor: N
   hasBanks: boolean
@@ -810,14 +814,17 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const hasH = tG.x.add(tG.y).add(tG.z).lessThan(2.9999).toVar() as N
     const dir = vec3(0, 1, 0).toVar() as N
     const placeVal = (sun?.placeFn ? float(1) : (sun?.place ?? float(1))).toVar() as N
-    const needDir = sun ? hasH.or(aerialOn) : hasH
-    If(needDir, () => {
+    const hasAir = (sun ? hasH.or(aerialOn) : hasH).toVar() as N
+    If(hasAir, () => {
       dir.assign((cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL))
       if (sun?.placeFn) placeVal.assign(sun.placeFn!())
     })
     const fCol = vec3(0).toVar() as N
-    If(hasH, () => {
-      const baseCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL).mul(placeVal) : (color as N)).toVar() as N
+    const skyHorizonCol = vec3(0).toVar() as N
+    If(hasAir, () => {
+      const rawSkyCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL) : (color as N)).toVar() as N
+      const baseCol = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol).toVar() as N
+      skyHorizonCol.assign(baseCol)
       If((tintAmountU as N).greaterThan(0.001), () => {
         const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N
         fCol.assign(mix(baseCol, (tintNormU as N).mul(lum), tintAmountU))
@@ -830,7 +837,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           If(c1.greaterThan(0.25), () => {
             const c2 = c1.mul(c1).toVar() as N
             const c4 = c2.mul(c2).toVar() as N
-            fCol.addAssign(vec3(sunColorU!).mul(c4.mul(c4).mul(aShare).mul(AERIAL_SUN_GLOW).mul(litOnceFn ? litOnceFn() : (sun.lit ?? float(1)))))
+            const glow = vec3(sunColorU!).mul(c4.mul(c4).mul(aShare).mul(AERIAL_SUN_GLOW).mul(litOnceFn ? litOnceFn() : (sun.lit ?? float(1)))).toVar()
+            fCol.addAssign(glow)
+            skyHorizonCol.addAssign(glow)
           })
         })
       }
@@ -846,7 +855,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
     }
     if (!banks) {
-      return { hazeColor: fCol, hazeFactor: hFac, bankColor: fCol, bankFactor: float(0), hasBanks: false }
+      return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, hasAir, bankColor: fCol, bankFactor: float(0), hasBanks: false }
     }
     const tB = float(1).toVar() as N
     const tb = evalBankDepth!(distL).toVar() as N
@@ -855,12 +864,28 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const bCol = bankColorIsUniform
       ? bankColor
       : mix(vec3(dot(fCol, vec3(0.2126, 0.7152, 0.0722))), fCol, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow)
-    return { hazeColor: fCol, hazeFactor: hFac, bankColor: bCol, bankFactor: bFac, hasBanks: true }
+    return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, hasAir, bankColor: bCol, bankFactor: bFac, hasBanks: true }
   }
 
   const apply = (rgb: N): N => Fn(() => {
     const L = evalInScope()
-    const hazed = mix(rgb, L.hazeColor, L.hazeFactor)
+    // Damp shallow sea-level haze gently so low foreground hills never appear more fogged than
+    // taller distant ridges (0 in production, 0.35 in beta Balanced A, #559).
+    const lowDamp = float(1).sub(horizonTerrainUniform.w)
+    const adjFactor = clamp(L.hazeFactor.mul(lowDamp), vec3(0), vec3(1)).toVar()
+    const hazed = mix(rgb, L.hazeColor, adjFactor).toVar()
+    const aerialDens = horizonTerrainUniform.y
+    If(aerialDens.greaterThan(1e-6).and(L.hasAir), () => {
+      const dEff = max(L.dist.sub(horizonTerrainUniform.x), float(0)).toVar()
+      If(dEff.greaterThan(0.001), () => {
+        // Strictly distance-monotonic Beer-Lambert optical depth with a tall 1200 m scale height
+        // and skyline cap so near < mid < far depth ordering holds across elevations (#559).
+        const altFactor = exp(max(y.sub(sea), float(0)).mul(float(HORIZON_BALANCED_A.terrainAerialInvH)).negate())
+        const tauAerial = dEff.mul(aerialDens).mul(altFactor.mul(0.35).add(0.65))
+        const veil = min(float(1).sub(exp(tauAerial.negate())), horizonTerrainUniform.z)
+        hazed.assign(mix(hazed, L.skyHorizonColor, veil))
+      })
+    })
     if (!L.hasBanks) return hazed
     return mix(hazed, L.bankColor, L.bankFactor)
   })()

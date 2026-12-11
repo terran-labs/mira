@@ -1085,3 +1085,22 @@ export const worldSpaceBases = defineParam<number>({
   id: 'world.spaceBases', label: 'Procedural sci-fi space bases and biosphere domes (preview)',
   group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Issue 559 (Balanced A, owner-selected 10 December 2026). Smooth distant horizon blending and
+ * strictly distance-monotonic aerial depth across biomes (src/world/weather/horizonBlend.ts):
+ * keeps near water vivid while melting curved oceans into the directional sky horizon color,
+ * and adds a distance-monotonic Beer-Lambert terrain aerial veil (1200 m scale height, skyline
+ * cap 0.72) while easing shallow near-slope haze so far ridges never read clearer than nearer
+ * slopes. 0 preserves the shipped production look; 1 enables Balanced A in beta.
+ */
+export const weatherHorizonBlend = defineParam<number>({
+  id: 'weather.horizonBlend', label: 'Balanced horizon blending and aerial depth (preview)',
+  group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+/** Build the connected court around the primary arrival pad without moving the pad. */
+export const worldArrivalCourt = defineParam<number>({
+  id: 'world.arrivalCourt', label: 'Connected arrival base (preview)',
+  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})

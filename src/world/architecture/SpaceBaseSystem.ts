@@ -17,8 +17,10 @@ import type { RAPIER } from '../../core/physics'
 import { horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { HeightSampler } from '../terrain/sampler'
+import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { generateWorldSpaceBase } from './archetypes'
+import { ARRIVAL_COURT_RADIUS, buildArrivalCourtPlan } from './arrivalCourt'
 import {
   buildBiosphereButterflyGeometry,
   buildBiosphereMistGeometry,
@@ -150,7 +152,9 @@ export class SpaceBaseSystem implements System {
 
   rebuild(): void {
     this.clear()
-    const placements = this.sampler.data.spaceBases ?? []
+    const secondary = this.sampler.data.spaceBases ?? []
+    const arrival = this.arrivalPlacement()
+    const placements = arrival ? [...secondary, arrival] : secondary
     if (placements.length === 0) {
       this.group.visible = false
       return
@@ -161,12 +165,13 @@ export class SpaceBaseSystem implements System {
 
     for (let i = 0; i < placements.length; i++) {
       const p = placements[i]
-      const plan = generateWorldSpaceBase(p.archetype, p.look, p.seed)
+      const isArrival = p === arrival
+      const plan = isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed)
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
       const built = buildSpaceBaseGeometry(plan)
 
       const root = new THREE.Group()
-      root.name = `space-base-${p.archetype}-${i}`
+      root.name = isArrival ? 'arrival-court' : `space-base-${p.archetype}-${i}`
       root.position.set(p.x, p.y, p.z)
       root.rotation.y = p.yaw
       root.userData.rigidCurveRoot = true
@@ -189,7 +194,7 @@ export class SpaceBaseSystem implements System {
         glassMesh.castShadow = false
         glassMesh.receiveShadow = false
         glassMesh.renderOrder = 3
-        registerAcrossWater(glassMesh, 'above')
+        registerAcrossWater(glassMesh, isArrival ? 'auto' : 'above')
         freezeMatrix(glassMesh)
         root.add(glassMesh)
       }
@@ -203,7 +208,7 @@ export class SpaceBaseSystem implements System {
         mistMesh.castShadow = false
         mistMesh.receiveShadow = false
         mistMesh.renderOrder = 1
-        registerAcrossWater(mistMesh, 'above')
+        registerAcrossWater(mistMesh, isArrival ? 'auto' : 'above')
         freezeMatrix(mistMesh)
         root.add(mistMesh)
       }
@@ -218,7 +223,7 @@ export class SpaceBaseSystem implements System {
         butterflyMesh.receiveShadow = false
         butterflyMesh.frustumCulled = false
         butterflyMesh.renderOrder = 2
-        registerAcrossWater(butterflyMesh, 'above')
+        registerAcrossWater(butterflyMesh, isArrival ? 'auto' : 'above')
         freezeMatrix(butterflyMesh)
         root.add(butterflyMesh)
       }
@@ -251,6 +256,24 @@ export class SpaceBaseSystem implements System {
 
     markStaticCurveTree(this.group)
     this.place()
+  }
+
+  private arrivalPlacement(): SpaceBasePlacement | null {
+    const { settings, seed } = this.sampler.data
+    if (!settings.arrivalCourt) return null
+    const pad = materializationPointOf(this.sampler)
+    return {
+      x: pad.x, y: pad.y - SPAWN_CLEARANCE, z: pad.z, yaw: pad.heading,
+      archetype: 'geodesic-overpass', look: settings.look, seed,
+      footprintRadius: ARRIVAL_COURT_RADIUS, plinthRadius: 0,
+    }
+  }
+
+  private arrivalPlan(p: SpaceBasePlacement) {
+    const cos = Math.cos(p.yaw), sin = Math.sin(p.yaw)
+    return buildArrivalCourtPlan(p.look, p.seed, (x, z) =>
+      this.sampler.heightAt(p.x + x * cos + z * sin, p.z - x * sin + z * cos) - p.y,
+    )
   }
 
   /** Shift Rapier colliders to the toroidal tile image nearest the player (`keepSeam()`). */
