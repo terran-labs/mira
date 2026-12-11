@@ -35,7 +35,34 @@ function arc(x: number, z: number, h: number, k: number, len: number, step = 0.5
   return pts
 }
 
-export function flowerPaths(w: World, o: { hour: number; top: number; len: number; trackHalf: number; reach: number }) {
+/**
+ * The view ahead along heading h from (x, z) at wheel height: how far the ground stays below the eye
+ * line (`open`, metres), and the tallest peak in a +-25 deg sector between 1 and 3 km, with its
+ * elevation angle from the eye (it should sit low on the horizon) and whether it is in sight.
+ */
+export function viewAhead(w: World, x: number, z: number, h: number, eye = 0.8, snowLine = Infinity) {
+  const y = w.ground(x, z) + eye
+  let open = 0
+  for (const da of [-6, 0, 6]) {
+    const u = dirOf(h + da / R2D)
+    let d = 8
+    for (; d < 3000; d += 8) if (w.ground(x + u.x * d, z + u.z * d) > y + d * 0.01) break
+    open = da === 0 ? d : Math.min(open || d, d)
+  }
+  let peak = { height: -Infinity, elevDeg: 0, dist: 0, bearingOff: 0, snowy: false }
+  for (let da = -25; da <= 25; da += 5) {
+    const u = dirOf(h + da / R2D)
+    for (let d = 1000; d <= 3000; d += 25) {
+      const px = x + u.x * d, pz = z + u.z * d, g = w.ground(px, pz)
+      if (g <= peak.height) continue
+      if (!lineOfSight(w, x, y, z, px, g + 2, pz, 0, 12)) continue
+      peak = { height: g, elevDeg: Math.atan2(g - y, d) * R2D, dist: d, bearingOff: da, snowy: g > snowLine }
+    }
+  }
+  return { open, peak }
+}
+
+export function flowerPaths(w: World, o: { hour: number; top: number; len: number; trackHalf: number; reach: number; along?: boolean }) {
   const dens = meadowDensity(w), list = structures(w), sc = scenery(w)
   const trees = (() => { const T = w.data.trees, a: { x: number; z: number }[] = []; for (let i = 0; i < T.length; i += 4) a.push({ x: T[i], z: T[i + 2] }); return new PointGrid(a, 16) })()
   const mush = new PointGrid(sc.mushrooms, 16)
@@ -49,7 +76,7 @@ export function flowerPaths(w: World, o: { hour: number; top: number; len: numbe
   cells.sort((a, b) => b.d - a.d)
   const out: Record<string, unknown>[] = []
   const snowLine = terrainSnowHeight(w.data)
-  for (const c of cells.slice(0, 25)) {
+  for (const c of cells.slice(0, o.along ? 120 : 25)) {
     if (out.some(r => Math.hypot((r.centre as number[])[0] - c.x, (r.centre as number[])[1] - c.z) < 60)) continue
     const fl = dens.flowers(c.x - 35, c.z - 35, c.x + 35, c.z + 35)
     const grid = new PointGrid(fl, 4)
@@ -72,8 +99,18 @@ export function flowerPaths(w: World, o: { hour: number; top: number; len: numbe
         }
       }
       const near = [...seen], hues = new Set(near.map(hueBin).filter(h => h >= 0))
-      const score = near.length + hues.size * 6
-      if (score > bestScore) { bestScore = score; bestPath = { heading: a, curvature: k, pts, near: near.length, hues: hues.size } }
+      let score = near.length + hues.size * 6, view: ReturnType<typeof viewAhead> | null = null
+      if (o.along) {
+        // Looking along the travel over the path's last third: open ground ahead, a peak low on the horizon, sun not ahead.
+        const q = pts[Math.floor(pts.length * 2 / 3)], end = pts[pts.length - 1]
+        const tod0 = timeOfDayFor(w, q.x, o.hour), s0 = sunAt(w, q.x, q.z, tod0), u = dirOf(end.h)
+        const sunAhead = (u.x * s0.x + u.z * s0.z) / Math.max(1e-6, Math.hypot(s0.x, s0.z))
+        if (sunAhead > 0.3) continue
+        view = viewAhead(w, q.x, q.z, end.h, 0.8, snowLine)
+        if (view.open < 1000 || !(view.peak.elevDeg > 1 && view.peak.elevDeg < 10) || !(view.peak.snowy || view.peak.height >= 250)) continue
+        score += view.peak.height / 40 + (view.peak.snowy ? 8 : 0) + Math.min(view.open, 3000) / 300 - Math.abs(view.peak.bearingOff) / 5
+      }
+      if (score > bestScore) { bestScore = score; bestPath = { heading: a, curvature: k, pts, near: near.length, hues: hues.size, view } }
     }
     if (!bestPath) continue
     const pts = bestPath.pts as { x: number; z: number; h: number }[], mid = pts[Math.floor(pts.length / 2)]
@@ -98,6 +135,23 @@ export function flowerPaths(w: World, o: { hour: number; top: number; len: numbe
     const { side, back, sea, cx, cy, cz } = pick
     const bearing = ((Math.atan2(-n.x * side, n.z * side) * R2D) + 360) % 360
     const flowersNear = bestPath.near as number, hues = bestPath.hues as number
+    if (o.along) {
+      const view = bestPath.view as ReturnType<typeof viewAhead>, start = pts[0], end = pts[pts.length - 1], u0 = dirOf(start.h)
+      const nx0 = -u0.z, nz0 = u0.x
+      // A low tracking camera 3 m behind and 1.5 m beside the buggy (sun side), looking along the path.
+      const s0 = sunAt(w, start.x, start.z, timeOfDayFor(w, start.x, o.hour)), sd = (nx0 * s0.x + nz0 * s0.z) >= 0 ? 1 : -1
+      const camX = start.x - u0.x * 3 + nx0 * sd * 1.5, camZ = start.z - u0.z * 3 + nz0 * sd * 1.5
+      out.push({
+        score: bestScore, centre: [r1(mid.x), r1(mid.z)], flowersNearTracks: flowersNear, colours: hues, coarseDensity: +c.d.toFixed(2),
+        path: { start: [r1(start.x), r1(start.z)], end: [r1(end.x), r1(end.z)], headingStartRad: +start.h.toFixed(3), headingEndRad: +end.h.toFixed(3), travelCompassEnd: Math.round(((Math.atan2(-Math.sin(end.h), Math.cos(end.h)) * R2D) % 360 + 360) % 360), curvature: bestPath.curvature, radiusM: bestPath.curvature ? Math.round(1 / Math.abs(bestPath.curvature as number)) : null,
+          points: pts.filter((_, i) => i % 12 === 0).map(p => [r1(p.x), r1(p.z)]), seconds_at_2_5: +(o.len / 2.5).toFixed(1) },
+        camera: { trackingStart: [r1(camX), r1(w.ground(camX, camZ) + 0.6), r1(camZ)], offset: 'about 3 m behind and 1.5 m beside the buggy on the sun side, 0.6 m up, looking along the path', side: sd > 0 ? 'right' : 'left' },
+        viewAhead: { openGroundM: view.open, peakHeight: r1(view.peak.height), peakDistance: view.peak.dist, peakElevationDeg: r1(view.peak.elevDeg), peakOffTravelDeg: view.peak.bearingOff, snowy: view.peak.snowy, snowLine: Math.round(snowLine) },
+        hour: o.hour, timeOfDay: Math.round(timeOfDayFor(w, mid.x, o.hour) * 100) / 100, sun: { elevationDeg: r1(sunAt(w, mid.x, mid.z, timeOfDayFor(w, mid.x, o.hour)).elevationDeg), azimuthDeg: r1(sunAt(w, mid.x, mid.z, timeOfDayFor(w, mid.x, o.hour)).azimuthDeg) },
+        settings: 'terrain.flowers, cover.flowers (graphics), cover.swishRise, world.spaceBases, sun.timeOfDay',
+      })
+      continue
+    }
     out.push({
       score: flowersNear + hues * 6 + Math.max(0, back.height - cy) / 15 + (back.height > snowLine ? 10 : 0) + (sea ? 8 : 0) + pick.light * 4,
       centre: [r1(mid.x), r1(mid.z)], flowersNearTracks: flowersNear, colours: hues, coarseDensity: +c.d.toFixed(2),
@@ -117,7 +171,7 @@ async function main() {
   const { opt } = parseArgs(process.argv.slice(2))
   const w = loadWorld({ kind: String(opt.world ?? 'alpine'), seed: Number(opt.seed ?? 7), params: worldParams(opt.param as string[] | undefined) })
   const t0 = Date.now()
-  const rows = flowerPaths(w, { hour: Number(opt.hour ?? 15), top: Number(opt.top ?? 3), len: Number(opt.len ?? 36), trackHalf: Number(opt.trackHalf ?? 0.8), reach: Number(opt.reach ?? 1.5) })
+  const rows = flowerPaths(w, { hour: Number(opt.hour ?? 15), top: Number(opt.top ?? 3), len: Number(opt.len ?? 36), trackHalf: Number(opt.trackHalf ?? 0.8), reach: Number(opt.reach ?? 1.5), along: Boolean(opt.along) })
   for (const r of rows) console.log(JSON.stringify({ ...r, path: { ...(r.path as object), points: undefined } }))
   console.error(`${rows.length} in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
   if (opt.json) writeFileSync(String(opt.json), JSON.stringify(rows, null, 2))
