@@ -720,7 +720,6 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const discShape: [number, number] = [0, 1]
   const cachedDuskTint: RGB = [0, 0, 0]
   let marsSky = false
-  let marsStarsByDay = 1
   let terrainLookForSky = params.get('terrain.look')
   let atmoTable = 0
   const groundSky: typeof skyRadiance = (dir, sunDir, p, out) => planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
@@ -1061,14 +1060,18 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.milkyWay.value = skyOrbitalStars.value > 0 ? skyMilkyWay.value : 0
     sky.orbitalStarBoost.value = skyOrbitalStarBoost.value
     sky.spaceClarity.value = 1 - effectiveAir
-    // In daylight the camera must first leave the dense lower air. The shader then
-    // masks individual sight lines against the bright atmospheric rim.
+    // The sky can still be daylit after the local air thins. Bring the stars back gradually
+    // near the shell's edge and as the sun approaches the horizon.
+    const starDaylight = planetary && atmoLive.planetAir > 0
+      ? 1 - smoothstep(0, 0.15, sun[1]) * (1 - smoothstep(0.65 * atmoLive.height, atmoLive.height, atmoLive.altitude))
+      : 1
     // On Mars the butterscotch day sky hides stars and the Milky Way (marsSky.marsDayStars, issue 493).
     // Only inside the shell of air: from orbit the day sky is black and the stars stay. Measured by the camera's
     // height against the shell's, not by the air's density there, which on this small planet is already about half
     // its ground value 65 m up and left the stars and the galaxy at 40 percent over a daylit Mars (issue 493).
-    marsStarsByDay = 1 - (1 - marsDayStars(marsSky, sun[1])) * marsInsideAir(atmoLive.altitude, atmoLive.height)
-    sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * marsStarsByDay
+    const marsStarsByDay = 1 - (1 - marsDayStars(marsSky, sun[1])) * marsInsideAir(atmoLive.altitude, atmoLive.height)
+    const dayStarVisibility = starDaylight * marsStarsByDay
+    sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * dayStarVisibility
     const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
@@ -1423,12 +1426,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.starExposure.value = game.renderer.toneMappingExposure
     scene.userData.headlightLevel = daylightToHeadlights(sun[1], sunColor, hemi.color, game.renderer.toneMappingExposure)
     // Airless daylight leaves the space background black even under fixed ground exposure.
-    sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure) * marsStarsByDay
+    sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure) * dayStarVisibility
     if (planetary) {
       // Above the air the sky is dark by day and the stars are out, raised to what a night's
       // exposure shows of them: the exposure stays the sunlit ground's.
       const boost = Math.min(STAR_DAY_BOOST, Math.max(1, autoExposure(cachedNightSky, P.skyAutoExposure.value) / expAdapted))
-      atmoLive.starGain = P.skyStars.value * (1 - atmoLive.air) * boost * marsStarsByDay
+      atmoLive.starGain = P.skyStars.value * (1 - atmoLive.air) * boost * dayStarVisibility
       // The sun's look (sky.sunLook): its corona and rays hold their brightness on screen whatever
       // the exposure, and are fuller above the air, where the sky round them is black.
       const tl = terminatorLive

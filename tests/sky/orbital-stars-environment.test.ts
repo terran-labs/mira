@@ -7,6 +7,8 @@ import { createEnvironment } from '../../src/world/Environment'
 import type { Terrain } from '../../src/world/Terrain'
 import { applyPlanet } from '../../src/world/planets'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
+import { atmoLive } from '../../src/world/sky/planetaryAtmo'
+import { skyAtmoHeight } from '../../src/world/sky/skyParams'
 
 it('defaults orbital stars and Milky Way on in both production and beta', () => {
   for (const setting of [skyOrbitalStars, skyMilkyWay, skyOrbitalStarBoost]) {
@@ -36,6 +38,31 @@ it('follows the camera out of the air, respects darkness and restores the origin
     let previous = sample(2)
     expect(sky.starBrightness.value).toBe(0)
     expect(sky.daylightStarGain.value).toBe(0)
+    const top = skyAtmoHeight.value
+    const starGains = (height: number) => {
+      sample(height)
+      return [sky.daylightStarGain.value, atmoLive.starGain]
+    }
+    const deck = 0.58 * top
+    expect(starGains(deck)).toEqual([0, 0])
+    const rising = [0.75, 0.9, 1].map(height => starGains(height * top))
+    for (const [i, gain] of rising[0].entries()) {
+      expect(gain).toBeGreaterThan(0)
+      expect(gain).toBeLessThan(rising[1][i])
+      expect(rising[1][i]).toBeLessThan(rising[2][i])
+    }
+    params.set('sun.timeOfDay', 6.25)
+    const twilight = starGains(deck)
+    params.set('sun.timeOfDay', 6)
+    for (const [i, gain] of starGains(deck).entries()) {
+      expect(twilight[i]).toBeGreaterThan(0)
+      expect(twilight[i]).toBeLessThan(gain)
+    }
+    params.set('sun.timeOfDay', 0)
+    sample(deck)
+    expect(sky.starBrightness.value).toBeGreaterThan(0)
+    params.set('sun.timeOfDay', 12)
+    previous = sample(2)
     for (const height of [250, 500, 800]) {
       const next = sample(height)
       expect(next.clarity).toBeGreaterThan(previous.clarity)
@@ -72,6 +99,8 @@ it('follows the camera out of the air, respects darkness and restores the origin
       expect(sky.starTwinkle.value).toBe(0)
       expect(sky.daylightStarGain.value).toBeGreaterThan(0)
     }
+    params.set('sky.planetaryAtmo', 1)
+    expect(starGains(2).every(gain => gain > 0)).toBe(true)
     params.set('sky.stars', 0)
     sample(800)
     expect(sky.starBrightness.value).toBe(0)
