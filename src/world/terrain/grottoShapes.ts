@@ -31,6 +31,8 @@ import {
   type LathePoint, type RGB, type SolidMesh, type V3,
 } from './reefShapes'
 import { hash2 } from './noise'
+import { Vector3 } from 'three'
+import { ConvexHull } from 'three/addons/math/ConvexHull.js'
 
 export const GROTTO_STYLES = 3
 /** Shapes of each style: a grotto mixes them so no two neighbours are the same mushroom. */
@@ -84,16 +86,41 @@ export interface GrottoContactProfile {
   foot: V3
   mid: V3
   neck: V3
+  /** The whole cap as one convex hull, from the coarsest level (kept for the legacy shape). */
   capHull: Float32Array
+  /**
+   * The cap as GROTTO_CAP_WEDGES convex pieces round its axis, each the hull of the finest drawn
+   * level's skin in its sector (issue 625). One hull of the whole cap bridges the dips of a
+   * wandering rim and cuts the dome's curve with the coarse level's few rings; sectors follow both.
+   * Each holds only its hull's own vertices, so a collider built from it computes little.
+   */
+  capWedges: Float32Array[]
   stemRadius: number
   capRadius: number
 }
 
-/** The coarse draw mesh and its contact samples come from one run of the generator. */
+/** Sectors of a cap's collider round its axis: enough that no sector bridges a lobe of the rim. */
+export const GROTTO_CAP_WEDGES = 16
+
+/** The finest draw mesh and its contact samples come from one run of the generator. */
 export function buildGrottoContactShape(style: number, variant: number, seed: number) {
   let profile!: GrottoContactProfile
-  const shape = generateShroom(style, variant, seed, 0, samples => { profile = samples })
+  const shape = generateShroom(style, variant, seed, GROTTO_LODS - 1, samples => { profile = samples })
   return { shape, profile }
+}
+
+/** The points of a convex hull's own vertices, a few dozen of the hundreds it was made from. */
+function hullVertices(points: readonly V3[]): Float32Array {
+  const hull = new ConvexHull().setFromPoints(points.map(p => new Vector3(p[0], p[1], p[2])))
+  const seen = new Set<Vector3>()
+  for (const face of hull.faces) {
+    let edge = face.edge
+    do { seen.add(edge.head().point); edge = edge.next } while (edge !== face.edge)
+  }
+  const out = new Float32Array(seen.size * 3)
+  let i = 0
+  for (const p of seen) { out[i++] = p.x; out[i++] = p.y; out[i++] = p.z }
+  return out
 }
 
 /**
@@ -189,12 +216,28 @@ function generateShroom(style: number, variant: number, seed: number, detail: nu
   })
   if (saveProfile) {
     const capPoints: number[] = []
+    // The coarse whole-cap hull as before, from 14 points a ring.
+    const coarse = LOD[0].cap
     for (let ring = 0; ring < rings.length; ring++) {
-      for (const point of b.skinPoints(ring, seg)) capPoints.push(...point)
+      for (const point of b.skinPoints(ring, coarse)) capPoints.push(...point)
+    }
+    // Sectors: skin column k lies at angle 2πk/seg round the cap axis (the loft's own frame).
+    // Each sector takes its columns and one more each side, so neighbours overlap and leave no
+    // seam, and the centres of the innermost underside ring and the crown, so all meet at the axis.
+    const skin: V3[][] = []
+    for (let ring = 0; ring < rings.length; ring++) skin.push(b.skinPoints(ring, seg))
+    const centre = (row: V3[]): V3 => mul(row.reduce((acc, q) => add(acc, q), [0, 0, 0] as V3), 1 / row.length)
+    const axisPoints = [centre(skin[0]), centre(skin[skin.length - 1])]
+    const capWedges: Float32Array[] = []
+    for (let w = 0; w < GROTTO_CAP_WEDGES; w++) {
+      const from = Math.floor(w * seg / GROTTO_CAP_WEDGES), to = Math.ceil((w + 1) * seg / GROTTO_CAP_WEDGES)
+      const pts: V3[] = [...axisPoints]
+      for (let k = from - 1; k <= to; k++) for (const row of skin) pts.push(row[(k % seg + seg) % seg])
+      capWedges.push(hullVertices(pts))
     }
     const span = neckHeight + GROTTO_SUNK
     saveProfile({ foot: centreAt(GROTTO_SUNK / span), mid: centreAt((GROTTO_SUNK + neckHeight * .5) / span),
-      neck, capHull: Float32Array.from(capPoints), stemRadius: stemR, capRadius: capR })
+      neck, capHull: Float32Array.from(capPoints), capWedges, stemRadius: stemR, capRadius: capR })
   }
   return b.build()
 }

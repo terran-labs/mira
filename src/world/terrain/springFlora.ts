@@ -3,15 +3,20 @@ import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN } from '../../core/physics'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import {
   floraBend, floraLaunch, floraFlip, floraWakeStrength, floraWeaponForce,
-  mushroomSpringPop, mushroomSpringResistance, mushroomSpringUpgrade, sceneryStemStrength,
+  mushroomSpringPop, mushroomSpringResistance, mushroomSpringUpgrade, mushroomWheelGive, sceneryStemStrength,
 } from '../../../shared/previewParams'
 import {
-  bendMushroomColliders, mushroomBentPoint, mushroomColliders, mushroomResistance,
+  MUSHROOM_CAP_COLLIDER, bendMushroomColliders, mushroomBentPoint, mushroomCapColliders, mushroomColliders, mushroomResistance,
   mushroomRestPoint, smallMushroom, type MushroomContact,
 } from './mushroomContact'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { newLean, recover, type Lean } from './sceneryContact'
 import type { FloraPick } from '../Terrain'
+
+/** A wheel or track pod as a vehicle reports it (`Vehicle.getWaterWheels`): hub in the body's frame and radius. */
+export interface FloraWheel { x: number; y: number; z: number; radius: number }
+/** The wheels of the vehicle that owns `body`, or none: how a cap feels the wheels resting on it (issue 625). */
+export type FloraWheels = (body: RAPIER.RigidBody) => readonly FloraWheel[] | undefined
 
 export interface FloraPlant {
   x: number; y: number; z: number; yaw: number; radius: number
@@ -26,6 +31,10 @@ interface Active {
   mushroom?: MushroomContact; popArmed: boolean
 }
 const MAX_LEAN_VEL = 18
+/** A wheel counts as on a cap within this much of its tread: a suspension ray's hit lands within it. */
+const WHEEL_SLACK = 0.08
+const GRAVITY = 9.81
+const hub = new THREE.Vector3(), bodyPose = new THREE.Quaternion(), capCentre = new THREE.Vector3(), wheelPoint = new THREE.Vector3()
 const tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion(), invTilt = new THREE.Quaternion()
 const pos = new THREE.Vector3(), velocity = new THREE.Vector3(), impulse = new THREE.Vector3(), point = new THREE.Vector3()
 const tiltMat = new THREE.Matrix4(), tiltQuat = new THREE.Quaternion()
@@ -298,7 +307,48 @@ export class SpringFlora {
     }
   }
 
-  step(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
+  /**
+   * How many of `wheels` (in `body`'s frame) touch the cap of `entry`, writing the mean contact
+   * point to `out`. Each hub is projected onto the cap's pieces; a hub within its radius of one
+   * (plus a little for the suspension ray) stands on it. A cheap distance check from the cap's
+   * centre comes first, so wheels nowhere near the cap cost one subtraction each.
+   */
+  private wheelsOnCap(entry: Active, body: RAPIER.RigidBody, wheels: readonly FloraWheel[], out: THREE.Vector3): number {
+    const m = entry.mushroom!
+    const first = entry.colliders[MUSHROOM_CAP_COLLIDER]
+    if (!first || !first.isValid()) return 0
+    const c = first.translation()
+    capCentre.set(c.x, c.y, c.z)
+    const capReach = m.cap * 1.25 + (m.height - m.neckHeight)
+    const t = body.translation(), r = body.rotation()
+    bodyPose.set(r.x, r.y, r.z, r.w)
+    let count = 0
+    out.set(0, 0, 0)
+    const pieces = mushroomCapColliders(entry.hinge, m)
+    for (let w = 0; w < wheels.length; w++) {
+      const wheel = wheels[w]
+      hub.set(wheel.x, wheel.y, wheel.z).applyQuaternion(bodyPose)
+      hub.x += t.x; hub.y += t.y; hub.z += t.z
+      const reach = capReach + wheel.radius
+      if (hub.distanceToSquared(capCentre) > reach * reach) continue
+      const touch = wheel.radius + WHEEL_SLACK
+      for (let j = 0; j < pieces; j++) {
+        const col = entry.colliders[MUSHROOM_CAP_COLLIDER + j]
+        const proj = col.projectPoint(hub, true)
+        if (!proj) continue
+        const p = proj.point
+        const dSq = proj.isInside ? 0 : (p.x - hub.x) ** 2 + (p.y - hub.y) ** 2 + (p.z - hub.z) ** 2
+        if (dSq > touch * touch) continue
+        out.x += p.x; out.y += p.y; out.z += p.z
+        count++
+        break
+      }
+    }
+    if (count) out.multiplyScalar(1 / count)
+    return count
+  }
+
+  step(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels) {
     if (!this.hasPlants && this.activeList.length === 0) return
     const p = body.translation(pos)
     const px = p.x, py = p.y, pz = p.z
@@ -361,6 +411,8 @@ export class SpringFlora {
       let speed3 = -1
       let chassisReady = false
       let bodyMass = -1
+      const give = wheelsOf ? mushroomWheelGive.value : 0
+      const wheels = give > 0 ? wheelsOf!(b) : undefined
       for (let k = 0; k < list.length; k++) {
         const entry = list[k]
         const { plant, lean, mushroom } = entry
@@ -370,7 +422,7 @@ export class SpringFlora {
         let dz = bpz - entry.z
         if (size > 0 && (dz > half || dz < -half)) dz = wrapDelta(entry.z, bpz, size)
         const d2 = dx * dx + dz * dz
-        let touching = false
+        let touching = false, chassisTouch = false, wheelCount = 0
         if (speed3 < 0) speed3 = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
         const sweep = mushroom ? speed3 * dt : 0
         const reach = plant.radius + 8 + sweep
@@ -404,8 +456,37 @@ export class SpringFlora {
               break
             }
           }
+          chassisTouch = touching
+          // Wheels on the cap (issue 625): a wheel's suspension ray stands on a solid cap without
+          // the chassis touching it, so ask the vehicle's own wheels. Their contact is the same
+          // contact as the chassis's: whichever comes first starts it, and the other adds nothing.
+          // A young cap is a sensor: wheels pass through it and its pop answers the chassis alone.
+          if (wheels && wheels.length && mushroom && !soft) {
+            wheelCount = this.wheelsOnCap(entry, b, wheels, wheelPoint)
+            if (wheelCount && !touching) {
+              touching = true
+              hit.point1.x = wheelPoint.x; hit.point1.y = wheelPoint.y; hit.point1.z = wheelPoint.z
+            }
+          }
         }
         const wasTouching = entry.touchingBodies.has(handle)
+        if (wheelCount && !soft) {
+          // Weight and landing on the cap's off-centre side tip it that way. The lever is the
+          // contact's reach from the cap's axis as a share of the cap's radius.
+          const ox = wheelPoint.x - capCentre.x, oz = wheelPoint.z - capCentre.z
+          const reach = Math.sqrt(ox * ox + oz * oz)
+          if (reach > 0.05) {
+            if (bodyMass < 0) bodyMass = b.mass()
+            const lever = Math.min(1.2, reach / Math.max(0.5, mushroom!.cap))
+            const massScale = Math.pow(Math.max(10, bodyMass) / 30, 0.3)
+            const k = give * massScale * lever / (this.inertiaOf(entry) * reach)
+            // Each wheel carries its share of the vehicle's weight, every step it rests here.
+            let dv = GRAVITY * (wheelCount / wheels!.length) * dt
+            // A landing (the first contact of this body, by wheel or chassis) adds its fall once.
+            if (!wasTouching) dv += Math.min(16, Math.max(0, -v.y))
+            this.addLeanVel(lean, ox * k * dv, oz * k * dv)
+          }
+        }
         if (touching) {
           if (speed < 0) speed = Math.sqrt(v.x * v.x + v.z * v.z)
           if (speed > 0.1) {
@@ -456,7 +537,8 @@ export class SpringFlora {
             const resistance = mushroom ? mushroomResistance(mushroom, mushroomSpringResistance.value) : 1
             const approachPop = soft ? -(v.x * dx + v.z * dz) / Math.max(0.01, dist) : speed
             if (soft && smallPopUsed) entry.popArmed = false
-            if (!wasTouching && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
+            // The rebound lift answers the chassis striking the plant; wheels already stand on it.
+            if (!wasTouching && chassisTouch && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
               const desired = soft
                 ? Math.min(16, approachPop) * floraLaunch.value * mushroomSpringPop.value
                 : (impact * floraLaunch.value) / resistance
