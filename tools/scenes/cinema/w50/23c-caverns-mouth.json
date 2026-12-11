@@ -1,6 +1,6 @@
 {
   "name": "w50-23c-caverns-mouth",
-  "about": "Caverns couplet (owner, cut 12: the camera stays in the cave). The camera waits inside volcanic 7's cavern; the buggy, already rolling on its headlights (3 s lead), passes, drives out through the bright mouth and pops down the hillside, small against the view. Lens widened to 54.",
+  "about": "Caverns couplet (owner, cut 12: the camera stays in the cave): a fixed wide camera just inside volcanic 7's cavern mouth, beside the track, looking out down the hillside; the buggy, already rolling on its headlights (1.5 s lead), comes past the camera, drives out through the bright mouth and pops down the hillside, small against the view.",
   "world": {
     "planet": "volcanic",
     "seed": 7,
@@ -12,78 +12,41 @@
   "resolution": "3840x2160",
   "fps": 30,
   "duration": 9.0,
-  "preroll": 4,
+  "preroll": 3,
   "quality": 5,
   "motionBlur": false,
   "camera": {
-    "type": "track",
-    "subject": 0,
-    "safety": {
-      "ground": true,
-      "liquid": true,
-      "clearance": 0.5
-    },
+    "type": "free",
+    "safety": false,
     "keys": [
       {
         "t": 0,
         "position": [
-          243.96,
-          75.49,
-          -894.62
+          273.5,
+          77.0,
+          -885.2
         ],
-        "aim": [
-          0,
-          0.7,
-          0
+        "target": [
+          330,
+          62,
+          -872
         ],
-        "fov": 54
+        "fov": 54,
+        "ease": "inOut"
       },
       {
-        "t": 3.0,
+        "t": 10.5,
         "position": [
-          243.96,
-          75.49,
-          -894.62
+          275.0,
+          77.1,
+          -885.0
         ],
-        "aim": [
-          0,
-          0.7,
-          0
+        "target": [
+          330,
+          61,
+          -872
         ],
-        "fov": 54
-      },
-      {
-        "t": 6.0,
-        "position": [
-          261.51,
-          75.54,
-          -889.91
-        ],
-        "fov": 54
-      },
-      {
-        "t": 8.5,
-        "position": [
-          280.21,
-          75.8,
-          -887.9
-        ],
-        "ease": "out",
-        "fov": 54
-      },
-      {
-        "t": 12.0,
-        "position": [
-          282.21,
-          75.84,
-          -887.49
-        ],
-        "aim": [
-          0,
-          1.0,
-          0
-        ],
-        "fov": 54
+        "fov": 52
       }
     ]
   },
@@ -92,7 +55,7 @@
     "kinds": [
       "buggy"
     ],
-    "end": 12.0,
+    "end": 11.0,
     "cues": [
       {
         "t": 0,
@@ -144,5 +107,5 @@
     ]
   },
   "channel": "beta",
-  "lead": 3.0
+  "lead": 1.5
 }
