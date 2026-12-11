@@ -207,3 +207,33 @@ before anything moves, and refused, naming the cue and the place, where it would
 
 Formation spacing, catch-up and waypoint reach are on the parameter registry
 (`bots.choreo.spacing`, `bots.choreo.catchUp`, `bots.choreo.reach`).
+
+## Lens and mattes (issue 619)
+
+A scene's `lens` gives the take a real depth of field from the sub-frames it already averages:
+each sub-frame looks through another point of the aperture with the focus plane held still, so
+it costs no extra pass. It needs motion blur's sub-frames (`motionBlur`, or `--subframes`); a
+draft drops them, so give a draft `--subframes 16` or more. Full syntax in
+`tools/lib/cinema-lens.mjs`.
+
+```json
+"lens": {
+  "fStop": 1.4, "sensor": "super35", "bokeh": { "blades": 7, "rotation": 12 },
+  "keys": [ { "t": 0, "focus": 1.6 }, { "t": 1.5, "focus": 1.6 }, { "t": 3.5, "focus": { "subject": "player" } } ]
+}
+```
+
+`focus` is metres along the view, `{ "subject": n }` (a bot) or `"player"`, or `[x, y, z]`. Keys
+are timeline seconds; focus eases in dioptres and the f-number in stops. The blur is a real
+lens's: the focal length comes from the shot's field of view on the sensor, so a wide shot
+needs a close focus or a low f-number to show much. Each take prints how wide a point at
+infinity blurs and how many sub-frames would melt its copies into one blur; at 16 the copies
+show as faint repeats in a strongly blurred background.
+
+`"matte": true` (or `--matte`) writes `<name>-matte.<ext>` beside the take, vehicles white and
+creatures mid grey on black, drawn from the shutter's middle sub-frame without the lens, and
+`<name>-boxes.json`: per frame `{ frame, t, subjects: [{ id, kind, pixels, box }] }`, where `box`
+holds `[x, y, width, height]` in the master (`master`) and in each crop's own pixels (`16x9`,
+`4x5`, `9x16`, and `composed` for an open gate), or null where the subject is outside that crop.
+Ids are `player`, `bot0`, `bot1`... and the creature batches by name. Post-pass fog and cloud do
+not hide a subject in the matte; see-through things (water, smoke, glass) do not either.
