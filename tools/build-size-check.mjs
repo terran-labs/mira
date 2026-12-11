@@ -6,7 +6,7 @@
  * `v/` archive metadata), prints a concise category breakdown table, and exits 1 if:
  *   1. Any video/animated-gif binary (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) ships in `dist/`.
  *   2. Total deployed size exceeds MAX_TOTAL_RAW_BYTES or MAX_TOTAL_GZIP_BYTES.
- *   3. Any individual `.glb` exceeds MAX_GLB_BYTES, any share card exceeds MAX_SHARE_CARD_BYTES,
+ *   3. Any GLB ships, any share card exceeds MAX_SHARE_CARD_BYTES,
  *      or any other image exceeds MAX_IMAGE_BYTES.
  *
  * Usage:
@@ -16,6 +16,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
+import { GLB } from './check-shipped-assets.mjs'
 
 const KiB = 1024
 const MiB = 1024 * 1024
@@ -27,7 +28,6 @@ export const SHARE_CARD_RE = /^brand\/share-[0-9a-f]{8}\.png$/
 export const LIMITS = {
   maxTotalRawBytes: Math.round(21.0 * MiB),
   maxTotalGzipBytes: Math.round(8.2 * MiB),
-  maxGlbBytes: 1 * MiB,
   maxShareCardBytes: 320 * KiB,
   maxImageBytes: 250 * KiB,
 }
@@ -44,7 +44,7 @@ function walk(dir, out = []) {
 function categoryOf(rel) {
   if (VIDEO_RE.test(rel)) return 'video'
   if (rel.endsWith('.wasm')) return 'wasm'
-  if (rel.endsWith('.glb')) return 'glb'
+  if (GLB.test(rel)) return 'glb'
   if (rel.startsWith('assets/lab/') || rel.startsWith('lab/')) return 'lab'
   if (rel.endsWith('.js')) return 'js'
   if (rel.endsWith('.css')) return 'css'
@@ -99,8 +99,8 @@ export function checkBuildSize(distDir, limits = LIMITS) {
 
     if (VIDEO_RE.test(rel)) {
       violations.push(`forbidden video/animation binary in dist/: ${rel} (${fmtBytes(raw)})`)
-    } else if (rel.endsWith('.glb') && raw > limits.maxGlbBytes) {
-      violations.push(`GLB exceeds ${fmtBytes(limits.maxGlbBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
+    } else if (cat === 'glb') {
+      violations.push(`forbidden GLB in dist/: ${rel} (${fmtBytes(raw)})`)
     } else if (SHARE_CARD_RE.test(rel) && raw > limits.maxShareCardBytes) {
       violations.push(`share card exceeds ${fmtBytes(limits.maxShareCardBytes)} ceiling: ${rel} (${fmtBytes(raw)})`)
     } else if (IMAGE_RE.test(rel) && !SHARE_CARD_RE.test(rel) && raw > limits.maxImageBytes) {

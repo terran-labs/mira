@@ -23,10 +23,21 @@ const PAGE = '<meta property="og:image" content="https://mira.cc/brand/share-012
 const pngHeader = (w: number, h: number) => { const b = Buffer.alloc(33); Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(b); b.write('IHDR', 12); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b }
 
 it('passes a site that ships only code, vectors, fonts and the required bitmaps', () => {
-  for (const path of ['assets/app.js', 'brand/mira3-favicon.svg', 'brand/mira3-icon-192.png', 'fonts/barlow-400-latin.woff2', 'models/jet.glb']) put(path)
+  for (const path of ['assets/app.js', 'brand/mira3-favicon.svg', 'brand/mira3-icon-192.png', 'fonts/barlow-400-latin.woff2', 'v/26.11.1503/models/jet.glb']) put(path)
   writeFileSync(join(dir, 'index.html'), PAGE); writeFileSync(join(dir, 'brand/share-0123abcd.png'), pngHeader(1200, 630))
-  expect(findForbidden(dir)).toEqual({ audio: [], images: [], waived: [] })
+  expect(findForbidden(dir)).toEqual({ audio: [], images: [], models: [], waived: [] })
   expect(run(dir).status).toBe(0)
+})
+
+it.each(['assets/models/unused.glb', 'assets/lab/models/unused.GLB'])('rejects the unrequested model %s', (path) => {
+  const site = mkdtempSync(join(tmpdir(), 'mira-model-'))
+  try {
+    mkdirSync(join(site, path, '..'), { recursive: true })
+    writeFileSync(join(site, path), 'x')
+    const result = run(site)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(path)
+  } finally { rmSync(site, { recursive: true, force: true }) }
 })
 
 it('fails a built site whose share tags name a card it does not ship, or one of another size', () => {
