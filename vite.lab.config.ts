@@ -9,6 +9,17 @@ const commit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).
 
 export default defineConfig({
   publicDir: false,
+  worker: {
+    rolldownOptions: {
+      output: {
+        // The Lab imports orbital math from Galaxy, so Vite also emits its map worker.
+        // Give those identical bytes the same immutable URL in both builds.
+        entryFileNames: chunk => chunk.name === 'planetMapWorker'
+          ? 'assets/[name]-[hash].js'
+          : 'assets/lab/[name]-[hash].js',
+      },
+    },
+  },
   build: {
     emptyOutDir: false,
     target: 'es2022',
