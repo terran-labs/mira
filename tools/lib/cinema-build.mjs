@@ -33,24 +33,35 @@ export function shippedVersion(ledgers, isAncestor) {
   return null
 }
 
+/** What the game is built from: a change anywhere else (scenes, notes, tools) does not change the film. */
+const GAME_SOURCE = ['src', 'shared', 'server', 'index.html', 'vite.config.ts', 'public', 'package.json', 'package-lock.json']
+
 const git = (dir, args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
 
 /**
  * The build a checkout's dist/ serves: its commit (HEAD, with nothing uncommitted under the game's
- * source), proof that dist/ was built from that commit (the commit the build bakes in,
- * vite.config.ts __MIRA_COMMIT__), and the newest shipped version it contains, read from origin/main's
+ * source), proof that dist/ was built from that commit or one with the same game source (the commit
+ * the build bakes in, vite.config.ts __MIRA_COMMIT__), and the newest shipped version it contains, read from origin/main's
  * ledgers and the checkout's own. Throws, naming what is missing, when any of them cannot be stated.
  */
 export async function servedBuild(dir) {
   const commit = git(dir, ['rev-parse', 'HEAD']).trim()
-  const dirty = git(dir, ['status', '--porcelain', '--', 'src', 'shared', 'server', 'index.html', 'vite.config.ts', 'public']).trim()
+  const dirty = git(dir, ['status', '--porcelain', '--', ...GAME_SOURCE]).trim()
   if (dirty) throw new Error(`Refusing to film: uncommitted changes in the game's source, so no commit describes what is served:\n${dirty.slice(0, 600)}`)
+  // The commit the build baked in (vite.config.ts __MIRA_COMMIT__). A later commit is fine as long
+  // as nothing the game is built from changed since (a scene file or a note, say).
   const assets = join(dir, 'dist', 'assets')
-  let built = false
+  const baked = new Set()
   for (const f of (await readdir(assets).catch(() => [])).filter((n) => n.endsWith('.js'))) {
-    if ((await readFile(join(assets, f), 'utf8')).includes(commit)) { built = true; break }
+    for (const m of (await readFile(join(assets, f), 'utf8')).matchAll(/["'`]([0-9a-f]{40})["'`]/g)) baked.add(m[1])
   }
-  if (!built) throw new Error(`Refusing to film: ${join(dir, 'dist')} was not built from ${commit.slice(0, 9)} (HEAD). Run npm run build first.`)
+  let builtFrom = null
+  for (const c of baked) {
+    if (c === commit) { builtFrom = c; break }
+    try { git(dir, ['merge-base', '--is-ancestor', c, commit]) } catch { continue }
+    try { git(dir, ['diff', '--quiet', c, commit, '--', ...GAME_SOURCE]); builtFrom = c; break } catch { /* the game changed since */ }
+  }
+  if (!builtFrom) throw new Error(`Refusing to film: ${join(dir, 'dist')} was not built from ${commit.slice(0, 9)} (HEAD) or from a commit with the same game source. Run npm run build first.`)
   const ledgers = []
   for (const name of ['release-notes/betas.tsv', 'release-notes/history.tsv']) {
     for (const ref of ['origin/main', 'HEAD']) {
@@ -61,7 +72,7 @@ export async function servedBuild(dir) {
   const shipped = shippedVersion(ledgers, isAncestor)
   if (!shipped) throw new Error(`Refusing to film: no shipped version in the release ledgers is an ancestor of ${commit.slice(0, 9)}`)
   const exact = git(dir, ['rev-parse', shipped.commit]).trim() === commit
-  return { version: shipped.version, versionCommit: git(dir, ['rev-parse', shipped.commit]).trim(), commit, overlay: !exact, ledger: shipped.ledger }
+  return { version: shipped.version, versionCommit: git(dir, ['rev-parse', shipped.commit]).trim(), commit, builtFrom, overlay: !exact, ledger: shipped.ledger }
 }
 // Each glyph is seven rows of five bits, top row first, most significant bit on the left.
 const GLYPHS = {
