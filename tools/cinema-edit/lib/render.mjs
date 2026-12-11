@@ -10,11 +10,19 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync, renameSync, statSync } from 'node:fs'
 import { ffmpeg, sec } from './ff.mjs'
 import { gradeGraph } from './look.mjs'
+import { trackExpr, cropFor, isTrack } from './subjects.mjs'
 
 export const PRORES = ['-c:v', 'prores_ks', '-profile:v', '3', '-vendor', 'apl0', '-pix_fmt', 'yuv422p10le']
 export const BT709 = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
 const execFileP = promisify(execFile)
 const AUDIO_OUT = ['-c:a', 'pcm_s24le', '-ar', '48000', '-ac', '2']
+
+/** The crop centre as an ffmpeg expression in t: fixed, linear [from, to] over L seconds, or a track's keys (lib/subjects.mjs). */
+function centreExpr(crop, L) {
+  if (isTrack(crop)) return `(${trackExpr(crop.keys)})`
+  const [a, b] = crop
+  return a === b ? `${a}` : `(${a}+(${b - a})*min(t/${sec(L)},1))`
+}
 
 /**
  * Filter text that reframes [in] (iw x ih) to W x H, given the shot's crop centre (from, to) over L seconds.
@@ -30,8 +38,7 @@ function reframe(src, W, H, crop, L, zoom, wideRect = null) {
     if (!(zoom?.scale > 1)) return `crop=${Math.round(src.width * r.w / 2) * 2}:${Math.round(src.height * r.h / 2) * 2}:${Math.round(src.width * r.x)}:${Math.round(src.height * r.y)},scale=${W}:${H}:flags=lanczos`
     // Punched in on a subject: a 16:9 window 1/scale the size of the recorded rectangle, centred at
     // height zoom.y (share of the frame) and at the shot's crop centre across, which may move (from, to).
-    const [a, b] = crop
-    const cx = a === b ? `${a}` : `(${a}+(${b - a})*min(t/${sec(L)},1))`
+    const cx = centreExpr(crop, L)
     const cw = Math.round(src.width * r.w / zoom.scale / 2) * 2, ch = Math.round(src.height * r.h / zoom.scale / 2) * 2
     return `crop=${cw}:${ch}:x='clip(${cx}*iw-ow/2,0,iw-ow)':y='clip(${zoom.y ?? 0.5}*ih-oh/2,0,ih-oh)',scale=${W}:${H}:flags=lanczos`
   }
@@ -45,8 +52,7 @@ function reframe(src, W, H, crop, L, zoom, wideRect = null) {
     // 16:9 or 4:3 master to 9:16: a full-height crop whose centre may move linearly across the shot.
     // zoom { scale, y } punches in, keeping the point at height y fixed (y 0 keeps the top edge): a
     // draft's version stamp in the bottom corner stays out with { scale: 1.06, y: 0 }.
-    const [a, b] = crop
-    const cx = a === b ? `${a}` : `(${a}+(${b - a})*min(t/${sec(L)},1))`
+    const cx = centreExpr(crop, L)
     const z = zoom?.scale > 1 ? zoom.scale : 1
     const zy = zoom?.y ?? 0.5
     return `crop=w=ih/${z}*${W}/${H}:h=ih/${z}:x='clip(${cx}*iw-ow/2,0,iw-ow)':y='(ih-oh)*${zy}',scale=${W}:${H}:flags=lanczos`
@@ -100,7 +106,7 @@ export async function renderSegment(seg, plan, clip, look, lut, file, { gameAudi
     args.push('-ss', sec(seg.srcStart), '-t', sec(need), '-i', clip.path)
     const interp = seg.shot.interpolate === 'blend' && seg.speed < 1 ? `framerate=fps=${fps}` : `fps=${fps}`
     graph = [
-      `[0:v]setpts=(PTS-STARTPTS)/${seg.speed},${interp},${reframe(clip, W, H, seg.shot.crop, L, seg.shot.zoom, W / H > 1.5 ? seg.shot.wideRect : null)},setsar=1,format=gbrp16le${trimFilter(seg.shot.trim)}[r]`,
+      `[0:v]setpts=(PTS-STARTPTS)/${seg.speed},${interp},${reframe(clip, W, H, cropFor(seg.shot, clip, plan.format, seg), L, seg.shot.zoom, W / H > 1.5 ? seg.shot.wideRect : null)},setsar=1,format=gbrp16le${trimFilter(seg.shot.trim)}[r]`,
       gradeGraph('r', 'gr', look, lut, W, H),
       `[gr]tpad=stop_mode=clone:stop_duration=1${seg.start === 0 && plan.fadeIn > 0 ? `,fade=t=in:d=${sec(plan.fadeIn)}` : ''},scale=out_color_matrix=bt709:out_range=tv,format=yuv422p10le[v]`,
     ].join(';')

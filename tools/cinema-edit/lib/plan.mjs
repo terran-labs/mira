@@ -13,6 +13,7 @@
 // 4. Transitions sit centred on their cut: a dissolve or a dip borrows half its length from each side.
 // 5. The last `endCard` seconds are a black card with the wordmark and the play link.
 import { resolveMedia } from './paths.mjs'
+import { boxesPathFor } from './subjects.mjs'
 import { existsSync, readFileSync } from 'node:fs'
 
 export const FORMATS = {
@@ -97,6 +98,13 @@ const DEFAULTS = {
 DEFAULTS.vertical = DEFAULTS.long
 DEFAULTS.archive43 = DEFAULTS.long
 
+/** A timeline entry's crop over its shot's: auto (the shot's crop as fallback, boxes on), a manual centre or [from, to], or nothing. */
+function cropOverride(crop, base) {
+  if (crop == null) return {}
+  if (crop === 'auto') return { cropAuto: true, boxesPath: boxesPathFor(base.clipPath) }
+  return { crop: Array.isArray(crop) ? crop : [crop, crop], cropAuto: false, boxesPath: null }
+}
+
 export const TRANSITIONS = ['cut', 'dissolve', 'dip']
 export const CARDS = ['black', 'opening', 'chapter', 'end']
 
@@ -111,6 +119,10 @@ export function normaliseEdit(edit, weekRoot) {
     if (!s?.clip) errors.push(`${where}: needs a clip`)
     if (shots.has(s.id)) errors.push(`${where}: duplicate id`)
     const shot = { speed: 1, transition: 'cut', ...s }
+    // No crop, or crop: auto, lets a clip with subject boxes (<clip>-boxes.json) be cropped automatically
+    // in narrow shapes (lib/subjects.mjs autoTrack); a crop the edit gives always wins.
+    const auto = s?.crop == null || s?.crop === 'auto'
+    if (s?.crop === 'auto') shot.crop = null
     // Without a crop in the edit, use the 9:16 crop centre the clip's manifest records, else the middle.
     if (shot.crop == null) shot.crop = (s?.clip && manifestCropCentre(resolveMedia(s.clip, weekRoot))) ?? 0.5
     // The 16:9 rectangle a 4:3 master records (master.crops); the wide cut crops it instead of the centre.
@@ -124,6 +136,8 @@ export function normaliseEdit(edit, weekRoot) {
     shot.crop = crop
     shot.clipPath = s?.clip && resolveMedia(s.clip, weekRoot)
     shot.verticalPath = s?.vertical && resolveMedia(s.vertical, weekRoot)
+    shot.cropAuto = auto
+    shot.boxesPath = auto ? boxesPathFor(shot.clipPath) : null
     shots.set(s?.id, shot)
   }
   const cuts = {}
@@ -144,7 +158,7 @@ export function normaliseEdit(edit, weekRoot) {
         const base = shots.get(e.shot)
         if (!base) { errors.push(`${where}: unknown shot "${e.shot}"`); return null }
         const merged = { ...base, ...e, id: base.id }
-        if (e.crop != null) merged.crop = Array.isArray(e.crop) ? e.crop : [e.crop, e.crop]
+        Object.assign(merged, cropOverride(e.crop, base))
         return merged
       }).filter(Boolean)
       if (c.musicIn == null) errors.push(`cuts.${name}: a timeline needs musicIn (the music time where the cut starts)`)
@@ -156,7 +170,7 @@ export function normaliseEdit(edit, weekRoot) {
       const base = shots.get(ref.id)
       if (!base) { errors.push(`cuts.${name}: unknown shot "${ref.id}"`); return null }
       const merged = { ...base, ...ref }
-      if (ref.crop != null) merged.crop = Array.isArray(ref.crop) ? ref.crop : [ref.crop, ref.crop]
+      Object.assign(merged, cropOverride(ref.crop, base))
       return merged
     }).filter(Boolean)
     if (!order.length) errors.push(`cuts.${name}: no shots`)

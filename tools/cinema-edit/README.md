@@ -195,6 +195,35 @@ A sung track is checked by measurement, never by description of how it sounds.
 - **Mira's score as placeholder.** It glides between 60 and 100 BPM by design, so no tracker finds a
   rigid grid in it. A steady track (any EDM brief, most dropped tracks) gives cleaner cuts.
 
+## Subjects: automatic portrait crops and caption places
+
+A take captured with `"matte": true` (cinema/tools-lens, #619) writes `<name>-boxes.json` beside it: every
+subject's box per frame, in the master and in each recorded crop. `lib/subjects.mjs` uses them:
+
+- **Automatic portrait crop.** In 9:16 and 4:5, a shot with no `crop` in the edit (or `crop: auto`) whose
+  clip has boxes follows its main subject (the one on screen in the most frames): the crop centre aims at
+  the subject plus a lead along its motion, eased with a zero-lag Gaussian, holds still through small
+  drift, always keeps the subject's box inside with a margin where it fits, and never pans faster than
+  0.2 of the source width per second. Without boxes it falls back to the recorded 9:16 rectangle as
+  before; a `crop` the edit gives always wins. The track is part of each segment's cache key.
+- **Caption places.** `node bin/subjects.mjs place <week> --episode <ep.json> --wide <shots.yaml> --tall
+  <shots-v.yaml>` finds, for each sung line and shape, the first band (bottom, bottom-left,
+  bottom-right, top, top-left, top-right; `--prefer` reorders) whose caption stays clear of every
+  subject, grown by `--margin` (0.02), for the line's whole span, inside the title renderer's safe area
+  (9:16 keeps out of the phone's bottom fifth). It writes `<ep>-auto.json` with the lyrics split one
+  section per line (`aurora~1`, ... keeping the renderer's stress on each second line) and a place for
+  each line. A place the episode already gives for the section or the line wins, shape by shape.
+  Where no band is clear it prints FRAMING FAULT and exits 1: reframe the shot rather than caption a
+  subject.
+- **Check.** `node bin/subjects.mjs check <week> --wide <shots.yaml> --manifest <...-1920x1080-titles.json>
+  [--tall <shots-v.yaml> --tall-manifest <...-1080x1920-titles.json>]` measures each caption's lettering
+  from the titles overlay (opaque pixels of its last frame) and prints, per shot and shape, whether every
+  caption stays clear of every subject for its whole span; exit 1 when one does not. With `--episode`
+  instead of a manifest it uses the placement and the size estimate `place` uses. Seconds, no render.
+- `node bin/subjects.mjs track <clip> --shape 9x16` prints a clip's automatic crop track.
+
+A worked demo on the #619 matte take: `weeks/2026-W50/work/tools-demos/subjects-demo/`.
+
 ## Render time
 
 Measured 9 December 2026 on the shared Apple M2 Max (64 GB) under heavy load from other jobs (load
@@ -220,4 +249,7 @@ much again until a good run deletes them.
 `node --test tools/cinema-edit/cinema-edit.test.mjs` (part of the root `npm run test:tools`): the plan
 tiles the timeline frame-exactly, the title lands on the hit, edit errors are all listed, every
 Eleven Music request stays inside the documented limits and is instrumental, private text is refused
-before sending, and multipart replies decode byte for byte.
+before sending, multipart replies decode byte for byte, the automatic portrait crop holds a crossing
+subject without jitter or a pan faster than its limit, a crop the edit gives wins, the crop track ffmpeg
+evaluates matches the planned one, caption bands stay clear of subjects or report a fault, and sung lines
+split one per section keep their stress.

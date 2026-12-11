@@ -12,6 +12,7 @@ import { join as pjoin } from 'node:path'
 import { buildRequest, fitStructure, parseMultipart, loadBrief, SECTION_MS, MAX_TRACK_MS } from './lib/elevenlabs.mjs'
 import { isoWeek, rangeText } from './lib/paths.mjs'
 import { trimFilter } from './lib/render.mjs'
+import { loadBoxes, autoTrack, trackExpr, centreAt, windowAt, subjectsInFrame, chooseBand, blockSize, bandRect, cropFor, lineSpans, parseLyricsFile, splitLyricsText } from './lib/subjects.mjs'
 
 // A steady 120 BPM track of 180 s with a big hit at 32 s and another at 96 s.
 function analysis() {
@@ -192,4 +193,107 @@ test('an exposure trim above one stop stays inside colorchannelmixer limits', ()
     assert.ok(Math.abs(gain - 2 ** exposure) < 1e-3, `${exposure}: total gain ${gain}`)
   }
   assert.equal(trimFilter({ exposure: 0 }), '')
+})
+
+// --- subject boxes (lib/subjects.mjs) ----------------------------------------------------------
+
+/** Synthetic boxes: one vehicle crossing a 1920x1080 frame left to right over `seconds`, with jitter. */
+function crossing(seconds = 6, fps = 30, jitter = 6) {
+  let seed = 7
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 2 * jitter
+  const frames = Array.from({ length: seconds * fps + 1 }, (_, k) => {
+    const t = k / fps, x = 200 + (1400 * t) / seconds + rnd()
+    return { frame: k, t, subjects: [{ id: 'car', kind: 'vehicle', pixels: 20000, box: { master: [Math.round(x), 500 + Math.round(rnd()), 220, 140] } }] }
+  })
+  return loadBoxes({ width: 1920, height: 1080, fps, frames })
+}
+
+test('automatic 9:16 crop holds a crossing subject, eased and no faster than the pan limit', () => {
+  const boxes = crossing()
+  const src = { width: 1920, height: 1080 }, out = { width: 1080, height: 1920 }
+  const tr = autoTrack(boxes, src, out, { srcStart: 0, speed: 1, length: 6 }, 1, { maxSpeed: 0.3 })
+  assert.ok(tr && tr.subject === 'car')
+  assert.ok(tr.held > 0.97, `subject inside the crop ${tr.held}`)
+  // No pan faster than the limit, and no jitter: the centre never reverses direction on a one-way crossing.
+  let last = null
+  for (let t = 0; t <= 6; t += 1 / 30) {
+    const c = centreAt({ keys: tr.keys }, t)
+    if (last != null) {
+      assert.ok(Math.abs(c - last) <= 0.3 / 30 + 0.002, `pan ${(c - last) * 30} per s at ${t}`)
+      assert.ok(c - last > -0.002, `reversal at ${t.toFixed(2)} s`)
+    }
+    last = c
+  }
+  // The crop leads: past the middle of the crossing, the subject sits left of the crop's centre.
+  const mid = centreAt({ keys: tr.keys }, 3), carMid = (200 + 700 + 110) / 1920
+  assert.ok(mid > carMid, `crop centre ${mid} should lead the car at ${carMid}`)
+})
+
+test('automatic crop falls back to the recorded crop without boxes, and a manual crop wins', () => {
+  const clip = { width: 1920, height: 1080 }, out = { width: 1080, height: 1920 }, seg = { srcStart: 0, speed: 1, renderLength: 4 }
+  assert.deepEqual(cropFor({ crop: [0.4, 0.4], cropAuto: true, boxesPath: null }, clip, out, seg), [0.4, 0.4])
+  assert.deepEqual(cropFor({ crop: [0.3, 0.6], cropAuto: false, boxesPath: '/nope-boxes.json' }, clip, out, seg), [0.3, 0.6])
+  // A wide cut of a wide clip is never auto-cropped.
+  assert.deepEqual(cropFor({ crop: [0.5, 0.5], cropAuto: true, boxesPath: '/nope-boxes.json' }, clip, { width: 1920, height: 1080 }, seg), [0.5, 0.5])
+  // The edit's own crop turns the automatic crop off; none or "auto" leaves it on (with boxes beside the clip).
+  const dir = mkdtempSync(pjoin(tmpdir(), 'subjects-'))
+  try {
+    writeFileSync(pjoin(dir, 'take.mp4'), '')
+    writeFileSync(pjoin(dir, 'take-boxes.json'), JSON.stringify({ width: 1920, height: 1080, fps: 30, frames: [] }))
+    const edit = normaliseEdit({ shots: [{ id: 'a', clip: pjoin(dir, 'take.mp4') }, { id: 'b', clip: pjoin(dir, 'take.mp4'), crop: 0.4 }],
+      cuts: { vertical: { musicIn: 0, timeline: [{ shot: 'a', at: 0 }, { shot: 'b', at: 2 }, { shot: 'b', at: 4, crop: 'auto', length: 2 }] } } }, dir)
+    const [a, b, c] = edit.cuts.vertical.timeline
+    assert.ok(a.cropAuto && a.boxesPath.endsWith('take-boxes.json'))
+    assert.ok(!b.cropAuto && b.boxesPath === null)
+    assert.deepEqual(b.crop, [0.4, 0.4])
+    assert.ok(c.cropAuto && c.boxesPath.endsWith('take-boxes.json'))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('the track expression ffmpeg evaluates matches the track, and the window matches the crop', () => {
+  const keys = [[0, 0.3], [1.5, 0.42], [2.2, 0.42], [4, 0.6]]
+  const expr = trackExpr(keys)
+  const f = new Function('t', `const iff=(c,a,b)=>c?a:b, lt=(a,b)=>a<b; return ${expr.replace(/\bif\(/g, 'iff(')}`)
+  for (const t of [0, 0.7, 1.5, 2, 3.1, 4, 5]) assert.ok(Math.abs(f(t) - centreAt({ keys }, t)) < 1e-6, `t ${t}`)
+  // 16:9 source in 9:16 at crop 0.5: a full-height window of 9/16 of the height, centred; zoom 1.06 from the top.
+  const [x, y, w, h] = windowAt({ crop: [0.5, 0.5] }, { width: 1920, height: 1080 }, { width: 1080, height: 1920 }, 0, 4)
+  assert.ok(Math.abs(w - (1080 * 9 / 16) / 1920) < 1e-9 && y === 0 && h === 1 && Math.abs(x + w / 2 - 0.5) < 1e-9)
+  const z = windowAt({ crop: [0.5, 0.5], zoom: { scale: 1.06, y: 0 } }, { width: 1920, height: 1440 }, { width: 1080, height: 1920 }, 0, 4)
+  assert.ok(z[1] === 0 && Math.abs(z[3] - 1 / 1.06) < 1e-9)
+  // A subject at the source's centre lands at the 9:16 frame's centre.
+  const boxes = loadBoxes({ width: 1920, height: 1080, fps: 30, frames: [{ frame: 0, t: 0, subjects: [{ id: 's', kind: 'vehicle', pixels: 1, box: { master: [940, 500, 40, 80] } }] }] })
+  const [s] = subjectsInFrame(boxes, { crop: [0.5, 0.5] }, { width: 1920, height: 1080 }, { width: 1080, height: 1920 }, { srcStart: 0, speed: 1, length: 1 }, 0)
+  assert.ok(Math.abs(s.x + s.w / 2 - 0.5) < 0.01 && Math.abs(s.y + s.h / 2 - 540 / 1080) < 0.01)
+})
+
+test('caption bands stay clear of every subject for the whole span, or report a framing fault', () => {
+  const size = blockSize('Auroras up above you and the wildflowers below', '16x9')
+  assert.ok(size.h > 0.1 && size.w <= 0.62 * 1.04 + 1e-9, 'a long 16:9 line sets on two rows')
+  // A buggy low in the frame for the whole span: the bottom centre is covered, a band clear of it is chosen.
+  const buggy = [{ x: 0.4, y: 0.72, w: 0.12, h: 0.08 }]
+  const r = chooseBand([buggy, buggy], size, '16x9', { margin: 0.02 })
+  assert.ok(r.clear, `chose ${r.anchor}`)
+  for (const s of buggy) assert.ok(!(r.rect[0] < s.x + s.w + 0.02 && r.rect[0] + r.rect[2] > s.x - 0.02 && r.rect[1] < s.y + s.h + 0.02 && r.rect[1] + r.rect[3] > s.y - 0.02))
+  // A subject that crosses the bottom early and the top later rules both out: no band is clear.
+  const low = [{ x: 0, y: 0.6, w: 1, h: 0.4 }], high = [{ x: 0, y: 0, w: 1, h: 0.4 }]
+  const f = chooseBand([low, high], size, '16x9')
+  assert.equal(f.clear, false)
+  assert.ok(f.cover > 0)
+  // 9:16 keeps out of the phone's bottom fifth.
+  const tall = bandRect('bottom', blockSize('Quiet little planet,', '9x16'), '9x16')
+  assert.ok(tall[1] + tall[3] <= 0.8 + 1e-9)
+})
+
+test('sung lines get spans from word timings and split into one section per line, keeping the stress', () => {
+  const text = '[aurora] 90.27 to 102.75 s\nAuroras up above you\nQuiet little planet,\ntaking it all... slow.\n'
+  const sections = parseLyricsFile(text)
+  const timings = [['Auroras', 90.27, 91.1], ['up', 91.17, 91.4], ['above', 91.41, 91.9], ['you', 91.97, 92.1], ['Quiet', 95.0, 95.3], ['little', 95.32, 95.7], ['planet,', 95.78, 96.34], ['taking', 97.4, 98], ['it', 98.04, 98.3], ['all...', 98.32, 99], ['slow.', 101.64, 102.75]].map(([word, start, end]) => ({ word, start, end }))
+  const spans = lineSpans(sections, timings)
+  assert.deepEqual(spans.map((s) => s.in), [90.27, 95.0, 97.4])
+  assert.ok(Math.abs(spans[0].out - 92.7) < 1e-9, `leaves 0.6 s after its last word: ${spans[0].out}`)
+  const split = parseLyricsFile(splitLyricsText(sections, spans))
+  assert.deepEqual(split.map((s) => s.name), ['aurora~1', 'aurora~2', 'aurora~3'])
+  assert.equal(split[1].lines[0], 'Quiet little *planet*,')
+  assert.equal(split[2].lines[0], 'taking it all... slow.')
+  assert.ok(split[0].start === 90.27 && split[1].start <= 95.0 && split[2].end === 102.75)
 })
