@@ -32,7 +32,7 @@
       "down": true
     },
     {
-      "at": 8.6,
+      "at": 2.7,
       "code": "KeyW",
       "down": false
     }
@@ -60,56 +60,71 @@
     ]
   },
   "camera": {
-    "type": "track",
+    "type": "follow",
     "subject": "player",
+    "frame": "heading",
     "safety": {
-      "liquid": true,
       "ground": true,
+      "liquid": true,
       "clearance": 0.6
     },
     "keys": [
       {
         "t": 0,
-        "position": {
-          "x": 560.7,
-          "z": 62.9,
-          "up": 1.6
-        },
-        "aim": [
-          0,
-          1.2,
-          0
+        "offset": [
+          5.5,
+          1.6,
+          4.0
         ],
-        "fov": 42,
+        "aim": [
+          -0.5,
+          1.0,
+          -5
+        ],
+        "fov": 46,
         "ease": "inOut"
       },
       {
-        "t": 6,
-        "position": {
-          "x": 618,
-          "z": 34,
-          "up": 2.0
-        },
-        "aim": [
-          0,
-          1.1,
-          0
+        "t": 3.0,
+        "offset": [
+          6.0,
+          1.8,
+          1.0
         ],
-        "fov": 40
+        "aim": [
+          -1,
+          0.9,
+          -6
+        ],
+        "fov": 46
+      },
+      {
+        "t": 5.0,
+        "offset": [
+          7.0,
+          2.4,
+          -2.0
+        ],
+        "aim": [
+          -1,
+          0.6,
+          -5
+        ],
+        "fov": 44
       },
       {
         "t": 11.07,
-        "position": {
-          "x": 622,
-          "z": 30,
-          "up": 2.6
-        },
-        "aim": [
-          0,
-          1.0,
-          0
+        "offset": [
+          7.0,
+          3.0,
+          -3.0
         ],
-        "fov": 38
+        "aim": [
+          -1,
+          0.4,
+          -4
+        ],
+        "fov": 44
       }
     ]
   }
