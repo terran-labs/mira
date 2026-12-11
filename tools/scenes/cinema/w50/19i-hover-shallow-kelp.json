@@ -1,0 +1,226 @@
+{
+  "name": "w50-19i-hover-shallow-kelp",
+  "about": "Hover couplet (owner, cut 12 on 19h: slower, shallower, more kelp and creatures, curves): alpine 7's 5 m shelf channel from the #619 scout (kelp both sides, jellies and a manta near), local 12:30, bases off. Already skimming at 11 m/s from above, the wake long; a gentle 2 s sink with the waterline held across the lens; under water it weaves slow S-curves down the channel, clear of kelp and bed, as the camera eases a third of the way round.",
+  "channel": "beta",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "hovercraft",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0,
+      "water.abyssalFauna": 2,
+      "world.spaceBases": 0
+    }
+  },
+  "timeOfDay": 15.57,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 8.49,
+  "preroll": 3,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 0.0,
+      "code": "KeyW",
+      "down": true
+    },
+    {
+      "at": 5.0,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 5.1,
+      "code": "Space",
+      "down": false
+    }
+  ],
+  "axes": [
+    {
+      "at": 0.0,
+      "z": 0.0,
+      "x": 0.0
+    },
+    {
+      "at": 5.2,
+      "z": 0.0,
+      "ease": "inOut"
+    },
+    {
+      "at": 6.4,
+      "z": -0.3
+    },
+    {
+      "at": 7.4,
+      "z": -0.08,
+      "ease": "inOut"
+    },
+    {
+      "at": 7.6,
+      "x": 0.0,
+      "ease": "inOut"
+    },
+    {
+      "at": 8.2,
+      "z": 0.04
+    },
+    {
+      "at": 8.6,
+      "x": 0.18,
+      "ease": "inOut"
+    },
+    {
+      "at": 10.49,
+      "z": 0.04
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -182.6,
+            310.7
+          ],
+          "heading": 105,
+          "speed": 11.0
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "heading",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          4.0,
+          7.5,
+          11.0
+        ],
+        "aim": [
+          0,
+          0,
+          -6
+        ],
+        "fov": 52,
+        "ease": "inOut"
+      },
+      {
+        "t": 4.6,
+        "offset": [
+          3.5,
+          6.0,
+          9.0
+        ],
+        "aim": [
+          0,
+          -0.3,
+          -5
+        ],
+        "fov": 52,
+        "ease": "inOut"
+      },
+      {
+        "t": 5.6,
+        "offset": [
+          4.5,
+          1.4,
+          7.0
+        ],
+        "aim": [
+          0,
+          -0.6,
+          -3
+        ],
+        "fov": 54,
+        "ease": "inOut"
+      },
+      {
+        "t": 6.6,
+        "offset": [
+          5.0,
+          0.5,
+          5.5
+        ],
+        "aim": [
+          0,
+          -0.4,
+          -1
+        ],
+        "fov": 56,
+        "ease": "inOut"
+      },
+      {
+        "t": 7.6,
+        "offset": [
+          5.5,
+          -0.6,
+          4.0
+        ],
+        "aim": [
+          0,
+          0.2,
+          0
+        ],
+        "fov": 58,
+        "ease": "inOut"
+      },
+      {
+        "t": 8.56,
+        "offset": [
+          7.0,
+          -0.9,
+          -0.08
+        ],
+        "aim": [
+          0,
+          0.2,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 9.53,
+        "offset": [
+          5.57,
+          -0.9,
+          -4.24
+        ],
+        "aim": [
+          0,
+          0.2,
+          0
+        ],
+        "fov": 58
+      },
+      {
+        "t": 10.49,
+        "offset": [
+          1.93,
+          -0.9,
+          -6.73
+        ],
+        "aim": [
+          0,
+          0.2,
+          0
+        ],
+        "fov": 58
+      }
+    ]
+  },
+  "lead": 2.0
+}
