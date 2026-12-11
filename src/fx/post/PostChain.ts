@@ -697,8 +697,9 @@ export class PostChain {
   }
   /** The drawn graph's scene pass sample count (0 under temporal AA), or null before one is built. */
   sceneSamples(): number | null { return this.built?.scenePass?.renderTarget?.samples ?? null }
+  drawnSceneTarget() { return this.drewGraph ? this.built?.scenePass?.renderTarget ?? null : null }
   /** The scene pass colour this frame's graph drew, or null when the frame did not go through a graph (?frameProbe=1, core/frameProbe.ts). */
-  drawnSceneTexture(): THREE.Texture | null { return this.drewGraph ? (this.built?.scenePass as { renderTarget?: { texture?: THREE.Texture } } | null)?.renderTarget?.texture ?? null : null }
+  drawnSceneTexture(): THREE.Texture | null { return this.drawnSceneTarget()?.texture ?? null }
   /** The graph used for the live scene, excluding parked and warm-up graphs. */
   get activeGraphKey(): string { return this.drewGraph && this.built ? this.built.key : 'off' }
   /** The actual scene-pass identity used to prepare vehicles. Direct draws use the renderer itself. */

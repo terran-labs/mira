@@ -174,6 +174,8 @@ export interface PostChain<Renderer = unknown, Scene = unknown, Camera = unknown
   sceneSamples?(): number | null
   /** The scene pass colour this frame drew, or null when it did not go through a graph (core/frameProbe.ts). */
   drawnSceneTexture?(): { readonly isTexture: true } | null
+  /** The world target used by the draw that just finished, or null for direct output. */
+  drawnSceneTarget?(): { readonly width: number; readonly height: number } | null
   /** Draw this frame to the screen. `frameMs` is the time since the previous frame. */
   render(renderer: Renderer, scene: Scene, camera: Camera, frameMs: number): void
 }

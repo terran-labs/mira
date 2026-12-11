@@ -142,8 +142,19 @@ export function betaPreviewSummary(): string | undefined {
   return out || 'None'
 }
 
+type PixelSize = { readonly width: number; readonly height: number }
+export interface DiagnosticRenderSize {
+  canvas: PixelSize | null
+  scene: PixelSize | null
+}
+
+function pixels(size?: PixelSize | null): string {
+  return size && Number.isSafeInteger(size.width) && size.width > 0 && Number.isSafeInteger(size.height) && size.height > 0
+    ? `${size.width} × ${size.height} px` : unavailable
+}
+
 /** Read-only diagnostics suitable for copying. Reads only local browser and shipped build data. */
-export function systemReportLines(snapshot: PerformanceSnapshot | null): string[] {
+export function systemReportLines(snapshot: PerformanceSnapshot | null, renderSize?: DiagnosticRenderSize): string[] {
   const environment = snapshot?.environment
   const nav = typeof navigator === 'undefined' ? undefined : navigator as Navigator & { deviceMemory?: number }
   const display = typeof screen === 'undefined' ? undefined : screen
@@ -171,6 +182,7 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null): string[
     `Browser: ${browserLabel(ua)}`, `OS: ${os} (as reported by the browser)`, `Device class: ${device}`,
     `Input: primary pointer ${pointer}; touch points ${amount(nav?.maxTouchPoints, 0, 128)}; motion ${motion}`,
     `Screen: ${dimensions}; DPR ${dpr}`,
+    `Output canvas: ${pixels(renderSize?.canvas)}`, `World scene: ${pixels(renderSize?.scene)}`,
     `Logical cores: ${amount(nav?.hardwareConcurrency, 1, 4096)}`,
     `Memory estimate: ${memory === unavailable ? unavailable : memory + ' GB'} (as reported by the browser)`,
     `Renderer: ${backend}; reason: ${rendererReason(environment)}`,

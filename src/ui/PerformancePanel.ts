@@ -280,7 +280,7 @@ export class PerformancePanel {
       }
     }
     this.element.querySelector('[data-performance=copy-report]')!.addEventListener('click', () =>
-      void copy(this.source?.diagnosticReport?.(), 'Diagnostics copied.'), { signal })
+      void copy(this.source?.diagnosticReport?.() ?? ['Mira diagnostics v2', ...systemReportLines(null)].join('\n'), 'Diagnostics copied.'), { signal })
     const hitchContext = () => [
       ...systemReportLines(this.source?.getPerformanceSnapshot() ?? null).filter(line =>
         /^(Version|Freeze build ID|Source commit|Renderer|Graphics quality|Screen):/.test(line)),
