@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
-import { skyPlanetaryAtmo } from '../../shared/previewParams'
+import { skyPlanetaryAtmo, skyUpperDaylightFrom, skyUpperDaylightTo } from '../../shared/previewParams'
 import { curveOffset, curveParam, curveRadius, updateCurve } from '../../src/world/curve'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import {
@@ -132,25 +132,31 @@ describe('the upper air\'s daylight hold (issue 556)', () => {
   // A morning sun 12 degrees up, the sight line level and 40 degrees round from it: the weekly video's sunrise climb.
   const sun: Vec3 = [Math.cos(0.21), Math.sin(0.21), 0]
   const level: Vec3 = [Math.cos(0.7), 0, Math.sin(0.7)]
+  const FROM = skyUpperDaylightFrom.def.default
   const held = (strength: number) => {
     const p = atmoFor('alpine')
-    p.atmo.daylight = { strength, from: 0.4, to: 0.8 }
+    p.atmo.daylight = { strength, from: FROM, to: skyUpperDaylightTo.def.default }
     return p
   }
 
   it('changes nothing off, near the ground, or above the air', () => {
     const on = held(1), off = held(0), H = on.atmo.shape.height
-    for (const altitude of [2, 0.39 * H, H, 1.5 * H]) {
+    for (const altitude of [2, (FROM - 0.01) * H, H, 1.5 * H]) {
       for (const dir of [level, [0, 1, 0] as Vec3, [0.6, -0.8, 0] as Vec3]) expect(lum(on, dir, altitude, sun)).toBeCloseTo(lum(off, dir, altitude, sun), 10)
     }
-    expect(upperDaylightLift(0.6 * H, H, 0, 0.4, 0.8)).toBe(0)
+    expect(upperDaylightLift(0.6 * H, H, 0, FROM, 0.8)).toBe(0)
     expect(upperDaylightGain(1.2, 3)).toBe(1)
   })
 
   it('keeps the day sky from darkening through the hold, and lets it go to space without a step', () => {
     const p = held(1), H = p.atmo.shape.height
-    const atFrom = lum(p, level, 0.4 * H, sun)
-    for (const share of [0.5, 0.6, 0.7]) expect(lum(p, level, share * H, sun)).toBeGreaterThan(atFrom * 0.9)
+    const zenith: Vec3 = [0, 1, 0]
+    const atFrom = lum(p, level, FROM * H, sun), zenithAtFrom = lum(p, zenith, FROM * H, sun)
+    for (const share of [0.5, 0.6, 0.7]) {
+      expect(lum(p, level, share * H, sun)).toBeGreaterThan(atFrom * 0.9)
+      // Looking straight up too: the film's report of a near black zenith at 500 m.
+      expect(lum(p, zenith, share * H, sun)).toBeGreaterThan(zenithAtFrom * 0.75)
+    }
     // From the ground to past the top, 2 m at a time: the sky never jumps between neighbours and ends black.
     let last = lum(p, level, 2, sun)
     for (let altitude = 4; altitude <= 1.2 * H; altitude += 2) {

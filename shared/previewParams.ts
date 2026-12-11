@@ -161,6 +161,15 @@ export const skyMilkyWay = defineParam<number>({
   id: 'sky.milkyWay', label: 'Milky Way band', group: 'Sky', scope: 'client',
   default: 1, min: 0, max: 2, step: 0.05,
 })
+/**
+ * Issue 556. The Milky Way's glow by day, as a share of its night strength. The band is drawn at a
+ * night's exposure whatever the sun, so from orbit over the sunlit side it showed as broad grey
+ * smears with dark dust lanes behind a bright planet. Stars are not changed. 1 is as shipped.
+ */
+export const skyMilkyWayByDay = defineParam<number>({
+  id: 'sky.milkyWayByDay', label: 'Milky Way by day (preview)', group: 'Sky', scope: 'client',
+  default: 1, betaDefault: 0.3, min: 0, max: 1, step: 0.05,
+})
 export const skyOrbitalStarBoost = defineParam<number>({
   id: 'sky.orbitalStarBoost', label: 'Orbital star brightness', group: 'Sky', scope: 'client',
   default: 2.2, min: 0.5, max: 4, step: 0.1,
@@ -173,7 +182,8 @@ export const skyPlanetaryAtmo = defineParam<number>({
  * Issue 556. The day sky stays blue for a flight over the cloud deck (planetaryAtmo.upperDaylightLift):
  * thin sight lines are lit as if the camera were no higher than `sky.upperDaylightFrom` of the air's
  * height, and let go to the black of space between `sky.upperDaylightTo` of it and its top. 0 is the
- * shipped sky, black with stars by day from about 420 m on a 720 m shell.
+ * shipped sky, black with stars by day from about 420 m on a 720 m shell. From 0.2 the zenith over
+ * the cloud deck stays about as blue as a 140 m hover's (0.4 still left it navy at 520 m, issue 556).
  */
 export const skyUpperDaylight = defineParam<number>({
   id: 'sky.upperDaylight', label: 'Blue day sky over the clouds (preview)', group: 'Sky', scope: 'client',
@@ -181,7 +191,7 @@ export const skyUpperDaylight = defineParam<number>({
 })
 export const skyUpperDaylightFrom = defineParam<number>({
   id: 'sky.upperDaylightFrom', label: 'Blue day sky: held from (share of air height)', group: 'Sky', scope: 'client',
-  default: 0.4, min: 0.2, max: 0.9, step: 0.01,
+  default: 0.2, min: 0, max: 0.9, step: 0.01,
 })
 export const skyUpperDaylightTo = defineParam<number>({
   id: 'sky.upperDaylightTo', label: 'Blue day sky: space begins (share of air height)', group: 'Sky', scope: 'client',
