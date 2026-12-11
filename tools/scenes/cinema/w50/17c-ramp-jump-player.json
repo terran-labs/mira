@@ -217,18 +217,7 @@
       }
     ]
   },
-  "input": [
-    {
-      "at": 0.0,
-      "code": "KeyW",
-      "down": true
-    },
-    {
-      "at": 12.5,
-      "code": "KeyW",
-      "down": false
-    }
-  ],
+  "input": [],
   "bots": {
     "bots": 1,
     "player": true,
@@ -317,5 +306,23 @@
       }
     ]
   },
-  "channel": "beta"
+  "channel": "beta",
+  "axes": [
+    {
+      "at": 0,
+      "y": 0.42
+    },
+    {
+      "at": 4.6,
+      "y": 0.42
+    },
+    {
+      "at": 5.0,
+      "y": 1.0
+    },
+    {
+      "at": 12.7,
+      "y": 1.0
+    }
+  ]
 }
