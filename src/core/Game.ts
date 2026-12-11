@@ -683,6 +683,8 @@ export class Game {
     /** False for the second and later sub-frames of one recorded frame. */
     frameStart: boolean
     guard: (() => string | null) | null
+    /** Open gate: the width over height the shot was composed for, or null (Game.beginCapture). */
+    openGate: number | null
     unlisten: () => void
   } | null = null
   /** Why the last capture ended, for the tool: 'ended' when endCapture was asked for. */
@@ -725,12 +727,14 @@ export class Game {
    * capture (main.ts: someone else in the room). The capture also ends, giving the page its own
    * clocks back, if a frame throws, the page is hidden or unloaded, or the world is rebuilt.
    */
-  async beginCapture(options: { epochMs?: number; seed?: string | number; guard?: () => string | null } = {}): Promise<void> {
+  async beginCapture(options: { epochMs?: number; seed?: string | number; guard?: () => string | null; openGate?: number | null } = {}): Promise<void> {
     if (!flashSwitches.capture) throw new Error('Capture needs ?capture=1 in the address')
     if (this.captureLoop || capturing()) throw new Error('A capture is already running')
     if (!this.started || this.paused || document.hidden) throw new Error('Capture needs a started game on a visible page')
     const refused = options.guard?.()
     if (refused) throw new Error(`Capture refused: ${refused}`)
+    const gate = options.openGate ?? null
+    if (gate !== null && !(Number.isFinite(gate) && gate > 0.1 && gate < 10)) throw new Error('openGate: the composed width over height, e.g. 16 / 9')
     this.grabberModule ??= await import('./captureFrame')
     if (this.captureLoop || capturing()) throw new Error('A capture is already running')
     const animation = this.animation()
@@ -741,7 +745,7 @@ export class Game {
     addEventListener('pagehide', onLeave)
     const loop = this.captureLoop = {
       queued: null as FrameRequestCallback | null, grabber: null, grab: false, jitter: null, drawn: false, dtMs: 0, frameStart: true,
-      guard: options.guard ?? null,
+      guard: options.guard ?? null, openGate: gate,
       unlisten: () => { document.removeEventListener('visibilitychange', onHidden); removeEventListener('pagehide', onLeave) },
     }
     this.captureEnded = null
@@ -823,6 +827,15 @@ export class Game {
       for (const object of this.captureHidden) hide(object)
       for (let i = 0; i < CAPTURE_MARKER_NAMES.length; i++) for (const object of this.scene.getObjectsByProperty('name', CAPTURE_MARKER_NAMES[i])) hide(object)
     }
+    // Open gate (tools/cinema.mjs --open-gate): a canvas taller than the shot was composed for keeps
+    // the composition's horizontal field of view and shows more above and below, so the composed
+    // frame is its exact centre crop, whatever field of view the camera or its path sets. One
+    // zoom scales both axes of three's projection: at 4:3 for a 16:9 composition, 0.75. A canvas
+    // wider than the composition keeps the vertical field of view (zoom 1), more at the sides.
+    // Set for the capture's draw only, and put back after it, as the jitter is.
+    const zoom = loop.openGate ? Math.min(1, camera.aspect / loop.openGate) : 1
+    const zoomBefore = camera.zoom
+    if (zoom !== zoomBefore) { camera.zoom = zoom; camera.updateProjectionMatrix() }
     const jitter = loop.jitter && !camera.view?.enabled ? loop.jitter : null
     if (jitter) { const { width, height } = this.canvas; camera.setViewOffset(width, height, jitter[0], jitter[1], width, height) }
     const draw = () => drawFrame(this.renderer, this.scene, camera, this.postChain, frameMs)
@@ -833,6 +846,7 @@ export class Game {
       if (loop.grab) (loop.grabber ??= this.grabberModule!.frameGrabber(this.canvas, (this.renderer.backend as { device?: GPUDevice }).device)).add()
     } finally {
       if (jitter) camera.clearViewOffset()
+      if (zoom !== zoomBefore) { camera.zoom = zoomBefore; camera.updateProjectionMatrix() }
       for (let i = 0; i < hidden.length; i++) hidden[i].visible = true
     }
   }

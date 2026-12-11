@@ -16,6 +16,11 @@
  *     "weather": 0.3,                      // storminess 0..1, or { "storminess", "aurora", "comet" }
  *     "quality": 5,                        // 0 Minimal .. 5 Ultra (default)
  *     "resolution": "3840x2160",           // or "2160x3840" (vertical); smaller for drafts
+ *     "openGate": true,                    // optional: film 4:3 (3840x2880, or 2880x3840 for a
+ *              // vertical scene) with the scene's own frame as the exact centre crop: its
+ *              // horizontal field of view held, more picture above and below. Or an aspect
+ *              // ("16x9") the shot was composed for, with `resolution` the master's size
+ *              // (tools/cinema.mjs --open-gate; Game.beginCapture openGate)
  *     "fps": 60,                           // 60, 30 or 24
  *     "duration": 10,                      // seconds recorded
  *     "preroll": 1,                        // seconds stepped before the first recorded frame
@@ -48,10 +53,10 @@
  */
 
 /**
- * The largest frame the GPU sum can hold: 16 bytes a pixel in one storage binding, and WebGPU's
- * default limit for a binding is 128 MiB (src/core/captureFrame.ts). 3840 x 2160 fits; 4096 x 2304 does not.
+ * The master shape an open gate films (owner, 10 December 2026): 4:3 holds every delivery as a
+ * crop, the 16:9 wide frame whole, 4:5 for feeds, 9:16, and 4:3 as wide foldables show it.
  */
-export const MAX_SUM_BYTES = 134_217_728
+export const OPEN_GATE_ASPECT = 4 / 3
 /** A draft's long side: 1920 x 1080 or 1080 x 1920, whatever the scene's own size. */
 export const DRAFT_LONG_SIDE = 1920
 
@@ -69,9 +74,23 @@ export function readScene(raw) {
   const name = String(raw.name ?? 'scene').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'scene'
   const res = /^(\d{2,4})x(\d{2,4})$/.exec(String(raw.resolution ?? '3840x2160'))
   need(!!res, 'resolution: WIDTHxHEIGHT, e.g. 3840x2160 or 2160x3840')
-  const width = res ? Number(res[1]) : 0, height = res ? Number(res[2]) : 0
+  let width = res ? Number(res[1]) : 0, height = res ? Number(res[2]) : 0
   need(!res || (width % 2 === 0 && height % 2 === 0 && Math.max(width, height) <= 4096 && Math.min(width, height) >= 128), 'resolution: even sides, 128 to 4096')
-  need(!res || width * height * 16 <= MAX_SUM_BYTES, `resolution: ${width}x${height} needs ${width * height * 16} bytes for the frame sum, more than the ${MAX_SUM_BYTES} a GPU storage binding holds by default; 3840x2160 is the largest 16:9 size`)
+  // Open gate: the composed frame's width over height, and the master's size.
+  let openGate = null
+  if (raw.openGate !== undefined && raw.openGate !== false && res) {
+    if (raw.openGate === true) {
+      openGate = width / height
+      const even = (n) => Math.round(n / 2) * 2
+      if (width >= height) height = even(width / OPEN_GATE_ASPECT)
+      else width = even(height / OPEN_GATE_ASPECT)
+      need(Math.max(width, height) <= 4096, 'openGate: the 4:3 master would be over 4096 pixels on a side')
+    } else {
+      const a = /^(\d{1,2})x(\d{1,2})$/.exec(String(raw.openGate))
+      need(!!a && Number(a[1]) > 0 && Number(a[2]) > 0, 'openGate: true, or the aspect the shot was composed for, e.g. "16x9"')
+      if (a) openGate = Number(a[1]) / Number(a[2])
+    }
+  }
   const fps = Number(raw.fps ?? 60)
   need(FRAME_RATES.includes(fps), `fps: one of ${FRAME_RATES.join(', ')}`)
   const duration = Number(raw.duration ?? 10)
@@ -115,7 +134,7 @@ export function readScene(raw) {
   const worldObject = isObject(world) ? world : {}
   if (problems.length) throw new Error(`Scene problems:\n  ${problems.join('\n  ')}`)
   return {
-    name, width, height, fps, duration, preroll, quality, timeOfDay, dayLength, weather, epochMs, blur,
+    name, width, height, openGate, crops: res ? crops(width, height, openGate) : null, fps, duration, preroll, quality, timeOfDay, dayLength, weather, epochMs, blur,
     world: typeof world === 'string' ? world : null,
     planet: raw.planet ?? worldObject.planet ?? null, seed: raw.seed ?? worldObject.seed ?? null, vehicle: raw.vehicle ?? worldObject.vehicle ?? null,
     random: raw.random ?? name, start: raw.start ?? null, input: [...input].sort((a, b) => a.at - b.at), axes, channel: raw.channel ?? null, playerChoice: raw.playerChoice ?? null,
@@ -294,8 +313,28 @@ export const proresArgs = (o) => encoderArgs({ ...o, encoder: 'prores_ks' })
 
 /** A scene made a draft: the long side DRAFT_LONG_SIDE in the scene's own orientation, no sub-frames. */
 export function draftOf(scene) {
-  const portrait = scene.height > scene.width
-  return { ...scene, width: portrait ? 1080 : 1920, height: portrait ? 1920 : 1080, blur: null }
+  // The master's shape at 1920 on its long side (1920 x 1080, 1920 x 1440 for an open gate).
+  const k = DRAFT_LONG_SIDE / Math.max(scene.width, scene.height)
+  const width = Math.round(scene.width * k / 2) * 2, height = Math.round(scene.height * k / 2) * 2
+  return { ...scene, width, height, crops: crops(width, height, scene.openGate), blur: null }
+}
+
+/** The deliveries a master is cut to, as centred crops: [x, y, width, height] in its pixels. */
+export const DELIVERIES = { '16x9': 16 / 9, '4x5': 4 / 5, '9x16': 9 / 16 }
+
+/**
+ * The centred crop of each delivery shape from a master of this size, the largest that fits, with
+ * even sides; and `composed`, the frame the shot was composed for, when it was filmed open gate.
+ */
+export function crops(width, height, openGate = null) {
+  const rect = (aspect) => {
+    let w = width, h = Math.round(width / aspect / 2) * 2
+    if (h > height) { h = height; w = Math.round(height * aspect / 2) * 2 }
+    return [(width - w) / 2, (height - h) / 2, w, h]
+  }
+  const out = Object.fromEntries(Object.entries(DELIVERIES).map(([k, a]) => [k, rect(a)]))
+  if (openGate) out.composed = rect(openGate)
+  return out
 }
 
 /** Recorded frames whose pixels are hashed for the run's record: first, a few between, last. */

@@ -22,6 +22,11 @@
  *               which the game takes for the beta channel by its own hostname rule (shared/channel.ts)
  *   --out       where the film goes (default $MIRA_CINEMA_DIR, else ~/Movies/MiraWeekly); never
  *               inside the repository
+ *   --open-gate film 4:3 (3840 x 2880, or 2880 x 3840 for a vertical scene) with the scene's own
+ *               frame as the exact centre crop: the horizontal field of view the shot was composed
+ *               with is held, with more picture above and below, so scene files need no edits.
+ *               Or --open-gate 16x9 with the scene's resolution already the master's size. The
+ *               clip's record gives the master size and the 16:9, 4:5 and 9:16 crops (`crops`)
  *   --no-blur   one draw a frame, whatever the scene says about motion blur
  *   --subframes N   sub-frames a frame for motion blur (overrides the scene)
  *   --frames N  record only the first N frames
@@ -82,11 +87,13 @@ function within(promise, ms, what) {
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
-let scene = readScene(JSON.parse(await readFile(scenePath, 'utf8')))
+const rawScene = JSON.parse(await readFile(scenePath, 'utf8'))
+if (options['open-gate'] !== undefined) rawScene.openGate = options['open-gate']
+let scene = readScene(rawScene)
 // The hour the scene sets, by either field, is set again on the capture's clock (beginShot).
 scene.timeOfDay ??= typeof scene.params['sun.timeOfDay'] === 'number' ? scene.params['sun.timeOfDay'] : null
 const draft = Boolean(options.draft)
@@ -183,7 +190,12 @@ async function adapterInfo() {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })
   if (!adapter) return null
   const i = adapter.info ?? {}
-  return { vendor: i.vendor, architecture: i.architecture, device: i.device, description: i.description, isFallbackAdapter: Boolean(i.isFallbackAdapter ?? adapter.isFallbackAdapter) }
+  // What the adapter could bind and hold, beside what the game's device was given (the sum is
+  // banded to the device's binding limit, src/core/captureFrame.ts).
+  const l = adapter.limits, dl = window.mira?.game?.renderer?.backend?.device?.limits
+  return { vendor: i.vendor, architecture: i.architecture, device: i.device, description: i.description, isFallbackAdapter: Boolean(i.isFallbackAdapter ?? adapter.isFallbackAdapter),
+    limits: { adapterMaxStorageBufferBindingSize: l.maxStorageBufferBindingSize, adapterMaxBufferSize: l.maxBufferSize, maxTextureDimension2D: l.maxTextureDimension2D,
+      deviceMaxStorageBufferBindingSize: dl?.maxStorageBufferBindingSize ?? null } }
 }
 
 function entered() {
@@ -226,7 +238,7 @@ async function beginShot({ scene, steps }) {
   const s = window.mira, c = s.capture
   const count = typeof scene.bots?.bots === 'number' ? scene.bots.bots : Number(s.params.get('bots.count')?.value ?? 0)
   if (typeof s.bots.setCapture === 'function' && !s.bots.capturing) s.bots.setCapture({ count, kinds: scene.bots?.kinds })
-  await c.begin({ epochMs: scene.epochMs, seed: scene.random })
+  await c.begin({ epochMs: scene.epochMs, seed: scene.random, openGate: scene.openGate })
   // Anchor the day on the capture's clock (dayCycle.ts anchors at the moment the hour is set).
   if (scene.timeOfDay !== null) s.params.set('sun.timeOfDay', scene.timeOfDay)
   // The player is set down where the scene says, or else again where it stands, to the decimetre
@@ -352,7 +364,9 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps })
 /* eslint-enable no-undef */
 
 // --- the run -------------------------------------------------------------------------------
-const record = { scene: { ...scene, file: scenePath }, draft, encoder, output, steps: steps.length, started: new Date().toISOString(), loadAtStart: load() }
+const record = { scene: { ...scene, file: scenePath }, draft, encoder, output,
+  // The master's size and the crop of each delivery from it, [x, y, width, height] (crops()).
+  master: { width: scene.width, height: scene.height, openGate: scene.openGate, crops: scene.crops }, steps: steps.length, started: new Date().toISOString(), loadAtStart: load() }
 let page = null
 try {
   await mkdir(outDir, { recursive: true })

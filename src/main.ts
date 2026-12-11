@@ -784,7 +784,7 @@ async function main(): Promise<void> {
     return othersReason()
   }
   const capture = {
-    begin: async (options?: { epochMs?: number; seed?: string | number }) => {
+    begin: async (options?: { epochMs?: number; seed?: string | number; openGate?: number | null }) => {
       const refused = startReason()
       if (refused) throw new Error(`Capture refused: ${refused}`)
       // While it runs, only someone else arriving ends it: a dropped connection does not.
