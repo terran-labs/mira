@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 // Generate and compare Eleven Music candidates for a week, one per seed, from the week's brief.
 //
-//   node tools/cinema-edit/bin/music.mjs 2026-W50 --brief music/brief-edm.json --seeds 11,12 [--dry-run]
+//   node tools/cinema-edit/bin/music.mjs 2026-W50 --brief music/brief-edm.json --seeds 11,12 [--dry-run] [--name edm-a]
 //
 // Each candidate is archived by music.mjs (original audio, brief, exact request without the key,
 // response metadata, date) and then measured: tempo and how steady it is, where the strongest hit
 // lands against the brief's drop, integrated loudness and true peak, and how it starts and ends.
 // Nothing here listens: read the numbers, then listen before choosing. Results go to
 // music/candidates.json. Credits used are read from the account before and after.
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs'
+import { join, basename } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { weekPaths, ensureDirs, PYTHON, TOOL, isoWeek } from '../lib/paths.mjs'
@@ -74,6 +74,27 @@ for (const seed of seeds) {
     hitsNearDrop: drop ? a.hits.filter(h => Math.abs(h.t - drop.start) < 2).slice(0, 3) : [],
     lufs: loud.I, truePeak: loud.TP, lra: loud.LRA, firstHalfSecondDb: headDb, lastHalfSecondDb: tailDb,
     downbeatsNearDrop: drop ? a.downbeats.filter(d => Math.abs(d - drop.start) < 2) : [],
+  }
+  // --name edm-a: a playable copy in music/candidates/ and a one-line, measured description.
+  const name = opt('name')
+  if (name) {
+    const { stdout } = await execFileP(PYTHON, ['-I', join(TOOL, 'py/describe.py'), wav, an], { maxBuffer: 1 << 22 })
+    const desc = JSON.parse(stdout)
+    row.description = desc
+    const dir = join(paths.music, 'candidates')
+    mkdirSync(dir, { recursive: true })
+    const mp3 = join(dir, `${name}.mp3`)
+    // The service's own MP3 is already 192 kb/s; copy it untouched, else encode one.
+    if (/\.mp3$/i.test(r.src)) copyFileSync(r.src, mp3)
+    else await ffmpeg(['-i', r.src, '-c:a', 'libmp3lame', '-b:a', '192k', mp3], { label: 'candidate mp3' })
+    const line = `${name}.mp3: ${full.label ?? full.lane}. ${desc.bpm} BPM (every beat within ${desc.beatDriftMs} ms of a steady grid), drop at ${desc.drop} s (${desc.dropHow}), ${desc.length} s long, sound ends ${desc.soundEnds} s. Brief ${basename(briefPath)}, seed ${seed}.`
+    const readme = join(dir, 'README.txt')
+    const head = 'Eleven Music candidates for this week. Measured, not listened to: tempo from a straight-line fit of the beats, the drop from where the kick returns after a break. Archives with the exact request are under music/archive/.\n\n'
+    const lines = existsSync(readme) ? readFileSync(readme, 'utf8').split('\n').filter(l => /^\S+\.mp3:/.test(l) && !l.startsWith(`${name}.mp3:`)) : []
+    lines.push(line)
+    lines.sort()
+    writeFileSync(readme, head + lines.join('\n') + '\n')
+    console.log(`published ${mp3}\n  ${line}`)
   }
   results.push(row)
   console.log(`seed ${seed}: ${row.duration.toFixed(2)} s, ${row.bpm.toFixed(1)} BPM, ${(row.beatSteady * 100).toFixed(0)}% beats within 4% of the median, strongest hit ${hit?.toFixed(2)} s (drop planned ${drop?.start.toFixed(2)} s), ${loud.I} LUFS, ${loud.TP} dBTP, head ${headDb} dB, tail ${tailDb} dB`)

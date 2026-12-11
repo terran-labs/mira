@@ -9,6 +9,8 @@
 //   --plan-only          stop after printing the plans
 //   --stills-only        render the look's reference stills and stop
 //   --qc-only            measure the existing outputs again; render nothing
+//   --shots <file>       use another edit description in the week folder (e.g. a draft)
+//   --tag <name>         keep this run apart: work in work/<name>, output in out-<name>
 //   --keep-work          keep segment intermediates (they are large) after a good run
 //   --jobs N             segments rendered at once (default 3)
 //
@@ -43,12 +45,16 @@ const timings = {}
 const timed = async (name, fn) => { const t = Date.now(); try { return await fn() } finally { timings[name] = +((Date.now() - t) / 1000).toFixed(1) } }
 
 const paths = weekPaths(week)
+// --tag: a separate working folder and output folder, so a draft never touches the deliverables or the
+// cached segments of the real cut.
+const tag = opt('tag')
+if (tag) { paths.work = join(paths.work, tag); paths.out = join(paths.root, `out-${tag}`) }
 ensureDirs(paths)
 const started = Date.now()
 console.log(`Mira weekly edit, ${week} (${rangeText(week)})${draft ? ', draft' : ''}\n  ${paths.root}`)
 
 // The edit description.
-const shotsFile = ['shots.yaml', 'shots.yml', 'shots.json'].map(f => join(paths.root, f)).find(existsSync)
+const shotsFile = (opt('shots') ? [opt('shots')] : ['shots.yaml', 'shots.yml', 'shots.json']).map(f => join(paths.root, f)).find(existsSync)
 if (!shotsFile) { console.error(`No edit description: write ${join(paths.root, 'shots.yaml')} (see tools/cinema-edit/README.md), or run bin/placeholder.mjs for a sample week.`); process.exit(2) }
 const raw = shotsFile.endsWith('.json') ? JSON.parse(readFileSync(shotsFile, 'utf8')) : YAML.parse(readFileSync(shotsFile, 'utf8'))
 const edit = normaliseEdit(raw, paths.root)
