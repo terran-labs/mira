@@ -49,23 +49,37 @@ the run-up before the in point plays the song before the cut. Outside the in and
 picture is dimmed. **From in**, a click on the timeline or the scrub bar jumps; a jump is
 approximate (the camera is exact, but every bot cue before the jump fires at once).
 
+**Slow motion and speed ramps** play as filmed: the simulation (physics, bots, the camera path)
+runs at the scene's `timeScale` times the shot's edit `speed`, while the song plays at its own
+pace, so the two keep time. It is done from outside the game: before each of the game's frames
+the page shortens the frame time `Game.step` measures. Water, clouds and the sky animate on the
+wall clock and keep real time.
+
+**Still** (or S) saves the frame on screen with its guides, caption and a line saying which scene,
+timeline and song time, as an 8-bit PNG in the week's `work/previs-stills/`, for sending a
+framing to the owner.
+
 ## The timeline
 
-Song waveform with the sung lines and word ticks, the shot's in and out, and one row each of
-camera keys, bot cues, `input` keys and `axes` keys. Drag a key to move it: snapped to the
+Song waveform with the sung lines and word ticks, the shot's in and out, the time scale as a
+curve (log scale, 0.05 to 4, with a line at real time) and one row each of time scale keys, camera
+keys, bot cues, `input` keys and `axes` keys. Drag a key to move it: snapped to the
 nearest sung word within 6 pixels (hold Alt to place it freely), clamped so camera keys stay in
 order. On release the scene is checked by `readScene`, written to its file (2-space JSON) and
 replayed. **Undo** puts back the file as it was before the last write.
 
-Dragging the in or out changes this page's placement only; the shot list is not written. The
-numbers to copy into it are in the side panel.
+Dragging the in or out writes the shots yaml of the open film when the scene stands for one of its
+shots (opened from the shot list, or the first shot filmed from it): the in is the shot's `in`, the
+out is the next entry's `at`, edited in place so comments and layout stay; Undo puts the file
+back. A cut planned by beats, or a scene with no film shot, keeps the change on the page only.
 
 The placement comes from the open film when a shot in it was filmed from this scene, or from
 the side panel. Timeline time T plays at song time `songAt + (T - lead - clipIn) / speed`.
 
 ## The film view
 
-Plays a film's hand-cut timeline (`cuts.<cut>.timeline`) back to back against the song, from
+Plays a film's cut back to back: a hand-cut timeline (`cuts.<cut>.timeline`), or a cut planned by
+beats through the plan the edit wrote (`work/<cut>-plan.json`, read only), against the song, from
 the top or from a clicked shot. Each shot is tied to its scene through the capture record beside
 its clip (`<clip>.json`): first a scene in `--scenes` with the record's scene name, else the
 record's file, else the scene inside the record (played, not editable). Cards show as black with
@@ -75,14 +89,27 @@ and starts its timeline early by its run-up, so its action is where the film sho
 
 ## Limits
 
-- Real time only: a scene's `timeScale` and a shot's `speed` other than 1 are not shown slowed;
-  the picture runs at real time and the panel says so.
+- Slow motion slows the simulation only: water, clouds and sky keep real time.
 - A world takes 10 to 40 s to load (measured on this machine under load, 11 December 2026). With
   Wait for loads off, a shot whose world is not ready at its cut shows a card, then joins late
   (approximately). Shots in the same world reuse the loaded page.
-- A cut planned by beats (`cuts.<cut>.shots`) is not read; only hand-cut timelines.
+- A cut planned by beats is read only, and only once the edit has written its plan.
 - YAML is read by a small reader (lib/yaml-lite.mjs): no anchors or block scalars.
 - Two games at once in the film view: keep the quality low.
+
+## Stills without a window
+
+For an agent with no Chrome window to drive: `stills.mjs` starts the server and a headed Chrome,
+plays the scene from 0 and saves stills at the timeline times given (default the in, middle and
+out), then stops both. Through heavy.sh, as any browser job:
+
+```sh
+/Users/vtn/dev/Syn3h/tools/heavy.sh node tools/cinema-previs/stills.mjs --scene w50/10d-jets-sunny.json \
+  --at 3,5.5,8 --film shots-review-wide-3.yaml --dist <filming checkout> --scenes <its tools/scenes/cinema> \
+  --week /Users/vtn/dev/Mira-media/weeks/2026-W50 --song <song> --words <words>
+```
+
+It prints each still's path. Port 5471 (and 5472) unless `--port` says otherwise.
 
 ## Files
 
@@ -91,7 +118,8 @@ and starts its timeline early by its run-up, so its action is where the film sho
 - `lib/adapter.mjs`: **the only reader and writer of scene keys.** The camera path format is
   being rewritten (cinema/tools-rig); when it lands, update this file.
 - `lib/song.mjs`: sung lines from word timings, and the scene-to-song placement.
-- `lib/film.mjs`, `lib/yaml-lite.mjs`: films from an edit description.
+- `lib/film.mjs`, `lib/yaml-lite.mjs`: films from an edit description, and the in-place yaml edit.
+- `stills.mjs`: stills from the command line.
 - `ui/`: the page. `ui/drive.mjs` makes the same calls tools/cinema.mjs makes, on the real-time loop.
 
 `node --test tools/cinema-previs/previs.test.mjs` (also in `npm run test:tools`).

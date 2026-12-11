@@ -25,18 +25,20 @@
  * through the game's own handles (window.mira.camera.playPath, window.mira.bots.choreo.play,
  * Input.external), the calls tools/cinema.mjs makes, but on the game's ordinary real-time loop
  * instead of the capture clock. No game code is added. A dragged key is written to the scene file
- * (checked by readScene first) and the last write of each file can be undone.
+ * (checked by readScene first); a dragged in or out is written into the shots yaml in place; the
+ * last write of each file can be undone.
  */
 import { spawn } from 'node:child_process'
 import { createServer, request as httpRequest } from 'node:http'
 import { connect } from 'node:net'
 import { createReadStream } from 'node:fs'
-import { readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readScene, sceneAddress } from '../lib/cinema-scene.mjs'
 import { listScenes, readFilm } from './lib/film.mjs'
 import { sungLines } from './lib/song.mjs'
+import { parseYaml, setTimelineValue } from './lib/yaml-lite.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../..')
@@ -148,6 +150,40 @@ async function api(req, res, url) {
     currentFilm = film
     return json(res, 200, { ...film, song: songFile(film) ? true : false, songName: songFile(film) })
   }
+  if (p === 'film-entry' && req.method === 'PUT') {
+    // A shot's in (its `in`) or out (the next entry's `at`) written into the shots file in place.
+    const file = q.get('file'), path = resolve(weekDir ?? '.', file ?? '')
+    if (!weekDir || !inside(weekDir, path) || !/\.ya?ml$/.test(path)) throw new Error('a film is a shots yaml in the week folder')
+    const film = await readFilm(path, scenesDir, q.get('cut'))
+    if (!film.editable) throw new Error('this cut is planned by beats: change its shots, not its plan')
+    const index = Number(q.get('index'))
+    const r2 = (n) => Math.round(n * 100) / 100
+    let text = await readFile(path, 'utf8')
+    const before = text
+    if (q.has('in')) text = setTimelineValue(text, film.cut, index, 'in', r2(Math.max(0, Number(q.get('in')))))
+    if (q.has('out')) {
+      const timeline = parseYaml(text).cuts[film.cut].timeline
+      if (index + 1 >= timeline.length) throw new Error('the last entry ends at the cut\'s until: change that by hand')
+      text = setTimelineValue(text, film.cut, index + 1, 'at', r2(Number(q.get('out'))))
+    }
+    undo.set(path, before)
+    await writeFile(path, text)
+    log(`wrote ${relative(process.cwd(), path)}`)
+    const next = await readFilm(path, scenesDir, film.cut)
+    for (const e of next.entries) if (e.scene?.path) extraScenes.add(resolve(e.scene.path))
+    currentFilm = next
+    return json(res, 200, { ...next, song: songFile(next) ? true : false, songName: songFile(next) })
+  }
+  if (p === 'undo-film' && req.method === 'POST') {
+    const path = resolve(weekDir ?? '.', q.get('file') ?? '')
+    if (!weekDir || !inside(weekDir, path) || !undo.has(path)) throw new Error('nothing to undo for this film')
+    await writeFile(path, undo.get(path))
+    undo.delete(path)
+    log(`restored ${relative(process.cwd(), path)}`)
+    const next = await readFilm(path, scenesDir, q.get('cut'))
+    currentFilm = next
+    return json(res, 200, { ...next, song: songFile(next) ? true : false, songName: songFile(next) })
+  }
   if (p === 'scene' && req.method === 'GET') return json(res, 200, await sceneResponse(scenePath(q)))
   if (p === 'embedded' && req.method === 'POST') {
     // A scene known only from a capture record: played as it was filmed, never written.
@@ -172,6 +208,22 @@ async function api(req, res, url) {
     undo.delete(path)
     log(`restored ${relative(process.cwd(), path)}`)
     return json(res, 200, await sceneResponse(path))
+  }
+  if (p === 'still' && req.method === 'POST') {
+    // A frame with its guides, from the page: into the week's work/previs-stills, never the repository.
+    if (!weekDir) throw new Error('stills go to the week folder: give --week')
+    const parts = []
+    for await (const c of req) parts.push(c)
+    const png = Buffer.concat(parts)
+    if (png.length < 8 || png.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG')
+    const dir = join(weekDir, 'work', 'previs-stills')
+    await mkdir(dir, { recursive: true })
+    const base = String(q.get('name') ?? 'still').replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 80)
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
+    const file = join(dir, `${base}-${stamp}.png`)
+    await writeFile(file, png)
+    log(`still ${file}`)
+    return json(res, 200, { file })
   }
   if (p === 'song') {
     const f = songFile(currentFilm)

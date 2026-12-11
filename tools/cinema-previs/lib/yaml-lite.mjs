@@ -120,3 +120,63 @@ export function parseYaml(text) {
   }
   return block(0) ?? {}
 }
+
+/**
+ * Set `key: value` in entry `index` of `cuts.<cut>.timeline` in an edit description's text, in
+ * place: the rest of the file (comments, order, layout) is left as it was. Block entries
+ * (`- shot: x` then `  in: 1` lines) and flow entries (`- { shot: x, in: 1 }`) are both handled;
+ * a key the entry lacks is added. The result is read back and must hold the value, or this throws.
+ */
+export function setTimelineValue(text, cut, index, key, value) {
+  const lines = String(text).split('\n')
+  const indentOf = (l) => l.length - l.trimStart().length
+  const meaningful = (l) => stripComment(l).trim() !== ''
+  const find = (from, to, re, minIndent) => {
+    for (let i = from; i < to; i++) {
+      if (!meaningful(lines[i])) continue
+      if (indentOf(lines[i]) < minIndent) return -1
+      if (re.test(lines[i])) return i
+    }
+    return -1
+  }
+  const blockEnd = (start) => {
+    const ind = indentOf(lines[start])
+    for (let i = start + 1; i < lines.length; i++) if (meaningful(lines[i]) && indentOf(lines[i]) <= ind) return i
+    return lines.length
+  }
+  const cutsAt = find(0, lines.length, /^cuts:\s*(#.*)?$/, 0)
+  if (cutsAt < 0) throw new Error('setTimelineValue: no cuts')
+  const esc = cut.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const cutAt = find(cutsAt + 1, blockEnd(cutsAt), new RegExp(`^\\s+${esc}:\\s*(#.*)?$`), 1)
+  if (cutAt < 0) throw new Error(`setTimelineValue: no cut ${cut} written in block style`)
+  const tlAt = find(cutAt + 1, blockEnd(cutAt), /^\s+timeline:\s*(#.*)?$/, indentOf(lines[cutAt]) + 1)
+  if (tlAt < 0) throw new Error(`setTimelineValue: cut ${cut} has no block timeline`)
+  // Items: lines starting "- " at the first item's indent, up to the end of the timeline's block.
+  let items = [], itemIndent = null
+  for (let i = tlAt + 1; i < lines.length; i++) {
+    if (!meaningful(lines[i])) continue
+    const ind = indentOf(lines[i])
+    if (ind < indentOf(lines[tlAt]) || (ind === indentOf(lines[tlAt]) && !lines[i].trimStart().startsWith('- '))) break
+    if (lines[i].trimStart().startsWith('- ') && (itemIndent === null || ind === itemIndent)) { itemIndent = ind; items.push(i) }
+    else if (itemIndent !== null && ind < itemIndent) break
+  }
+  const start = items[index]
+  if (start === undefined) throw new Error(`setTimelineValue: no timeline entry ${index}`)
+  const end = items[index + 1] ?? (() => { for (let i = start + 1; i < lines.length; i++) if (meaningful(lines[i]) && indentOf(lines[i]) <= itemIndent) return i; return lines.length })()
+  const v = String(value)
+  const keyRe = new RegExp(`(^|[\\s{,])(${key}:\\s*)([^,}\\s#]+)`)
+  let done = false
+  for (let i = start; i < end && !done; i++) {
+    const body = stripComment(lines[i]), rest = lines[i].slice(body.length)
+    if (keyRe.test(body)) { lines[i] = body.replace(keyRe, (_, a, b) => `${a}${b}${v}`) + rest; done = true }
+  }
+  if (!done) {
+    const first = stripComment(lines[start])
+    if (/\{.*\}\s*$/.test(first)) lines[start] = first.replace(/\s*\}\s*$/, `, ${key}: ${v} }`) + lines[start].slice(first.length)
+    else lines.splice(start + 1, 0, `${' '.repeat(itemIndent + 2)}${key}: ${v}`)
+  }
+  const out = lines.join('\n')
+  const check = parseYaml(out)?.cuts?.[cut]?.timeline?.[index]?.[key]
+  if (String(check) !== String(scalar(v))) throw new Error(`setTimelineValue: ${key} did not read back as ${v}`)
+  return out
+}

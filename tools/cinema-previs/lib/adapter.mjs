@@ -11,6 +11,8 @@
  * key's own `t` is from the start of its shot, so its timeline time is shot `at` + `t`.
  */
 
+import { recordedOfSim, scaleKeys, simOfRecorded } from './song.mjs'
+
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const r2 = (n) => Math.round(n * 100) / 100
 
@@ -55,11 +57,16 @@ export function sceneKeys(scene) {
     const set = ['x', 'y', 'z', 'w'].filter((a) => k[a] !== undefined).map((a) => `${a} ${k[a]}`)
     out.push({ id: `axes/${i}`, row: 'axes', t: Number(k.at), label: `axes ${set.join(', ')}`, min: 0, max: Infinity })
   })
+  // Time scale keys are in recorded seconds; on the timeline they sit at the simulated time they fall on.
+  if (Array.isArray(scene?.timeScale)) {
+    const keys = scaleKeys(scene.timeScale), lead = Number(scene.lead ?? 0)
+    scene.timeScale.forEach((k, i) => out.push({ id: `speed/${i}`, row: 'speed', t: lead + simOfRecorded(keys, Number(k.at)), label: `time scale ${k.scale} at recorded ${k.at} s`, scale: Number(k.scale), min: lead, max: Infinity }))
+  }
   return out
 }
 
 /** The rows sceneKeys returns, in the order the timeline draws them. */
-export const KEY_ROWS = ['camera', 'cues', 'input', 'axes']
+export const KEY_ROWS = ['speed', 'camera', 'cues', 'input', 'axes']
 
 /**
  * A copy of the raw scene with key `id` moved to timeline time `t` (rounded to the hundredth,
@@ -77,6 +84,7 @@ export function moveKey(scene, id, t) {
   } else if (row === 'cues') next.bots.cues[Number(a)].t = time
   else if (row === 'input') next.input[Number(a)].at = time
   else if (row === 'axes') next.axes[Number(a)].at = time
+  else if (row === 'speed') next.timeScale[Number(a)].at = r2(Math.max(0, recordedOfSim(scaleKeys(scene.timeScale), time - Number(scene.lead ?? 0))))
   return next
 }
 

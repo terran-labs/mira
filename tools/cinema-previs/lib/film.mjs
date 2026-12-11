@@ -1,6 +1,6 @@
 /**
- * A film for the previs: an edit description's hand-cut timeline (tools/cinema-edit README,
- * "Cutting by hand on the music") read into an ordered shot list, each shot tied to the scene
+ * A film for the previs: an edit description's cut (tools/cinema-edit README; a hand-cut
+ * timeline, or a cut planned by beats) read into an ordered shot list, each shot tied to the scene
  * file it was filmed from. Node only (reads files).
  *
  * A shot's clip is a capture (tools/cinema.mjs); beside it is the run's record (`<clip>.json`),
@@ -33,8 +33,9 @@ export async function listScenes(dir) {
 const exists = (p) => stat(p).then(() => true, () => false)
 
 /**
- * The shot list of `cut` (default `long`, else the first cut with a `timeline`) in `shotsFile`:
- * { song, until, entries: [{ kind: 'shot' | 'card', id, songAt, songOut, clipIn, speed, scene }] }.
+ * The shot list of `cut` (default `long`, else the first cut) in `shotsFile`: a hand-cut
+ * `timeline`, or a cut planned by beats through its work/<cut>-plan.json (read only).
+ * { cut, editable, song, until, entries: [{ kind: 'shot' | 'card', index, id, songAt, songOut, clipIn, speed, scene }] }.
  * `scene` is { file } (relative to scenesDir, editable), { path } (elsewhere, editable) or
  * { embedded } (from the record), or null with a `problem`.
  */
@@ -43,25 +44,47 @@ export async function readFilm(shotsFile, scenesDir, cutName = null) {
   const doc = shotsFile.endsWith('.json') ? JSON.parse(text) : parseYaml(text)
   const week = dirname(shotsFile)
   const cuts = doc.cuts ?? {}
-  const name = cutName ?? (cuts.long?.timeline ? 'long' : Object.keys(cuts).find((k) => Array.isArray(cuts[k]?.timeline)))
+  const name = cutName ?? (cuts.long ? 'long' : Object.keys(cuts)[0])
   const cut = cuts[name]
-  if (!cut || !Array.isArray(cut.timeline)) throw new Error(`${basename(shotsFile)}: no cut with a hand-cut timeline${cutName ? ` named ${cutName}` : ''}`)
+  if (!cut) throw new Error(`${basename(shotsFile)}: no cut${cutName ? ` named ${cutName}` : ''}`)
   const shots = new Map((doc.shots ?? []).map((s) => [s.id, s]))
   const scenes = await listScenes(scenesDir)
   const byName = new Map(scenes.map((s) => [s.name, s.file]))
-  const timeline = cut.timeline.filter((e) => e && Number.isFinite(Number(e.at)))
   const songFile = doc.music?.file ? resolve(week, doc.music.file) : null
+  const musicIn = Number(cut.musicIn ?? 0)
+  let rows, editable
+  if (Array.isArray(cut.timeline)) {
+    // Hand cut: each entry from its `at` (or the end of the one before) to the next entry's `at`
+    // (or its own `length`, or the cut's `until`). `index` is its place in the file's timeline.
+    editable = true
+    rows = []
+    let prevEnd = musicIn
+    cut.timeline.forEach((e, index) => {
+      if (!e) return
+      const songAt = Number.isFinite(Number(e.at)) && e.at !== null ? Number(e.at) : prevEnd
+      const next = cut.timeline[index + 1]
+      const songOut = next && next.at !== null && next.at !== undefined ? Number(next.at) : e.length ? songAt + Number(e.length) : Number(cut.until ?? songAt + 5)
+      rows.push({ index, e, songAt, songOut })
+      prevEnd = songOut
+    })
+  } else {
+    // Planned by beats: the plan tools/cinema-edit wrote (work/<cut>-plan.json), read only.
+    const planFile = join(week, 'work', `${name}-plan.json`)
+    if (!(await exists(planFile))) throw new Error(`${basename(shotsFile)}: cut ${name} is planned by beats and has no work/${name}-plan.json yet (run the edit once)`)
+    const plan = JSON.parse(await readFile(planFile, 'utf8'))
+    editable = false
+    rows = (plan.segments ?? []).map((g, index) => ({ index, songAt: Number(plan.musicIn ?? musicIn) + g.start, songOut: Number(plan.musicIn ?? musicIn) + g.end,
+      e: g.card ? { card: g.cardKind ?? 'end', text: g.entry?.text } : { shot: typeof g.shot === 'string' ? g.shot : g.shot?.id, in: g.srcIn, speed: g.speed ?? 1 } }))
+  }
   const entries = []
-  for (const [i, e] of timeline.entries()) {
-    const next = timeline[i + 1]
-    const songAt = Number(e.at), songOut = next ? Number(next.at) : Number(cut.until ?? songAt + 5)
-    if (!e.shot) { entries.push({ kind: 'card', id: e.card ?? 'card', songAt, songOut, text: e.text ?? e.card ?? '' }); continue }
+  for (const { index, e, songAt, songOut } of rows) {
+    if (!e.shot) { entries.push({ kind: 'card', index, id: e.card ?? 'card', songAt, songOut, text: e.text ?? e.card ?? '' }); continue }
     const def = shots.get(e.shot) ?? {}
-    const entry = { kind: 'shot', id: e.shot, songAt, songOut, clipIn: Number(e.in ?? 0), speed: Number(e.speed ?? 1) || 1, clip: def.clip ?? null, scene: null, problem: null }
+    const entry = { kind: 'shot', index, id: e.shot, songAt, songOut, clipIn: Number(e.in ?? 0), speed: Number(e.speed ?? def.speed ?? 1) || 1, clip: def.clip ?? null, scene: null, problem: null }
     try { entry.scene = await sceneFor(def.clip, week, scenesDir, byName) } catch (err) { entry.problem = err.message }
     entries.push(entry)
   }
-  return { cut: name, song: songFile, musicIn: Number(cut.musicIn ?? 0), until: Number(cut.until ?? entries.at(-1)?.songOut ?? 0), entries }
+  return { cut: name, editable, song: songFile, musicIn, until: Number(cut.until ?? entries.at(-1)?.songOut ?? 0), entries }
 }
 
 async function sceneFor(clip, week, scenesDir, byName) {

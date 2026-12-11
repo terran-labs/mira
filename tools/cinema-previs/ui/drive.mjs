@@ -32,6 +32,7 @@ export class GameView {
     this.home = null        // where the player stood when the world was entered
     this.quality = 2
     this.gameSound = false
+    this.scaleNow = 1       // simulated seconds per real second (slow motion, speed ramps)
   }
 
   get win() { return this.iframe.contentWindow }
@@ -62,6 +63,7 @@ export class GameView {
     }
     this.scene = scene
     const s = this.mira
+    installTimeScale(s.game, this)
     const look = {
       'gfx.auto': false, 'gfx.quality': quality, 'daydream.seconds': 0, 'sun.dayLength': read.dayLength ?? 0, 'hud.mode': 2,
       'audio.muted': !this.gameSound,
@@ -128,6 +130,7 @@ export class GameView {
   }
 
   stop() {
+    this.scaleNow = 1
     const s = this.mira
     if (!s?.game) { this.at = null; return }
     if (this.at !== null) {
@@ -140,10 +143,46 @@ export class GameView {
     this.at = null
   }
 
+  /** The game's next drawn frame, copied to a canvas of its own size (10 s at most). */
+  grab() {
+    return new Promise((ok, fail) => {
+      const timer = setTimeout(() => { this.onDrawn = null; fail(new Error('No frame drawn within 10 s')) }, 10000)
+      this.onDrawn = (canvas) => {
+        clearTimeout(timer)
+        const copy = document.createElement('canvas'); copy.width = canvas.width; copy.height = canvas.height
+        copy.getContext('2d').drawImage(canvas, 0, 0)
+        ok(copy)
+      }
+    })
+  }
+
   setGameSound(on) {
     this.gameSound = on
     this.mira?.params.set('audio.muted', !on)
   }
+}
+
+/**
+ * Slow motion on the ordinary loop, with no game code: Game.step measures a frame as now minus
+ * `last`, so moving `last` closer to now before each step makes the frame, and everything run on
+ * the simulation clock (physics, bots, the camera path, Game.time), that much shorter. Wall-clock
+ * animation (water, clouds, shader time) keeps real time. Installed once per page, on the instance;
+ * the loop calls this.step through its bound arrow, so the instance's own step is the one run.
+ */
+function installTimeScale(game, view) {
+  if (game.__previsTimeScale) return
+  // The game's own clock: the iframe's performance has a different time origin from this page's.
+  const clock = view.win.performance
+  const step = game.step
+  game.step = function scaledStep() {
+    const k = view.scaleNow
+    if (k !== 1 && Number.isFinite(k) && k > 0) { const now = clock.now(); this.last = now - (now - this.last) * k }
+    const result = step.call(this)
+    // A still: the canvas copied in the same task as its draw, while a WebGPU canvas still holds it.
+    if (view.onDrawn) { const done = view.onDrawn; view.onDrawn = null; done(this.canvas) }
+    return result
+  }
+  game.__previsTimeScale = true
 }
 
 /** The film look raises ranges for a 4K master; previs keeps the quality level it is given. */

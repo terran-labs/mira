@@ -5,8 +5,8 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { moveKey, sceneKeys, sceneSpan } from './lib/adapter.mjs'
-import { lineAt, placement, readWords, shotInOut, songToTimeline, sungLines, timelineToSong } from './lib/song.mjs'
-import { parseYaml } from './lib/yaml-lite.mjs'
+import { gameScale, lineAt, placement, readWords, recordedOfSim, shotInOut, simOfRecorded, songToTimeline, sungLines, timelineToSong } from './lib/song.mjs'
+import { parseYaml, setTimelineValue } from './lib/yaml-lite.mjs'
 import { readFilm } from './lib/film.mjs'
 import { readScene } from '../lib/cinema-scene.mjs'
 
@@ -133,4 +133,69 @@ test('the page loads only its own files and the shared pure modules', async () =
     const text = await readFile(new URL(f, import.meta.url), 'utf8')
     for (const m of text.matchAll(/from '([^']+)'/g)) assert.ok(allowed.has(m[1]), `${f} imports ${m[1]}`)
   }
+})
+
+test('slow motion: recorded and simulated time follow the time scale keys, and the song keeps time', () => {
+  // Real time for 2 s, eased to quarter speed by 4 s, held.
+  const scene = { ...oneShot, timeScale: [{ at: 0, scale: 1 }, { at: 2, scale: 1 }, { at: 4, scale: 0.25 }] }
+  const p = placement(scene, { at: 10, in: 0, speed: 1 })
+  assert.ok(Math.abs(simOfRecorded(p.keys, 2) - 2) < 1e-9)
+  assert.ok(Math.abs(simOfRecorded(p.keys, 4) - (2 + 2 * 0.625)) < 1e-9, 'the ramp is a trapezoid')
+  assert.ok(Math.abs(simOfRecorded(p.keys, 8) - (3.25 + 1)) < 1e-9)
+  for (const r of [0.5, 3, 6.5]) assert.ok(Math.abs(recordedOfSim(p.keys, simOfRecorded(p.keys, r)) - r) < 1e-6)
+  // The song plays 4 recorded seconds while the timeline covers 1 simulated second at a quarter.
+  assert.ok(Math.abs(timelineToSong(p, 2 + 4.25) - timelineToSong(p, 2 + 3.25) - 4) < 1e-6)
+  assert.equal(gameScale(p, 2 + 5), 0.25)
+  assert.equal(gameScale(p, 1), 1, 'real time before frame 0 (the lead)')
+  // An edit's speed slows the picture the same way.
+  assert.equal(gameScale(placement(oneShot, { speed: 0.5 }), 5), 0.5)
+})
+
+test('time scale keys are on the timeline at the simulated time they fall on, and move in recorded time', () => {
+  const scene = { ...oneShot, timeScale: [{ at: 0, scale: 1 }, { at: 2, scale: 0.5 }, { at: 6, scale: 0.5 }] }
+  const keys = sceneKeys(scene).filter((k) => k.row === 'speed')
+  assert.deepEqual(keys.map((k) => Math.round(k.t * 100) / 100), [2, 3.5, 5.5])
+  const moved = moveKey(scene, 'speed/2', 5.5 + 1)
+  assert.equal(moved.timeScale[2].at, 8, 'one simulated second at half speed is two recorded seconds')
+})
+
+test('an in or out is written into the shots yaml in place, block or flow, comments kept', () => {
+  const text = `# head
+cuts:
+  long:
+    until: 30   # end
+    timeline:
+      - shot: a
+        in: 0.5   # note
+        at: 0
+      - { shot: b, at: 8 }
+      - shot: c
+        at: 15
+`
+  const a = setTimelineValue(text, 'long', 0, 'in', 1.25)
+  assert.match(a, /in: 1.25   # note/)
+  assert.equal(a.split('\n').length, text.split('\n').length)
+  assert.match(setTimelineValue(text, 'long', 1, 'at', 9.5), /- \{ shot: b, at: 9.5 \}/)
+  assert.match(setTimelineValue(text, 'long', 1, 'in', 2), /- \{ shot: b, at: 8, in: 2 \}/)
+  const c = setTimelineValue(text, 'long', 2, 'in', 3)
+  assert.equal(parseYaml(c).cuts.long.timeline[2].in, 3)
+  assert.equal(parseYaml(c).cuts.long.timeline[2].at, 15)
+  assert.throws(() => setTimelineValue(text, 'long', 5, 'in', 1), /no timeline entry 5/)
+  assert.throws(() => setTimelineValue(text, 'teaser', 0, 'in', 1), /no cut teaser/)
+})
+
+test('a film reads entries without at after the one before, and a cut planned by beats from its plan', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'previs-'))
+  try {
+    await mkdir(join(dir, 'work'), { recursive: true })
+    await writeFile(join(dir, 'shots.yaml'), `shots:\n  - id: a\n    clip: x.mp4\ncuts:\n  long:\n    musicIn: 2\n    until: 20\n    timeline:\n      - { card: opening, length: 3 }\n      - { shot: a, in: 1 }\n  teaser:\n    duration: 15\n    shots: [a]\n`)
+    const long = await readFilm(join(dir, 'shots.yaml'), dir)
+    assert.deepEqual(long.entries.map((e) => [e.kind, e.index, e.songAt, e.songOut]), [['card', 0, 2, 5], ['shot', 1, 5, 20]])
+    assert.equal(long.editable, true)
+    await assert.rejects(readFilm(join(dir, 'shots.yaml'), dir, 'teaser'), /no work\/teaser-plan.json/)
+    await writeFile(join(dir, 'work', 'teaser-plan.json'), JSON.stringify({ musicIn: 100, segments: [{ shot: 'a', start: 0, end: 4, srcIn: 2, speed: 0.5 }, { card: true, start: 4, end: 15 }] }))
+    const teaser = await readFilm(join(dir, 'shots.yaml'), dir, 'teaser')
+    assert.equal(teaser.editable, false)
+    assert.deepEqual(teaser.entries.map((e) => [e.kind, e.songAt, e.songOut, e.clipIn ?? null, e.speed ?? null]), [['shot', 100, 104, 2, 0.5], ['card', 104, 115, null, null]])
+  } finally { await rm(dir, { recursive: true, force: true }) }
 })
