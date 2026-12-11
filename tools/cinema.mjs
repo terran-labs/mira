@@ -502,6 +502,9 @@ try {
   record.loadSeconds = Math.round((Date.now() - t0) / 100) / 10
   log(`ready at ${record.quality}, canvas ${canvas.join(' x ')}, settled in ${settled} ms`)
 
+  // The analogue controls' functions, by their source, so the page runs exactly what cinema-scene.mjs tests.
+  // Installed before the shot begins: a scene lead applies them inside the preroll.
+  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}`), 30000, 'Installing the analogue controls')
   const prerollStart = Date.now()
   const shot = await within(page.evaluate(beginShot, { scene, steps }), 600000, 'Beginning the shot')
   record.hooks = shot.hooks
@@ -519,8 +522,6 @@ try {
   const watch = setInterval(() => { if (errors.gpu.length) page.evaluate((m) => { window.__cinema.abort = m }, `WebGPU error while recording: ${errors.gpu[0]}`).catch(() => {}) }, 1000)
   let shotResult
   // Generous: a minute for each sub-frame of each frame, and ten more, on the most loaded machine.
-  // The analogue controls' functions, by their source, so the page runs exactly what cinema-scene.mjs tests.
-  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}`), 30000, 'Installing the analogue controls')
   try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: traceRange(options.trace), timeScale: scene.timeScale, fps: scene.fps }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
   finally { clearInterval(watch) }
   if (errors.gpu.length) throw new Error(`${errors.gpu.length} WebGPU errors while recording, first: ${errors.gpu[0]}`)
