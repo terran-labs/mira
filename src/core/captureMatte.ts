@@ -18,7 +18,8 @@
  */
 
 import * as THREE from 'three/webgpu'
-import { float, floor, mod, uniform, vec4 } from 'three/tsl'
+import { attribute, cameraPosition, exp, float, floor, mod, positionWorld, smoothstep, uniform, vec4 } from 'three/tsl'
+import { liquidDaylightNode } from '../world/water/daylight'
 
 export type MatteKind = 'vehicle' | 'creature'
 
@@ -37,11 +38,14 @@ export interface MatteBox { id: string; kind: MatteKind; box: [number, number, n
 export interface MatteFrame { width: number; height: number; /** One byte a pixel, top row first. */ pixels: Uint8Array; boxes: MatteBox[] }
 
 /**
- * A creature is in the matte where its own material's opacity is above this: the fade and the
- * visibility its shader gives it in the picture (AbyssalFauna's seen times fade), so a creature
- * the beauty frame has faded out is not in the matte (11 December 2026, jellies near a hovercraft).
+ * An instanced creature (faunaTint) is in the matte where the visibility its own shader gives it
+ * is above this: its fade, times exp(-range / R) with R 14 m by day to 40 m at night, times the
+ * thinning in the last 4 m before the lens (AbyssalFauna's `seen`, recomputed here from world
+ * position, camera and daylight). So a creature the picture has faded out is not in the matte
+ * (11 December 2026, jellies near a hovercraft). The source material's own opacity cannot be used:
+ * drawn through an override it came out near zero for every creature (measured the same day).
  */
-export const MATTE_OPACITY_MIN = 0.1
+export const MATTE_SEEN_MIN = 0.1
 
 /**
  * Instanced creature batches whose animals get boxes of their own: per instance, `faunaAt` holds
@@ -99,7 +103,8 @@ export class SubjectMatte {
   /** Each drawn mesh of a subject: its level and subject number, for the draw in progress. */
   private readonly lookup = new Map<THREE.Object3D, [number, number]>()
   private pending: { width: number; height: number; subjects: Array<{ id: string; kind: MatteKind }>; instances: Array<{ id: string; subject: number; rect: [number, number, number, number] }> } | null = null
-  private readonly alphaTest = float(MATTE_OPACITY_MIN)
+  /** The override for instanced creatures: the same level and number, cut by their visibility. */
+  private readonly creatureMaterial: THREE.MeshBasicNodeMaterial
   private readonly initBoxes = new Uint32Array(BOX_WORDS)
 
   constructor(private readonly renderer: THREE.WebGPURenderer) {
@@ -120,6 +125,15 @@ export class SubjectMatte {
     // subject (11 December 2026, jellies near a hovercraft boxed as the hovercraft).
     m.blending = THREE.NoBlending
     this.material = m
+    const c = new THREE.MeshBasicNodeMaterial()
+    c.colorNode = m.colorNode
+    c.fog = false; c.toneMapped = false; c.side = THREE.DoubleSide; c.blending = THREE.NoBlending
+    const range = positionWorld.sub(cameraPosition).length()
+    const night = smoothstep(0, 1, float(0.65).sub(liquidDaylightNode).div(0.57))
+    const through = exp(range.div(night.mul(26).add(14)).negate())
+    c.opacityNode = attribute('faunaTint', 'vec4').w.mul(through).mul(smoothstep(1, 4, range))
+    c.alphaTestNode = float(MATTE_SEEN_MIN)
+    this.creatureMaterial = c
   }
 
   private get device(): GPUDevice { return (this.renderer.backend as unknown as Backend).device! }
@@ -165,11 +179,11 @@ export class SubjectMatte {
       if (material.allowOverride === false) return
       if (!own && (material.transparent || effect)) return
       if (own && own[0] === MATTE_LEVELS.vehicle && (effect || (material.transparent && !material.depthWrite))) return
-      // A creature keeps its own opacity, and is cut where its shader fades it out of the picture.
-      const fade = own && own[0] === MATTE_LEVELS.creature ? (material as THREE.NodeMaterial).opacityNode ?? null : null
-      this.material.opacityNode = fade
-      this.material.alphaTestNode = fade ? this.alphaTest : null
-      r.renderObject(object, sc, cam, geometry, material, group, lights, clipping, passId)
+      // An instanced creature is cut where its shader fades it out of the picture (MATTE_SEEN_MIN).
+      const faded = own && own[0] === MATTE_LEVELS.creature && geometry.getAttribute('faunaTint') !== undefined
+      if (faded) sc.overrideMaterial = this.creatureMaterial
+      try { r.renderObject(object, sc, cam, geometry, material, group, lights, clipping, passId) }
+      finally { if (faded) sc.overrideMaterial = this.material }
     }
     const saved = {
       target: r.getRenderTarget(), drawFn: r.getRenderObjectFunction(), autoClear: r.autoClear,
@@ -188,7 +202,6 @@ export class SubjectMatte {
       r.render(scene, camera)
     } finally {
       scene.overrideMaterial = saved.override
-      this.material.opacityNode = null; this.material.alphaTestNode = null
       scene.background = saved.background; (scene as { backgroundNode?: unknown }).backgroundNode = saved.backgroundNode
       scene.environment = saved.environment; scene.fog = saved.fog
       r.setClearColor(saved.clearColor, saved.clearAlpha)
@@ -263,7 +276,7 @@ export class SubjectMatte {
     this.target = null; this.bytes = this.boxes = this.readable = this.sizeUniform = null
   }
 
-  dispose(): void { this.disposeTargets(); this.material.dispose(); this.pending = null }
+  dispose(): void { this.disposeTargets(); this.material.dispose(); this.creatureMaterial.dispose(); this.pending = null }
 }
 
 const _sphere = new THREE.Sphere(), _p = new THREE.Vector3(), _n = new THREE.Vector3()
