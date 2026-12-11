@@ -385,6 +385,8 @@ try {
   const context = await browser.newContext({ viewport: { width: scene.width / 2, height: scene.height / 2 }, deviceScaleFactor: 2 })
   // A wall clock for timing the phases of a frame: the capture replaces performance.now.
   await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now() })
+  // The player's saved vehicle choice, as the game itself stores it, before the game reads it.
+  if (scene.playerChoice) await context.addInitScript((choice) => { try { localStorage.setItem('mira.vehicle', JSON.stringify(choice)) } catch { /* storage off */ } }, scene.playerChoice)
   page = await context.newPage()
   const errors = { page: [], gpu: [] }
   page.on('pageerror', (e) => errors.page.push(e.message))
