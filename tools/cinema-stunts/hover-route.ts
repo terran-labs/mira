@@ -77,6 +77,24 @@ export interface PilotOptions {
   /** Seconds of surface run before Space. */
   approach: number
   duration: number
+  /** Optional depth profile after the dive: [film s, depth m] keys, eased (smoothstep) between them. */
+  profile?: [number, number][]
+  lead?: number
+  /** Least depth kept over the bed (body bottom to ground), and least depth below the surface. */
+  bedMargin?: number
+  minDepth?: number
+  /** Depth controller stiffness (1 as for a level run). */
+  gain?: number
+}
+
+/** Depth target from eased keys at film time t. */
+export function profileAt(keys: [number, number][], t: number): number {
+  if (t <= keys[0][0]) return keys[0][1]
+  for (let i = 1; i < keys.length; i++) {
+    const [t0, d0] = keys[i - 1], [t1, d1] = keys[i]
+    if (t <= t1) { const u = (t - t0) / (t1 - t0), e = u * u * (3 - 2 * u); return d0 + (d1 - d0) * e }
+  }
+  return keys[keys.length - 1][1]
 }
 
 /** Fly the route closed-loop; returns the recorded controls per step and the Space time. */
@@ -113,13 +131,21 @@ function fly(stage: Awaited<ReturnType<typeof makeStage>>, w: World, start: RunS
     // Depth: eased to the target over the sink time after Space, held after.
     if (t >= spaceAt) {
       const u = Math.min(1, (t - spaceAt) / p.sink), e = u * u * (3 - 2 * u)
-      const target = p.depth * e
+      let target = p.depth * e
+      if (p.profile && u >= 1) {
+        // The undulation: eased keys in film time, kept off the bed and below the surface.
+        const water = w.liquid(b.x, b.z) - w.ground(b.x, b.z)
+        target = Math.max(p.minDepth ?? 1.4, Math.min(profileAt(p.profile, t - (p.lead ?? 0)), water - (p.bedMargin ?? 1.6)))
+      }
       const depth = w.liquid(b.x, b.z) - b.y
       // Positive trim rises. Proportional on the depth error, damping against vertical speed, and an
       // integral for the hull's buoyancy at level trim; a nose-down push while the dive eases in.
       const errD = depth - target
+      // Feed-forward: the target's own vertical rate (deepening wants nose down).
+      const rate = p.profile && u >= 1 ? (profileAt(p.profile, t - (p.lead ?? 0) + 0.05) - profileAt(p.profile, t - (p.lead ?? 0) - 0.05)) / 0.1 : 0
+      const G = p.gain ?? 1
       integ = Math.max(-0.5, Math.min(0.5, integ + errD * 0.12 * (1 / 50)))
-      st.z = Math.max(-0.7, Math.min(0.7, errD * 0.35 - lv.y * 0.45 + integ - (u < 1 ? 0.2 * (1 - u) : 0)))
+      st.z = Math.max(-0.72, Math.min(0.72, errD * 0.35 * G - (lv.y + rate) * 0.45 * G - rate * 0.25 * G + integ - (u < 1 ? 0.2 * (1 - u) : 0)))
     } else st.z = 0
     rec.push({ t, x: st.x, y: st.y, z: st.z })
   })
@@ -142,11 +168,13 @@ export function bake(rec: { t: number; x: number; y: number; z: number }[], step
 /** Check a submerged run: depth band, bed and kelp clearance, speeds, and where it ends. */
 export function check(w: World, s: Sample[], o: { spaceAt: number; sink: number; depth: number; kelpClear: number; hullHalf: number; lead: number; films: number[] }) {
   const sc = scenery(w)
-  let minBed = Infinity, minKelp = Infinity, maxDepthErr = 0, minUp = 1
+  let minBed = Infinity, minKelp = Infinity, minFrond = Infinity, minUnder = Infinity, maxDepthErr = 0, minUp = 1
   const under = s.filter(x => x.t >= o.spaceAt + o.sink)
   for (const x of under) {
     minBed = Math.min(minBed, x.y - w.ground(x.x, x.z))
     for (const k of sc.kelp.near(x.x, x.z, 12)) minKelp = Math.min(minKelp, Math.hypot(k.x - x.x, k.z - x.z) - o.hullHalf)
+    for (const k of sc.kelp.near(x.x, x.z, 12)) minFrond = Math.min(minFrond, Math.hypot(k.x - x.x, k.z - x.z) - o.hullHalf - k.girth)
+    minUnder = Math.min(minUnder, w.liquid(x.x, x.z) - x.y)
     maxDepthErr = Math.max(maxDepthErr, Math.abs((w.liquid(x.x, x.z) - x.y) - o.depth))
     minUp = Math.min(minUp, x.upY)
   }
@@ -155,6 +183,8 @@ export function check(w: World, s: Sample[], o: { spaceAt: number; sink: number;
   const first = at(0)
   return {
     surfaceSpeedFrame0: +Math.hypot(first.vx, first.vz).toFixed(1),
+    minFrondClearance: +minFrond.toFixed(2), minDepthBelowSurfaceAfterDive: +minUnder.toFixed(2),
+    depthByFilmSecond: s.filter(x => x.t >= o.lead && Math.abs(((x.t - o.lead) * 2) - Math.round((x.t - o.lead) * 2)) < 0.011).map(x => [+(x.t - o.lead).toFixed(1), +(w.liquid(x.x, x.z) - x.y).toFixed(2), +(x.y - w.ground(x.x, x.z)).toFixed(2)]),
     minBedClearance: +minBed.toFixed(2), minKelpClearance: +minKelp.toFixed(2), maxDepthError: +maxDepthErr.toFixed(2),
     speedRange: [+Math.min(...speeds).toFixed(1), +Math.max(...speeds).toFixed(1)], minUp: +minUp.toFixed(2),
     ends: o.films.map(f => { const e = at(f); return { film: f, x: +e.x.toFixed(1), z: +e.z.toFixed(1), depthBelowSurface: +(w.liquid(e.x, e.z) - e.y).toFixed(2), waterDepth: +w.depth(e.x, e.z).toFixed(1) } }),
@@ -174,7 +204,8 @@ async function main() {
   // Timeline: `lead` s of run-up before frame 0, `surfaceFilm` s on screen at the surface, then Space;
   // the dive (sink s) ends at the route's start, and the route lasts the rest of the film.
   const approach = lead + surfaceFilm
-  const routeLen = Math.ceil(speed * (film - surfaceFilm - sink) + 15)
+  const routeFilm = Number(opt.routeFilm ?? film)
+  const routeLen = Math.ceil(speed * (routeFilm - surfaceFilm - sink) + 15)
   const route = planRoute(w, { from: { x: fx, z: fz }, bearingDeg, length: routeLen, minDepth: Number(opt.minDepth ?? depth + 1.1), kelpClear, hullHalf })
   if (!route) { console.log(JSON.stringify({ error: `no free route of ${routeLen} m from (${fx}, ${fz}) at bearing ${bearingDeg}` })); process.exitCode = 1; return }
   console.error(`route ${route.pts.length} m, ${JSON.stringify(route.params)}, kelp clearance ${route.minKelp.toFixed(1)} m (centre), min depth ${route.minDepth.toFixed(1)} m`)
@@ -186,13 +217,15 @@ async function main() {
   const duration = Math.round((lead + film + 0.5) * 100) / 100
   // Fly, then move the start along the line by how far past (or short of) the route start the dive
   // reached depth, and fly again, until it reaches depth within 1.5 m of the route start.
-  let flown = fly(stage, w, start, { route, surfaceSpeed, speed, depth, sink, approach, duration })
+  const profile = opt.profile ? JSON.parse(String(opt.profile)) as [number, number][] : undefined
+  const pilotExtra = { profile, lead, bedMargin: Number(opt.bedMargin ?? 1.6), minDepth: Number(opt.minUnder ?? 1.4), gain: Number(opt.gain ?? 1) }
+  let flown = fly(stage, w, start, { route, surfaceSpeed, speed, depth, sink, approach, duration, ...pilotExtra })
   for (let i = 0; i < 4; i++) {
     const s = flown.samples.reduce((b, x) => (Math.abs(x.t - (approach + sink)) < Math.abs(b.t - (approach + sink)) ? x : b), flown.samples[0])
     const along = (s.x - fx) * u.x + (s.z - fz) * u.z
     if (Math.abs(along) < 1.5) break
     start.x -= u.x * along; start.z -= u.z * along
-    flown = fly(stage, w, start, { route, surfaceSpeed, speed, depth, sink, approach, duration })
+    flown = fly(stage, w, start, { route, surfaceSpeed, speed, depth, sink, approach, duration, ...pilotExtra })
   }
   const axes = bake(flown.rec, keyStep)
   const input: KeyEvent[] = [{ at: approach, code: 'Space', down: true }, { at: Math.round((approach + 0.1) * 100) / 100, code: 'Space', down: false }]
