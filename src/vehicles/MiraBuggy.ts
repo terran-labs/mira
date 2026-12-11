@@ -30,6 +30,8 @@ import {
 import { applyLava, floatPoints, lavaThickness } from './lava'
 import { gripAt } from './surfaceGrip'
 import type { BuggySkin } from './skins/BuggySkin'
+import { buggyTreadExtent } from './skins/buggyTread'
+import { WheelRenderSupport } from './skins/wheelRenderSupport'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
 import { DEG, UnityBody, lerp, signedAngle, unityEulerAngles } from './unityBody'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from './Vehicle'
@@ -2040,6 +2042,7 @@ export class MiraBuggy extends Vehicle {
   private lastLiqDragVal = -1
   private lastLiqDragExp = 1
   private readonly wheelPos = new THREE.Vector3()
+  private readonly wheelRenderSupport = new WheelRenderSupport()
   private readonly lastWings = [0, 0, 0]
   /** Smoothed hub motor effort per wheel, for the skin's glow and sparks (visual only). */
   readonly motorEffort: number[]
@@ -2106,6 +2109,27 @@ export class MiraBuggy extends Vehicle {
     this.skin.object.updateMatrix()
     out.applyMatrix4(this.skin.object.matrix)
     return true
+  }
+
+  prepareWorldDraw(): void {
+    const skin = this.skin
+    if (this.kind === 'cyber' || !this.skinReady || !skin || !this.object.visible ||
+        this.object.userData.materializing || !this.hitDistance.some(d => d >= 0)) return
+    const support = this.wheelRenderSupport
+    support.setFrame(this.object)
+    const base = this.chassis.wheel.y
+    const tyreScale = this.tyreSize
+    const visualRadius = TYRE_VISUAL_RADIUS * tyreScale
+    const widthScale = 1 + (tyreScale - 1) * TYRE_WIDTH_RATE
+    for (let i = 0; i < this.wheelCount; i++) {
+      const hit = this.hitDistance[i], wheel = this.wheels[i], effect = this.wheelEffects[i]
+      if (hit < 0 || !effect.grounded || !support.setPlane(effect.point, effect.normal)) continue
+      this.wheelPos.set(this.hubX * wheel.side, base + visualRadius - hit, -this.hubZ * wheel.axle)
+      const extent = buggyTreadExtent(support.normal, this.steer[i], this.spin, tyreScale, widthScale)
+      const height = support.height(this.wheelPos, extent)
+      this.wheelPos.y = THREE.MathUtils.clamp(height, base - this.suspensionRange, base + visualRadius)
+      skin.setWheel(i, this.wheelPos, this.steer[i], this.spin)
+    }
   }
 
   override update(dt: number, alpha: number): void {
