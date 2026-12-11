@@ -31,7 +31,8 @@ const bySection = name => align.lines.filter(l => l.section === name)
 const lineAt = (section, i) => { const l = bySection(section)[i]; if (!l || l.start == null) throw new Error(`No timing for ${section} line ${i}`); return l }
 const isLink = l => /mira\s+dot/i.test(l.text)
 
-const segs = map.segments.map(s => ({ ...s, start: s.fromZero ? 0 : lineAt(s.section, s.line).start }))
+// `at` starts a segment at an exact cut time (e.g. a speed change on a sung word mid-line).
+const segs = map.segments.map(s => ({ ...s, start: s.fromZero ? 0 : s.at ?? lineAt(s.section, s.line).start }))
 const end = r2(song.duration)
 const timeline = [], notes = []
 segs.forEach((s, k) => {
