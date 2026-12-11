@@ -37,6 +37,9 @@ export function replayScene(replay, recorded) {
   if (!recorded || typeof recorded !== 'object') throw new Error('The take does not hold the scene it was recorded from')
   const scene = { ...recorded }
   for (const f of DROPPED_FIELDS) delete scene[f]
+  // The time ramp is one choice made two ways (timeScale, or clocks with their own world clock):
+  // a replay that gives either replaces both, so the recording's ramp never clashes with the replay's.
+  if (replay.timeScale !== undefined || replay.clocks !== undefined) { delete scene.timeScale; delete scene.clocks }
   const ignored = []
   for (const [k, v] of Object.entries(replay)) {
     if (k === 'replay') continue

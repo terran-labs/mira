@@ -60,3 +60,16 @@ test('drawn positions are compared over the frames and vehicles both runs have',
   assert.equal(drawnDifference(a, { keys: ['bot5'], positions: [[0, 0, 0]] }), null)
   assert.equal(drawnDifference(null, b), null)
 })
+
+test('a replay with bullet-time clocks replaces a recording made with a time ramp, and the reverse', () => {
+  const ramped = { ...recorded, timeScale: [{ at: 0, scale: 1 }, { at: 2, scale: 0.25 }] }
+  const a = replayScene({ clocks: { world: [[0, 1], [1, 0]], camera: 1 } }, ramped).scene
+  assert.equal(a.timeScale, undefined)
+  assert.doesNotThrow(() => readScene(a))
+  const clocked = { ...recorded, clocks: { world: [[0, 1], [1, 0]] } }
+  const b = replayScene({ timeScale: [{ at: 0, scale: 1 }, { at: 1, scale: 0.5 }] }, clocked).scene
+  assert.equal(b.clocks, undefined)
+  assert.doesNotThrow(() => readScene(b))
+  // Saying nothing about time keeps the recording's.
+  assert.deepEqual(replayScene({ camera: { type: 'free', keys: [] } }, clocked).scene.clocks, clocked.clocks)
+})
