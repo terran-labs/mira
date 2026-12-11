@@ -55,12 +55,9 @@ describe('the retired classic buggy',()=>{
   for(const query of ['','vehicle=buggy-classic','vehicle=buggy','vehicle=buggy-syn3h'])expect(prepareResume(new URLSearchParams(query),storage)?.p,query).toEqual([10,12,20])
   expect(prepareResume(new URLSearchParams('vehicle=jet'),storage)).toBeNull()
  })
- it('ships no unapproved model files: only the shared track pod may live under public/',()=>{
-  // Everything under public/ is copied into the build as is. Retired original models stay source
-  // material in tools/models. Only the shared track pod (8 Dec 2026;
-  // zero-texture invariant held by tests/ops/runtime-assets.test.ts) is permitted under public/.
+ it('ships no model files in public/',()=>{
+  // The deployed build copies public/ verbatim. Authoring references belong in tools/models/.
   const walk=(dir:URL):string[]=>existsSync(dir)?readdirSync(dir,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(new URL(`${e.name}/`,dir)):[new URL(e.name,dir).pathname]):[]
-  const allowed=/\/public\/models\/vehicles\/cyber-wheel-track\.glb$/
-  expect(walk(new URL('public/',root)).filter(f=>/\.(glb|gltf|fbx|obj|blend|bin)$/i.test(f)&&!allowed.test(f))).toEqual([])
+  expect(walk(new URL('public/',root)).filter(f=>/\.(glb|gltf|fbx|obj|blend|bin)$/i.test(f))).toEqual([])
  })
 })

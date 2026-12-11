@@ -137,7 +137,7 @@ export class OmegaWheels {
   private readonly beltPlace: BeltPlace = { y: 0, z: 0, turn: 0 }
   /** The sculpted wheel is a left-hand one (hub face toward -X): right-hand instances turn half round. */
   private mirrored = false
-  /** Shared GLB Mattracks pod handles when mounted in place of the headless fallback links. */
+  /** Shared track pod handles when mounted in place of the headless fallback links. */
   private readonly glbPods: TrackPodHandle[] = []
   private readonly ownedPodGeos: T.BufferGeometry[] = []
   private static readonly X = new T.Vector3(1, 0, 0)
@@ -245,7 +245,7 @@ export class OmegaWheels {
   }
 
   /**
-   * Mount the shared GLB track pod (/models/vehicles/cyber-wheel-track.glb) in place of the
+   * Mount the generated track pod in place of the
    * headless fallback links so Cyber and Omega run identical industrial Mattracks pods with
    * spinning Track_Sprocket and scrolling Track_Belt. Call with showroom detached.
    */
@@ -334,7 +334,9 @@ export class OmegaWheels {
 
   dispose(): { geometries: number; materials: number } {
     for (const mesh of this.meshes) mesh.dispose()
-    for (const geo of this.ownedPodGeos) geo.dispose()
+    // Body materials belong to OmegaBody. Each pod corner retained its own geometry reference.
+    for (const pod of this.glbPods) pod.root.removeFromParent()
+    for (const geo of this.ownedPodGeos) releaseVehicleGeometry(geo)
     this.ownedPodGeos.length = 0
     this.glbPods.length = 0
     return disposeCraft(this.object)

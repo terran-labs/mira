@@ -10,10 +10,9 @@
  *     reflections, subtle interior visibility, ZERO force-field hex).
  *   - Discrete LOD0 / LOD1 / LOD2 registered with registerVehicleDetail (zero DynamicDrawUsage).
  *   - Headless Node environments (no DOM/fetch) fall back to a lightweight procedural stand-in and
- *     tests can also call attachGlbAssets() directly with generated scenes and a local track pod.
+ *     tests can also call attachGlbAssets() directly with generated scenes and the shared track pod.
  */
 import * as T from 'three/webgpu'
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { BuggySkin } from '../skins/BuggySkin'
 import { markReducedShowroomDetail, setRole } from '../skins/showroom'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
@@ -33,7 +32,7 @@ import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { trimTint } from '../skins/trimTint'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
 import {
-  SHARED_TRACK_POD_GLB, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
+  loadTrackPod, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
   mountTrackPodCorner, updateTrackPodScroll, type TrackPodHandle,
 } from '../trackPod'
 
@@ -50,15 +49,6 @@ export function cyberWheelKind(config: number): 'aero' | 'baja' | 'track' {
   if (config === CYBER_CONFIG.tracks) return 'track'
   if (config === CYBER_CONFIG.knobby || config === CYBER_CONFIG.leviathan) return 'baja'
   return 'aero'
-}
-
-let trackPod: Promise<GLTF> | undefined
-
-function loadTrackPod(): Promise<GLTF> {
-  return trackPod ??= new GLTFLoader().loadAsync(SHARED_TRACK_POD_GLB).catch(error => {
-    trackPod = undefined
-    throw error
-  })
 }
 
 /**
@@ -332,7 +322,7 @@ export class CyberSkin implements BuggySkin {
         config === CYBER_CONFIG.tracks ? loadTrackPod() : null,
       ]).then(([[base, delta, wheels], pod]) => {
         if (this.disposed) return
-        const wheelScene = pod?.scene ?? wheels
+        const wheelScene = pod ?? wheels
         if (!wheelScene) throw new Error('Cyber configuration is missing its running gear')
         this.attachGlbAssets(base, wheelScene, delta)
       })
