@@ -136,6 +136,12 @@ same downbeats as the cuts.
   band instead: give the sky of the closing shot, from the top of the frame to its horizon
   (`[0, 0.74]` where the meadow line is 74% of the way down), since every shot puts its horizon
   somewhere else. Per format (`{ "16x9": [0, 0.74] }`) or one for both; `raise` applies only without it.
+  **Credits' place**: `end.credits: { "y": 0.89, "layout": "left" }` moves the mark and the credit:
+  `y` is the height of their foot as a share of the frame's (it may be below the safe area, on the
+  grass under a horizon), `layout` is `corners`, `left`, `right` (both at one side, where a subject
+  fills the other corner) or `stacked`. Band and credits are both set per format when the wide and
+  tall crops of a shot differ, as they do: `"band": { "16x9": [0, 0.74], "9x16": [0, 0.84] }`,
+  `"credits": { "9x16": { "y": 0.89 } }`.
   **Domain**: `end.domainStyle` dresses the domain. All take their colours from the lobby's planet
   card (`src/ui/galaxy/planet-tooltip.css`) and the planets' swatches (`src/world/planetRecipes.ts`),
   and the colours drift slowly: `pastel` (the owner's choice, 11 December 2026, and the default: no
@@ -174,7 +180,7 @@ same downbeats as the cuts.
   line sets smaller, down to three quarters.
 - **Placement**: `anchor` is one of top-left, top, top-right, left, center, right, bottom-left,
   bottom, bottom-right, inside the safe area (6% at 16:9; at 9:16 clear of the top 210 px, bottom
-  320 px and right 120 px of 1080x1920, as the edit's own titles). `avoid` is a rectangle
+  fifth and right 120 px of 1080x1920, where a phone's own buttons and captions sit). `avoid` is a rectangle
   `[x, y, width, height]` as a share of the frame (0 to 1) that the words must keep off, per
   format or one for both: take it from the clip manifest's subject position, or around the 9:16
   crop centre. If the asked anchor covers it, the words go to the first anchor that keeps clear

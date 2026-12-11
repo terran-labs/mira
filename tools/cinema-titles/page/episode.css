@@ -2,14 +2,16 @@
    closing card. Type is the game's own: Barlow and Barlow Condensed (public/fonts, SIL OFL). Ink is
    the interface's (#f4f4f4). Sizes are in --u: 1% of a 16:9 frame's width, larger in portrait so a
    line reads on a phone. The safe areas are the editor's (tools/cinema-edit, lib/titles.mjs): 6%
-   at 16:9; at 9:16 clear of the top 210 px, the bottom 320 px and the right 120 px of 1080x1920. */
+   at 16:9; at 9:16 clear of the top 210 px, the bottom fifth (384 px; 320 px until 11 December 2026) and the
+   right 120 px of 1080x1920. */
 html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
 body { --u: min(1vw, 1.7778vh); --ink: #f4f4f4; color: var(--ink); font-family: 'Barlow', sans-serif; -webkit-font-smoothing: antialiased; }
 body.portrait { --u: 1.75vw; }
 #stage { position: absolute; inset: 0; }
 
 .item { position: absolute; inset: 6%; display: flex; flex-direction: column; visibility: hidden; }
-body.portrait .item { inset: 10.94% 11.11% 16.67% 6%; }
+/* At 9:16 words keep out of the top 210 px, the bottom fifth and the right 120 px of 1080x1920, where a phone's own buttons and captions sit. */
+body.portrait .item { inset: 10.94% 11.11% 20% 6%; }
 .block { position: relative; display: flex; flex-direction: column; max-width: 76%; }
 body.portrait .block { max-width: 100%; }
 .item[data-anchor$='left'] .block, .item[data-anchor='left'] .block { align-items: flex-start; }
@@ -42,7 +44,9 @@ body.portrait .block { max-width: 100%; }
 /* Without its sentence (opening.sentence: false) the opening is the wordmark and the marker beneath it. */
 .opening.bare .wm { width: calc(var(--u) * 20); margin-bottom: 0; }
 .opening.bare .marker { margin-top: calc(var(--u) * 1.5); font-size: calc(var(--u) * 2.5); letter-spacing: .2em; margin-right: -.2em; }
-body.portrait .opening.bare .marker { font-size: calc(var(--u) * 2.6); }
+body.portrait .opening .wm { width: calc(var(--u) * 22); }
+body.portrait .opening.bare .wm { width: calc(var(--u) * 25); }
+body.portrait .opening.bare .marker { font-size: calc(var(--u) * 2.9); margin-top: calc(var(--u) * 1.8); }
 .opening .line { font-size: calc(var(--u) * 6.6); line-height: .98; }
 .opening.long .line { font-size: calc(var(--u) * 4.8); line-height: 1.02; }
 .label .line, .lyric .line { font-size: calc(var(--u) * 4.9); line-height: 1.0; }
@@ -165,7 +169,7 @@ body.portrait .end .domain:is(.underline, .globe-only, .pastel) { font-size: cal
 /* The credits on the closing card (the owner, 10 and 11 December 2026): his falcon with the AF
    letters lower left, "An Aubrey Falconer project" lower right, in sentence case and Barlow as his
    site sets his name, on one baseline at the foot of the safe area (at 9:16 that is above the
-   bottom 320 px). Quieter than the centre: smaller, and both in one gray, --credit-ink: the mark
+   bottom fifth) unless the episode's end.credits puts them elsewhere. Quieter than the centre: smaller, and both in one gray, --credit-ink: the mark
    is painted in it through the owner's file as a mask, the words are set in it, so the two cannot
    differ. The whole mark is about the size the falcon alone was. */
 .end .credits { --credit-ink: rgb(244 244 244 / .58); position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: last baseline; opacity: 0; }
@@ -175,6 +179,9 @@ body.portrait .end .domain:is(.underline, .globe-only, .pastel) { font-size: cal
 .end .credit { font-weight: 500; font-size: calc(var(--u) * 1.55); letter-spacing: .01em; line-height: 1; color: var(--credit-ink); }
 body.portrait .end .credits .logo { height: calc(var(--u) * 2.9); }
 body.portrait .end .credit { font-size: calc(var(--u) * 2.0); }
+/* end.credits can put both at one side, a gap apart (layout: left or right), where a subject fills the other corner. */
+.end .credits.left { justify-content: flex-start; gap: calc(var(--u) * 1.6); }
+.end .credits.right { justify-content: flex-end; gap: calc(var(--u) * 1.6); }
 .end .credits.stacked { flex-direction: column; align-items: center; justify-content: flex-end; gap: calc(var(--u) * 1.0); }
 
 /* The fast route's layers (episode.js poseLayer): `base` is everything but the closing card's

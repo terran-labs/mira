@@ -235,6 +235,8 @@ export function episodeItems(ep, copy, grid, format, lyrics = null) {
       // Or centred in a band of the frame, [top, bottom] as shares of its height: the sky down to the
       // horizon of the closing shot, which every shot puts somewhere else. Per format or for both.
       band: ((v) => (Array.isArray(v) ? v : v?.[format.name]) ?? null)(e.band),
+      // Where the mark and the credit stand, per format or for both: { y, layout } (README.md).
+      creditsAt: ((v) => (v && (v['16x9'] || v['9x16']) ? v[format.name] : v) ?? null)(e.credits),
       // The credit, quiet in the lower right (the logo, lower left, is added by episode.mjs). The
       // only place a name appears. end.credit: false leaves it off.
       credit: e.credit === false ? null : (e.credit ?? copy.credit ?? null) })

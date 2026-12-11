@@ -277,11 +277,17 @@ function unorphan(it, maxRows) {
 function fitCredits(it) {
   it.box.style.visibility = 'visible'
   const row = it.credits, [mark, credit] = row.children
+  // Where the episode puts them (end.credits): `y`, the height of their foot as a share of the
+  // frame's (it may be below the safe area, on the grass under a horizon), and `layout`: corners,
+  // left, right or stacked. Without a layout they take the corners, or stack when they must.
+  const at = it.item.creditsAt ?? {}
+  if (Number.isFinite(at.y)) row.style.bottom = `${(it.box.getBoundingClientRect().bottom - at.y * innerHeight).toFixed(1)}px`
+  if (at.layout && at.layout !== 'corners') row.classList.add(at.layout)
   const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
   const block = it.block.getBoundingClientRect()
   const tight = mark.getBoundingClientRect().width + credit.getBoundingClientRect().width + 0.06 * row.getBoundingClientRect().width > row.getBoundingClientRect().width
-  if (tight || hit(row.getBoundingClientRect(), block)) row.classList.add('stacked')
-  it.creditsLayout = row.classList.contains('stacked') ? 'stacked' : 'corners'
+  if (!at.layout && (tight || hit(row.getBoundingClientRect(), block))) row.classList.add('stacked')
+  it.creditsLayout = ['stacked', 'left', 'right'].find((c) => row.classList.contains(c)) ?? 'corners'
   it.creditsClear = !hit(row.getBoundingClientRect(), block)
   it.box.style.visibility = 'hidden'
 }

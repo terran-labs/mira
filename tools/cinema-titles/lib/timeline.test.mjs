@@ -105,6 +105,11 @@ test('captions carry no ellipsis; the opening sentence and the closing band are 
   assert.deepEqual(bare[1].band, [0, 0.74])
   const plain = episodeItems({ duration: 20, opening: { in: 0, out: 2 }, end: { in: 10, band: { '9x16': [0, 0.6] } } }, copy, g, { name: '16x9' })
   assert.equal(plain[0].words.length, 2); assert.equal(plain[1].band, null)
+  // The horizon and the subject differ between the wide and tall crops of one shot: band and credits are set per format.
+  const tall = episodeItems({ duration: 20, opening: false, end: { in: 10, band: { '16x9': [0, 0.74], '9x16': [0, 0.84] }, credits: { '9x16': { y: 0.89 } } } }, copy, g, { name: '9x16' })
+  assert.deepEqual(tall[0].band, [0, 0.84]); assert.deepEqual(tall[0].creditsAt, { y: 0.89 })
+  assert.equal(episodeItems({ duration: 20, opening: false, end: { in: 10, credits: { '9x16': { y: 0.89 } } } }, copy, g, { name: '16x9' })[0].creditsAt, null)
+  assert.deepEqual(episodeItems({ duration: 20, opening: false, end: { in: 10, credits: { layout: 'left' } } }, copy, g, { name: '16x9' })[0].creditsAt, { layout: 'left' })
 })
 
 // Bug caught: a long sung line set small in the narrow 9:16 frame; or its halves on screen together.
