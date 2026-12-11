@@ -7,6 +7,9 @@
     "seed": 7,
     "params": {
       "bots.count": 0
+    },
+    "query": {
+      "weather": "0"
     }
   },
   "timeOfDay": 13.8,
