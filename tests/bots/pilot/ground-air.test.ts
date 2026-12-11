@@ -59,3 +59,25 @@ it('allows normal recovery for a buggy lying on its roof with no wheel contact',
     expect(status.flipped).toBe(true)
   } finally { w.free() }
 })
+
+it('keeps countering pitch on the first airborne step after a hard contact', () => {
+  const w = testWorld(() => 0, 80)
+  try {
+    const v = new MiraBuggy(w.game, w.terrain, new THREE.Vector3(0, 6, 0))
+    v.botDriven = true; v.isLocal = false
+    const pilot = createPilot(v, w.terrain)!
+    const goal = { x: 0, z: -30, speed: 10 }
+    // Feed the pilot the observations from descent, a brief wheel contact and the upward kick.
+    // The ordinary takeoff grace must not give the Buggy a positive pedal during that kick.
+    v.body.setLinvel({ x: 0, y: -20, z: -10 }, true)
+    for (let i = 0; i < 10; i++) pilot.drive(goal, v.input, FIXED_DT)
+    v.wheelsGrounded = 4
+    v.body.setLinvel({ x: 0, y: 5, z: -10 }, true)
+    v.body.setAngvel({ x: 2, y: 0, z: 0 }, true)
+    pilot.drive(goal, v.input, FIXED_DT)
+    expect(v.input.y).toBe(0)
+    v.wheelsGrounded = 0
+    pilot.drive(goal, v.input, FIXED_DT)
+    expect(v.input.y).toBeLessThan(0)
+  } finally { w.free() }
+})
