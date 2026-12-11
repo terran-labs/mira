@@ -77,13 +77,13 @@ function cardShadow(node, em, ink = 1) {
  * the baseline, so 24 units are 0.7 em and a stroke of 3.2 units is about a stem of Barlow
  * Semibold. `after` puts it behind the name ("Mira.cc" then an arrow); `fill` marks a solid shape;
  * `ink` is whether it is white or carries the lettering's pastel run when end.domainIconInk does
- * not say.
+ * not say. The owner chose the chain link, in the run (11 December 2026): it is the default.
  */
 const DOMAIN_ICONS = {
   // A globe: a circle, its equator and one meridian.
   globe: { ink: 'white', stroke: 2.7, paths: ['M12 1.8a10.2 10.2 0 1 0 0 20.4a10.2 10.2 0 1 0 0-20.4z', 'M1.8 12h20.4', 'M12 1.8c3 2.9 4.5 6.3 4.5 10.2s-1.5 7.3-4.5 10.2c-3-2.9-4.5-6.3-4.5-10.2s1.5-7.3 4.5-10.2z'] },
   // A chain link: two open links facing each other and the bar that joins them, tilted.
-  link: { ink: 'white', stroke: 3.5, turn: 'rotate(-45 12 12) translate(12 12) scale(.88) translate(-12 -12)', paths: ['M9.4 6.2H8a5.8 5.8 0 0 0 0 11.6h1.4', 'M14.6 6.2H16a5.8 5.8 0 0 1 0 11.6h-1.4', 'M8.7 12h6.6'] },
+  link: { ink: 'pastel', stroke: 3.5, turn: 'rotate(-45 12 12) translate(12 12) scale(.88) translate(-12 -12)', paths: ['M9.4 6.2H8a5.8 5.8 0 0 0 0 11.6h1.4', 'M14.6 6.2H16a5.8 5.8 0 0 1 0 11.6h-1.4', 'M8.7 12h6.6'] },
   // An arrow leaving a rounded square, up and to the right.
   external: { ink: 'white', stroke: 3.1, paths: ['M10.5 5.5H6.2A3.2 3.2 0 0 0 3 8.7v9.1A3.2 3.2 0 0 0 6.2 21h9.1a3.2 3.2 0 0 0 3.2-3.2v-4.3', 'M11.5 12.5L21 3', 'M14.3 3H21v6.7'] },
   // A plain arrow up and to the right, after the name.
@@ -296,10 +296,12 @@ function shadeCard(it) {
   cardShadow(it.domain, type(it.domain), it.domainStyle.startsWith('glass') ? GLASS_ALPHA : 1)
   if (DOMAIN_STYLES[it.domainStyle] === 'pill') cardShadow(it.label, type(it.domain))
   // The owner's mark and the credit carry no shadow (his choice, 11 December 2026).
-  // An icon in the lettering's run takes it from where the icon stands, so the run is unbroken.
-  if (it.icon) it.icon.style.setProperty('--icon-dx', `${(it.icon.getBoundingClientRect().left - it.name.getBoundingClientRect().left).toFixed(2)}px`)
+  // One run of colour through the icon and the lettering (the owner, 11 December 2026): each takes
+  // it from where it stands in the label, so whichever comes first starts the run and the other carries it on.
+  const left = it.label.getBoundingClientRect().left
+  for (const part of [it.icon, it.name]) if (part) part.style.setProperty('--run-dx', `${(part.getBoundingClientRect().left - left).toFixed(2)}px`)
   // The colour run is 1.7 times the domain's width, so over half the spectrum shows at any moment.
-  it.runWidth = 1.7 * it.domain.getBoundingClientRect().width
+  it.runWidth = 1.7 * it.label.getBoundingClientRect().width
   it.domain.style.setProperty('--run-width', `${it.runWidth}px`)
   it.box.style.visibility = 'hidden'
 }
@@ -323,7 +325,7 @@ function buildEpisode(model) {
       const small = el('div', 'small'); it.small = small; smallLine(small, item.small)
       const style = item.domainStyle ?? 'pastel'
       if (!DOMAIN_STYLES[style]) throw new Error(`end.domainStyle "${style}": one of ${Object.keys(DOMAIN_STYLES).join(', ')}`)
-      const iconName = item.domainIcon ?? 'globe'
+      const iconName = item.domainIcon ?? 'link'
       if (!(iconName in DOMAIN_ICONS)) throw new Error(`end.domainIcon "${iconName}": one of ${Object.keys(DOMAIN_ICONS).join(', ')}`)
       if (item.domainIconInk && !['white', 'pastel'].includes(item.domainIconInk)) throw new Error(`end.domainIconInk "${item.domainIconInk}": white or pastel`)
       const domain = el('div', `domain ${style === 'globe' ? 'globe-only' : style}`), label = el('span', 'label'), name = el('span', 'name', item.url)

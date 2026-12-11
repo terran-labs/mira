@@ -95,11 +95,12 @@ same downbeats as the cuts.
   which he found too much).
   **Icon**: `end.domainIcon` is the mark that says the domain is an address, drawn as paths in
   `page/episode.js`, one capital tall on the baseline with strokes about as heavy as the
-  lettering's stems: `globe` (the default until the owner picks), `link` (a chain link),
+  lettering's stems: `link` (a chain link, the owner's choice and the default), `globe`,
   `external` (an arrow leaving a rounded square), `arrow` (a plain up-right arrow after the name),
   `cursor` (a mouse pointer after the name), `window` (a browser window), `none`.
-  `end.domainIconInk` is `white` or `pastel` (the lettering's own run, carried on); each icon has
-  its own default: the two that follow the name are pastel, the rest white.
+  `end.domainIconInk` is `white` or `pastel` (one run of colour through the icon and the lettering,
+  whichever comes first starting it); the link and the two that follow the name are pastel unless
+  it says otherwise, the rest white.
   **Shadow**: every element of the card's centre carries one shadow, `CARD_SHADOW` in
   `page/episode.js`, scaled to the element's size; nothing there sets another. The mark and the
   credit at the foot carry none (the owner, 11 December 2026).

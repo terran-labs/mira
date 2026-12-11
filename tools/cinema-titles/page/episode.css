@@ -97,14 +97,15 @@ body.portrait .end .small { font-size: calc(var(--u) * 2.2); }
   position: relative; box-sizing: border-box; margin-top: calc(var(--u) * 2.3);
   font-weight: 600; font-size: calc(var(--u) * 3.0); letter-spacing: .02em; line-height: 1; color: #fff; opacity: 0;
 }
-.end .domain .label { position: relative; z-index: 1; display: flex; align-items: baseline; gap: .3em; white-space: nowrap; }
+.end .domain .label { position: relative; z-index: 1; display: flex; align-items: baseline; gap: .2em; white-space: nowrap; }
 .end .domain .label.after { gap: .2em; }
 /* The icon that says "this is an address" (end.domainIcon): one capital tall, standing on the
    baseline. Its drawing is a mask made by episode.js; its colour is this background, white or the
-   lettering's pastel run carried on from where the icon stands. */
+   lettering's pastel run: one run through icon and lettering, each taking it from where it stands
+   in the label (--run-dx, set by episode.js). */
 .end .domain .icon { flex: none; width: .7em; height: .7em; background: #fff;
   -webkit-mask: var(--icon) center / 100% 100% no-repeat; mask: var(--icon) center / 100% 100% no-repeat; }
-.end .domain .icon.pastel { background: var(--run-pastel) calc(var(--run-x, 0px) - var(--icon-dx, 0px)) 0 / var(--run-width, 200%) 100% repeat-x; }
+.end .domain .icon.pastel { background: var(--run-pastel) calc(var(--run-x, 0px) - var(--run-dx, 0px)) 0 / var(--run-width, 200%) 100% repeat-x; }
 body.portrait .end .domain { font-size: calc(var(--u) * 3.4); }
 
 /* The three pills share a shape. */
@@ -134,7 +135,7 @@ body.portrait .end .domain { font-size: calc(var(--u) * 3.4); }
 
 /* pastel, the owner's choice (11 December 2026): no pill; the lettering filled with a pale run. */
 .end .domain.pastel .name { color: transparent; -webkit-background-clip: text; background-clip: text;
-  background-image: var(--run-pastel); background-size: var(--run-width, 200%) 100%; background-position: var(--run-x, 0px) 0; background-repeat: repeat-x; }
+  background-image: var(--run-pastel); background-size: var(--run-width, 200%) 100%; background-position: calc(var(--run-x, 0px) - var(--run-dx, 0px)) 0; background-repeat: repeat-x; }
 
 /* The lettering stands a little larger without a pill round it. */
 .end .domain:is(.underline, .globe-only, .pastel) { font-size: calc(var(--u) * 3.3); }
