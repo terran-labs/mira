@@ -129,5 +129,72 @@
     "blackMaxSeconds": 0.5,
     "silenceMaxSeconds": 1.0,
     "silenceFloorDb": -50
-  }
+  },
+  "vertical": [
+    {
+      "id": "vertical-1080x1920",
+      "file": "long-vertical-vertical-1080x1920p60.mp4",
+      "width": 1080,
+      "height": 1920,
+      "fps": 60,
+      "video": {
+        "codec": "libx264",
+        "crf": 16,
+        "preset": "slow",
+        "maxrate": "25M",
+        "bufsize": "50M",
+        "profile": "high",
+        "pixFmt": "yuv420p"
+      },
+      "audio": {
+        "codec": "aac",
+        "bitrate": "320k"
+      },
+      "grain": false
+    },
+    {
+      "id": "vertical-2160x3840",
+      "file": "long-vertical-vertical-2160x3840p60.mp4",
+      "width": 2160,
+      "height": 3840,
+      "fps": 60,
+      "video": {
+        "codec": "hevc_videotoolbox",
+        "bitrate": "45M",
+        "profile": "main10",
+        "pixFmt": "p010le",
+        "tag": "hvc1"
+      },
+      "audio": {
+        "codec": "aac",
+        "bitrate": "320k"
+      },
+      "grain": false
+    },
+    {
+      "id": "review-proxy",
+      "file": "long-vertical-review-540x960.mp4",
+      "width": 540,
+      "height": 960,
+      "fps": 30,
+      "grain": false,
+      "video": {
+        "codec": "libx264",
+        "crf": 26,
+        "preset": "veryfast",
+        "pixFmt": "yuv420p"
+      },
+      "audio": {
+        "codec": "aac",
+        "bitrate": "128k"
+      }
+    },
+    {
+      "id": "poster",
+      "kind": "poster",
+      "from": "vertical-2160x3840",
+      "file": "long-vertical-poster-1080x1920.jpg"
+    }
+  ],
+  "archive43": []
 }

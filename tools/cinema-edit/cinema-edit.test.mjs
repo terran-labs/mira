@@ -5,7 +5,10 @@
 // paths); a test that needs resvg, ffmpeg, the venv or media belongs in another file outside that glob.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { normaliseEdit, planCut, planManual } from './lib/plan.mjs'
+import { normaliseEdit, planCut, planManual, manifestCropCentre, FORMATS } from './lib/plan.mjs'
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join as pjoin } from 'node:path'
 import { buildRequest, fitStructure, parseMultipart, loadBrief, SECTION_MS, MAX_TRACK_MS } from './lib/elevenlabs.mjs'
 import { isoWeek, rangeText } from './lib/paths.mjs'
 
@@ -135,4 +138,25 @@ test('a hand cut that needs more footage than a clip has is refused', () => {
   assert.throws(() => planManual(e.cuts.long, tenSeconds(e)), /needs 0.20 s of footage before in 0.1/)
   const short = new Map([...e.shots.values()].map(s => [s.clipPath, 3]))
   assert.throws(() => planManual(manualEdit().cuts.long, short), /not enough footage/)
+})
+
+test('a clip manifest gives the 9:16 crop centre, in pixels or shares, and nothing else is guessed', () => {
+  const d = mkdtempSync(pjoin(tmpdir(), 'cinema-edit-'))
+  try {
+    writeFileSync(pjoin(d, 'a.json'), JSON.stringify({ width: 3840, crops: { '16x9': { x: 0, y: 360, w: 3840, h: 2160 }, '9x16': { x: 1500, y: 0, w: 1620, h: 2880 } } }))
+    assert.ok(Math.abs(manifestCropCentre(pjoin(d, 'a.mov')) - (1500 + 810) / 3840) < 1e-9)
+    writeFileSync(pjoin(d, 'b.json'), JSON.stringify({ framing: { vertical: { cx: 0.62 } } }))
+    assert.equal(manifestCropCentre(pjoin(d, 'b.mov')), 0.62)
+    writeFileSync(pjoin(d, 'c.json'), JSON.stringify({ crops: { '16x9': { x: 0, w: 3840 } } }))
+    assert.equal(manifestCropCentre(pjoin(d, 'c.mov')), null)
+    assert.equal(manifestCropCentre(pjoin(d, 'missing.mov')), null)
+  } finally { rmSync(d, { recursive: true, force: true }) }
+})
+
+test('the full vertical and the 4:3 archive are cut shapes with their own deliveries', () => {
+  assert.deepEqual([FORMATS.vertical.width, FORMATS.vertical.height, FORMATS.vertical.aspect], [2160, 3840, '9:16'])
+  assert.deepEqual([FORMATS.archive43.width, FORMATS.archive43.height], [3840, 2880])
+  const presets = JSON.parse(readFileSync(new URL('./presets/export.json', import.meta.url), 'utf8'))
+  assert.deepEqual(presets.vertical.filter(p => p.kind !== 'poster').map(p => `${p.width}x${p.height}`), ['1080x1920', '2160x3840', '540x960'])
+  assert.deepEqual(presets.archive43, [])
 })

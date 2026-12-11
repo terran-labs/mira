@@ -12,7 +12,7 @@
 // Then: node tools/cinema-titles/episode.mjs --episode <week>/titles/<name>/episode.json
 //         --media <media> --out <week>/titles/<name> --formats 16x9 --preview-only
 // which composites the titles over our cut at 1280x720 (no 4K overlays needed for a preview).
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { weekPaths, isoWeek, cinemaDir } from '../lib/paths.mjs'
 import { probe } from '../lib/ff.mjs'
@@ -33,12 +33,15 @@ const bar = 240 / brief.tempo
 let from = 0
 const sheet = []
 const sung = []
-for (const s of brief.structure) {
-  const a = from * bar, b = (from + s.bars) * bar
-  from += s.bars
-  if (!(s.lines ?? []).length || s.name === 'close') continue
+// A generated song has sections of whole bars; an edited (inpainted) one has chunks of seconds, so its
+// sections come from the word alignment instead (each section from its first word to its last).
+const sections = brief.structure.every(s => s.bars)
+  ? brief.structure.map(s => { const a = from * bar; from += s.bars; return { name: s.name, a, b: from * bar, lines: s.lines ?? [] } })
+  : [...new Set(align.lines.map(l => l.section))].map(name => { const ls = align.lines.filter(l => l.section === name); return { name, a: ls.find(l => l.start != null)?.start ?? 0, b: Math.max(...ls.map(l => l.end ?? 0)), lines: ls.map(l => l.text) } })
+for (const s of sections) {
+  if (!s.lines.length || s.name === 'close') continue
   sung.push(s.name)
-  sheet.push(`[${s.name}] ${a.toFixed(2)} to ${b.toFixed(2)} s\n${s.lines.join('\n')}\n`)
+  sheet.push(`[${s.name}] ${s.a.toFixed(2)} to ${s.b.toFixed(2)} s\n${s.lines.join('\n')}\n`)
 }
 const lyricsFile = join(dir, `${name}.titles-lyrics.txt`)
 writeFileSync(lyricsFile, sheet.join('\n'))
@@ -64,7 +67,8 @@ const episode = {
   opening: { in: { bar: 1 }, out: Math.round((firstSung - 0.8) * 100) / 100, anchor: 'top', ...openingPlace },
   lyrics: {
     text: rel(lyricsFile),
-    timings: `${archive}/response.json`,
+    // An edited song's reply times only its new chunks; merged-response.json adds the kept spans' words.
+    timings: existsSync(join(paths.root, archive, 'merged-response.json')) ? `${archive}/merged-response.json` : `${archive}/response.json`,
     offset: 0,
     sections: sung,
     // Subjects sit near the middle of most of this week's shots; keep the words below them.

@@ -6,6 +6,7 @@ import { ffmpeg, probe, sec } from './ff.mjs'
 import { grainFilter } from './look.mjs'
 import { renderPlanTitles } from './titles.mjs'
 import { measure } from './audio.mjs'
+import { resolveMedia } from './paths.mjs'
 
 function videoArgs(v) {
   const a = ['-c:v', v.codec]
@@ -18,17 +19,25 @@ function videoArgs(v) {
 }
 
 /** Encode one video delivery. Returns its path. */
-export async function encodeDelivery(preset, plan, master, mixWav, titleCards, look, outDir) {
+export async function encodeDelivery(preset, plan, master, mixWav, titleCards, look, outDir, overlayFile = null) {
   const { width: W, height: H, fps } = preset
   const tenBit = /p010|10le/.test(preset.video.pixFmt)
   const inputs = ['-i', master, '-i', mixWav]
+  // A full-length alpha overlay from the series title renderer (tools/cinema-titles), laid from frame 0.
+  if (overlayFile) inputs.push('-i', overlayFile)
   const chain = [`[0:v]scale=${W}:${H}:flags=lanczos:in_range=tv:out_range=tv,fps=${fps},format=${tenBit ? 'yuv420p10le' : 'yuv420p'}`]
   const grain = preset.grain === false ? '' : grainFilter(look, W)
   if (grain) chain[0] += `,${grain}`
   chain[0] += '[b0]'
   let cur = 'b0'
+  if (overlayFile) {
+    chain.push(`[2:v]scale=${W}:${H}:flags=lanczos,fps=${fps},format=yuva444p10le,setpts=PTS-STARTPTS[ov]`)
+    chain.push(`[b0][ov]overlay=eof_action=pass:format=${tenBit ? 'yuv420p10' : 'yuv420'}[ovd]`)
+    cur = 'ovd'
+  }
+  const first = overlayFile ? 3 : 2
   titleCards.forEach((c, k) => {
-    const idx = k + 2, dur = c.end - c.start
+    const idx = k + first, dur = c.end - c.start
     inputs.push('-loop', '1', '-framerate', String(fps), '-t', sec(dur), '-i', c.file)
     chain.push(`[${idx}:v]format=rgba,fade=t=in:st=0:d=${sec(c.fade)}:alpha=1,fade=t=out:st=${sec(Math.max(0, dur - c.fade))}:d=${sec(c.fade)}:alpha=1,setpts=PTS-STARTPTS+${sec(c.start)}/TB[t${k}]`)
     chain.push(`[${cur}][t${k}]overlay=eof_action=pass:format=${tenBit ? 'yuv420p10' : 'yuv420'}[o${k}]`)
@@ -46,10 +55,14 @@ export async function encodeDelivery(preset, plan, master, mixWav, titleCards, l
 /** Render titles for every video preset size, encode every delivery and the poster. */
 export async function deliver(plan, presets, master, mixWav, copy, look, dirs) {
   const done = {}
+  // plan.overlay: { "16x9": file, "9x16": file } (week-relative), the renderer's alpha overlays. When the
+  // cut's shape has one, it replaces this tool's own title cards in every delivery of the cut.
+  const shape = plan.format.height > plan.format.width ? '9x16' : '16x9'
+  const overlayFile = plan.overlay?.[shape] ? resolveMedia(plan.overlay[shape], dirs.root) : null
   for (const p of presets.filter(p => p.kind !== 'poster')) {
-    const cards = await renderPlanTitles(plan, p.width, p.height, copy, join(dirs.work, `${plan.cut}-titles-${p.width}x${p.height}`))
+    const cards = overlayFile ? [] : await renderPlanTitles(plan, p.width, p.height, copy, join(dirs.work, `${plan.cut}-titles-${p.width}x${p.height}`))
     const t0 = Date.now()
-    done[p.id] = { file: await encodeDelivery(p, plan, master, mixWav, cards, look, dirs.out), seconds: (Date.now() - t0) / 1000, preset: p }
+    done[p.id] = { file: await encodeDelivery(p, plan, master, mixWav, cards, look, dirs.out, overlayFile), seconds: (Date.now() - t0) / 1000, preset: p }
     console.log(`  ${p.id}: ${done[p.id].file} (${done[p.id].seconds.toFixed(0)} s)`)
   }
   for (const p of presets.filter(p => p.kind === 'poster')) {

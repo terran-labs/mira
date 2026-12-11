@@ -144,7 +144,7 @@ for (const plan of Object.values(plans)) {
   } else {
     console.log(`\n${name}: rendering ${plan.segments.length} segments at ${plan.format.width}x${plan.format.height}p${plan.format.fps}`)
     files = await timed(`${name} segments`, () => pool(plan.segments, jobs, (seg, k) =>
-      renderSegment(seg, plan, seg.card ? null : clipInfo.get(name === 'teaser' && seg.shot.verticalPath ? seg.shot.verticalPath : seg.shot.clipPath), look, lut, segmentFile(paths.work, plan, k), { gameAudio: edit.gameAudio?.enabled })))
+      renderSegment(seg, plan, seg.card ? null : clipInfo.get(plan.format.aspect === '9:16' && seg.shot.verticalPath ? seg.shot.verticalPath : seg.shot.clipPath), look, lut, segmentFile(paths.work, plan, k), { gameAudio: edit.gameAudio?.enabled })))
     picture = join(paths.work, `${name}-picture.mov`)
     await timed(`${name} join`, () => joinSegments(plan, files, picture))
     mixed = await timed(`${name} mix`, () => mix(plan, music.wav, picture, mixWav, { gameAudio: edit.gameAudio }))

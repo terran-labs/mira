@@ -13,10 +13,42 @@
 // 4. Transitions sit centred on their cut: a dissolve or a dip borrows half its length from each side.
 // 5. The last `endCard` seconds are a black card with the wordmark and the play link.
 import { resolveMedia } from './paths.mjs'
+import { existsSync, readFileSync } from 'node:fs'
 
 export const FORMATS = {
   long: { width: 3840, height: 2160, fps: 60, aspect: '16:9' },
   teaser: { width: 2160, height: 3840, fps: 60, aspect: '9:16' },
+  // The whole long cut again at 9:16 (native vertical clips where a shot has one, else a crop of the
+  // master at the shot's crop centre), and an untitled 4:3 archive of the cut from 4:3 masters.
+  vertical: { width: 2160, height: 3840, fps: 60, aspect: '9:16' },
+  archive43: { width: 3840, height: 2880, fps: 60, aspect: '4:3' },
+}
+
+/**
+ * The 9:16 crop centre a clip's manifest records (the capture tool writes <clip>.json beside it).
+ * Accepts any object under a key naming 9:16 ("9x16", "9:16", "vertical") with x and w (and the frame
+ * width when they are pixels), or a centre cx. Returns a share of the frame width, or null.
+ */
+export function manifestCropCentre(clipPath) {
+  const f = clipPath.replace(/\.[^.]+$/, '.json')
+  if (!existsSync(f)) return null
+  let j
+  try { j = JSON.parse(readFileSync(f, 'utf8')) } catch { return null }
+  const width = j.width ?? j.output?.width ?? j.frame?.width
+  const seen = new Set()
+  const walk = (o, keyHit) => {
+    if (!o || typeof o !== 'object' || seen.has(o)) return null
+    seen.add(o)
+    if (keyHit) {
+      if (typeof o.cx === 'number') return o.cx > 1 && width ? o.cx / width : o.cx
+      if (typeof o.x === 'number' && typeof o.w === 'number') { const c = o.x + o.w / 2; return c > 1 ? (width ? c / width : null) : c }
+      if (typeof o.x === 'number' && typeof o.width === 'number') { const c = o.x + o.width / 2; return c > 1 ? (width ? c / width : null) : c }
+    }
+    for (const [k, v] of Object.entries(o)) { const r = walk(v, /9\s*[x:]\s*16|vertical/i.test(k)); if (r != null) return r }
+    return null
+  }
+  const c = walk(j, false)
+  return c != null && c >= 0 && c <= 1 ? c : null
 }
 
 const DEFAULTS = {
@@ -37,7 +69,9 @@ export function normaliseEdit(edit, weekRoot) {
     if (!s?.id) errors.push(`${where}: needs an id`)
     if (!s?.clip) errors.push(`${where}: needs a clip`)
     if (shots.has(s.id)) errors.push(`${where}: duplicate id`)
-    const shot = { speed: 1, transition: 'cut', crop: 0.5, ...s }
+    const shot = { speed: 1, transition: 'cut', ...s }
+    // Without a crop in the edit, use the 9:16 crop centre the clip's manifest records, else the middle.
+    if (shot.crop == null) shot.crop = (s?.clip && manifestCropCentre(resolveMedia(s.clip, weekRoot))) ?? 0.5
     if (!(shot.speed > 0)) errors.push(`${where}: speed must be above 0`)
     if (!TRANSITIONS.includes(shot.transition)) errors.push(`${where}: transition "${shot.transition}" must be one of ${TRANSITIONS.join(', ')}`)
     if (shot.in != null && shot.out != null && !(shot.out > shot.in)) errors.push(`${where}: out must be after in`)
