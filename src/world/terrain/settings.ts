@@ -3,7 +3,7 @@
  * (`deferred`) because regenerating the mesh and collider is a visible hitch.
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
-import { planetRouteStyles, macroShapes, massifStyle, riverSeating, terrainCaves, worldSpaceBases } from '../../../shared/previewParams'
+import { alpineGranite, alpineIceLine, planetRouteStyles, macroShapes, massifStyle, riverSeating, terrainCaves, worldSpaceBases } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
@@ -161,6 +161,8 @@ export const LOOK_ALPINE = 2
 export interface TerrainSettings {
   planetRouteStyles: number
   massifStyle: number
+  /** 1: Alpine mountain flanks develop granite faces, joints and benches. */
+  alpineGranite?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -183,6 +185,8 @@ export interface TerrainSettings {
   look: number
   /** Snow starts at this fraction of the summit height; 2 or more means none. */
   snowLine: number
+  /** 1: Alpine inland water freezes where its surface reaches the snow line. */
+  alpineIceLine?: number
   /** 1: no lake, rivers, pools or vents. */
   dry: number
   /** 0..1 density and depth of impact craters. */
@@ -208,6 +212,7 @@ export interface TerrainSettings {
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   planetRouteStyles,
   massifStyle,
+  alpineGranite,
   macroShapes,
   riverSeating,
   caves: terrainCaves,
@@ -224,6 +229,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   kind: terrainKind,
   look: terrainLook,
   snowLine: terrainSnowLine,
+  alpineIceLine,
   dry: terrainDry,
   craters: terrainCraters,
   landShare: terrainLandShare,
@@ -256,6 +262,7 @@ export function defaultTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.def.default,
     massifStyle: massifStyle.def.default,
+    alpineGranite: alpineGranite.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
     caves: terrainCaves.def.default,
@@ -272,6 +279,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     kind: terrainKind.def.default,
     look: terrainLook.def.default,
     snowLine: terrainSnowLine.def.default,
+    alpineIceLine: alpineIceLine.def.default,
     dry: terrainDry.def.default,
     craters: terrainCraters.def.default,
     landShare: terrainLandShare.def.default,
@@ -289,6 +297,7 @@ export function currentTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.value,
     massifStyle: massifStyle.value,
+    alpineGranite: alpineGranite.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
     caves: terrainCaves.value,
@@ -305,6 +314,7 @@ export function currentTerrainSettings(): TerrainSettings {
     kind: terrainKind.value,
     look: terrainLook.value,
     snowLine: terrainSnowLine.value,
+    alpineIceLine: alpineIceLine.value,
     dry: terrainDry.value,
     craters: terrainCraters.value,
     landShare: terrainLandShare.value,
