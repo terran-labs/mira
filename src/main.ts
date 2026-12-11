@@ -780,7 +780,7 @@ async function main(): Promise<void> {
   const takeSource = {
     subjects: () => [{ key: 'player', vehicle: slot.current ?? null }, ...bots.vehicles.map((vehicle, i) => ({ key: `bot${i}`, vehicle }))],
     clock: () => ({ time: game.time, tick: game.tick }),
-    brains: () => (bots as unknown as { brains: readonly object[] }).brains,
+    brains: () => bots.brainList,
   }
   const othersReason = () => { const n = othersInRoom(); return n ? `${n === 1 ? 'someone else is' : `${n} others are`} in this room` : null }
   // Before the room's welcome its player list is empty, not known: starting then could film in a
