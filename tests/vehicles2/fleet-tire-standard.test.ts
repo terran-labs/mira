@@ -20,7 +20,8 @@ import { roleOf, setRole, setTyreBumpScale, tyreBumpScale } from '../../src/vehi
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import { OmegaWheels } from '../../src/vehicles/omega/omegaWheels'
 import { CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
-import { CYBER_BASE_GLB, CyberSkin, cyberDeltaGlbUrl, cyberWheelKind } from '../../src/vehicles/cyber/CyberSkin'
+import { stockCyberBase } from '../../src/vehicles/cyber/stockBase'
+import { CyberSkin, cyberDeltaGlbUrl, cyberWheelKind } from '../../src/vehicles/cyber/CyberSkin'
 import { buildAeroWheel, buildBajaWheel } from '../../src/vehicles/cyber/cyberWheels'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE } from '../../src/vehicles/cyber/shape'
@@ -186,7 +187,7 @@ describe('Fleet-Wide Tire Standard (Option A Hybrid)', () => {
     expect(cyberWheelKind(CYBER_CONFIG.leviathan)).toBe('baja')
 
     const [baseGltf, behemothGltf] = await Promise.all([
-      parseGlb(CYBER_BASE_GLB),
+      { scene: stockCyberBase() },
       parseGlb(cyberDeltaGlbUrl(CYBER_CONFIG.knobby)!),
     ])
     const roadWheel = baseGltf.scene.getObjectByName('Wheel_Spin')!

@@ -16,8 +16,9 @@ import * as THREE from 'three/webgpu'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import {
-  CYBER_BASE_GLB, CYBER_BODY_GLBS, CYBER_WHEEL_GLBS, CyberSkin, cyberDeltaGlbUrl, cyberWheelGlbUrl,
+  CYBER_DELTA_GLBS, CYBER_WHEEL_GLBS, CyberSkin, cyberDeltaGlbUrl, cyberWheelGlbUrl,
 } from '../../src/vehicles/cyber/CyberSkin'
+import { stockCyberBase } from '../../src/vehicles/cyber/stockBase'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import { roleOf } from '../../src/vehicles/skins/showroom'
@@ -84,8 +85,8 @@ function mountedZRange(root: THREE.Object3D, material: THREE.Material): { min: n
   return { min, max }
 }
 
-describe('Cyber texture-free GLBs on disk', () => {
-  const allUrls = [...new Set([...Object.values(CYBER_BODY_GLBS), ...Object.values(CYBER_WHEEL_GLBS)])]
+describe('Cyber procedural base and configuration meshes', () => {
+  const allUrls = [...new Set([...Object.values(CYBER_DELTA_GLBS), ...Object.values(CYBER_WHEEL_GLBS)])].filter((url): url is string => url !== null)
 
   it.each(allUrls)('%s has zero embedded images/textures and zero Draco WASM requirement', url => {
     const filePath = path.join(PUBLIC_ROOT, url.replace(/^\//, ''))
@@ -97,6 +98,32 @@ describe('Cyber texture-free GLBs on disk', () => {
     expect(exts).not.toContain('KHR_draco_mesh_compression')
   })
 
+  it('keeps the other truck drawn when a Cyber leaves the room', () => {
+    const base = stockCyberBase()
+    const spawn = () => {
+      const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
+      skin.attachGlbAssets(base, base)
+      return skin
+    }
+    const first = spawn(), second = spawn()
+    const body = (skin: CyberSkin) => skin.object.getObjectByName('cyber-lod0')!
+      .getObjectByName('Merged static surfaces') as THREE.Mesh
+    const spin = (skin: CyberSkin) => skin.object.getObjectByName('cyber-wheel-spin')!.children[0] as THREE.Mesh
+    const shared = [body(first).geometry, spin(first).geometry]
+    expect(body(second).geometry).toBe(shared[0])
+    expect(spin(second).geometry).toBe(shared[1])
+    expect(body(second).material).not.toBe(body(first).material)
+    expect(spin(second).parent).not.toBe(spin(first).parent)
+    let releases = 0
+    const countRelease = () => { releases++ }
+    for (const geometry of shared) geometry.addEventListener('dispose', countRelease)
+    first.dispose()
+    expect(releases).toBe(0)
+    second.dispose()
+    expect(releases).toBe(2)
+    for (const geometry of shared) geometry.removeEventListener('dispose', countRelease)
+  })
+
   it.each([
     ['Standard', CYBER_CONFIG.standard, CYBER_WHEELS, CYBER_SHAPE, 35000],
     ['Behemoth', CYBER_CONFIG.knobby, CYBER_WHEELS, CYBER_SHAPE, 35000],
@@ -106,12 +133,12 @@ describe('Cyber texture-free GLBs on disk', () => {
     const deltaUrl = cyberDeltaGlbUrl(cfg)
     const wheelUrl = cyberWheelGlbUrl(cfg)
     const [baseGltf, deltaGltf, wheelGltf] = await Promise.all([
-      parseGlb(CYBER_BASE_GLB),
+      { scene: stockCyberBase() },
       deltaUrl ? parseGlb(deltaUrl) : Promise.resolve(null),
-      wheelUrl === CYBER_BASE_GLB || wheelUrl === deltaUrl ? Promise.resolve(null) : parseGlb(wheelUrl),
+      !wheelUrl || wheelUrl === deltaUrl ? Promise.resolve(null) : parseGlb(wheelUrl),
     ])
     const bodyGltf = deltaGltf ?? baseGltf
-    const resolvedWheelGltf = wheelUrl === CYBER_BASE_GLB ? baseGltf : wheelUrl === deltaUrl && deltaGltf ? deltaGltf : wheelGltf!
+    const resolvedWheelGltf = !wheelUrl ? baseGltf : wheelUrl === deltaUrl && deltaGltf ? deltaGltf : wheelGltf!
     baseGltf.scene.updateMatrixWorld(true)
     bodyGltf.scene.updateMatrixWorld(true)
 

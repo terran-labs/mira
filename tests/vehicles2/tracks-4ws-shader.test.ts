@@ -19,7 +19,8 @@ import {
 import { Cyber, CYBER_TRACKS_CHASSIS, CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE } from '../../src/vehicles/cyber/shape'
-import { CYBER_BASE_GLB, CyberSkin, cyberDeltaGlbUrl } from '../../src/vehicles/cyber/CyberSkin'
+import { stockCyberBase } from '../../src/vehicles/cyber/stockBase'
+import { CyberSkin, cyberDeltaGlbUrl } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CRAB } from '../../src/vehicles/accessories'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA } from '../../src/vehicles/omega/omegaBody'
@@ -88,7 +89,7 @@ describe('Procedural 3D Kevlar chevron track tread shader', () => {
 describe('Shared GLB track pod mounting across Cyber and Omega', () => {
   it('mounts cyber-wheel-track.glb at exact 1.65 m chamfer-a length and ground contact on BOTH Cyber and Omega with matched left/right scroll', async () => {
     const [cyberBase, cyberTracksDelta, omegaBase, omegaTracksDelta, trackPod] = await Promise.all([
-      parseGlb(CYBER_BASE_GLB),
+      { scene: stockCyberBase() },
       parseGlb(cyberDeltaGlbUrl(CYBER_CONFIG.tracks)!),
       { scene: stockOmegaBase() },
       parseGlb(OMEGA_DELTA_GLBS[2]!),

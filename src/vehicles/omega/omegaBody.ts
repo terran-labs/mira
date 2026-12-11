@@ -20,7 +20,7 @@ import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
 import { OmegaRoof, type RoofOpening } from './omegaRoof'
-import { stockDraws } from './stockDraws'
+import { stockDraws } from '../skins/stockDraws'
 import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import {

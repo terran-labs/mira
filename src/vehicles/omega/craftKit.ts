@@ -5,7 +5,7 @@
  * role (skins/showroom.ts), which gives it the shared look at each quality level.
  */
 import * as T from 'three/webgpu'
-import { releaseOmegaGeometry } from './geometryLifetime'
+import { releaseVehicleGeometry } from '../skins/geometryLifetime'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { setRole, type SurfaceRole } from '../skins/showroom'
 
@@ -75,7 +75,7 @@ export function disposeCraft(root: T.Object3D): { geometries: number; materials:
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) materials.add(m)
   })
   let released = 0
-  for (const g of geometries) if (releaseOmegaGeometry(g)) released++
+  for (const g of geometries) if (releaseVehicleGeometry(g)) released++
   for (const m of materials) m.dispose()
   root.removeFromParent()
   return { geometries: released, materials: materials.size }
