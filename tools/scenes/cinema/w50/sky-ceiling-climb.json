@@ -1,0 +1,76 @@
+{
+  "channel": "beta",
+  "name": "w50-sky-ceiling-climb",
+  "about": "Sky ceiling test: fixed-heading camera at (640, y, 600) facing the sunrise, y climbing linearly from 350 m at 0 s to 800 m at 15 s (altitude = 350 + 30 * t m). Alpine 7, timeOfDay 23.8, sun.dayLength 0, beta channel.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "jet",
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 23.8,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 15.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            640,
+            800,
+            845
+          ],
+          "heading": 0,
+          "speed": 70
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          640,
+          350,
+          600
+        ],
+        "target": [
+          900,
+          385,
+          560
+        ],
+        "fov": 60,
+        "ease": "linear"
+      },
+      {
+        "t": 15,
+        "position": [
+          640,
+          800,
+          600
+        ],
+        "target": [
+          900,
+          835,
+          560
+        ],
+        "fov": 60,
+        "ease": "linear"
+      }
+    ]
+  }
+}
