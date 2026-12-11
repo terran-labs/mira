@@ -1,6 +1,6 @@
 {
   "channel": "beta",
-  "name": "w50-sky-ceiling-climb",
+  "name": "w50-sky-ceiling-climb-control603",
   "about": "Sky ceiling test: fixed-heading camera at (640, y, 600) facing the sunrise, y climbing linearly from 350 m at 0 s to 800 m at 15 s (altitude = 350 + 30 * t m). Alpine 7, timeOfDay 23.8, sun.dayLength 0, beta channel.",
   "world": {
     "planet": "alpine",
