@@ -103,6 +103,7 @@ export class OmegaWheels {
   private readonly beltPlace: BeltPlace = { y: 0, z: 0, turn: 0 }
   /** The sculpted wheel is a left-hand one (hub face toward -X): right-hand instances turn half round. */
   private mirrored = false
+  private treadProfile?: Map<number, number>
   /** Shared GLB Mattracks pod handles when mounted in place of the headless fallback links. */
   private readonly glbPods: TrackPodHandle[] = []
   private readonly ownedPodGeos: T.BufferGeometry[] = []
@@ -111,6 +112,30 @@ export class OmegaWheels {
 
   /** True once the shared industrial track-pod GLB has replaced the headless fallback links. */
   get hasGlbPods(): boolean { return this.glbPods.length > 0 }
+
+  /** Support extent of the stock tire's drawn crown and shoulders. */
+  treadExtent(normal: T.Vector3, side: number, steer: number, size: number, width: number): number {
+    if (!this.treadProfile) {
+      const profile = this.treadProfile = new Map()
+      for (const mesh of this.meshes) {
+        const points = mesh.geometry.attributes.position
+        for (let i = 0; i < points.count; i++) {
+          const radius = Math.hypot(points.getY(i), points.getZ(i))
+          const axial = Math.round(points.getX(i) * 1000) / 1000
+          if (radius > (profile.get(axial) ?? 0)) profile.set(axial, radius)
+        }
+      }
+    }
+    const c = Math.cos(steer), s = Math.sin(steer)
+    const x = normal.x * c - normal.z * s
+    const y = Math.hypot(normal.y, normal.x * s + normal.z * c)
+    const axial = (this.mirrored && side > 0 ? x : -x) * width
+    let extent = 0
+    for (const [offset, radius] of this.treadProfile) {
+      extent = Math.max(extent, offset * axial + radius * y * size)
+    }
+    return extent
+  }
 
   constructor(readonly gear: OmegaRunningGear, readonly count: number) {
     this.object.name = `omega-${gear}`
@@ -287,6 +312,7 @@ export class OmegaWheels {
       this.object.add(mesh)
     }
     this.mirrored = true
+    this.treadProfile = undefined
     for (let i = 0; i < this.count; i++) this.set(i, 0, 0, 0, 0, 0, 1, 1)
     this.commit()
   }

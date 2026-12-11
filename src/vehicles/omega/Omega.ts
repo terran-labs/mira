@@ -42,6 +42,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
 import { RayCaster } from '../rayCast'
+import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import type { Terrain } from '../../world/Terrain'
 import {
   omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
@@ -964,7 +965,11 @@ export class Omega extends Vehicle {
   }
 
   /** Put each drawn wheel where the suspension has it, blended between the last two steps. */
-  private placeWheels(alpha: number): void {
+  private readonly wheelRenderSupport = new WheelRenderSupport()
+  private readonly wheelHub = new THREE.Vector3()
+  private wheelAlpha = 1
+
+  private placeWheels(alpha: number, support?: WheelRenderSupport): void {
     const hubX = this.hubX, width = this.build.width * (1 + (omegaTireScale.value - 1) * 0.5)
     for (let i = 0; i < this.wheelCount; i++) {
       const wheel = this.wheels[i], bumpY = this.bumpYFor(wheel)
@@ -972,9 +977,15 @@ export class Omega extends Vehicle {
       const steer = this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * alpha
       const spin = this.lastSpin[i] + (this.spin[i] - this.lastSpin[i]) * alpha
       const run = this.lastRun[i] + (this.run[i] - this.lastRun[i]) * alpha
-      this.gear.set(i, wheel.side * hubX, bumpY - drop, wheelZ(wheel), steer, spin, this.tyre, width, run)
+      const hub = this.wheelHub.set(wheel.side * hubX, bumpY - drop, wheelZ(wheel))
+      const effect = this.wheelEffects[i]
+      if (support && effect.grounded && this.load[i] > 0 && support.setPlane(effect.point, effect.normal)) {
+        const tread = this.gear.treadExtent(support.normal, wheel.side, steer, this.tyre, width)
+        hub.y = clamp(support.height(hub, tread), bumpY - this.build.travel * (1 + DROOP_EXTRA), bumpY)
+      }
+      this.gear.set(i, hub.x, hub.y, hub.z, steer, spin, this.tyre, width, run)
       if (this.linkage) {
-        LINK.x = wheel.side * hubX; LINK.y = bumpY - drop; LINK.z = wheelZ(wheel); LINK.restY = bumpY - this.build.travel / 2
+        LINK.x = hub.x; LINK.y = hub.y; LINK.z = hub.z; LINK.restY = bumpY - this.build.travel / 2
         this.linkage.set(i, wheel.side, LINK)
       }
     }
@@ -982,9 +993,17 @@ export class Omega extends Vehicle {
     this.linkage?.commit()
   }
 
+  prepareWorldDraw(): void {
+    if (this.build.gear !== 'road' || this.build.is6x6 || !this.object.visible || this.object.userData.materializing ||
+        !this.load.some(load => load > 0)) return
+    this.wheelRenderSupport.setFrame(this.object)
+    this.placeWheels(this.wheelAlpha, this.wheelRenderSupport)
+  }
+
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
     if (!this.object.visible && !this.isLocal) return
+    this.wheelAlpha = alpha
     this.placeWheels(alpha)
     this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump)
     if (this.roofOpen !== this.sentRoof) { this.sentRoof = this.roofOpen; this.craft.setRoofOpen(this.roofOpen) }
