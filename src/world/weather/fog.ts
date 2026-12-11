@@ -30,7 +30,7 @@ import { atmosphereValue, storminess } from './params'
 import { unifiedFogOn } from './unifiedFog'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
 import { aerialLive, aerialOn, aerialScatteringNode, evalAerialInScope } from '../sky/aerialPerspective'
-import { HORIZON_BALANCED_A, horizonTerrainUniform } from './horizonBlend'
+import { HORIZON_BALANCED_A, horizonTerrainUniform, veilGrazingNode } from './horizonBlend'
 
 type N = any // TSL node
 
@@ -882,7 +882,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // and skyline cap so near < mid < far depth ordering holds across elevations (#559).
         const altFactor = exp(max(y.sub(sea), float(0)).mul(float(HORIZON_BALANCED_A.terrainAerialInvH)).negate())
         const tauAerial = dEff.mul(aerialDens).mul(altFactor.mul(0.35).add(0.65))
-        const veil = min(float(1).sub(exp(tauAerial.negate())), horizonTerrainUniform.z)
+        // Near-level sight lines only: land seen steeply from above keeps its colour (#607).
+        const veil = min(float(1).sub(exp(tauAerial.negate())), horizonTerrainUniform.z).mul(veilGrazingNode(cam.y.sub(y), L.dist))
         hazed.assign(mix(hazed, L.skyHorizonColor, veil))
       })
     })

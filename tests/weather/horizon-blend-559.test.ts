@@ -99,6 +99,23 @@ describe('Balanced horizon blending (#559)', () => {
     expect(atHeight(top * 10)).toEqual(atHeight(top * 2))
   })
 
+  it('keeps the veil on near-level sight lines and off land seen steeply from above (#607)', () => {
+    // From 700 m inside the air shell the island lay at the veil cap and read milk white.
+    const level = evalHorizonAerialVeil(1200, 0, 0, 1, 2, 0)
+    expect(level.veil).toBeCloseTo(evalHorizonAerialVeil(1200, 0, 0, 1, 2).veil, 12)
+    expect(level.veil).toBeGreaterThan(0.5)
+    expect(evalHorizonAerialVeil(1200, 0, 0, 1, 700, 700).veil).toBe(0)
+    // Rising sight lines (a peak above the eye) keep all of it.
+    expect(evalHorizonAerialVeil(1200, 300, 0, 1, 2, -298).veil).toBe(evalHorizonAerialVeil(1200, 300, 0, 1, 2, 0).veil)
+    // The veil never grows as the sight line steepens.
+    let last = Infinity
+    for (const drop of [0, 100, 200, 300, 400, 500, 600]) {
+      const v = evalHorizonAerialVeil(1200, 0, 0, 1, 2, drop).veil
+      expect(v).toBeLessThanOrEqual(last)
+      last = v
+    }
+  })
+
   it('builds weatherFog and water hazeCurve graphs cleanly with Balanced A enabled', () => {
     applyChannelDefaults('beta')
     const layers = heightFog(vec3(0.55, 0.65, 0.78), uniform(0.0002))

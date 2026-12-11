@@ -55,7 +55,7 @@ import { useWaterLighting } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
-import { HORIZON_BALANCED_A, horizonTerrainUniform, horizonWaterUniform } from '../weather/horizonBlend'
+import { HORIZON_BALANCED_A, horizonTerrainUniform, horizonWaterUniform, veilGrazingNode } from '../weather/horizonBlend'
 import { seaLevel } from '../seaLevel'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
@@ -452,7 +452,9 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
           const farInland = L.dist.greaterThan(WATER_HAZE.from).and(L.hasAir).and(horizonTerrainUniform.y.greaterThan(1e-6))
           const inland = typeof sea === 'boolean' ? farInland : farInland.and(sea.lessThanEqual(0.5))
           If(inland, () => {
+            // The banks' veil weight by the sight line's drop, so lake and shore stay in step (#606, #607).
             const veil = inlandAerialVeil(L.dist, positionWorld.y.sub(inlandSeaLevel), horizonTerrainUniform)
+              .mul(veilGrazingNode(cameraPosition.y.sub(positionWorld.y), L.dist))
             horizon.assign(mix(horizon, L.skyHorizonColor, veil))
           })
         }
