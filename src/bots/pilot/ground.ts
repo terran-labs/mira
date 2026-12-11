@@ -55,7 +55,7 @@ export function createGroundPilot(vehicle: Vehicle, terrain?: Terrain): Pilot {
       if (Number.isNaN(lastX)) { lastX = here.x; lastZ = here.z }
 
       if (!status.airborne) air?.ground(dt)
-      else if (air?.drive(here, pose ? pose.linvel : vehicle.body.linvel(), r, input, dt, goal.stopWithin === undefined)) {
+      else if (vehicle.botDriven && air?.drive(here, pose ? pose.linvel : vehicle.body.linvel(), r, input, dt, goal.stopWithin === undefined)) {
         // A transient inversion during a flight must not ask Mind for a rescue.
         status.flipped = false
         status.stuckFor = 0; checkTime = 0; lastX = here.x; lastZ = here.z

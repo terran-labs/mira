@@ -60,7 +60,7 @@ function rotationTime(angle: number, rate: number, drive: number, brake: number)
 /** Only the closed-wing Buggy variants use this calibration. The pilot reads the car and
  * writes the same pedals and wheel inputs a driver has. */
 export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
-  let groundedFor = 0, age = 0, pitch = 0, lastPitch = 0, headingX = 0, headingZ = -1
+  let groundedFor = 0, age = 0, pitch = 0, headingX = 0, headingZ = -1
   let nextEstimate = 0, contactAt = 0, grade = 0, reachable = false, chosen = false, groundedLaunch = false
   let stunt = 0, target = 0
   let crossing = 0
@@ -95,15 +95,17 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
       if (age === 0) {
         groundedLaunch = groundedFor >= 0.18
         groundedFor = 0
-        lastPitch = pitch = angle
+        pitch = angle
         const right = Math.hypot(rightX, rightZ) || 1
         headingX = rightZ / right; headingZ = -rightX / right
         nextEstimate = 0
         chosen = false
         stunt = 0
       }
-      pitch += wrapAngle(angle - lastPitch)
-      lastPitch = angle
+      // The projection loses its pitch reference when the Buggy is on its side. Carry the
+      // measured local rotation through that interval and use the horizon when it is visible.
+      pitch += rate * dt
+      if (Math.abs(rightY) < 0.75) pitch += wrapAngle(angle - pitch)
       age += dt
 
       if (age >= nextEstimate) {
@@ -129,7 +131,7 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
       const timeLeft = contactAt - age
       if (!chosen && age >= 0.1) {
         chosen = true
-        if (vehicle.botDriven && allowStunt && groundedLaunch && reachable && Math.abs(rightY) < 0.18 && Math.abs(pitch) < 0.8) {
+        if (allowStunt && groundedLaunch && reachable && Math.abs(rightY) < 0.18 && Math.abs(pitch) < 0.8) {
           // Vary the decision by takeoff location and the bot's previous eligible flights.
           // A repeated route is reproducible without making every bot stunt on the same jump.
           let draw = Math.imul(Math.round(p.x * 4), 73856093) ^ Math.imul(Math.round(p.z * 4), 19349663) ^ Math.imul(crossing++, 83492791)
@@ -145,15 +147,23 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
         }
       }
 
+      // Rotation about local +Z raises the right side when upright and lowers it when inverted.
+      // Use the bank error with that sign and damp local roll even while the nose points up or down.
+      const rollGain = buggyAirGyroRoll.value
+      const rollRate = angular.x * 2 * (x * z + w * y) - angular.y * forwardY + angular.z * (1 - 2 * (x * x + y * y))
+      input.x = rollGain > 0 ? clamp((rightY * upY * 5 + rollRate * 2.5) / rollGain, 0.5) : 0
+
       if (stunt) {
         const remaining = (target - pitch) * stunt
-        // When the prediction changes, commit only while the intended finish is reachable.
-        // The ordinary recovery below picks an upright orientation accounting for momentum.
-        if (remaining <= 0.18 || (timeLeft < 0.7 && remaining > 0.75) || !reachable) stunt = 0
+        const spin = Math.max(0, rate * stunt)
+        const stopping = spin ** 2 / (2 * brake) + spin * 0.09
+        // Back out early if the landing moves closer while we can still return to the
+        // takeoff side of the rotation. After that the nearest upright pose is usually ahead.
+        const canTurnBack = remaining - stopping > Math.PI
+        const tooShort = canTurnBack && timeLeft < rotationTime(remaining, rate * stunt, drive, brake) + 0.15
+        if (remaining <= 0.18 || tooShort || !reachable || Math.abs(rightY) > 0.65) stunt = 0
         else {
-          const stopping = Math.max(0, rate * stunt) ** 2 / (2 * brake) + Math.max(0, rate * stunt) * 0.09
           input.y = remaining > stopping ? stunt : -stunt
-          input.x = 0
           return true
         }
       }
@@ -163,10 +173,6 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
       const error = landingPitch - pitch
       const wantRate = clamp(error * 3.6, Math.sqrt(2 * brake * Math.abs(error)))
       input.y = clamp((wantRate - rate) * 3.2 / gain, 1)
-      // While generally upright, use the same steering gyro to reduce bank and roll rate.
-      const rollGain = buggyAirGyroRoll.value
-      const rollRate = -angular.x * 2 * (x * z + w * y) + angular.y * forwardY + angular.z * (1 - 2 * (x * x + y * y))
-      input.x = rollGain > 0 && upY > 0.45 ? clamp((rightY * 5 + rollRate * 2.5) / rollGain, 0.5) : 0
       return true
     },
   }
