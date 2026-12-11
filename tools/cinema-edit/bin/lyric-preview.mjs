@@ -58,7 +58,7 @@ segs.forEach((s, k) => {
   }
   speed = Math.round(speed * 1000) / 1000
   notes.push(`${s.shot}: ${r2(s.start)} to ${r2(to)} s, source from ${r2(inPt)} s at ${speed}x`)
-  timeline.push({ shot: s.shot, in: r2(inPt), speed, at: r2(s.start), ...(s.zoom ? { zoom: s.zoom } : {}), ...(k === 0 ? {} : { transition: 'cut' }) })
+  timeline.push({ shot: s.shot, in: r2(inPt), speed, at: r2(s.start), ...(s.zoom ? { zoom: s.zoom } : {}), ...(s.crop != null ? { crop: s.crop } : {}), ...(k === 0 ? {} : { transition: 'cut' }) })
 })
 
 // Captions: each sung line from its first word to just before the next line (at most 0.4 s after its
@@ -81,7 +81,7 @@ const doc = {
   gameAudio: { enabled: false },
   look: { version: 2 },
   shots: [...used].map(id => shots[id]),
-  cuts: { long: { musicIn: 0, until: end, fadeIn: 0.3, musicFadeIn: 0.02, musicFadeOut: 0.3, posterAt: r2(captions[Math.floor(captions.length / 2)]?.start ?? 1), captions,
+  cuts: { [opt('cut') ?? 'long']: { musicIn: 0, until: end, fadeIn: 0.3, musicFadeIn: 0.02, musicFadeOut: 0.3, posterAt: r2(captions[Math.floor(captions.length / 2)]?.start ?? 1), captions,
     // --overlay <16:9 alpha overlay from tools/cinema-titles>: laid over every delivery from frame 0.
     ...(opt('overlay') ? { overlay: { '16x9': opt('overlay') } } : {}), ...(closing ? { closing } : {}), timeline } },
 }

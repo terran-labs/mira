@@ -87,6 +87,9 @@ const DEFAULTS = {
   long: { duration: 150, endCard: 5, coldOpen: 6, titleSeconds: 4.5, fadeIn: 0.6, minShot: 1.2, chapters: true, lowerThirds: true },
   teaser: { duration: 15, endCard: 2.5, hitAt: 5.5, titleSeconds: 2.6, fadeIn: 0, minShot: 0.7, chapters: false, lowerThirds: false },
 }
+// The full-length vertical and the 4:3 archive are the long cut in other shapes.
+DEFAULTS.vertical = DEFAULTS.long
+DEFAULTS.archive43 = DEFAULTS.long
 
 export const TRANSITIONS = ['cut', 'dissolve', 'dip']
 export const CARDS = ['black', 'opening', 'chapter', 'end']
@@ -118,7 +121,7 @@ export function normaliseEdit(edit, weekRoot) {
     shots.set(s?.id, shot)
   }
   const cuts = {}
-  for (const name of ['long', 'teaser']) {
+  for (const name of Object.keys(FORMATS)) {
     const c = edit.cuts?.[name]
     if (!c) continue
     if (c.timeline) {
