@@ -55,6 +55,7 @@ import { useWaterLighting } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
+import { horizonWaterUniform } from '../weather/horizonBlend'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
 import { enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
@@ -400,7 +401,7 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
   m.setupFog = function waterFog(builder, output) {
     if (!builder.fogNode) return base.call(this, builder, output)
     const viewDist = precomputedViewDist ?? positionView.length()
-    const share = mix(float(WATER_HAZE.near), float(1), hermite(viewDist, WATER_HAZE.from, 1 / (WATER_HAZE.to - WATER_HAZE.from)))
+    const share = mix(horizonWaterUniform.x, float(1), hermite(viewDist, WATER_HAZE.from, 1 / (WATER_HAZE.to - WATER_HAZE.from)))
     // The medium this pixel is seen from (drawnSurface.ts): per pixel at the sea's surface.
     const inWater = mediumHere(cameraInWaterNode, 1)
     const keep = float(1).sub(share).mul(float(1).sub(inWater))
@@ -413,13 +414,14 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
     // A small world's tangent can be much closer than the haze's distance scale, so the sea melts into
     // the horizon's haze by its own geometry: over the last quarter of the way to its horizon, whatever
     // the camera's height.
+    const meltWidth = () => horizonMeltWidth(positionWorld, cameraPosition).mul(horizonWaterUniform.w)
     const evalTangent = () => (typeof sea === 'boolean'
-      ? (sea ? float(1).sub(smoothstep(0, horizonMeltWidth(positionWorld, cameraPosition), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
+      ? (sea ? float(1).sub(smoothstep(0, meltWidth(), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
         .mul(hermite(viewDist, 12, 1 / 68)) : float(0))
       : Fn(() => {
         const out = float(0).toVar()
         If(sea.greaterThan(0.5), () => {
-          out.assign(float(1).sub(smoothstep(0, horizonMeltWidth(positionWorld, cameraPosition), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
+          out.assign(float(1).sub(smoothstep(0, meltWidth(), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
             .mul(hermite(viewDist, 12, 1 / 68)))
         })
         return out
@@ -427,11 +429,18 @@ export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Nod
     // Fast single-scope path: evaluates air fog + fog banks ONCE and shares them between the
     // water's eased haze curve and the underwater overlay (saves ~35 KB WGSL and 2x fog work/px).
     if (layers.evalInScope) {
-      const composeAbove = (seenRgb: N, L: { hazeColor: N; hazeFactor: N; bankColor: N; bankFactor: N; hasBanks: boolean }) => {
+      const composeAbove = (seenRgb: N, L: { hazeColor: N; hazeFactor: N; skyHorizonColor: N; bankColor: N; bankFactor: N; hasBanks: boolean }) => {
         const hazed = mix(seenRgb, L.hazeColor, L.hazeFactor)
         const eased = mix(hazed, plain.rgb, keep)
-        const horizon = mix(eased, L.hazeColor, evalTangent())
-        return L.hasBanks ? mix(horizon, L.bankColor, L.bankFactor) : horizon
+        const tang = evalTangent().toVar()
+        const skyBlend = horizonWaterUniform.z
+        const horizonTarget = mix(L.hazeColor, L.skyHorizonColor, skyBlend)
+        const horizon = mix(eased, horizonTarget, tang)
+        if (!L.hasBanks) return horizon
+        // Ease fog-bank washout on near water so nearby sea stays vivid while coastal/far banks stay natural (#559).
+        const bankScale = float(1).sub(keep.mul(horizonWaterUniform.y))
+        const bankEff = L.bankFactor.mul(bankScale).mul(float(1).sub(tang.mul(skyBlend)))
+        return mix(horizon, L.bankColor, bankEff)
       }
       const composer = waterFogComposerOf(builder.fogNode)
       if (composer) {
