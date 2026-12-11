@@ -1,0 +1,112 @@
+{
+  "name": "w50-26d-close-meadow-arc",
+  "channel": "beta",
+  "about": "Closing shot preview: the accepted 104618 pose and buggy distance on alpine 7 at night, camera held back among the daisies with only a slight push, sky.auroraSpeed 0.15 (registry) to hold the broad ribbon longer.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "aurora": "1",
+      "comet": "1",
+      "weather": "0"
+    },
+    "params": {
+      "sky.auroraActivity": 1,
+      "weather.auroraFrequency": 1,
+      "weather.cometFrequency": 1,
+      "bots.tagBeams": false,
+      "post.volumetricFogDensity": 0,
+      "weather.fogDensity": 4e-05,
+      "bots.count": 1,
+      "sky.auroraSpeed": 0.15
+    }
+  },
+  "timeOfDay": 1.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 24.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 24,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            74.8,
+            188.0
+          ],
+          "face": [
+            65.9,
+            183.4
+          ],
+          "speed": 0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "stay"
+      }
+    ]
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 66.9,
+          "z": 200.2,
+          "up": 0.4
+        },
+        "target": {
+          "x": 95.2,
+          "z": 144.5,
+          "up": 22
+        },
+        "fov": 62,
+        "roll": -6,
+        "ease": "inOut"
+      },
+      {
+        "t": 21,
+        "position": {
+          "x": 67.1,
+          "z": 199.7,
+          "up": 0.6
+        },
+        "target": {
+          "x": 95.2,
+          "z": 144.5,
+          "up": 24
+        },
+        "fov": 56,
+        "roll": -6
+      },
+      {
+        "t": 24,
+        "position": {
+          "x": 67.1,
+          "z": 199.7,
+          "up": 0.6
+        },
+        "target": {
+          "x": 95.2,
+          "z": 144.5,
+          "up": 24
+        },
+        "fov": 56,
+        "roll": -6
+      }
+    ]
+  }
+}

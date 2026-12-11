@@ -1,0 +1,77 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-13-recurring",
+  "about": "THE RECURRING SHOT (film every week, unchanged): archipelago seed 7, north beach. The player's buggy parked at (-30, 6), heading 90 degrees (nose to -x); the camera orbits that point at 16 m radius, 4 m up, from bearing -35 to 25 degrees over 12 s, aimed 1.4 m above the ground, at local 16:00, clear weather, no bots. The sea is behind the buggy, the island's hills to the side, sky above. 9:16 crop centre: frame centre (the buggy).",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "vehicle": "buggy",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 16.35,
+  "duration": 12,
+  "epoch": "2026-12-09T00:00:00Z",
+  "random": "w50-recurring",
+  "camera": {
+    "type": "orbit",
+    "center": [
+      -30,
+      6
+    ],
+    "keys": [
+      {
+        "t": 0,
+        "radius": 16,
+        "height": 4,
+        "angle": -35,
+        "aim": [
+          0,
+          1.4,
+          0
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 12,
+        "radius": 16,
+        "height": 4,
+        "angle": 25,
+        "aim": [
+          0,
+          1.4,
+          0
+        ],
+        "fov": 40
+      }
+    ]
+  },
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -30,
+            6
+          ],
+          "heading": 90,
+          "up": 0.8
+        }
+      }
+    ]
+  }
+}

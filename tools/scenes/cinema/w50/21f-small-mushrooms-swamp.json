@@ -1,0 +1,109 @@
+{
+  "name": "w50-21f-small-mushrooms-swamp",
+  "channel": "beta",
+  "about": "Set 1 plants couplet, second world: the player's buggy creeps through two small swamp mushrooms on swamp 7 at (-723.5, 67.5) and (-721.4, 69.8); each stalk bows under the bumper and springs back (measured on alpine, the same spring on every world). Crawl on an eased analogue throttle; slow motion 0.33 through the contact; the stand's giant behind.",
+  "world": {
+    "planet": "swamp",
+    "seed": 7,
+    "vehicle": "buggy",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 17.5,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 9.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [],
+  "timeScale": [
+    {
+      "at": 0,
+      "scale": 1
+    },
+    {
+      "at": 1.5,
+      "scale": 1
+    },
+    {
+      "at": 2.0,
+      "scale": 0.33
+    },
+    {
+      "at": 9.0,
+      "scale": 0.33
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -727.06,
+            63.31
+          ],
+          "face": [
+            -707.4,
+            85.96
+          ],
+          "speed": 3.5
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": -720.7,
+          "z": 63.7,
+          "up": 0.5
+        },
+        "aim": [
+          0,
+          0.5,
+          0
+        ],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 4,
+        "position": {
+          "x": -720.2,
+          "z": 64.3,
+          "up": 0.45
+        },
+        "aim": [
+          0,
+          0.6,
+          0
+        ],
+        "fov": 40
+      }
+    ]
+  },
+  "axes": [
+    {
+      "at": 0,
+      "y": 0.3
+    },
+    {
+      "at": 9,
+      "y": 0.3
+    }
+  ]
+}

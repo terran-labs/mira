@@ -1,0 +1,213 @@
+{
+  "resolution": "2160x3840",
+  "fps": 60,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": {
+    "subframes": 16,
+    "shutter": 180
+  },
+  "name": "w50-11-rim-run-vertical-master",
+  "about": "MASTER of 11-rim-run-vertical.json (unchanged but for frame rate and sub-frames). Vertical 9:16 variant of 11-rim-run for the teaser, framed natively. Rim run, redone: four buggies come round the crater rim past the lake, crest the top of the summit road and pour down toward a low camera, backlit by a low sun with dust in the air.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 16.01,
+  "duration": 4.5,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "landmark": "road",
+          "along": -46,
+          "right": 5.5,
+          "up": 0.8
+        },
+        "aim": [
+          0,
+          0.8,
+          0
+        ],
+        "fov": 48
+      },
+      {
+        "t": 4.5,
+        "position": {
+          "landmark": "road",
+          "along": -48,
+          "right": 6,
+          "up": 0.9
+        },
+        "aim": [
+          0,
+          0.7,
+          0
+        ],
+        "fov": 52
+      }
+    ]
+  },
+  "bots": {
+    "bots": 4,
+    "kinds": [
+      "buggy",
+      "buggy",
+      "buggy",
+      "buggy"
+    ],
+    "end": 4.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "place": [
+          {
+            "at": {
+              "landmark": "road",
+              "along": -12,
+              "right": -2
+            },
+            "face": {
+              "landmark": "road",
+              "along": -28,
+              "right": -2
+            },
+            "speed": 12
+          },
+          {
+            "at": {
+              "landmark": "road",
+              "along": -9,
+              "right": 2
+            },
+            "face": {
+              "landmark": "road",
+              "along": -24,
+              "right": 2
+            },
+            "speed": 12
+          },
+          {
+            "at": {
+              "landmark": "road",
+              "along": -1,
+              "right": -2
+            },
+            "face": {
+              "landmark": "road",
+              "along": -14,
+              "right": -2
+            },
+            "speed": 12
+          },
+          {
+            "at": {
+              "landmark": "road",
+              "along": 3,
+              "right": 2
+            },
+            "face": {
+              "landmark": "road",
+              "along": -10,
+              "right": 2
+            },
+            "speed": 12
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 13,
+        "points": [
+          {
+            "landmark": "road",
+            "along": -24,
+            "right": -2.5
+          },
+          {
+            "landmark": "road",
+            "along": -44,
+            "right": -2.5
+          },
+          {
+            "landmark": "road",
+            "along": -70,
+            "right": -2.5
+          },
+          {
+            "landmark": "road",
+            "along": -100,
+            "right": -2.5
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 13,
+        "points": [
+          {
+            "landmark": "road",
+            "along": -22,
+            "right": 2.5
+          },
+          {
+            "landmark": "road",
+            "along": -42,
+            "right": 2.5
+          },
+          {
+            "landmark": "road",
+            "along": -68,
+            "right": 2.5
+          },
+          {
+            "landmark": "road",
+            "along": -98,
+            "right": 2.5
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 2,
+        "do": "formation",
+        "leader": 0,
+        "offset": [
+          0,
+          0,
+          11
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 3,
+        "do": "formation",
+        "leader": 1,
+        "offset": [
+          0,
+          0,
+          11
+        ]
+      }
+    ]
+  }
+}

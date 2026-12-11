@@ -1,0 +1,221 @@
+{
+  "scene": {
+    "name": "scout-surf-e",
+    "width": 1920,
+    "height": 1440,
+    "openGate": 1.7777777777777777,
+    "crops": {
+      "16x9": [
+        0,
+        180,
+        1920,
+        1080
+      ],
+      "4x5": [
+        384,
+        0,
+        1152,
+        1440
+      ],
+      "9x16": [
+        555,
+        0,
+        810,
+        1440
+      ],
+      "composed": [
+        0,
+        180,
+        1920,
+        1080
+      ]
+    },
+    "fps": 30,
+    "duration": 3,
+    "preroll": 1,
+    "quality": 5,
+    "timeOfDay": 3,
+    "dayLength": 0,
+    "weather": null,
+    "epochMs": 1796774400000,
+    "blur": null,
+    "world": null,
+    "planet": "archipelago",
+    "seed": 7,
+    "vehicle": "omega",
+    "random": "scout-surf-e",
+    "start": null,
+    "input": [],
+    "axes": [],
+    "channel": "beta",
+    "playerChoice": {
+      "vehicleKind": "omega",
+      "bodyColor": "#f1c40f",
+      "accentColor": "#1b1b1b"
+    },
+    "params": {
+      "bots.count": 0
+    },
+    "query": {
+      "weather": "0"
+    },
+    "camera": {
+      "type": "free",
+      "safety": {
+        "ground": true,
+        "liquid": true,
+        "clearance": 0.6
+      },
+      "keys": [
+        {
+          "t": 0,
+          "position": {
+            "x": 620,
+            "z": 12,
+            "up": 2.5
+          },
+          "target": {
+            "x": 660,
+            "z": 60,
+            "up": 0
+          },
+          "fov": 55
+        },
+        {
+          "t": 3,
+          "position": {
+            "x": 620,
+            "z": 12,
+            "up": 2.5
+          },
+          "target": {
+            "x": 660,
+            "z": 60,
+            "up": 0
+          },
+          "fov": 55
+        }
+      ]
+    },
+    "bots": {
+      "bots": 0,
+      "player": false,
+      "end": 0.5,
+      "cues": []
+    },
+    "frames": 90,
+    "prerollFrames": 30,
+    "timeScale": [
+      {
+        "at": 0,
+        "scale": 1
+      }
+    ],
+    "file": "/tmp/mira-535-driver/scout-surf/e.json"
+  },
+  "draft": true,
+  "encoder": {
+    "name": "hevc_videotoolbox",
+    "msPerFrame": 7.1,
+    "fps": 23.3
+  },
+  "output": "/tmp/mira-535-driver/scout-surf/scout-surf-e-20261211-152649-draft.mp4",
+  "master": {
+    "width": 1920,
+    "height": 1440,
+    "openGate": 1.7777777777777777,
+    "crops": {
+      "16x9": [
+        0,
+        180,
+        1920,
+        1080
+      ],
+      "4x5": [
+        384,
+        0,
+        1152,
+        1440
+      ],
+      "9x16": [
+        555,
+        0,
+        810,
+        1440
+      ],
+      "composed": [
+        0,
+        180,
+        1920,
+        1080
+      ]
+    }
+  },
+  "steps": 1,
+  "started": "2026-12-11T15:26:49.111Z",
+  "loadAtStart": "13.0 20.9 21.0",
+  "build": {
+    "version": "v26.12.1013",
+    "versionCommit": "2d20bb077e41c27834a51ed424f7e57f37a74011",
+    "commit": "b477a329f5321a69ec0f4cdfc2714f59ef8229cb",
+    "builtFrom": "7af9abbb3518872a7cebdb73c3a78fc2ef1d7f65",
+    "overlay": true,
+    "ledger": "origin/main:release-notes/betas.tsv",
+    "channel": "beta",
+    "spaceBases": 1
+  },
+  "address": "http://beta.localhost:5391/?weather=0&planet=archipelago&seed=7&vehicle=omega&room=cinema-mxj52plj-scout-surf-e&capture=1&freeze=1&gfx=5&autoplay=1&name=Cinema",
+  "adapter": {
+    "vendor": "apple",
+    "architecture": "metal-3",
+    "device": "",
+    "description": "",
+    "isFallbackAdapter": false,
+    "limits": {
+      "adapterMaxStorageBufferBindingSize": 4294967292,
+      "adapterMaxBufferSize": 4294967292,
+      "maxTextureDimension2D": 16384,
+      "deviceMaxStorageBufferBindingSize": null
+    }
+  },
+  "params": {
+    "gfx.auto": false,
+    "gfx.quality": 5,
+    "daydream.seconds": 0,
+    "sun.dayLength": 0,
+    "hud.mode": 2,
+    "sun.timeOfDay": 3,
+    "bots.count": 0
+  },
+  "quality": "Ultra",
+  "loadSeconds": 9.6,
+  "hooks": [
+    "camera.playPath",
+    "bots.choreo.play"
+  ],
+  "prerollPipelines": 0,
+  "recordSeconds": 5.4,
+  "msPerFrame": 60,
+  "phaseMsPerFrame": {
+    "totalMs": 45.4,
+    "drawMs": 5.7,
+    "gpuMs": 17,
+    "mapMs": 1.7,
+    "copyMs": 0.9,
+    "readOtherMs": 0.1,
+    "sendMs": 43.3,
+    "sendWaitMs": 9.2
+  },
+  "loadAtEnd": "10.8 20.1 20.7",
+  "captureEnded": "ended",
+  "bytes": 9914573,
+  "hashes": {
+    "0": "0a240c4ef4b044e26fa4baedce9e4d807fd2bb393a670ded99477a41d541f4ae",
+    "22": "cb4d1c4e4f9e4d317301bcf3c51337632265c48d7b5993c7ecf137bb00068f6d",
+    "45": "d576d03fc766c390f44501e87be82cc0ba6523b5639e7bee623d6425a4507cc3",
+    "67": "1ba573f836e9a05b63d1aaf2ddddf87c97aeaf1ab66317570b67fca3070710a5",
+    "89": "5b9c743135220274d6d305060aaf4a817c2c209bccdbcc5f99f20b46dd1972d0"
+  },
+  "pageErrors": [],
+  "totalSeconds": 15.1
+}

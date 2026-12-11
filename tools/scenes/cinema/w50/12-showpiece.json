@@ -1,0 +1,125 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-12-showpiece",
+  "about": "Showpiece, one unbroken 35 s move: from the kelp bed (2 December) up through the surface, over the island's green hills and past a hillside cave (5 December) to the crater lake between its peaks,; it ends on the crater lake reveal. 9:16 crop centre: frame centre throughout.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 17.3,
+  "duration": 27,
+  "camera": {
+    "type": "free",
+    "safety": {
+      "ground": true,
+      "liquid": false,
+      "clearance": 1.5
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          -170,
+          -8,
+          70
+        ],
+        "target": [
+          -170,
+          -9,
+          30
+        ],
+        "fov": 46
+      },
+      {
+        "t": 5,
+        "position": [
+          -165,
+          -3,
+          66
+        ],
+        "target": [
+          -160,
+          0,
+          20
+        ]
+      },
+      {
+        "t": 8,
+        "position": [
+          -160,
+          1.8,
+          60
+        ],
+        "target": [
+          -140,
+          8,
+          0
+        ]
+      },
+      {
+        "t": 13,
+        "position": [
+          -140,
+          22,
+          20
+        ],
+        "target": [
+          -80,
+          40,
+          -200
+        ]
+      },
+      {
+        "t": 19,
+        "position": [
+          -90,
+          72,
+          -150
+        ],
+        "target": [
+          0,
+          90,
+          -400
+        ]
+      },
+      {
+        "t": 25,
+        "position": [
+          -20,
+          112,
+          -300
+        ],
+        "target": [
+          10,
+          84,
+          -450
+        ],
+        "ease": "out"
+      },
+      {
+        "t": 27,
+        "position": [
+          -22,
+          114,
+          -304
+        ],
+        "target": [
+          10,
+          84,
+          -452
+        ],
+        "fov": 44
+      }
+    ]
+  }
+}
