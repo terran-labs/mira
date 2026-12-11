@@ -24,7 +24,7 @@ import { fogSunShaftShare } from '../../src/fx/post/volumetricFog'
 import { landShadowAmount } from '../../src/world/weather/terrainShade'
 import { cloudShadowStrength } from '../../src/world/weather/cloudShadow'
 import { SUN_GONE } from '../../src/fx/post/cloudLook'
-import { SEA_SHIELD_NONE, seaShieldDistance } from '../../src/world/water/seaShield'
+import { SEA_SHIELD_DROP, SEA_SHIELD_NONE, seaShieldDistance } from '../../src/world/water/seaShield'
 import { HORIZON_MELT_FLAT, HORIZON_MELT_FROM, horizonMeltGrazing } from '../../src/world/curve'
 import { SkyEnvironmentMap, TWILIGHT_BAND, skyRefreshDue } from '../../src/world/sky/SkyEnvironmentMap'
 
@@ -141,6 +141,18 @@ describe('the sea, for a pass that reads depth', () => {
       expect(seaShieldDistance(level + h, -limb * 0.98, level, invR), `h ${h}, over`).toBe(SEA_SHIELD_NONE)
       expect(seaShieldDistance(level + h, -limb * 1.02, level, invR), `h ${h}, under`).toBeLessThan(SEA_SHIELD_NONE)
     }
+  })
+
+  it('intercepts the reported Desert ramp ray in front of the submerged bed', () => {
+    // Desert 2, red ramp take at 11 s. The HDR depth buffer reaches the bed 168 m out.
+    const bedDistance = 168
+    const cameraHeight = 21.32
+    const viewY = -0.342
+    const desertInvRadius = 1 / 770.31
+    const sea = seaShieldDistance(cameraHeight, viewY, 0, desertInvRadius)
+    const shield = seaShieldDistance(cameraHeight, viewY, -SEA_SHIELD_DROP, desertInvRadius)
+    expect(shield).toBeGreaterThan(sea)
+    expect(shield).toBeLessThan(bedDistance)
   })
 
   it('is off with no sea, from under the surface, looking up, and for anything not finite', () => {
