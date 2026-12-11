@@ -15,11 +15,12 @@ for (const line of readFileSync(logFile, 'utf8').split('\n')) {
 const params = Object.fromEntries(Object.entries(sc.world.params ?? {}).filter(([k]) => k.startsWith('world.'))) as Record<string, number>
 const w = loadWorld({ kind: sc.world.planet, seed: sc.world.seed, params })
 const stage = await makeStage(w, sc.start.x, sc.start.z, 500)
-const s = stage.run({ kind: sc.playerChoice.vehicleKind, start: sc.start, axes: sc.axes ?? [], input: sc.input ?? [], duration: sc.duration, settle: (sc.preroll ?? 1) - (sc.lead ?? 0), fps })
+const s = stage.run({ kind: sc.playerChoice.vehicleKind, start: sc.start, axes: sc.axes ?? [], input: sc.input ?? [], duration: sc.duration + (sc.lead ?? 0), settle: (sc.preroll ?? 1) - (sc.lead ?? 0), fps })
 let worst = 0, worstT = 0
 const rows: string[] = []
 for (const [f, g] of [...game.entries()].sort((a, b) => a[0] - b[0])) {
-  const t = f / fps
+  // Frame 0 is timeline `lead` (the timeline starts that long before the first recorded frame).
+  const t = f / fps + (sc.lead ?? 0)
   // The body a frame shows is the last physics step at or before its time.
   let k = 0
   while (k + 1 < s.length && s[k + 1].t <= t - 0.02 + 1e-9) k++

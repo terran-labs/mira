@@ -97,7 +97,7 @@ function surfaceFn(w: World) {
 export interface Stage {
   world: World
   /** Run one take; returns the samples (one per fixed step on the timeline). */
-  run(spec: RunSpec, onStep?: (s: Sample, v: Vehicle) => void): Sample[]
+  run(spec: RunSpec, onStep?: (s: Sample, v: Vehicle) => void, pilot?: (t: number, v: Vehicle, input: { x: number; y: number; z: number; w: number }) => void): Sample[]
   /** Mushrooms given colliders on this stage. */
   mushrooms: Mushroom[]
 }
@@ -163,7 +163,7 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
 
   return {
     world: w, mushrooms,
-    run(spec, onStep) {
+    run(spec, onStep, pilot) {
       const { world, capHandles, springs } = build()
       const input = new Input(new EventTarget() as unknown as Window)
       const game = { world, scene: new THREE.Scene(), input, time: 0, camera: null } as unknown as Game & { time: number }
@@ -175,6 +175,7 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
       const st = input.state
       const keys = [...(spec.input ?? [])].sort((a, b) => a.at - b.at)
       const held = new Set<string>()
+      let special = false
       const out: Sample[] = []
       const settleSteps = Math.round((spec.settle ?? 1) / FIXED_DT), steps = Math.round(spec.duration / FIXED_DT)
       const q = new THREE.Quaternion(), up = new THREE.Vector3(), fwd = new THREE.Vector3()
@@ -185,10 +186,16 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
           // The capture writes axes into Input.external on the page; with no other control held,
           // Input.state is exactly those values (Input.ts), and keys set brakes (Shift) as typed.
           const a = t >= 0 ? axesAt(spec.axes, tf) as Record<string, number> : {}
-          while (keys.length && keys[0].at <= tf && t >= 0) { const k = keys.shift()!; if (k.down) held.add(k.code); else held.delete(k.code) }
+          while (keys.length && keys[0].at <= tf && t >= 0) {
+            const k = keys.shift()!
+            // Space toggles the special ability on key down, as Input.pressSpecial does (submarine, wings).
+            if (k.code === 'Space' && k.down && !held.has('Space')) special = !special
+            if (k.down) held.add(k.code); else held.delete(k.code)
+          }
           st.x = a.x ?? 0; st.y = a.y ?? 0; st.z = a.z ?? 0; st.w = a.w ?? 0
+          if (pilot && t >= 0) pilot(t, v, st)
           st.brakes = held.has('ShiftLeft') || held.has('ShiftRight')
-          st.special = false
+          st.special = special
           springs?.step(v.body, FIXED_DT)
           v.fixedUpdate(FIXED_DT)
           world.step()
