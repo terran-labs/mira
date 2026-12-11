@@ -107,3 +107,12 @@ test('analogue controls ease between keys, stay finite and are handed back when 
   assert.throws(() => readScene({ axes: [{ at: 0 }] }), /axes/)
   assert.throws(() => readScene({ axes: [{ at: 0, x: 0.5, ease: 'bounce' }] }), /axes/)
 })
+
+// Bug caught: a malformed saved choice reaching the page (the game would fall back silently and the
+// take would show the wrong vehicle).
+test('a scene can carry the player\'s saved vehicle choice, and a bad one is refused', () => {
+  const choice = { vehicleKind: 'omega', bodyColor: '#c0392b', accentColor: '#222222', vehicleConfigs: { omega: 3 } }
+  assert.deepEqual(readScene({ playerChoice: choice }).playerChoice, choice)
+  assert.equal(readScene({}).playerChoice, null)
+  assert.throws(() => readScene({ playerChoice: { bodyColor: '#fff' } }), /playerChoice/)
+})
