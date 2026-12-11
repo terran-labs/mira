@@ -131,8 +131,9 @@ export class SubjectMatte {
     const range = positionWorld.sub(cameraPosition).length()
     const night = smoothstep(0, 1, float(0.65).sub(liquidDaylightNode).div(0.57))
     const through = exp(range.div(night.mul(26).add(14)).negate())
-    c.opacityNode = attribute('faunaTint', 'vec4').w.mul(through).mul(smoothstep(1, 4, range))
-    c.alphaTestNode = float(MATTE_SEEN_MIN)
+    // A mask, not an opacity: an opacity below 1 scales the colour written, and with it the level
+    // and the subject number (11 December 2026, a manta in the matte but in no box).
+    c.maskNode = attribute('faunaTint', 'vec4').w.mul(through).mul(smoothstep(1, 4, range)).greaterThan(MATTE_SEEN_MIN)
     this.creatureMaterial = c
   }
 
