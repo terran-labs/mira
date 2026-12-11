@@ -1,7 +1,7 @@
 {
   "name": "w50-24-mars-launch",
   "channel": "beta",
-  "about": "Set 1 Mars couplet: 'Mars again, for everyone who drove it way back when / same red dunes, a smaller sun, come launch yourself again'. The player's buggy runs east across Mars's red dunes toward a low camera, the small sun low in the west behind it, and launches off a dune crest at about 5 s, trimmed level in the air with eased throttle (scene axes), and lands on its wheels. Beta v26.12.1012.",
+  "about": "Set 1 Mars couplet: 'Mars again, for everyone who drove it way back when / same red dunes, a smaller sun, come launch yourself again'. At the accepted Mars spot, the player's buggy runs south over a sharp dune crest at (117, 130) in front of a low camera, the small Martian sun low in the west behind it, launches, is trimmed level in the air with eased throttle (scene axes), and lands on its wheels. Beta v26.12.1012.",
   "world": {
     "planet": "ares",
     "seed": 7,
@@ -10,7 +10,7 @@
       "bots.count": 0
     }
   },
-  "timeOfDay": 15.3,
+  "timeOfDay": 15.88,
   "resolution": "3840x2160",
   "fps": 30,
   "duration": 9.0,
@@ -23,19 +23,19 @@
       "y": 1.0
     },
     {
-      "at": 3.0,
+      "at": 3.2,
       "y": 1.0
     },
     {
-      "at": 3.4,
+      "at": 3.6,
       "y": 0.45
     },
     {
-      "at": 5.4,
+      "at": 5.6,
       "y": 0.45
     },
     {
-      "at": 5.8,
+      "at": 6.0,
       "y": 0.7
     },
     {
@@ -53,14 +53,14 @@
         "bot": "player",
         "place": {
           "at": [
-            148,
-            103
+            117,
+            182
           ],
           "face": [
-            260,
-            110
+            117,
+            40
           ],
-          "speed": 15
+          "speed": 13
         }
       }
     ]
@@ -72,31 +72,31 @@
       {
         "t": 0,
         "position": {
-          "x": 246,
-          "z": 114,
-          "up": 2.2
+          "x": 131,
+          "z": 127,
+          "up": 1.7
         },
         "aim": [
           0,
-          1.6,
+          0.9,
           0
         ],
-        "fov": 36,
+        "fov": 32,
         "ease": "inOut"
       },
       {
         "t": 9,
         "position": {
-          "x": 244,
-          "z": 116,
-          "up": 1.4
+          "x": 131,
+          "z": 125,
+          "up": 1.8
         },
         "aim": [
           0,
-          1.4,
+          0.9,
           0
         ],
-        "fov": 40
+        "fov": 34
       }
     ]
   }
