@@ -44,8 +44,13 @@ function* reefShapes() {
 function* grottoShapes() {
   for (const seed of [1, 4, 17, 99]) for (let s = 0; s < GROTTO_STYLES; s++) for (let v = 0; v < 4; v++) {
     for (let d = 0; d < GROTTO_LODS; d++) yield buildGrottoShroom(s, v, seed, d)
+  }
+}
+/** The contact samples apart from the drawn shapes, so a collider change (#625) leaves the drawn pin standing. */
+function* grottoContacts() {
+  for (const seed of [1, 4, 17, 99]) for (let s = 0; s < GROTTO_STYLES; s++) for (let v = 0; v < 4; v++) {
     const c = buildGrottoContactShape(s, v, seed)
-    yield { ...c.shape, hulls: [...c.shape.hulls, c.profile.capHull, Float32Array.from([...c.profile.foot, ...c.profile.mid, ...c.profile.neck, c.profile.stemRadius, c.profile.capRadius])] }
+    yield { ...c.shape, hulls: [...c.shape.hulls, c.profile.capHull, ...(c.profile.capWedges ?? []), Float32Array.from([...c.profile.foot, ...c.profile.mid, ...c.profile.neck, c.profile.stemRadius, c.profile.capRadius])] }
   }
 }
 function* sunkenShapes() {
@@ -55,7 +60,9 @@ function* sunkenShapes() {
 describe('shape builders', () => {
   it('build every reef, grotto and sunken shape to the bit as before', () => {
     expect(fold(reefShapes())).toBe('746ee9d7')
-    expect(fold(grottoShapes())).toBe('350e91e8')
+    expect(fold(grottoShapes())).toBe('1cee375b')
+    // Contact samples from the finest level with sector hulls (#625); the drawn pin above did not move.
+    expect(fold(grottoContacts())).toBe('a7957b46')
     expect(fold(sunkenShapes())).toBe('32f1ef8a')
   })
 
