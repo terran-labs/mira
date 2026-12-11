@@ -1,7 +1,7 @@
 {
   "name": "w50-26d-close-meadow-arc",
   "channel": "beta",
-  "about": "Closing shot preview: the accepted 104618 pose and buggy distance on alpine 7 at night, camera held back among the daisies with only a slight push, sky.auroraStyle 1 (the fixed low arc over the pole-side horizon, a registry setting).",
+  "about": "Closing shot preview: the accepted 104618 pose and buggy distance on alpine 7 at night, camera held back among the daisies with only a slight push, sky.auroraSpeed 0.15 (registry) to hold the broad ribbon longer.",
   "world": {
     "planet": "alpine",
     "seed": 7,
@@ -18,7 +18,7 @@
       "post.volumetricFogDensity": 0,
       "weather.fogDensity": 4e-05,
       "bots.count": 1,
-      "sky.auroraStyle": 1
+      "sky.auroraSpeed": 0.15
     }
   },
   "timeOfDay": 1.0,
