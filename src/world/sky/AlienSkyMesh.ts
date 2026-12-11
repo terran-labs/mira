@@ -39,7 +39,7 @@ import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { AURORA_MIN_LEVEL, auroraLight, createAuroraUniforms, skyAuroraStyle } from './aurora'
-import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER, atmoLive } from './planetaryAtmo'
+import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER, DAYLIGHT_GRADE_MIN_COLUMN, atmoLive, thinDaylightGrade } from './planetaryAtmo'
 import { MARS_WISP, marsWispAlpha, marsWispPatch, MARS_GLOW_CLEAR_INNER, MARS_GLOW_CLEAR_OUTER, MARS_WISP_MAX_GAIN, MARS_WISP_OPACITY, MARS_WISP_SUN_INNER, MARS_WISP_SUN_OUTER, SUN_DISC_COS } from './marsSky'
 import { MARS_WIND } from '../terrain/marsRegolith'
 import { earthshineNode, iceHaloNode, lunarAureoleNode, twilightSkyNode } from './atmoOptics'
@@ -1192,6 +1192,10 @@ export class AlienSkyMesh extends Mesh {
       const cv = 1.0 + (0.24 - 1.0) * smoothstepCpu(-0.1, 0.35, sy)
       return uSunTerms.set(g, df, ng, cv)
     }) as N
+    const thinGrade = uniform(0).setGroup(renderGroup).onRenderUpdate(() => {
+      if (atmoLive.on === 0 || atmoLive.planetAir === 0) return 0
+      return thinDaylightGrade(atmoLive.altitude, atmoLive.height, this.sunDirection.value.y)
+    })
     const vCometHead = uniform(uCometHead).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return uCometHead }) as N
     const vCometTail = uniform(uCometTail).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return uCometTail }) as N
     const vMeteors = uMeteors.map((m) => ({
@@ -1206,6 +1210,10 @@ export class AlienSkyMesh extends Mesh {
       const rayLightSafe = max(ray.light, vec3(0.0)).toVar()
       const rayPow = ATMO_POWER === 1.5 ? rayLightSafe.mul(sqrt(rayLightSafe)) : pow(rayLightSafe, vec3(ATMO_POWER))
       const scattered = rayPow.mul(atmoU.light.x).toVar() as N
+      If(thinGrade.greaterThan(0).and(ray.column.lessThan(1)), () => {
+        const columnGrade = float(1).div(sqrt(max(ray.column, DAYLIGHT_GRADE_MIN_COLUMN)))
+        scattered.mulAssign(mix(1, columnGrade, thinGrade))
+      })
       // A low sun's light leans to the planet's glow tint along deep sight lines (skip on daytime skies where grade == 0).
       If(gradeIn.greaterThan(0.001), () => {
         const warm = mix(vec3(1.0), duskTintIn.mul(duskTintIn), gradeIn.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.mul(1 / ATMO_DUSK_COLUMN), 1.0)))
@@ -1519,15 +1527,18 @@ export class AlienSkyMesh extends Mesh {
       const field = this.starFieldGain as N
       const legacyField = this.orbitalStars.lessThan(0.5)
       const legacyMoon = stars.greaterThan(0).and(this.celestialEnabled.lessThan(0.5))
-      const originalPossible = field.greaterThan(0.0).or(atmoOn.and((atmoU.extra.y as N).greaterThan(0.0)))
-      const galacticPossible = legacyField.not().and(stars.greaterThan(0).or(this.daylightStarGain.greaterThan(0)))
+      // Thin local air does not expose stars through the still-daylit shell around the camera.
+      const daylightStarVisibility = thinGrade.oneMinus()
+      const dayStar = (atmoU.extra.y as N).mul(daylightStarVisibility)
+      const galacticDayStar = this.daylightStarGain.mul(daylightStarVisibility)
+      const originalPossible = field.greaterThan(0.0).or(atmoOn.and(dayStar.greaterThan(0.0)))
+      const galacticPossible = legacyField.not().and(stars.greaterThan(0).or(galacticDayStar.greaterThan(0)))
       const starsPossible = originalPossible.and(legacyField.or(legacyMoon)).or(galacticPossible)
       If(starsPossible, () => {
         // Above the air the stars are out by day wherever the sky is dark, and never in front of the planet.
         // Uniform-guard sky luminance dot + smoothstep so ground-level night skies (extra.y == 0) skip them.
         const starsHere = float(field).toVar() as N
         If(atmoOn, () => {
-          const dayStar = atmoU.extra.y as N
           If(dayStar.greaterThan(0.001), () => {
             const skyLum = dot(graded, vec3(0.2126, 0.7152, 0.0722)).toVar()
             const dark = float(0).toVar()
@@ -1555,7 +1566,7 @@ export class AlienSkyMesh extends Mesh {
         })
         If(galacticPossible.and(skyNeed).and(starsClear.greaterThan(0.5)), () => {
           const dark = invHermite(dot(graded, vec3(0.2126, 0.7152, 0.0722)), 0.015, 1 / 0.32)
-          const gain = this.starBrightness.max(this.daylightStarGain).mul(dark)
+          const gain = this.starBrightness.max(galacticDayStar).mul(dark)
             .mul(open as Node<'float'>).mul(float(1).sub(moon)).toVar()
           If(gain.greaterThan(0), () => {
             const radiance = galacticSkyNode({ skyDir, pixelAngle: sqrt(pixelSq).div(STAR_CELLS), gain,

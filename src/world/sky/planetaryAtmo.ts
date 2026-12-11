@@ -50,6 +50,14 @@ export const ATMO_MIN_ALTITUDE = 0.5
 export const ATMO_EYE_HEIGHT = 3
 /** Preetham's contrast: its in-scattered light is raised to this power, and so is this model's. */
 export const ATMO_POWER = 1.5
+export const DAYLIGHT_GRADE_MIN_COLUMN = 0.01
+
+/** Relax the contrast grade in thin daylight, with the original grade at ground level and in orbit. */
+export function thinDaylightGrade(altitude: number, shellHeight: number, sunY: number): number {
+  const height = altitude / shellHeight
+  return smoothstep(0.35, 0.55, height) * (1 - smoothstep(0.8, 1, height)) * smoothstep(0, 0.12, sunY)
+}
+
 const THREE_OVER_SIXTEENPI = 0.05968310365946075
 const ONE_OVER_FOURPI = 0.07957747154594767
 
@@ -564,9 +572,14 @@ export function planetarySkyBase(dir: Vec3, sun: Vec3, altitude: number, a: Atmo
     const p0 = ATMO_POWER === 1.5 ? v0 * Math.sqrt(v0) : Math.pow(v0, ATMO_POWER)
     const p1 = ATMO_POWER === 1.5 ? v1 * Math.sqrt(v1) : Math.pow(v1, ATMO_POWER)
     const p2 = ATMO_POWER === 1.5 ? v2 * Math.sqrt(v2) : Math.pow(v2, ATMO_POWER)
-    out[0] = a.sunScale * p0 * (grade > 0 ? 1 + (dusk[0] * dusk[0] - 1) * warm : 1)
-    out[1] = a.sunScale * p1 * (grade > 0 ? 1 + (dusk[1] * dusk[1] - 1) * warm : 1)
-    out[2] = a.sunScale * p2 * (grade > 0 ? 1 + (dusk[2] * dusk[2] - 1) * warm : 1)
+    // The 1.5 grade makes the scattered light fall faster than the visible column of air.
+    const thinGrade = thinDaylightGrade(altitude, a.shape.height, sun[1])
+    const scatteredScale = a.sunScale * (thinGrade > 0 && ray.column < 1
+      ? 1 + thinGrade * (1 / Math.sqrt(Math.max(ray.column, DAYLIGHT_GRADE_MIN_COLUMN)) - 1)
+      : 1)
+    out[0] = scatteredScale * p0 * (grade > 0 ? 1 + (dusk[0] * dusk[0] - 1) * warm : 1)
+    out[1] = scatteredScale * p1 * (grade > 0 ? 1 + (dusk[1] * dusk[1] - 1) * warm : 1)
+    out[2] = scatteredScale * p2 * (grade > 0 ? 1 + (dusk[2] * dusk[2] - 1) * warm : 1)
     const deep = smoothstep(1, ATMO_DEEP_COLUMN, ray.column), grey = luminance(out)
     const paleK = ATMO_DEEP_PALE * deep * (1 - grade)
     const gainK = 1 + (ATMO_DEEP_GAIN - 1) * deep
