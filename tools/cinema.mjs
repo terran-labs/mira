@@ -38,6 +38,10 @@
  *               recorded frame N; N-M logs the first sub-frame of each frame from N to M
  *   --matte     also write a subject matte clip and per-frame boxes (a scene's "matte"; issue 619)
  *   --no-lens   ignore the scene's lens (depth of field; issue 619)
+ *   --force     film the shot even when a clip of exactly this shot exists (issue 619 item 9:
+ *               otherwise a shot whose scene, build, settings and tool are unchanged is skipped)
+ *   --segment N frames a resumable part holds (default 60): an interrupted take keeps its finished
+ *               parts and the next run of the same shot records from where they end
  *
  * How a frame is made. Chrome runs headed on the real GPU (a software adapter is refused). The
  * game opens with ?capture=1, enters its world and settles on the browser's own clock: shaders
@@ -53,7 +57,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { homedir, loadavg } from 'node:os'
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -63,6 +67,7 @@ import { parseArgs } from './lib/showcase-scenes.mjs'
 import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
 import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 import { LENS_MIN_SUBFRAMES, apertureSamples, blendFocus, lensAt, lensCleanliness, subjectBoxes } from './lib/cinema-lens.mjs'
+import { DEFAULT_SEGMENT_FRAMES, findUnchanged, joinParts, openParts, partWriter, shotIdentity } from './lib/cinema-parts.mjs' // issue 619 item 9
 
 const FFMPEG = process.env.FFMPEG ?? '/opt/homebrew/bin/ffmpeg'
 // The same Chrome as tools/showcase.mjs: WebGPU on Metal, never throttled in the background.
@@ -121,7 +126,7 @@ function within(promise, ms, what) {
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'matte', 'no-lens'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'matte', 'no-lens', 'force', 'segment'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
@@ -194,6 +199,7 @@ const held = []
 // bytes over the socket than RGBA, and the socket is the slowest part of a 4K frame.
 const frameBytes = scene.width * scene.height * 3
 function startFfmpeg() {
+  if (parts) { ffmpeg = writerFor('film', 'rgb24'); ffmpeg.once = (e, cb) => ffmpeg.done.then(cb, cb); ffmpegDone = ffmpeg.done; return } // issue 619 item 9
   ffmpeg = spawn(FFMPEG, encoderArgs({ width: scene.width, height: scene.height, fps: scene.fps, output, encoder, input: 'rgb24' }), { stdio: ['pipe', 'ignore', 'pipe'] })
   ffmpeg.stderr.on('data', (d) => { ffmpegError += d })
   // A closed pipe (ffmpeg gone) is reported through ffmpegDone with ffmpeg's own words, not thrown here.
@@ -233,6 +239,10 @@ let matteFfmpeg = null, matteDone = null, matteError = ''
 const matteBoxes = []
 let matteReceived = 0, matteBoxesPending = null
 function startMatteFfmpeg() {
+  if (parts) { // issue 619 item 9: each matte part saves its frames' boxes beside it
+    matteFfmpeg = writerFor('matte', 'gray', (first, last) => writeFile(join(parts.dir, `boxes-${String(first).padStart(6, '0')}-${String(last).padStart(6, '0')}.json`), JSON.stringify(matteBoxes.filter((b) => b.frame >= first && b.frame <= last))))
+    matteDone = matteFfmpeg.done; return
+  }
   matteFfmpeg = spawn(FFMPEG, encoderArgs({ width: scene.width, height: scene.height, fps: scene.fps, output: matteOutput, encoder, input: 'gray' }), { stdio: ['pipe', 'ignore', 'pipe'] })
   matteFfmpeg.stderr.on('data', (d) => { matteError += d })
   matteFfmpeg.stdin.on('error', (e) => { matteError += `\nstdin: ${e.message}` })
@@ -364,7 +374,7 @@ async function beginShot({ scene, steps }) {
  * in flight). Progress goes out as console lines the tool reads; the tool can stop it with
  * __cinema.abort.
  */
-async function recordShot({ frames, steps, sink, every, trace, timeScale, fps, lens, lensSamples, matte }) {
+async function recordShot({ frames, steps, sink, every, trace, timeScale, fps, lens, lensSamples, matte, startFrame = 0 }) {
   // Slow motion (scene timeScale): a recorded frame's steps are scaled by the time scale at that
   // point in the film, so it advances simulation time by scale / fps; the shutter, a share of the
   // frame, covers that share of the scaled time. The same linear keys as cinema-scene.mjs timeScaleAt.
@@ -429,6 +439,9 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps, l
       if (cin.abort) throw new Error(cin.abort)
       const a = wall()
       const scale = scaleAt(index / fps)
+      // Issue 619 item 9: a resumed take steps through the frames its parts already hold exactly as
+      // before, without grabbing, reading back or sending them.
+      const skipping = index < startFrame
       for (let k = 0; k < steps.length; k++) {
         const st = steps[k], dtMs = st.dtMs * scale
         while (cin.inputs.length && cin.inputs[0].at * 1000 <= cin.shotMs) {
@@ -437,7 +450,7 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps, l
         }
         // Analogue controls (scene axes): into the player's Input.external, the path the touch sticks use.
         if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, window.__cinemaAxesAt(cin.axes, cin.shotMs / 1000))
-        if (!c.step(dtMs, { grab: true, jitter: st.jitter, frameStart: k === 0, lens: lensFor(k), matte: matte && k === matteMid ? subjects : undefined })) throw new Error(`frame ${index}: the world was not drawn`)
+        if (!c.step(dtMs, { grab: !skipping, jitter: st.jitter, frameStart: k === 0, lens: lensFor(k), matte: matte && k === matteMid ? subjects : undefined })) throw new Error(`frame ${index}: the world was not drawn`)
         if (index === 0 && k === 0 && lens) console.log('cinema:lens ' + JSON.stringify(s.game.captureLensView))
         // --trace N: every sub-frame of frame N. --trace N-M: the first sub-frame of each frame N to M.
         if (index >= trace[0] && index <= trace[1] && (trace[0] === trace[1] || k === 0)) {
@@ -448,6 +461,7 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps, l
         }
         cin.shotMs += dtMs
       }
+      if (skipping) continue // issue 619 item 9
       const b = wall()
       if (device) await device.queue.onSubmittedWorkDone()
       const g = wall()
@@ -473,6 +487,24 @@ async function recordShot({ frames, steps, sink, every, trace, timeScale, fps, l
   return { width: s.game.canvas.width, height: s.game.canvas.height, phases }
 }
 /* eslint-enable no-undef */
+
+// --- issue 619 item 9: skip an unchanged shot; write resumable parts --------------------------
+// Only for a served checkout (a running game's build is known only once its page is open), and
+// not when tracing or comparing, which are runs for their own sake.
+const identity = typeof options.url === 'string' ? null : await shotIdentity({ dir: resolve(typeof options.dir === 'string' ? options.dir : root), root, scene, encoder, channel })
+if (identity && !options.force && options.trace === undefined && options.compare === undefined) {
+  const prev = await findUnchanged(outDir, identity.hash, { matte: Boolean(scene.matte) })
+  if (prev) { log(`unchanged since ${prev.record.output} (${prev.file}): scene, build, settings and tool all the same; skipped (--force to film it again)`); process.exit(0) }
+}
+const segment = options.segment === undefined ? DEFAULT_SEGMENT_FRAMES : Number(options.segment)
+if (!Number.isInteger(segment) || segment < 1) throw new Error('--segment takes a whole number of frames')
+const parts = identity ? await openParts(outDir, scene.name, identity.hash, scene.matte ? ['film', 'matte'] : ['film']) : null
+if (parts?.removed.length) log(`removed stale parts: ${parts.removed.join(', ')}`)
+if (parts?.start) { received = matteReceived = parts.start; hashAt.add(parts.start); log(`resuming from frame ${parts.start}: ${Object.values(parts.keep).flat().length} finished parts kept in ${parts.dir}`) }
+/** The parts' writer for one stream, shaped like the ffmpeg child the sink drives. */
+const writerFor = (stream, input, onPart) => partWriter({ ffmpeg: FFMPEG, dir: parts.dir, stream, ext: ENCODERS[encoder].ext, start: parts.start, segment,
+  args: (path) => encoderArgs({ width: scene.width, height: scene.height, fps: scene.fps, output: path, encoder, input }), onPart })
+// --- end issue 619 item 9 ---
 
 // --- the run -------------------------------------------------------------------------------
 const record = { scene: { ...scene, file: scenePath }, draft, encoder, output,
@@ -602,16 +634,23 @@ try {
   let shotResult
   // Generous: a minute for each sub-frame of each frame, and ten more, on the most loaded machine.
   try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: traceRange(options.trace), timeScale: scene.timeScale, fps: scene.fps,
-    lens: scene.lens, lensSamples: scene.lens ? apertureSamples(steps.length, scene.lens.bokeh, scene.random) : null, matte: scene.matte }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
+    lens: scene.lens, lensSamples: scene.lens ? apertureSamples(steps.length, scene.lens.bokeh, scene.random) : null, matte: scene.matte, startFrame: parts?.start ?? 0 }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
   finally { clearInterval(watch) }
   if (errors.gpu.length) throw new Error(`${errors.gpu.length} WebGPU errors while recording, first: ${errors.gpu[0]}`)
   if (received !== scene.frames) throw new Error(`the sink received ${received} of ${scene.frames} frames`)
   ffmpeg.stdin.end()
   await within(ffmpegDone, 600000, 'ffmpeg finishing the film')
+  if (parts) { const j = await joinParts({ ffmpeg: FFMPEG, dir: parts.dir, stream: 'film', output, frames: scene.frames }); record.parts = { segment, joined: j.parts, resumedFrom: parts.start } } // issue 619 item 9
   if (scene.matte) { // issue 619
     if (matteReceived !== scene.frames) throw new Error(`the matte sink received ${matteReceived} of ${scene.frames} mattes`)
     matteFfmpeg.stdin.end()
     await within(matteDone, 600000, 'ffmpeg finishing the matte')
+    if (parts) { // issue 619 item 9: the matte joined, and every part's boxes in order
+      await joinParts({ ffmpeg: FFMPEG, dir: parts.dir, stream: 'matte', output: matteOutput, frames: scene.frames })
+      const files = (await readdir(parts.dir)).filter((f) => /^boxes-\d{6}-\d{6}\.json$/.test(f)).sort()
+      matteBoxes.splice(0, matteBoxes.length, ...(await Promise.all(files.map(async (f) => JSON.parse(await readFile(join(parts.dir, f), 'utf8'))))).flat().sort((a, b) => a.frame - b.frame))
+      if (matteBoxes.length !== scene.frames) throw new Error(`the matte's parts hold boxes for ${matteBoxes.length} of ${scene.frames} frames`)
+    }
     await writeFile(boxesOutput, JSON.stringify({ width: scene.width, height: scene.height, fps: scene.fps, crops: scene.crops, levels: { vehicle: 255, creature: 128 }, frames: matteBoxes }) + '\n')
     record.matte = { film: matteOutput, boxes: boxesOutput }
     log(`matte ${matteOutput}, boxes ${boxesOutput}`)
@@ -626,9 +665,11 @@ try {
   record.bytes = (await stat(output)).size
   if (!options['no-stills']) record.stills = await reviewStills(output, baseName, scene.frames / scene.fps)
   record.hashes = hashes
+  if (identity) { record.contentHash = identity.hash; record.toolVersion = identity.tool } // issue 619 item 9
   record.pageErrors = errors.page
   record.totalSeconds = Math.round((Date.now() - t0) / 100) / 10
   await writeFile(join(outDir, `${baseName}.json`), JSON.stringify(record, null, 2) + '\n')
+  if (parts) await rm(parts.dir, { recursive: true, force: true }) // issue 619 item 9: joined, no longer needed
   log(`where a frame's time went (ms): ${breakdown(shotResult.phases, scene.frames)}`)
   log(`ffmpeg (${encoder}) took a frame in ${record.encoder.msPerFrame} ms on average, ${record.encoder.fps} frames a second over the shot`)
   log(`done: ${output}, ${(record.bytes / 2 ** 20).toFixed(1)} MiB; recording ${record.recordSeconds} s (${record.msPerFrame} ms a frame), total ${record.totalSeconds} s; load average ${record.loadAtStart} at start, ${record.loadAtEnd} at end`)
@@ -646,7 +687,7 @@ try {
     await rm(output, { force: true })
     if (matteFfmpeg) { if (matteFfmpeg.exitCode === null) matteFfmpeg.kill('SIGTERM'); await rm(matteOutput, { force: true }) } // issue 619
     if (ffmpegError.trim()) console.error(`ffmpeg said: ${ffmpegError.trim().slice(0, 800)}`)
-    console.error(`removed the partial film ${output}`)
+    console.error(parts ? `finished parts kept for a resume in ${parts.dir}` : `removed the partial film ${output}`) // issue 619 item 9
   }
   throw error
 } finally {
