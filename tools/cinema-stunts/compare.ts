@@ -13,9 +13,12 @@ for (const line of readFileSync(logFile, 'utf8').split('\n')) {
   if (m) game.set(Number(m[1]), [Number(m[2]), Number(m[3]), Number(m[4])])
 }
 const params = Object.fromEntries(Object.entries(sc.world.params ?? {}).filter(([k]) => k.startsWith('world.'))) as Record<string, number>
-const w = loadWorld({ kind: sc.world.planet, seed: sc.world.seed, params })
-const stage = await makeStage(w, sc.start.x, sc.start.z, 500)
-const s = stage.run({ kind: sc.playerChoice.vehicleKind, start: sc.start, axes: sc.axes ?? [], input: sc.input ?? [], duration: sc.duration + (sc.lead ?? 0), settle: (sc.preroll ?? 1) - (sc.lead ?? 0), fps })
+const w = loadWorld({ kind: sc.world.planet, seed: sc.world.seed, params, channel: sc.channel === 'beta' ? 'beta' : 'production' })
+// A player `place` cue at timeline 0 (choreo.ts) stands in for `start` when the scene has one.
+const pl = sc.bots?.cues?.find((c: { bot?: unknown; place?: unknown }) => c.bot === 'player' && c.place)?.place
+const start = pl ? { x: pl.at[0], z: pl.at[2], heading: (pl.heading ?? 0) * Math.PI / 180 } : sc.start
+const stage = await makeStage(w, start.x, start.z, pl ? 3000 : 500)
+const s = stage.run({ kind: sc.playerChoice?.vehicleKind ?? sc.world.vehicle, start, ...(pl ? { startY: pl.at[1], place: { at: pl.at, headingDeg: pl.heading ?? 0, speed: pl.speed } } : {}), axes: sc.axes ?? [], input: sc.input ?? [], duration: sc.duration + (sc.lead ?? 0), settle: (sc.preroll ?? 1) - (sc.lead ?? 0), fps })
 let worst = 0, worstT = 0
 const rows: string[] = []
 for (const [f, g] of [...game.entries()].sort((a, b) => a[0] - b[0])) {
