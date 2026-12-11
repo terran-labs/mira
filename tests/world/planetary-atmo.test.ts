@@ -59,6 +59,20 @@ describe('the optical depth table', () => {
 })
 
 describe('the sky from the ground up', () => {
+  it('keeps a daylit Alpine upper sky visible through the cloud deck and fades it to space', () => {
+    const p = atmoFor('alpine', 12)
+    p.atmo.local = 1
+    const upperSky: Vec3 = [0.9, 0.35, -Math.sqrt(1 - 0.9 ** 2 - 0.35 ** 2)]
+    for (const sunY of [Math.sin(13 * Math.PI / 180), Math.sin(25.5 * Math.PI / 180)]) {
+      const sun: Vec3 = [Math.sqrt(1 - sunY ** 2 - 0.274 ** 2), sunY, -0.274]
+      const belowDeck = lum(p, upperSky, 300, sun)
+      const atDeck = lum(p, upperSky, 420, sun)
+      expect(atDeck).toBeGreaterThan(belowDeck / 3)
+      expect(atDeck).toBeLessThan(belowDeck)
+      expect(lum(p, upperSky, p.atmo.shape.height, sun)).toBeLessThan(1e-6)
+    }
+  })
+
   it('darkens overhead as the camera climbs out of the air: ground, 500 m, 1,200 m', () => {
     const p = atmoFor('archipelago')
     const ground = lum(p, [0, 1, 0], 2), mid = lum(p, [0, 1, 0], 500), high = lum(p, [0, 1, 0], 1200)
