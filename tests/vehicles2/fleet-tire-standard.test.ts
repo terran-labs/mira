@@ -8,6 +8,7 @@
  *     buttress lugs strictly on the outer sidewall shoulder while keeping a smooth crown.
  *   - Distant LOD1 and LOD2 builds drop all lug geometry to plain smooth wheels or cylinders.
  */
+import { omegaVariant } from '../../src/vehicles/omega/omegaVariant'
 import { stockOmegaBase } from '../../src/vehicles/omega/stockBase'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -155,13 +156,10 @@ describe('Fleet-Wide Tire Standard (Option A Hybrid)', () => {
     expect(countTriangles(farBody)).toBeLessThanOrEqual(500)
   })
 
-  it('enforces Option A Hybrid on shipped Omega GLB wheels (smooth Standard, macro-shoulder Behemoth, lug-free LODs)', async () => {
-    const [baseGltf, offroadGltf] = await Promise.all([
-      { scene: stockOmegaBase() },
-      parseGlb('/models/vehicles/omega-delta-offroad.glb'),
-    ])
-    const roadWheel = baseGltf.scene.getObjectByName('omega-wheel')!
-    const hybridWheel = offroadGltf.scene.getObjectByName('omega-wheel')!
+  it('enforces Option A Hybrid on generated Omega wheels (smooth Standard, macro-shoulder Behemoth, lug-free LODs)', () => {
+    const offroad = omegaVariant(1)
+    const roadWheel = stockOmegaBase().getObjectByName('omega-wheel')!
+    const hybridWheel = offroad.getObjectByName('omega-wheel')!
     const isTyre = (m: THREE.Mesh) => (m.material as THREE.Material)?.name === 'tyre'
 
     const road = measureTyre(roadWheel, isTyre)
@@ -177,8 +175,8 @@ describe('Fleet-Wide Tire Standard (Option A Hybrid)', () => {
     expect(hybrid.shoulderCount).toBeGreaterThan(road.shoulderCount * 2)
 
     // Bug caught: Omega LOD1/LOD2 carry heavy tire lug geometry instead of plain cylinders.
-    expect(countTriangles(offroadGltf.scene.getObjectByName('omega-lod1')!)).toBeLessThanOrEqual(3000)
-    expect(countTriangles(offroadGltf.scene.getObjectByName('omega-lod2')!)).toBeLessThanOrEqual(750)
+    expect(countTriangles(offroad.getObjectByName('omega-lod1')!)).toBeLessThanOrEqual(3000)
+    expect(countTriangles(offroad.getObjectByName('omega-lod2')!)).toBeLessThanOrEqual(750)
   })
 
   it('enforces Option A Hybrid on shipped Cyber GLB wheels (smooth Standard, macro-shoulder Behemoth & Leviathan, plain LODs)', async () => {

@@ -25,7 +25,7 @@ import { CYBER_CRAB } from '../../src/vehicles/accessories'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA } from '../../src/vehicles/omega/omegaBody'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
-import { OMEGA_DELTA_GLBS } from '../../src/vehicles/omega/omegaGlb'
+import { omegaVariant } from '../../src/vehicles/omega/omegaVariant'
 import { POD_RADIUS } from '../../src/vehicles/omega/omegaWheels'
 import { harness } from './harness'
 
@@ -92,7 +92,7 @@ describe('Shared GLB track pod mounting across Cyber and Omega', () => {
       { scene: stockCyberBase() },
       parseGlb(cyberDeltaGlbUrl(CYBER_CONFIG.tracks)!),
       { scene: stockOmegaBase() },
-      parseGlb(OMEGA_DELTA_GLBS[2]!),
+      omegaVariant(2),
       parseGlb(SHARED_TRACK_POD_GLB),
     ])
 
@@ -122,7 +122,7 @@ describe('Shared GLB track pod mounting across Cyber and Omega', () => {
     const h = harness()
     const omega = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, 2)
     expect(omega.gear.hasGlbPods).toBe(false) // Headless fallback intact before mountSculpted
-    omega.mountSculpted(omegaBase.scene, trackPod.scene, omegaTracksDelta.scene)
+    omega.mountSculpted(omegaBase.scene, trackPod.scene, omegaTracksDelta)
     expect(omega.gear.hasGlbPods).toBe(true)
     expect(omega.gear.meshes).toHaveLength(0)
 

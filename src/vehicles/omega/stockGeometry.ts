@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 
 /** Coordinates in the authoring frame, X right, Y forward, Z up. Conversion happens once at output. */
 export type Point = [number, number, number]
+export type RingNormal = (normal: T.Vector3, row: number, column: number, rows: number, columns: number) => void
 type Face = number[]
 type Vector = T.Vector3
 const vec = (p: Point) => new T.Vector3(...p)
@@ -74,7 +75,7 @@ export class StockParts {
 
   constructor(private readonly areaWeighted = false) {}
 
-  private append(roles: string | string[], vertices: Vector[], faces: Face[], sharp: number) {
+  private append(roles: string | string[], vertices: Vector[], faces: Face[], sharp: number, shade?: (normal: Vector, id: number) => void) {
     const normals = faces.map((face) => faceNormal(vertices, face))
     // The front assembly inherits the welded tub's face-area Weighted Normal modifier.
     const adjacency = vertices.map(() => [] as { face: number; weight: number }[])
@@ -123,6 +124,7 @@ export class StockParts {
           }
           splits[id].push({ role, x, y, z, index })
         } else firstIndex[id] = index
+        shade?.(n, id)
         const p = vertices[id]
         bucket.positions.push(p.x, p.z, -p.y)
         bucket.normals.push(n.x, n.z, -n.y)
@@ -149,7 +151,7 @@ export class StockParts {
     this.append(role, points.map(vec), [points.map((_, i) => i)], 0)
   }
 
-  rings(role: string, sections: Point[][], sharp = 180, bevel = 0) {
+  rings(role: string, sections: Point[][], sharp = 180, bevel = 0, shade?: RingNormal) {
     const vertices = sections.flat().map(vec)
     const faces = ringFaces(sections.length, sections[0].length)
     // Use the first cap to orient the entire sweep. The origin may lie outside a curved profile.
@@ -158,7 +160,10 @@ export class StockParts {
     if (bevel) {
       const cut = bevelBox(vertices, faces, bevel)
       this.append(role, cut.vertices, cut.faces, sharp)
-    } else this.append(role, vertices, faces, sharp)
+    } else {
+      const width = sections[0].length
+      this.append(role, vertices, faces, sharp, shade && ((n, id) => shade(n, Math.floor(id / width), id % width, sections.length, width)))
+    }
   }
 
   box(role: string, size: Point, at: Point, bevel = 0, rotation: Point = [0, 0, 0], sharp = 180) {

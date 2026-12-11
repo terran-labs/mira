@@ -1,23 +1,10 @@
 import * as T from 'three/webgpu'
-import { archHeight, hermite, hoodBase, xPlan } from './stockShell'
+import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
 
 const tau = Math.PI * 2
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
-const crownProfile = [
-  [0, 0.945],
-  [0.094, 0.96],
-  [0.164, 0.97],
-  [0.251, 0.982],
-  [0.425, 0.993],
-  [0.53, 0.995],
-  [0.634, 0.99],
-  [0.739, 0.982],
-  [0.843, 0.972],
-  [0.948, 0.958],
-  [1, 0.948]
-] as const
-const crown = (y: number) => hermite(crownProfile, (0.72 - y) / 2.87)
+const crown = stockSpec.crown
 function group(name: string, parts: StockParts) {
   const g = parts.build()
   g.name = name
@@ -150,10 +137,8 @@ function spin(
     }
   parts.surface(role, points, faces, (0.6 * 180) / Math.PI)
 }
-function roadWheel() {
+export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: StockParts) => void) {
   const p = new StockParts(),
-    r = 0.47,
-    w = 0.18,
     rim = 0.232,
     face = -w * 0.8
   spin(
@@ -175,6 +160,7 @@ function roadWheel() {
     ],
     32
   )
+  addShoulders?.(p)
   spin(
     p,
     'wheel',
@@ -279,7 +265,7 @@ function roadWheel() {
   return group('omega-wheel', p)
 }
 
-function distant(name: string, stations: number, sides: number) {
+function distant(name: string, stations: number, sides: number, spec: OmegaShapeSpec = stockSpec) {
   const p = new StockParts(),
     points: Point[] = [],
     facesByRole: Record<string, number[][]> = { paint: [], gloss: [], accent: [] }
@@ -289,16 +275,22 @@ function distant(name: string, stations: number, sides: number) {
       2.05,
       2.28,
       1.12,
-      ...Array.from({ length: stations }, (_, i) => mix(-2.415, 2.45, i / (stations - 1)))
+      ...Array.from({ length: stations }, (_, i) => mix(-2.415 - spec.stretch, 2.45, i / (stations - 1)))
     ])
   ].sort((a, b) => b - a)
   const rail = (y: number) => {
-    const w = xPlan(Math.min(y, 2.41)),
-      az = archHeight(y),
-      low = Number.isFinite(az) ? Math.max(az, -0.38) : y > 2.1 ? 0 : y < -2.194 ? 0.008 : -0.38
+    const w = spec.xPlan(Math.min(y, 2.41)),
+      az = spec.archHeight(y),
+      low = Number.isFinite(az)
+        ? Math.max(az, -0.38)
+        : y > 2.1
+          ? 0
+          : y < spec.axles[spec.axles.length - 1] - 0.5
+            ? 0.008
+            : -0.38
     const well = Number.isFinite(az) ? 0.6 : w - 0.05
     const front = y > 1.12,
-      cz = crown(y)
+      cz = spec.crown(y)
     const t = Math.min(1, Math.max(0, (-1 - y) / 0.32)),
       belt = y < -1.05 ? mix(0.465, 0.53, t * t * (3 - 2 * t)) : 0.465
     const h = hoodBase(y) + 0.03
@@ -338,10 +330,21 @@ function distant(name: string, stations: number, sides: number) {
       facesByRole[role].push([rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]])
     }
   facesByRole.paint.push([...rings[0]].reverse(), rings[rings.length - 1])
-  for (const [role, faces] of Object.entries(facesByRole)) p.surface(role, points, faces, 40)
+  if (spec.build === 0) {
+    for (const [role, faces] of Object.entries(facesByRole)) p.surface(role, points, faces, 40)
+  } else {
+    // The authored far hull shares its smoothing fans across material boundaries.
+    const panels = Object.entries(facesByRole)
+    p.surface(
+      panels.flatMap(([role, faces]) => faces.map(() => role)),
+      points,
+      panels.flatMap(([, faces]) => faces),
+      40
+    )
+  }
   const wheel = (spare: boolean, x: number, y: number, z: number) => {
-    const r = spare ? 0.445 : 0.47,
-      half = spare ? 0.14 : 0.185
+    const r = spare ? 0.445 : spec.wheelRadius,
+      half = spare ? 0.14 : Math.max(0.12, spec.wheelHalfWidth - 0.015)
     const sections = [-half, half].map((along) =>
       Array.from({ length: sides }, (_, i): Point => {
         const a = (tau * i) / sides
@@ -360,10 +363,13 @@ function distant(name: string, stations: number, sides: number) {
     }
     p.surface(spare ? 'gloss' : 'tyre', vertices, faces, 0)
   }
-  for (const y of [1.6, -1.694]) for (const x of [-0.93, 0.93]) wheel(false, x, y, -0.48)
-  wheel(true, 0, -2.55, 0.285)
+  for (const y of spec.axles) for (const x of [-spec.hubX, spec.hubX]) wheel(false, x, y, spec.restHub)
+  wheel(true, 0, -2.55 - spec.stretch, 0.285)
   return group(name, p)
 }
+export function buildOmegaDistant(spec: OmegaShapeSpec): T.Group[] {
+  return [distant('omega-lod1', spec.axles.length === 3 ? 20 : 18, 10, spec), distant('omega-lod2', 7, 6, spec)]
+}
 export function buildStockMovingParts(): T.Group[] {
-  return [...buildGlass(), steering(), roadWheel(), distant('omega-lod1', 18, 10), distant('omega-lod2', 7, 6)]
+  return [...buildGlass(), steering(), buildOmegaWheel()]
 }

@@ -1,42 +1,27 @@
-// Authored fixed roof and stock running gear from blender/omega_class_a.py.
+// Authored fixed roof and configuration-specific running gear from blender/omega_class_a.py.
 // All stations are in its forward-positive, Z-up frame.
 import { StockParts, type Point } from './stockGeometry'
-import { dIn, fenderBulge, hermite, quarterBulge, stockArches, xPlan } from './stockShell'
+import { dIn, fenderBulge, quarterBulge, stockSpec, type OmegaShapeSpec } from './stockShell'
 
-const rear = -2.495,
-  spoiler = rear + 0.345,
-  quarter = rear + 0.395
-const axles = [1.6, -1.694]
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 const smooth = (x: number, a: number, b: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)))
   return t * t * (3 - 2 * t)
 }
 export const glassX = (z: number) => 0.895 - (0.1 * (z - 0.465)) / 0.41
-const crownPoints = [
-  [0, 0.945],
-  [0.094, 0.96],
-  [0.164, 0.97],
-  [0.251, 0.982],
-  [0.425, 0.993],
-  [0.53, 0.995],
-  [0.634, 0.99],
-  [0.739, 0.982],
-  [0.843, 0.972],
-  [0.948, 0.958],
-  [1, 0.948],
-] as const
-export const stockCrown = (y: number) => hermite(crownPoints, (0.72 - y) / 2.87)
-function roofZ(x: number, y: number) {
-  return (
-    stockCrown(y) -
-    0.02 * (Math.min(Math.abs(x), 0.74) / 0.9) ** 2 -
-    0.028 * (1 - smooth(0.72 - y, 0, 0.055)) -
-    0.018 * smooth(y, spoiler + 0.04, spoiler)
-  )
-}
+export const stockCrown = stockSpec.crown
 type Section = readonly (readonly [number, number])[]
-function fixedRoof(parts: StockParts) {
+function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
+  const spoiler = spec.rear + 0.345,
+    quarter = spec.rear + 0.395
+  function roofZ(x: number, y: number) {
+    return (
+      spec.crown(y) -
+      0.02 * (Math.min(Math.abs(x), 0.74) / 0.9) ** 2 -
+      0.028 * (1 - smooth(0.72 - y, 0, 0.055)) -
+      0.018 * smooth(y, spoiler + 0.04, spoiler)
+    )
+  }
   const across = (y: number, xs: number[], profile: Section) =>
     parts.rings(
       'gloss',
@@ -121,7 +106,7 @@ function fixedRoof(parts: StockParts) {
     }
     return [...top, ...bottom.reverse()]
   })
-  parts.rings('gloss', deck, 34)
+  parts.rings('gloss', deck, 34, 0, spec.shadeRoof)
 }
 
 /** Miter the swept bumper at every bend in plan. The profile width is a perpendicular distance. */
@@ -150,15 +135,33 @@ export function planSweep(parts: StockParts, role: string, path: number[][], pro
   )
 }
 
-function runningGear(parts: StockParts) {
-  const right = [
-    [1.035, 2.09],
-    [0.995, 2.19],
-    [0.93, 2.27],
-    [0.83, 2.33],
-    [0.68, 2.4],
-    [0.55, 2.46],
-  ]
+function runningGear(parts: StockParts, spec: OmegaShapeSpec) {
+  const { rear, axles, arches } = spec,
+    quarter = rear + 0.395
+  const tracks = spec.build === 2,
+    offroad = spec.build === 1
+  const right = tracks
+    ? [
+        [0.83, 2.33],
+        [0.68, 2.4],
+        [0.55, 2.46],
+      ]
+    : offroad
+      ? [
+          [0.96, 2.24],
+          [0.9, 2.29],
+          [0.82, 2.34],
+          [0.68, 2.4],
+          [0.55, 2.46],
+        ]
+      : [
+          [1.035, 2.09],
+          [0.995, 2.19],
+          [0.93, 2.27],
+          [0.83, 2.33],
+          [0.68, 2.4],
+          [0.55, 2.46],
+        ]
   planSweep(
     parts,
     'accent',
@@ -181,8 +184,8 @@ function runningGear(parts: StockParts) {
     ],
     35,
   )
-  const rearTuck = stockArches[1][0][0] + 0.02
-  const lip = 1.115
+  const rearTuck = arches[1][0][0] + 0.02
+  const lip = Math.max(1.115, spec.hubX + 0.185)
   for (const side of [-1, 1]) {
     const corner = [
       [0.54, 0],
@@ -193,7 +196,7 @@ function runningGear(parts: StockParts) {
       [0.985, 0.225],
       [1.015, 0.305],
     ].map(([x, dy]) => [side * x, rear + dy])
-    corner.push([side * 1.048, rearTuck])
+    if (!tracks && !offroad) corner.push([side * 1.048, rearTuck])
     planSweep(
       parts,
       'accent',
@@ -210,8 +213,9 @@ function runningGear(parts: StockParts) {
       side,
     )
 
-    for (const [i, arch] of stockArches.entries()) {
+    for (const [i, arch] of arches.entries()) {
       const curve = arch.filter(([y]) => y < 2.09)
+      const axle = i === 0 ? axles[0] : (axles[1] + axles[axles.length - 1]) * 0.5
       const top = Math.max(...arch.map(([, z]) => z))
       const sections = curve.map(([y, z], k) => {
         const prev = curve[Math.max(0, k - 1)],
@@ -219,8 +223,8 @@ function runningGear(parts: StockParts) {
         const dy = next[0] - prev[0],
           dz = next[1] - prev[1],
           len = Math.hypot(dy, dz)
-        const sign = (y - axles[i]) * -dz + (z - top + 0.5) * dy < 0 ? -1 : 1
-        const xs = xPlan(y) - dIn(z) + fenderBulge(y) + quarterBulge(y)
+        const sign = (y - axle) * -dz + (z - top + 0.5) * dy < 0 ? -1 : 1
+        const xs = spec.xPlan(y) - dIn(z) + fenderBulge(y) + quarterBulge(y)
         const width = Math.max(0.05, lip - xs)
         return [
           [-0.026, -0.28],
@@ -231,10 +235,12 @@ function runningGear(parts: StockParts) {
         ].map(([out, w]): Point => [side * (xs + w), y - (out * sign * dz) / len, z + (out * sign * dy) / len])
       })
       parts.rings('accent', sections, 35)
+      if (tracks) continue
+      const flapWidth = offroad ? 0.3 : 0.25
       const [footY, footZ] = arch[0],
         height = i === 0 ? 0.22 : 0.25
       const flap = [0, 1].map((level) => {
-        const w = 0.25 * (level ? 1.02 : 0.88)
+        const w = flapWidth * (level ? 1.02 : 0.88)
         return [
           [-0.5, 0.5],
           [0.5, 0.5],
@@ -242,7 +248,7 @@ function runningGear(parts: StockParts) {
           [-0.5, -0.5],
         ].map(
           ([xx, yy]): Point => [
-            side * (lip - 0.25 * 0.52 + xx * w),
+            side * (lip - flapWidth * 0.52 + xx * w),
             footY - 0.025 + yy * 0.016 - level * 0.022,
             footZ + (0.08 - level) * height,
           ],
@@ -250,8 +256,9 @@ function runningGear(parts: StockParts) {
       })
       parts.rings('matte', flap, 180, 0.005)
     }
-    const y0 = stockArches[0][0][0] - 0.08,
-      y1 = stockArches[1][stockArches[1].length - 1][0] + 0.08
+    const margin = tracks || offroad ? 0.24 : 0.08
+    const y0 = arches[0][0][0] - margin,
+      y1 = arches[1][arches[1].length - 1][0] + margin
     const cy = (y0 + y1) * 0.5
     parts.box('accent', [0.16, y0 - y1, 0.22], [side * 0.93, cy, -0.49], 0.015)
     parts.rings(
@@ -270,23 +277,25 @@ function runningGear(parts: StockParts) {
       }
     const quarterGlass = [
       [-1.32, 0.534],
-      ...[-1.31, (-1.31 + quarter - 0.02) / 2, quarter - 0.02].map((y) => [y, stockCrown(y) - 0.115]),
+      ...[-1.31, (-1.31 + quarter - 0.02) / 2, quarter - 0.02].map((y) => [y, spec.crown(y) - 0.115]),
       [quarter - 0.01, 0.534],
     ].map(([y, z]): Point => [side * glassX(z), y, z])
     parts.polygon('glass', side > 0 ? quarterGlass : quarterGlass.reverse())
 
-    for (const y of axles)
-      for (const dy of [-0.11, 0.11]) {
-        parts.box('silver', [0.21, 0.05, 0.04], [side * 0.605, y + dy, -0.57])
-      }
+    const armLength = Math.max(0.08, spec.hubX - spec.wheelHalfWidth - 0.02 - 0.5)
+    if (!tracks)
+      for (const y of axles)
+        for (const dy of [-0.11, 0.11]) {
+          parts.box('silver', [armLength, 0.05, 0.04], [side * (0.5 + armLength / 2), y + dy, spec.restHub - 0.09])
+        }
   }
-  const bellyWidth = 0.93 - Math.hypot(0.47, 0.2) - 0.03 - 0.05
+  const bellyWidth = Math.min(0.54, Math.min(spec.wellDepth(true), spec.wellDepth(false)) - 0.05)
   parts.box('silver', [2 * bellyWidth, 2.07 - rear - 0.34, 0.028], [0, (2.07 + rear + 0.34) / 2, -0.605], 0.008)
 }
 
-export function buildStockTrim() {
+export function buildStockTrim(spec: OmegaShapeSpec = stockSpec) {
   const parts = new StockParts()
-  fixedRoof(parts)
-  runningGear(parts)
+  fixedRoof(parts, spec)
+  runningGear(parts, spec)
   return parts.build()
 }
