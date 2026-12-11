@@ -14,6 +14,7 @@ import { BOT_ID_BASE, MODE_EXPLORE, MODE_TAG } from '../../../shared/protocol'
 import { PlayDirector, type PlayPerson } from '../play/PlayDirector'
 import { GrappleRideDirector } from '../play/GrappleRide'
 import { SkyTowDirector } from '../play/SkyTow'
+import { SolarCampfireDirector, type SolarCampfireHost } from '../play/SolarCampfire'
 import { HoverPodBreach } from '../play/HoverPodBreach'
 import { createHovercraftPilot } from '../pilot/hovercraft'
 import { botsPodBreach } from '../params'
@@ -26,6 +27,7 @@ import type { BotBrain, BotTerrain } from '../BotBrain'
 import { canDrive, followYou, topThrottle } from '../params'
 import { pointsOfInterest, type PointOfInterest } from '../nav'
 import { BanterDirector, type BanterBot, type BanterPlayer, type Directive } from './Director'
+import { shortName } from './voices'
 import { cloudCoverage } from '../../world/sky/skyParams'
 import { terrainLook } from '../../world/terrain/settings'
 import { HostRescue } from '../rescue/HostRescue'
@@ -113,6 +115,8 @@ export class HostBanter implements System {
   grappleRide: GrappleRideDirector | null = null
   /** Feisty bot jets occasionally hoisting fellow bots into the sky with Grapple. */
   skyTow: SkyTowDirector | null = null
+  /** Bots gathering around a deployed Cyber Leviathan solar canopy in a campfire circle. */
+  solarCampfire: SolarCampfireDirector | null = null
   /** Hovercraft bots breaching together (play/HoverPodBreach.ts, issue 455). */
   podBreach: HoverPodBreach | null = null
   readonly structures = new StructurePlay()
@@ -141,8 +145,8 @@ export class HostBanter implements System {
     terrain.onRegenerate?.(() => { this.pois = null; this.structures.clear() })
     // People's lines reach the director; it decides whether the bots answer or act.
     this.unsubscribe = net.chat.onHear((line) => {
-      // A stop about play is answered once, by the play's own kind line; anything else, as before.
-      if (!line.bot && !line.system && this.director && this.net.isHost && !this.play?.hear(line.from, line.text)) this.director.hear(line.from, line.text)
+      // A stop about play is answered once, by the play's own kind line; campfire ghost story requests trigger campfire tales.
+      if (!line.bot && !line.system && this.director && this.net.isHost && !this.play?.hear(line.from, line.text) && !this.solarCampfire?.hear(line.from, line.text)) this.director.hear(line.from, line.text)
     })
   }
 
@@ -166,7 +170,7 @@ export class HostBanter implements System {
     const elapsed = this.sampleTime
     this.sampleTime = 0
     const net = this.net
-    if (!this.net.connected || !this.net.isHost) { this.structures.clear(); this.skyTow?.dispose(); this.skyTow = null; this.podBreach?.dispose(); this.podBreach = null; this.grappleRide?.dispose(); this.grappleRide = null; this.play?.dispose(); this.play = null; this.director = null; this.rescue?.dispose(); this.rescue = null; this.tracks.clear(); this.grappleTargets.clear(); return }
+    if (!this.net.connected || !this.net.isHost) { this.structures.clear(); this.solarCampfire?.dispose(); this.solarCampfire = null; this.skyTow?.dispose(); this.skyTow = null; this.podBreach?.dispose(); this.podBreach = null; this.grappleRide?.dispose(); this.grappleRide = null; this.play?.dispose(); this.play = null; this.director = null; this.rescue?.dispose(); this.rescue = null; this.tracks.clear(); this.grappleTargets.clear(); return }
     this.director ??= new BanterDirector(this.world(), this.hooks(), { seed: `${this.net.id}:${Date.now()}`, onLine: this.onLine })
     this.rescue ??= new HostRescue(this.terrain, {
       get isHost() { return net.isHost }, get connected() { return net.connected }, get mode() { return net.mode },
@@ -177,7 +181,7 @@ export class HostBanter implements System {
         return ids
       },
       playerCord: (id) => net.bungee?.cordOf(id) ?? null,
-    }, this.bots, this.bots.navigator ?? null, (e) => this.director?.rescue(e), (bot) => this.withPlayer(bot), (bot) => this.director?.playerOf(bot) ?? null, (bot) => this.skyTow?.isTarget(bot) ?? false)
+    }, this.bots, this.bots.navigator ?? null, (e) => this.director?.rescue(e), (bot) => this.withPlayer(bot), (bot) => this.director?.playerOf(bot) ?? null, (bot) => (this.skyTow?.isTarget(bot) ?? false) || (this.solarCampfire?.hasBot(bot) ?? false))
     this.rescue.update(elapsed)
     this.sample(elapsed)
     if (!this.play) {
@@ -192,7 +196,7 @@ export class HostBanter implements System {
         say: (bot, text, exempt) => director.announce(bot, text, exempt),
         distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; if (w) return wrapDistance(p.x, p.z, q.x, q.z, w); const dx = p.x - q.x, dz = p.z - q.z; return Math.sqrt(dx * dx + dz * dz) },
       }, `${this.net.id}:${Date.now()}`)
-      net.onBotUnhooked = (by, bot) => this.play?.unhooked(by, bot)
+      net.onBotUnhooked = (by, bot) => { this.play?.unhooked(by, bot); this.solarCampfire?.unhooked(by, bot) }
     }
     this.play.update()
     const humans = this.humanVehicles
@@ -250,11 +254,38 @@ export class HostBanter implements System {
       pilot: (vehicle) => createHovercraftPilot(vehicle, this.terrain),
     })
     this.podBreach.update()
+    this.solarCampfire ??= new SolarCampfireDirector({
+      now: () => this.game.time,
+      explore: () => net.mode === MODE_EXPLORE && !this.bots.brainList.some((b) => b.raceGoal),
+      hosts: () => {
+        const list: SolarCampfireHost[] = []
+        for (const p of net.players.values()) {
+          if (p.bot) continue
+          const v = net.vehicleOf(p.id)
+          if (v) list.push({ id: p.id, name: net.displayName(p.id), vehicle: v })
+        }
+        for (let i = 0; i < this.bots.brainList.length; i++) {
+          const id = BOT_ID_BASE + i
+          list.push({ id, name: net.displayName(id), vehicle: this.bots.brainList[i].vehicle })
+        }
+        return list
+      },
+      bots: () => this.bots.brainList.map((b, i) => ({ id: BOT_ID_BASE + i, brain: b, vehicle: b.vehicle })),
+      terrain: this.terrain,
+      gear: (botId) => this.rescue?.campfireGear(botId) ?? null,
+      rescuing: (botId) => this.rescue?.active().some((r) => r.stuck === botId || r.rescuers.includes(botId)) ?? false,
+      distance: (a, b) => { const p = a.body.translation(), q = b.body.translation(), w = this.terrain.wrapSize; if (w) return wrapDistance(p.x, p.z, q.x, q.z, w); const dx = p.x - q.x, dz = p.z - q.z; return Math.sqrt(dx * dx + dz * dz) },
+      sayEvent: (botId, key, ctx, exempt) => this.director?.sayEvent(botId, key, ctx, exempt) ?? false,
+      hour: () => this.hour,
+      botName: (botId) => shortName(net.displayName(botId)),
+      sayTemplate: (botId, template, ctx, exempt) => this.director?.sayTemplate(botId, template, ctx, exempt) ?? false,
+    }, { seed: `${this.net.id}:${Date.now()}` })
+    this.solarCampfire.update()
     if (this.thinkTime >= THINK) { this.thinkTime = 0; this.director.tick() }
     this.cost.calls++; this.cost.ms += performance.now() - t0
   }
 
-  dispose(): void { this.structures.clear(); this.unsubscribe(); this.skyTow?.dispose(); this.podBreach?.dispose(); this.grappleRide?.dispose(); this.play?.dispose(); this.rescue?.dispose() }
+  dispose(): void { this.structures.clear(); this.unsubscribe(); this.solarCampfire?.dispose(); this.skyTow?.dispose(); this.podBreach?.dispose(); this.grappleRide?.dispose(); this.play?.dispose(); this.rescue?.dispose() }
 
   /**
    * The people the bots may play with, and whether each is busy or struggling right now: fast,

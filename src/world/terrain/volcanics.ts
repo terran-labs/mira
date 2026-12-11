@@ -30,7 +30,9 @@ import { applyCurve, horizonState, markStaticCurveTree, overHorizon } from '../c
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
-import { createSeaIceMaterial, seaFrozen } from './seaIce'
+import { createSeaIceMaterial, seaFrozen, SEA_ICE_FRICTION } from './seaIce'
+import { AlpineIceGround, alpineIceLine, splitWaterAtIceLine } from './alpineIce'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
@@ -39,6 +41,7 @@ import { waterUnderwater } from '../water/underwater'
 import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
 import { qualityLevel } from '../../core/quality'
 import { liquidWaves, type LiquidBody } from '../water/liquidWaves'
+import { surfMaxAmplitude } from '../../../shared/water/surfBreaks'
 import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurface, createWaterSurface, shoal, type WaterBed } from '../water/surface'
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
@@ -373,7 +376,13 @@ export class Volcanics implements System {
   /** The same ice on the clipmap's rings. */
   private readonly seaIceClip = createSeaIceMaterial({ clipmap: true })
   /** Lake, pools and rivers, with their canonical centres, culling bounds, and whether their uvs are world metres. */
-  private readonly meshes: { mesh: THREE.Mesh; x: number; z: number; radius: number; top: number; bottom: number; worldUv: boolean }[] = []
+  private readonly meshes: { mesh: THREE.Mesh; x: number; z: number; radius: number; top: number; bottom: number; worldUv: boolean; collider?: RAPIER.Collider }[] = []
+  private readonly alpineIceGround = new AlpineIceGround()
+  inlandIceHeightAt(x: number, z: number, normal?: THREE.Vector3): number {
+    if (this.alpineIceGround.empty) return -Infinity
+    const size = this.sampler.data.size
+    return this.alpineIceGround.heightAt(wrapCoord(x, size), wrapCoord(z, size), normal)
+  }
   private hasStillMesh = false
   private hasRiverMesh = false
   private hasFalls = false
@@ -439,6 +448,7 @@ export class Volcanics implements System {
     private readonly camera?: THREE.Camera,
     /** When true (opaque lobby cover with no world draw due), skip visual-only surface updates; buoyancy stays unaffected. */
     private readonly skipVisual?: () => boolean,
+    private readonly world?: RAPIER.World,
   ) {
     this.group.name = 'volcanics'
     this.newRiver.material.name = 'Inland water'
@@ -578,7 +588,7 @@ export class Volcanics implements System {
     const stillSpacing = [4, 3, 2, 1.5, 1, 0.75][level]
     const riverStep = [4, 3, 2.5, 2, 1.5, 1][level]
     this.bodyLevel = level
-    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0) => {
+    const addMesh = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing: number, order: number, collider?: RAPIER.Collider) => {
       const mesh = new THREE.Mesh(geometry, material)
       mesh.userData.spacing = spacing
       mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
@@ -592,8 +602,36 @@ export class Volcanics implements System {
       const bs = geometry.boundingSphere!
       const bb = geometry.boundingBox!
       const c = bs.center
-      this.meshes.push({ mesh, x: c.x, z: c.z, radius: bs.radius, top: bb.max.y, bottom: bb.min.y, worldUv })
+      this.meshes.push({ mesh, x: c.x, z: c.z, radius: bs.radius, top: bb.max.y, bottom: bb.min.y, worldUv, collider })
       this.group.add(mesh)
+    }
+    const iceLine = Math.fround(alpineIceLine(data))
+    this.newRiver.setIceLine(iceLine)
+    const add = (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0) => {
+      if (!Number.isFinite(iceLine) || hot) {
+        addMesh(geometry, material, worldUv, spacing, order)
+        return
+      }
+      // A still basin has one phase, including its tucked-down shore skirt. A river uses
+      // the actual ribbon elevation at each point, so high and low reaches share a boundary.
+      const { ice, water } = worldUv
+        ? (geometry.getAttribute('position').getY(0) >= iceLine ? { ice: geometry, water: undefined } : { ice: undefined, water: geometry })
+        : splitWaterAtIceLine(geometry, iceLine)
+      if (ice) {
+        ice.computeVertexNormals()
+        this.alpineIceGround.add(ice)
+        const positions = ice.getAttribute('position')
+        const index = ice.getIndex()
+        const indices = index ? Uint32Array.from(index.array) : Uint32Array.from({ length: positions.count }, (_, i) => i)
+        const collider = this.world?.createCollider(
+          RAPIER.ColliderDesc.trimesh(Float32Array.from(positions.array), indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+            .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+            .setFriction(SEA_ICE_FRICTION),
+        )
+        addMesh(ice, this.seaIce, false, spacing, 0, collider)
+      }
+      if (water) addMesh(water, material, worldUv, spacing, order)
+      if (geometry !== ice && geometry !== water) geometry.dispose()
     }
     if (!hot) {
       this.banks.setSources({ strips: [], discs: [], worldSize: data.size })
@@ -653,7 +691,7 @@ export class Volcanics implements System {
         for (const sheet of pieces.sheets) add(sheet, this.fallMaterial, false)
         drawn.push({ ...pieces, width: r.width })
       }
-      const falls = fallsFromRivers(drawn)
+      const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
       this.hasFalls = falls.length > 0
       this.mist.set(falls, data.size)
       this.placedVents = []
@@ -765,7 +803,12 @@ export class Volcanics implements System {
         const dmx = m.x - camX, dmz = m.z - camZ
         const ox = dmx < half && dmx >= -half ? 0 : -size * Math.floor(dmx * invSize + 0.5)
         const oz = dmz < half && dmz >= -half ? 0 : -size * Math.floor(dmz * invSize + 0.5)
-        if (!samePos) shiftTo(m.mesh, ox, oz, m.worldUv)
+        if (!samePos) {
+          if (m.collider && (m.mesh.position.x !== ox || m.mesh.position.z !== oz)) {
+            m.collider.setTranslation({ x: ox, y: 0, z: oz })
+          }
+          shiftTo(m.mesh, ox, oz, m.worldUv)
+        }
         const cx = m.x + ox, cz = m.z + oz
         if (overHorizon(cx, cz, m.radius, m.top)) {
           m.mesh.visible = false
@@ -853,7 +896,7 @@ export class Volcanics implements System {
       const field = liquidWaves(SEA_BODY)
       let nearBand = false
       if (waterUnderwater.value && !SEA_BODY.frozen) {
-        let reach = VISUAL_DETAIL_MAX
+        let reach = VISUAL_DETAIL_MAX + surfMaxAmplitude(SEA_BODY.frozen, this.seaIsLava)
         for (let i = 0; i < field.components.length; i++) reach += Math.abs(field.components[i].amplitude)
         nearBand = Math.abs(cam.y - level) < LENS_BAND + reach
       }
@@ -866,10 +909,12 @@ export class Volcanics implements System {
       if (nearBand) {
         const depth = level - this.sampler.heightAt(wrapCoord(cam.x, this.sampler.data.size), wrapCoord(cam.z, this.sampler.data.size))
         opts.shoal = shoal(depth, field)
+        opts.lensDepth = depth
         opts.near = depth > 0
       } else {
         // Camera is outside the sea surface band (~98% of frames): skip heightAt + shoal.
         opts.shoal = 0
+        opts.lensDepth = 0
         opts.near = false
       }
       updateDrawnSea(opts)
@@ -877,6 +922,7 @@ export class Volcanics implements System {
       opts.level = level
       opts.components = EMPTY_COMPONENTS
       opts.shoal = 0
+      opts.lensDepth = 0
       opts.cell = 1
       opts.near = false
       updateDrawnSea(opts)
@@ -1048,12 +1094,14 @@ export class Volcanics implements System {
       retire(this.apron)
       this.apron = null
     }
-    for (const { mesh } of this.meshes) {
+    for (const { mesh, collider } of this.meshes) {
+      if (collider) this.world?.removeCollider(collider, true)
       this.group.remove(mesh)
       mesh.geometry.dispose()
       retire(mesh)
     }
     this.meshes.length = 0
+    this.alpineIceGround.clear()
     this.hasStillMesh = false
     this.hasRiverMesh = false
     this.hasFalls = false

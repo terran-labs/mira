@@ -697,6 +697,8 @@ export class CyberSkin implements BuggySkin {
 
   /** Fold the solar array out (true) or back (false), eased (SolarTonneau.update). */
   setSolar(deploy: boolean, dt: number): void { this.solar.update(deploy, dt) }
+  /** Current solar canopy fold progress, 0 stowed .. 1 deployed. */
+  get solarFold(): number { return this.solar.fold }
 
   /** Apply showroom PBR without touching JetPlume's custom TSL plume material. */
   private applyShowroomSafe(): void {

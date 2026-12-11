@@ -2034,8 +2034,11 @@ export class Game {
     if (batch && this.backend === 'webgpu') {
       discover = true
       for (const system of this.systems) system.prefetchEntryFleet?.()
+      const worldStart = performance.now()
       await warmCurrentWorld()
+      const nearStart = markPhase('worldDiscovery', worldStart)
       const nearStaged = await stageFleet(true, batch)
+      markPhase('nearStaging', nearStart)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
       const farStaged = await stageFleet(false, batch)

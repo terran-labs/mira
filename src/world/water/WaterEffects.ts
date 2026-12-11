@@ -2,7 +2,11 @@ import { sampleBodyHeadlight } from '../../vehicles/effects/headlights'
 import { warmGear } from '../../weapons/warm'
 import { shoalTraffic } from './fishLamp'
 import { reactiveFauna, thermalVents } from '../../../shared/previewParams'
-import { params } from '../../../shared/params'
+import { params, worldGravity } from '../../../shared/params'
+import { SURF_SHOAL_MIN, evalSurfField, type SurfSample } from '../../../shared/water/surfBreaks'
+import { waterSurfHeight } from './params'
+import { waterTime } from './seaWaves'
+import { seaLevel } from '../seaLevel'
 import * as THREE from 'three/webgpu'
 import { Vector3 } from 'three/webgpu'
 import type { Game, System } from '../../core/Game'
@@ -340,6 +344,7 @@ export class WaterEffects implements System {
       this.motes.updatePlankton(game, camWaterSurface > camPos.y)
       this.trailBubbles(dt,splitView,camWaterSurface,vehicles ?? activeVehicles,playerPos,playerVel)
       this.thrusterBubbles(dt,splitView,camWaterSurface)
+      if (waterSpray.value) this.emitSurfCrestMist(dt, terrain, camPos, size)
     }
     if(sprayOrRipples)this.flushLavaContacts(lavaHitCount)
     else this.sinkInLava(dt,activeVehicles)
@@ -349,6 +354,61 @@ export class WaterEffects implements System {
     }
     this.sortAcrossSurface(waterUnderwater.value?camWaterSurface:undefined,vehicles ?? activeVehicles)
     this.sortedFrame=this.game.frames
+  }
+  private surfMistAccum=0
+  private surfMistSeed=0x9e3779b9
+  private readonly surfMistPos=new Vector3()
+  private readonly surfSample:SurfSample={height:0,dhdx:0,dhdz:0,dhdt:0,crest:0,foam:0,weight:0}
+  private emitSurfCrestMist(dt:number,terrain:Terrain,camPos:{x:number;y:number;z:number},tileSize:number):void{
+    const breaks=terrain.surfBreaks?.()
+    if(!breaks||breaks.length===0)return
+    const size=tileSize>0?tileSize:2048,invSize=1/size
+    let nearestIdx=-1,bestD2=260*260
+    for(let i=0;i<breaks.length;i++){
+      const b=breaks[i]
+      const rawDx=b.cx-camPos.x,rawDz=b.cz-camPos.z
+      const dx=rawDx-size*Math.floor(rawDx*invSize+0.5)
+      const dz=rawDz-size*Math.floor(rawDz*invSize+0.5)
+      const d2=dx*dx+dz*dz
+      if(d2<bestD2){bestD2=d2;nearestIdx=i}
+    }
+    if(nearestIdx<0)return
+    this.surfMistAccum=Math.min(4,this.surfMistAccum+Math.max(0,dt)*14)
+    if(this.surfMistAccum<1)return
+    const b=breaks[nearestIdx]
+    const rawDx=b.cx-camPos.x,rawDz=b.cz-camPos.z
+    const bx=camPos.x+(rawDx-size*Math.floor(rawDx*invSize+0.5))
+    const bz=camPos.z+(rawDz-size*Math.floor(rawDz*invSize+0.5))
+    const sea=seaLevel(),t=waterTime(),g=worldGravity.value,hMax=waterSurfHeight.value
+    const next01=()=>{
+      this.surfMistSeed=(Math.imul(this.surfMistSeed,1664525)+1013904223)>>>0
+      return this.surfMistSeed/0x100000000
+    }
+    let budget=4
+    while(this.surfMistAccum>=1&&budget-->0){
+      this.surfMistAccum-=1
+      const ox=(next01()*2-1)*b.rx*0.82
+      const oz=(next01()*2-1)*b.rz*0.82
+      const px=bx+ox*b.ux-oz*b.uz
+      const pz=bz+ox*b.uz+oz*b.ux
+      const dCamSq=(px-camPos.x)*(px-camPos.x)+(pz-camPos.z)*(pz-camPos.z)
+      if(dCamSq>220*220)continue
+      const depth=sea-terrain.heightAt(px,pz)
+      if(!(depth>SURF_SHOAL_MIN))continue
+      evalSurfField(breaks,size,px,pz,depth,t,g,hMax,this.surfSample)
+      if(this.surfSample.foam>0.34){
+        const f=this.surfSample.foam
+        this.surfMistPos.set(px,sea+this.surfSample.height+0.15,pz)
+        const kick=2.2+f*2.8
+        this.spray.crestMist(
+          this.surfMistPos,
+          -b.ux*kick+(next01()-0.5)*1.4,
+          1.4+f*1.8+next01()*0.8,
+          -b.uz*kick+(next01()-0.5)*1.4,
+          0.35+f*0.42,
+        )
+      }
+    }
   }
   private sortedFrame=-1
   prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered();this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}

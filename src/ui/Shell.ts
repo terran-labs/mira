@@ -11,7 +11,7 @@ import { liquidSelected } from './glassMaterial'
 import { CREATOR_KEY_EVENT } from '../core/creatorKey'
 import { VEHICLE_ACCESS_EVENT } from '../vehicles/available'
 import { PORTAL_OPENED } from './creatorKeyRow'
-import { bindPortalHeading } from './creatorReveal'
+import { bindPortalHeading, openPortal } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
 import { cancelStartupPlayRequest, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
 import { markShaderReveal } from '../core/diagnosticShaders'
@@ -724,6 +724,8 @@ export class Shell implements System {
       playerName: () => this.playerName, rename: name => this.setPlayerName(name),
       // The card and a sheet never show together: the card takes over from an open sheet.
       opening: () => { for (const sheet of this.lobbySheets) sheet.close(false); this.mobileNudge?.sync() },
+      onPortalOpen: () => this.closeOpenPanelsForPortal(),
+      onPortalClose: () => this.mobileNudge?.sync(),
       canReplayOpening: () => !!this.galaxy && !this.playing && !this.dropping && this.panels.active === 'index' && levelNumber(graphicsLevel.value) > 0,
       replayOpening: mode => this.galaxy?.replayOpening(mode),
       gameInspector: () => this.inspector.element,
@@ -755,7 +757,13 @@ export class Shell implements System {
     const following = () => !!this.galaxy && this.galaxy.liftShown !== (this.galaxy.markLift > 0 ? 1 : 0)
     // The Welcome guide's content (src/ui/welcome): mounted on first open, its images loading on each.
     this.aboutSheet = new LobbySheet(this.element, { name: 'about', title: 'Welcome to Mira', width: WELCOME_WIDTH, bleed: true, edges, following, home: () => this.lobbySettings.about, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyWelcome = mountWelcome(body, { where: 'lobby' }) }, opened: () => this.lobbyWelcome?.opened() })
-    bindPortalHeading(this.aboutSheet.element.querySelector('h2')!, signal)
+    const aboutHeading = this.aboutSheet.element.querySelector('h2')!
+    bindPortalHeading(aboutHeading, signal, () => {
+      openPortal(aboutHeading, signal, {
+        onBeforeOpen: () => this.closeOpenPanelsForPortal(),
+        onClose: () => this.mobileNudge?.sync(),
+      })
+    })
     this.keepSheet = new LobbySheet(this.element, { name: 'keep', title: 'Keep Mira', width: KEEP_WIDTH, edges, following, home: () => this.lobbySettings.keep, closed, cue: () => this.audio.cue('click'), fill: body => { this.lobbyKeep = mountKeep(body) }, opened: () => this.lobbyKeep?.refresh() })
     this.updatesSheet = new LobbySheet(this.element, {
       name: 'updates', title: 'Updates', edges, following, home: () => this.lobbySettings.version, closed, cue: () => this.audio.cue('click'),
@@ -971,6 +979,7 @@ export class Shell implements System {
         || this.panels.active !== 'index'
         || this.lobbySettings.isOpen
         || this.lobbySheets.some(s => s.isOpen)
+        || Boolean(this.element.querySelector('dialog.creator-portal[open]'))
         || !this.updateNotice.banner.hidden
         || document.documentElement.dataset.opening === 'playing',
     })
@@ -1160,6 +1169,32 @@ export class Shell implements System {
   private readonly playWelcome: Welcome
   private readonly updatesSheet: LobbySheet
   private get lobbySheets(): LobbySheet[] { return [this.aboutSheet, this.keepSheet, this.updatesSheet] }
+  /** Close Settings, sheets, and any open lobby panels when the Dimensional portal opens. */
+  private closeOpenPanelsForPortal(): void {
+    this.lobbySettings.close(false, true)
+    for (const sheet of this.lobbySheets) sheet.close(false)
+    if (this.twinChooser?.open) this.closeTwinChooser(false)
+    if (this.panels.active !== 'index') {
+      this.advancedGroups = undefined
+      this.paramPanel?.hide()
+      void this.panels.show('index', true)
+      this.galaxyFor('index')
+    }
+    if (this.inviteOpen) this.closeJoin()
+    if (this.aboutOpen) this.closeAbout()
+    this.colorPalette?.close()
+    this.reportSheet?.close()
+    if (this.vehicleSwitcher?.open) this.vehicleSwitcher.close()
+    this.playerPanel?.close(false)
+    this.planetCards?.point(undefined)
+    if (this.galaxy) {
+      this.galaxy.markLift = 0
+      this.galaxy.worlds = 1
+      if (!this.playing) this.galaxy.backdrop = 1
+    }
+    this.mobileNudge?.sync()
+  }
+
   /** One lobby sheet at a time, over the galaxy; the settings card closes first. */
   private openLobbySheet(sheet: LobbySheet): void {
     if (this.playing) return
@@ -2278,7 +2313,7 @@ export class Shell implements System {
     this.pauseUnsubscribe = control.subscribe((paused, reason) => this.applyPause(paused, reason))
     if (control.paused) this.applyPause(true, control.reason)
   }
-  /** True when active gameplay can be frozen via 3+ finger tap or quick middle-click (#481). */
+  /** True when active gameplay can be frozen via 4+ finger tap or quick middle-click (#481). */
   private canPauseByGesture(): boolean {
     return this.started
       && !this.menuVisible
@@ -3785,11 +3820,12 @@ export class Shell implements System {
       if (!entry) origin.searchParams.delete('forge')
       const sun = galaxy?.sunScreen
       const disc = sun && sun.radius > 0 ? sun : { x: innerWidth / 2, y: innerHeight / 2, radius: 8 }
-      const url = await visitCreationVoid(disc, output, origin, signal, () => { if (galaxy) galaxy.enabled = false })
+      const url = await visitCreationVoid(disc, output, origin, signal, () => { if (galaxy) galaxy.enabled = false }, active => this.audio.setLabAudioDuck(active))
       if (url && !signal.aborted) location.assign(url.href)
     } catch {
       if (!signal.aborted) this.say('The Forge could not open. Try the Sun again.')
     } finally {
+      this.audio.setLabAudioDuck(false)
       this.creationOpen = false
       if (!signal.aborted && this.menuVisible) {
         this.overlay.inert = false

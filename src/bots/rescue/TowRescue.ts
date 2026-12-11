@@ -32,6 +32,8 @@ export interface TowGear {
   reel(target: Vehicle): void
   /** Keep the cord tied without reeling, so driving away does the pulling. */
   hold(target: Vehicle): void
+  /** Keep the cord tied with positive slack so it exerts zero pull (charging tether). */
+  slack?(target: Vehicle): void
   /** Let go of the cord. */
   release(target: Vehicle): void
   /** The cord is tied to `target`. */

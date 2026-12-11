@@ -128,10 +128,46 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehic
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-picker > .wi-vehicle-option { flex-direction: column; height: auto; min-height: 50px; gap: 4px; padding: 6px 8px; font-size: 12.5px; }
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle .wi-vehicle-option svg { width: 22px; height: 12px; }
 }
-.creator-portal .creator-key-form { display: flex; gap: .65rem; }
-.creator-portal input { flex: 1; min-width: 0; }
-.creator-portal input, .creator-key-form button { color: inherit; background: #343332; border: 1px solid #777; border-radius: 6px; padding: .45rem .65rem; font: inherit; font-size: 16px; }
+dialog.creator-portal:not([open]) { display: none; }
+html .mira-shell.exploration-ui dialog.creator-portal > header,
+.mira-shell dialog.creator-portal > header { padding-bottom: 14px; gap: 12px; }
+html .mira-shell.exploration-ui dialog.creator-portal > header .card-close,
+.mira-shell dialog.creator-portal > header .card-close { margin: -6px -10px -6px 0; }
+.creator-portal .creator-key-row { display: flex; flex-direction: column; gap: 12px; padding-top: 6px; }
+.creator-portal .creator-key-form { display: flex; align-items: center; gap: 10px; }
+html .mira-shell.exploration-ui dialog.creator-portal.modal-card.wi-glass input.creator-key-input,
+.creator-portal input.creator-key-input {
+  flex: 1 1 auto; width: auto; min-width: 0; height: 44px; min-height: 44px; box-sizing: border-box;
+  margin: 0; padding: 0 16px; color: var(--s3-ink, #efefef);
+  background: rgb(255 255 255 / .06);
+  border: 1px solid var(--s3-line-quiet, rgb(255 255 255 / .24));
+  border-radius: var(--glass-control-radius, 24px);
+  box-shadow: none; font: inherit; font-size: 16px;
+}
+html .mira-shell.exploration-ui dialog.creator-portal.modal-card.wi-glass input.creator-key-input:focus,
+.creator-portal input.creator-key-input:focus {
+  outline: none; border-color: rgb(255 255 255 / .68); background: rgb(255 255 255 / .1); box-shadow: none;
+}
+html .mira-shell.exploration-ui dialog.creator-portal.modal-card.wi-glass button.creator-key-button,
+.creator-portal button.creator-key-button {
+  flex: 0 0 auto; height: 44px; min-height: 44px; box-sizing: border-box;
+  margin: 0; padding: 0 18px; color: var(--s3-ink, #efefef);
+  background: rgb(255 255 255 / .08);
+  border: 1px solid var(--s3-line-quiet, rgb(255 255 255 / .24));
+  border-radius: var(--glass-control-radius, 24px);
+  font: 500 14px/1 'Barlow', sans-serif; letter-spacing: .04em; cursor: pointer;
+}
+html .mira-shell.exploration-ui dialog.creator-portal.modal-card.wi-glass button.creator-key-button:hover,
+.creator-portal button.creator-key-button:hover {
+  background: rgb(255 255 255 / .16); border-color: rgb(255 255 255 / .68);
+}
+html .mira-shell.exploration-ui dialog.creator-portal.modal-card.wi-glass button.creator-key-button:focus-visible,
+.creator-portal button.creator-key-button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.creator-portal .creator-key-note { margin: 0; font-size: 13.5px; color: var(--s3-dim, #bababa); }
 .creator-portal .creator-key-note:empty { display: none; }
+.mira-shell.exploration-ui:has(dialog.creator-portal[open]) :is(.lobby-gear-dock, .lobby-version-dock, .lobby-links, .update-banner, .galaxy-hint, .planet-card) {
+  visibility: hidden; pointer-events: none;
+}
 
 .lobby-player-name { display: flex; align-items: center; gap: 1rem; padding: .75rem 1rem; }
 .lobby-player-name input { flex: 1; min-width: 0; font-size: 16px; }

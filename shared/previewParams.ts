@@ -1,6 +1,7 @@
 /** Runtime settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 import './hoverSubParams'
+import './water/surfParams'
 
 export const underwaterReachScale = defineParam<number>({
   id: 'light.underwaterReachScale', label: 'Underwater headlight range multiplier', group: 'Vehicle looks', scope: 'world',
@@ -301,6 +302,16 @@ export const macroShapes = defineParam<number>({
 export const massifStyle = defineParam<number>({
   id: 'terrain.massifStyle', label: 'Central mountain: 0 classic, 1 by biome, 2 breached caldera, 3 twin peaks, 4 rift mesa',
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 4, step: 1,
+})
+
+export const alpineGranite = defineParam<number>({
+  id: 'terrain.alpineGranite', label: 'Alpine granite cliffs and benches',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+export const alpineIceLine = defineParam<number>({
+  id: 'terrain.alpineIceLine', label: 'Freeze Alpine inland water above the snow line',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
 /**

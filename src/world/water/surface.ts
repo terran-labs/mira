@@ -26,20 +26,23 @@ import {
 } from 'three/tsl'
 // The fragment's colour as the scene fog reads it (hazeCurve).
 import { output as fogInput } from 'three/tsl'
-import { SEA_COMPONENTS as WAVE_COUNT } from './seaWaves'
+import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
+import { worldGravity } from '../../../shared/params'
+import { MAX_SURF_BREAKS, SURF_GROUP_K_RATIO, SURF_HARMONIC_ALPHA, SURF_HARMONIC_R, packSurfUniformFrame } from '../../../shared/water/surfBreaks'
 import {
   CHOP, WARP, chop, chopPhase0, chopPhase1, chopWeight0, chopWeight1, currentSeaDetailSnapshot, detailHeight, detailOn,
   gustBandsAt, patchAtWind, patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
 } from './seaDetail'
 export { CHOP, VISUAL_DETAIL_MAX, visualDetailHeight } from './seaDetail'
 import {
-  waterAltitudeBreakup, waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter,
+  waterAltitudeBreakup, waterClarity, waterGlitter, waterReflection, waterRipple, waterScatter, waterSeaFrozen,
   waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterSunPath, waterUnderTirAngle, waterUnderWindowOpacity, waterUnderWindowSoftness,
 } from './params'
 import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveFactor, curveInverseRadius, horizonMeltWidth } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
+import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, undersideHaze, waterlineProbe } from './drawnSurface'
@@ -80,6 +83,7 @@ export interface WaterSurface {
   update(level: number): void
   /** The bed under the water, from `buildBedTexture`: depth per pixel, not per sea vertex. */
   setBed(bed: WaterBed): void
+  setIceLine(line: number): void
   /** The sky reflection capture. Mirrored at full strength, not at the scene's subdued fill. */
   setEnvironment(texture: THREE.Texture | null): void
   /** Direction toward the active directional light (sun/moon) and its linear radiance. */
@@ -769,6 +773,14 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const waveArr = (uniformArray(waveVecs, 'vec4') as N).setGroup(renderGroup)
   const waveMetaArr = (uniformArray(waveMetaVecs, 'vec4') as N).setGroup(renderGroup)
   const anySwell = uniform(0).setGroup(renderGroup)
+  const surfActive = uniform(0).setGroup(renderGroup)
+  const surfWorld = uniform(new THREE.Vector4(2048, 1 / 2048, 3.0, 1 / 4.5)).setGroup(renderGroup)
+  const surfGeomVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THREE.Vector4())
+  const surfDirVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THREE.Vector4(1, 0, 0, 1))
+  const surfPhaseVecs = Array.from({ length: MAX_SURF_BREAKS }, () => new THREE.Vector4())
+  const surfGeomArr = (uniformArray(surfGeomVecs, 'vec4') as N).setGroup(renderGroup)
+  const surfDirArr = (uniformArray(surfDirVecs, 'vec4') as N).setGroup(renderGroup)
+  const surfPhaseArr = (uniformArray(surfPhaseVecs, 'vec4') as N).setGroup(renderGroup)
   /** Depth over which waves grow from nothing to full: a tenth of the dominant wavelength. */
   const shoalDepth = uniform(6).setGroup(renderGroup)
   const invShoalDepth = uniform(1 / 6).setGroup(renderGroup)
@@ -936,6 +948,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   }
   const sunPathParams = uniform(computeSunPathParams(sunDir.value.y, sunLightCol.value, new THREE.Vector4())).setGroup(renderGroup)
   const sunPathStrength = uniform(waterSunPath.value).setGroup(renderGroup).onRenderUpdate(() => waterSunPath.value)
+  const inlandIce = uniform(new THREE.Vector2(0, 0)).setGroup(renderGroup)
   // Vertex: unified swell and detail displacement for Ocean ('sea') and Inland water ('river').
   // Uniform-branching clipmap vs mesh geometry inside one vertex shader lets Ocean and Inland water
   // share ONE compiled 166 KB GPURenderPipeline instead of compiling two separate PowerVR pipelines.
@@ -968,7 +981,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         baseY.assign(positionGeometry.y)
       })
       const bedHere = sampleBedHeight(w)
-      const shoal = shoalNode(baseY.sub(bedHere)).toVar()
+      const waterDepth = baseY.sub(bedHere).toVar()
+      const shoal = shoalNode(waterDepth).toVar()
       const lift = float(0).toVar()
       If(shoal.greaterThan(0.0001), () => {
         const sum = float(0).toVar()
@@ -983,7 +997,42 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         })
         const detailScale = mix(mix(float(0.4), float(0.7), vertSettle), float(1), waterModeU.x)
         const rippleScale = mix(vertSettle, float(1), waterModeU.x)
-        lift.assign(sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal))
+        const baseLift = sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal).toVar()
+        const surfLift = float(0).toVar()
+        If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
+          const sShoal = smoothstep(0, 1, waterDepth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
+          If(sShoal.greaterThan(0.0001), () => {
+            const invTile = surfWorld.y, tile = surfWorld.x
+            Loop(MAX_SURF_BREAKS, ({ i }) => {
+              const geom = surfGeomArr.element(i).toVar()
+              const sPhase = surfPhaseArr.element(i).toVar()
+              If(sPhase.z.greaterThan(0.0001), () => {
+                const sDir = surfDirArr.element(i).toVar()
+                const rawDx = w.x.sub(geom.x), rawDz = w.y.sub(geom.y)
+                const dx = rawDx.sub(floor(rawDx.mul(invTile).add(0.5)).mul(tile)).toVar()
+                const dz = rawDz.sub(floor(rawDz.mul(invTile).add(0.5)).mul(tile)).toVar()
+                const along = dx.mul(sDir.x).add(dz.mul(sDir.y)).toVar()
+                const across = dz.mul(sDir.x).sub(dx.mul(sDir.y)).toVar()
+                const r2 = along.mul(along).mul(geom.z).add(across.mul(across).mul(geom.w)).toVar()
+                If(r2.lessThan(1), () => {
+                  const tM = float(1).sub(r2).toVar()
+                  const mask = tM.mul(tM).mul(float(1).add(r2.mul(2)))
+                  const theta = sDir.z.mul(along).add(sPhase.x).toVar()
+                  const uEnv = float(0.5).add(float(0.5).mul(sin(sDir.z.mul(SURF_GROUP_K_RATIO).mul(along).add(sPhase.y))))
+                  const sEnv = float(0.4).add(float(0.6).mul(uEnv.mul(uEnv)))
+                  const wv = sin(theta).sub(sin(theta.mul(2).add(SURF_HARMONIC_ALPHA)).mul(SURF_HARMONIC_R))
+                  const surfCellFade = float(1).sub(smoothstep(2.0, 5.5, cellStep))
+                  surfLift.addAssign(sPhase.z.mul(hermite(sDir.w, c3, invCell2)).mul(surfCellFade).mul(mask).mul(sEnv).mul(wv))
+                })
+              })
+            })
+            surfLift.mulAssign(sShoal)
+          })
+        })
+        lift.assign(baseLift.add(surfLift))
+      })
+      If(inlandIce.x.greaterThan(0.5).and(uIsSea.not()), () => {
+        lift.mulAssign(smoothstep(0, ICE_WAVE_BLEND, inlandIce.y.sub(baseY)))
       })
       return basePos.add(vec3(0, lift, 0))
     })()
@@ -1197,6 +1246,62 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     sz = sz.mul(shoalHere)
   }
 
+  const surfFrag = Fn(() => {
+    const out = vec4(0, 0, 0, 0).toVar()
+    If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
+      const sShoal = smoothstep(0, 1, depth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
+      const surfVisFade = float(1).sub(smoothstep(75, 165, dist)).toVar()
+      If(sShoal.greaterThan(0.0001).and(surfVisFade.greaterThan(0.001)), () => {
+        const invTile = surfWorld.y, tile = surfWorld.x
+        const sX = float(0).toVar(), sZ = float(0).toVar(), sC = float(0).toVar(), sF = float(0).toVar()
+        Loop(MAX_SURF_BREAKS, ({ i }) => {
+          const geom = surfGeomArr.element(i).toVar()
+          const sPhase = surfPhaseArr.element(i).toVar()
+          If(sPhase.z.greaterThan(0.0001), () => {
+            const sDir = surfDirArr.element(i).toVar()
+            const rawDx = p.x.sub(geom.x), rawDz = p.z.sub(geom.y)
+            const dx = rawDx.sub(floor(rawDx.mul(invTile).add(0.5)).mul(tile)).toVar()
+            const dz = rawDz.sub(floor(rawDz.mul(invTile).add(0.5)).mul(tile)).toVar()
+            const along = dx.mul(sDir.x).add(dz.mul(sDir.y)).toVar()
+            const across = dz.mul(sDir.x).sub(dx.mul(sDir.y)).toVar()
+            const r2 = along.mul(along).mul(geom.z).add(across.mul(across).mul(geom.w)).toVar()
+            If(r2.lessThan(1), () => {
+              const tM = float(1).sub(r2).toVar()
+              const mask = tM.mul(tM).mul(float(1).add(r2.mul(2))).toVar()
+              const dMDr2 = float(-6).mul(r2).mul(tM).toVar()
+              const dMDA = dMDr2.mul(2).mul(along).mul(geom.z)
+              const dMDC = dMDr2.mul(2).mul(across).mul(geom.w)
+              const k = sDir.z.toVar()
+              const kGrp = k.mul(SURF_GROUP_K_RATIO).toVar()
+              const gArg = kGrp.mul(along).add(sPhase.y).toVar()
+              const uEnv = float(0.5).add(float(0.5).mul(sin(gArg))).toVar()
+              const sEnv = float(0.4).add(float(0.6).mul(uEnv.mul(uEnv))).toVar()
+              const dEnvDA = uEnv.mul(0.6).mul(cos(gArg)).mul(kGrp)
+              const theta = k.mul(along).add(sPhase.x).toVar()
+              const th2 = theta.mul(2).add(SURF_HARMONIC_ALPHA).toVar()
+              const wv = sin(theta).sub(sin(th2).mul(SURF_HARMONIC_R)).toVar()
+              const dwv = cos(theta).sub(cos(th2).mul(2 * SURF_HARMONIC_R)).toVar()
+              const sAmp = sPhase.z.mul(sShoal).toVar()
+              const wk = resolved(sDir.w).toVar()
+              const dHA = sAmp.mul(dMDA.mul(sEnv).mul(wv).add(mask.mul(dEnvDA.mul(wv).add(sEnv.mul(dwv).mul(k))))).toVar()
+              const dHC = sAmp.mul(dMDC).mul(sEnv).mul(wv).toVar()
+              sX.addAssign(dHA.mul(sDir.x).sub(dHC.mul(sDir.y)).mul(wk).mul(surfVisFade))
+              sZ.addAssign(dHA.mul(sDir.y).add(dHC.mul(sDir.x)).mul(wk).mul(surfVisFade))
+              const cHere = smoothstep(0.05, 1.15, wv).mul(mask).mul(sEnv).mul(sShoal).mul(wk).mul(surfVisFade)
+              sC.assign(max(sC, cHere))
+              const fHere = smoothstep(0.90, 1.22, wv).mul(float(1).sub(smoothstep(-0.65, -0.05, dwv))).mul(smoothstep(0.50, 0.92, sEnv)).mul(mask).mul(sShoal).mul(wk).mul(surfVisFade)
+              sF.assign(max(sF, fHere))
+            })
+          })
+        })
+        out.assign(vec4(sX, sZ, sC, sF))
+      })
+    })
+    return out
+  })().toVar()
+  sx = sx.add(surfFrag.x)
+  sz = sz.add(surfFrag.y)
+
   const nearShoreBand = toShore.lessThan(shoreOffset.add(shoreWidth.mul(1.5)).add(0.5))
 
   // Detail: small wind ripples near the camera, and on a river they run downstream.
@@ -1344,7 +1449,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   material.normalNode = cameraViewMatrix.mul(vec4(worldNormal, 0)).xyz
 
   // Colour from above: shallows to deep by depth, lifted a little on the crests.
-  const crestN = crest.mul(invAmpTotal).add(crestFar).mul(shoalHere).toVar()
+  const crestN = crest.mul(invAmpTotal).add(crestFar).mul(shoalHere).add(surfFrag.z.mul(1.15)).toVar()
   // What the water itself sends back: the shallow tint where little of it lies along the
   // sight line, the deep colour once the line has crossed about a clarity's worth.
   // A river is a few metres deep at most: it darkens over its own depths, so its pools read deep.
@@ -1388,7 +1493,8 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // Scaled by water.scatter: the water returns only a share of the light that falls on it (#77).
   // Lit as a paint at full strength, it covered the bed by day and glowed cyan by moonlight.
   const scatter = uniform(waterScatter.value).setGroup(renderGroup).onRenderUpdate(() => waterScatter.value)
-  const lifted = mix(body, shallowColour.mul(1.15), hermite(crestN, 0.2, 1.25).mul(0.25).mul(visual.min(1.5))).mul(scatter)
+  const surfWallLift = surfFrag.z.mul(0.28).mul(visual.min(1.5))
+  const lifted = mix(body, shallowColour.mul(1.22), max(hermite(crestN, 0.2, 1.25).mul(0.25).mul(visual.min(1.5)), surfWallLift)).mul(scatter)
 
   // Foam: only visible from above (faceDirection > 0); underwater underside pixels skip all foam noises.
   const windCap = hermite(seaWindStrength, 0.22, 1 / 0.66)
@@ -1454,6 +1560,13 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           const capBreakup = hermite(breakup, capParams.z, capParams.w)
           const gustBoost = float(0.6).add(gustBandsAt(p.xz).mul(0.4))
           sFoam.assign(max(sFoam, capCrest.mul(max(rough, hermite(steepness, 0.11, 1 / 0.11).mul(windCap))).mul(capBreakup).mul(gustBoost).mul(visual.min(1.2))))
+        })
+        If(faceDirection.greaterThan(0).and(surfFrag.w.greaterThan(0.01)), () => {
+          const laceA = waterNoise3DFn(vec3(p.x.mul(0.24).add(seaSeedOffset.x), p.z.mul(0.24).add(seaSeedOffset.y), seaDrift.mul(0.9))).mul(0.5).add(0.5)
+          const laceB = waterNoise3DFn(vec3(p.x.mul(0.68).add(seaSeedOffset.x).add(17.3), p.z.mul(0.68).add(seaSeedOffset.y).add(9.1), seaDrift.mul(1.6))).mul(0.5).add(0.5)
+          const lace = laceA.mul(0.62).add(laceB.mul(0.38))
+          const surfFoam = smoothstep(0.30, 0.78, surfFrag.w.mul(float(0.52).add(lace.mul(0.82)))).mul(0.88)
+          sFoam.assign(max(sFoam, surfFoam))
         })
       })
       outClear.assign(mix(sClear, mix(float(1), sClear, settle), isRiverF))
@@ -1595,6 +1708,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       .add(swellKeep)
       .add(chopKeep)
       .add(upNormal.x)
+      .add(surfFrag.x)
+      .add(surfFrag.z)
+      .add(surfFrag.w)
       .add(lost)
       .add(crestN)
       .add(foam)
@@ -1677,11 +1793,12 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const sunLowShare = uniform(0).setGroup(renderGroup).onRenderUpdate(() => sssSunShare(sunDir.value.y))
   const crestLight = Fn((_: unknown[], builder: N) => {
     const out = vec3(0).toVar()
-    If(opticalOn.greaterThan(0.5).and(sunLowShare.greaterThan(0.001)).and(faceDirection.greaterThan(0)).and(crestN.greaterThan(SSS_CREST[0])), () => {
+    const effSunLow = max(sunLowShare, surfFrag.z.mul(0.42)).toVar()
+    If(opticalOn.greaterThan(0.5).and(effSunLow.greaterThan(0.001)).and(faceDirection.greaterThan(0)).and(crestN.greaterThan(SSS_CREST[0])), () => {
       if (useShaderF16(builder)) {
         enableF16(builder)
         out.assign(waterCrestLightF16({
-          toCam, invDist, sunDir, upNormal, crestN, sunLowShare,
+          toCam, invDist, sunDir, upNormal, crestN, sunLowShare: effSunLow,
           shallowCol: shallowColour, sunLightCol, dayAt: daylightAt(positionWorld, float(1)),
           landLit, waterCloudLit, foam,
         }))
@@ -1691,7 +1808,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         If(against.greaterThan(0.2), () => {
           const a2 = against.mul(against).toVar()
           const thin = hermite(crestN, SSS_CREST[0], 1 / (SSS_CREST[1] - SSS_CREST[0]))
-          out.assign((shallowColour as Sum).mul(sunLightCol as Sum).mul(a2.mul(a2).mul(thin).mul(sunLowShare).mul(SSS_GAIN)).mul(daylightAt(positionWorld, float(1))).mul(landLit).mul(waterCloudLit).mul(float(1).sub(foam.mul(0.85)).max(0)))
+          out.assign((shallowColour as Sum).mul(sunLightCol as Sum).mul(a2.mul(a2).mul(thin).mul(effSunLow).mul(SSS_GAIN)).mul(daylightAt(positionWorld, float(1))).mul(landLit).mul(waterCloudLit).mul(float(1).sub(foam.mul(0.85)).max(0)))
         })
       }
     })
@@ -1795,6 +1912,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const w = bed.texture.image.width
       bedFrame.value.set(1 / bed.size, 0.5 / w, bed.reference, w)
     },
+    setIceLine(line: number) { inlandIce.value.set(Number.isFinite(line) ? 1 : 0, Number.isFinite(line) ? line : 0) },
     setEnvironment(texture: THREE.Texture | null) {
       material.envMapIntensity = waterReflection.value
       if (material.envMap === texture) return
@@ -1830,6 +1948,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       if (!field) {
         if (wasEmptyField) return
         wasEmptyField = true
+        surfActive.value = 0
         for (let i = 0; i < WAVE_COUNT; i++) {
           waveVecs[i].set(0, 0, 0, 0)
           waveMetaVecs[i].set(0, 0, DEFAULT_WAVELENGTH, 0)
@@ -1880,6 +1999,11 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       invShoalDepth.value = 1 / sDepth
       shoalFloor.value = field.shoalFloor ?? 0
       invShoalLip.value = 1 / Math.max(1e-3, field.shoalLip ?? 1e-3)
+      if (mode === 'sea') {
+        surfActive.value = packSurfUniformFrame(waterTime(), worldGravity.value, waterSeaFrozen.value, false, surfGeomVecs, surfDirVecs, surfPhaseVecs, surfWorld.value, waveScale())
+      } else {
+        surfActive.value = 0
+      }
     },
   }
 }

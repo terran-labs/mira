@@ -407,14 +407,14 @@ export class Hovercraft extends Vehicle {
     const hit=this.structureHit(x,y,z,VERTICAL_DOWN,belowTerrain?hoverPadRange.value+terrain-y:gap)
     if(hit && (hit.timeOfImpact-PAD_RAY_BIAS<gap-SURFACE_TOLERANCE || belowTerrain)){
       if(belowTerrain && liquid!==undefined && Number.isFinite(liquid) && y-liquid<hit.timeOfImpact-PAD_RAY_BIAS){
-        normal?.set(0,1,0)
+        if (normal) { if (this.terrain.liquidNormalAt) this.terrain.liquidNormalAt(x, z, normal); else normal.set(0, 1, 0) }
         return Math.max(0,y-liquid)
       }
       normal?.copy(hit.normal)
       return Math.max(0,hit.timeOfImpact-PAD_RAY_BIAS)
     }
     if(normal){
-      if(surface>terrain)normal.set(0,1,0)
+      if(surface>terrain){ if (this.terrain.liquidNormalAt) this.terrain.liquidNormalAt(x, z, normal); else normal.set(0, 1, 0) }
       else this.terrain.normalAt(x,z,normal)
     }
     return gap
@@ -490,7 +490,9 @@ export class Hovercraft extends Vehicle {
         }
         const over=p.y<=liquid?0:(p.y-liquid)*invNegDy
         if(over<gap){
-          gap=over;n.set(0,1,0);this.hitLiquid=true;this.hitStructure=false
+          gap=over
+          if (t.liquidNormalAt) t.liquidNormalAt(lvx, lvz, n); else n.set(0, 1, 0)
+          this.hitLiquid=true;this.hitStructure=false
           this.hitSubmergedDepth=Math.max(0,liquid-p.y)
           this.hitLiquidKind=lk
           this.hitX=lvx;this.hitZ=lvz
@@ -608,8 +610,9 @@ export class Hovercraft extends Vehicle {
       const rx=at.x-com.x,ry=at.y-com.y,rz=at.z-com.z
       const vpx=v.x+(w.y*rz-w.z*ry),vpy=v.y+(w.z*rx-w.x*rz),vpz=v.z+(w.x*ry-w.y*rx)
       const liquidRise=this.hitLiquid?(this.terrain.liquidVerticalSpeedAt?.(this.hitX,this.hitZ)??0):0
-      // Real normal pad velocity without finite-difference dt aliasing; horizontal terrain-slope term stays bounded over high-frequency moguls.
-      const rate=THREE.MathUtils.clamp(vpy*n.y+THREE.MathUtils.clamp(vpx*n.x+vpz*n.z,-6,6)-liquidRise,-40,40)
+      // Real normal pad velocity without finite-difference dt aliasing; horizontal terrain-slope term widens slightly over steep surf waves.
+      const slopeCap=this.hitLiquid?10:6
+      const rate=THREE.MathUtils.clamp((vpy-liquidRise)*n.y+THREE.MathUtils.clamp(vpx*n.x+vpz*n.z,-slopeCap,slopeCap),-40,40)
       let rawForce=padForce(gap,rate,scale)
       if(this.hitStructure && n.y>.55 && vpx*n.x+vpz*n.z < -1){
         // Deck seams change slope within a step. Arrest inward pad motion over the

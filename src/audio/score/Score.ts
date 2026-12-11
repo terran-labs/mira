@@ -33,11 +33,13 @@
  *  - the match               holding the hill is triumph, a contested hill is tension
  */
 import { defineParam, params, type LobbySettingsGroup } from '../../../shared/params'
+import type { RecipeId } from '../../../shared/recipes'
 import { Composer, levels, seeded, unit, type Mood, type Role } from './Composer'
 import { ScoreSynth } from './ScoreSynth'
 import { deviceClassSync } from '../../core/device'
 import { OPENS, intensityCeiling, leadPresence, roleOpen, worldHour } from './arc'
 import { leadDaylight, leadLobby, leadVolume, scoreBuildTime } from '../params'
+import { getSoundscapeVariation, readSavedVariations, type SoundscapeProfile } from './soundscapes'
 
 const tune = (id: string, label: string, value: number, min: number, max: number, step = 0.01, lobbyGroup?: LobbySettingsGroup) => defineParam({ id: `audio.score.${id}`, label, lobbyGroup, group: 'Adaptive score', scope: 'client', default: value, min, max, step })
 /** How strongly play drives the score. 0 keeps it ambient, 2 makes a slow roll feel like a chase. */
@@ -45,16 +47,24 @@ export const scoreEnergy = tune('energy', 'Score intensity', 1, 0, 2)
 export const scoreTempo = tune('tempo', 'Tempo scale', 1, 0.6, 1.4)
 export const scoreReverb = tune('reverb', 'Hall size', 0.9, 0, 1.5)
 /**
- * The lobby's mix (the owner, 17 November 2026: "more ambient and celestial", fewer twangy
- * strings). In the lobby the plucked string, the bell and the telemetry beeps give way to glass
- * tones that swell in slowly, and the shimmer and the hall come forward.
+ * The lobby's mix: open, warm solar radiance by default (Solar Drift) rather than dark cavern resonance.
+ * Each slider scales relative to its designed default across the four lobby variations.
  */
-export const lobbyGlass = tune('lobbyGlass', 'Lobby: glass tones', 1.25, 0, 2, 0.01, 'Lobby music')
-export const lobbyShimmer = tune('lobbyShimmer', 'Lobby: high shimmer', 0.65, 0, 1, 0.01, 'Lobby music')
-export const lobbyHall = tune('lobbyHall', 'Lobby: hall send (times the hall size)', 1.6, 0.5, 2, 0.01, 'Lobby music')
-export const lobbyPad = tune('lobbyPad', 'Lobby: pads and drone', 1.15, 0, 1.5, 0.01, 'Lobby music')
+export const LOBBY_GLASS_DEFAULT = 0.9
+export const LOBBY_SHIMMER_DEFAULT = 0.25
+export const LOBBY_HALL_DEFAULT = 1.05
+export const LOBBY_PAD_DEFAULT = 0.85
+
+export const lobbyStyle = tune('lobbyStyle', 'Lobby music variation (0..3)', 0, 0, 3, 1, 'Lobby music')
+export const lobbyGlass = tune('lobbyGlass', 'Lobby: glass tones', LOBBY_GLASS_DEFAULT, 0, 2, 0.01, 'Lobby music')
+export const lobbyShimmer = tune('lobbyShimmer', 'Lobby: high shimmer', LOBBY_SHIMMER_DEFAULT, 0, 1, 0.01, 'Lobby music')
+export const lobbyHall = tune('lobbyHall', 'Lobby: hall send (times the hall size)', LOBBY_HALL_DEFAULT, 0.5, 2, 0.01, 'Lobby music')
+export const lobbyPad = tune('lobbyPad', 'Lobby: pads and drone', LOBBY_PAD_DEFAULT, 0, 1.5, 0.01, 'Lobby music')
 /** The plucked string, the bell and the telemetry beeps in the lobby: 0 since 17 November 2026. */
 export const lobbyPluck = tune('lobbyPluck', 'Lobby: plucked string, bell and beeps (the old lobby)', 0, 0, 1, 0.01, 'Lobby music')
+/** Enable per-biome soundscape variations in play (preview on in beta). */
+export const biomeSoundscapes = defineParam({ id: 'audio.score.biomeSoundscapes', label: 'Biome soundscapes (preview)', group: 'Adaptive score', scope: 'client', default: false, betaDefault: true })
+export const biomeVariation = tune('biomeVariation', 'World music variation (0..3)', 0, 0, 3, 1)
 /**
  * The cheaper instrument set, for phones. The quality system may set it; the score also sets
  * it itself when the browser reports the audio thread falling behind.
@@ -105,6 +115,18 @@ export interface ScoreInput {
   /** Strength of the game's wind at the listener, 0 calm to 1 gale. The score quietens its own wind layer under it, and space weather comes more often in a gust. */
   air?: number
   wind?: number
+  /** Active biome recipe id in play, used to select per-biome soundscapes when enabled. */
+  biome?: RecipeId
+  /** Explicit soundscape profile override (used by the Solar Audio Lab). */
+  profile?: SoundscapeProfile | null
+  /** Optional local hour (0..24) override for lab auditioning. */
+  hourOverride?: number
+  /** Optional build arc growth (0..1) override for lab auditioning. */
+  growthOverride?: number
+  /** Optional filter warmth (0..1) override for lab auditioning. */
+  warmthOverride?: number
+  /** Optional shimmer level (0..1) override for lab auditioning. */
+  shimmerOverride?: number
 }
 export interface MatchMood { holding: boolean; contested: boolean; /** 0..1 share of the winning score. */ progress: number }
 
@@ -182,7 +204,8 @@ export class Score {
   /** 0..1, how far forward the theremin lead may come now, smoothed. */
   presence = 0
   private lobby = true
-  private arcScratch?: { tension: number; release: number; lead: number; lobby?: { glass: number; shimmer: number; hall: number; pad: number; pluck: number } }
+  private activeProfile: SoundscapeProfile | null = null
+  private arcScratch?: { tension: number; release: number; lead: number; lobby?: { glass: number; shimmer: number; hall: number; pad: number; pluck: number }; profile?: SoundscapeProfile | null; warmth?: number; shimmer?: number }
   private lobbyScratch?: { glass: number; shimmer: number; hall: number; pad: number; pluck: number }
   private readonly synthConvoy: { level: number; pan: number }[] = []
   private readonly reliefScratch: number[] = []
@@ -219,6 +242,7 @@ export class Score {
   get playing(): boolean { return this.active }
   get tempo(): number { return this.bpm }
   get mode(): string { return this.composer.mode }
+  get soundscape(): SoundscapeProfile | null { return this.activeProfile }
   /** Where the music is in its theme, still, build, release arc. */
   get role(): Role { return this.composer.role }
   /** Jump the arc: `climb` starts the swell toward a release eight bars away, `surge` toward one two bars away. */
@@ -294,6 +318,16 @@ export class Score {
     this.nextWeather = now + (4 + this.chance() * 10) / (0.6 + 1.5 * lift + unit(input.wind ?? 0))
   }
 
+  private resolveProfile(input: ScoreInput): SoundscapeProfile | null {
+    if (input.profile !== undefined) return input.profile
+    if (!input.playing) return getSoundscapeVariation('lobby', lobbyStyle.value)
+    if (biomeSoundscapes.value && input.biome) {
+      const saved = readSavedVariations()[input.biome]
+      return getSoundscapeVariation(input.biome, saved ?? biomeVariation.value)
+    }
+    return null
+  }
+
   private readonly levelScratch = levels({ intensity: 0, lift: 0, darkness: 0, triumph: 0 })
 
   update(input: ScoreInput, knownNow?: number): void {
@@ -310,6 +344,8 @@ export class Score {
     }
     const dt = Math.min(0.25, Math.max(0, now - this.last))
     this.last = now
+    const activeProfile = this.activeProfile = this.resolveProfile(input)
+    this.composer.setProfile(activeProfile)
     const m = this.mood, scale = scoreEnergy.value
     const speed = unit(input.speed * (1 / 60))
     m.energy = follow(m.energy, unit(speed * 0.85 + unit(Math.abs(input.throttle)) * 0.15), speed > m.energy ? 1.2 : 5, dt)
@@ -323,11 +359,12 @@ export class Score {
     m.lift = follow(m.lift, input.playing ? lift : 0.25, 2.5, dt)
     m.depth = follow(m.depth, input.playing ? depth : 0, 0.25, dt)
     m.triumph = follow(m.triumph, input.playing ? unit((this.match.holding ? 0.6 : 0) + this.match.progress * 0.5) : 0, 3, dt)
-    // The build: growth rises over the build time in play and is 0 in the lobby. It caps the
-    // intensity, so bass and drums come with minutes of play, and opens the arc's sections.
-    this.growth = input.playing && this.active ? Math.min(1, this.growth + dt / Math.max(1, scoreBuildTime.value)) : 0
+    // The build: growth rises over the build time in play and is 0 in the lobby, or follows lab scrub override.
+    this.growth = input.growthOverride !== undefined && Number.isFinite(input.growthOverride)
+      ? unit(input.growthOverride)
+      : (input.playing && this.active ? Math.min(1, this.growth + dt / Math.max(1, scoreBuildTime.value)) : 0)
     this.lobby = !input.playing
-    const hour = worldHour()
+    const hour = input.hourOverride !== undefined && Number.isFinite(input.hourOverride) ? input.hourOverride : worldHour()
     this.presence = follow(this.presence, leadPresence(input.playing, hour, leadVolume.value, leadDaylight.value, leadLobby.value), PRESENCE_TAU, dt)
     m.intensity = follow(m.intensity, input.playing ? Math.min(intensityCeiling(this.growth), unit((0.12 + 0.5 * m.energy + 0.8 * m.heat + 0.25 * this.tension) * scale)) : LOBBY_INTENSITY, 1, dt)
     m.darkness = follow(m.darkness, input.playing ? unit(0.34 + 0.6 * m.heat + 0.55 * unit(input.lava) + 0.2 * depth - 0.3 * m.lift - 0.25 * m.triumph) : 0.1, 2, dt)
@@ -406,15 +443,27 @@ export class Score {
     this.synth.wind = follow(this.synth.wind, input.playing ? unit(input.wind ?? 0) : 0, 1, dt)
     this.weather(input, now)
 
-    const level = levels(m, this.levelScratch)
+    const level = levels(m, this.levelScratch, this.activeProfile?.tempoRange)
     this.bpm = follow(this.bpm, level.bpm * scoreTempo.value, 4, dt)
     // The release arrives at once and fades over the section that follows it.
     this.release = follow(this.release, this.composer.role === 'release' && this.active ? 1 : 0, this.composer.role === 'release' ? 0.4 : 5, dt)
-    const arc = this.arcScratch ??= { tension: 0, release: 0, lead: 0, lobby: undefined }
+    const arc = this.arcScratch ??= { tension: 0, release: 0, lead: 0, lobby: undefined, profile: null, warmth: undefined, shimmer: undefined }
     arc.tension = this.composer.tension; arc.release = this.release; arc.lead = this.presence
+    arc.profile = activeProfile
+    arc.warmth = input.warmthOverride
+    arc.shimmer = input.shimmerOverride
     if (this.lobby) {
       const ls = this.lobbyScratch ??= { glass: 0, shimmer: 0, hall: 0, pad: 0, pluck: 0 }
-      ls.glass = lobbyGlass.value; ls.shimmer = lobbyShimmer.value; ls.hall = lobbyHall.value; ls.pad = lobbyPad.value; ls.pluck = lobbyPluck.value
+      const p = activeProfile
+      const glassScale = lobbyGlass.value / LOBBY_GLASS_DEFAULT
+      const shimmerScale = lobbyShimmer.value / LOBBY_SHIMMER_DEFAULT
+      const hallScale = lobbyHall.value / LOBBY_HALL_DEFAULT
+      const padScale = lobbyPad.value / LOBBY_PAD_DEFAULT
+      ls.glass = (p ? p.glassGain : LOBBY_GLASS_DEFAULT) * glassScale
+      ls.shimmer = (input.shimmerOverride !== undefined ? unit(input.shimmerOverride) : (p ? p.shimmerGain : LOBBY_SHIMMER_DEFAULT)) * shimmerScale
+      ls.hall = (p ? p.hallSend : LOBBY_HALL_DEFAULT) * hallScale
+      ls.pad = padScale
+      ls.pluck = Math.max(lobbyPluck.value, p?.lobbyPulse ? p.pluckGain : 0)
       arc.lobby = ls
     } else arc.lobby = undefined
     this.synth.setLevels(level, m.depth, scoreReverb.value, arc, now)

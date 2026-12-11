@@ -6,7 +6,7 @@
  *    the same window of ground as the terrain's heightfield and moved with it;
  *  - the sea's meshes drawn with an ice material: pale floes, blue only in the cracks
  *    between them and in shadow, a little gloss.
- * Lakes and rivers inland stay liquid; only the sea freezes.
+ * Inland Alpine ice uses the same material and friction with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, abs, cameraPosition, color, dot, float, mix, positionLocal, positionWorld, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'

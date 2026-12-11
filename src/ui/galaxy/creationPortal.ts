@@ -29,7 +29,7 @@ function swell(bus: GainNode) {
 
 /** Returns once the visitor leaves the Void. Both exits release the frame before handing control back to the lobby. */
 export function visitCreationVoid(sun: SolarDisc, audio: Promise<GainNode | undefined>, entryURL: URL,
-  signal: AbortSignal, covered: () => void): Promise<URL | undefined> {
+  signal: AbortSignal, covered: () => void, onAudioActive?: (active: boolean) => void): Promise<URL | undefined> {
   if (signal.aborted) return Promise.resolve(undefined)
   return new Promise((resolve, reject) => {
     const lifetime = new AbortController()
@@ -64,6 +64,7 @@ export function visitCreationVoid(sun: SolarDisc, audio: Promise<GainNode | unde
       clearTimeout(deadline)
       corona?.dispose()
       stopSound?.()
+      onAudioActive?.(false)
       try {
         // Keep the document attached until its renderer has released the device.
         await disposeLab?.()
@@ -123,6 +124,7 @@ export function visitCreationVoid(sun: SolarDisc, audio: Promise<GainNode | unde
         disposeLab = openCreationLab(root, {
           entryURL, signal: lifetime.signal,
           onReady: () => { ready = true; reveal() },
+          onAudioActive,
           onClose: () => finish(), onPlaytest: url => finish(url),
         })
       }).catch(error => finish(undefined, error))
