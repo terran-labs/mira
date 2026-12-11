@@ -27,6 +27,7 @@ export class GameView {
     this.address = null     // the address loaded, so a scene in the same world reuses the page
     this.at = null          // simulation time of timeline 0 while playing
     this.inputs = []        // keys still to send
+    this.axes = []          // analogue control keys
     this.held = new Set()   // keys down now, released on stop
     this.home = null        // where the player stood when the world was entered
     this.quality = 2
@@ -93,12 +94,13 @@ export class GameView {
       s.player.teleport(new V(start.x, ground + (start.clearance ?? 1.2), start.z), start.heading ?? 0)
     }
     if (read.timeOfDay !== null && read.timeOfDay !== undefined) s.params.set('sun.timeOfDay', read.timeOfDay)
+    // Keys first: tick() may run while playPath is awaited, as soon as `at` is set.
+    this.inputs = (read.input ?? []).slice().sort((a, b) => a.at - b.at)
+    this.axes = read.axes ?? []
     const at = s.game.time + delay - from
     this.at = at
     if (raw.camera) await s.camera.playPath(raw.camera, { at })
     if (raw.bots) s.bots.choreo.play(raw.bots, { at: at - 0.02 })
-    this.inputs = (read.input ?? []).slice().sort((a, b) => a.at - b.at)
-    this.axes = read.axes ?? []
     this.tick()
   }
 

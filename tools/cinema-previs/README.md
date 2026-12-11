@@ -32,7 +32,9 @@ Page switches: `?scene=w50/10d-jets-sunny.json`, `?film=shots-review-wide-3.yaml
 ## The scene view
 
 The game plays in the page at the master's shape: 4:3 for an open-gate scene, with the composed
-frame's horizontal field of view held, as the capture does. Over it:
+frame's horizontal field of view held, as the capture does. **Open gate 4:3** (on by default) shows
+every scene that way, as `tools/cinema.mjs --open-gate` films it, since the W50 scene files leave
+it to the command line. Over it:
 
 - **Frame guides**: the 16:9, 9:16 and 4:5 crops (`crops` in tools/lib/cinema-scene.mjs, the
   same function the edit cuts with). "Shade outside" darkens all but the first guide shown.
@@ -67,15 +69,17 @@ Plays a film's hand-cut timeline (`cuts.<cut>.timeline`) back to back against th
 the top or from a clicked shot. Each shot is tied to its scene through the capture record beside
 its clip (`<clip>.json`): first a scene in `--scenes` with the record's scene name, else the
 record's file, else the scene inside the record (played, not editable). Cards show as black with
-their name. Two games alternate: while one shot plays, the next shot's world loads in the other
+their name. **Wait for loads** (on by default) holds the song at a shot's run-up until its world
+has loaded, so the film plays back to back with pauses only for loading. Two games alternate: while one shot plays, the next shot's world loads in the other
 and starts its timeline early by its run-up, so its action is where the film shows it at the cut.
 
 ## Limits
 
 - Real time only: a scene's `timeScale` and a shot's `speed` other than 1 are not shown slowed;
   the picture runs at real time and the panel says so.
-- A world takes seconds to load. A shot whose world is not ready at its cut shows a card, then
-  joins late (approximately). Shots in the same world reuse the loaded page.
+- A world takes 10 to 40 s to load (measured on this machine under load, 11 December 2026). With
+  Wait for loads off, a shot whose world is not ready at its cut shows a card, then joins late
+  (approximately). Shots in the same world reuse the loaded page.
 - A cut planned by beats (`cuts.<cut>.shots`) is not read; only hand-cut timelines.
 - YAML is read by a small reader (lib/yaml-lite.mjs): no anchors or block scalars.
 - Two games at once in the film view: keep the quality low.

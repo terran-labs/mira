@@ -1,5 +1,6 @@
 /* Plain and fast: no animation anywhere. */
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: #0b0b0b; color: #ddd; font: 13px system-ui, sans-serif; }
 body { display: grid; grid-template-rows: auto 1fr auto; }
 header { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 10px; background: #161616; border-bottom: 1px solid #262626; }

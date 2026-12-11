@@ -5,6 +5,7 @@
 import { GameView } from './drive.mjs'
 import { Timeline } from './timeline.mjs'
 import { moveKey } from './lib/adapter.mjs'
+import { OPEN_GATE_ASPECT, crops } from './lib/cinema-scene.mjs'
 import { lineAt, peaks as songPeaks, placement, shotInOut, songToTimeline, timelineToSong } from './lib/song.mjs'
 
 const $ = (id) => document.getElementById(id)
@@ -164,13 +165,30 @@ const escape = (t) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', 
 
 // ---------------------------------------------------------------- the scene view
 
+/**
+ * The master's shape as tools/cinema.mjs --open-gate films it (readScene with openGate true): 4:3
+ * with the scene's own frame as the centre crop. Applied when the scene does not say so itself and
+ * the Open gate switch is on, so the guides cut from the frame the edit will crop.
+ */
+function gated(resp) {
+  resp.read0 ??= resp.read
+  const read = resp.read0
+  if (!read || read.openGate || !$('openGate').checked) { resp.read = read; return resp }
+  const even = (n) => Math.round(n / 2) * 2
+  let { width, height } = read
+  const openGate = width / height
+  if (width >= height) height = even(width / OPEN_GATE_ASPECT); else width = even(height / OPEN_GATE_ASPECT)
+  resp.read = { ...read, width, height, openGate, crops: crops(width, height, openGate) }
+  return resp
+}
+
 async function openScene(ref) {
   stopAll()
   state.sceneRef = ref
   const scene = ref.embedded
     ? await api('embedded', { method: 'POST', body: JSON.stringify(ref.embedded) })
     : await api(`scene?${new URLSearchParams(ref.file ? { file: ref.file } : { path: ref.path })}`)
-  state.scene = scene
+  state.scene = gated(scene)
   if (scene.problem) message(scene.problem, true)
   const entry = state.film?.entries.find((e) => e.kind === 'shot' && e.scene?.name === scene.read?.name)
   state.place = placement(scene.raw, entry ?? { songAt: Number($('songAt').value) || 0 })
@@ -229,8 +247,8 @@ async function moveSceneKey(id, t) {
     const raw = moveKey(state.scene.raw, id, t)
     const q = new URLSearchParams(state.sceneRef.file ? { file: state.sceneRef.file } : { path: state.sceneRef.path })
     const next = await api(`scene?${q}`, { method: 'PUT', body: JSON.stringify(raw) })
-    state.scene = { ...next }
-    views[0].scene = { ...views[0].scene, raw: next.raw, read: next.read }
+    state.scene = gated(next)
+    views[0].scene = { ...views[0].scene, raw: next.raw, read: state.scene.read }
     $('undo').disabled = false
     showPlacement()
     message(`${id} moved to ${t.toFixed(2)} s and written; replaying`)
@@ -243,8 +261,8 @@ $('undo').addEventListener('click', async () => {
   try {
     const q = new URLSearchParams(state.sceneRef.file ? { file: state.sceneRef.file } : { path: state.sceneRef.path })
     const next = await api(`undo?${q}`, { method: 'POST' })
-    state.scene = next
-    views[0].scene = { ...views[0].scene, raw: next.raw, read: next.read }
+    state.scene = gated(next)
+    views[0].scene = { ...views[0].scene, raw: next.raw, read: state.scene.read }
     $('undo').disabled = true
     showPlacement()
     message('Put back; replaying')
@@ -264,6 +282,7 @@ async function sceneDataFor(entry) {
   entry.sceneData = entry.scene.embedded
     ? await api('embedded', { method: 'POST', body: JSON.stringify(entry.scene.embedded) })
     : await api(`scene?${new URLSearchParams(entry.scene.file ? { file: entry.scene.file } : { path: entry.scene.path })}`)
+  gated(entry.sceneData)
   return entry.sceneData
 }
 
@@ -316,22 +335,32 @@ async function playFilm(from = 0) {
 /** Load a shot's world into its game, unless the other shot still needs that game. */
 async function prepare(run, o) {
   o.state = 'loading'
-  const view = views[o.slot]
-  const data = await sceneDataFor(o.e)
-  if (run.stopped) return
-  run.slots[o.slot] = o
-  await view.load(data, { quality: Number($('quality').value) })
-  o.state = 'ready'
+  try {
+    const data = await sceneDataFor(o.e)
+    if (run.stopped) return
+    run.slots[o.slot] = o
+    await views[o.slot].load(data, { quality: Number($('quality').value) })
+    o.state = 'ready'
+  } catch (err) { o.state = 'failed'; o.e.problem = err.message; throw err }
 }
 
 function filmTick(s) {
   const run = state.filmRun
   const entries = state.film.entries
-  const current = entries.findIndex((e) => s >= e.songAt && s < e.songOut)
+  // Before the shot the film was started from, its run-up is on screen (dimmed in the scene view's way).
+  const found = entries.findIndex((e) => s >= e.songAt && s < e.songOut)
+  const current = found >= 0 && found < run.from ? run.from : found
   if (s >= state.film.until || (current < 0 && s > entries.at(-1).songOut)) { stopAll(); message('End of the film'); return }
   for (const li of $('entries').children) li.classList.toggle('current', Number(li.dataset.index) === current)
   for (const [n, o] of run.order.entries()) {
     const view = views[o.slot]
+    // Wait for loads: hold the song at a shot's run-up until its world is in, so the film plays
+    // back to back with pauses only for loading, never with a shot joining late.
+    if ($('waitLoads').checked && o.state === 'loading' && !o.started && s >= o.e.songAt - runUp(o.e) - 0.25) {
+      run.hold = o; run.holdAt = s; song.stop()
+      message(`Waiting for ${o.e.id} to load`, true)
+      return
+    }
     if (o.state === 'ready' && run.slots[o.slot] === o && view.at === null && !o.done) {
       const T = runUp(o.e) + (s - o.e.songAt)
       const startAt = o.e.songAt - runUp(o.e)
@@ -396,8 +425,14 @@ function frame(now) {
       }
     }
   } else if (state.mode === 'film' && state.playing && state.filmRun) {
-    s = song.time
-    if (s !== null) filmTick(s)
+    const run = state.filmRun
+    if (run.hold) {
+      s = run.holdAt
+      if (run.hold.state !== 'loading') { song.play(run.holdAt); run.hold = null; message('') }
+    } else {
+      s = song.time
+      if (s !== null) filmTick(s)
+    }
     if (outsideNode) outsideNode.hidden = true
   }
   showCaption(s)
@@ -465,6 +500,11 @@ document.addEventListener('keydown', (e) => {
 for (const box of document.querySelectorAll('[data-guide]')) box.addEventListener('change', () => {
   if (box.checked) state.guides.add(box.dataset.guide); else state.guides.delete(box.dataset.guide)
   drawGuides()
+})
+$('openGate').addEventListener('change', () => {
+  if (state.scene) { gated(state.scene); if (views[0].scene) views[0].scene = { ...views[0].scene, read: state.scene.read } }
+  for (const e of state.film?.entries ?? []) if (e.sceneData) gated(e.sceneData)
+  layout()
 })
 $('gameSound').addEventListener('change', () => { for (const v of views) v.setGameSound($('gameSound').checked) })
 $('scene').addEventListener('change', () => openScene({ file: $('scene').value }).catch((e) => message(e.message, true)))
