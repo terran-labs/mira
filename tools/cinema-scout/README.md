@@ -59,7 +59,8 @@ world with the beta channel's defaults; some worlds differ outright.
 
 ## Known limits
 
-- The sun and bodies are for the capture's default epoch unless a query is given another.
+- The sun and bodies are computed for the capture's default epoch (9 December 2026 UTC); a scene
+  with another `epoch` sees them elsewhere.
 - Water depth uses the surface at rest. Waves move it by up to about a metre.
 - Flowers skip the thinning at arch piers, cave mouths, lava banks and the spawn pad's feather,
   so they are slightly overstated there.
