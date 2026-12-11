@@ -7,7 +7,7 @@
 import { Vector2, Vector3, type Node } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
-  interleavedGradientNoise, inverseSqrt, max, min, mix, renderGroup, rtt,
+  interleavedGradientNoise, inverseSqrt, length, max, min, mix, renderGroup, rtt,
   screenCoordinate, select, smoothstep, sqrt, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { curveFactor } from '../../world/curve'
@@ -19,6 +19,7 @@ import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds } from './params'
 import { cloudVolumeStrata, type CloudSharedView } from './cloudStrata'
+import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from './cloudOrbit'
 import { fastPeriodicNoise3 } from '../../core/shaderF16'
 
 type N = any
@@ -341,13 +342,16 @@ export function cloudVolume(
       // camera.camWorld is an orthonormal rigid transform, so rotating a unit vector preserves unit length.
       const direction = camera.camWorld.mul(vec4(view.mul(invViewLen), 0)).xyz.toVar()
       const origin = camera.camPos
-      const stop = min(viewLen, 10000).toVar()
+      const deckTop = base.add(thickness).toVar()
+      const orbitBlend = cloudOrbitBlend(origin.y, deckTop, invR).toVar()
+      const stop = cloudDeckRayLimit(viewLen, origin.y, deckTop, invR).toVar()
+      const deckVisibility = float(1).toVar()
       const start = float(0).toVar(), end = float(0).toVar()
       If(invR.greaterThan(0), () => {
         const relY = origin.y.add(radius).toVar()
         const relSq = relY.mul(relY).toVar()
         const b = relY.mul(direction.y).toVar()
-        const outer = sphereHitsFrom(b, relSq, radius.add(base).add(thickness)).toVar()
+        const outer = sphereHitsFrom(b, relSq, radius.add(deckTop)).toVar()
         const s0 = max(0, outer.x).toVar(), e0 = min(stop, outer.y).toVar()
         start.assign(s0); end.assign(e0)
         // Starting below the layer: skip the empty distance to its inner boundary.
@@ -358,6 +362,9 @@ export function cloudVolume(
         If(direction.y.lessThan(0), () => {
           const planet = sphereHitsFrom(b, relSq, radius).toVar()
           If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { end.assign(min(e0, planet.x)) })
+          If(orbitBlend.greaterThan(0), () => {
+            deckVisibility.assign(cloudLimbVisibility(orbitBlend, relY.mul(invR), length(direction.xz)))
+          })
         })
       }).Else(() => {
         If(abs(direction.y).greaterThan(1e-5), () => {
@@ -370,7 +377,7 @@ export function cloudVolume(
         })
       })
       const transmission = float(1).toVar(), radiance = vec3(0).toVar()
-      If(end.greaterThan(start), () => {
+      If(end.greaterThan(start).and(deckVisibility.greaterThan(0)), () => {
         const step = end.sub(start).mul(invMarchStepsU).toVar()
         // Static spatial jitter avoids moving grain while temporal history is unavailable.
         const jitter = interleavedGradientNoise(screenCoordinate)
@@ -454,7 +461,7 @@ export function cloudVolume(
           point.addAssign(stepVec)
         })
       })
-      out.assign(vec4(radiance, float(1).sub(transmission)))
+      out.assign(vec4(radiance, float(1).sub(transmission)).mul(deckVisibility))
     })
     return out
   })

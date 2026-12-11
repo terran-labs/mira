@@ -12,6 +12,7 @@ import { applyChannelDefaults, params } from '../../shared/params'
 import { weatherHorizonBlend } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { aerialLive, aerialPerspective } from '../../src/world/sky/aerialPerspective'
+import { skyAtmoHeight } from '../../src/world/sky/skyParams'
 import { WATER_HAZE, hazeCurve } from '../../src/world/water/surface'
 import { hazeDepth, hazeNow, heightFog, weatherFog } from '../../src/world/weather/fog'
 import {
@@ -82,6 +83,20 @@ describe('Balanced horizon blending (#559)', () => {
     })
     expect(balancedT[0]).toBeGreaterThan(balancedT[1])
     expect(balancedT[1]).toBeGreaterThan(balancedT[2])
+  })
+
+  it('hands the orbital view to physical scattering without thinning the surface veil', () => {
+    applyChannelDefaults('beta')
+    const top = skyAtmoHeight.value
+    const atHeight = (altitude: number) => evalHorizonAerialVeil(2200, 10, 0, 1, altitude)
+    const surface = atHeight(0)
+    expect(surface.veil).toBeGreaterThan(0)
+    expect(atHeight(top)).toEqual(surface)
+    const departing = atHeight(top * 1.5)
+    expect(departing.veil).toBeGreaterThan(0)
+    expect(departing.veil).toBeLessThan(surface.veil)
+    expect(atHeight(top * 2)).toEqual({ veil: 0, transmittance: 1, tau: 0 })
+    expect(atHeight(top * 10)).toEqual(atHeight(top * 2))
   })
 
   it('builds weatherFog and water hazeCurve graphs cleanly with Balanced A enabled', () => {
