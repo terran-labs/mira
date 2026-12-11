@@ -15,6 +15,30 @@ function fixture() {
 }
 
 describe('materialize hold in networking', () => {
+  it('requests a new arrival spot only for a deliberate return from the lobby', () => {
+    const { net } = fixture()
+    const open = vi.fn()
+    Object.assign(net, { conn: { open }, outsideWorld: true, arrivalSpawnNeeded: false, pendingPadStack: null })
+    net.returnToWorld()
+    expect(open).toHaveBeenCalledOnce()
+    expect(net.arrivalPlacementPending).toBe(false)
+    net.outsideWorld = true
+    net.returnToWorld(true)
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(net.arrivalPlacementPending).toBe(true)
+  })
+
+  it('uses a valid reload pose before trying the multiplayer pad', () => {
+    const { net } = fixture()
+    Object.assign(net, { arrivalSpawnNeeded: true, pendingPadStack: null })
+    net.ctx.restoreArrivalPose = vi.fn(() => true)
+    net.placePlayerAtMaterialization = vi.fn()
+    net.placeArrivalAfterWelcome()
+    expect(net.ctx.restoreArrivalPose).toHaveBeenCalledOnce()
+    expect(net.placePlayerAtMaterialization).not.toHaveBeenCalled()
+    expect(net.arrivalPlacementPending).toBe(false)
+  })
+
   it('blocks outgoing beams while held and resumes firing when the flag is deleted', () => {
     const { net, player } = fixture()
     player.object.userData.materializing = true

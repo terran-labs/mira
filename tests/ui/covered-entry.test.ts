@@ -130,7 +130,31 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
   expect(destination).toBe('desert')
   covered()
   expect(shell.begin).toHaveBeenCalledOnce()
-  expect(shell.onPlay).toHaveBeenCalledWith({ timeOfDay: 13 })
+  expect(shell.onPlay).toHaveBeenCalledWith({ timeOfDay: 13, automatic: false })
+})
+
+it('uses the covered entry when returning after Exit World', () => {
+  const { shell } = flight()
+  const closeMenu = Shell.prototype.closeMenu.bind(shell)
+  Object.assign(shell, { started: true, leftWorld: true, enterWithoutFlight: vi.fn() })
+  closeMenu()
+  expect(shell.enterWithoutFlight).toHaveBeenCalledOnce()
+})
+
+it('waits for the room to finish choosing a spot before revealing a deliberate revisit', async () => {
+  const { shell } = flight()
+  const net = { returnToWorld: vi.fn(), connected: false, arrivalPlacementPending: true, joinStatus: '' }
+  Object.assign(shell, { leftWorld: true, sessionNet: () => net })
+  const ready = vi.fn()
+  const waiting = Shell.prototype['waitForEntryWorld'].call(shell).then(ready)
+  expect(net.returnToWorld).toHaveBeenCalledWith(true)
+  net.connected = true
+  await vi.advanceTimersByTimeAsync(32)
+  expect(ready).not.toHaveBeenCalled()
+  net.arrivalPlacementPending = false
+  await vi.advanceTimersByTimeAsync(32)
+  await waiting
+  expect(ready).toHaveBeenCalledOnce()
 })
 
 it('holds audio across a direct join without changing when terrain preparation begins', async () => {
