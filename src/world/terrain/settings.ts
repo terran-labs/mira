@@ -3,7 +3,7 @@
  * (`deferred`) because regenerating the mesh and collider is a visible hitch.
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
-import { planetRouteStyles, macroShapes, massifStyle, riverSeating, terrainCaves, worldSpaceBases } from '../../../shared/previewParams'
+import { planetRouteStyles, macroShapes, massifStyle, riverSeating, terrainCaves, worldArrivalCourt, worldSpaceBases } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
@@ -203,6 +203,8 @@ export interface TerrainSettings {
   hillRoads: number
   /** 1: seed-driven procedural sci-fi space bases & biosphere domes (previewParams.ts worldSpaceBases). */
   spaceBases?: number
+  /** The connected complex at the primary arrival pad, independent of secondary bases. */
+  arrivalCourt?: number
 }
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
@@ -234,6 +236,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   fords: terrainFords,
   hillRoads: terrainHillRoads,
   spaceBases: worldSpaceBases,
+  arrivalCourt: worldArrivalCourt,
 }
 
 /** An older saved generator request may omit the preview selector. */
@@ -282,6 +285,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     fords: terrainFords.def.default,
     hillRoads: terrainHillRoads.def.default,
     spaceBases: worldSpaceBases.def.default,
+    arrivalCourt: worldArrivalCourt.def.default,
   }
 }
 
@@ -315,5 +319,6 @@ export function currentTerrainSettings(): TerrainSettings {
     fords: terrainFords.value,
     hillRoads: terrainHillRoads.value,
     spaceBases: worldSpaceBases.value,
+    arrivalCourt: worldArrivalCourt.value,
   }
 }
