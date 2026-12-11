@@ -65,8 +65,10 @@ export interface Sample {
   heading: number
   /** Height of the body over the ground (or liquid) beneath it. */
   clear: number
-  /** Contacts with a mushroom collider this step. */
+  /** The chassis touches a mushroom this step, by SpringFlora's own test (the one that drives the sway). */
   onCap: boolean
+  /** Largest tilt of any mushroom's spring hinge this step, degrees: how far the caps sway. */
+  capTilt: number
 }
 
 /** The surface kind as ProceduralTerrain.surfaceAt reads it (without inland ice). */
@@ -198,18 +200,21 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
           q.set(r.x, r.y, r.z, r.w)
           up.set(0, 1, 0).applyQuaternion(q)
           fwd.set(0, 0, -1).applyQuaternion(q)
-          let onCap = false
-          if (mushrooms.length) {
-            for (let c = 0; c < v.body.numColliders(); c++) world.contactPairsWith(v.body.collider(c), (other) => {
-              const parent = other.parent()
-              if (capHandles.has(other.handle) || (parent && springs?.hasBody(parent.handle))) onCap = true
-            })
-            // Wheels ride on ray casts, which make no contact pair: over a cap's disc at its top counts too.
-            for (const m of mushrooms) if (Math.hypot(w.delta(m.x, p.x), w.delta(m.z, p.z)) < m.cap && p.y > m.y + m.neck && p.y < m.y + m.height + 2.5) onCap = true
+          let onCap = false, capTilt = 0
+          if (springs) {
+            // SpringFlora's active plants (private in the game's class): its touching set and hinge pose.
+            const active = (springs as unknown as { activeList: { touchingBodies: Set<number>; hinge: RAPIER.RigidBody }[] }).activeList
+            for (const e of active) {
+              if (e.touchingBodies.has(v.body.handle)) onCap = true
+              const r = e.hinge.rotation()
+              capTilt = Math.max(capTilt, 2 * Math.acos(Math.min(1, Math.abs(r.w))) * 180 / Math.PI - 0)
+            }
+          } else if (capHandles.size) {
+            for (let c = 0; c < v.body.numColliders(); c++) world.contactPairsWith(v.body.collider(c), (other) => { if (capHandles.has(other.handle)) onCap = true })
           }
           const s: Sample = {
             t, x: p.x, y: p.y, z: p.z, vx: lv.x, vy: lv.y, vz: lv.z, upY: up.y, heading: Math.atan2(-fwd.x, -fwd.z),
-            clear: p.y - Math.max(w.ground(p.x, p.z), liquidKind(p.x, p.z) ? w.liquid(p.x, p.z) : -Infinity), onCap,
+            clear: p.y - Math.max(w.ground(p.x, p.z), liquidKind(p.x, p.z) ? w.liquid(p.x, p.z) : -Infinity), onCap, capTilt,
           }
           if (!Number.isFinite(s.x + s.y + s.z)) break
           out.push(s)

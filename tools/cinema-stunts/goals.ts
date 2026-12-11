@@ -140,20 +140,28 @@ export function capBounce(w: World, o: CapOptions): Goal {
       const start = s[0]
       const dist = (x: Sample) => Math.hypot(w.delta(m.x, x.x), w.delta(m.z, x.z))
       const wetStart = w.depth(start.x, start.z) > 0
-      let firstTop = -1, rebound = 0, closest = Infinity, highest = -Infinity
+      // A landing on the cap: the chassis touches it (SpringFlora's own test) while over its top.
+      let first = -1, closest = Infinity, highest = -Infinity, sway = 0
       for (let i = 0; i < s.length; i++) {
         const x = s[i]
         closest = Math.min(closest, dist(x))
         if (dist(x) < m.cap + 1) highest = Math.max(highest, x.y)
-        if (firstTop < 0 && x.onCap && x.y > top - 0.6) firstTop = i
-        if (firstTop >= 0 && i > firstTop && i < firstTop + 60) rebound = Math.max(rebound, x.vy)
+        if (first < 0 && x.onCap && x.y > top - 1.5 && dist(x) < m.cap) first = i
+        sway = Math.max(sway, x.capTilt)
+      }
+      // The bounce: after the touch, moving up off the cap while still at its height.
+      let rebound = 0, contactSteps = 0
+      if (first >= 0) for (let i = first; i < Math.min(s.length, first + 60); i++) {
+        if (s[i].onCap) contactSteps++
+        if (s[i].y > top - 1.5) rebound = Math.max(rebound, s[i].vy)
       }
       const minUp = Math.min(...s.map(x => x.upY)), last = s[s.length - 1]
-      const touched = firstTop >= 0, bounced = touched && rebound > 1
+      const touched = first >= 0, bounced = touched && rebound > 0.8, swayed = sway > 3
       const central = closest < m.cap * 0.7
-      const success = bounced && central && minUp > 0.6 && last.upY > 0.85 && !wetStart
-      const score = (touched ? 0 : 50 + 2 * Math.max(0, top - highest) + closest) + (bounced ? 0 : 20 - 5 * rebound) + (minUp < 0.6 ? 60 + 40 * (0.6 - minUp) : 0) + (last.upY < 0.85 ? 20 : 0) + (wetStart ? 100 : 0) + 4 * Math.max(0, closest - m.cap * 0.5)
-      return { score, success, notes: { touchedCapTop: touched, reboundVy: +rebound.toFixed(2), closest: +closest.toFixed(1), highestNearCap: +highest.toFixed(1), capTop: +top.toFixed(1), minUp: +minUp.toFixed(2), finalUp: +last.upY.toFixed(2) } }
+      const success = bounced && swayed && central && minUp > 0.6 && last.upY > 0.85 && !wetStart
+      const score = (touched ? 0 : 50 + 2 * Math.max(0, top - highest) + Math.max(0, closest - m.cap * 0.5) * 3) + (bounced ? 0 : 20 - 5 * Math.min(3, rebound)) + (swayed ? 0 : 6 - sway)
+        + (minUp < 0.6 ? 60 + 40 * (0.6 - minUp) : 0) + (last.upY < 0.85 ? 20 : 0) + (wetStart ? 100 : 0) + 4 * Math.max(0, closest - m.cap * 0.5)
+      return { score, success, notes: { touchedCapTop: touched, contactSteps, reboundVy: +rebound.toFixed(2), capSwayDeg: +sway.toFixed(1), closest: +closest.toFixed(1), highestNearCap: +highest.toFixed(1), capTop: +top.toFixed(1), minUp: +minUp.toFixed(2), finalUp: +last.upY.toFixed(2) } }
     },
   }
 }
