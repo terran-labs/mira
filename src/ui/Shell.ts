@@ -1351,7 +1351,9 @@ export class Shell implements System {
   }
   private skyTooltip?: SkyPlanetTooltip
   private skyTooltipFrame?: SkyPlanetTooltipFrame
+  private skyEnvironment?: () => Environment
   setSkyTooltipSource(terrain: Terrain, environment: () => Environment): void {
+    this.skyEnvironment = environment
     const camera = this.game.camera
     this.skyTooltipFrame = {
       camera,
@@ -2505,11 +2507,12 @@ export class Shell implements System {
     const pos = vehicle?.body.translation()
     const camera = this.game.camera.position
     const lens = cameraMediumFor(this.game.camera)
-    const sky = this.game.scene.children.find(object => "sunDirection" in object) as { sunDirection?: {value: {y: number}} } | undefined
+    const environment = this.skyEnvironment?.()
     const profiler = this.game.profiler
     const sections = bugshotSections(this.performanceSource?.getPerformanceSnapshot() ?? null, [
       currentWorldName() + " · " + currentPlanet().label,
-      "Seed " + worldSeed.value + " · local hour " + currentHour().toFixed(2) + " · sunY " + (sky?.sunDirection?.value.y.toFixed(3) ?? "unavailable"),
+      "Seed " + worldSeed.value + " · local solar hour " + (environment?.hour.toFixed(2) ?? "unavailable") +
+        " · room hour " + currentHour().toFixed(2) + " · sunY " + (environment?.sunDirection.y.toFixed(3) ?? "unavailable"),
       "Camera " + (["chase", "cockpit", "orbit", "stationary", "roam"][Math.round(camMode.value)] ?? "unknown") + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
       "Vehicle " + this.activeVehicleKind + (vehicle?.zorbed ? " · Zorb" : "") + (vehicle?.wingsOpen ? " · wings" : ""),
       "Yaw / pitch (rad): " + this.game.camera.rotation.y.toFixed(2) + " / " + this.game.camera.rotation.x.toFixed(2),
