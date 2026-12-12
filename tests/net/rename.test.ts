@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import { PROTOCOL_VERSION, RENAME_INTERVAL_MS, type PlayerInfo, type ServerMessage } from '../../shared/protocol'
+import { knownPlayers } from './known-players'
 
 class FakePeer implements Peer {
   json: ServerMessage[] = []
@@ -46,7 +47,7 @@ describe('rename in play', () => {
 
   it('changes only the name: id, host, score, vehicle, colours and rejoin secret stay', () => {
     const a = join('Ann', { kind: 'jet', colors: ['#112233', '#445566'], resume: SECRET }), b = join('Bob')
-    const before = { ...b.peer.last('welcome')!.players.find(p => p.id === a.id)! }
+    const before = { ...knownPlayers(b.peer.json).find(p => p.id === a.id)! }
     expect(b.peer.last('welcome')!.game.host).toBe(a.id)
     send(a.peer, { type: 'profile', name: 'Pippo' })
     expect(roster(b.peer)).toEqual({ ...before, name: 'Pippo' } satisfies PlayerInfo)

@@ -304,3 +304,81 @@ describe('rebuilds', () => {
     rock.dispose(); look.dispose(); physics.free()
   })
 })
+
+// #602: the cavity fill lights only cavern rock past its portal. Anything without cavern data
+// (arches, spring caves, the hill's skin, open ground in front of the mouth) must read level 0,
+// or the open world would brighten under it.
+describe('the cavity fill', () => {
+  // The fill once shared the mask's vertex value and was unpacked with floor(); blended across
+  // triangles, that drew stepped contour lines on the cave walls even with the fill off.
+  it('reads 0 where no cavern baked one, and leaves the volcanic mask untouched', async () => {
+    const { caveRockGeometry } = await import('../../src/world/terrain/caves/rockMaterial')
+    const mask = new Float32Array([0, 0.25, 0.5, 1])
+    const base = {
+      positions: new Float32Array(12), normals: new Float32Array(12), volcanic: mask,
+      skin: new Float32Array(4), light: new Float32Array(4), glow: new Float32Array(4), indices: new Uint32Array([0, 1, 2, 2, 1, 3]),
+    }
+    const spring = caveRockGeometry('spring', base)
+    expect([...spring.getAttribute('caveFill').array]).toEqual([0, 0, 0, 0])
+    const cavern = caveRockGeometry('cavern', { ...base, fill: new Float32Array([0, 0.5, 1, 2]) })
+    expect([...cavern.getAttribute('caveFill').array]).toEqual([0, 0.5, 1, 1])
+    const w = (g: typeof cavern) => Array.from({ length: 4 }, (_, i) => g.getAttribute('cavernData').getW(i))
+    expect(w(cavern)).toEqual([...mask])
+    expect(w(spring)).toEqual([...mask])
+  })
+  // What must stay true: no bounce on anything outside the cave (in front of the portal, or the
+  // hill's own skin, which is the open ground), and the floor inside does get it.
+  // Production keeps the fill off: then the sun share must cost nothing, and with it on the
+  // cavern's meshes carry a share the material can read.
+  it('works out the sun share only while the fill is on', async () => {
+    const { caveBounce } = await import('../../src/world/terrain/caves/caveBounce')
+    const { ground } = world('volcanic', 3, 1)
+    const scene = new THREE.Scene(), physics = createWorld(9.81)
+    const look = createTerrainMaterial(), rock = createCaveRock(look)
+    const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
+    caverns.rebuild()
+    const meshes = [...caverns.precompileMeshes()]
+    const was = caveBounce.value
+    try {
+      params.set(caveBounce.def.id, 0)
+      caverns.setSun({ x: 0, y: 1, z: 0 })
+      for (const m of meshes) expect(m.userData.caveSunShare).toBeUndefined()
+      params.set(caveBounce.def.id, 1.5)
+      caverns.setSun({ x: 0, y: 1, z: 0 })
+      for (const m of meshes) expect(m.userData.caveSunShare).toBeGreaterThanOrEqual(0)
+    } finally {
+      params.set(caveBounce.def.id, was)
+      caverns.dispose(); rock.dispose(); look.dispose(); physics.free()
+    }
+  })
+  // The fill is judged per cavern from how much of its floor the sun reaches (sunReach.ts).
+  it('measures the sun reaching a cavern floor: none at night, some down the mouth', async () => {
+    const { cavernSunShare } = await import('../../src/world/terrain/caves/sunReach')
+    const { data } = world('volcanic', 3, 1)
+    const c = data.caverns![0]
+    expect(cavernSunShare(data, c, { x: 0, y: -1, z: 0 })).toBe(0)
+    // A low sun straight down the tunnel, behind a viewer standing in the mouth, reaches the floor.
+    const intoMouth = cavernSunShare(data, c, { x: -c.dirX, y: Math.tan(8 * Math.PI / 180), z: -c.dirZ })
+    expect(intoMouth).toBeGreaterThan(0)
+    for (const sun of [{ x: 0, y: 1, z: 0 }, { x: c.dirX, y: 0.3, z: c.dirZ }, { x: 0.6, y: 0.5, z: -0.6 }]) {
+      const share = cavernSunShare(data, c, sun)
+      expect(share >= 0 && share <= 1).toBe(true)
+    }
+  })
+  it('is zero in front of the portal and on the open ground, and lights the floor inside', () => {
+    const { data } = world('volcanic', 3, 1)
+    const c = data.caverns![0]
+    const v = buildCavernVolume(data, c)
+    const P = v.rock.positions, local = { s: 0, t: 0 }
+    let inside = 0
+    for (let i = 0; i < v.rock.fill.length; i++) {
+      const f = v.rock.fill[i]
+      expect(f >= 0 && f <= 1).toBe(true)
+      toLocal(c, P[i * 3] + c.centreX, P[i * 3 + 2] + c.centreZ, local)
+      if (local.s < c.portal - 3) expect(f).toBe(0)
+      if (v.rock.skin[i] >= 1) expect(f).toBe(0)
+      if (local.s > c.portal + 18 && f > 0.9) inside++
+    }
+    expect(inside).toBeGreaterThan(20)
+  })
+})

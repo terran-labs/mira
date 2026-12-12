@@ -12,15 +12,25 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, Fn, If, mix, normalGeometry, positionWorld, renderGroup, select, sin, uniform, vec3 } from 'three/tsl'
+import { attribute, diffuseColor, float, Fn, If, max, mix, normalGeometry, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { stoneLook } from '../BenthicReef'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { TerrainMaterial } from '../material'
+import { caveBounce, caveBounceGround, caveBounceKnee } from './caveBounce'
 
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
+  /**
+   * Sunlight falling on open level ground right now: the sun's colour times its intensity times its
+   * height (ProceduralTerrain sets it once a frame). The cave fill (#602) is a share of it.
+   */
+  sunOnGround: { value: THREE.Color }
+  /** Linear colour of the planet's open ground (groundTone.ts, the terrain's palette), for the fill's tint. */
+  outsideGround: { value: THREE.Vector3 }
+  /** The sky's light on an up-facing surface in the open: the hemisphere light's sky colour (Environment.ts). */
+  skyLight: { value: THREE.Vector3 }
   /** Strength of a lava spring's inner glow (`world.springCaveGlow`). */
   lavaGlow: { value: number }
   /** Seconds, for the glow's slow flicker. */
@@ -38,6 +48,19 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Set once a frame for every cave (SpringCaves.update) and read by every rock mesh: one write a
   // pass in the render group, not one for each mesh sharing the material.
   const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
+  // Sunlight on the ground outside (#602, light.caveBounce), set once a frame for every cave.
+  const sunOnGround = uniform(new THREE.Color(0, 0, 0)).setGroup(renderGroup)
+  const outsideGround = uniform(new THREE.Vector3(1, 1, 1)).setGroup(renderGroup)
+  const skyLight = uniform(new THREE.Vector3(0, 0, 0)).setGroup(renderGroup)
+  const groundShare = uniform(caveBounceGround.value).setGroup(renderGroup)
+  groundShare.onRenderUpdate(() => caveBounceGround.value)
+  const bounce = uniform(caveBounce.value).setGroup(renderGroup)
+  const kneeShare = uniform(caveBounceKnee.value).setGroup(renderGroup)
+  kneeShare.onRenderUpdate(() => caveBounceKnee.value)
+  // Share of this cavern's floor in direct sun (sunReach.ts), from the mesh being drawn: 0 on
+  // anything that never set it, which has no fill baked anyway.
+  const sunShare = uniform(0).onObjectUpdate(({ object }) => (object?.userData.caveSunShare as number | undefined) ?? 0)
+  bounce.onRenderUpdate(() => caveBounce.value)
   const stoneU = uniform(new THREE.Vector4(
     isArch ? 0.6 : 0.45,
     isArch ? 1.3 : 1.25,
@@ -55,6 +78,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const light = cavernData.y
   const glow = cavernData.z
   const volcanic = cavernData.w
+  // The cavity fill (#602) has its own vertex value. It must never share one with the mask: the GPU
+  // blends vertex values across each triangle, so a packed value unpacked with floor() steps into
+  // contour lines wherever two corners differ. Arches carry no fill and their material never reads it.
+  const fill = isArch ? float(0) : attribute('caveFill', 'float')
   const stone = stoneLook(p, { scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w })
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(a0)).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
@@ -104,20 +131,50 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const tint = select(g.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
       out.assign(tint.mul(mag).mul(pulse))
     })
+    // Sunlight bounced in through a cavern's mouth (#602). The sunlit ground in front of the mouth
+    // and the first metres of rock throw light deeper in. Its size is a multiple (light.caveBounce)
+    // of the sunlight on open ground; its colour mixes the rock's and the outside ground's
+    // (light.caveBounceGround); it lands mostly on the up-facing floor. It makes up a shortfall,
+    // judged coarsely, never per pixel: it fades out as the sun on the share of this cavern's floor
+    // it reaches (sunReach.ts) plus the sky's light on its rock approaches light.caveBounceKnee of open
+    // sunlight. So a dim cavern gets the full lift, a well-lit one little or none, and the marks and
+    // small shadows inside either keep their darkness. Zero in front of the portal, outside the
+    // cave, on arches and spring caves (no fill baked), at night, and with the setting at 0.
+    If(fill.greaterThan(0.001).and(bounce.greaterThan(0)), () => {
+      // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
+      // darkening stands for the direct light lost deep in, so keeping it would darken the bounce
+      // twice (#602 tuning frames, 12 December 2026).
+      const rgb = diffuseColor.rgb.div(light.max(0.25))
+      const rockHue = rgb.div(max(max(rgb.r, rgb.g), max(rgb.b, float(0.001))))
+      const og = outsideGround
+      const groundHue = og.div(max(max(og.r, og.g), max(og.b, float(0.001))))
+      const hue = mix(rockHue, groundHue, groundShare)
+      const floorWeight = normalGeometry.y.mul(0.7).add(0.3).clamp(0.15, 1)
+      // How much light this rock already gets, judged coarsely and without its colour: the sky's
+      // light times the baked cave value (per vertex, so smooth across triangles: marks and small
+      // shadows do not count), plus the sun on the share of this cavern's floor it reaches. The
+      // fill makes up the gap to light.caveBounceKnee of the sunlight on open ground, softly.
+      const sunLum = sunOnGround.r.mul(0.2126).add(sunOnGround.g.mul(0.7152)).add(sunOnGround.b.mul(0.0722))
+      const skyLum = skyLight.x.mul(0.2126).add(skyLight.y.mul(0.7152)).add(skyLight.z.mul(0.0722))
+      const received = light.mul(skyLum).add(sunShare.mul(sunLum))
+      const target = sunLum.mul(kneeShare).max(1e-5)
+      const shortfall = float(1).sub(smoothstep(0.5, 1, received.div(target)))
+      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(shortfall).mul(1 / Math.PI)))
+    })
     return out
   })(), vec3(0))
   applyCurve(material)
-  return { material, lavaGlow, clock, dispose: () => material.dispose() }
+  return { material, lavaGlow, clock, sunOnGround, outsideGround, skyLight, dispose: () => material.dispose() }
 }
 
-/** A geometry for the cave rock material from plain arrays. */
+/** A geometry for the cave rock material from plain arrays. `fill` is the cavity fill, 0 where absent. */
 export function caveRockGeometry(name: string, a: {
   positions: Float32Array; normals: Float32Array; volcanic: Float32Array
-  skin: Float32Array; light: Float32Array; glow: Float32Array; indices: Uint32Array
+  skin: Float32Array; light: Float32Array; glow: Float32Array; indices: Uint32Array; fill?: Float32Array
 }): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   g.name = name
-  const { skin, light, glow, volcanic } = a
+  const { skin, light, glow, volcanic, fill } = a
   const count = skin.length
   const cavernData = new Float32Array(count * 4)
   for (let i = 0, o = 0; i < count; i++, o += 4) {
@@ -126,9 +183,13 @@ export function caveRockGeometry(name: string, a: {
     cavernData[o + 2] = glow[i]
     cavernData[o + 3] = volcanic[i]
   }
+  // Spring caves pass no fill: zeros, so the shared pipeline reads no bounce there.
+  const caveFill = new Float32Array(count)
+  if (fill) for (let i = 0; i < count; i++) caveFill[i] = fill[i] < 0 ? 0 : fill[i] > 1 ? 1 : fill[i]
   g.setAttribute('position', new THREE.BufferAttribute(a.positions, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(a.normals, 3))
   g.setAttribute('cavernData', new THREE.BufferAttribute(cavernData, 4))
+  g.setAttribute('caveFill', new THREE.BufferAttribute(caveFill, 1))
   g.setIndex(new THREE.BufferAttribute(a.indices, 1))
   g.computeBoundingBox()
   g.computeBoundingSphere()

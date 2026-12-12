@@ -1,4 +1,4 @@
-import { buggyAirGyroPitch, buggyAirGyroRoll } from '../../../shared/params'
+import { botFlipBoldness, buggyAirGyroPitch, buggyAirGyroRoll } from '../../../shared/params'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../../world/Terrain'
@@ -11,6 +11,8 @@ const clamp = (a: number, limit: number) => Math.max(-limit, Math.min(limit, a))
 // torque has its full authority. Leave some margin for steering and the wheel spin kick.
 const BUGGY_GYRO_LIMIT = 4.2
 const LANDING_RESERVE = 0.4
+// The share of the fixed landing margin a fully bold pilot spends on a deliberate flip.
+const BOLD_MARGIN_SPEND = 0.75
 const HARD_CONTACT_SPEED = 10 // m/s normal to the landing surface
 const SETTLED_TIME = 0.18
 
@@ -188,6 +190,10 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
       // Reverse is the weaker pitch brake on this drivetrain. As closing speed rises, require
       // longer in the final upright window, especially when stopping a backflip with reverse.
       const stopAuthority = (direction: number) => gain * (direction > 0 ? 0.76 : 0.93)
+      // Boldness (bots.flipBoldness) spends part of the fixed settling margin on a deliberate flip, so
+      // a long standard-gravity flight can fit a full turn. The impact margin stays whole: a hard
+      // landing still needs its time to arrest the rotation. At 0 the margins are the original ones.
+      const spend = 1 - BOLD_MARGIN_SPEND * botFlipBoldness.value
       const impactReserve = (direction: number) => Math.max(0, closing - HARD_CONTACT_SPEED) / Math.max(1, gravity) * (direction > 0 ? 0.32 : 0.14)
       if (!chosen && age >= 0.1) {
         chosen = true
@@ -199,7 +205,7 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
           if ((draw & 3) < 2) {
             const dir = (draw & 1) === 0 ? 1 : -1
             const finish = grade + dir * TURN
-            if (timeLeft > rotationTime((finish - pitch) * dir, rate * dir, drive, stopAuthority(dir)) + LANDING_RESERVE + impactReserve(dir)) {
+            if (timeLeft > rotationTime((finish - pitch) * dir, rate * dir, drive, stopAuthority(dir)) + LANDING_RESERVE * spend + impactReserve(dir)) {
               stunt = dir
               target = finish
             }
@@ -221,7 +227,7 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
         // Back out early if the landing moves closer while we can still return to the
         // takeoff side of the rotation. After that the nearest upright pose is usually ahead.
         const canTurnBack = remaining - stopping > Math.PI
-        const tooShort = canTurnBack && timeLeft < rotationTime(remaining, rate * stunt, drive, stuntBrake) + 0.15 + impactReserve(stunt)
+        const tooShort = canTurnBack && timeLeft < rotationTime(remaining, rate * stunt, drive, stuntBrake) + 0.15 * spend + impactReserve(stunt)
         if (remaining <= 0.18 || tooShort || !reachable || Math.abs(rightY) > 0.65) stunt = 0
         else {
           input.y = remaining > stopping ? stunt : -stunt

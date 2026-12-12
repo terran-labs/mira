@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
-import { skyPlanetaryAtmo, skyUpperDaylightFrom, skyUpperDaylightTo } from '../../shared/previewParams'
+import { skyPlanetaryAtmo, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightTo } from '../../shared/previewParams'
 import { curveOffset, curveParam, curveRadius, updateCurve } from '../../src/world/curve'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import {
   ATMO_COLUMN_MAX, ATMO_LUT_SIZE, atmoLive, atmoMarch, atmoSunlight, atmoRadius, buildAtmoLut, createAtmoState, horizonDip, limbSine,
-  orbitFar, planetarySkyRadiance, sampleAtmoLut, updateAtmoState, upperDaylightGain, upperDaylightLift, FLAT_WORLD_RADIUS,
+  orbitFar, planetarySkyRadiance, sampleAtmoLut, updateAtmoState, upperDaylightGain, upperDaylightLift, upperDaylightStars, airAt, FLAT_WORLD_RADIUS,
 } from '../../src/world/sky/planetaryAtmo'
 import { horizonColors, luminance, skyRadiance, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
@@ -166,6 +166,30 @@ describe('the upper air\'s daylight hold (issue 556)', () => {
       last = now
     }
     expect(lum(p, level, 0.99 * H, sun)).toBeLessThan(atFrom * 0.01)
+  })
+
+  it('lets the day\'s stars back as the held zenith goes black near the top of the air, without a step (issue 645)', () => {
+    // Bug caught: the stars were hidden whenever the hold lifted, so near the top of the air, where the
+    // held sky is already black, the zenith showed neither day nor stars.
+    const p = held(1), H = p.atmo.shape.height, TO = skyUpperDaylightTo.def.default
+    const zenith: Vec3 = [0, 1, 0]
+    const from = skyUpperDaylightStarsFrom.def.default, to = skyUpperDaylightStarsTo.def.default
+    const stars = (altitude: number) => upperDaylightStars(airAt(altitude, p.atmo.shape), upperDaylightLift(altitude, H, 1, FROM, TO), from, to)
+    for (const c of [0, 0.01, 0.5, 1]) expect(upperDaylightStars(c, 0, from, to)).toBe(1)
+    const zenithAtFrom = lum(p, zenith, FROM * H, sun)
+    // Where the hold keeps a day sky overhead the stars stay hidden (film take 18T, issue 556).
+    for (const share of [0.5, 0.6]) expect(stars(share * H)).toBeLessThan(0.05)
+    let last = stars(FROM * H), sawBlack = false
+    for (let altitude = FROM * H; altitude <= 1.2 * H; altitude += 2) {
+      const now = stars(altitude)
+      expect(Number.isFinite(now)).toBe(true)
+      // No step: a fade over at least 20 m of climb. How quickly is tuned (sky.upperDaylightStars*), not held here.
+      expect(Math.abs(now - last)).toBeLessThan(0.1)
+      last = now
+      // A held zenith gone black shows its stars.
+      if (lum(p, zenith, altitude, sun) < zenithAtFrom * 0.05) { sawBlack = true; expect(now, `${altitude} m`).toBeGreaterThan(0.5) }
+    }
+    expect(sawBlack).toBe(true)
   })
 
   it('leaves the limb the brightest air in view', () => {

@@ -2,7 +2,7 @@ import { wingScan } from '../../../shared/previewParams'
 import { Fn, If, vec3 } from 'three/tsl'
 import { WingTipAnchors } from './wingTips'
 import { smoothBuggyWheel, distantBuggyBody, distantBuggyArm } from './buggyGeometry'
-import { BUGGY_TYRE_SEGMENTS } from './buggyTread'
+import { BUGGY_TYRE_SEGMENTS, buggyTreadExtent } from './buggyTread'
 import {hotExposureNode} from './hotExposure'
 
 import {addStatorGlow,applyShowroom,markReducedShowroomDetail,setRole} from './showroom'
@@ -852,6 +852,15 @@ export class MiraBuggySkin implements BuggySkin {
   }
 
   private isRemote = false
+
+  /** The drawn tyre's reach from its hub, from the profile the tyre is built from (buggyTread.ts). */
+  treadReach(index: number, normal: THREE.Vector3): number | null {
+    const lp = this.lastWheelPose, off = index * 5
+    const steer = lp[off + 3], spin = lp[off + 4]
+    // Not posed yet: nothing drawn to seat.
+    if (!Number.isFinite(steer) || !Number.isFinite(spin)) return null
+    return buggyTreadExtent(normal, steer, spin, this.tyreScale.y, this.tyreScale.x)
+  }
 
   setWheel(index: number, localPosition: THREE.Vector3, steerAngle: number, spinAngle: number, force = false): void {
     const wheel = this.wheels[index]

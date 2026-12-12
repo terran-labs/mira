@@ -82,6 +82,26 @@ export function upperDaylightGain(column: number, lift: number): number {
   return ATMO_POWER === 1.5 ? raise * Math.sqrt(raise) : Math.pow(raise, ATMO_POWER)
 }
 
+/**
+ * The share of the day's stars that shows under the upper air's daylight hold (issue 645), 1 to 0.
+ *
+ * The hold (upperDaylightLift) lights a thin sight line as if its column of air were e^lift times
+ * deeper, up to one zenith column. Near the top of the air the column is so thin that even raised
+ * it draws a black sky, and hiding the stars there left a black zenith with none in it. So the stars
+ * follow the light the hold adds to the zenith, not whether it is lifting: the raised column to
+ * ATMO_POWER, as upperDaylightGain grades it, less the column's own. Hidden from `to` of that added
+ * light up, all back at `from` and below, smoothly between. 1 wherever the hold does not lift.
+ * `column` is the camera's zenith column as a share of the ground's (airAt).
+ */
+export function upperDaylightStars(column: number, lift: number, from: number, to: number): number {
+  if (!(lift > 0)) return 1
+  const c = clamp(column, 0, 1)
+  const raised = Math.min(1, c * Math.exp(lift))
+  const added = Math.pow(raised, ATMO_POWER) - Math.pow(c, ATMO_POWER)
+  const share = 1 - smoothstep(from, Math.max(to, from + 1e-6), added)
+  return Number.isFinite(share) ? share : 1
+}
+
 const THREE_OVER_SIXTEENPI = 0.05968310365946075
 const ONE_OVER_FOURPI = 0.07957747154594767
 

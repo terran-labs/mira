@@ -3,7 +3,7 @@ import { params, type ParamSource } from '../../../shared/params'
 import { currentPlanet, PLANETS } from '../planets'
 import { orbitalPaths, solarDeclination } from '../../ui/galaxy/Galaxy'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from './skyParams'
-import { dayCompression, dayFloor, spreadDays } from './dayParams'
+import { dayCompression, dayFloor, spreadDays, sunYearDays } from './dayParams'
 import { wrapHour } from './skyMath'
 
 /** `sun.dayLength` value meaning "follow the planet's orbit". */
@@ -31,10 +31,90 @@ const planetIndexById = new Map(PLANETS.map((planet, index) => [planet.id, index
 const planetById = new Map(PLANETS.map(planet => [planet.id, planet]))
 /** Last camera coordinates, used when the lobby camera lifts off the surface. */
 export const surfaceObserver = { longitude: 0, latitude: 0 }
+/**
+ * The sun's declination on the current world at room time `now`: 0 (the equinox) with seasons
+ * off, the default (sun.yearDays, #602); with them on, from where the world stands on its year.
+ */
 export function currentDeclination(now = dayNow()): number {
+  if (!seasonsOn()) return 0
   const index = planetIndexByRef.get(currentPlanet())
-  const orbit = index !== undefined ? layout()[index] : undefined
-  return orbit ? solarDeclination(orbit.positionAt(now)) : 0
+  const places = layout()
+  const orbit = index !== undefined ? places[index] : undefined
+  if (!orbit) return 0
+  const seasonal = sunPath(places, orbit)
+  return solarDeclination(seasonal.positionAt(seasonOrbitTime(now, seasonal)))
+}
+
+// ---------------------------------------------------------------------------------------
+// Seasons (#602)
+// ---------------------------------------------------------------------------------------
+
+/** What the season needs of a lobby orbit (Galaxy.ts, orbitalPaths). */
+export interface SeasonPath {
+  positionAt(time: number, orbitTime?: number): readonly [number, number, number]
+  /** Radians a second round the Sun; absent for a moon. */
+  rate?: number
+  /** A moon's planet, as an index into the same paths. */
+  parent?: number
+}
+/** True when sun.yearDays gives the worlds a year. Off by default on every channel. */
+export function seasonsOn(): boolean { return sunYearDays.value > 0 }
+/** The path whose place round the Sun sets a world's season: a moon's is its planet's. */
+export function sunPath<P extends SeasonPath>(paths: readonly P[], path: P): P {
+  return path.parent !== undefined ? paths[path.parent] ?? path : path
+}
+
+const EQUINOX_STEPS = 720
+const equinoxCache = new WeakMap<object, number>()
+/**
+ * The lobby orbit time in [0, one year) at which a planet's northward equinox falls: the Sun
+ * crosses its equator going north (solarDeclination rises through 0). Found once per path.
+ */
+export function equinoxTime(path: SeasonPath): number {
+  const cached = equinoxCache.get(path)
+  if (cached !== undefined) return cached
+  const rate = path.rate ?? 0
+  let found = 0
+  if (rate > 0) {
+    const year = 2 * Math.PI / rate, step = year / EQUINOX_STEPS
+    const at = (t: number) => solarDeclination(path.positionAt(t))
+    let previous = at(0)
+    for (let i = 1; i <= EQUINOX_STEPS; i++) {
+      const t = i * step, value = at(t)
+      if (previous < 0 && value >= 0) {
+        let lo = t - step, hi = t
+        for (let k = 0; k < 40; k++) { const mid = (lo + hi) * 0.5; if (at(mid) < 0) lo = mid; else hi = mid }
+        found = (lo + hi) * 0.5
+        break
+      }
+      previous = value
+    }
+  }
+  equinoxCache.set(path, found)
+  return found
+}
+
+/**
+ * The orbit time the world's sky places the planets at (ephemeris.ts, surfaceSky), for room time
+ * `now`. With seasons off it is the world's equinox, always: one sun geometry for each hour. With
+ * them on, the equinox plus the share of a year of sun.yearDays game days that has passed. The
+ * days are counted from shared settings alone (the room clock, sun.dayEpoch, sun.dayLength and
+ * the recipe's day), so host, guests and a reload agree: up to the anchor at the recipe's own
+ * pace, so re-anchoring the hour at the normal day length moves nothing, and since the anchor at
+ * the day length in effect, so a stopped clock (sun.dayLength 0) holds the season still.
+ */
+export function seasonOrbitTime(now: number, path: SeasonPath, planetId: string = currentPlanet().id): number {
+  const base = equinoxTime(path)
+  const yearDays = sunYearDays.value, rate = path.rate ?? 0
+  if (!(yearDays > 0) || !(rate > 0)) return base
+  const recipeDay = Math.max(1, planetDayLength(planetId))
+  const day = effectiveDayLength(sunDayLength.value, planetId)
+  const epoch = sunDayEpoch.value
+  const sinceAnchor = day > 0 && Number.isFinite(now) ? (now - epoch) / day : 0
+  // Whole years drop out before the sum so the share keeps its precision at Unix-sized clocks.
+  const share = (epoch / recipeDay) / yearDays % 1 + sinceAnchor / yearDays % 1
+  const year = share - Math.floor(share)
+  return base + (Number.isFinite(year) ? year : 0) * 2 * Math.PI / rate
 }
 
 let cachedOrbitsRange: { inner: number; outer: number } | undefined

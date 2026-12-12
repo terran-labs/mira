@@ -7,6 +7,7 @@ import { params, worldSeed } from '../../../shared/params'
 import { seaLevel, seaLevelSpeed, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { longFrames } from '../../core/longFrames'
+import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
 import { recordInitialTerrainGeneration } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
@@ -64,6 +65,9 @@ import { MarsRocks } from './MarsRocks'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { Volcanics } from './volcanics'
+import { groundColour } from '../../vehicles/effects/groundTone'
+import { caveBounce } from './caves/caveBounce'
+import type { FloraWheel, FloraWheels } from './springFlora'
 
 /** A vehicle the seam can move: the game's Vehicle satisfies this. */
 export interface SeamVehicle {
@@ -71,6 +75,8 @@ export interface SeamVehicle {
   shiftBy(dx: number, dz: number): void
   /** The body's snapshot (Vehicle.state, bodyState.ts), read instead of the body where present. */
   state?: { translation(): { readonly x: number; readonly y: number; readonly z: number } }
+  /** Its wheels or track pods (Vehicle.getWaterWheels), for the scenery they stand on. */
+  getWaterWheels?(): readonly FloraWheel[]
 }
 
 export interface SeamFollowers {
@@ -156,6 +162,8 @@ export class ProceduralTerrain implements Terrain {
   private followCamera: () => void = () => {}
   private skyMesh: AlienSkyMesh | null = null
   private sunLight: THREE.DirectionalLight | null = null
+  /** The sky's light (Environment.ts), read for the cave fill's estimate of light already there (#602). */
+  private skyHemi: THREE.HemisphereLight | null = null
   private readonly sunDirScratch = new THREE.Vector3(0.4, 0.5, 0.7)
 
   /**
@@ -262,6 +270,23 @@ export class ProceduralTerrain implements Terrain {
           this.look.setSun(this.sunDirScratch, daylight)
           this.clip?.look.setSun(this.sunDirScratch, daylight)
           this.spaceBases?.setDaylight(daylight)
+          // The cave mouth bounce (#602): the sun's light on open level ground, none once it has set.
+          // Nothing while the fill is off (light.caveBounce 0, the production default).
+          if (this.caveRock && caveBounce.value > 0) {
+            const onGround = this.caveRock.sunOnGround.value
+            if (this.sunLight && this.sunDirScratch.y > 0) onGround.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity * this.sunDirScratch.y)
+            else onGround.setRGB(0, 0, 0)
+            const g = groundColour(this.data.settings.look, 'dust')
+            this.caveRock.outsideGround.value.set(g[0], g[1], g[2])
+            this.caverns?.setSun(this.sunDirScratch)
+            if (!this.skyHemi || this.skyHemi.parent !== game.scene) {
+              this.skyHemi = null
+              for (const o of game.scene.children) if (o instanceof THREE.HemisphereLight) { this.skyHemi = o; break }
+            }
+            const sky = this.skyHemi
+            if (sky) this.caveRock.skyLight.value.set(sky.color.r * sky.intensity, sky.color.g * sky.intensity, sky.color.b * sky.intensity)
+            else this.caveRock.skyLight.value.set(0, 0, 0)
+          }
         }
       }
     }
@@ -279,6 +304,14 @@ export class ProceduralTerrain implements Terrain {
       game.world,
     ), 'Lava and sea')
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
+    // The boot world is built in one synchronous pass with no yields; build its inland water level map
+    // (weather/waterLevelMap.ts, #631) in slices from the first frames, under the entry cover. Later
+    // worlds build it inside the staged rebuild (rebuildSteps).
+    if (!this.volcanics.flowsAreLava) {
+      const bootVersion = this.version
+      void runSliced(buildWaterLevelMapSteps(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z),
+        (x, z) => this.sampler.heightAt(x, z), this.inlandBounds(), undefined, undefined, () => this.version === bootVersion), 5).catch(error => { console.warn('Water level map failed', error) })
+    }
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
     this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera), 'Space bases')
@@ -394,6 +427,15 @@ export class ProceduralTerrain implements Terrain {
    *     rebuilt when the player has moved about 100 m, so those others have ground too.
    */
   private readonly otherBodiesScratch: RAPIER.RigidBody[] = []
+  /** The wheels of the vehicle that owns a body, by the vehicle's own wheel contract (issue 625). */
+  private readonly wheelsOf: FloraWheels = body => {
+    const f = this.seam
+    if (!f) return undefined
+    if (f.player.body === body) return f.player.getWaterWheels?.()
+    const others = f.others()
+    for (let i = 0; i < others.length; i++) if (others[i].body === body) return others[i].getWaterWheels?.()
+    return undefined
+  }
 
   private keepSeam(dt: number): void {
     const f = this.seam
@@ -445,7 +487,7 @@ export class ProceduralTerrain implements Terrain {
     this.marsRocks.syncColliders(px, pz)
     if (scenerySpringPhysics.value > 0) {
       this.trees.interact(f.player.body, dt, otherBodies)
-      this.grottos.interact(f.player.body, dt, otherBodies)
+      this.grottos.interact(f.player.body, dt, otherBodies, this.wheelsOf)
       this.seabed.interact(f.player.body, dt)
       this.benthic.interact(f.player.body, dt)
       for (let i = 0; i < otherBodies.length; i++) {
@@ -763,6 +805,23 @@ export class ProceduralTerrain implements Terrain {
     yield
     if (superseded()) return
     mark = performance.now()
+    // Where the air ends over inland water (weather/waterLevelMap.ts, #631): from the liquid bodies
+    // just built, inside the covered rebuild. Lava worlds have no water to stop at.
+    const levelStart = longFrames.start()
+    try {
+      if (this.volcanics.flowsAreLava) clearWaterLevelMap()
+    } finally {
+      longFrames.end('terrain.rebuild.waterLevel', levelStart)
+    }
+    if (!this.volcanics.flowsAreLava) {
+      // Row bands between the rebuild's own yields: no slice carries the whole map.
+      for (const _ of buildWaterLevelMapSteps(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z),
+        (x, z) => this.sampler.heightAt(x, z), this.inlandBounds())) { yield; if (superseded()) return }
+    }
+    stage('waterLevel')
+    yield
+    if (superseded()) return
+    mark = performance.now()
     const treesStart = longFrames.start()
     try {
       this.trees.rebuild()
@@ -941,6 +1000,12 @@ export class ProceduralTerrain implements Terrain {
   private readonly bodies = {
     sea: { kind: 'sea', liquid: 'water', frozen: false } as LiquidBody,
     inland: { kind: 'inland', liquid: 'water', frozen: false } as LiquidBody,
+  }
+
+  /** The inland water's bounding box (lake, pools, rivers, spring pools), for maps built over it. */
+  inlandBounds(): InlandBounds {
+    this.ensureInlandBounds()
+    return { any: this.hasInland, minX: this.inlandMinX, maxX: this.inlandMaxX, minZ: this.inlandMinZ, maxZ: this.inlandMaxZ }
   }
 
   private ensureInlandBounds(): void {

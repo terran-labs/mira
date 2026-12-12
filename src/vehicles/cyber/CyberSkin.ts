@@ -30,6 +30,7 @@ import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { trimTint } from '../skins/trimTint'
+import { meshToHubMatrix, treadPoints, treadReach as reachOf } from '../skins/treadReach'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
 import {
   loadTrackPod, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
@@ -189,6 +190,8 @@ interface GlbWheelHandle {
   readonly trackRock?: T.Group
   readonly trackPod?: TrackPodHandle
   readonly fallbackTrack?: NonNullable<BuiltWheelCorner['trackAnim']>
+  /** The wheel's drawn tyre meshes, kept at mounting (the showroom swaps their materials later). None on a track pod. */
+  readonly tyres?: readonly T.Mesh[]
 }
 
 export class CyberSkin implements BuggySkin {
@@ -552,6 +555,7 @@ export class CyberSkin implements BuggySkin {
         if (side < 0) sideFlip.rotation.y = Math.PI
         const spinner = new T.Group()
         spinner.name = 'cyber-wheel-spin'
+        const tyres: T.Mesh[] = []
         for (const srcNode of wheelNodes) {
           srcNode.traverse(o => {
             if (!(o instanceof T.Mesh)) return
@@ -564,6 +568,7 @@ export class CyberSkin implements BuggySkin {
             const mesh = caliper ? new T.Mesh(geo, mat) : new T.InstancedMesh(geo, mat, 1)
             mesh.name = o.name
             mesh.castShadow = mesh.receiveShadow = true
+            if (mat === this.tyre && !caliper) tyres.push(mesh)
             if (caliper) sideFlip.add(mesh)
             else spinner.add(mesh)
           })
@@ -572,10 +577,11 @@ export class CyberSkin implements BuggySkin {
         scaleNode.add(sideFlip)
         root.add(scaleNode)
         this.wheelsGroup.add(root)
-        this.wheelHandles.push({ root, scaleNode, spinner, flipped: side < 0, baseRadiusScale, baseWidthScale })
+        this.wheelHandles.push({ root, scaleNode, spinner, flipped: side < 0, baseRadiusScale, baseWidthScale, tyres })
       }
     }
 
+    this.warmTread()
     this.mountLinkages()
     this.applyTyreScales()
     this.applyShowroomSafe()
@@ -612,16 +618,26 @@ export class CyberSkin implements BuggySkin {
       built.root.name = `cyber-wheel-${i}`
       this.owned.push(...built.owned)
       this.wheelsGroup.add(built.root)
+      const tyres: T.Mesh[] = []
+      // The generated wheel merges its tyre and rim into one mesh (mergeStatic): keep whatever carries the tyre.
+      if (!built.trackAnim) built.spinner.traverse(o => { if (o instanceof T.Mesh && (o.material === this.tyre || mergedSurfaces.get(o.material)?.includes(this.tyre))) tyres.push(o) })
       this.wheelHandles.push({
+        tyres,
         root: built.root, scaleNode: built.spinner, spinner: built.spinner, flipped: false,
         baseRadiusScale: 1, baseWidthScale: 1,
         trackRock: built.trackAnim?.rock,
         fallbackTrack: built.trackAnim,
       })
     }
+    this.warmTread()
     this.mountLinkages()
     this.applyTyreScales()
     this.registerDetail()
+  }
+
+  /** Find each tyre's contact points now, at mounting, not on the first seated frame (issue 592). */
+  private warmTread(): void {
+    for (const h of this.wheelHandles) for (const mesh of h.tyres ?? []) treadPoints(mesh.geometry)
   }
 
   /** The drawn hub's rest height over the drawing's ground (cyber_build.py BUILDS `hub`). */
@@ -726,6 +742,22 @@ export class CyberSkin implements BuggySkin {
       this.hubCap[index] = c
     }
     return c.y
+  }
+
+  /**
+   * The drawn tyre's reach from its hub toward the support plane (issue 592), read from the tyre
+   * meshes this skin mounted, at their current steer, spin and size. Null on a track pod, and while
+   * the wheels are not drawn at full detail (the far levels draw plain wheels at rest).
+   */
+  private readonly reachMatrix = new T.Matrix4()
+  treadReach(index: number, normal: T.Vector3): number | null {
+    const h = this.wheelHandles[index]
+    if (!h?.tyres?.length || !this.wheelsGroup.visible) return null
+    let reach = -Infinity
+    for (const mesh of h.tyres) {
+      if (meshToHubMatrix(mesh, h.root, this.reachMatrix)) reach = Math.max(reach, reachOf(treadPoints(mesh.geometry), normal, this.reachMatrix))
+    }
+    return Number.isFinite(reach) ? reach : null
   }
 
   setWheel(index: number, position: T.Vector3, steerAngle: number, spinAngle: number): void {

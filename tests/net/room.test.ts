@@ -8,6 +8,7 @@ import { defineParam, params } from '../../shared/params'
 import { BOT_ID_BASE, DEFAULT_COLORS, DEFAULT_TRIM, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
 import { roomName } from '../../server/util'
 import { emptyInputLike } from './helpers'
+import { knownPlayers } from './known-players'
 
 defineParam<number>(previewFixture)
 
@@ -135,7 +136,7 @@ describe('Room', () => {
     expect(a.id).not.toBe(b.id)
     expect(a.peer.last('welcome')!.slot).toBe(0)
     expect(b.peer.last('welcome')!.slot).toBe(1)
-    expect(b.peer.last('welcome')!.players.map((p) => p.name)).toEqual(['Ann', 'Bob'])
+    expect(knownPlayers(b.peer.json).map((p) => p.name)).toEqual(['Ann', 'Bob'])
     expect(a.peer.last('join')!.player.name).toBe('Bob')
     // The first player becomes "it" by default.
     expect(b.peer.last('welcome')!.game.it).toBe(a.id)
@@ -380,7 +381,7 @@ describe('Room identity', () => {
   it('validates vehicle kind and colours at join and on change', () => {
     const a = join('A', {}, { kind: 'buggy-syn3h', colors: ['#FF0000', '#00ff00'] })
     const b = join('B', {}, { kind: 'tank<script>', colors: ['red', 'blue'] })
-    const players = b.peer.last('welcome')!.players
+    const players = knownPlayers(b.peer.json)
     expect(players[0]).toMatchObject({ kind: 'buggy-syn3h', colors: ['#ff0000', '#00ff00'] })
     expect(players[1]).toMatchObject({ kind: 'buggy', colors: DEFAULT_COLORS })
     send(b.peer, { type: 'profile', kind: 'buggy-classic', colors: ['#123456', '#abcdef'] })
@@ -994,7 +995,7 @@ describe('Room rejoin as the same player (game.rejoin)', () => {
     const welcome = back.peer.last('welcome')!
     expect(back.id).toBe(a.id)
     expect(welcome.slot).toBe(a.peer.last('welcome')!.slot)
-    expect(welcome.players.map((p) => p.name)).toEqual(['A', 'B'])
+    expect(knownPlayers(back.peer.json).map((p) => p.name)).toEqual(['A', 'B'])
     expect(welcome.game.host).toBe(a.id)
     expect(welcome.game.locked).toBe(true)
     expect(welcome.game.scores[a.id]).toBeGreaterThanOrEqual(score)
@@ -1081,7 +1082,7 @@ describe('Room rejoin as the same player (game.rejoin)', () => {
     expect(w.params['world.gravity']).toBe(15)
     expect(w.game.host).toBe(host.id)
     expect(w.game.locked).toBe(true)
-    expect(w.players.map((p) => p.id).sort()).toEqual([host.id, b.id].sort())
+    expect(knownPlayers(b2.peer.json).map((p) => p.id).sort()).toEqual([host.id, b.id].sort())
     const h2 = join('Host', {}, { resume: SECRET_A })
     expect(h2.id).toBe(host.id)
     expect(room.heldCount).toBe(0)
@@ -1117,7 +1118,7 @@ describe('Room rejoin as the same player (game.rejoin)', () => {
     expect(room.heldCount).toBe(1)
     const back = join('Host', {}, { resume: SECRET_A })
     expect(back.id).toBe(infoHost.id)
-    expect(back.peer.last('welcome')!.players.map((p) => p.id).sort()).toEqual([infoHost.id, infoB.id].sort())
+    expect(knownPlayers(back.peer.json).map((p) => p.id).sort()).toEqual([infoHost.id, infoB.id].sort())
     expect(back.peer.last('welcome')!.game).toMatchObject({ host: infoHost.id, locked: true })
     expect(bPeer.all('leave')).toEqual([])
     // Thirty seconds later nothing lingers.
@@ -1509,7 +1510,7 @@ describe('Room rejoin when the new hello beats the old close (game.rejoin)', () 
     expect(back.id).toBe(a.id)
     expect(welcome.game.host).toBe(a.id)
     expect(welcome.game.it).toBe(before.it)
-    expect(welcome.players.map((p) => p.id)).toEqual([a.id, b.id])
+    expect(knownPlayers(back.peer.json).map((p) => p.id)).toEqual([a.id, b.id].sort((x, y) => x - y))
     expect(room.playerCount).toBe(2)
     expect(room.heldCount).toBe(0)
     expect(a.peer.closed).toBe(true)

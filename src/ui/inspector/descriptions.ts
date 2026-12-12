@@ -23,6 +23,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'terrain.treeCover': 'How much of the land is wooded.',
   'sun.timeOfDay': 'The hour on this world. The sun, shadows, sky colour and fog all follow it.',
   'sun.dayLength': 'How long a full day and night lasts. By default it follows the planet\'s distance from the sun: inner worlds spin faster. Stop it to hold the light where it is.',
+  'sun.yearDays': 'Seasons. 0 turns seasons off: the sun keeps the same path every day, so an hour always looks the same. Above 0, each planet\'s year lasts this many of its days and the noon sun climbs and sinks with the seasons. Try 360.',
   'sun.tilt': 'How far the noon sun leans from straight overhead, as latitude does on Earth.',
   'sun.azimuth': 'Turns the sun\'s whole path round the compass, so sunrise and sunset fall where you want them.',
   'sun.intensity': 'How strong direct sunlight is.',
