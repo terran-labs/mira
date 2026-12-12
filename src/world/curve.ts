@@ -163,6 +163,22 @@ export const limbEaseUniform = uniform(new Vector3(0, 0, 1)).setGroup(renderGrou
 export function setLimbEase(gain: number, from: number, to: number): void {
   limbState.set(gain > 0 ? gain : 0, from, to > from ? to : from + 1e-3)
 }
+/**
+ * A flat height above the sphere as the outline ease draws it, at angle `t` (radians) round the
+ * planet from the camera: y * (1 - w(t)), unchanged at or below 0. For a pass that compares a
+ * drawn height with a flat one, such as the land's shadow top read by the sky's limb shafts and the
+ * volumetric fog. Exactly `y` while the ease is off.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function limbEasedHeight(y: any, t: any) {
+  return Fn(() => {
+    const out = float(y).toVar()
+    If(limbEaseUniform.x.greaterThan(0).and(out.greaterThan(0)), () => {
+      out.assign(out.sub(out.mul(smoothstep(limbEaseUniform.y, limbEaseUniform.z, t)).mul(limbEaseUniform.x)))
+    })
+    return out
+  })()
+}
 /** How far below its height a flat point (x, y, z) is drawn by the outline ease, metres; 0 below the sphere. */
 export function limbDrop(bend: Vector3, x: number, y: number, z: number): number {
   const gain = limbState.x

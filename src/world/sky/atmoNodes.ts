@@ -12,6 +12,7 @@ import { Break, Fn, If, Loop, abs, atan, clamp, dot, exp, float, inverseSqrt, le
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
 import { terrainShadeCeiling } from '../weather/terrainShade'
+import { limbEasedHeight } from '../curve'
 
 type N = any // TSL node
 
@@ -381,7 +382,9 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
               const xz = vec2(shadeU.z.add(shaftDirR.x.mul(ang)), shadeU.w.add(shaftDirR.y.mul(ang))).toVar() as N
               const lit = float(1.0).toVar() as N
               If(h.lessThan(shaftLandLimit), () => {
-                const ceiling = terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5))
+                // The shadow's top is the flat land's; this step's height is drawn, so lower the top as the
+                // outline ease draws that land (#607, curve.ts). Unchanged while the ease is off.
+                const ceiling = limbEasedHeight(terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5)), ang)
                 lit.assign(smoothstep(ceiling.sub(shaftSoft), ceiling.add(shaftSoft), h))
               })
               If(shaftCloudOn.and(h.lessThan(shade2U.z)).and(lit.greaterThan(0.001)), () => {
