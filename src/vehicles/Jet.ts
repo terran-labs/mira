@@ -395,7 +395,7 @@ export class Jet extends Vehicle {
     // The prefab's landing-gear cube is 3.5 x 1 x 3.5, under the animated gear transform.
     this.gearCollider=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(1.75*size,.5*size,1.75*size).setTranslation(0,-.783*size,-.3*size).setDensity(0).setCollisionGroups(Vehicle.chassisGroups()),this.body)
     this.gearCollider.setEnabled(false)
-    this.model = new GameJet()
+    this.model = new GameJet(this)
     this.object.add(this.model.object)
     this.ridePosition.position.copy(this.model.eye)
     this.object.userData.cockpit = true

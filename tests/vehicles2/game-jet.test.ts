@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { DETAIL_HYSTERESIS, detailDistances } from '../../src/vehicles/skins/mergeStatic'
 import * as THREE from 'three/webgpu'
+import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
+import { jetTailFold } from '../../shared/previewParams'
+import { RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
 import { GameJet, jetArticulation } from '../../src/vehicles/jetgen/GameJet'
 import { Builder, COLLAR, GROUND_Y, PETAL } from '../../src/vehicles/jetgen/shapes'
 import { MK2_FITTINGS } from '../../src/vehicles/jetgen/shipped'
@@ -197,6 +200,75 @@ describe('Mk2 moving parts and thrusters', () => {
     jet.near.object.traverseVisible(o => { if (o instanceof THREE.Mesh) draws++ })
     expect(draws).toBeLessThanOrEqual(8)
     jet.dispose(); jetArticulation.value = saved
+  })
+
+  it('keeps the Jet tail outline in Ride when it unfolds after a stowed warmup', () => {
+    const saved = jetTailFold.value
+    jetTailFold.value = 1
+    const folded = new GameJet(), open = new GameJet()
+    const foldedLook = new RideVehicleLook(), openLook = new RideVehicleLook()
+    const flight = (jet: GameJet) => jet.update(0, .5, undefined, false)
+    const warm = (jet: GameJet, look: RideVehicleLook) => {
+      look.select({ object: jet.object, colors: { body: jet.design.paint, accent: jet.design.accent } })
+      Array.from(look.precompileMeshes())
+    }
+    // MovingBatch collapses stowed triangles at the origin. The nozzle petals stay out.
+    const collapsed = (mesh: THREE.Mesh) => {
+      const p = mesh.geometry.attributes.position
+      let count = 0
+      for (let i = 0; i < p.count; i++) if (p.getX(i) === 0 && p.getY(i) === 0 && p.getZ(i) === 0) count++
+      return count
+    }
+    // Read the actual merged endpoints once. The halo and the line share them.
+    const segments = (jet: GameJet, look: RideVehicleLook) => {
+      const line = jet.object.children.find((o): o is LineSegments2 => o instanceof LineSegments2 && o.visible)!
+      const { instanceStart, instanceEnd } = line.geometry.attributes
+      const a = new THREE.Vector3(), b = new THREE.Vector3()
+      const counts = { flap: 0, nozzle: 0 }
+      for (const mesh of jet.near.movingParts()) {
+        const slice = look['parts'].get(mesh)?.wire
+        if (!slice) continue
+        if (mesh.name !== 'jet-flap-batch' && mesh.name !== 'jet-nozzle-batch') continue
+        const kind = mesh.name === 'jet-flap-batch' ? 'flap' : 'nozzle'
+        for (let i = slice.first; i < slice.first + slice.edges.count / 2; i++) {
+          a.fromBufferAttribute(instanceStart, i)
+          b.fromBufferAttribute(instanceEnd, i)
+          if (a.distanceToSquared(b) > 0) counts[kind]++
+        }
+      }
+      return counts
+    }
+    try {
+      folded.update(0, .5, undefined, true, undefined, false, undefined, 0, 1)
+      flight(open)
+      expect(folded.near.tail?.fold).toBe(1)
+      const reference = open.near.movingParts()
+      const stowed = folded.near.movingParts()
+      expect(stowed.map(m => m.name)).toEqual(reference.map(m => m.name))
+      for (const [i, mesh] of stowed.entries()) {
+        expect(reference.some(m => m.geometry === mesh.geometry)).toBe(false)
+        expect(collapsed(mesh)).toBeGreaterThan(collapsed(reference[i]))
+      }
+
+      // Let covered preparation see the folded buffers first, before flight rewrites them.
+      warm(folded, foldedLook)
+      warm(open, openLook)
+      flight(folded)
+      foldedLook.apply(25)
+      openLook.apply(25)
+      expect(folded.near.tail?.fold).toBe(0)
+      expect(open.near.tail?.fold).toBe(0)
+      const positions = (jet: GameJet) => jet.near.movingParts().map(m => m.geometry.attributes.position.array)
+      expect(positions(folded)).toEqual(positions(open))
+      const expected = segments(open, openLook)
+      expect(expected.flap).toBeGreaterThan(0)
+      expect(expected.nozzle).toBeGreaterThan(0)
+      expect(segments(folded, foldedLook)).toEqual(expected)
+    } finally {
+      jetTailFold.value = saved
+      foldedLook.dispose(); openLook.dispose()
+      folded.dispose(); open.dispose()
+    }
   })
 
   it('lets the batched moving parts receive shadows as the parts they replace did', () => {
