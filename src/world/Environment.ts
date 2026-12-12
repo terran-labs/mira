@@ -34,10 +34,12 @@ import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephe
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
+// The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
+import { skyNightGlow, skyNightGlowHue, skyOrbitGlow } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, upperDaylightLift, upperDaylightStars, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, nightGlowColour, orbitGlowScale, upperDaylightLift, upperDaylightStars, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
@@ -945,6 +947,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.radius = atmo.shape.radius
       atmoLive.height = atmo.shape.height
       atmoLive.altitude = altitude
+      // The owner's glow setting (sky.orbitGlow): the sky's drawn light from high up; 1 below a quarter of the shell.
+      atmoLive.glow = orbitGlowScale(Number(skyOrbitGlow.value), altitude, atmoLive.height)
+      // The owner's night-side glow (sky.nightGlow, sky.nightGlowHue): a faint airglow seen from high up.
+      nightGlowColour(Number(skyNightGlow.value), Number(skyNightGlowHue.value), altitude, atmoLive.height, atmoLive.nightGlow)
       // The upper air's daylight hold (issue 556): the same lift for the shader's sky as for this copy.
       const daylight = atmo.daylight ??= { strength: 0, from: 0.2, to: 0.8 }
       daylight.strength = skyUpperDaylight.value; daylight.from = skyUpperDaylightFrom.value; daylight.to = skyUpperDaylightTo.value

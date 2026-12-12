@@ -217,7 +217,7 @@ export class SkyViewLut {
     s[1] = atmoLive.height
     s[2] = atmoLive.altitude
     s[3] = atmoLive.steps
-    s[4] = atmoLive.sunScale
+    s[4] = atmoLive.sunScale * atmoLive.glow
     s[5] = atmoLive.planetAir
     s[6] = atmoLive.groundRadius
     s[7] = atmoLive.local

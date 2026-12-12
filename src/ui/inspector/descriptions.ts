@@ -65,4 +65,10 @@ export const DESCRIPTIONS: Record<string, string> = {
   'hud.glass': 'Choose Liquid or Flat for the interface.',
   'hud.mode': 'Full shows the panels. Driving shows only what you see with the mouse captured. Hidden shows nothing but the world, for pictures. I cycles them; Esc returns to Full.',
   'hud.units': 'Metric shows speed in km/h and heights and distances in metres (the default); imperial shows mph and feet.',
+  // The planet seen from high up (issue 607).
+  'terrain.limbEase': 'How much the land near the planet\'s edge is rounded off when you see the whole planet from high up, so the outline is smooth instead of a ring of crags. 0 off, 1 full. Nothing changes near the ground or in physics.',
+  'terrain.limbEaseStart': 'How far in from the planet\'s edge, in degrees round the planet, the rounding begins. Larger rounds more of the land you see at an angle; smaller keeps more of it but leaves more crags on the outline.',
+  'sky.orbitGlow': 'How bright the planet\'s air glows when you are high up or in orbit. 1 is the normal look. The sky seen from the ground does not change.',
+  'sky.nightGlow': 'A faint glow in the air on the planet\'s night side, seen from high up or in orbit, strongest at the edge. 0 turns it off. The night sky from the ground does not change.',
+  'sky.nightGlowHue': 'The colour of the night-side glow, as a hue in degrees: 0 red, 60 yellow, 120 green, 170 teal, 240 blue, 300 purple.',
 }

@@ -79,6 +79,32 @@ export const microDisplacementScale = defineParam<number>({
 })
 
 /**
+ * The owner, 12 December 2026: "this atmospheric glow feels very intense. Can you make the atmospheric
+ * glow adjustable". Scales the sky's own light (the air's glow round the planet seen from high up and
+ * from orbit), fading in with the camera's height from a quarter of the air shell to its top, so the
+ * sky seen from the ground is unchanged (planetaryAtmo.ts orbitGlowScale). 1 is the look as shipped.
+ * Lighting of the land is untouched: only the sky's drawn colour scales.
+ */
+export const skyOrbitGlow = defineParam<number>({
+  id: 'sky.orbitGlow', label: 'Atmosphere glow seen from high up (1 = as now)', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+/**
+ * The owner, 12 December 2026: "perhaps we could just have a bit of a glow, perhaps a slightly different
+ * color on the night side of the planet". A faint airglow in the planet's air seen from high up and from
+ * orbit, strongest at the limb, showing where the sun's own light in the air is dim (planetaryAtmo.ts
+ * nightGlowColour). Fades in with height as sky.orbitGlow does, so the night sky from the ground is unchanged.
+ */
+export const skyNightGlow = defineParam<number>({
+  id: 'sky.nightGlow', label: 'Night-side glow seen from high up (0 off)', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 0.5, min: 0, max: 3, step: 0.05,
+})
+/** The night-side glow's colour, as a hue in degrees: 170 is a soft teal, apart from the day side's blue. */
+export const skyNightGlowHue = defineParam<number>({
+  id: 'sky.nightGlowHue', label: 'Night-side glow colour (hue, degrees)', group: 'Sky', scope: 'client',
+  default: 170, min: 0, max: 360, step: 1,
+})
+/**
  * Issue 607. From high over a small planet, the land near the limb is drawn eased toward the
  * sphere, so the outline meets the sky's smooth ground instead of a ring of crags standing proud of
  * it (src/world/terrain/limbEase.ts), and everything standing on the land with it (curve.ts). Drawn only:

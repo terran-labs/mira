@@ -106,6 +106,41 @@ const THREE_OVER_SIXTEENPI = 0.05968310365946075
 const ONE_OVER_FOURPI = 0.07957747154594767
 
 /**
+ * The sky's drawn light at a camera `altitude` metres up, for the setting `glow` (sky.orbitGlow) and a
+ * shell `height` metres deep: exactly 1 below a quarter of the shell, so the sky from the ground never
+ * changes, `glow` from the shell's top up, and smooth between.
+ */
+export function orbitGlowScale(glow: number, altitude: number, height: number): number {
+  if (!Number.isFinite(glow) || glow === 1) return 1
+  const from = 0.25 * height, to = Math.max(from + 1, height)
+  const t = Math.min(1, Math.max(0, (altitude - from) / (to - from)))
+  return 1 + (Math.max(0, glow) - 1) * t * t * (3 - 2 * t)
+}
+
+/** Linear sky radiance of the night-side glow at strength 1, where a sight line grazes deep air. */
+export const NIGHT_GLOW_BASE = 0.004
+/**
+ * The night-side glow (the owner, 12 December 2026: "perhaps we could just have a bit of a glow, perhaps
+ * a slightly different color on the night side of the planet"), into `out`: a hue at `hueDegrees`, at
+ * `strength` times NIGHT_GLOW_BASE, faded in with the camera's height as orbitGlowScale is (0 below a
+ * quarter of the shell), so the night sky from the ground is unchanged. AlienSkyMesh shapes it by the
+ * sight line's air (strongest at the limb) and lets the sun's own scattered light outshine it.
+ */
+export function nightGlowColour(strength: number, hueDegrees: number, altitude: number, height: number, out: RGB): RGB {
+  const from = 0.25 * height, to = Math.max(from + 1, height)
+  const t = Math.min(1, Math.max(0, (altitude - from) / (to - from)))
+  const k = Math.max(0, Number.isFinite(strength) ? strength : 0) * NIGHT_GLOW_BASE * t * t * (3 - 2 * t)
+  if (!(k > 0)) { out[0] = 0; out[1] = 0; out[2] = 0; return out }
+  // Hue at a fixed, gentle saturation, normalised to luminance 1 so the hue does not change the strength.
+  const h = (((hueDegrees % 360) + 360) % 360) / 60, c = 0.55, x = c * (1 - Math.abs((h % 2) - 1)), m = 1 - c
+  const [r, g, b] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x]
+  const R = r + m * 0.45, G = g + m * 0.45, B = b + m * 0.45
+  const lum = 0.2126 * R + 0.7152 * G + 0.0722 * B
+  out[0] = (R / lum) * k; out[1] = (G / lum) * k; out[2] = (B / lum) * k
+  return out
+}
+
+/**
  * What the renderer reads each frame, written by Environment: the gate, and the numbers the
  * fog and the sky's haze band need where they cannot take a whole AtmoState. With `on` 0
  * nothing else here is read.
@@ -116,6 +151,10 @@ export const atmoLive = {
   altitude: ATMO_MIN_ALTITUDE,
   /** Ray steps, and the sky's brightness scale now: the planet's (AtmoState.sunScale) times the sun's strength to ATMO_POWER. */
   steps: 8, sunScale: 0,
+  /** sky.orbitGlow for the camera's height now (orbitGlowScale): multiplies only the sky's drawn light. */
+  glow: 1,
+  /** The night-side glow's colour now (nightGlowColour): added to the sky where its own light is dim. */
+  nightGlow: [0, 0, 0] as RGB,
   /** The planet's own air, 0 to 1 (AtmoState.air). */
   planetAir: 1,
   /** limbSine for the camera. */

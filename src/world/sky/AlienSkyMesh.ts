@@ -1200,6 +1200,7 @@ export class AlienSkyMesh extends Mesh {
       pack: uniform(m.pack).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.pack }) as N,
     }))
 
+    const nightGlowU = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_: unknown, self: { value: Vector3 }) => self.value.fromArray(atmoLive.nightGlow)) as N
     const gradePlanetarySky = (ray: AtmoRayVars, gradeIn: N, glowTintIn: N, duskTintIn: N): N => {
       const airLocal = min(ray.column, 1.0).mul(atmoU.extra.w)
       // ATMO_POWER === 1.5 -> x^1.5 === x * sqrt(x), avoiding 3 exp2/log2 pow() calls per sky pixel.
@@ -1228,6 +1229,16 @@ export class AlienSkyMesh extends Mesh {
         })
         const scLum = dot(scattered, vec3(0.2126, 0.7152, 0.0722))
         lit.assign(mix(scattered, vec3(scLum), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(gradeIn))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0)))
+      })
+      // The owner's night-side glow (sky.nightGlow, #607): faint airglow in its own colour, strongest
+      // where the sight line grazes deep air (the limb), and only where the sun's own light in the air is
+      // dim, so the day side is unchanged. 0 from the ground (it fades in with height) and in production.
+      If(nightGlowU.x.add(nightGlowU.y).add(nightGlowU.z).greaterThan(0), () => {
+        const c2 = ray.column.mul(ray.column)
+        const shape = c2.div(c2.add(16))
+        const litLum = dot(lit, vec3(0.2126, 0.7152, 0.0722))
+        const glowLum = dot(nightGlowU, vec3(0.2126, 0.7152, 0.0722)).max(1e-6)
+        lit.addAssign(nightGlowU.mul(shape).mul(float(1).sub(smoothstep(0, glowLum.mul(3), litLum))))
       })
       const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(airLocal))
       return lowSunGraded(base, gradeIn, glowTintIn)

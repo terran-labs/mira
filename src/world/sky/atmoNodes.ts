@@ -34,7 +34,7 @@ export const atmoU = {
   /** (planet radius, shell height, camera altitude, gate). */
   shape: liveU(shapeValue, () => shapeValue.set(atmoLive.radius, atmoLive.height, atmoLive.altitude, atmoLive.on)),
   /** (brightness scale, ray steps, sine of the ornaments' dip, air left at the camera). */
-  light: liveU(lightValue, () => lightValue.set(atmoLive.sunScale, atmoLive.steps, atmoLive.limb, atmoLive.air)),
+  light: liveU(lightValue, () => lightValue.set(atmoLive.sunScale * atmoLive.glow, atmoLive.steps, atmoLive.limb, atmoLive.air)),
   /** (cloud shell height, daylight star brightness, the sun disc's intensity, the planet's own air 0 to 1). */
   extra: liveU(extraValue, () => extraValue.set(atmoLive.cloudHeight, atmoLive.starGain, atmoLive.discE, atmoLive.planetAir)),
   /** The upper air's daylight hold for the camera, scale heights of air given back (planetaryAtmo.upperDaylightLift). */
