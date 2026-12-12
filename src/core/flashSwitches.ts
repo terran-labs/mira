@@ -43,6 +43,9 @@
  *   ?frameCap=30        in play, draw at most every 30 ms: about 30 frames a second
  *   ?shadowUpdate=once  sun shadow maps drawn once and then reused (and again on a level change)
  *   ?shadowUpdate=2     sun shadow maps drawn every second frame
+ *   ?capture=1          capture mode for filming (tools/cinema.mjs): nothing on the page but the
+ *                       canvas, no interface glass in the picture, and the game's frame clock
+ *                       driven from outside (Game.beginCapture, core/clock.ts)
  * The five shadow switches shape how shadows are drawn, not whether: with shadows off (Low, ?shadows=0,
  * or the device gate below) they change nothing. They are build choices of the shadow node, not
  * level-owned parameters, so they are read here and applied where the shadow is built
@@ -82,6 +85,8 @@ export interface FlashSwitches {
   frameCap30: boolean
   shadowOnce: boolean
   shadowEvery2: boolean
+  /** ?capture=1: filming (tools/cinema.mjs). Hides every element but the canvas; read once at start. */
+  capture: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
   gfx: number | undefined
   diag: boolean
@@ -135,6 +140,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     frameCap30: on(q, 'frameCap', '30'),
     shadowOnce: on(q, 'shadowUpdate', 'once'),
     shadowEvery2: on(q, 'shadowUpdate', '2'),
+    capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
     diag: on(q, 'diag'),
     // Game.ts starts WebGL 2 on any ?webgl, whatever its value.
@@ -179,6 +185,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.frameCap30) out.push('frameCap=30')
   if (s.shadowOnce) out.push('shadowUpdate=once')
   if (s.shadowEvery2) out.push('shadowUpdate=2')
+  if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
   if (s.diag) out.push('diag=1')
   if (s.webgl) out.push('webgl=1')

@@ -1,0 +1,567 @@
+#!/usr/bin/env node
+/**
+ * Film Mira from inside the game, frame by frame, with nothing but the 3D picture in frame
+ * (issue 535). A scene file (tools/lib/cinema-scene.mjs, or tools/scenes/cinema as written) says
+ * where, when, what and for how long; this renders it to a ProRes 422 HQ master, BT.709 limited
+ * range, tagged, or with --draft to a quick HEVC film for working on a scene.
+ *
+ *   /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/cinema.mjs --scene path/to/scene.json
+ *
+ * Options:
+ *   --scene     the scene file (required)
+ *   --draft     1920 x 1080 (1080 x 1920 for a vertical scene), one draw a frame, HEVC on the
+ *               Mac's media engine (.mp4): for iterating on a scene before a master
+ *   --encoder   prores_ks (the master's default), prores_videotoolbox, hevc_videotoolbox (the
+ *               draft's default) or h264_videotoolbox
+ *   --url       an already running game to film (not stopped); otherwise this tool serves a
+ *               built client with tools/serve-stable.mjs
+ *   --dir       the checkout whose dist/ to serve (default: this one; run npm run build first)
+ *   --port      port for that server (default 5349)
+ *   --channel   production or beta: the release channel whose defaults the game runs with (overrides
+ *               the scene's `channel`; default production). Beta serves the page at beta.localhost,
+ *               which the game takes for the beta channel by its own hostname rule (shared/channel.ts)
+ *   --out       where the film goes (default $MIRA_CINEMA_DIR, else ~/Movies/MiraWeekly); never
+ *               inside the repository
+ *   --open-gate film 4:3 (3840 x 2880, or 2880 x 3840 for a vertical scene) with the scene's own
+ *               frame as the exact centre crop: the horizontal field of view the shot was composed
+ *               with is held, with more picture above and below, so scene files need no edits.
+ *               Or --open-gate 16x9 with the scene's resolution already the master's size. The
+ *               clip's record gives the master size and the 16:9, 4:5 and 9:16 crops (`crops`)
+ *   --film      the film look: Ultra with its ranges and steps raised to the registry's maxima
+ *               (FILM_PARAMS in tools/lib/cinema-scene.mjs); the scene's own params still win
+ *   --no-stills skip the review still and contact sheet written beside every film
+ *   --no-blur   one draw a frame, whatever the scene says about motion blur
+ *   --subframes N   sub-frames a frame for motion blur (overrides the scene)
+ *   --frames N  record only the first N frames
+ *   --compare   a previous run's .json: report whether this run's hashed frames match it
+ *   --trace N   log the player's and every bot's drawn and physics position at each sub-frame of
+ *               recorded frame N; N-M logs the first sub-frame of each frame from N to M
+ *
+ * How a frame is made. Chrome runs headed on the real GPU (a software adapter is refused). The
+ * game opens with ?capture=1, enters its world and settles on the browser's own clock: shaders
+ * built, terrain streamed, the bots' fleet fixed with no arrival or departure under way. Then
+ * game.beginCapture takes the loop: from there the game runs only when this tool steps it, on a
+ * clock of its own (src/core/clock.ts), from the same start in every run, after a fixed number of
+ * preroll frames. Each recorded frame is drawn once, or with motion blur as N sub-frames across
+ * the open shutter averaged in linear light on the GPU (Game.captureFrame). Its pixels go from the
+ * page over a local WebSocket (about seven times faster than an HTTP post of the same bytes,
+ * measured 10 December 2026) straight into ffmpeg's standard input; no frame is written to disk.
+ * Every run prints where a frame's time went.
+ */
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { homedir, loadavg } from 'node:os'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright-core'
+import { tsImport } from 'tsx/esm/api'
+import { WebSocketServer } from 'ws'
+import { parseArgs } from './lib/showcase-scenes.mjs'
+import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
+import { ACCUMULATION_PARAMS, ENCODERS, applyAxes, axesAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
+
+const FFMPEG = process.env.FFMPEG ?? '/opt/homebrew/bin/ffmpeg'
+// The same Chrome as tools/showcase.mjs: WebGPU on Metal, never throttled in the background.
+const GPU_ARGS = ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']
+const here = fileURLToPath(new URL('.', import.meta.url))
+const root = resolve(here, '..')
+
+// --- cleanup on every way out, set before anything is started ------------------------------
+let stampLabel = null
+let server = null, ffmpeg = null, browser = null, sink = null, served = null
+/** The game's address: --url, or the server this tool started. */
+const base = () => typeof options.url === 'string' ? options.url : served
+const stopServer = () => { if (server && server.exitCode === null) server.kill('SIGTERM') }
+const stopFfmpeg = () => { if (ffmpeg && ffmpeg.exitCode === null && ffmpeg.signalCode === null) ffmpeg.kill('SIGTERM') }
+process.on('exit', () => { stopFfmpeg(); stopServer() })
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    console.error(`cinema: ${signal}, stopping`)
+    stopFfmpeg(); stopServer()
+    Promise.race([browser?.close(), new Promise((ok) => setTimeout(ok, 5000))]).finally(() => process.exit(signal === 'SIGINT' ? 130 : 143))
+  })
+}
+
+/** `promise`, or an error naming `what` after `ms`. */
+/**
+ * The review still (the middle frame) and a contact sheet of twelve frames, beside the film, as
+ * 8-bit PNG (rgb24, the frame exactly as ffmpeg decodes it). A still taken from a 10-bit film with a plain ffmpeg command comes out as 16-bit
+ * PNG, which some image viewers draw with heavy banding (10 December 2026: footage was taken for
+ * posterised until the same stills were read at 8 bits). Masters stay as they are. A failure here
+ * is reported and leaves the film alone.
+ */
+async function reviewStills(film, base, seconds) {
+  const still = join(outDir, `${base}-still.png`), sheet = join(outDir, `${base}-sheet.png`)
+  const run = (args) => new Promise((ok, fail) => {
+    const p = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'ignore', 'pipe'] })
+    let err = ''
+    p.stderr.on('data', (d) => { err += d })
+    const timer = setTimeout(() => p.kill('SIGKILL'), 120000)
+    p.on('close', (code) => { clearTimeout(timer); code === 0 ? ok() : fail(new Error(err.trim().slice(0, 300) || `ffmpeg ${code}`)) })
+  })
+  const eightBit = ['-pix_fmt', 'rgb24']
+  try {
+    await run(['-ss', String(Math.max(0, seconds / 2)), '-i', film, '-frames:v', '1', ...eightBit, still])
+    await run(['-i', film, '-vf', `fps=${(12 / Math.max(seconds, 1e-3)).toFixed(6)},scale=640:-2,tile=4x3`, '-frames:v', '1', ...eightBit, sheet])
+    log(`review still ${still}, contact sheet ${sheet} (8-bit PNG)`)
+    return { still, sheet }
+  } catch (error) {
+    log(`warning: review stills not written: ${error.message}`)
+    return null
+  }
+}
+
+function within(promise, ms, what) {
+  let timer
+  return Promise.race([promise, new Promise((_, fail) => { timer = setTimeout(() => fail(new Error(`${what} took longer than ${Math.round(ms / 1000)} s`)), ms) })])
+    .finally(() => clearTimeout(timer))
+}
+
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills'])
+if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
+if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
+const scenePath = resolve(options.scene)
+const rawScene = JSON.parse(await readFile(scenePath, 'utf8'))
+if (options['open-gate'] !== undefined) rawScene.openGate = options['open-gate']
+if (options.film) rawScene.film = true
+let scene = readScene(rawScene)
+// The hour the scene sets, by either field, is set again on the capture's clock (beginShot).
+scene.timeOfDay ??= typeof scene.params['sun.timeOfDay'] === 'number' ? scene.params['sun.timeOfDay'] : null
+const draft = Boolean(options.draft)
+if (draft) scene = draftOf(scene)
+if (options['no-blur']) scene.blur = null
+if (options.subframes !== undefined) {
+  const n = Number(options.subframes)
+  if (!Number.isInteger(n) || n < 1 || n > 64) throw new Error('--subframes takes 1 to 64')
+  scene.blur = n === 1 ? null : { subframes: n, shutter: scene.blur?.shutter ?? 180 }
+}
+if (options.frames !== undefined) {
+  const n = Number(options.frames)
+  if (!Number.isInteger(n) || n < 1) throw new Error('--frames takes a whole number')
+  scene.frames = Math.min(scene.frames, n)
+}
+const channel = typeof options.channel === 'string' ? options.channel : scene.channel ?? 'production'
+if (channel !== 'production' && channel !== 'beta') throw new Error('--channel takes production or beta')
+const encoder = typeof options.encoder === 'string' ? options.encoder : draft ? 'hevc_videotoolbox' : 'prores_ks'
+if (!ENCODERS[encoder]) throw new Error(`--encoder takes ${Object.keys(ENCODERS).join(', ')}`)
+const outDir = resolve(typeof options.out === 'string' ? options.out : process.env.MIRA_CINEMA_DIR ?? join(homedir(), 'Movies', 'MiraWeekly'))
+const inRepo = relative(root, outDir)
+if (!inRepo.startsWith('..') && !isAbsolute(inRepo)) throw new Error(`--out ${outDir} is inside the repository; films never go there`)
+const runTag = Date.now().toString(36)
+const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')
+const baseName = `${scene.name}-${stamp}${draft ? '-draft' : ''}${scene.blur ? `-blur${scene.blur.subframes}` : ''}`
+const output = join(outDir, `${baseName}.${ENCODERS[encoder].ext}`)
+const steps = frameSteps(scene.fps, scene.blur)
+const hashAt = new Set(hashedFrames(scene.frames))
+const t0 = Date.now()
+const PHASES = ['total', 'draw', 'gpu', 'map', 'copy', 'readOther', 'send', 'sendWait']
+/** --trace N or N-M as [first, last] recorded frame; [-1, -1] for none. */
+function traceRange(text) {
+  if (text === undefined) return [-1, -1]
+  const m = /^(\d+)(?:-(\d+))?$/.exec(String(text))
+  if (!m) throw new Error('--trace takes a frame N or a range N-M')
+  return [Number(m[1]), Number(m[2] ?? m[1])]
+}
+/** Mean milliseconds a frame in each page phase, as one line. */
+const breakdown = (p, n) => PHASES.map((k) => `${k} ${(p[k + 'Ms'] / n).toFixed(1)}`).join(', ')
+const load = () => loadavg().map((l) => l.toFixed(1)).join(' ')
+const log = (text) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1).padStart(7)} s] ${text}`)
+
+// --- the frame sink: pixels in from the page over a WebSocket, straight on to ffmpeg -------------
+let ffmpegDone = null, ffmpegError = ''
+const hashes = {}
+let received = 0
+const QUEUE_FRAMES = 3
+/** Sink timings, summed: ffmpeg taking a frame (write to its callback), and when it began and ended. */
+const sinkStats = { encodeMs: 0, firstWriteAt: 0, lastDoneAt: 0 }
+let backlog = 0
+const held = []
+// Three bytes a pixel: the page packs RGB on the GPU (Game.captureFrame('rgb')), a quarter fewer
+// bytes over the socket than RGBA, and the socket is the slowest part of a 4K frame.
+const frameBytes = scene.width * scene.height * 3
+function startFfmpeg() {
+  ffmpeg = spawn(FFMPEG, encoderArgs({ width: scene.width, height: scene.height, fps: scene.fps, output, encoder, input: 'rgb24' }), { stdio: ['pipe', 'ignore', 'pipe'] })
+  ffmpeg.stderr.on('data', (d) => { ffmpegError += d })
+  // A closed pipe (ffmpeg gone) is reported through ffmpegDone with ffmpeg's own words, not thrown here.
+  ffmpeg.stdin.on('error', (e) => { ffmpegError += `\nstdin: ${e.message}` })
+  ffmpegDone = new Promise((ok, fail) => ffmpeg.on('close', (code, signal) => code === 0 ? ok() : fail(new Error(`ffmpeg exited ${code ?? signal}: ${ffmpegError.trim().slice(0, 800)}`))))
+  ffmpegDone.catch(() => {})
+}
+function onFrame(socket, frame) {
+  const index = received
+  if (frame.length !== frameBytes) { socket.send(`error frame ${index}: ${frame.length} bytes, expected ${frameBytes}`); return }
+  if (ffmpeg.exitCode !== null) { socket.send(`error ffmpeg has exited: ${ffmpegError.trim().slice(0, 300)}`); return }
+  if (hashAt.has(index)) {
+    hashes[index] = createHash('sha256').update(frame).digest('hex')
+  }
+  received++
+  // A draft wears its build in a corner (after hashing, so --compare is about the picture).
+  if (stampLabel) stampFrame(frame, scene.width, scene.height, stampLabel)
+  // Handed to ffmpeg at once; answered at once while at most QUEUE_FRAMES wait for the encoder,
+  // otherwise when one has gone. The page draws the next frame while ffmpeg encodes this one, and
+  // memory stays flat however long the shot.
+  const reply = () => socket.send('ok')
+  backlog++
+  const wrote = performance.now()
+  sinkStats.firstWriteAt ||= wrote
+  ffmpeg.stdin.write(frame, () => {
+    const now = performance.now()
+    sinkStats.encodeMs += now - wrote; sinkStats.lastDoneAt = now
+    backlog--
+    while (held.length && backlog <= QUEUE_FRAMES) held.shift()()
+  })
+  if (backlog <= QUEUE_FRAMES) reply()
+  else held.push(reply)
+}
+
+/* eslint-disable no-undef */
+// --- in-page steps -------------------------------------------------------------------------
+/** The adapter Chrome gives WebGPU, before the game asks for its own. */
+async function adapterInfo() {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })
+  if (!adapter) return null
+  const i = adapter.info ?? {}
+  // What the adapter could bind and hold, beside what the game's device was given (the sum is
+  // banded to the device's binding limit, src/core/captureFrame.ts).
+  const l = adapter.limits, dl = window.mira?.game?.renderer?.backend?.device?.limits
+  return { vendor: i.vendor, architecture: i.architecture, device: i.device, description: i.description, isFallbackAdapter: Boolean(i.isFallbackAdapter ?? adapter.isFallbackAdapter),
+    limits: { adapterMaxStorageBufferBindingSize: l.maxStorageBufferBindingSize, adapterMaxBufferSize: l.maxBufferSize, maxTextureDimension2D: l.maxTextureDimension2D,
+      deviceMaxStorageBufferBindingSize: dl?.maxStorageBufferBindingSize ?? null } }
+}
+
+function entered() {
+  const s = window.mira, p = s?.player
+  return Boolean(s?.shell?.playing && !s.shell.dropping && s.terrain.ready !== false && !s.game.holdDraws
+    && (p.kind === 'jet' || p.kind === 'hovercraft' || p.wheelsGrounded > 0))
+}
+
+function setParams(values) {
+  const s = window.mira, missing = []
+  for (const [id, v] of Object.entries(values)) { if (s.params.get(id)) s.params.set(id, v); else missing.push(id) }
+  return missing
+}
+
+/**
+ * Wait on the browser's clock until nothing is still arriving: shaders built, the level loaded, the
+ * terrain built and no terrain worker job out, no bot arriving or leaving, for `quiet` checks in a
+ * row. Returns the milliseconds it took, or -1 after `max`.
+ */
+async function settle({ quiet, max }) {
+  const s = window.mira, g = s.game, wall = window.__cinemaWall, start = wall()
+  let calm = 0
+  while (wall() - start < max) {
+    await new Promise((ok) => setTimeout(ok, 100))
+    const busy = (g.performance.pipelinesFresh ?? 0) > 0 || g.quality.isLoading || s.terrain.ready === false ||
+      (s.terrain.preparing?.size ?? 0) > 0 || s.bots.arriving || (s.bots.leaving?.size ?? 0) > 0 ||
+      s.bots.vehicles.some((b) => b.object?.userData?.materializing)
+    calm = busy ? 0 : calm + 1
+    if (calm >= quiet) return Math.round(wall() - start)
+  }
+  return -1
+}
+
+/**
+ * Fix the bots' fleet (BotManager.setCapture: this many, all present, no arrival or departure cloud),
+ * then take the loop, put the player where the scene says, and run the fixed preroll. The camera
+ * path and the bot timeline start together at the first recorded frame.
+ */
+async function beginShot({ scene, steps }) {
+  const s = window.mira, c = s.capture
+  const count = typeof scene.bots?.bots === 'number' ? scene.bots.bots : Number(s.params.get('bots.count')?.value ?? 0)
+  if (typeof s.bots.setCapture === 'function' && !s.bots.capturing) s.bots.setCapture({ count, kinds: scene.bots?.kinds })
+  await c.begin({ epochMs: scene.epochMs, seed: scene.random, openGate: scene.openGate })
+  // Anchor the day on the capture's clock (dayCycle.ts anchors at the moment the hour is set).
+  if (scene.timeOfDay !== null) s.params.set('sun.timeOfDay', scene.timeOfDay)
+  // The player is set down where the scene says, or else again where it stands, to the decimetre
+  // and the hundredth of a radian: how entry left it settling differs from run to run.
+  {
+    const V = s.game.camera.position.constructor, t = s.terrain, body = s.player.body
+    const here = body.translation(), q = body.rotation()
+    const heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
+    const at = scene.start ?? { x: Math.round(here.x * 10) / 10, z: Math.round(here.z * 10) / 10, heading: Math.round(heading * 100) / 100 }
+    const ground = Math.max(t.heightAt(at.x, at.z), t.liquidHeightAt?.(at.x, at.z) ?? -Infinity)
+    s.player.teleport(new V(at.x, ground + (at.clearance ?? 1.2), at.z), at.heading ?? 0)
+  }
+  const frameMs = steps.reduce((sum, st) => sum + st.dtMs, 0)
+  // The camera path and the bot timeline are started now but timed from the first recorded frame,
+  // both at the same simulation time: until then the camera holds its first pose (a path sampled
+  // before its start is at its first key) and no cue has fired. So the preroll draws from where the
+  // shot opens, and the terrain, ground cover and shaders there are built before frame 0.
+  // A scene `lead` starts the timeline (camera, cues, keys and axes) that many seconds before the
+  // first recorded frame, inside the preroll, so vehicles are already moving on frame 0; scene times
+  // stay timeline times and the film shows the timeline from `lead` on.
+  const leadFrames = scene.leadFrames ?? 0
+  const hooks = [], at = s.game.time + (scene.prerollFrames - leadFrames) * frameMs / 1000
+  if (scene.camera && typeof s.camera?.playPath === 'function') { await s.camera.playPath(scene.camera, { at }); hooks.push('camera.playPath') }
+  // The timeline one physics step earlier: a cue fires in the first step at or after its time, so its
+  // t 0 places are in the world when frame 0 is drawn (without this the camera of frame 0 aimed at
+  // bots not yet placed). Every cue is 20 ms early, which no shot can show.
+  if (scene.bots && typeof s.bots?.choreo?.play === 'function') { await s.bots.choreo.play(scene.bots, { at: at - 0.02 }); hooks.push('bots.choreo.play') }
+  // A fixed number of preroll steps, so every run steps alike; after each, the wall clock waits (no
+  // stepping) for terrain the camera asked for and shaders being built, so neither arrives mid-shot.
+  const wall = window.__cinemaWall
+  const busy = () => (s.game.performance.pipelinesFresh ?? 0) > 0 || s.terrain.ready === false || (s.terrain.preparing?.size ?? 0) > 0
+  let drawn = 0, fresh = 0, waitedMs = 0
+  const cin = window.__cinema = { inputs: scene.input.slice(), axes: scene.axes, shotMs: 0 }
+  for (let i = 0; i < scene.prerollFrames; i++) {
+    const running = i >= scene.prerollFrames - leadFrames
+    if (running) {
+      while (cin.inputs.length && cin.inputs[0].at * 1000 <= cin.shotMs) {
+        const e = cin.inputs.shift()
+        window.dispatchEvent(new KeyboardEvent(e.down ? 'keydown' : 'keyup', { code: e.code, bubbles: true }))
+      }
+      if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, window.__cinemaAxesAt(cin.axes, cin.shotMs / 1000))
+    }
+    if (c.step(frameMs)) drawn++
+    if (running) cin.shotMs += frameMs
+    fresh += s.game.performance.pipelinesFresh ?? 0
+    const start = wall()
+    while (busy() && wall() - start < 10000) await new Promise((ok) => setTimeout(ok, 20))
+    waitedMs += wall() - start
+  }
+  return { drawn, fresh, waitedMs: Math.round(waitedMs), hooks, canvas: [s.game.canvas.width, s.game.canvas.height] }
+}
+
+/**
+ * Record the shot, all of it in the page: for each frame the keys due, the sub-frame steps, the
+ * readback, and the pixels sent to the sink over a WebSocket while the next frame draws (one send
+ * in flight). Progress goes out as console lines the tool reads; the tool can stop it with
+ * __cinema.abort.
+ */
+async function recordShot({ frames, steps, sink, every, trace, timeScale, fps }) {
+  // Slow motion (scene timeScale): a recorded frame's steps are scaled by the time scale at that
+  // point in the film, so it advances simulation time by scale / fps; the shutter, a share of the
+  // frame, covers that share of the scaled time. The same linear keys as cinema-scene.mjs timeScaleAt.
+  const scaleAt = (t) => {
+    if (t <= timeScale[0].at) return timeScale[0].scale
+    for (let i = 1; i < timeScale.length; i++) {
+      const a = timeScale[i - 1], b = timeScale[i]
+      if (t <= b.at) return b.at > a.at ? a.scale + (b.scale - a.scale) * (t - a.at) / (b.at - a.at) : b.scale
+    }
+    return timeScale[timeScale.length - 1].scale
+  }
+  const s = window.mira, c = s.capture, cin = window.__cinema
+  // The page's own clock is the capture's; the wall clock was kept for timing before the game ran.
+  const wall = window.__cinemaWall
+  // Wall milliseconds a frame spends in each phase, summed (the tool divides): the CPU's draw calls,
+  // the GPU finishing them, the readback's map wait and copy (and the rest of the read), the send to
+  // the sink (its own time, overlapped with the next frame) and the wait for the previous send.
+  const phases = { totalMs: 0, drawMs: 0, gpuMs: 0, mapMs: 0, copyMs: 0, readOtherMs: 0, sendMs: 0, sendWaitMs: 0 }
+  const device = s.game.renderer.backend.device
+  const socket = new WebSocket(sink)
+  socket.binaryType = 'arraybuffer'
+  await new Promise((ok, fail) => { socket.onopen = ok; socket.onerror = () => fail(new Error('The frame sink did not answer')) })
+  let answer = null
+  socket.onmessage = (m) => { const a = answer; answer = null; a?.(String(m.data)) }
+  socket.onclose = () => { const a = answer; answer = null; a?.('error the frame sink closed') }
+  const send = (pixels) => new Promise((ok, fail) => {
+    const t = wall()
+    answer = (reply) => { phases.sendMs += wall() - t; reply === 'ok' ? ok() : fail(new Error(reply.replace(/^error /, ''))) }
+    socket.send(pixels)
+  })
+  let sending = null
+  try {
+    for (let index = 0; index < frames; index++) {
+      if (cin.abort) throw new Error(cin.abort)
+      const a = wall()
+      const scale = scaleAt(index / fps)
+      for (let k = 0; k < steps.length; k++) {
+        const st = steps[k], dtMs = st.dtMs * scale
+        while (cin.inputs.length && cin.inputs[0].at * 1000 <= cin.shotMs) {
+          const e = cin.inputs.shift()
+          window.dispatchEvent(new KeyboardEvent(e.down ? 'keydown' : 'keyup', { code: e.code, bubbles: true }))
+        }
+        // Analogue controls (scene axes): into the player's Input.external, the path the touch sticks use.
+        if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, window.__cinemaAxesAt(cin.axes, cin.shotMs / 1000))
+        if (!c.step(dtMs, { grab: true, jitter: st.jitter, frameStart: k === 0 })) throw new Error(`frame ${index}: the world was not drawn`)
+        // --trace N: every sub-frame of frame N. --trace N-M: the first sub-frame of each frame N to M.
+        if (index >= trace[0] && index <= trace[1] && (trace[0] === trace[1] || k === 0)) {
+          const r = (v) => [v.x, v.y, v.z].map((n) => n.toFixed(3)).join(' ')
+          const all = [['player', s.player], ...s.bots.vehicles.map((b, i) => [`bot${i}`, b])]
+          const cq = s.game.camera.quaternion, yaw = Math.atan2(2 * (cq.w * cq.y + cq.x * cq.z), 1 - 2 * (cq.y * cq.y + cq.x * cq.x)) * 180 / Math.PI
+          console.log(`cinema:trace frame ${index} sub ${k} tick ${s.game.tick} scale ${scale.toFixed(3)} camera yaw ${yaw.toFixed(4)} ` + all.map(([n, b]) => `${n} drawn ${r(b.object.position)} body ${r(b.body.translation())}`).join(' | '))
+        }
+        cin.shotMs += dtMs
+      }
+      const b = wall()
+      if (device) await device.queue.onSubmittedWorkDone()
+      const g = wall()
+      const frame = await c.frame('rgb')
+      const d = wall()
+      if (frame.width !== s.game.canvas.width || frame.height !== s.game.canvas.height) throw new Error(`frame ${index} came back ${frame.width} x ${frame.height}`)
+      if (sending) await sending
+      const e = wall()
+      sending = send(frame.pixels)
+      sending.catch(() => {})
+      phases.drawMs += b - a; phases.gpuMs += g - b; phases.mapMs += frame.timing.mapMs; phases.copyMs += frame.timing.copyMs
+      phases.readOtherMs += d - g - frame.timing.mapMs - frame.timing.copyMs; phases.sendWaitMs += e - d; phases.totalMs += wall() - a
+      if ((index + 1) % every === 0 || index + 1 === frames) console.log('cinema:progress ' + JSON.stringify({ done: index + 1, ...phases }))
+    }
+    await sending
+  } finally {
+    // The shot is over: every axis goes back to the player.
+    if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, {})
+    socket.close()
+  }
+  return { width: s.game.canvas.width, height: s.game.canvas.height, phases }
+}
+/* eslint-enable no-undef */
+
+// --- the run -------------------------------------------------------------------------------
+const record = { scene: { ...scene, file: scenePath }, draft, encoder, output,
+  // The master's size and the crop of each delivery from it, [x, y, width, height] (crops()).
+  master: { width: scene.width, height: scene.height, openGate: scene.openGate, crops: scene.crops }, steps: steps.length, started: new Date().toISOString(), loadAtStart: load() }
+let page = null
+try {
+  await mkdir(outDir, { recursive: true })
+  sink = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: frameBytes + 1024 })
+  await new Promise((ok, fail) => { sink.once('listening', ok); sink.once('error', fail) })
+  sink.on('connection', (socket) => socket.on('message', (data, binary) => { if (binary) onFrame(socket, data) }))
+  const sinkUrl = `ws://127.0.0.1:${sink.address().port}`
+  // What is filmed, stated before anything renders (the owner, 10 December 2026): a served dist/
+  // must be built from a committed checkout whose shipped version the ledgers name; a running game
+  // (--url) must say its version and commit in build.json.
+  if (!base()) {
+    const dir = resolve(typeof options.dir === 'string' ? options.dir : root)
+    record.build = await servedBuild(dir)
+    const port = Number(options.port ?? 5349)
+    if (!(port > 1024 && port < 65536)) throw new Error('Bad --port')
+    server = spawn(process.execPath, [join(here, 'serve-stable.mjs'), '--dir', dir, '--port', String(port)], { stdio: ['ignore', 'pipe', 'inherit'] })
+    log(`server pid ${server.pid} on port ${port}: ${dir}`)
+    await new Promise((ok, fail) => {
+      const timer = setTimeout(() => fail(new Error('serve-stable did not start within 60 s')), 60000)
+      server.stdout.on('data', (d) => { if (String(d).includes('listening')) { clearTimeout(timer); ok() } })
+      server.once('exit', (code) => { clearTimeout(timer); fail(new Error(`serve-stable exited with ${code}`)) })
+    })
+    served = `http://${channel === 'beta' ? 'beta.localhost' : '127.0.0.1'}:${port}/`
+  }
+  const address = sceneAddress(base(), scene, runTag)
+  record.address = address
+  log(`${scene.name}: ${scene.width} x ${scene.height}, ${scene.fps} fps, ${scene.frames} frames, ${scene.blur ? `${scene.blur.subframes} sub-frames over ${scene.blur.shutter} degrees` : 'one draw a frame'}${scene.timeScale.length > 1 || scene.timeScale[0].scale !== 1 ? `, time scale ${scene.timeScale.map((k) => `${k.scale}@${k.at}s`).join(' ')}` : ''}, ${encoder} -> ${output}; load average ${load()}`)
+
+  browser = await chromium.launch({ channel: 'chrome', headless: false, args: GPU_ARGS })
+  const context = await browser.newContext({ viewport: { width: scene.width / 2, height: scene.height / 2 }, deviceScaleFactor: 2 })
+  // A wall clock for timing the phases of a frame: the capture replaces performance.now.
+  await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now() })
+  // The player's saved vehicle choice, as the game itself stores it, before the game reads it.
+  if (scene.playerChoice) await context.addInitScript((choice) => { try { localStorage.setItem('mira.vehicle', JSON.stringify(choice)) } catch { /* storage off */ } }, scene.playerChoice)
+  page = await context.newPage()
+  const errors = { page: [], gpu: [] }
+  page.on('pageerror', (e) => errors.page.push(e.message))
+  page.on('console', (m) => { const t = m.text(); if (/GPUValidationError|pipeline creation failed|device (was )?lost/i.test(t)) errors.gpu.push(t.slice(0, 300)) })
+  await page.goto(address, { waitUntil: 'load', timeout: 120000 })
+  const adapter = await within(page.evaluate(adapterInfo), 30000, 'Asking for the GPU adapter')
+  const software = softwareAdapter(adapter)
+  if (software) throw new Error(`Refusing to film on ${software}: Chrome must run on the real GPU`)
+  record.adapter = adapter
+  log(`adapter: ${[adapter.vendor, adapter.architecture, adapter.description].filter(Boolean).join(' ')}`)
+  await page.waitForFunction(() => window.mira?.game?.tick > 30, null, { timeout: 180000 })
+  if (typeof options.url === 'string') {
+    const live = await within(page.evaluate(() => fetch('build.json').then((r) => r.ok ? r.json() : null).catch(() => null)), 30000, 'Reading build.json')
+    if (!live?.version || !live?.commit) throw new Error(`Refusing to film: ${options.url} does not state its version and commit in build.json`)
+    record.build = { version: live.version, versionCommit: live.commit, commit: live.commit, overlay: false, ledger: 'build.json' }
+  }
+  // The channel the page is in, by the game's own rule on the page's own hostname.
+  const { channelOf } = await tsImport(new URL('../shared/channel.ts', import.meta.url).href, import.meta.url)
+  record.build.channel = channelOf(await page.evaluate(() => location.hostname))
+  if (record.build.channel !== channel) throw new Error(`Asked for the ${channel} channel, but the page is on ${record.build.channel}`)
+  record.build.spaceBases = await page.evaluate(() => window.mira.params.get('world.spaceBases')?.value ?? null)
+  log(`filming ${record.build.version}${record.build.overlay ? ` (${record.build.versionCommit.slice(0, 9)}) with capture changes at ${record.build.commit.slice(0, 9)}` : ` at ${record.build.commit.slice(0, 9)}`}, ${record.build.channel} channel; world.spaceBases ${record.build.spaceBases}`)
+  stampLabel = draft ? stampText(record.build) : null
+  const backend = await page.evaluate(() => window.mira.game.backend)
+  if (backend !== 'webgpu') throw new Error(`The game started on ${backend}, not WebGPU`)
+
+  // The look, fixed: the scene's level by hand, no idle autopilot, the sun held or turning at the
+  // scene's pace, no interface, and for motion blur the game's own blur and temporal smoothing off.
+  const look = {
+    'gfx.auto': false, 'gfx.quality': scene.quality, 'daydream.seconds': 0, 'sun.dayLength': scene.dayLength, 'hud.mode': 2,
+    ...(scene.timeOfDay !== null ? { 'sun.timeOfDay': scene.timeOfDay } : {}),
+    ...(scene.blur ? ACCUMULATION_PARAMS : {}),
+    ...scene.params,
+  }
+  const missing = await page.evaluate(setParams, look)
+  if (missing.length) log(`not in this build, skipped: ${missing.join(', ')}`)
+  record.params = look
+
+  log('entering the world')
+  await page.waitForFunction(entered, null, { timeout: 180000, polling: 250 })
+  const settled = await within(page.evaluate(settle, { quiet: 30, max: 180000 }), 200000, 'Settling')
+  if (settled < 0) log('warning: still building, streaming or arriving after 180 s')
+  await within(page.evaluate(() => document.fonts.ready.then(() => true)), 30000, 'Loading fonts')
+
+  // The drawing buffer must be the film's size: Ultra draws at pixel ratio 2, the window is half.
+  let canvas = await page.evaluate(() => [window.mira.game.canvas.width, window.mira.game.canvas.height])
+  if (canvas[0] !== scene.width || canvas[1] !== scene.height) {
+    await page.evaluate((w) => { const g = window.mira.game; g.renderer.setPixelRatio(w / innerWidth) }, scene.width)
+    await page.waitForTimeout(500)
+    canvas = await page.evaluate(() => [window.mira.game.canvas.width, window.mira.game.canvas.height])
+  }
+  if (canvas[0] !== scene.width || canvas[1] !== scene.height) throw new Error(`The canvas is ${canvas.join(' x ')}, not ${scene.width} x ${scene.height}`)
+  record.quality = await page.evaluate(() => window.mira.game.quality.getQualityState?.()?.name ?? null)
+  record.loadSeconds = Math.round((Date.now() - t0) / 100) / 10
+  log(`ready at ${record.quality}, canvas ${canvas.join(' x ')}, settled in ${settled} ms`)
+
+  // The analogue controls' functions, by their source, so the page runs exactly what cinema-scene.mjs tests.
+  // Installed before the shot begins: a scene lead applies them inside the preroll.
+  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}`), 30000, 'Installing the analogue controls')
+  const prerollStart = Date.now()
+  const shot = await within(page.evaluate(beginShot, { scene, steps }), 600000, 'Beginning the shot')
+  record.hooks = shot.hooks
+  record.prerollPipelines = shot.fresh
+  log(`capture began; ${scene.prerollFrames} preroll frames in ${((Date.now() - prerollStart) / 1000).toFixed(1)} s (${shot.fresh} pipelines built in them, ${shot.waitedMs} ms waited for terrain and shaders)${shot.hooks.length ? `; started ${shot.hooks.join(', ')}` : ''}`)
+
+  startFfmpeg()
+  const recordStart = Date.now()
+  const progress = (text) => {
+    const p = JSON.parse(text), spent = (Date.now() - recordStart) / 1000, each = spent / p.done
+    log(`frame ${p.done}/${scene.frames}: ${(each * 1000).toFixed(0)} ms a frame (${breakdown(p, p.done)}), about ${Math.round(each * (scene.frames - p.done))} s to go; load ${load()}`)
+  }
+  page.on('console', (m) => { const t = m.text(); if (t.startsWith('cinema:progress ')) progress(t.slice(16)); else if (t.startsWith('cinema:trace ')) log(t.slice(7)) })
+  // A WebGPU error mid-shot means a frame may be stale: stop the recording rather than keep it.
+  const watch = setInterval(() => { if (errors.gpu.length) page.evaluate((m) => { window.__cinema.abort = m }, `WebGPU error while recording: ${errors.gpu[0]}`).catch(() => {}) }, 1000)
+  let shotResult
+  // Generous: a minute for each sub-frame of each frame, and ten more, on the most loaded machine.
+  try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: traceRange(options.trace), timeScale: scene.timeScale, fps: scene.fps }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
+  finally { clearInterval(watch) }
+  if (errors.gpu.length) throw new Error(`${errors.gpu.length} WebGPU errors while recording, first: ${errors.gpu[0]}`)
+  if (received !== scene.frames) throw new Error(`the sink received ${received} of ${scene.frames} frames`)
+  ffmpeg.stdin.end()
+  await within(ffmpegDone, 600000, 'ffmpeg finishing the film')
+  record.recordSeconds = Math.round((Date.now() - recordStart) / 100) / 10
+  record.msPerFrame = Math.round(record.recordSeconds * 1000 / scene.frames)
+  record.phaseMsPerFrame = Object.fromEntries(Object.entries(shotResult.phases).map(([k, v]) => [k, Math.round(v / scene.frames * 10) / 10]))
+  record.encoder = { name: encoder, msPerFrame: Math.round(sinkStats.encodeMs / scene.frames * 10) / 10,
+    fps: Math.round(scene.frames / Math.max(1e-3, (sinkStats.lastDoneAt - sinkStats.firstWriteAt) / 1000) * 10) / 10 }
+  record.loadAtEnd = load()
+  record.captureEnded = await page.evaluate(() => { window.mira.capture.end(); return window.mira.capture.ended ?? null })
+  record.bytes = (await stat(output)).size
+  if (!options['no-stills']) record.stills = await reviewStills(output, baseName, scene.frames / scene.fps)
+  record.hashes = hashes
+  record.pageErrors = errors.page
+  record.totalSeconds = Math.round((Date.now() - t0) / 100) / 10
+  await writeFile(join(outDir, `${baseName}.json`), JSON.stringify(record, null, 2) + '\n')
+  log(`where a frame's time went (ms): ${breakdown(shotResult.phases, scene.frames)}`)
+  log(`ffmpeg (${encoder}) took a frame in ${record.encoder.msPerFrame} ms on average, ${record.encoder.fps} frames a second over the shot`)
+  log(`done: ${output}, ${(record.bytes / 2 ** 20).toFixed(1)} MiB; recording ${record.recordSeconds} s (${record.msPerFrame} ms a frame), total ${record.totalSeconds} s; load average ${record.loadAtStart} at start, ${record.loadAtEnd} at end`)
+  for (const [i, h] of Object.entries(hashes)) log(`frame ${i} sha256 ${h.slice(0, 16)}`)
+  if (typeof options.compare === 'string') {
+    const before = JSON.parse(await readFile(resolve(options.compare), 'utf8')).hashes ?? {}
+    const same = Object.keys(hashes).filter((i) => before[i] === hashes[i]), differ = Object.keys(hashes).filter((i) => i in before && before[i] !== hashes[i])
+    log(`compared with ${options.compare}: ${same.length} hashed frames the same, ${differ.length} different${differ.length ? ` (${differ.join(', ')})` : ''}`)
+  }
+} catch (error) {
+  // No half-written film is left behind: ffmpeg stopped and waited for, then its file removed.
+  if (ffmpeg) {
+    stopFfmpeg()
+    await within(new Promise((ok) => { if (ffmpeg.exitCode !== null || ffmpeg.signalCode !== null) ok(); else ffmpeg.once('close', ok) }), 10000, 'ffmpeg stopping').catch(() => {})
+    await rm(output, { force: true })
+    if (ffmpegError.trim()) console.error(`ffmpeg said: ${ffmpegError.trim().slice(0, 800)}`)
+    console.error(`removed the partial film ${output}`)
+  }
+  throw error
+} finally {
+  await browser?.close().catch(() => {})
+  sink?.close()
+  stopServer()
+}

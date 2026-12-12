@@ -27,6 +27,10 @@ import { difficultyScale, PER_PERSON, skill } from './skills'
 import { wrapDistance } from '../../shared/wrap'
 import { BOT_TRAITS, cleanBotKind, type BotTraits, type BotVehicleKind } from '../../shared/protocol'
 import type { Personality } from './mind/personality'
+import { ChoreoHandle } from './choreoHandle'
+// Choreography's parameters on the registry from the start, to tune before any timeline plays.
+import './choreoParams'
+import { pathBotSource, setPathBotSource } from '../core/cameraPathShared'
 
 /** The arrival effect (src/vehicles/effects/Materialize.ts), as far as bots use it. */
 export interface BotArrivalEffect {
@@ -82,9 +86,14 @@ export class BotManager implements System {
   }
   private disposed = false
   private isRemote = false
+  /** What networking last asked for; capture mode overrides it (setCapture). */
+  private netRemote = false
   /** Networking owns inputs and rescue decisions on non-host clients. */
   get remote() { return this.isRemote }
-  set remote(value: boolean) {
+  set remote(value: boolean) { this.netRemote = value; this.applyRemote() }
+  /** As networking's setter always did, re-asserting remote clears again; capture mode keeps the bots local. */
+  private applyRemote() {
+    const value = this.netRemote && !this.capture
     const was = this.isRemote
     this.isRemote = value
     if (value) { this.races.setHooks(null); this.clearBots() }
@@ -96,13 +105,86 @@ export class BotManager implements System {
   private playerCount = 1
   setPlayerCount(count: number): void {
     this.playerCount = Math.max(1, Math.floor(Number.isFinite(count) ? count : 1))
+    // Someone joined a room this client is filming in: its local bots would double the host's.
+    if (this.capture && this.playerCount > 1) {
+      console.warn('Capture mode ended: another player joined the room')
+      this.choreo.stop()
+      this.endCapture(true)
+    }
+    // The game's own capture (Game.beginCapture) ends now too, not at the tool's next frame: a
+    // stalled tool would otherwise leave this player frozen in front of whoever just arrived.
+    if (this.playerCount > 1 && this.game.capturing) this.game.endCapture('another player joined the room')
   }
   get roomBotCap(): number {
     return Math.max(0, MAX_WORLD_VEHICLES - this.playerCount)
   }
   get vehicles(): readonly Vehicle[] { return this.bots }
+  /** The player's own vehicle, as the bots see it (choreography places it only when a scene asks). */
+  get localPlayer(): Vehicle { return this.player }
+  /**
+   * Capture mode for filmed shots (issue 535): exactly `count` bots whatever the quality level
+   * or measured frame cost, simulated here even when there is no room host (networking's
+   * `remote` is overridden), and all present at once with no arrival cloud, so every bot is in
+   * frame 0. `kinds` is the line-up to build. Nothing shared or saved is written: the flag is
+   * this manager's own, and the vehicle kinds it changed are put back by `setCapture(null)`.
+   * Refused unless this client is offline or alone in its room, and ended if anyone joins.
+   * Ordinary play never sets it.
+   */
+  private capture: { count: number; savedKinds: Map<number, BotVehicleKind> } | null = null
+  get capturing(): boolean { return this.capture !== null }
+  setCapture(options: { count: number; kinds?: readonly (string | null | undefined)[] } | null): void {
+    if (!options) { this.endCapture(true); return }
+    if (this.playerCount > 1) throw new Error(`Capture mode needs this client offline or alone in its room; ${this.playerCount} players are here`)
+    const count = Math.max(0, Math.floor(Number.isFinite(options.count) ? options.count : 0))
+    this.capture = { count, savedKinds: this.capture?.savedKinds ?? new Map(this.kindOverrides) }
+    // The governor may not shed these bots or count them as costly while filming.
+    this.pacer.captureHold = true
+    this.applyRemote()
+    options.kinds?.forEach((raw, index) => {
+      const kind = raw ? cleanBotKind(raw) : null
+      if (!kind) return
+      this.kindOverrides.set(index, kind)
+      if (index < this.bots.length) this.setBotKind(index, kind)
+    })
+    // Every bot solid and free now: no arrival still holding one in its cloud, none leaving in its own.
+    for (const bot of this.bots) this.effect?.cancel(bot)
+    for (const [bot, brain] of [...this.leaving]) { this.effect?.cancel(bot); this.leaving.delete(bot); this.removeDeparting(bot, brain) }
+    this.fillNow()
+  }
+  /** Leave capture mode: the room's host, count and pacing again, and the line-up as it was before. */
+  private endCapture(swapBack: boolean): void {
+    const capture = this.capture
+    if (!capture) return
+    this.capture = null
+    this.pacer.captureHold = false
+    this.applyRemote()
+    this.kindOverrides.clear()
+    for (const [index, kind] of capture.savedKinds) this.kindOverrides.set(index, kind)
+    if (swapBack && !this.remote) {
+      for (let i = 0; i < this.bots.length; i++) this.setBotKind(i, this.kindFor(i))
+      // setBotKind records each swap as an override; the saved line-up is the one to keep.
+      this.kindOverrides.clear()
+      for (const [index, kind] of capture.savedKinds) this.kindOverrides.set(index, kind)
+    }
+  }
+  /** The vehicle bot `index` is built as: a moderator's override, else the fleet's. */
+  private kindFor(index: number): BotVehicleKind {
+    return this.kindOverrides.get(index) ?? (Math.round(fleet.value) === 1 ? MIXED_FLEET[index % MIXED_FLEET.length] : 'buggy')
+  }
+  /** Bring the fleet to `requested` at once, without pacing or arrival clouds. */
+  private fillNow(): void {
+    if (this.remote || this.disposed) return
+    const wanted = this.requested
+    while (this.bots.length > wanted) this.removeLast()
+    while (this.bots.length < wanted) { const built = this.build(this.bots.length); if (!built) break; this.enter(built.bot, built.place, this.bots.length) }
+  }
+  /** Let go of a vehicle an arrival cloud is holding, so a scripted placement is not undone by the hold. */
+  cancelArrival(vehicle: Vehicle): void { this.effect?.cancel(vehicle) }
+  /** Scripted cues for filmed shots: `await bots.choreo.play(timeline)` (src/bots/choreo.ts, loaded on first play). */
+  readonly choreo: ChoreoHandle
   /** What the host asked for, within the world vehicle cap and quality budget: never exceeded. */
   get requested(): number {
+    if (this.capture) return Math.min(this.roomBotCap, this.capture.count)
     // In a running game a larger level budget waits for the level to settle (BudgetHysteresis).
     const budget = botsKeepCount.value ? Infinity : this.paced ? this.budgetHold.value(qualityBudget().bots, performance.now()) : qualityBudget().bots
     return Math.max(0, Math.min(this.roomBotCap, budget, Math.floor(botCount.value)))
@@ -123,8 +205,11 @@ export class BotManager implements System {
   /** Places worth driving to, found once per world and shared by every mind. */
   private sights: PointOfInterest[] | null = null
   private readonly places = () => this.sights ??= pointsOfInterest(this.terrain)
-  constructor(private readonly game: Game, private readonly terrain: BotTerrain, private player: Vehicle) {
+  constructor(readonly game: Game, readonly terrain: BotTerrain, private player: Vehicle) {
     this.targets = [player]
+    this.choreo = new ChoreoHandle(this)
+    // Camera paths (src/core/CameraPath.ts) follow bots by index without main.ts wiring.
+    setPathBotSource(this.botSubjects)
     this.syncAllVehicles()
     this.covered = new BotRenderWarm(game, terrain)
     // Owned here so the composition root needs no extra wiring: this manager already holds
@@ -153,6 +238,7 @@ export class BotManager implements System {
 
   /** Explain why fewer bots are targeted than requested on the Bots slider, or null if uncapped. */
   capReason(): { reason: 'quality' | 'room' | 'performance'; limit: number } | null {
+    if (this.capture) return null
     const asked = Math.max(0, Math.floor(botCount.value))
     const wanted = this.requested
     const pacerGoal = this.pacer.goal({ wanted, keep: botsKeepCount.value })
@@ -180,7 +266,10 @@ export class BotManager implements System {
     else this.game.remove(vehicle)
   }
 
+  private readonly botSubjects = () => this.bots
   fixedUpdate(dt: number) {
+    // Cues fire before the brains drive in this step: this manager is added before any brain.
+    if (!this.remote) this.choreo.fixedUpdate(dt)
     this.daydream.fixedUpdate(dt)
     if (!this.remote) {
       this.races.update()
@@ -437,7 +526,7 @@ export class BotManager implements System {
     this.game.add(nextBrain, 'Bot brain'); this.game.add(nextBot)
     this.effects.set(nextBot, attachVehicleEffects(this.game, this.terrain, nextBot, { local: false }))
     for (const controller of this.brains) controller.setPeers(this.bots)
-    void this.effect?.begin(nextBot, {
+    if (!this.capture) void this.effect?.begin(nextBot, {
       at: place.position,
       heading: place.heading,
       carry: { linvel: place.linvel, angvel: place.angvel },
@@ -641,7 +730,7 @@ export class BotManager implements System {
   private build(index: number): { bot: Vehicle; place: { position: Vector3; heading: number; stacked?: boolean; spill?: { x: number; y: number; z: number } } } | null {
     const spanStart = longFrames.start()
     try {
-      const kind = this.kindOverrides.get(index) ?? (Math.round(fleet.value) === 1 ? MIXED_FLEET[index % MIXED_FLEET.length] : 'buggy')
+      const kind = this.kindFor(index)
       const place = this.spot(index, kind)
       if (!place) return null
       const start = performance.now()
@@ -698,7 +787,8 @@ export class BotManager implements System {
       this.syncAllVehicles()
       this.effects.set(bot, attachVehicleEffects(this.game, this.terrain, bot, { local: false }))
       for (const controller of this.brains) controller.setPeers(this.bots)
-      if (this.effect) {
+      // A capture wants every bot solid in its first frame: no arrival cloud.
+      if (this.effect && !this.capture) {
         void this.effect.begin(bot, { at: place.position, heading: place.heading, stack: place.stacked, spill: place.spill })
       } else if (place.spill) {
         bot.body.setLinvel(place.spill, true)
@@ -737,7 +827,7 @@ export class BotManager implements System {
     // The host's count is an upper bound; the level's budget and what this device was measured
     // to carry come under it. One arrival or departure at a time, an interval apart.
     const wanted = this.requested
-    if (!this.paced) {
+    if (!this.paced || this.capture) {
       while (this.bots.length > wanted) this.removeLast()
       while (this.bots.length < wanted) { const built = this.build(this.bots.length); if (!built) break; this.enter(built.bot, built.place, this.bots.length) }
     } else {
@@ -787,6 +877,9 @@ export class BotManager implements System {
   }
   dispose() {
     this.disposed = true
+    this.choreo.stop()
+    this.endCapture(false)
+    if (pathBotSource() === this.botSubjects) setPathBotSource(null)
     this.offWorld?.()
     this.offParams()
     this.covered.dispose()
