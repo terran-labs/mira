@@ -29,7 +29,9 @@ const beatsFromG = (G: number) => {
   return { throttle: g(10.76), roll: g(19.29), pull: g(23.55), end: g(28.19), g }
 }
 const GB = opt.G !== undefined ? beatsFromG(Number(opt.G)) : null
-const T = { throttle: GB?.throttle ?? Number(opt.throttleAt ?? 7.167), roll: GB?.roll ?? Number(opt.rollAt ?? 12.393), rollTime: Number(opt.rollTime ?? 2.2), pull: GB?.pull ?? Number(opt.pullAt ?? 16.436), pullTime: Number(opt.pullTime ?? 1.4), end: GB?.end ?? Number(opt.end ?? 21.076) }
+// --pullFilm f: start the pull at this film time (under --G) instead of the pull beat, e.g. before the
+// keyed roll completes so the two read as one manoeuvre.
+const T = { throttle: GB?.throttle ?? Number(opt.throttleAt ?? 7.167), roll: GB?.roll ?? Number(opt.rollAt ?? 12.393), rollTime: Number(opt.rollTime ?? 2.2), pull: opt.pullFilm !== undefined && GB ? GB.g(Number(opt.pullFilm)) : GB?.pull ?? Number(opt.pullAt ?? 16.436), pullTime: Number(opt.pullTime ?? 1.4), end: GB?.end ?? Number(opt.end ?? 21.076) }
 if (GB) console.error(`beats in game seconds under G ${opt.G}: throttle ${T.throttle.toFixed(3)}, roll ${T.roll.toFixed(3)}, pull ${T.pull.toFixed(3)}, end ${T.end.toFixed(3)}`)
 // --trackD d1,d2,d3,d4: metres along the heading from the start wanted at the throttle, roll, pull and end;
 // after the throttle step (full for --flame seconds) the throttle tracks them. Without it, full throttle.
