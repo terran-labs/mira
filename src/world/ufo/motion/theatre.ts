@@ -1,5 +1,5 @@
 /**
- * The small curved planet the UFO studies play on: one WebGPU renderer, a ground drawn exactly
+ * The small curved planet the UFO studies play on: a view on the page's one renderer, a ground drawn exactly
  * as the game bends its flat world (planet.ts), a sky with haze so big hulls wash out with
  * distance, a camera that stands at a vehicle's eye, flies, or steps back to see the ball,
  * and a section diagram that shows the horizon, the sightline and where the craft is.
@@ -14,7 +14,7 @@
 import * as THREE from 'three/webgpu'
 import { color, exp, mix, positionWorldDirection, smoothstep, uv } from 'three/tsl'
 import { bendPoint, clearanceOverSightline, defaultPlanetRadius, hiddenBeyond, horizonDistance } from './planet'
-import type { CraftLike } from './contract'
+import type { CraftLike, UfoLabViews } from './contract'
 import type { MotionSample } from './trajectories'
 import { injectStudyStyles } from './styles'
 
@@ -45,9 +45,10 @@ export type ViewMode = 'eye' | 'flight' | 'orbit' | 'chase'
 
 export interface TheatreOptions {
   title: string
-  eyebrow: string
   views: { id: ViewMode; label: string }[]
   signal: AbortSignal
+  /** The page's one renderer (UfoLabContext.views): the study draws as one of its views. */
+  shared: UfoLabViews
   diagram?: boolean
 }
 
@@ -73,23 +74,19 @@ export class Theatre {
   readonly stage: HTMLElement
   readonly bench: HTMLElement
   readonly status: HTMLElement
-  readonly titleEl: HTMLElement
   readonly captionEl: HTMLElement
   readonly scene = new THREE.Scene()
   readonly camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.1, 12000)
-  readonly renderer: THREE.WebGPURenderer
+  private slot?: ReturnType<UfoLabViews['add']>
   private readonly canvas: HTMLCanvasElement
   private readonly diagram?: HTMLCanvasElement
   private readonly ground: THREE.Mesh
   private readonly sun = new THREE.DirectionalLight(0xfff1dc, 2.4)
-  private visible = true
   private disposed = false
   private ready = false
-  private last = 0
   private frames = 0
   private onFrameCbs: ((dt: number, now: number) => void)[] = []
   private readonly ro: ResizeObserver
-  private readonly io: IntersectionObserver
   view: ViewMode
   /** Observer on the flat world (ground point) and eye height above the ground. */
   observer = { x: 0, z: 0, eye: 2, yaw: 0, pitch: 0.1 }
@@ -102,24 +99,27 @@ export class Theatre {
     injectStudyStyles()
     this.view = opts.views[0].id
     container.replaceChildren()
+    container.classList.add('ufo-study-host')
     this.root = document.createElement('div')
     this.root.className = 'ufo-study'
+    // The card around the study carries its title; the stage, its caption and the section
+    // diagram stack in one column, the bench beside them (below them when the card is narrow).
     this.root.innerHTML = `
-      <div class="ufo-stage">
-        <canvas aria-label="${opts.title}"></canvas>
-        <div class="ufo-title"><small>${opts.eyebrow}</small><h3></h3><p class="ufo-caption"></p></div>
-        <div class="ufo-views" role="group" aria-label="Viewpoint"></div>
+      <div class="ufo-left">
+        <div class="ufo-stage">
+          <canvas aria-label="${opts.title}"></canvas>
+          <div class="ufo-views" role="group" aria-label="Viewpoint"></div>
+          <span class="ufo-status">Preparing the planet…</span>
+        </div>
+        <p class="ufo-caption"></p>
         ${opts.diagram ? '<canvas class="ufo-diagram" aria-label="Section through the planet along the craft\'s bearing"></canvas>' : ''}
-        <span class="ufo-status">Preparing the planet…</span>
       </div>
       <div class="ufo-bench"></div>`
     container.append(this.root)
     this.stage = this.root.querySelector('.ufo-stage')!
     this.bench = this.root.querySelector('.ufo-bench')!
     this.status = this.root.querySelector('.ufo-status')!
-    this.titleEl = this.root.querySelector('.ufo-title h3')!
     this.captionEl = this.root.querySelector('.ufo-caption')!
-    this.titleEl.textContent = opts.title
     this.canvas = this.root.querySelector('.ufo-stage > canvas')!
     this.diagram = this.root.querySelector<HTMLCanvasElement>('.ufo-diagram') ?? undefined
     const views = this.root.querySelector('.ufo-views')!
@@ -130,19 +130,13 @@ export class Theatre {
       b.addEventListener('click', () => this.setView(v.id), { signal: opts.signal })
       views.append(b)
     }
-    this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: true, forceWebGL: new URLSearchParams(location.search).has('webgl') })
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 0.95
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))
     this.buildSky()
     this.ground = this.buildGround()
     this.scene.add(this.ground, ...this.markers)
     for (const m of this.markers) m.visible = false
     this.bindDrag(opts.signal)
     this.ro = new ResizeObserver(() => this.resize())
-    this.ro.observe(this.stage)
-    this.io = new IntersectionObserver(entries => { this.visible = entries.some(e => e.isIntersecting) })
-    this.io.observe(this.stage)
+    if (this.diagram) this.ro.observe(this.diagram)
     opts.signal.addEventListener('abort', () => this.dispose(), { once: true })
   }
 
@@ -312,12 +306,8 @@ export class Theatre {
     }
   }
 
+  /** The diagram's backing size. The stage's own size and aspect are the shared renderer's job. */
   private resize(): void {
-    const w = this.stage.clientWidth, h = this.stage.clientHeight
-    if (!w || !h) return
-    this.renderer.setSize(w, h, false)
-    this.camera.aspect = w / h
-    this.camera.updateProjectionMatrix()
     if (this.diagram) {
       const dw = this.diagram.clientWidth, dh = this.diagram.clientHeight
       const s = Math.min(devicePixelRatio, 2)
@@ -329,31 +319,36 @@ export class Theatre {
 
   /** Compile every material in the scene, then start drawing. Everything must be added first. */
   async prepare(): Promise<void> {
-    await this.renderer.init()
     if (this.disposed) return
+    const shared = this.opts.shared
+    // The page's generated sky, as reflections: pearl and mirror hulls are black without one.
+    this.scene.environment = shared.environment
+    this.scene.environmentIntensity = 0.9
     this.resize()
     this.placeCamera()
     // Compile with everything visible, so nothing builds once the study is in view.
-    const hidden: THREE.Object3D[] = []
-    this.scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true } })
-    await this.renderer.compileAsync(this.scene, this.camera)
-    for (const o of hidden) o.visible = false
+    await this.compile(this.scene)
     if (this.disposed) return
     this.ready = true
     this.status.textContent = ''
     this.root.classList.add('ready')
-    void this.renderer.setAnimationLoop(now => this.frame(now))
+    // A live view of the shared renderer: drawn every frame while on screen, not at all off it.
+    this.slot = shared.add(this.canvas, this.scene, this.camera, true, dt => this.frame(dt))
   }
 
-  private frame(now: number): void {
+  /** Build every pipeline an object needs against this scene, hidden parts included. */
+  async compile(object: THREE.Object3D): Promise<void> {
+    const hidden: THREE.Object3D[] = []
+    object.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true } })
+    try { await this.opts.shared.compile(object, this.camera, this.scene) }
+    finally { for (const o of hidden) o.visible = false }
+  }
+
+  private frame(dt: number): void {
     if (this.disposed || !this.ready) return
-    const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0
-    this.last = now
-    for (const cb of this.onFrameCbs) cb(dt, now / 1000)
-    if (!this.visible) return
+    for (const cb of this.onFrameCbs) cb(Math.min(0.1, dt), performance.now() / 1000)
     this.placeCamera()
     this.placeMarkers()
-    this.renderer.render(this.scene, this.camera)
     if (this.diagram) this.drawDiagram()
     // Frames drawn, for anything waiting on the study to have settled (captures, checks).
     this.root.dataset.frames = String(++this.frames)
@@ -424,13 +419,12 @@ export class Theatre {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    this.ro.disconnect(); this.io.disconnect()
-    void this.renderer.setAnimationLoop(null)
+    this.ro.disconnect()
+    if (this.slot) this.opts.shared.remove(this.slot)
     this.ground.geometry.dispose(); (this.ground.material as THREE.Material).dispose()
     for (const m of this.markers) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
     this.sun.dispose()
     this.scene.clear()
-    this.renderer.dispose()
     this.root.remove()
   }
 }

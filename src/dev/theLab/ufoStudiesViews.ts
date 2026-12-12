@@ -126,9 +126,22 @@ export class UfoViews {
 
   /** Build every pipeline an object needs, against the scene it will join, before it shows. */
   async prepare(object: THREE.Object3D, view: View): Promise<void> {
-    await this.ready
-    if (this.disposed) return
-    await this.renderer.compileAsync(object, view.camera, view.scene)
+    await this.compile(object, view.camera, view.scene)
+  }
+
+  private compiling: Promise<unknown> = Promise.resolve()
+  /**
+   * Compile on the shared renderer, one at a time. `compileAsync` keeps its state on the
+   * renderer, so two at once (the page and a study, or two studies) break each other.
+   */
+  compile(object: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene): Promise<void> {
+    const run = this.compiling.then(async () => {
+      await this.ready
+      if (this.disposed) return
+      await this.renderer.compileAsync(object, camera, scene)
+    })
+    this.compiling = run.catch(() => {})
+    return run
   }
 
   private draw() {

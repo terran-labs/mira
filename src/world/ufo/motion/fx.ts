@@ -22,6 +22,15 @@ export type UFloat = ReturnType<typeof uFloat>
 export type UVec3 = ReturnType<typeof uVec3>
 export type UColor = ReturnType<typeof uColor>
 
+/**
+ * Added light skips fog: fog would pull the quad's zero-light corners towards the fog colour and
+ * draw a faint square around every glow (the craft halos had the same fault).
+ */
+function addedLight<M extends THREE.NodeMaterial>(m: M): M {
+  m.fog = false
+  return m
+}
+
 function instancedQuad(count: number, seed: number): THREE.InstancedBufferGeometry {
   const plane = new THREE.PlaneGeometry(1, 1)
   const g = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
@@ -39,7 +48,7 @@ export class Seam {
   readonly sprite: THREE.Sprite
   readonly level: UFloat = uFloat(0)
   constructor(tint = 0xdff1ff) {
-    const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+    const m = addedLight(new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }))
     const p = uv().sub(0.5).mul(2)
     // Narrow across, long along, with a bright waist: a crack of light, soft at every edge.
     const across = exp(p.x.mul(p.x).mul(-60))
@@ -72,7 +81,7 @@ export class Motes {
   constructor(count = 260, tint = 0xfff0d2) {
     const g = instancedQuad(count, 0xc0de)
     const s = attribute('fxSeed', 'vec4')
-    const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+    const m = addedLight(new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }))
     const theta = s.x.mul(Math.PI * 2), z = s.y.mul(2).sub(1)
     const ring = float(1).sub(z.mul(z)).sqrt()
     const dir = vec3(cos(theta).mul(ring), z, sin(theta).mul(ring))
@@ -122,6 +131,8 @@ export class Wisps {
     const g = instancedQuad(count, mode === 'ring' ? 0x51 : mode === 'spill' ? 0x52 : 0x53)
     const s = attribute('fxSeed', 'vec4')
     const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending })
+    // Mist fogs like the air around it; added dust and spray do not (see addedLight).
+    if (additive) addedLight(m)
     const ang = s.x.mul(Math.PI * 2)
     let pos, size, fade
     if (mode === 'ring') {
@@ -178,7 +189,7 @@ export class Streak {
   constructor(tint = 0xe8f4ff) {
     const g = new THREE.PlaneGeometry(1, 1)
     g.translate(0, 0.5, 0)
-    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
+    const m = addedLight(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }))
     const p = uv()
     const across = exp(p.x.sub(0.5).mul(p.x.sub(0.5)).mul(-40))
     const along = pow(p.y, 0.6).mul(smoothstep(1, 0.92, p.y).mul(0.6).add(0.4))
@@ -222,7 +233,7 @@ export class BeamLight {
     const geo = new THREE.CylinderGeometry(1, 1, 1, 64, 24, true)
     geo.translate(0, -0.5, 0)
     // Top radius is the emitter's, bottom the ground's: set by scaling the rings per vertex.
-    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
+    const m = addedLight(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }))
     const along = positionLocal.y.negate() // 0 at the emitter, 1 at the ground
     const view = cameraPosition.sub(positionWorld).normalize()
     const facing = abs(normalWorld.dot(view))
@@ -232,10 +243,9 @@ export class BeamLight {
     const ends = smoothstep(0, 0.06, along).mul(float(0.55).add(along.mul(0.45))).mul(float(1).sub(smoothstep(0.96, 1, along)).mul(0.6).add(0.4))
     m.colorNode = color(tint).mul(depth.mul(bands).mul(grain).mul(ends).mul(this.level).mul(0.55))
     m.opacityNode = float(1)
-    m.fog = true
     this.cone = new THREE.Mesh(geo, m)
     this.cone.renderOrder = 4
-    const poolMat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+    const poolMat = addedLight(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }))
     const q = uv().sub(0.5).mul(2)
     const r2 = q.dot(q)
     const ripple = sin(r2.sqrt().mul(18).sub(time.mul(2))).mul(0.12).add(0.88)

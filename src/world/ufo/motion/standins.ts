@@ -1,38 +1,57 @@
 /**
- * Stand-in craft for the motion, behaviour and tractor studies, behind `CraftLike` so swapping
- * in the real generator (branch ufo/craft-lab, `generateCraft`) is one line: `setCraftFactory`.
- * Deliberately plain shapes: a saucer, an orb of light, a pyramid, a tall curved shell, a
- * capsule and lights in formation. They exist to show motion, not to be looked at.
- *
- * Each implements the two optional hooks the studies use for materialising: `setPresence`
- * (presence, a noise dissolve and extra glow, all TSL uniforms, no rebuild) and
- * `setLightLevels`.
+ * The craft the motion, behaviour and tractor studies show. On the UFO Studies page they are
+ * real generated craft: the page installs `generateCraft` through `setCraftFactory`
+ * (src/dev/theLab/ufoStudiesCraft.ts). Without it, plain stand-in shapes keep the studies
+ * working: a saucer, an orb of light, a pyramid, a tall curved shell, a capsule and lights in
+ * formation, each with the same hooks as a Craft (presence, dissolve and glow as TSL uniforms,
+ * light levels, formation).
  */
 import * as THREE from 'three/webgpu'
 import { abs, cameraPosition, color, exp, float, mx_noise_float, normalWorld, positionLocal, positionWorld, pow, smoothstep, uniform, uv } from 'three/tsl'
-import type { CraftAnchors, CraftClassId, CraftLight, CraftLike, Vec3 } from './contract'
+import type { CraftAnchors, CraftClassId, CraftLight, CraftLike, CraftStyleId, Vec3 } from './contract'
 import { formationSlots } from '../encounter/behaviours'
 import type { UFloat } from './fx'
 
-export type StandInId = 'saucer' | 'orb' | 'pyramid' | 'monolith' | 'capsule' | 'formation'
-export const STAND_IN_IDS: readonly StandInId[] = ['saucer', 'orb', 'pyramid', 'monolith', 'capsule', 'formation']
-export const STAND_IN_LABELS: Record<StandInId, string> = {
-  saucer: 'Saucer (18 m)', orb: 'Orb of light (3 m)', pyramid: 'Pyramid (60 m)', monolith: 'Monolith shell (320 m)',
-  capsule: 'Capsule (12 m)', formation: 'Lights in formation',
+/**
+ * The craft a study can show, by the generator's own class names (src/world/ufo/craft/types.ts).
+ * Each names a class, a form, a size and a style; `ufoStudiesCraft.ts` on the page builds the
+ * real craft from this, and `makeStandIn` draws the nearest plain shape when it is absent.
+ */
+export const CRAFT_CHOICES = {
+  orb: { classId: 'orb', form: 'single', scale: 3, style: 'pure-light', label: 'Orb of light (3 m)' },
+  formation: { classId: 'orb', form: 'formation', scale: 40, style: 'pure-light', label: 'Lights in formation (40 m)' },
+  saucer: { classId: 'saucer', form: 'domed', scale: 18, style: 'pearl-liquid-metal', label: 'Saucer, domed (18 m)' },
+  lens: { classId: 'lens', form: 'gimbal', scale: 20, style: 'pearl-liquid-metal', label: 'Lens with halo, the Gimbal shape (20 m)' },
+  capsule: { classId: 'capsule', form: 'tic-tac', scale: 12, style: 'pearl-liquid-metal', label: 'Capsule, the Tic Tac (12 m)' },
+  'cube-sphere': { classId: 'cube-sphere', form: 'cube-sphere', scale: 8, style: 'obsidian-mirror', label: 'Cube in a sphere (8 m)' },
+  jellyfish: { classId: 'jellyfish', form: 'bell', scale: 14, style: 'veiled-glass', label: 'Jellyfish (14 m)' },
+  triangle: { classId: 'triangle', form: 'black-triangle', scale: 60, style: 'obsidian-mirror', label: 'Black triangle (60 m)' },
+  pyramid: { classId: 'pyramid', form: 'square', scale: 60, style: 'weathered-stone', label: 'Pyramid (60 m)' },
+  cigar: { classId: 'cigar', form: 'cigar', scale: 80, style: 'pearl-liquid-metal', label: 'Cigar (80 m)' },
+  corona: { classId: 'corona', form: 'ring', scale: 300, style: 'obsidian-mirror', label: 'Corona ring (300 m)' },
+  monolith: { classId: 'monolith', form: 'seed', scale: 320, style: 'weathered-stone', label: 'Monolith shell (320 m)' },
+  cloudship: { classId: 'cloudship', form: 'cloudship', scale: 900, style: 'obsidian-mirror', label: 'Cloud ship (900 m)' },
+} as const satisfies Record<string, { classId: CraftClassId; form: string; scale: number; style: CraftStyleId; label: string }>
+
+export type StandInId = keyof typeof CRAFT_CHOICES
+export const STAND_IN_IDS = Object.keys(CRAFT_CHOICES) as StandInId[]
+export const STAND_IN_LABELS = Object.fromEntries(STAND_IN_IDS.map(id => [id, CRAFT_CHOICES[id].label])) as Record<StandInId, string>
+
+/** The plain shape drawn for each choice when the generator is absent. */
+type Shape = 'saucer' | 'orb' | 'pyramid' | 'monolith' | 'capsule' | 'formation'
+const SHAPE_OF: Record<StandInId, Shape> = {
+  orb: 'orb', formation: 'formation', saucer: 'saucer', lens: 'saucer', capsule: 'capsule', 'cube-sphere': 'orb', jellyfish: 'orb',
+  triangle: 'pyramid', pyramid: 'pyramid', cigar: 'capsule', corona: 'monolith', monolith: 'monolith', cloudship: 'monolith',
 }
-const CLASS_OF: Record<StandInId, CraftClassId> = { saucer: 'saucer', orb: 'orb', pyramid: 'pyramid', monolith: 'monolith', capsule: 'capsule', formation: 'orb' }
-const SCALE_OF: Record<StandInId, number> = { saucer: 18, orb: 3, pyramid: 60, monolith: 320, capsule: 12, formation: 40 }
 
 export interface StandIn extends CraftLike {
   readonly id: StandInId
   readonly form: string
-  /** Formation members' offsets, metres, for craft made of lights in formation. */
-  setFormation?(morph: number): void
 }
 
 export type CraftFactory = (id: StandInId, seed: number) => StandIn
 let factory: CraftFactory = (id, seed) => makeStandIn(id, seed)
-/** Swap the craft every study draws (the join with ufo/craft-lab replaces the stand-ins here). */
+/** Swap the craft every study draws: the UFO Studies page installs the real generator here. */
 export function setCraftFactory(f: CraftFactory): void { factory = f }
 export function makeCraft(id: StandInId, seed: number): StandIn { return factory(id, seed) }
 
@@ -67,7 +86,8 @@ function haloMaterial(tint: number, level: UFloat, presence: UFloat): THREE.Spri
   const halo = exp(r2.mul(-4.5)).mul(0.45)
   m.colorNode = color(tint).mul(core.add(halo)).mul(level).mul(presence)
   m.opacityNode = float(1)
-  m.fog = true
+  // Added light: fog would tint the zero-light corners of the quad and draw a faint square.
+  m.fog = false
   return m
 }
 
@@ -108,12 +128,12 @@ function finish(id: StandInId, seed: number, group: THREE.Group, anchors: CraftA
     if (Array.isArray(mat)) mat.forEach(m => mats.add(m)); else if (mat) mats.add(mat)
   })
   return {
-    id, form: id === 'formation' ? 'formation' : id, classId: CLASS_OF[id], seed, scale: SCALE_OF[id], object: group, anchors,
+    id, form: CRAFT_CHOICES[id].form, classId: CRAFT_CHOICES[id].classId, seed, scale: SCALE_OF[SHAPE_OF[id]], object: group, anchors,
     update: dt => extra.update?.(dt),
     dispose: () => { for (const g of geos) g.dispose(); for (const m of mats) m.dispose(); extra.dispose?.() },
     setPresence(presence, dissolve, glow) { u.presence.value = presence; u.dissolve.value = dissolve; u.glow.value = glow },
     setLightLevels: levels => lights.set(levels),
-    setFormation: extra.formation,
+    setFormation: extra.formation ?? (() => {}),
   }
 }
 
@@ -121,12 +141,14 @@ function lathe(profile: [number, number][], segments = 64): THREE.LatheGeometry 
   return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), segments)
 }
 
+const SCALE_OF: Record<Shape, number> = { saucer: 18, orb: 3, pyramid: 60, monolith: 320, capsule: 12, formation: 40 }
+
 export function makeStandIn(id: StandInId, seed: number): StandIn {
   const group = new THREE.Group()
   group.name = 'ufo-standin-' + id
   const u = presenceUniforms()
   const warm: Vec3 = [1, 0.86, 0.66], cool: Vec3 = [0.7, 0.86, 1]
-  switch (id) {
+  switch (SHAPE_OF[id]) {
     case 'saucer': {
       // A lenticular disc with a low dome, rim lights and one brighter "front" light.
       const R = 9

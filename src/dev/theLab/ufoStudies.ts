@@ -386,7 +386,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     mountBox.append(card)
     bodies.set(s.slot, card.querySelector<HTMLElement>('.ufo-mount-body')!)
   }
-  const ctx: UfoLabContext = { signal, query, portal, save: (k, v) => save('u.' + k, v) }
+  const ctx: UfoLabContext = { signal, query, portal, views, save: (k, v) => save('u.' + k, v) }
   const disposers: (() => void)[] = []
   signal.addEventListener('abort', () => { for (const d of disposers.splice(0)) { try { d() } catch (e) { console.error(e) } } }, { once: true })
   void (async () => {

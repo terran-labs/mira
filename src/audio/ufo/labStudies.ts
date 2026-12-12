@@ -47,21 +47,26 @@ function mountSound(container: HTMLElement, ctx: UfoLabContext): () => void {
   state.size = SIZES[state.family]
   const sound = new UfoSound()
   container.replaceChildren()
+  container.classList.add('ufo-study-host')
   const root = document.createElement('div')
   root.className = 'ufo-study ready'
+  // The card carries the title. The readout sits under the drawing, where it can wrap.
   root.innerHTML = `
-    <div class="ufo-stage" style="background:#1d1c1a">
-      <canvas aria-label="Where the craft is relative to the listener, and what the voices sound like"></canvas>
-      <div class="ufo-title"><small>UFO Studies · sound</small><h3>Sound</h3><p class="ufo-caption"></p></div>
+    <div class="ufo-left">
+      <div class="ufo-stage" style="background:#1d1c1a;height:min(44svh,380px)">
+        <canvas aria-label="Where the craft is relative to the listener, and what the voices sound like"></canvas>
+      </div>
+      <p class="ufo-readout" aria-live="off"></p>
+      <p class="ufo-caption"></p>
     </div>
     <div class="ufo-bench"></div>`
   container.append(root)
   const canvas = root.querySelector('canvas')!
   canvas.style.opacity = '1'
+  const readout = root.querySelector<HTMLElement>('.ufo-readout')!
   const caption = root.querySelector('.ufo-caption')!
   caption.textContent = 'Every sound here is synthesised as it plays. The record has almost none to go on, so silence carries as much as any voice.'
   const b = root.querySelector<HTMLElement>('.ufo-bench')!
-  const head = document.createElement('h4'); head.textContent = 'Sound'; b.append(head)
 
   const f0 = fieldset(b, 'Listen')
   const start = button(f0, 'Start sound', () => {
@@ -152,8 +157,8 @@ function mountSound(container: HTMLElement, ctx: UfoLabContext): () => void {
     const glow = g.createRadialGradient(cx, cy, 0, cx, cy, r * 2.4)
     glow.addColorStop(0, `rgba(255,240,214,${0.25 + 0.75 * s.gain})`); glow.addColorStop(1, 'rgba(255,240,214,0)')
     g.fillStyle = glow; g.beginPath(); g.arc(cx, cy, r * 2.4, 0, Math.PI * 2); g.fill()
-    g.fillStyle = 'rgba(255,247,233,.85)'; g.font = '12px system-ui, sans-serif'
-    g.fillText(`${Math.round(currentDistance)} m · level ${(20 * Math.log10(Math.max(1e-4, s.gain))).toFixed(0)} dB · air above ${Math.round(s.cutoff)} Hz cut · pitch x${s.doppler.toFixed(3)}`, 14, h - 14)
+    const line = `${Math.round(currentDistance)} m away · level ${(20 * Math.log10(Math.max(1e-4, s.gain))).toFixed(0)} dB · air above ${Math.round(s.cutoff)} Hz cut · pitch ×${s.doppler.toFixed(3)}`
+    if (readout.textContent !== line) readout.textContent = line
     if (analyser) {
       analyser.getByteFrequencyData(spec)
       const bw = w * 0.4, bh = h * 0.16, bx = w - bw - 14, by = 14

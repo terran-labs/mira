@@ -9,7 +9,15 @@
  *
  * Craft come from `generateCraft` in `src/world/ufo/craft/index.ts`; read their anchors from
  * `Craft.anchors` (`src/world/ufo/craft/types.ts`).
+ *
+ * A study that draws in 3D draws through `ctx.views`, the page's one renderer, never its own:
+ * each WebGPU device costs memory and compiles every shared style material again.
  */
+import type { UfoViews } from './ufoStudiesViews'
+
+/** The part of the page's renderer a study uses: its device, its sky reflections and its views. */
+export type UfoLabViews = Pick<UfoViews, 'renderer' | 'environment' | 'add' | 'remove' | 'compile'>
+
 export interface UfoLabContext {
   /** Aborted when the page closes. The returned dispose function is still called. */
   readonly signal: AbortSignal
@@ -19,6 +27,8 @@ export interface UfoLabContext {
   save(key: string, value: string): void
   /** True when the lab is shown inside the game's Forge portal. */
   readonly portal: boolean
+  /** The page's shared renderer, already initialised. */
+  readonly views: UfoLabViews
 }
 
 export type UfoLabMount = (container: HTMLElement, ctx: UfoLabContext) => () => void
