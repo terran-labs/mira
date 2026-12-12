@@ -387,7 +387,12 @@ export function orbitLayout(bodies: readonly OrbitBody[], time: number, canonica
 }
 
 export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
-  type Path = Omit<OrbitPlace, 'position'> & { positionAt(time: number): Vec }
+  /**
+   * `orbitTime`, when given, places the planets round the Sun at that time while a moon's month
+   * still runs on `time`: the world's sky holds the planets at its season (dayCycle.ts,
+   * seasonOrbitTime) and its moons keep going round. The lobby passes one time for both.
+   */
+  type Path = Omit<OrbitPlace, 'position'> & { positionAt(time: number, orbitTime?: number): Vec }
   const count = Math.min(MAX, bodies.length), places: Path[] = new Array(count)
   const parentOf = (i: number) => {
     const id = bodies[i].parent
@@ -424,8 +429,8 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
     // turns, which is the same number and exact, so the pattern closes on itself.
     const rate = chain ? outerRate * chain.turns[lane] / chain.turns[outer] : RATE * Math.pow(INNER / orbit, 1.5)
     const begins = chain ? chain.phases[lane] * Math.PI * 2 : 0.9 + lane * 2.399963
-    const positionAt = (time: number) => {
-      const mean = begins + time * rate
+    const positionAt = (time: number, orbitTime = time) => {
+      const mean = begins + orbitTime * rate
       const r = orbit * (1 - e * e) / (1 + e * Math.cos(mean - shape.perihelion))
       return turnAbout([Math.cos(mean) * r, 0, Math.sin(mean) * r], node, shape.inclination)
     }
@@ -436,8 +441,8 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false) {
       // A moon's month: quick enough to watch it go round, slow enough to stay calm.
       const tilt = (8 + k * 5) * Math.PI / 180
       const axis: Vec = [Math.cos(shape.node + 1), 0, Math.sin(shape.node + 1)]
-      places[moon] = { radius: mr, orbit, reach, parent: index, positionAt(time) {
-        const p = positionAt(time)
+      places[moon] = { radius: mr, orbit, reach, parent: index, positionAt(time, orbitTime = time) {
+        const p = positionAt(orbitTime)
         const period = planetDayLength(bodies[moon].id?.split('~')[0] ?? 'moon')
         const phaseOfOrbit = (time % period) * 2 * Math.PI / period
         if (lunarLock.value) {
