@@ -232,6 +232,8 @@ export abstract class Vehicle implements System {
   /** Vertical airspeed through a vent, used by wing flight in the air mass frame. */
   thermalAirspeed = 0
   readonly wind = new THREE.Vector3()
+  /** True while the vehicle's engines can give no thrust (the Jet under a liquid): its thrust is not heard. */
+  get thrustMuted(): boolean { return false }
   /** Display name and stable id, set by whoever spawns it. */
   id = ''
   name = ''

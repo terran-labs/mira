@@ -129,13 +129,15 @@ describe('the sky from the ground up', () => {
 })
 
 describe('the upper air\'s daylight hold (issue 556)', () => {
+  // The hold is a beta preview (production has it off), so it is held to the release it ships with there.
+  const HOLD_TO = skyUpperDaylightTo.def.betaDefault ?? skyUpperDaylightTo.def.default
   // A morning sun 12 degrees up, the sight line level and 40 degrees round from it: the weekly video's sunrise climb.
   const sun: Vec3 = [Math.cos(0.21), Math.sin(0.21), 0]
   const level: Vec3 = [Math.cos(0.7), 0, Math.sin(0.7)]
   const FROM = skyUpperDaylightFrom.def.default
   const held = (strength: number) => {
     const p = atmoFor('alpine')
-    p.atmo.daylight = { strength, from: FROM, to: skyUpperDaylightTo.def.default }
+    p.atmo.daylight = { strength, from: FROM, to: HOLD_TO }
     return p
   }
 
@@ -152,7 +154,7 @@ describe('the upper air\'s daylight hold (issue 556)', () => {
     const p = held(1), H = p.atmo.shape.height
     const zenith: Vec3 = [0, 1, 0]
     const atFrom = lum(p, level, FROM * H, sun), zenithAtFrom = lum(p, zenith, FROM * H, sun)
-    for (const share of [0.5, 0.6, 0.7]) {
+    for (const share of [(FROM + HOLD_TO) / 2, HOLD_TO - 0.05, HOLD_TO - 0.01]) {
       expect(lum(p, level, share * H, sun)).toBeGreaterThan(atFrom * 0.9)
       // Looking straight up too: the film's report of a near black zenith at 500 m.
       expect(lum(p, zenith, share * H, sun)).toBeGreaterThan(zenithAtFrom * 0.75)
@@ -171,7 +173,7 @@ describe('the upper air\'s daylight hold (issue 556)', () => {
   it('lets the day\'s stars back as the held zenith goes black near the top of the air, without a step (issue 645)', () => {
     // Bug caught: the stars were hidden whenever the hold lifted, so near the top of the air, where the
     // held sky is already black, the zenith showed neither day nor stars.
-    const p = held(1), H = p.atmo.shape.height, TO = skyUpperDaylightTo.def.default
+    const p = held(1), H = p.atmo.shape.height, TO = HOLD_TO
     const zenith: Vec3 = [0, 1, 0]
     const from = skyUpperDaylightStarsFrom.def.default, to = skyUpperDaylightStarsTo.def.default
     const stars = (altitude: number) => upperDaylightStars(airAt(altitude, p.atmo.shape), upperDaylightLift(altitude, H, 1, FROM, TO), from, to)
@@ -190,6 +192,24 @@ describe('the upper air\'s daylight hold (issue 556)', () => {
       if (lum(p, zenith, altitude, sun) < zenithAtFrom * 0.05) { sawBlack = true; expect(now, `${altitude} m`).toBeGreaterThan(0.5) }
     }
     expect(sawBlack).toBe(true)
+  })
+
+  it('lets go evenly in log light from the release to the top of the air (issue 649)', () => {
+    // Bug caught: the release put most of the sky's fall to black into a few tens of metres near its middle,
+    // a snap on a climb ("extremely smooth and gradual", the owner). The held zenith's log light must fall
+    // by the same amount for each metre climbed through the release, and never step.
+    const p = held(1), H = p.atmo.shape.height, TO = HOLD_TO
+    const logHeld = (altitude: number) => Math.log(Math.min(1, airAt(altitude, p.atmo.shape) * Math.exp(upperDaylightLift(altitude, H, 1, FROM, TO))))
+    const start = TO * H, step = 2
+    const rate = (logHeld(H) - logHeld(start)) / (H - start)
+    expect(rate).toBeLessThan(0)
+    for (let altitude = start; altitude + step <= H; altitude += step) {
+      const local = (logHeld(altitude + step) - logHeld(altitude)) / step
+      expect(local, `${altitude} m`).toBeCloseTo(rate, 9)
+    }
+    // Continuous where the release starts and at the top.
+    expect(Math.abs(logHeld(start + 1e-6) - logHeld(start - 1e-6))).toBeLessThan(1e-5)
+    expect(Math.abs(logHeld(H + 1e-6) - logHeld(H - 1e-6))).toBeLessThan(1e-5)
   })
 
   it('leaves the limb the brightest air in view', () => {

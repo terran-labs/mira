@@ -311,27 +311,28 @@ fn bankDepthF16(
   if (hasCoast) { coastSum = f16(atCam.x + atPixel.x); }
   var valleySum : f32 = 0.0;
   if (hasValley) {
-    if (atCam.y > 0.0001) { valleySum += atCam.y * bankProfileF16(lo, hi, sea + atCam.z, invValleySoft); }
-    if (atPixel.y > 0.0001) { valleySum += atPixel.y * bankProfileF16(lo, hi, sea + atPixel.z, invValleySoft); }
+    if (atCam.y > 0.0) { valleySum += atCam.y * bankProfileF16(lo, hi, sea + atCam.z, invValleySoft); }
+    if (atPixel.y > 0.0) { valleySum += atPixel.y * bankProfileF16(lo, hi, sea + atPixel.z, invValleySoft); }
   }
   var bridgeSum : f32 = 0.0;
   if (hasBridge) {
-    if (bridgeAtCam > 0.0001) { bridgeSum += bridgeAtCam * bankProfileF16(lo, hi, sea + atCam.z, invBridgeReach); }
-    if (atPixel.w > 0.0001) { bridgeSum += atPixel.w * bankProfileF16(lo, hi, sea + atPixel.z, invBridgeReach); }
+    if (bridgeAtCam > 0.0) { bridgeSum += bridgeAtCam * bankProfileF16(lo, hi, sea + atCam.z, invBridgeReach); }
+    if (atPixel.w > 0.0) { bridgeSum += atPixel.w * bankProfileF16(lo, hi, sea + atPixel.z, invBridgeReach); }
   }
   var invParts : f32 = 0.5;
   if (hasMid > 0.5) {
     if (hasCoast) { coastSum += f16(mid.x * 4.0); }
-    if (hasValley && mid.y > 0.0001) { valleySum += mid.y * bankProfileF16(lo, hi, sea + mid.z, invValleySoft) * 4.0; }
-    if (hasBridge && mid.w > 0.0001) { bridgeSum += mid.w * bankProfileF16(lo, hi, sea + mid.z, invBridgeReach) * 4.0; }
+    if (hasValley && mid.y > 0.0) { valleySum += mid.y * bankProfileF16(lo, hi, sea + mid.z, invValleySoft) * 4.0; }
+    if (hasBridge && mid.w > 0.0) { bridgeSum += mid.w * bankProfileF16(lo, hi, sea + mid.z, invBridgeReach) * 4.0; }
     invParts = 0.16666667;
   }
   var coast : f32 = 0.0;
-  if (hasCoast && coastSum > 0.0001h) {
+  if (hasCoast && coastSum > 0.0h) {
     coast = f32(coastSum) * invParts * weights.x * bankProfileF16(lo, hi, sea, invCoastSoft);
   }
   let total = coast + valleySum * invParts * weights.y + bridgeSum * invParts * bridgeWeight;
-  if (total <= 0.00001) { return 0.0; }
+  // Skip empty air. A density epsilon here becomes visible when multiplied by a long ray.
+  if (total <= 0.0) { return 0.0; }
   let raw = min(rayL * total, ${FOG_BANK_TAU_MAX.toFixed(1)});
   if (isOpen > 0.5 || unifiedOn > 0.5) { return raw; }
   let bankTop = sea + max(bankHeight, max(atPixel.z, atCam.z));
@@ -426,7 +427,7 @@ export interface FogLayerValues {
   hazeFactor: N
   skyHorizonColor: N
   dist: N
-  hasAir: N
+  veilLimit: N
   bankColor: N
   bankFactor: N
   hasBanks: boolean
@@ -635,44 +636,44 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         const lo = min(cam.y, y).toVar() as N, hi = max(cam.y, y).toVar() as N
         const invValleySoft = invValleyFalloff as N
         const profile = (top: N, invSoft: N): N => callBankProfile(lo, hi, top, invSoft) as N
-        const hasCoast = banks.weights.x.greaterThan(0.0001).toVar()
-        const hasValley = banks.weights.y.greaterThan(0.0001).toVar()
+        const hasCoast = banks.weights.x.greaterThan(0).toVar()
+        const hasValley = banks.weights.y.greaterThan(0).toVar()
         const coastSum = float(0).toVar() as N
         If(hasCoast, () => {
           coastSum.assign(banks.atCamera.x.add(atPixel.r))
         })
         const valleySum = float(0).toVar() as N
         If(hasValley, () => {
-          If(banks.atCamera.y.greaterThan(0.0001), () => {
+          If(banks.atCamera.y.greaterThan(0), () => {
             valleySum.addAssign(banks.atCamera.y.mul(profile(sea.add(banks.atCamera.z), invValleySoft)))
           })
-          If(atPixel.g.greaterThan(0.0001), () => {
+          If(atPixel.g.greaterThan(0), () => {
             valleySum.addAssign(atPixel.g.mul(profile(sea.add(atPixel.b), invValleySoft)))
           })
         })
         const hasBridge = bridgeWeight.greaterThan(0.000001).toVar()
         const bridgeSum = float(0).toVar() as N
         If(hasBridge, () => {
-          If(hereBridge.greaterThan(0.0001), () => { bridgeSum.addAssign(hereBridge.mul(profile(sea.add(banks.atCamera.z), invReach))) })
-          If(atPixel.a.greaterThan(0.0001), () => { bridgeSum.addAssign(atPixel.a.mul(profile(sea.add(atPixel.b), invReach))) })
+          If(hereBridge.greaterThan(0), () => { bridgeSum.addAssign(hereBridge.mul(profile(sea.add(banks.atCamera.z), invReach))) })
+          If(atPixel.a.greaterThan(0), () => { bridgeSum.addAssign(atPixel.a.mul(profile(sea.add(atPixel.b), invReach))) })
         })
         const invParts = float(0.5).toVar() as N
         if (!open) If(banks.detail.greaterThan(1.5).and(rayL.greaterThan(28)), () => {
           const mid = mapAtXZ(vec2(cam.x, cam.z).add(pXZ).mul(0.5)).toVar()
           If(hasCoast, () => { coastSum.addAssign(mid.r.mul(4)) })
-          If(hasValley.and(mid.g.greaterThan(0.0001)), () => {
+          If(hasValley.and(mid.g.greaterThan(0)), () => {
             valleySum.addAssign(mid.g.mul(profile(sea.add(mid.b), invValleySoft)).mul(4))
           })
-          If(hasBridge.and(mid.a.greaterThan(0.0001)), () => { bridgeSum.addAssign(mid.a.mul(profile(sea.add(mid.b), invReach)).mul(4)) })
+          If(hasBridge.and(mid.a.greaterThan(0)), () => { bridgeSum.addAssign(mid.a.mul(profile(sea.add(mid.b), invReach)).mul(4)) })
           invParts.assign(1 / 6)
         })
         const coast = float(0).toVar() as N
-        If(hasCoast.and(coastSum.greaterThan(0.0001)), () => {
+        If(hasCoast.and(coastSum.greaterThan(0)), () => {
           coast.assign(coastSum.mul(invParts).mul(banks.weights.x).mul(profile(sea, invCoastSoft)))
         })
         const valley = valleySum.mul(invParts).mul(banks.weights.y)
         const total = coast.add(valley).add(bridgeSum.mul(invParts).mul(bridgeWeight)).toVar() as N
-        If(total.greaterThan(0.00001), () => {
+        If(total.greaterThan(0), () => {
           if (open) {
             out.assign(min(rayL.mul(total), float(FOG_BANK_TAU_MAX)))
           } else {
@@ -708,7 +709,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const tBank = Fn(() => {
     const out = float(1).toVar() as N
     const tb = float(tauBank as N).toVar() as N
-    If(tb.greaterThan(0.0001), () => { out.assign(exp(tb.negate())) })
+    If(tb.greaterThan(0), () => { out.assign(exp(tb.negate())) })
     return out
   })().toVar() as N
   // Aerial perspective from the planet's own air (weather.aerialScattering, sky/aerialPerspective.ts):
@@ -829,7 +830,12 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const hRes = callHazeTransmittance(distL, y, sea, density, invHeight, uniformDensity, planetary, aerialDensity, ah, camU, weights).toVar() as N
     const tG = hRes.xyz as N
     const aShare = hRes.w as N
-    const hasH = tG.x.add(tG.y).add(tG.z).lessThan(2.9999).toVar() as N
+    const hazeAmount = float(3).sub(tG.x.add(tG.y).add(tG.z)).toVar() as N
+    const hasH = hazeAmount.greaterThan(0).toVar() as N
+    // When height haze is the only air, it bounds the veil's opacity. Even far away,
+    // a barely visible haze tail cannot introduce a visible veil edge.
+    const hazeLimit = max(hazeAmount.div(3), float(0))
+    const veilLimit = sun ? select(aerialOn, float(1), hazeLimit) : hazeLimit
     const dir = vec3(0, 1, 0).toVar() as N
     const placeVal = (sun?.placeFn ? float(1) : (sun?.place ?? float(1))).toVar() as N
     const hasAir = (sun ? hasH.or(aerialOn) : hasH).toVar() as N
@@ -873,16 +879,16 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
     }
     if (!banks) {
-      return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, hasAir, bankColor: fCol, bankFactor: float(0), hasBanks: false }
+      return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, veilLimit, bankColor: fCol, bankFactor: float(0), hasBanks: false }
     }
     const tB = float(1).toVar() as N
     const tb = (at && pointBankDepth ? pointBankDepth((at.world as N).xz, y, distL) : evalBankDepth!(distL)).toVar() as N
-    If(tb.greaterThan(0.0001), () => { tB.assign(exp(tb.negate())) })
+    If(tb.greaterThan(0), () => { tB.assign(exp(tb.negate())) })
     const bFac = float(1).sub(tB).toVar() as N
     const bCol = bankColorIsUniform
       ? bankColor
       : mix(vec3(dot(fCol, vec3(0.2126, 0.7152, 0.0722))), fCol, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow)
-    return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, hasAir, bankColor: bCol, bankFactor: bFac, hasBanks: true }
+    return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, veilLimit, bankColor: bCol, bankFactor: bFac, hasBanks: true }
   }
 
   const evalInScope = (): FogLayerValues => evalAt()
@@ -926,8 +932,11 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     {
       const L = evalAt(at)
       const py = (at ? (at.world as N).y : surfaceHeight) as N
-      const lowDamp = float(1).sub(horizonTerrainUniform.w)
-      const a = clamp(L.hazeFactor.mul(lowDamp), vec3(0), vec3(1)).toVar()
+      // The foreground haze reduction belongs to the horizon treatment. Keep the
+      // full height haze when looking down into it, over land and water alike.
+      const horizonShare = veilGrazingNode(cam.y.sub(py), L.dist).toVar()
+      const hazeKeep = float(1).sub(horizonTerrainUniform.w.mul(horizonShare))
+      const a = clamp(L.hazeFactor.mul(hazeKeep), vec3(0), vec3(1)).toVar()
       transmit.assign(vec3(1).sub(a))
       inscatter.assign(L.hazeColor.mul(a))
       // The open-water horizon (the owner, 11 December 2026: "I love how it looks ... when it's just
@@ -946,13 +955,14 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       transmit.assign(mix(transmit, vec3(1).sub(hF), melt))
       inscatter.assign(mix(inscatter, target.mul(hF), melt))
       const aerialDens = horizonTerrainUniform.y
-      If(aerialDens.greaterThan(1e-6).and(L.hasAir), () => {
+      const veilLimit = L.veilLimit.toVar()
+      If(aerialDens.greaterThan(0).and(veilLimit.greaterThan(0)), () => {
         const dEff = max(L.dist.sub(horizonTerrainUniform.x), float(0)).toVar()
-        If(dEff.greaterThan(0.001), () => {
+        If(dEff.greaterThan(0), () => {
           const altFactor = exp(max(py.sub(sea), float(0)).mul(float(HORIZON_BALANCED_A.terrainAerialInvH)).negate())
           const tauAerial = dEff.mul(aerialDens).mul(altFactor.mul(0.35).add(0.65))
-          const veil = min(float(1).sub(exp(tauAerial.negate())), horizonTerrainUniform.z)
-            .mul(veilGrazingNode(cam.y.sub(py), L.dist))
+          const veil = min(float(1).sub(exp(tauAerial.negate())), min(horizonTerrainUniform.z, veilLimit))
+            .mul(horizonShare)
           transmit.mulAssign(float(1).sub(veil))
           inscatter.assign(mix(inscatter, L.skyHorizonColor, veil))
         })

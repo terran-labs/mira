@@ -8,11 +8,13 @@ import type { Terrain } from '../../src/world/Terrain'
 import { applyPlanet } from '../../src/world/planets'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 
+// Bug: the orbital starfield or the Milky Way switched off by default on either channel. Their
+// strengths are tuned by feel (issue 613), so only "on" is held, not a number.
 it('defaults orbital stars and Milky Way on in both production and beta', () => {
-  for (const setting of [skyOrbitalStars, skyMilkyWay, skyOrbitalStarBoost]) {
-    const expected = setting === skyOrbitalStarBoost ? 2.2 : 1
-    expect(defaultForChannel(setting.def, 'production')).toBe(expected)
-    expect(defaultForChannel(setting.def, 'beta')).toBe(expected)
+  for (const channel of ['production', 'beta'] as const) {
+    expect(defaultForChannel(skyOrbitalStars.def, channel)).toBe(1)
+    expect(defaultForChannel(skyOrbitalStarBoost.def, channel)).toBeGreaterThan(0)
+    expect(defaultForChannel(skyMilkyWay.def, channel)).toBeGreaterThan(0)
   }
 })
 
@@ -32,7 +34,7 @@ it('follows the camera out of the air, respects darkness and restores the origin
   try {
     applyPlanet('desert', 4, { timeOfDay: 12 })
     params.applySnapshot({ 'sun.dayLength': 0, 'sky.lobbyCelestial': 0, 'sky.planetaryAtmo': 1,
-      'world.atmosphere': 1, 'sky.orbitalStars': 1, 'sky.milkyWay': 1, 'sky.orbitalStarBoost': 2.2 })
+      'world.atmosphere': 1, 'sky.orbitalStars': 1, 'sky.milkyWay': 1, 'sky.orbitalStarBoost': skyOrbitalStarBoost.def.default })
     let previous = sample(2)
     expect(sky.starBrightness.value).toBe(0)
     expect(sky.daylightStarGain.value).toBe(0)
@@ -44,7 +46,7 @@ it('follows the camera out of the air, respects darkness and restores the origin
       previous = next
     }
     expect(sky.daylightStarGain.value).toBeGreaterThan(0)
-    expect(sky.orbitalStarBoost.value).toBe(2.2)
+    expect(sky.orbitalStarBoost.value).toBe(skyOrbitalStarBoost.def.default)
     params.set('sun.timeOfDay', 0)
     sample(2)
     expect(sky.starBrightness.value).toBeGreaterThan(0)

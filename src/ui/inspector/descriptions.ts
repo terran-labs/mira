@@ -9,6 +9,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'camera.rideCentreClear': 'In ride view, how see-through your own vehicle is where it sits in the middle of the picture, so you can see the road ahead through it. It eases to the edge setting toward the sides.',
   'camera.rideEdgeClear': 'In ride view, how see-through your own vehicle is at the edges of the picture. Keep it low to see the vehicle around you while the middle stays clear.',
   'camera.rideVehicleVisibility': 'How much of your own vehicle shows in ride view. Lower it and the body fades evenly; below 50% a thin outline of its edges takes over; at 0 it is gone. Each vehicle remembers its own value.',
+  'sky.milkyWay': 'How bright the Milky Way is across the sky: on the ground at night, at altitude and from orbit. 0 hides it, 1 is its full original glow. The stars stay either way.',
+  'sky.milkyWayAltitude': 'How much brighter the Milky Way grows as you climb out of the air. 1 is the full rise, about four times brighter above the clouds than on the ground; 0 keeps it as dim as it is from the ground at every height.',
   'world.seed': 'The number the whole planet grows from. The same seed and settings always make the same world, on every device.',
   'world.gravity': 'How hard the planet pulls. Lower it and vehicles float over jumps; raise it and they hug the ground.',
   'world.lavaAltitude': 'How high the sea stands. Raise it and the coast floods; lower it and more land appears.',
@@ -24,7 +26,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'terrain.volcanoRadius': 'How wide the mountain at the centre is, in metres on a medium planet, scaled with the planet\'s size.',
   'terrain.calderaSize': 'The radius of the crater at the summit, in metres on a medium planet, scaled with the planet\'s size.',
   'terrain.treeCover': 'How much of the land is wooded.',
-  'sun.timeOfDay': 'The hour on this world. The sun, shadows, sky colour and fog all follow it.',
+  'sun.timeOfDay': 'The planet\'s hour, as UTC; your local time below it is that hour where you stand on the round planet, which the sun, shadows, sky and fog around you follow.',
   'sun.dayLength': 'How long a full day and night lasts. By default it follows the planet\'s distance from the sun: inner worlds spin faster. Stop it to hold the light where it is.',
   'sun.yearDays': 'Seasons. 0 turns seasons off: the sun keeps the same path every day, so an hour always looks the same. Above 0, each planet\'s year lasts this many of its days and the noon sun climbs and sinks with the seasons. Try 360.',
   'sun.tilt': 'How far the noon sun leans from straight overhead, as latitude does on Earth.',
@@ -68,4 +70,10 @@ export const DESCRIPTIONS: Record<string, string> = {
   'hud.glass': 'Choose Liquid or Flat for the interface.',
   'hud.mode': 'Full shows the panels. Driving shows only what you see with the mouse captured. Hidden shows nothing but the world, for pictures. I cycles them; Esc returns to Full.',
   'hud.units': 'Metric shows speed in km/h and heights and distances in metres (the default); imperial shows mph and feet.',
+  // Clouds seen from altitude (issue 646).
+  'post.cloudLayerApproach': 'How gradually the high streaky cloud layers fade away as you fly toward them, in metres. They are gone at their own height and whole this far above or below it, the same going up and coming down, so they never snap in or out.',
+  'post.cloudFromGround': 'How visible all the clouds are while you are low, near the ground. 1 is the normal look; lower makes the sky clearer, higher makes cloud denser.',
+  'post.cloudFromSpace': 'How visible all the clouds are from high up and from orbit. 1 is the normal look. It takes over smoothly as you climb past the highest cloud layer.',
+  'post.cloudSunriseGlow': 'How brightly clouds light up toward a low sun at sunrise and sunset, the warm glow and silver edges you see looking into the sun through cloud. 1 is the normal look, up to 3 for a stronger glow. Clouds under a high sun are unchanged.',
+  'post.cloudLimbRing': 'From high up and from orbit: how much of the low cloud stands round the planet\'s edge as a ring. 0 fades it out at the edge; 1 keeps the whole ring, the look from 10 December.',
 }

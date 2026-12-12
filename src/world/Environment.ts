@@ -8,10 +8,11 @@ import { daylightToHeadlights } from './headlightDaylight'
  * hemisphere ambient and the fog. Sliders write uniforms and plain fields only, so dragging
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
+import { localSolarHour } from './sky/localHour'
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
-import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, starFrame, terminatorLive } from './sky/terminator'
+import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { flashSwitches } from '../core/flashSwitches'
@@ -33,7 +34,7 @@ import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver 
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
-import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
+import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
@@ -43,7 +44,7 @@ import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type CloudSky } from '../fx/post/cloudLook'
-import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
+import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
@@ -869,6 +870,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
     hour = wrapHour(currentHour(now) + surfaceObserver.longitude * RAD_TO_HOURS)
+    // The time slider's "Your local time" (#651) reads this.
+    localSolarHour.value = hour
     const celestial = lobbyCelestial.value > 0
     sky.celestialEnabled.value = Number(celestial)
     let brightest = 0
@@ -1223,10 +1226,15 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
     // Day and night on the round planet: the light each sun height has, for places far round it.
     terminatorLive.on = terminator ? 1 : 0
+    if (!terminator) terminatorLive.lightSpread = 1
     let termBx = 1, termBz = 0
     if (terminator) {
       const tl = terminatorLive
-      tl.camX = camera.x; tl.camZ = camera.z; tl.invR = curveFactor()
+      // Issue 640: the light's falloff spread N times wider near the ground,
+      // eased back to the drawn sphere's own by the top of the air (sky.terminatorScale).
+      const spreadN = terminatorSpread(skyTerminatorScale.value, skyTerminatorScaleFrom.value, atmoLive.altitude, atmo.shape.height)
+      tl.lightSpread = 1 / spreadN
+      tl.camX = camera.x; tl.camZ = camera.z; tl.invR = curveFactor() / spreadN
       tl.softness = skyTerminatorSoftness.value
       tl.sun[0] = sun[0]; tl.sun[1] = sun[1]; tl.sun[2] = sun[2]
       tl.camLight[0] = sunColor.r; tl.camLight[1] = sunColor.g; tl.camLight[2] = sunColor.b
@@ -1273,6 +1281,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       tl.sunClearance = limbClearance(sun[1], atmoLive.altitude, atmo.shape.radius)
       // By day the ground under the camera fills the view and sets the level; over a night side the lit ground further round does.
       tl.gradeHeight = sun[1] + (brightestSunHeight(sun[1], atmoLive.altitude, atmo.shape.radius) - sun[1]) * (1 - atmoLive.air) * (1 - 0.8 * smoothstep(-0.1, 0.3, sun[1])) * 0.6
+      // The sky's own colour keeps the sun's grade while the upper-air hold draws a daylit sky (issue 649).
+      const hold = atmo.daylight
+      tl.skyGradeHeight = skyGradeHeight(sun[1], tl.gradeHeight, hold?.strength ?? 0, skyUpperDaylightSunrise.value, hold?.to ?? 0.8, atmoLive.altitude, atmo.shape.height)
       // The stars turn with the hour and the place, in the frame the sun and the moons are placed in.
       const latitudeDeg = surfaceObserver.latitude * RAD_TO_DEG, azimuth = P.sunAzimuth.value
       if (hour !== lastStarHour || latitudeDeg !== lastStarLatDeg || azimuth !== lastStarAz) {
@@ -1657,6 +1668,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.daylightLift = 0
       aerialLive.on = 0
       terminatorLive.on = 0
+      localSolarHour.value = Number.NaN
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()

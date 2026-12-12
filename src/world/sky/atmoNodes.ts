@@ -8,9 +8,11 @@
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, acos, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
-import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
+import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, LOCAL_SUN, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
+import { lightSpreadU, spreadUp } from './terminatorNodes'
+import { CUTOFF_ANGLE } from './skyMath'
 import { terrainShadeCeiling } from '../weather/terrainShade'
 
 type N = any // TSL node
@@ -371,7 +373,15 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
           const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
           // The table's third channel is the sun's strength over the step's own ground: 1 with the gate off.
           // On night-side orbital steps (stepSun == 0), skip the vec3 exp() and scattering accumulation.
-          const stepSun = mix(float(1.0), toSun.z, localU).toVar() as N
+          // Issue 640: with the light spread (sky.terminatorScale) the step's own
+          // ground light comes from the spread geometry, as the surfaces' and clouds' do.
+          const stepLocal = toSun.z.toVar() as N
+          If(lightSpreadU.lessThan(0.9999), () => {
+            const stepUp = vec3(direction.x.mul(t), rc.add(direction.y.mul(t)), direction.z.mul(t)).mul(invPr)
+            const hStep = clamp(dot(spreadUp(stepUp), sunDir), -1.0, 1.0)
+            stepLocal.assign(max(0.0, float(1.0).sub(exp(float(CUTOFF_ANGLE).sub(acos(hStep)).mul(-LOCAL_SUN.invSteepness)))).mul(LOCAL_SUN.invZenith))
+          })
+          const stepSun = mix(float(1.0), stepLocal, localU).toVar() as N
           // Shafts (sky.limbShafts): the land's shadow and the clouds take their share of this step's sun.
           // Omitted at compile time when sky.limbShafts is off (Minimal/Low/Medium) so 2 texture reads and atan() leave the loop.
           if (includeLimbShafts) If(shaftOn.and(stepSun.greaterThan(1e-4)).and(h.lessThan(shaftActiveTop)), () => {

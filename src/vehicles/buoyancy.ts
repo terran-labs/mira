@@ -1,6 +1,7 @@
 /** Shared water forces. Native controllers and Rapier seabed contacts retain ownership of drive. */
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../shared/params'
+import { jetLiquidBuoyancy, jetLiquidFloat } from '../../shared/jetLiquidParams'
 import type { RAPIER } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 
@@ -45,6 +46,13 @@ export function skipFactors(kind:string):{friction:number;keep:number}{
  skipFactorsScratch.friction=p?p.skipFriction.value:1
  skipFactorsScratch.keep=p?p.skipKeep.value:1
  return skipFactorsScratch
+}
+/**
+ * A vehicle kind's buoyancy over weight in water. The Jet under the float rule (issue 632,
+ * jet.liquidFloat) floats on jet.liquid.buoyancy instead of its neutral water.jet.buoyancy.
+ */
+export function buoyancyOf(kind:string):number{
+ return kind==='jet'&&jetLiquidFloat.value>0?jetLiquidBuoyancy.value:waterProfileOf(kind).buoyancy.value
 }
 /** The planing speed factor for a vehicle kind: its own setting, or 1 for a kind with none. */
 export function planingFactor(kind:string):number{const p=lookupWaterProfile(kind);return p?p.planing.value:1}
@@ -119,7 +127,7 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
    wetInit=true
    const profile=waterProfileOf(kind)
    const mass=known?.mass??body.mass(),g=-world.gravity.y,share=mass/n
-   buoyCoeff=profile.buoyancy.value;buoyScale=buoyCoeff*share*g;bulkShare=bulk*share
+   buoyCoeff=buoyancyOf(kind);buoyScale=buoyCoeff*share*g;bulkShare=bulk*share
    maxDrag=.8/Math.max(dt,.001);linDrag=waterLinearDrag.value;quadDrag=waterQuadraticDrag.value
   }
   flow.x=0;flow.z=0

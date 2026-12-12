@@ -28,6 +28,7 @@
  *    bright as it was. Both are grading, as Preetham's own were.
  */
 import { createDustOptics, type DustOptics } from './marsSky'
+import { spreadSunHeight, terminatorLive } from './terminator'
 import {
   BETA_EPSILON, CUTOFF_ANGLE, MIE_ZENITH_LENGTH, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, TWILIGHT_LEVEL, type RGB, type SkyParams, type Vec3,
   betaM, betaR, clamp, smoothstep, diffuseSkyLevel, glowTint, gradeGlow, lowSunGrade, luminance, nightTint, skyRadianceBase, sunE, twilightAmount, twilightTint,
@@ -59,7 +60,8 @@ export const ATMO_POWER = 1.5
  *
  * Graded, not physical: a thin sight line (under one zenith column) is lit as if the camera were
  * no higher than `from` of the shell, by at most `strength` of the way, and the hold lets go
- * evenly between `to` of the shell and its top, where the sky is the black of space as before.
+ * between `to` of the shell and its top, evenly in log light (issue 649), where the sky is the black of
+ * space as before.
  * Below `from` and above the shell nothing changes. Returned as scale heights of air given back:
  * the ray's column is multiplied by up to e to this power, never past one zenith column, so the
  * limb, whose sight lines cross more than that, is untouched and stays the brightest air in view.
@@ -68,8 +70,15 @@ export function upperDaylightLift(altitude: number, shellHeight: number, strengt
   if (!(strength > 0) || !(shellHeight > 0)) return 0
   const held = Math.max(0, altitude - from * shellHeight)
   if (held === 0) return 0
-  const release = 1 - smoothstep(Math.min(to, 0.999) * shellHeight, shellHeight, altitude)
-  return Math.min(1, strength) * release * held / (shellHeight * RAYLEIGH_SCALE_SHARE)
+  const scale = shellHeight * RAYLEIGH_SCALE_SHARE, k = Math.min(1, strength)
+  const start = Math.max(from, Math.min(to, 0.999)) * shellHeight
+  if (altitude <= start) return k * held / scale
+  if (altitude >= shellHeight) return 0
+  // The release (issue 649): the lift held at its value where the release starts, let go linearly to
+  // the top. The air's log falls linearly with height, so the held sight line's log light falls at one
+  // even rate per metre climbed from start to top: no part of the climb darkens faster than another.
+  // A smoothstep on the growing lift had put most of the drop in a few tens of metres near the middle.
+  return k * (start - from * shellHeight) / scale * (shellHeight - altitude) / (shellHeight - start)
 }
 
 /**
@@ -470,7 +479,9 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     const sunCos = (rcSunY + t * cosTheta) / pr
     const toSun = sampleAtmoLut(a.lut, h * invH, sunCos, _lut)
     const midR = colR + 0.5 * dR + toSun[0], midM = colM + 0.5 * dM + toSun[1]
-    const lit = local ? localSunlight(sunCos) : 1
+    // Issue 640: the step's light from the spread geometry (terminatorLive.lightSpread).
+    const spread = terminatorLive.lightSpread
+    const lit = local ? localSunlight(spread < 0.9999 ? spreadSunHeight(dir[0] * t / pr, (rc + dir[1] * t) / pr, dir[2] * t / pr, sun, spread) : sunCos) : 1
     light0 += (tauRP0 * dR + tauMP0 * dM) * Math.exp(-(tauR0 * midR + tauM0 * midM)) * lit
     light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM)) * lit
     light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM)) * lit
@@ -535,6 +546,8 @@ const INV_ATMO_SUN_STEEPNESS = 1 / ATMO_SUN_STEEPNESS
 const INV_ATMO_DUSK_COLUMN = 1 / ATMO_DUSK_COLUMN
 const ATMO_SUN_ZENITH = Math.max(0, 1 - Math.exp(-CUTOFF_ANGLE * INV_ATMO_SUN_STEEPNESS))
 const INV_ATMO_SUN_ZENITH = 1 / ATMO_SUN_ZENITH
+/** Issue 640: localSunlight's constants, for the sky march's spread step sun on the GPU. */
+export const LOCAL_SUN = { invSteepness: INV_ATMO_SUN_STEEPNESS, invZenith: INV_ATMO_SUN_ZENITH }
 let _sunL_y = NaN, _sunL_r = NaN, _sunL_h = NaN, _sunL_alt = NaN, _sunL_val = 0
 export function atmoSunlight(sunY: number, shape: AtmoShape, altitude: number): number {
   if (sunY === _sunL_y && shape.radius === _sunL_r && shape.height === _sunL_h && altitude === _sunL_alt) return _sunL_val
