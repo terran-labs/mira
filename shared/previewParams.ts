@@ -94,6 +94,16 @@ export const terrainLimbEaseStart = defineParam<number>({
   id: 'terrain.limbEaseStart', label: 'Planet outline: ease starts this far before the limb (degrees)', group: 'Terrain', scope: 'client',
   default: 25, min: 2, max: 60, step: 1,
 })
+/** 0: the band is a fixed angle before the limb (terrain.limbEaseStart). 1: by grazing angle (terrain.limbEaseReach). */
+export const terrainLimbEaseMode = defineParam<number>({
+  id: 'terrain.limbEaseMode', label: 'Planet outline: band by grazing angle (1) or angle before the limb (0)', group: 'Terrain', scope: 'client',
+  default: 0, min: 0, max: 1, step: 1,
+})
+/** Grazing band: land seen at this angle over its own horizon, or steeper, is not eased (degrees). */
+export const terrainLimbEaseReach = defineParam<number>({
+  id: 'terrain.limbEaseReach', label: 'Planet outline: grazing angle above which land is not eased (degrees)', group: 'Terrain', scope: 'client',
+  default: 45, min: 5, max: 80, step: 1,
+})
 
 export const rigidCurve = defineParam<number>({
   id: 'world.rigidCurve', label: 'Rigid objects and true chase distance', group: 'World',

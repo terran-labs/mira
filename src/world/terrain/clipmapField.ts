@@ -116,6 +116,8 @@ export class ClipmapField {
   readonly limbBand = uniform(new T.Vector2(0, 1)).setGroup(renderGroup)
   /** 1 / the drawn sphere's radius (curve.ts), 0 when flat. */
   readonly limbInvR = uniform(0).setGroup(renderGroup)
+  /** Grazing band: (mode, the camera's height over the sphere, sine of the reach). Mode 0 uses limbBand. */
+  readonly limbGraze = uniform(new T.Vector3(0, 0, 1)).setGroup(renderGroup)
   /** The world's highest relief over the sphere, metres, from the last update: the ease's floor needs it. */
   relief = 0
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
@@ -299,8 +301,18 @@ export class ClipmapField {
     const limb = Fn(() => {
       const w = float(0).toVar()
       If(this.limbGain.greaterThan(0), () => {
-        const t = clampedWorld.sub(this.eye).length().mul(this.limbInvR)
-        w.assign(smoothstep(this.limbBand.x, this.limbBand.y, t).mul(this.limbGain))
+        const t = clampedWorld.sub(this.eye).length().mul(this.limbInvR).toVar()
+        If(this.limbGraze.x.greaterThan(0.5), () => {
+          // The camera's elevation over this point's own horizon on the drawn sphere (limbEase.ts grazingSine).
+          const r = float(1).div(this.limbInvR).toVar()
+          const c = r.add(this.limbGraze.y).toVar()
+          const cosT = t.cos().toVar()
+          const dist = r.mul(r).add(c.mul(c)).sub(r.mul(c).mul(cosT).mul(2)).max(1e-6).sqrt()
+          const sinGraze = c.mul(cosT).sub(r).div(dist)
+          w.assign(float(1).sub(smoothstep(0, this.limbGraze.z, sinGraze)).mul(this.limbGain))
+        }).Else(() => {
+          w.assign(smoothstep(this.limbBand.x, this.limbBand.y, t).mul(this.limbGain))
+        })
       })
       return w
     })().toVar()
