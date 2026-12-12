@@ -23,9 +23,20 @@ import type { Goal, Verdict } from './goals'
 
 const { opt } = parseArgs(process.argv.slice(2))
 const base = JSON.parse(readFileSync(String(opt.base), 'utf8')).fragment
+// --shift S --shiftFrom T: move every key and input at or after timeline T by S seconds (19t: the
+// opening 0.07 s earlier, so the craft goes under on film 1.84).
+{
+  const sh = Number(opt.shift ?? 0), from = Number(opt.shiftFrom ?? 6)
+  if (sh) {
+    base.axes = base.axes.map((k: { at: number }) => (k.at >= from ? { ...k, at: Math.round((k.at + sh) * 1000) / 1000 } : k))
+    base.input = base.input.map((k: { at: number }) => (k.at >= from ? { ...k, at: Math.round((k.at + sh) * 1000) / 1000 } : k))
+  }
+}
 const lead = base.lead as number, keepUntil = Number(opt.keepUntil ?? 3.5), film = Number(opt.film ?? 12.5), ease = Number(opt.ease ?? 1.2)
 const tKeep = lead + keepUntil
-const [d5Lo, d5Hi] = String(opt.d5 ?? '2.5,3.0').split(',').map(Number)
+const [d5Lo, d5Hi] = String(opt.d5 ?? '2.5,3.0').split(',').map(Number), dAt = Number(opt.dAt ?? 5)
+const noseFrom = Number(opt.noseFrom ?? 11), noseTo = Number(opt.noseTo ?? 12.5), noseLimit = Number(opt.noseMax ?? 40), noseEndMin = Number(opt.noseEndMin ?? 0)
+const vCap = Number(opt.vmax ?? 9.5)
 const camA0 = Number(opt.camAngle0 ?? 300), camRate = Number(opt.camRate ?? 14), wallX = Number(opt.wallX ?? -330)
 const wrap = (a: number) => ((a % 360) + 540) % 360 - 180
 const w = loadWorld({ kind: base.world.planet, seed: base.world.seed, params: base.world.params })
@@ -77,16 +88,16 @@ const goal: Goal = {
     }
     const at = (film: number) => s.reduce((b, x) => (Math.abs(x.t - lead - film) < Math.abs(b.t - lead - film) ? x : b), s[0])
     const depthAt = (film: number) => { const x = at(film); return w.liquid(x.x, x.z) - x.y }
-    const d5 = depthAt(5)
+    const d5 = depthAt(dAt)
     // Nose to camera: the craft's heading against the orbit's bearing (same convention: 0 is -Z, 90 is -X).
-    const nose = under.filter(x => x.t - lead >= 11 && x.t - lead <= 12.5).map(x => Math.abs(wrap(x.heading * 180 / Math.PI - (camA0 + camRate * x.t))))
-    const noseMax = Math.max(...nose)
+    const nose = under.filter(x => x.t - lead >= noseFrom && x.t - lead <= noseTo).map(x => Math.abs(wrap(x.heading * 180 / Math.PI - (camA0 + camRate * x.t))))
+    const noseMax = Math.max(...nose), noseEnd = nose.length ? nose[nose.length - 1] : 0
     const speeds = under.filter(x => x.t > tKeep + 1).map(x => Math.hypot(x.vx, x.vz))
     const vmin = Math.min(...speeds), vmax = Math.max(...speeds)
-    const ok = minBed >= 3 && minFrond >= 3 && minDepth >= 1.0 && d5 >= d5Lo && d5 <= d5Hi && noseMax <= 40 && minX >= wallX && vmin >= 5 && vmax <= 9.5
+    const ok = minBed >= 3 && minFrond >= 3 && minDepth >= 1.0 && d5 >= d5Lo && d5 <= d5Hi && noseMax <= noseLimit && noseEnd >= noseEndMin && minX >= wallX && vmin >= 5 && vmax <= vCap
     const score = Math.max(0, 3 - minBed) * 40 + Math.max(0, 3 - minFrond) * 30 + Math.max(0, 1.0 - minDepth) * 40 + Math.max(0, d5Lo - d5) * 80 + Math.max(0, d5 - d5Hi) * 30
-      + Math.max(0, noseMax - 40) * 1.5 + noseMax * 0.05 + Math.max(0, wallX - minX) * 10 + Math.max(0, 5 - vmin) * 5 + Math.max(0, vmax - 9.5) * 15 - Math.min(kelpNear.size, 40) * 0.1
-    return { score, success: ok, notes: { minBed: +minBed.toFixed(2), minKelpFromHull: +minFrond.toFixed(2), minDepthBelowSurface: +minDepth.toFixed(2), depthAtFilm5: +d5.toFixed(2), depthAtFilm6: +depthAt(6).toFixed(2), noseToCameraMaxDeg11to12_5: +noseMax.toFixed(1), minX: +minX.toFixed(1), speed: `${vmin.toFixed(1)}-${vmax.toFixed(1)}`, kelpPassedNear: kelpNear.size } }
+      + Math.max(0, noseMax - noseLimit) * 1.5 + Math.max(0, noseEndMin - noseEnd) * 1.5 + noseMax * 0.05 + Math.max(0, wallX - minX) * 10 + Math.max(0, 5 - vmin) * 5 + Math.max(0, vmax - vCap) * 15 - Math.min(kelpNear.size, 40) * 0.1
+    return { score, success: ok, notes: { minBed: +minBed.toFixed(2), minKelpFromHull: +minFrond.toFixed(2), minDepthBelowSurface: +minDepth.toFixed(2), depthAtCheck: +d5.toFixed(2), checkFilm: dAt, noseToCameraMaxDeg: +noseMax.toFixed(1), noseToCameraAtEnd: +noseEnd.toFixed(1), minX: +minX.toFixed(1), speed: `${vmin.toFixed(1)}-${vmax.toFixed(1)}`, kelpPassedNear: kelpNear.size } }
   },
 }
 
@@ -99,7 +110,7 @@ const trials = Array.from({ length: Number(opt.trials ?? 16) }, () => { const s 
 const ok = trials.filter(v => v.success).length
 const samples = run(best.spec)
 const byFilm = samples.filter(x => x.t >= lead && Math.abs((x.t - lead) - Math.round(x.t - lead)) < 0.011).map(x => ({ film: Math.round(x.t - lead), heading: Math.round(x.heading * 180 / Math.PI), depth: +(w.liquid(x.x, x.z) - x.y).toFixed(2), at: [+x.x.toFixed(1), +x.z.toFixed(1)] }))
-const noseToCamera = samples.filter(x => x.t - lead >= 8.5 && Math.abs((x.t - lead) * 2 - Math.round((x.t - lead) * 2)) < 0.011).map(x => ({ film: +(x.t - lead).toFixed(1), deg: Math.round(wrap(x.heading * 180 / Math.PI - (camA0 + camRate * x.t))) }))
+const noseToCamera = samples.filter(x => x.t - lead >= Math.max(0, film - 4) && Math.abs((x.t - lead) * 2 - Math.round((x.t - lead) * 2)) < 0.011).map(x => ({ film: +(x.t - lead).toFixed(1), deg: Math.round(wrap(x.heading * 180 / Math.PI - (camA0 + camRate * x.t))) }))
 const fragment = { ...base, duration: film, axes: best.spec.axes }
 const report = { solved: best.verdict.success, outcome: best.verdict.notes, margin: `${ok}/${trials.length}`, newKeys: best.spec.axes.filter(k => k.at > tKeep).length, headingDepthPlaceByFilmSecond: byFilm, noseToCameraDeg: noseToCamera }
 console.log(JSON.stringify(report, null, 1))
