@@ -5,6 +5,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { mergedSurfaces } from '../skins/mergeStatic'
 import { defineParam, params } from '../../../shared/params'
 import { retire } from '../../core/retire'
+import { markRange } from '../../fx/updateRanges'
 import { applyCurve } from '../../world/curve'
 import { arrivalSilhouette, rideAuthoredMaterials } from './arrivalLook'
 
@@ -395,7 +396,7 @@ export class RideVehicleLook {
       if (!shown || source.layers.mask === 0 && part.solidLayers === undefined) {
         if (!slice.collapsed) {
           array.fill(0, slice.first * 6, (slice.first + perInstance * slice.instances) * 6)
-          buffer.addUpdateRange(slice.first * 6, perInstance * slice.instances * 6)
+          markRange(buffer, slice.first * 6, perInstance * slice.instances * 6)
           slice.collapsed = true; slice.written.fill(NaN); changed = true
         }
         continue
@@ -408,7 +409,7 @@ export class RideVehicleLook {
         const first = slice.first + k * perInstance
         const live = !instanced.isInstancedMesh || k < instanced.count
         if (!live) {
-          if (!Number.isNaN(slice.written[k * 16])) { array.fill(0, first * 6, (first + perInstance) * 6); buffer.addUpdateRange(first * 6, perInstance * 6); slice.written.fill(NaN, k * 16, k * 16 + 16); changed = true }
+          if (!Number.isNaN(slice.written[k * 16])) { array.fill(0, first * 6, (first + perInstance) * 6); markRange(buffer, first * 6, perInstance * 6); slice.written.fill(NaN, k * 16, k * 16 + 16); changed = true }
           continue
         }
         this.relative.multiplyMatrices(this.rootInverse, source.matrixWorld)
@@ -425,7 +426,7 @@ export class RideVehicleLook {
           array[o] = this.a.x; array[o + 1] = this.a.y; array[o + 2] = this.a.z
           array[o + 3] = this.b.x; array[o + 4] = this.b.y; array[o + 5] = this.b.z
         }
-        buffer.addUpdateRange(first * 6, perInstance * 6)
+        markRange(buffer, first * 6, perInstance * 6)
         changed = true
       }
       slice.version = position.version
