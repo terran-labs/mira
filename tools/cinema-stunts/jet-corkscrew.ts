@@ -21,7 +21,24 @@ const D2R = Math.PI / 180, smooth = (u: number) => { const c = Math.min(1, Math.
 const w = loadWorld({ kind: String(opt.world ?? 'alpine'), seed: Number(opt.seed ?? 7), channel: opt.channel === 'production' ? 'production' : 'beta', params: worldParams(opt.param as string[] | undefined) })
 const target = String(opt.target ?? '614,40,-219').split(',').map(Number) as [number, number, number]
 const headingDeg = Number(opt.heading ?? -130), h = headingDeg * D2R, u = dirOf(h)
-const T = { throttle: Number(opt.throttleAt ?? 7.167), roll: Number(opt.rollAt ?? 12.393), rollTime: Number(opt.rollTime ?? 2.2), pull: Number(opt.pullAt ?? 16.436), pullTime: Number(opt.pullTime ?? 1.4), end: Number(opt.end ?? 21.076) }
+// --G g: the beats' game times under a clock of rate g to film 10.76, a smoothstep to 1.0 at 23.55,
+// then 1.0 (film 0 at game 2.33): the throttle at 10.76, the roll at 19.29, the pull at 23.55, the end 28.19.
+const beatsFromG = (G: number) => {
+  const T0 = 2.33, a = 10.76, b = 23.55, Tr = b - a, ramp = (u: number) => Tr * (G * u + (1 - G) * (u ** 3 - u ** 4 / 2))
+  const g = (f: number) => (f <= a ? T0 + G * f : f <= b ? T0 + G * a + ramp((f - a) / Tr) : T0 + G * a + ramp(1) + (f - b))
+  return { throttle: g(10.76), roll: g(19.29), pull: g(23.55), end: g(28.19) }
+}
+const GB = opt.G !== undefined ? beatsFromG(Number(opt.G)) : null
+const T = { throttle: GB?.throttle ?? Number(opt.throttleAt ?? 7.167), roll: GB?.roll ?? Number(opt.rollAt ?? 12.393), rollTime: Number(opt.rollTime ?? 2.2), pull: GB?.pull ?? Number(opt.pullAt ?? 16.436), pullTime: Number(opt.pullTime ?? 1.4), end: GB?.end ?? Number(opt.end ?? 21.076) }
+if (GB) console.error(`beats in game seconds under G ${opt.G}: throttle ${T.throttle.toFixed(3)}, roll ${T.roll.toFixed(3)}, pull ${T.pull.toFixed(3)}, end ${T.end.toFixed(3)}`)
+// --trackD d1,d2,d3,d4: metres along the heading from the start wanted at the throttle, roll, pull and end;
+// after the throttle step (full for --flame seconds) the throttle tracks them. Without it, full throttle.
+const trackD = opt.trackD ? String(opt.trackD).split(',').map(Number) : null, flame = Number(opt.flame ?? 1.5)
+// --remain r0,r1,r2,r3,r4: metres still to go to the target along the heading at film 0 (game 2.33),
+// the throttle, the roll, the pull and the end; the throttle tracks them after the step, and the
+// search scores the misses. Takes the place of --trackD (which counts from the placement).
+const remain = opt.remain ? String(opt.remain).split(',').map(Number) : null
+const remainTimes = () => [2.33, T.throttle, T.roll, T.pull, T.end]
 const cruise = Number(opt.cruise ?? 0.35), rateDeg = Number(opt.rate ?? 36), brakeDive = Boolean(opt.airbrake), aglEnd = Number(opt.agl ?? 100)
 const stage = await makeStage(w, target[0], target[2], 3000)
 
@@ -91,6 +108,23 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
     const yd = (yawErr - prevYawErr) * 50; prevYawErr = yawErr
     st.w = t >= T.pull ? Math.max(-1, Math.min(1, -(yawErr * 3 + yd * 0.2))) : 0
     st.z = t < T.throttle ? cruise : cruise + (1 - cruise) * smooth((t - T.throttle) / 0.6)
+    if (remain && t >= T.throttle + flame && t < T.pull) {
+      const kt = remainTimes(), tt = Math.min(T.end, t + 0.5)
+      let i = 0; while (i < kt.length - 2 && tt > kt[i + 1]) i++
+      const want = remain[i] + (remain[i + 1] - remain[i]) * Math.max(0, Math.min(1, (tt - kt[i]) / (kt[i + 1] - kt[i])))
+      const left = (target[0] - pos.x) * u.x + (target[2] - pos.z) * u.z
+      const blend = smooth((t - T.throttle - flame) / 1.0)
+      st.z = st.z * (1 - blend) + Math.max(0.15, Math.min(1, 0.55 + (left - want) * 0.04)) * blend
+    }
+    if (trackD && t >= T.throttle + flame && t < T.pull) {
+      // The wanted distance along the heading at t + 0.5 s, piecewise linear through the beats.
+      const kt = [T.throttle, T.roll, T.pull, T.end], tt = Math.min(T.end, t + 0.5)
+      let i = 0; while (i < kt.length - 2 && tt > kt[i + 1]) i++
+      const want = trackD[i] + (trackD[i + 1] - trackD[i]) * Math.max(0, Math.min(1, (tt - kt[i]) / (kt[i + 1] - kt[i])))
+      const along = (pos.x - start.x) * u.x + (pos.z - start.z) * u.z
+      const blend = smooth((t - T.throttle - flame) / 1.0)
+      st.z = st.z * (1 - blend) + Math.max(0.15, Math.min(1, 0.55 + (want - along) * 0.04)) * blend
+    }
     st.brakes = brakeDive && t >= T.pull + T.pullTime
     hold = { x: st.x, y: st.y, z: st.z, w: st.w, brakes: st.brakes }
     rec.push({ t: frame / 50, x: st.x, y: st.y, z: st.z, w: st.w, brakes: st.brakes })
@@ -98,6 +132,17 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
     att.push({ t, pitch: Math.asin(Math.max(-1, Math.min(1, F.y))) / D2R, rollRate, alt: pos.y, agl: pos.y - ground, aim: Math.acos(Math.max(-1, Math.min(1, F.dot(toT)))) / D2R })
   })
   return { samples, rec, att, spec }
+}
+
+/** Metres off the wanted along-track distances (--trackD) at the beats, summed; 0 without --trackD. */
+function trackErr(f: ReturnType<typeof fly>, start: { x: number; z: number }) {
+  if (remain) {
+    const at = (tt: number) => f.samples.reduce((b, x) => (Math.abs(x.t - tt) < Math.abs(b.t - tt) ? x : b), f.samples[0])
+    return remainTimes().reduce((e, tt, i) => { const p = at(tt); return e + Math.abs((target[0] - p.x) * u.x + (target[2] - p.z) * u.z - remain[i]) }, 0)
+  }
+  if (!trackD) return 0
+  const at = (tt: number) => f.samples.reduce((b, x) => (Math.abs(x.t - tt) < Math.abs(b.t - tt) ? x : b), f.samples[0])
+  return [T.throttle, T.roll, T.pull, T.end].reduce((e, tt, i) => { const p = at(tt); return e + Math.abs((p.x - start.x) * u.x + (p.z - start.z) * u.z - trackD[i]) }, 0)
 }
 
 function judge(f: ReturnType<typeof fly>) {
@@ -116,23 +161,26 @@ function judge(f: ReturnType<typeof fly>) {
 }
 
 // Search: start distance (the dive centred: the aim at the end) and the lowest start height with the margin.
-const speed = Number(opt.speed ?? 75)
-type Found = { y0: number; dist: number; f: ReturnType<typeof fly>; j: ReturnType<typeof judge> }
+let speed = Number(opt.speed ?? 75)
+const speeds = opt.speedFrom !== undefined ? Array.from({ length: Math.round((Number(opt.speedTo) - Number(opt.speedFrom)) / Number(opt.speedStep ?? 2)) + 1 }, (_, i) => Number(opt.speedFrom) + i * Number(opt.speedStep ?? 2)) : [speed]
+type Found = { y0: number; dist: number; speed: number; f: ReturnType<typeof fly>; j: ReturnType<typeof judge> }
 let best = null as Found | null
 for (let y0 = Number(opt.y ?? opt.yFrom ?? 380); y0 <= Number(opt.y ?? opt.yTo ?? 800); y0 += 20) {
   let bestD = null as Found | null
-  for (let dist = Number(opt.distFrom ?? 700); dist <= Number(opt.distTo ?? 2200); dist += Number(opt.distStep ?? 25)) {
+  for (const sp of speeds) for (let dist = Number(opt.distFrom ?? 700); dist <= Number(opt.distTo ?? 2200); dist += Number(opt.distStep ?? 25)) {
     const s = { x: target[0] - u.x * dist, y: y0, z: target[2] - u.z * dist }
-    const f = fly(s, speed), j = judge(f)
+    const f = fly(s, sp), j = judge(f)
     if (j.minAgl < 20) continue
-    const sc = (jj: typeof j) => jj.endAim + jj.diveMaxAim * 0.3 + Math.max(0, jj.endPitch + 70) * 2 + Math.max(0, aglEnd - jj.endAgl) * 0.5
-    if (!bestD || sc(j) < sc(bestD.j)) bestD = { y0, dist, f, j }
+    const te = trackErr(f, s)
+    const sc = (jj: typeof j, e: number) => jj.endAim + jj.diveMaxAim * 0.3 + Math.max(0, jj.endPitch + 70) * 2 + Math.max(0, aglEnd - jj.endAgl) * 0.5 + e * 0.5
+    if (!bestD || sc(j, te) < sc(bestD.j, trackErr(bestD.f, { x: target[0] - u.x * bestD.dist, z: target[2] - u.z * bestD.dist }))) bestD = { y0, dist, speed: sp, f, j }
   }
   if (bestD) console.error(`start ${y0} m: best distance ${bestD.dist} m, end ${bestD.j.endAgl} m over ground, aim ${bestD.j.endAim} deg, pitch ${bestD.j.endPitch}, roll rate ${JSON.stringify(bestD.j.rollRate)}`)
   if (bestD && bestD.j.endAgl >= aglEnd && bestD.j.endAim < 12 && bestD.j.endPitch <= -65) { best = bestD; break }
   if (opt.y !== undefined && bestD) { best = bestD; console.error('  (fixed start height: reporting the best even if it misses a criterion)'); break }
 }
 if (!best) { console.log(JSON.stringify({ error: 'no start height in range clears with the margin' })); process.exit(1) }
+speed = best.speed
 const axes = bake(best.f.rec)
 {
   // Check the bake: the eased keys against the recorded commands at every step.
@@ -150,7 +198,8 @@ const last = replay[replay.length - 1]
 const out = {
   fragment: { channel: w.spec.channel, world: { planet: w.spec.kind, seed: w.spec.seed, vehicle: 'jet', params: { 'bots.count': 0, ...w.spec.params } }, lead: Number(opt.lead ?? 2.33),
     input, axes, bots: { bots: 0, player: true, end: 0.5, cues: [{ t: 0, bot: 'player', place: { at: [+(target[0] - u.x * best.dist).toFixed(1), best.y0, +(target[2] - u.z * best.dist).toFixed(1)], heading: headingDeg, speed } }] } },
-  report: { startHeight: best.y0, startDistance: best.dist, judged: best.j, bakedEnd: { x: +last.x.toFixed(0), y: +last.y.toFixed(0), z: +last.z.toFixed(0), agl: +(last.y - w.ground(last.x, last.z)).toFixed(0) }, trace,
+  report: { startHeight: best.y0, startDistance: best.dist, placeSpeed: best.speed, remainAt: remain ? (() => { const at = (tt: number) => replay.reduce((b, x) => (Math.abs(x.t - tt) < Math.abs(b.t - tt) ? x : b), replay[0]); return remainTimes().map((tt, i) => ({ game: +tt.toFixed(3), remain: +((target[0] - at(tt).x) * u.x + (target[2] - at(tt).z) * u.z).toFixed(1), want: remain[i], speed: +Math.hypot(at(tt).vx, at(tt).vy, at(tt).vz).toFixed(1), alt: +at(tt).y.toFixed(0) })) })() : null,
+    trackAt: trackD ? (() => { const st0 = { x: target[0] - u.x * best!.dist, z: target[2] - u.z * best!.dist }, at = (tt: number) => replay.reduce((b, x) => (Math.abs(x.t - tt) < Math.abs(b.t - tt) ? x : b), replay[0]); return [T.throttle, T.roll, T.pull, T.end].map((tt, i) => ({ game: +tt.toFixed(3), along: +((at(tt).x - st0.x) * u.x + (at(tt).z - st0.z) * u.z).toFixed(1), want: trackD[i], speed: +Math.hypot(at(tt).vx, at(tt).vy, at(tt).vz).toFixed(1) })) })() : null, judged: best.j, bakedEnd: { x: +last.x.toFixed(0), y: +last.y.toFixed(0), z: +last.z.toFixed(0), agl: +(last.y - w.ground(last.x, last.z)).toFixed(0) }, trace,
     notes: `times in game seconds; roll clockwise from behind = +x (D key); corkscrew ${rateDeg} deg/s eased in` },
 }
 console.log(JSON.stringify(out.report, null, 1))
