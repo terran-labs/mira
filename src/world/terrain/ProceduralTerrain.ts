@@ -284,9 +284,7 @@ export class ProceduralTerrain implements Terrain {
     // (weather/waterLevelMap.ts, #631) in slices from the first frames, under the entry cover. Later
     // worlds build it inside the staged rebuild (rebuildSteps).
     if (!this.volcanics.flowsAreLava) {
-      const bootVersion = this.version
-      void runSliced(buildWaterLevelMapSteps(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z),
-        (x, z) => this.sampler.heightAt(x, z), this.inlandBounds(), undefined, undefined, () => this.version === bootVersion), 5).catch(error => { console.warn('Water level map failed', error) })
+      void runSliced(this.waterLevelMapSteps(), 5).catch(error => { console.warn('Water level map failed', error) })
     }
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
@@ -782,8 +780,7 @@ export class ProceduralTerrain implements Terrain {
     }
     if (!this.volcanics.flowsAreLava) {
       // Row bands between the rebuild's own yields: no slice carries the whole map.
-      for (const _ of buildWaterLevelMapSteps(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z),
-        (x, z) => this.sampler.heightAt(x, z), this.inlandBounds())) { yield; if (superseded()) return }
+      for (const _ of this.waterLevelMapSteps()) { yield; if (superseded()) return }
     }
     stage('waterLevel')
     yield
@@ -840,9 +837,9 @@ export class ProceduralTerrain implements Terrain {
   private hCacheVer = -1
   private hCacheVal = 0
 
-  private sampleHeightWrapped(wx: number, wz: number): number {
+  private sampleHeightWrapped(wx: number, wz: number, cellGround?: number): number {
     if (wx === this.hCacheX && wz === this.hCacheZ && this.version === this.hCacheVer) return this.hCacheVal
-    const h = this.sampler.heightAt(wx, wz)
+    const h = cellGround ?? this.sampler.heightAt(wx, wz)
     this.hCacheX = wx; this.hCacheZ = wz; this.hCacheVer = this.version; this.hCacheVal = h
     return h
   }
@@ -1107,8 +1104,20 @@ export class ProceduralTerrain implements Terrain {
     return this.liquidBodyFor(code, wx, wz)
   }
 
+  private waterLevelMapSteps() {
+    const version = this.version
+    const isCurrent = () => this.version === version
+    return buildWaterLevelMapSteps(this.data.size, seaLevel(),
+      (x, z, ground) => this.restLevelAt(x, z, isCurrent() ? ground : undefined),
+      (x, z) => this.sampler.heightAt(x, z), this.inlandBounds(), undefined, undefined, isCurrent)
+  }
+
   /** The liquid surface at rest: liquidHeightAt without the sea's waves. */
   liquidLevelAt(x: number, z: number): number {
+    return this.restLevelAt(x, z)
+  }
+
+  private restLevelAt(x: number, z: number, cellGround?: number): number {
     const ice = this.inlandIceHeightAt(x, z)
     if (ice > -Infinity && ice > this.sampler.heightAt(x, z)) return -Infinity
     const sea = seaLevel()
@@ -1127,7 +1136,11 @@ export class ProceduralTerrain implements Terrain {
     if (!this.hasInland || wx < this.inlandMinX || wx > this.inlandMaxX || wz < this.inlandMinZ || wz > this.inlandMaxZ) {
       return sea
     }
-    const base = lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? this.sampleHeightWrapped(wx, wz) : undefined)
+    const rivers = this.waterRivers(sea)
+    // The map already sampled this cell. Keep normal cache hits and writes, including across slices.
+    const sampled = wx === x && wz === z ? cellGround : undefined
+    const ground = seated ? this.sampleHeightWrapped(wx, wz, sampled) : undefined
+    const base = lavaSurfaceAt(this.data.lava, wx, wz, sea, rivers, ground)
     return this.data.caves?.length ? springCavePoolSurfaceAt(this.data.caves, wx, wz, base) : base
   }
 

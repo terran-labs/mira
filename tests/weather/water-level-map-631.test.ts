@@ -68,16 +68,20 @@ describe('building the inland level map without a long frame (#631)', () => {
     const size = 512, res = 64
     // A lake at 20 m round (50, -60), sea elsewhere below 0, land rising to the east.
     const ground = (x: number, z: number) => (Math.hypot(x - 50, z + 60) < 40 ? 12 : x * 0.05 - 5)
-    const level = (x: number, z: number) => (Math.hypot(x - 50, z + 60) < 40 ? 20 : 0)
+    // A shallow stream follows the sloping bed. A neighbouring cell's height would put mist through it.
+    const level = (x: number, z: number, bed: number) => {
+      if (x > 100 && x < 150 && Math.abs(z + 60) < 5) return bed + 1
+      return Math.hypot(x - 50, z + 60) < 40 ? 20 : 0
+    }
     // A zero budget yields at every check: the work is spread across many slices.
-    const whole = buildWaterLevelMapSteps(size, 0, level, ground, null, res, undefined, undefined, 0)
+    const whole = buildWaterLevelMapSteps(size, 0, (x, z) => level(x, z, ground(x, z)), ground, null, res, undefined, undefined, 0)
     let wholeYields = 0
     while (!whole.next().done) wholeYields++
     expect(wholeYields).toBe(res * res / WATER_LEVEL_CHECK_CELLS - 1)
     // Compare cell by cell through the map's texture data.
     const { waterLevelMapData } = await import('../../src/world/weather/waterLevelMap')
     const all = Array.from(waterLevelMapData())
-    const boxed = buildWaterLevelMapSteps(size, 0, level, ground, { any: true, minX: 5, maxX: 95, minZ: -105, maxZ: -15 }, res)
+    const boxed = buildWaterLevelMapSteps(size, 0, level, ground, { any: true, minX: 5, maxX: 150, minZ: -105, maxZ: -15 }, res)
     while (!boxed.next().done) { /* slices */ }
     expect(Array.from(waterLevelMapData())).toEqual(all)
     expect(all.some((v) => THREE.DataUtils.fromHalfFloat(v) === 20)).toBe(true)

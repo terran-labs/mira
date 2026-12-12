@@ -59,11 +59,12 @@ export const WATER_LEVEL_CHECK_CELLS = 4
 /**
  * Build the map for a tile `size` metres across from `levelAt` (the liquid surface at rest, -Infinity
  * under ice) and `groundAt`, yielding once about `sliceMs` of work has elapsed so the terrain's sliced
- * rebuild never carries it in one long frame. Only cells inside `bounds` ask `levelAt`; the rest are
- * the sea or dry from one ground sample. The map goes live when the last row is built. Returns the
- * total milliseconds of work, not counting the time between slices.
+ * rebuild never carries it in one long frame. Inside `bounds`, pass the exact ground sample to
+ * `levelAt` before yielding. Outside, the ground alone distinguishes sea from dry land.
+ * The map goes live when the last row is built. Returns the total milliseconds of work,
+ * excluding the time between slices.
  */
-export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x: number, z: number) => number,
+export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x: number, z: number, ground: number) => number,
   groundAt: (x: number, z: number) => number, bounds: InlandBounds | null = null, res = WATER_LEVEL_RES,
   stats?: { totalMs: number; longestSliceMs: number; slices: number }, isCurrent: () => boolean = () => true,
   sliceMs = WATER_LEVEL_SLICE_MS): Generator<void, number> {
@@ -81,7 +82,7 @@ export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x:
       const x = -half + (i + 0.5) * cell
       const ground = groundAt(x, z)
       if (rowIn && (bounds === null || (x >= bounds.minX && x <= bounds.maxX))) {
-        const v = texelOf(levelAt(x, z), ground, sea)
+        const v = texelOf(levelAt(x, z, ground), ground, sea)
         if (v !== WATER_LEVEL_DRY && v !== WATER_LEVEL_SEA) wet++
         data[j * res + i] = THREE.DataUtils.toHalfFloat(v)
       } else {
