@@ -103,16 +103,30 @@ export function capture(game, limits, maxEvents = 12000) {
     const times = pool?.timestamps
     if (p.gpuFailed) pending.status = 'failed'
     else if (!p.passCount || pending.reportedMs === null) pending.status = 'missing'
-    else if (!times || !generation || !pending.ids) pending.status = 'unverified'
+    else if (!times || !generation || !pool.frames || pool !== backend.timestampQueryPool.render || !pending.ids)
+      pending.status = 'unverified'
     else if (generation === pool.frames) pending.status = 'stale'
-    else if (pending.priorPairs !== 0 || pending.pairs !== pending.ids.length ||
-        pending.pairs !== times.size || pending.pairs !== p.passCount ||
-        !pending.ids.every(id => Number.isFinite(times.get(id)) && times.get(id) > 0) ||
-        [...times.values()].reduce((a, b) => a + b, 0) !== p.latestGpu) pending.status = 'partial'
     else {
-      pending.status = 'fresh'
-      pending.ms = pending.reportedMs
-      pending.passMs = pending.ids.map(id => times.get(id))
+      const values = pending.ids.map(id => times.get(id))
+      const issues = []
+      if (pending.pairs !== pending.ids.length || pending.pairs !== times.size ||
+          !values.every(ms => Number.isFinite(ms) && ms >= 0)) issues.push('query-set')
+      if (pending.pairs !== p.passCount || [...times.values()].reduce((a, b) => a + b, 0) !== p.latestGpu)
+        issues.push('profiler-mismatch')
+      const reconciled = !issues.length
+      if (pending.priorPairs !== 0) issues.push('prior-pairs')
+      if (values.includes(0)) issues.push('zero-duration')
+      if (issues.length) {
+        pending.status = 'partial'
+        pending.partialReasons = issues
+        // Diagnostic only, indexed by ids. The first priorPairs belong to
+        // earlier allocations. Never promote zeroes or mixed pools to fresh.
+        if (reconciled) pending.rawQueryMs = values
+      } else {
+        pending.status = 'fresh'
+        pending.ms = pending.reportedMs
+        pending.passMs = values
+      }
     }
     joinPasses(pending, times)
     pending = undefined
