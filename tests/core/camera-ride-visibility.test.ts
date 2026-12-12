@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BoxGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshBasicNodeMaterial, SphereGeometry } from 'three/webgpu'
+import { BoxGeometry, BufferAttribute, CustomBlending, Group, InstancedMesh, Matrix4, Mesh, MeshBasicNodeMaterial, OneFactor, SphereGeometry } from 'three/webgpu'
 import { vec4 } from 'three/tsl'
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { params } from '../../shared/params'
@@ -156,20 +156,35 @@ describe('ride vehicle visibility (issue 653)', () => {
     const line = object.children.find((o): o is LineSegments2 => o instanceof LineSegments2)!
     // Only the shell's 12 box edges: the cabin box adds none.
     expect((line.geometry.attributes.instanceStart as unknown as { count: number }).count).toBe(12)
+    // Bug: from the seat the cabin's depth hid the shell's outline. A cabin part writes no depth.
+    const depthOf = (m: Mesh) => m.children.find(o => (o as Mesh).material && ((o as Mesh).material as MeshBasicNodeMaterial).colorWrite === false) as Mesh | undefined
+    expect(depthOf(body)).toBeDefined()
+    expect(depthOf(cabin)).toBeUndefined()
     look.dispose()
     // A merged body: its cabin surface (surfaceId 1) draws no edges.
     const merged = new BoxGeometry().toNonIndexed()
     const ids = new Float32Array(merged.attributes.position.count)
     for (let i = 0; i < ids.length; i++) ids[i] = i < ids.length / 2 ? 0 : 1
-    merged.setAttribute('surfaceId', new (merged.attributes.position.constructor as typeof import('three/webgpu').BufferAttribute)(ids, 1))
+    merged.setAttribute('surfaceId', new BufferAttribute(ids, 1))
     const full = featureEdges(merged.clone())!.count
     merged.userData.rideInteriorSurfaces = new Set([1])
     expect(featureEdges(merged)!.count).toBeLessThan(full)
+    // ...and its depth copy discards the cabin surface.
+    const mergedMesh = new Mesh(merged, new MeshBasicNodeMaterial())
+    const look2 = new RideVehicleLook()
+    look2.select({ object: new Group().add(mergedMesh), colors: { accent: 0xffffff, body: 0 } })
+    look2.apply(50)
+    const mergedDepth = depthOf(mergedMesh)!.material as MeshBasicNodeMaterial
+    expect(mergedDepth.alphaTest).toBe(.5)
+    expect(mergedDepth.opacityNode).toBeTruthy()
+    look2.dispose()
   })
 
   // Bug: a part that writes its own output (the jet's thruster plumes) staying solid.
   it('fades a material that writes its own output', () => {
     const plume = new MeshBasicNodeMaterial({ transparent: true })
+    // Premultiplied, as the jet's plumes: the colour is added whatever the alpha, so it must be scaled too.
+    plume.blending = CustomBlending; plume.blendSrc = OneFactor
     plume.outputNode = vec4(1, 1, 1, 1)
     const mesh = new Mesh(new BoxGeometry(), plume)
     const look = new RideVehicleLook()

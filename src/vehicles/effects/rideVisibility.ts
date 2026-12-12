@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { float, length, materialOpacity, mix, screenUV, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
+import { abs, attribute, float, length, materialOpacity, mix, screenUV, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { mergedSurfaces } from '../skins/mergeStatic'
@@ -233,6 +233,7 @@ export class RideVehicleLook {
     this.fades.clear()
     for (const depth of this.depths.values()) depth.dispose()
     this.depths.clear()
+    this.depthKeys.clear()
     this.dropWire()
     this.target = target
   }
@@ -266,17 +267,28 @@ export class RideVehicleLook {
       const visible = this.visibleNode()
       const opacity = fade.opacityNode as T.Node<'float'> | null
       fade.opacityNode = float(opacity ?? materialOpacity).mul(visible)
-      // A material that writes its own output (the jet's thruster plumes) ignores opacityNode: fade its alpha.
+      // A material that writes its own output (the jet's thruster plumes) ignores opacityNode: fade
+      // its output. Premultiplied blending (source factor One) adds the colour whatever the alpha,
+      // so there the colour is scaled too, or the plume would stay as bright as ever.
       const output = fade.outputNode as T.Node<'vec4'> | null
-      if (output) fade.outputNode = vec4(output.xyz, output.w.mul(visible))
+      if (output) {
+        const premultiplied = fade.premultipliedAlpha || (fade.blending === T.CustomBlending && fade.blendSrc === T.OneFactor) || fade.blending === T.AdditiveBlending
+        fade.outputNode = premultiplied ? vec4(output.xyz.mul(visible), output.w.mul(visible)) : vec4(output.xyz, output.w.mul(visible))
+      }
     }
     this.fades.set(original, fade)
     return fade
   }
 
-  /** The same surface writing depth only, with the same vertex transform, so its depth matches exactly. */
-  private depthMaterial(original: T.Material): T.Material {
-    let depth = this.depths.get(original)
+  /**
+   * The same surface writing depth only, with the same vertex transform, so its depth matches exactly.
+   * A merged body's cabin surfaces (`interior`, by surfaceId) write none: from the seat the cabin
+   * stands between the driver and the shell, and its depth would hide the shell's outline.
+   */
+  private readonly depthKeys = new Map<string, T.Material>()
+  private depthMaterial(original: T.Material, interior?: Set<number>): T.Material {
+    const key = interior?.size ? original.uuid + ':' + [...interior].sort().join(',') : original.uuid
+    let depth = this.depthKeys.get(key)
     if (depth) return depth
     depth = original.clone()
     depth.colorWrite = false
@@ -291,7 +303,15 @@ export class RideVehicleLook {
     depth.forceSinglePass = true
     const curve = RideVehicleLook.curveOf(original)
     if (curve.curved) applyCurve(depth, curve.curveBatch)
-    this.depths.set(original, depth)
+    if (interior?.size && depth instanceof T.NodeMaterial) {
+      const surface = attribute('surfaceId', 'float')
+      let keep: T.Node<'float'> = float(1)
+      for (const id of interior) keep = keep.mul(step(.5, abs(surface.sub(id))))
+      depth.opacityNode = keep
+      depth.alphaTest = .5
+    }
+    this.depthKeys.set(key, depth)
+    this.depths.set(depth, depth)
     return depth
   }
 
@@ -419,8 +439,11 @@ export class RideVehicleLook {
     const entries = Array.isArray(original) ? original : [original]
     // Opaque surfaces get a depth pass and a wire; glass, lamps and flames only fade.
     if (!entries.some(m => m.visible && !m.transparent)) return part
-    const depth = arrivalSilhouette(source, this.depthMaterial(entries[0]))
-    depth.material = Array.isArray(original) ? original.map(m => this.depthMaterial(m)) : this.depthMaterial(original)
+    // A cabin part writes no depth (see depthMaterial); a merged body leaves out its cabin surfaces.
+    if (source.userData.rideInterior) return part
+    const interior = source.geometry.userData.rideInteriorSurfaces as Set<number> | undefined
+    const depth = arrivalSilhouette(source, this.depthMaterial(entries[0], interior))
+    depth.material = Array.isArray(original) ? original.map(m => this.depthMaterial(m, interior)) : this.depthMaterial(original, interior)
     depth.userData = { arrivalGhost: true }
     depth.visible = false
     depth.frustumCulled = false
