@@ -140,7 +140,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // sunlight. So a dim cavern gets the full lift, a well-lit one little or none, and the marks and
     // small shadows inside either keep their darkness. Zero in front of the portal, outside the
     // cave, on arches and spring caves (no fill baked), at night, and with the setting at 0.
-    If(fill.greaterThan(0.001), () => {
+    If(fill.greaterThan(0.001).and(bounce.greaterThan(0)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce
       // twice (#602 tuning frames, 12 December 2026).

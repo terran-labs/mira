@@ -328,6 +328,29 @@ describe('the cavity fill', () => {
   })
   // What must stay true: no bounce on anything outside the cave (in front of the portal, or the
   // hill's own skin, which is the open ground), and the floor inside does get it.
+  // Production keeps the fill off: then the sun share must cost nothing, and with it on the
+  // cavern's meshes carry a share the material can read.
+  it('works out the sun share only while the fill is on', async () => {
+    const { caveBounce } = await import('../../src/world/terrain/caves/caveBounce')
+    const { ground } = world('volcanic', 3, 1)
+    const scene = new THREE.Scene(), physics = createWorld(9.81)
+    const look = createTerrainMaterial(), rock = createCaveRock(look)
+    const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
+    caverns.rebuild()
+    const meshes = [...caverns.precompileMeshes()]
+    const was = caveBounce.value
+    try {
+      params.set(caveBounce.def.id, 0)
+      caverns.setSun({ x: 0, y: 1, z: 0 })
+      for (const m of meshes) expect(m.userData.caveSunShare).toBeUndefined()
+      params.set(caveBounce.def.id, 1.5)
+      caverns.setSun({ x: 0, y: 1, z: 0 })
+      for (const m of meshes) expect(m.userData.caveSunShare).toBeGreaterThanOrEqual(0)
+    } finally {
+      params.set(caveBounce.def.id, was)
+      caverns.dispose(); rock.dispose(); look.dispose(); physics.free()
+    }
+  })
   // The fill is judged per cavern from how much of its floor the sun reaches (sunReach.ts).
   it('measures the sun reaching a cavern floor: none at night, some down the mouth', async () => {
     const { cavernSunShare } = await import('../../src/world/terrain/caves/sunReach')

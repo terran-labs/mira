@@ -29,6 +29,14 @@ import { type CavernVolume, buildCavernVolume } from './cavernVolume'
 import { terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
+import { caveBounce } from './caveBounce'
+
+/** The cave fill's sun share (#602) is measured only for caverns this near the camera (m). */
+const SUN_NEAR = 600
+/** ...and again only once the sun has moved this far from where it was measured: cos(1 degree). */
+const SUN_STEP_COS = Math.cos(Math.PI / 180)
+/** How fast the drawn share eases to a new measurement, per second. */
+const SUN_EASE = 2
 import { freezeMatrix } from '../../staticMatrix'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
@@ -46,6 +54,8 @@ interface CavernEntry {
   lodDSq: number
   horizBase: number
   topAngleInvR: number
+  /** The cave fill's sun share (#602): the sun it was last measured for, and the share drawn and aimed at. */
+  sun: { x: number; y: number; z: number; target: number; share: number; measured: boolean }
 }
 
 export interface CavernStats {
@@ -173,12 +183,11 @@ export class Caverns implements System {
         } else stats.far += triangles
       }
       const lodD = LOD_DISTANCE + c.clearRadius
-      this.entries.push({ placement: c, levels, collider: collider!, colX: c.centreX, colZ: c.centreZ, top, lodDSq: lodD * lodD, horizBase: 0, topAngleInvR: -1 })
+      this.entries.push({ placement: c, levels, collider: collider!, colX: c.centreX, colZ: c.centreZ, top, lodDSq: lodD * lodD, horizBase: 0, topAngleInvR: -1, sun: { x: 0, y: -2, z: 0, target: 0, share: 0, measured: false } })
       stats.count++
     }
     this.stats = stats
-    this.sunY = -1
-    this.sunX = this.sunZ = 0
+    this.sunCursor = 0
     this.lastSyncX = NaN
     this.lastSyncZ = NaN
     markStaticCurveTree(this.group)
@@ -304,22 +313,44 @@ export class Caverns implements System {
     this.place()
   }
 
-  private sunX = 0
-  private sunY = -1
-  private sunZ = 0
+  /** Round-robin cursor: at most one cavern's sun share is worked out a frame. */
+  private sunCursor = 0
+  private lastSunMs = NaN
 
   /**
    * The sun's direction (#602, the cave fill): how much of each cavern's floor it lights, put on
-   * that cavern's meshes for rockMaterial.ts. Worked out again only once the sun has moved a
-   * quarter of a degree, so a stopped clock costs nothing and a running one a few rays a second.
+   * that cavern's meshes for rockMaterial.ts. Bounded so it never costs a frame:
+   *  - nothing at all while the fill is off (light.caveBounce 0, the production default);
+   *  - only caverns within SUN_NEAR of the camera (a world has at most one today, cavernLayout.ts);
+   *  - at most one cavern's rays a frame (about 1 ms), taking turns;
+   *  - a cavern's share is worked out again only once the sun has moved SUN_STEP from where it was
+   *    last measured (at the shortest 240 s day, about 1.5 times a second), and the share drawn
+   *    eases toward it, so a step never shows.
    */
   setSun(dir: { x: number; y: number; z: number }): void {
-    if (dir.x * this.sunX + dir.y * this.sunY + dir.z * this.sunZ > 0.99999 && this.entries.length) return
-    this.sunX = dir.x; this.sunY = dir.y; this.sunZ = dir.z
-    const data = this.sampler.data
+    if (caveBounce.value <= 0 || !this.entries.length) return
+    const now = performance.now()
+    const dt = Number.isFinite(this.lastSunMs) ? Math.min(0.25, (now - this.lastSunMs) / 1000) : 0
+    this.lastSunMs = now
+    const cam = this.camera?.position
+    const n = this.entries.length
+    for (let k = 0; k < n; k++) {
+      const entry = this.entries[(this.sunCursor + k) % n]
+      const sun = entry.sun
+      const near = !cam || (cam.x - entry.colX) ** 2 + (cam.z - entry.colZ) ** 2 < SUN_NEAR * SUN_NEAR
+      if (!near || dir.x * sun.x + dir.y * sun.y + dir.z * sun.z > SUN_STEP_COS) continue
+      sun.x = dir.x; sun.y = dir.y; sun.z = dir.z
+      sun.target = cavernSunShare(this.sampler.data, entry.placement, dir)
+      // A first measurement is shown at once; later ones ease in.
+      if (!sun.measured) { sun.share = sun.target; sun.measured = true }
+      this.sunCursor = (this.sunCursor + k + 1) % n
+      break
+    }
+    const ease = Math.min(1, dt * SUN_EASE)
     for (const entry of this.entries) {
-      const share = cavernSunShare(data, entry.placement, dir)
-      for (const level of entry.levels) { level.ground.userData.caveSunShare = share; level.rock.userData.caveSunShare = share }
+      const sun = entry.sun
+      sun.share += (sun.target - sun.share) * ease
+      for (const level of entry.levels) { level.ground.userData.caveSunShare = sun.share; level.rock.userData.caveSunShare = sun.share }
     }
   }
 

@@ -65,6 +65,7 @@ import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { Volcanics } from './volcanics'
 import { groundColour } from '../../vehicles/effects/groundTone'
+import { caveBounce } from './caves/caveBounce'
 
 /** A vehicle the seam can move: the game's Vehicle satisfies this. */
 export interface SeamVehicle {
@@ -266,7 +267,8 @@ export class ProceduralTerrain implements Terrain {
           this.clip?.look.setSun(this.sunDirScratch, daylight)
           this.spaceBases?.setDaylight(daylight)
           // The cave mouth bounce (#602): the sun's light on open level ground, none once it has set.
-          if (this.caveRock) {
+          // Nothing while the fill is off (light.caveBounce 0, the production default).
+          if (this.caveRock && caveBounce.value > 0) {
             const onGround = this.caveRock.sunOnGround.value
             if (this.sunLight && this.sunDirScratch.y > 0) onGround.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity * this.sunDirScratch.y)
             else onGround.setRGB(0, 0, 0)
