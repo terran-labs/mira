@@ -12,7 +12,7 @@
  * scene); after that, only uniforms and transforms change.
  */
 import * as THREE from 'three/webgpu'
-import { color, exp, mix, positionWorldDirection, smoothstep, uv } from 'three/tsl'
+import { color, exp, mix, positionLocal, positionWorldDirection, smoothstep, uv } from 'three/tsl'
 import { bendPoint, clearanceOverSightline, defaultPlanetRadius, hiddenBeyond, horizonDistance } from './planet'
 import type { CraftLike, UfoLabViews } from './contract'
 import type { MotionSample } from './trajectories'
@@ -67,6 +67,41 @@ function makeMarker(tint: number): THREE.Sprite {
   return s
 }
 const UP = new THREE.Vector3(0, 1, 0)
+
+const SKY_HORIZON = 0xd9cdb8, SKY_ZENITH = 0x5d7f9e, GROUND_TONE = 0x9a8a68
+
+/**
+ * The studies' daylight as reflections, rendered once per renderer from a generated dome (no
+ * image): the page's own environment is a dusk sky, and a pearl hull under this daylight sky
+ * reflecting dusk reads near black. Shared by every study on the renderer, released with the last.
+ */
+const daylight = new WeakMap<object, { texture: THREE.Texture; target: THREE.RenderTarget; users: number }>()
+function acquireDaylight(renderer: THREE.WebGPURenderer): THREE.Texture {
+  const have = daylight.get(renderer)
+  if (have) { have.users++; return have.texture }
+  const room = new THREE.Scene()
+  const dome = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide })
+  dome.fog = false
+  const up = positionLocal.normalize().y
+  dome.colorNode = up.greaterThan(0).select(mix(color(SKY_HORIZON), color(SKY_ZENITH), smoothstep(0, 0.6, up)), color(GROUND_TONE))
+  room.add(new THREE.Mesh(new THREE.SphereGeometry(10, 48, 24), dome))
+  // The sun, for one bright soft highlight on mirror and pearl hulls.
+  const sun = new THREE.Mesh(new THREE.SphereGeometry(0.9, 16, 8), new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(0xfff1dc).multiplyScalar(6) }))
+  sun.position.set(-0.45, 0.62, 0.35).normalize().multiplyScalar(8)
+  room.add(sun)
+  const pmrem = new THREE.PMREMGenerator(renderer)
+  const target = pmrem.fromScene(room, 0.03)
+  pmrem.dispose()
+  room.traverse(x => { if (x instanceof THREE.Mesh) { x.geometry.dispose(); (x.material as THREE.Material).dispose() } })
+  daylight.set(renderer, { texture: target.texture, target, users: 1 })
+  return target.texture
+}
+function releaseDaylight(renderer: THREE.WebGPURenderer): void {
+  const have = daylight.get(renderer)
+  if (!have || --have.users > 0) return
+  have.target.dispose()
+  daylight.delete(renderer)
+}
 
 export class Theatre {
   readonly R = defaultPlanetRadius()
@@ -141,7 +176,7 @@ export class Theatre {
   }
 
   private buildSky(): void {
-    const horizon = new THREE.Color(0xd9cdb8), zenith = new THREE.Color(0x5d7f9e)
+    const horizon = new THREE.Color(SKY_HORIZON), zenith = new THREE.Color(SKY_ZENITH)
     this.scene.backgroundNode = mix(color(horizon), color(zenith), smoothstep(-0.02, 0.55, positionWorldDirection.y))
     // Haze: a big hull a kilometre off is a fifth washed out, at two and a half most of the way.
     this.fog = new THREE.FogExp2(horizon.getHex(), 0.00042)
@@ -321,9 +356,9 @@ export class Theatre {
   async prepare(): Promise<void> {
     if (this.disposed) return
     const shared = this.opts.shared
-    // The page's generated sky, as reflections: pearl and mirror hulls are black without one.
-    this.scene.environment = shared.environment
-    this.scene.environmentIntensity = 0.9
+    // Generated daylight reflections: pearl and mirror hulls are black without an environment.
+    this.scene.environment = acquireDaylight(shared.renderer)
+    this.scene.environmentIntensity = 1
     this.resize()
     this.placeCamera()
     // Compile with everything visible, so nothing builds once the study is in view.
@@ -421,6 +456,7 @@ export class Theatre {
     this.disposed = true
     this.ro.disconnect()
     if (this.slot) this.opts.shared.remove(this.slot)
+    if (this.scene.environment) releaseDaylight(this.opts.shared.renderer)
     this.ground.geometry.dispose(); (this.ground.material as THREE.Material).dispose()
     for (const m of this.markers) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
     this.sun.dispose()

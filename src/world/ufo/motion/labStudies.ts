@@ -559,7 +559,8 @@ function mountTractor(container: HTMLElement, ctx: UfoLabContext): () => void {
       const wet = state.surface === 'water'
       l.dust.tint.value.set(wet ? 0xdff3ff : 0xd8c7a6)
       l.dust.set(gp.x, gp.y, gp.z, l.beamDef.radius * 0.8, Math.max(2, top.y - gp.y) * (wet ? 0.45 : 0.9), 0, level * (wet ? 1.3 : 0.9))
-      const h = l.body.y - g - l.body.ride
+      // Ground sampled at the body's centre: round away the last few centimetres of relief.
+      const h = Math.max(0, l.body.y - g - l.body.ride)
       l.label.textContent = `${l.variant === 'force' ? '(a) Force' : '(b) Hold'}: controls ${l.body.controlled ? 'yours' : 'held'}, ${h.toFixed(1)} m up${active ? ', beam on' : ''}`
       loudest = Math.max(loudest, level)
       lift = Math.max(lift, Math.min(1, h / Math.max(0.2, l.beamDef.lift)))
