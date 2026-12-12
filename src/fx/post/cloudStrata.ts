@@ -30,12 +30,12 @@
 import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
-  int, inverseSqrt, length, max, min, mix, renderGroup, rtt,
+  int, inverseSqrt, length, max, min, mix, pow, renderGroup, rtt,
   screenCoordinate, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { shellDetail, thinShellIntersection } from './cloudHighLayers'
 import { cloudMarchJitter } from './cloudTemporal'
-import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudVisibilityNode, thinLayerAboveNode, thinLayerNearNode } from './cloudOrbit'
+import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudOpacityNode, cloudVisibilityNode, thinLayerAboveNode, thinLayerNearNode } from './cloudOrbit'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
 import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/terminatorNodes'
@@ -1039,7 +1039,9 @@ export function cloudVolumeStrata(
       })
       const alpha = float(1).sub(exp(tau.div(across.max(0.3)).negate())).mul(seen).mul(hermite(across, 0.04, 1 / 0.18)).mul(overPlanet).min(THIN_LAYER_CAP)
         // Flying near the layer it fades smoothly, the same climbing and descending (issue 646), and the owner's visibility scales it.
-        .mul(thinLayerNearNode(origin.y, altitude, invLayerApproach)).mul(seenFrom).min(1).toVar()
+        .mul(thinLayerNearNode(origin.y, altitude, invLayerApproach)).toVar()
+      // The owner's visibility (issue 646): below 1 fades, above 1 thickens the layer, never brightens it past its own light.
+      alpha.assign(cloudOpacityNode(alpha, seenFrom))
       // Skip Henyey-Greenstein scattering, 2x exp(), ambient, and haze mix on zero-alpha limb/space pixels.
       If(alpha.greaterThan(0.0005), () => {
         // The light of the layer's own place (sky.orbitalTerminator); off, the camera's as it was.
@@ -1167,7 +1169,7 @@ export function cloudVolumeStrata(
               }
               Loop(3, ({ i: stage }) => {
                 If(stage.equal(1), () => {
-                  behind(vec4(inlineDeck.rgb.mul(seenFrom), inlineDeck.a.mul(seenFrom).min(1)))
+                  behind(vec4(inlineDeck.rgb.mul(cloudOpacityNode(inlineDeck.a, seenFrom).div(inlineDeck.a.max(1e-5))), cloudOpacityNode(inlineDeck.a, seenFrom)))
                 }).Else(() => {
                   const isFront = stage.equal(0).toVar()
                   If(isFront.or(transmission.greaterThan(0.02)), () => {
@@ -1310,7 +1312,7 @@ export function cloudVolumeStrata(
           transmission.mulAssign(float(1).sub(l.a))
         }
         const runDeck = () => {
-        if (inlineDeck) behind(vec4(inlineDeck.rgb.mul(seenFrom), inlineDeck.a.mul(seenFrom).min(1)))
+        if (inlineDeck) behind(vec4(inlineDeck.rgb.mul(cloudOpacityNode(inlineDeck.a, seenFrom).div(inlineDeck.a.max(1e-5))), cloudOpacityNode(inlineDeck.a, seenFrom)))
         else If(deckHits, () => {
           const frontRadiance = radiance.toVar()
           const frontTransmission = transmission.toVar()
@@ -1479,9 +1481,18 @@ export function cloudVolumeStrata(
           })
           // Apply the limb weight to the deck's premultiplied contribution, including transmission.
           // The thin layers already composited in front of it keep their own opacity and light.
-          If(deckVisibility.notEqual(1), () => {
+          If(deckVisibility.lessThan(1), () => {
             radiance.assign(mix(frontRadiance, radiance, deckVisibility))
-            transmission.assign(mix(frontTransmission, transmission, deckVisibility).max(0))
+            transmission.assign(mix(frontTransmission, transmission, deckVisibility))
+          }).ElseIf(deckVisibility.greaterThan(1), () => {
+            // Above 1 (the owner's visibility, issue 646) the deck is thicker, not brighter: its own transmission
+            // tau becomes tau^k, and its light grows with its opacity, (1 - tau^k) / (1 - tau), so each part of
+            // the cloud keeps its colour and lit cloud never passes its own brightness.
+            const tau = transmission.div(frontTransmission.max(1e-6)).clamp(0, 1).toVar()
+            const tauK = pow(tau, deckVisibility).toVar()
+            const gain = float(1).sub(tauK).div(float(1).sub(tau).max(1e-4)).min(deckVisibility)
+            radiance.assign(frontRadiance.add(radiance.sub(frontRadiance).mul(gain)))
+            transmission.assign(frontTransmission.mul(tauK))
           })
         })
         }

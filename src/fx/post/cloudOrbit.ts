@@ -1,4 +1,4 @@
-import { abs, float, min, mix, select, smoothstep } from 'three/tsl'
+import { abs, float, min, mix, pow, select, smoothstep } from 'three/tsl'
 
 type N = any
 
@@ -57,4 +57,18 @@ export function cloudVisibility(ground: number, space: number, cameraY: number, 
 export function cloudVisibilityNode(ground: N, space: N, cameraY: N, cirrusAltitude: N): N {
   const from = cirrusAltitude.max(1)
   return mix(ground, space, smoothstep(0, 1, cameraY.sub(from).div(from.mul(1.5))))
+}
+
+/**
+ * A layer's opacity `alpha` under the owner's visibility `k` (issue 646): below 1 it fades in
+ * proportion; above 1 the layer is thicker, as if k times as much cloud lay along the sight line,
+ * 1 - (1 - alpha)^k, so it is more present without growing brighter than it is lit.
+ */
+export function cloudOpacity(alpha: number, k: number): number {
+  const a = Math.min(1, Math.max(0, alpha)), kk = Math.max(0, k)
+  return kk <= 1 ? a * kk : 1 - Math.pow(1 - a, kk)
+}
+export function cloudOpacityNode(alpha: N, k: N): N {
+  const a = alpha.clamp(0, 1)
+  return select(k.lessThanEqual(1), a.mul(k.max(0)), float(1).sub(pow(float(1).sub(a), k)))
 }

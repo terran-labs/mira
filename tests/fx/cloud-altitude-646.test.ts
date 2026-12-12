@@ -2,7 +2,7 @@
 // share of opacity from the camera's height is continuous through the layer, the same climbing and
 // descending, and the owner's visibility settings change nothing at 1.
 import { describe, expect, it } from 'vitest'
-import { cloudVisibility, thinLayerAbove, thinLayerNear } from '../../src/fx/post/cloudOrbit'
+import { cloudOpacity, cloudVisibility, thinLayerAbove, thinLayerNear } from '../../src/fx/post/cloudOrbit'
 import { sunriseGlowGain } from '../../src/fx/post/cloudLook'
 
 const MID = 570, CIRRUS = 680, APPROACH = 200
@@ -84,5 +84,25 @@ describe('sunrise glow in clouds (#646)', () => {
       expect(Math.abs(v - last)).toBeLessThan(0.05)
       last = v
     }
+  })
+})
+
+describe('cloud visibility above 1 thickens, never over-brightens (#646)', () => {
+  it('is unchanged at 1, fades in proportion below it', () => {
+    for (const a of [0, 0.2, 0.7, 1]) {
+      expect(cloudOpacity(a, 1)).toBeCloseTo(a, 12)
+      expect(cloudOpacity(a, 0.5)).toBeCloseTo(a * 0.5, 12)
+    }
+  })
+  it('above 1 raises opacity toward 1 and never past it', () => {
+    for (const a of [0.1, 0.4, 0.9]) {
+      const thick = cloudOpacity(a, 2)
+      expect(thick).toBeGreaterThan(a)
+      expect(thick).toBeLessThanOrEqual(1)
+    }
+    expect(cloudOpacity(1, 2)).toBe(1)
+  })
+  it('is continuous through 1', () => {
+    for (const a of [0.1, 0.5, 0.9]) expect(Math.abs(cloudOpacity(a, 1.001) - cloudOpacity(a, 0.999))).toBeLessThan(0.01)
   })
 })
