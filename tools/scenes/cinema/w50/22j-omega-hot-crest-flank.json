@@ -1,0 +1,219 @@
+{
+  "name": "w50-22j-omega-hot-crest-flank",
+  "channel": "beta",
+  "about": "Vehicles couplet, Omega hot arrival (owner, review wide 2): the #619 solved take on alpine 7: the Stock Omega, already flying along, crests the sharp 3.1 m lip at (-248, 136) at 28 m/s, all four wheels off for about a second, lands nose-down and handbrakes into a 12.5 m broadside slide to a dead stop under a crisp 581 m snow peak; Space as it stops, so the panels and glass go all the way down inside the clip. 15:00 local (timeOfDay 18.25), sun behind the camera side; 0.3x eased ramp through the landing; 22i's low rig orbit continued further round to the car's side, so the gecko's face shows through the down-rolled window, then a very slow drift for about 2.5 s with the windows fully down. Bases off.",
+  "playerChoice": {
+    "vehicleKind": "omega"
+  },
+  "resolution": "3840x2160",
+  "fps": 30,
+  "quality": 5,
+  "motionBlur": false,
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "params": {
+      "world.spaceBases": 0,
+      "bots.count": 0
+    }
+  },
+  "start": {
+    "x": -206.5,
+    "z": 207.88,
+    "heading": 0.5236,
+    "clearance": 1.2
+  },
+  "axes": [
+    {
+      "at": 0,
+      "x": 0.003,
+      "y": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 5.43,
+      "x": 0.003,
+      "y": 1,
+      "w": 0,
+      "ease": "out"
+    },
+    {
+      "at": 5.58,
+      "x": 0.577,
+      "w": 0.126,
+      "ease": "linear"
+    },
+    {
+      "at": 5.91,
+      "x": 0.577,
+      "y": 1,
+      "w": 0.126,
+      "ease": "out"
+    },
+    {
+      "at": 6.11,
+      "x": -0.55,
+      "y": 0,
+      "w": 0,
+      "ease": "linear"
+    }
+  ],
+  "input": [
+    {
+      "at": 5.43,
+      "code": "ShiftLeft",
+      "down": true
+    },
+    {
+      "at": 7.5,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 7.6,
+      "code": "Space",
+      "down": false
+    }
+  ],
+  "timeOfDay": 18.25,
+  "preroll": 4,
+  "lead": 3.5,
+  "duration": 9.4,
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": []
+  },
+  "timeScale": [
+    {
+      "at": 0,
+      "scale": 1
+    },
+    {
+      "at": 1.85,
+      "scale": 1
+    },
+    {
+      "at": 2.1,
+      "scale": 0.3
+    },
+    {
+      "at": 2.9,
+      "scale": 0.3
+    },
+    {
+      "at": 3.7,
+      "scale": 1
+    },
+    {
+      "at": 9.4,
+      "scale": 1
+    }
+  ],
+  "camera": {
+    "type": "rig",
+    "subject": "player",
+    "orbit": {
+      "frame": "world",
+      "radius": {
+        "keys": [
+          [
+            3.5,
+            24
+          ],
+          [
+            5.7,
+            17
+          ],
+          [
+            7.5,
+            10
+          ],
+          [
+            9.2,
+            8.5
+          ],
+          [
+            12.0,
+            8.3
+          ]
+        ],
+        "start": "moving"
+      },
+      "height": {
+        "keys": [
+          [
+            3.5,
+            1.6
+          ],
+          [
+            5.7,
+            1.2
+          ],
+          [
+            7.5,
+            1.4
+          ],
+          [
+            12.0,
+            1.4
+          ]
+        ],
+        "start": "moving"
+      },
+      "angle": {
+        "keys": [
+          [
+            3.5,
+            113
+          ],
+          [
+            7.5,
+            186
+          ],
+          [
+            9.3,
+            207
+          ],
+          [
+            12.0,
+            213
+          ]
+        ],
+        "start": "moving"
+      }
+    },
+    "look": {
+      "smooth": 0.3,
+      "aim": [
+        0,
+        1.1,
+        0
+      ]
+    },
+    "focal": [
+      [
+        3.5,
+        24
+      ],
+      [
+        5.7,
+        26
+      ],
+      [
+        7.5,
+        30
+      ],
+      [
+        9.3,
+        34
+      ],
+      [
+        12.0,
+        34
+      ]
+    ]
+  }
+}

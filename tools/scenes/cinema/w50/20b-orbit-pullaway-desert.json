@@ -1,0 +1,101 @@
+{
+  "name": "w50-20b-orbit-pullaway-desert",
+  "about": "Orbit couplet, second world: the same continuous pull-away from 140 m to 8 km over desert 2 at about 14:50 local, clear weather, so the planet reads sunny and warm against the stars.",
+  "channel": "beta",
+  "world": {
+    "planet": "desert",
+    "seed": 2,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 11.0,
+  "weather": 0.1,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 8.5,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0.0,
+        "position": [
+          320,
+          140,
+          150
+        ],
+        "target": [
+          220,
+          0,
+          -30
+        ],
+        "fov": 50,
+        "ease": "in"
+      },
+      {
+        "t": 2.0,
+        "position": [
+          350,
+          700,
+          170
+        ],
+        "target": [
+          200,
+          0,
+          -50
+        ],
+        "fov": 50
+      },
+      {
+        "t": 4.0,
+        "position": [
+          380,
+          2200,
+          200
+        ],
+        "target": [
+          180,
+          0,
+          -70
+        ],
+        "fov": 48
+      },
+      {
+        "t": 6.2,
+        "position": [
+          440,
+          5000,
+          230
+        ],
+        "target": [
+          180,
+          0,
+          -70
+        ],
+        "fov": 46
+      },
+      {
+        "t": 8.5,
+        "position": [
+          600,
+          8000,
+          250
+        ],
+        "target": [
+          180,
+          0,
+          -70
+        ],
+        "fov": 44,
+        "ease": "out"
+      }
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "resolution": "2160x3840",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-08-orbit-vertical",
+  "about": "Vertical 9:16 variant of 08-orbit for the teaser, framed natively. High orbit (4 December) with weather fronts (8 December): a slow drift over the archipelago planet, clouds banked in fronts, the limb lit.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7
+  },
+  "timeOfDay": 15.5,
+  "weather": 0.55,
+  "duration": 10,
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          -150,
+          880,
+          760
+        ],
+        "target": [
+          0,
+          0,
+          -420
+        ],
+        "fov": 56
+      },
+      {
+        "t": 10,
+        "position": [
+          170,
+          960,
+          640
+        ],
+        "target": [
+          40,
+          0,
+          -430
+        ],
+        "fov": 54
+      }
+    ]
+  }
+}

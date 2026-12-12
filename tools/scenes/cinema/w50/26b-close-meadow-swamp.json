@@ -1,0 +1,94 @@
+{
+  "name": "w50-26b-close-meadow-swamp",
+  "channel": "beta",
+  "about": "Closing shot candidate B: swamp 7 meadow by a small pool at night, glowing mushrooms and fireflies, buggy idling, aurora; slow crane; no structures.",
+  "world": {
+    "planet": "swamp",
+    "seed": 7,
+    "query": {
+      "aurora": "1",
+      "comet": "1",
+      "weather": "0"
+    },
+    "params": {
+      "sky.auroraActivity": 1,
+      "weather.auroraFrequency": 1,
+      "weather.cometFrequency": 1,
+      "bots.tagBeams": false,
+      "post.volumetricFogDensity": 0,
+      "weather.fogDensity": 4e-05,
+      "bots.count": 1
+    }
+  },
+  "timeOfDay": 6.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 22.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 22,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            -290,
+            92
+          ],
+          "face": [
+            -310,
+            80
+          ],
+          "speed": 0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "stay"
+      }
+    ]
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": -322,
+          "z": 112,
+          "up": 0.8
+        },
+        "target": [
+          -270,
+          40,
+          70
+        ],
+        "fov": 46,
+        "ease": "inOut"
+      },
+      {
+        "t": 22,
+        "position": {
+          "x": -320,
+          "z": 108,
+          "up": 3.0
+        },
+        "target": [
+          -270,
+          44,
+          70
+        ],
+        "fov": 44
+      }
+    ]
+  }
+}

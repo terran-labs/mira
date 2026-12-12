@@ -1,0 +1,160 @@
+{
+  "name": "w50-26i-close-meadow-take4-slid",
+  "about": "Close (owner on take 4 225933: 'absolutely perfect'; move it a little away from the ramp so the ramp is not visible; a few more flowers nearby): take 4 exactly (night, aurora, cliff massif, four parked friends, beams), the whole setup slid 12 m along the camera's right away from the ramp, push-in shortened to 0.5 of take 4's so all four stay inside the 16:9 master at the end; no tilt change.",
+  "channel": "beta",
+  "planet": "alpine",
+  "seed": 7,
+  "params": {
+    "sky.auroraActivity": 1,
+    "weather.auroraFrequency": 1,
+    "weather.cometFrequency": 1,
+    "bots.tagBeams": false,
+    "post.volumetricFogDensity": 0,
+    "weather.fogDensity": 4e-05,
+    "bots.count": 4,
+    "sky.auroraSpeed": 0.05,
+    "world.spaceBases": 0,
+    "post.froxelLampGain": 15
+  },
+  "query": {
+    "aurora": "1",
+    "comet": "1",
+    "weather": "0"
+  },
+  "timeOfDay": 2.22,
+  "dayLength": 0,
+  "resolution": "1920x1440",
+  "fps": 30,
+  "duration": 24,
+  "preroll": 2,
+  "quality": 5,
+  "motionBlur": false,
+  "matte": true,
+  "random": "w50-26f-close-meadow-friends",
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          -424.97,
+          22.0,
+          -503.98
+        ],
+        "target": [
+          -365.67,
+          32.3,
+          -569.98
+        ],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 12,
+        "position": [
+          -423.17,
+          22.15,
+          -503.18
+        ],
+        "target": [
+          -365.97,
+          32.05,
+          -570.13
+        ],
+        "fov": 43
+      },
+      {
+        "t": 24,
+        "position": [
+          -421.27,
+          22.25,
+          -502.53
+        ],
+        "target": [
+          -366.32,
+          31.8,
+          -570.33
+        ],
+        "fov": 42
+      }
+    ]
+  },
+  "bots": {
+    "bots": 4,
+    "kinds": [
+      "buggy",
+      "buggy",
+      "buggy",
+      "buggy"
+    ],
+    "end": 24,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "place": [
+          {
+            "at": [
+              -417.37,
+              -518.68
+            ],
+            "face": [
+              -411.77,
+              -526.98
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              -412.87,
+              -518.68
+            ],
+            "face": [
+              -405.47,
+              -525.38
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              -411.67,
+              -514.88
+            ],
+            "face": [
+              -405.57,
+              -522.78
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              -407.07,
+              -515.48
+            ],
+            "face": [
+              -399.27,
+              -521.78
+            ],
+            "speed": 0
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "do": "stay"
+      }
+    ]
+  }
+}

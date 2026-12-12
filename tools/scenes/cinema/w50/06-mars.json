@@ -1,0 +1,97 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-06-mars",
+  "about": "Mars (renamed from Ares IV, 9 December): at sunset a buggy crosses 12 m in front of a low camera, its iron-oxide dust lit from behind by the small Martian sun going blue at the edges, a dust devil roaming the flats beyond (9 December). 9:16 crop centre: frame centre (the buggy, held there).",
+  "world": {
+    "planet": "ares",
+    "seed": 7,
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 15.88,
+  "duration": 6,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 130,
+          "z": 128,
+          "up": 1.8
+        },
+        "aim": [
+          0,
+          0.9,
+          0
+        ],
+        "fov": 30
+      },
+      {
+        "t": 6,
+        "position": {
+          "x": 130,
+          "z": 127,
+          "up": 1.9
+        },
+        "aim": [
+          0,
+          0.9,
+          0
+        ],
+        "fov": 30
+      }
+    ]
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 6,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            117,
+            162
+          ],
+          "heading": 0,
+          "speed": 12
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 13,
+        "points": [
+          [
+            117,
+            140
+          ],
+          [
+            117,
+            118
+          ],
+          [
+            117,
+            96
+          ],
+          [
+            117,
+            60
+          ]
+        ]
+      }
+    ]
+  }
+}

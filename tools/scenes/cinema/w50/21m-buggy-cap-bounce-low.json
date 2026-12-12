@@ -1,0 +1,173 @@
+{
+  "name": "w50-21m-buggy-cap-bounce-low",
+  "channel": "production",
+  "about": "Plants couplet (owner's preferred: sailing onto a big cap and bouncing off as it sways): alpine seed 27, production channel, world.spaceBases 0, local 15:00. Start and axes exactly as solved and replayed in the game by the #619 stunt solver: the buggy jumps, lands on the giant cap at (-346.9, 218.1) at timeline 5.8 s, the cap leans about 50 degrees, the buggy springs off and lands on its wheels near (-347, 253). 2.5 s lead so it is already running on frame one; The camera is one slow rig orbit of about 50 degrees, low and to the side looking slightly up so the buggy and the big cap stand against the sky and the striped hill, tightening gently into the bounce (buggy about 1.5 to 2 times 21j's size) and easing out to a wide landing; never looking down on the roof.",
+  "world": {
+    "planet": "alpine",
+    "seed": 27,
+    "params": {
+      "sun.dayLength": 0,
+      "sun.timeOfDay": 19.06,
+      "world.spaceBases": 0
+    }
+  },
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 7.6,
+  "preroll": 4.8,
+  "lead": 3.8,
+  "quality": 5,
+  "motionBlur": false,
+  "start": {
+    "x": -352.85,
+    "z": 128.05,
+    "heading": 3.2082,
+    "clearance": 1.2
+  },
+  "playerChoice": {
+    "vehicleKind": "buggy"
+  },
+  "axes": [
+    {
+      "at": 0,
+      "x": 0.019,
+      "y": 0.92,
+      "ease": "linear"
+    },
+    {
+      "at": 2.61,
+      "x": 0.019,
+      "y": 0.92,
+      "ease": "out"
+    },
+    {
+      "at": 3.01,
+      "x": 0,
+      "y": 0
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "end": 12.0,
+    "cues": []
+  },
+  "camera": {
+    "type": "rig",
+    "subject": "player",
+    "orbit": {
+      "frame": "world",
+      "radius": {
+        "keys": [
+          [
+            3.8,
+            18
+          ],
+          [
+            5.6,
+            12.5
+          ],
+          [
+            6.4,
+            12
+          ],
+          [
+            7.4,
+            15
+          ],
+          [
+            9.2,
+            20
+          ]
+        ],
+        "start": "moving"
+      },
+      "height": [
+        [
+          3.8,
+          1.2
+        ],
+        [
+          5.3,
+          -2.0
+        ],
+        [
+          6.2,
+          -4.2
+        ],
+        [
+          7.3,
+          -2.2
+        ],
+        [
+          8.3,
+          0.9
+        ],
+        [
+          9.2,
+          1.4
+        ]
+      ],
+      "angle": {
+        "keys": [
+          [
+            3.8,
+            108
+          ],
+          [
+            9.2,
+            56
+          ]
+        ],
+        "start": "moving"
+      }
+    },
+    "look": {
+      "smooth": 0.3,
+      "aim": [
+        0,
+        1.2,
+        0
+      ]
+    },
+    "focal": [
+      [
+        3.8,
+        26
+      ],
+      [
+        6.0,
+        30
+      ],
+      [
+        9.2,
+        25
+      ]
+    ]
+  },
+  "timeScale": [
+    {
+      "at": 0,
+      "scale": 1
+    },
+    {
+      "at": 1.5,
+      "scale": 1
+    },
+    {
+      "at": 1.9,
+      "scale": 0.2
+    },
+    {
+      "at": 4.3,
+      "scale": 0.2
+    },
+    {
+      "at": 5.2,
+      "scale": 1
+    },
+    {
+      "at": 7.6,
+      "scale": 1
+    }
+  ]
+}

@@ -1,0 +1,142 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-10b-jets",
+  "about": "A vee of three jets skims the sea at 8 m (scene-set jet height) and passes 25 m from a camera at its height that pans with it, backlit by a low sun. 9:16 crop centre: frame centre (the leader).",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 16.43,
+  "duration": 5.5,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "safety": {
+      "liquid": true,
+      "ground": true,
+      "clearance": 1.5
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          110,
+          8,
+          281
+        ],
+        "aim": [
+          0,
+          0,
+          0
+        ],
+        "fov": 30
+      },
+      {
+        "t": 5.5,
+        "position": [
+          112,
+          8.5,
+          281
+        ],
+        "aim": [
+          0,
+          0,
+          0
+        ],
+        "fov": 26
+      }
+    ]
+  },
+  "bots": {
+    "bots": 3,
+    "kinds": [
+      "jet",
+      "jet",
+      "jet"
+    ],
+    "end": 5.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2
+        ],
+        "place": [
+          {
+            "at": [
+              0,
+              8,
+              256
+            ],
+            "heading": -90,
+            "speed": 44
+          },
+          {
+            "at": [
+              -14,
+              8,
+              270
+            ],
+            "heading": -90,
+            "speed": 44
+          },
+          {
+            "at": [
+              -14,
+              8,
+              242
+            ],
+            "heading": -90,
+            "speed": 44
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 44,
+        "altitude": 30,
+        "points": [
+          [
+            100,
+            8,
+            256
+          ],
+          [
+            300,
+            8,
+            256
+          ]
+        ],
+        "clearance": 8,
+        "floor": "below"
+      },
+      {
+        "t": 0,
+        "bot": [
+          1,
+          2
+        ],
+        "do": "formation",
+        "leader": 0,
+        "shape": "vee",
+        "spacing": 14,
+        "clearance": 8,
+        "floor": "below"
+      }
+    ]
+  }
+}

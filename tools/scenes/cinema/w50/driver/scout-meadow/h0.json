@@ -1,0 +1,93 @@
+{
+  "name": "scout-meadow-h0",
+  "channel": "beta",
+  "about": "Closing shot candidate A: alpine 7 flower meadow at night, buggy idling with lamps on, aurora overhead, slow crane; no base, ramp or monolith in frame.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "aurora": "1",
+      "comet": "1",
+      "weather": "0"
+    },
+    "params": {
+      "sky.auroraActivity": 1,
+      "weather.auroraFrequency": 1,
+      "weather.cometFrequency": 1,
+      "bots.tagBeams": false,
+      "post.volumetricFogDensity": 0,
+      "weather.fogDensity": 4e-05,
+      "bots.count": 1
+    }
+  },
+  "timeOfDay": 1.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 1.0,
+  "preroll": 25,
+  "quality": 5,
+  "motionBlur": false,
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 22,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            72.0,
+            185.0
+          ],
+          "face": [
+            82.0,
+            185.0
+          ],
+          "speed": 0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "stay"
+      }
+    ]
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 70,
+          "z": 196,
+          "up": 0.5
+        },
+        "target": [
+          70.0,
+          55,
+          136.0
+        ],
+        "fov": 50
+      },
+      {
+        "t": 1,
+        "position": {
+          "x": 70,
+          "z": 196,
+          "up": 0.5
+        },
+        "target": [
+          70.0,
+          55,
+          136.0
+        ],
+        "fov": 50
+      }
+    ]
+  }
+}
