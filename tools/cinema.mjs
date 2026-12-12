@@ -600,7 +600,11 @@ const identityScene = replayTake ? { ...scene, replayTake: createHash('sha256').
 const identity = typeof options.url === 'string' ? null : await shotIdentity({ dir: resolve(typeof options.dir === 'string' ? options.dir : root), root, scene: identityScene, encoder, channel })
 if (identity && !options.force && options.trace === undefined && options.compare === undefined) {
   const prev = await findUnchanged(outDir, identity.hash, { matte: Boolean(scene.matte) })
-  if (prev) { log(`unchanged since ${prev.record.output} (${prev.file}): scene, build, settings and tool all the same; skipped (--force to film it again)`); process.exit(0) }
+  // A clip that failed the start-state check is not a finished shot: film it again rather than
+  // report it unchanged (a batch would count that as done). --allow-start-fault keeps the skip.
+  const faulted = prev && prev.record.startState && prev.record.startState.ok === false && !options['allow-start-fault']
+  if (faulted) log(`the clip ${prev.record.output} has a START-STATE FAULT; filming the shot again`)
+  else if (prev) { log(`unchanged since ${prev.record.output} (${prev.file}): scene, build, settings and tool all the same; skipped (--force to film it again)`); process.exit(0) }
 }
 if (options.check) { log(identity ? 'needs filming' : 'needs filming (a running game is never skipped)'); process.exit(3) }
 const segment = options.segment === undefined ? DEFAULT_SEGMENT_FRAMES : Number(options.segment)
