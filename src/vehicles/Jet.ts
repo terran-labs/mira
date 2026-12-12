@@ -1,6 +1,7 @@
 import type { VehicleSurfaceResponse } from './wetBounce'
 import { waterSinking } from './buoyancy'
 import { ballast, jetSubMode } from '../../shared/jetSubParams'
+import { jetLiquidAttitude, jetLiquidDepth, jetLiquidFloat, jetLiquidSpinDrag, jetLiquidTumble, jetLiquidWobble } from '../../shared/jetLiquidParams'
 import { JET_WATERLINE, jetSubConfig, SubPhysics } from './hover/subPhysics'
 import { jetHoverBrakeTurn } from '../../shared/previewParams'
 import * as THREE from 'three/webgpu'
@@ -234,6 +235,10 @@ export class Jet extends Vehicle {
   readonly size: number
   private readonly cachedMass: number
   private readonly subPhysics = new SubPhysics(jetSubConfig)
+  /** Under a liquid with its engines dead (issue 632, jet.liquidFloat), this step and the last. */
+  private immersed = false
+  /** A per-jet phase for the wandering tumble while it rises, so two jets do not tumble alike. */
+  private tumbleClock = Math.random() * 100
   private readonly cachedInertia = new THREE.Vector3()
   private readonly nozzlePosition: THREE.Vector3
   readonly ridePosition = new THREE.Object3D()
@@ -434,9 +439,19 @@ export class Jet extends Vehicle {
     const surface=waterSinking.value && this.terrain.liquidKindAt?.(posNow.x,posNow.z)==='water'
       ? this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity : -Infinity
     const submerged=surface>posNow.y+JET_WATERLINE
+    // The float rule (issue 632): under water or lava, deeper than jet.liquid.depth, nothing the
+    // engines do moves the Jet. It floats up and the player turns it; at the surface they work.
+    const floatRule=jetLiquidFloat.value>0
+    let liquidTop=-Infinity
+    if(floatRule){
+      const kind=this.terrain.liquidKindAt?.(posNow.x,posNow.z)
+      if(kind==='lava'||(kind==='water'&&waterSinking.value))liquidTop=this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity
+    }
+    const wasImmersed=this.immersed
+    this.immersed=floatRule&&!this.zorbed&&liquidTop>posNow.y+jetLiquidDepth.value
     let cachedGroundY = NaN
     const getGroundY = () => (Number.isNaN(cachedGroundY) ? (cachedGroundY = this.terrain.heightAt(posNow.x, posNow.z)) : cachedGroundY)
-    if(!submerged)this.neutralThrottle(posNow, kinematic, getGroundY)
+    if(!submerged&&!this.immersed)this.neutralThrottle(posNow, kinematic, getGroundY)
     this.catchRemaining = nextJetCatch(this.catchRemaining, this.wasFlying, this.hoverMode && !this.zorbed && !this.object.userData.materializing, dt)
     this.wingsOpen=!this.hoverMode&&!this.zorbed
     this.wasFlying = this.wingsOpen
@@ -491,8 +506,12 @@ export class Jet extends Vehicle {
     const up=this.vBuf3.set(r01,r11,r21)
     const mass=this.cachedMass
     const weight=Math.max(0,-this.game.world.gravity.y)*mass
+    if(this.immersed){
+      this.applyImmersed(dt,!wasImmersed,velNow,rawW,r00,r10,r20,r01,r11,r21,r02,r12,r22)
+      return
+    }
     let drag=0,angularDrag=3
-    if(this.hoverMode && jetSubMode.value>0 && submerged){
+    if(this.hoverMode && jetSubMode.value>0 && !floatRule && submerged){
       const forward=this.vBuf1.set(-r02,-r12,-r22), right=this.vBuf4.set(r00,r10,r20)
       this.subPhysics.apply(this.body,this.input,surface-posNow.y,-this.game.world.gravity.y,
         mass,this.cachedInertia,forward,right,up,velNow,rawW)
@@ -525,7 +544,7 @@ export class Jet extends Vehicle {
       // Lift only reduces, from what balances weight toward none; the original's Q was none.
       // It engages on the held key (the raw input), not the smoothed value, which lingers below
       // zero for a moment after Q is released. Hover lift is never negative.
-      const diving=jetSubMode.value>0 && !submerged && surface>posNow.y-JET_WATERLINE && this.input.z<0
+      const diving=jetSubMode.value>0 && !floatRule && !submerged && surface>posNow.y-JET_WATERLINE && this.input.z<0
       if(diving){
         input.z=0
       }else if(!submerged&&this.input.z<0&&!this.zorbed){
@@ -670,6 +689,50 @@ export class Jet extends Vehicle {
     if(angularDrag>0){const s=Math.max(0,1-angularDrag*dt);this.writer.setAngvel(this.vBuf5.set(rawW.x*s,rawW.y*s,rawW.z*s))}
   }
   /**
+   * The Jet under a liquid (issue 632): no thrust, no lift, no self-righting. The liquid's own
+   * pass floats it up (water buoyancy, the lava float line) and slows it, so a harder crash goes
+   * deeper. Throttle and stick only turn it, as pure torques that move it nowhere, so the player
+   * can fight the tumble and come up nose first. Entry adds a spin from the impact, and a slow
+   * wandering torque keeps it tumbling as it rises.
+   */
+  private applyImmersed(dt:number,entering:boolean,velNow:RAPIER.Vector,rawW:RAPIER.Vector,
+    r00:number,r10:number,r20:number,r01:number,r11:number,r21:number,r02:number,r12:number,r22:number):void {
+    this.stallFactor=1
+    const inertia=this.cachedInertia
+    // Spin: the liquid damps it; the entry adds a tumble about the axis the impact pitches it over.
+    const s=Math.max(0,1-jetLiquidSpinDrag.value*dt)
+    let wx=rawW.x*s,wy=rawW.y*s,wz=rawW.z*s
+    if(entering){
+      const speed=Math.sqrt(velNow.x*velNow.x+velNow.y*velNow.y+velNow.z*velNow.z)
+      const spin=Math.min(8,jetLiquidTumble.value*speed)
+      if(spin>0){
+        // Over the leading edge: about horizontal velocity x world up, or the jet's own right
+        // axis for a straight drop; with a quarter of it rolling about the nose.
+        let ax=-velNow.z,az=velNow.x
+        const len=Math.sqrt(ax*ax+az*az)
+        if(len>.5){ax/=len;az/=len}else{ax=r00;az=r20}
+        wx+=ax*spin-r02*spin*.25;wy+=-r12*spin*.25;wz+=az*spin-r22*spin*.25
+      }
+    }
+    this.writer.setAngvel(this.vBuf5.set(wx,wy,wz))
+    // The player's attitude, in the jet's own axes (x right, y up, z back), as in flight: pitch
+    // on the stick, with throttle lifting the nose; roll on A and D (and yaw in hover); yaw on the twist.
+    const a=jetLiquidAttitude.value
+    const pitch=clamp(this.smoothed.y+this.smoothed.z,-1,1)
+    const roll=clamp(this.smoothed.x,-1,1)
+    const yaw=clamp(this.smoothed.w+(this.hoverMode?this.smoothed.x:0),-1,1)
+    const lx=-pitch*a*inertia.x,ly=-yaw*a*inertia.y,lz=-roll*a*inertia.z
+    // The wandering tumble: a slow torque about a horizontal axis that turns with time.
+    this.tumbleClock+=dt
+    const t=this.tumbleClock*.6
+    const wob=jetLiquidWobble.value*(inertia.x+inertia.z)*.5
+    this.writer.addTorque(this.torqueScratch.set(
+      r00*lx+r01*ly+r02*lz+Math.sin(t)*wob,
+      r10*lx+r11*ly+r12*lz,
+      r20*lx+r21*ly+r22*lz+Math.cos(t*.77)*wob,
+    ))
+  }
+  /**
    * The share of pitch the thrust vectoring holds, 0 to 1: pitch stick deflection times the
    * throttle applied (0 with the brakes on, or in hover). The stall angle moves out by this share
    * (JET_VECTOR_STALL_EASE), so a vectored pull past the stall keeps the wing's lift.
@@ -794,7 +857,13 @@ export class Jet extends Vehicle {
         let luz = 2 * (oq.y * oq.z - oq.w * oq.x)
         // A nearly level simulated body can jitter by a fraction of a degree at rest.
         if (luy > 1 - 1e-6) { lux = 0; luz = 0 }
-        if (jetSubMode.value > 0 && waterSinking.value && surface > posNow.y + JET_WATERLINE) {
+        if (this.immersed) {
+          // The float rule (issue 632): no lift and no self-righting under water, so the pads
+          // puff only for the player's own attitude input (decision 2 on the issue).
+          wash.pitch = clamp(i.y + i.z, -1, 1)
+          wash.rollYaw = clamp(i.x + .5 * i.w, -1, 1)
+          wash.lift = 0
+        } else if (jetSubMode.value > 0 && !jetLiquidFloat.value && waterSinking.value && surface > posNow.y + JET_WATERLINE) {
           // Match the sub controller's angular demand in hull axes, including
           // damping. Forward thrust and ballast do not vent through the belly pads.
           const { controls, attitudeP, attitudeD, yawP } = jetSubConfig
@@ -824,7 +893,8 @@ export class Jet extends Vehicle {
     this.object.userData.repulsorBurst = burst * jetRepulsors.value
     // Hidden non-local bots skip purely-visual model/plume/water-outlet updates while keeping audio repulsorLoad current.
     if (!renderVisual) return
-    this.model.update(this.gearAmount,still?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash,load,this.stepTail(dt, underLiquid))
+    // Dead engines under a liquid (issue 632) show no main plume.
+    this.model.update(this.gearAmount,still||this.immersed?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash,load,this.stepTail(dt, underLiquid))
     // A ball carries its vehicle; even idle thrust must stay dark inside it before sampling water outlets.
     this.model.plume.mesh.visible = !this.zorbed
     // Under water each thruster turns to a propulsor as it goes under (issue 81).

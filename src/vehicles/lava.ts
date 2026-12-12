@@ -1,5 +1,6 @@
 import { buggySkipCoastDrag, hoverSubMode } from '../../shared/previewParams'
 import { jetSubMode } from '../../shared/jetSubParams'
+import { jetLiquidDepth, jetLiquidFloat, jetLiquidLavaRise } from '../../shared/jetLiquidParams'
 import { omegaLavaDrag } from '../../shared/omegaParams'
 import { JET_WATERLINE } from './hover/subPhysics'
 /** Indestructible vehicles: viscous lava, cooling paint and legacy water buoyancy. */
@@ -403,7 +404,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  // The submarine controller owns water forces; the contact and heat state above still applies.
  if(type==='water' && kind==='hovercraft' && wingsOpen && hoverSubMode.value)return
  if(type==='water'&&waterSinking.value){
-  if(kind==='jet' && !wingsOpen && jetSubMode.value>0 && surface>p.y+JET_WATERLINE)return
+  if(kind==='jet' && !wingsOpen && jetSubMode.value>0 && !jetLiquidFloat.value && surface>p.y+JET_WATERLINE)return
   // Airborne jets/hovercraft well above the water cannot touch any 0.8x1.2 hull corner: skip FFI and wave queries.
   if(!Number.isFinite(surface)||p.y>surface+4)return
   const isKin = knownKinematic ?? body.isKinematic()
@@ -438,23 +439,33 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  // The lava already carries the weight (the support below), so only lift beyond it climbs.
  const mass=knownMass??body.mass(),gravUp=-world.gravity.y*mass
  const ownLift=Math.max(0,body.userForce().y-gravUp)
- body.resetForces(true);body.resetTorques(true)
+ // The Jet under the float rule (issue 632): its engines are dead under the surface, so it
+ // crawls nowhere; the player's roll, pitch and yaw (Jet.ts) are its own torques and stay, with
+ // no leveller; a harder crash goes deeper; it rises fast and flies off from the surface.
+ const floatJet=kind==='jet'&&lava&&jetLiquidFloat.value>0
+ const jetUnder=floatJet&&surface>p.y+jetLiquidDepth.value
+ body.resetForces(true);if(!floatJet)body.resetTorques(true)
  const drag=(lava?lavaViscosity.value:1.2)*fraction*(1+Math.min(2,state.lavaDepth))
- const decay=Math.exp(-drag*dt),verticalBlend=1-Math.exp(-Math.max(3,drag*2)*dt)
+ const decay=Math.exp(-drag*dt)
  // In shallows, support the chassis above the bed instead of commanding it into the shore.
  const target=Math.max(surface-(lava?lavaSinkDepth.value:0),Math.min(surface+.3,terrain.heightAt(p.x,p.z)+.7))
  // The vehicle's own lift climbs at its terminal speed through the lava's drag.
- const verticalTarget=THREE.MathUtils.clamp((target-p.y)*2,-1.5,2)+ownLift/mass/Math.max(1,drag)
+ const verticalTarget=THREE.MathUtils.clamp((target-p.y)*2,-1.5,floatJet?jetLiquidLavaRise.value:2)+ownLift/mass/Math.max(1,drag)
+ // A floating Jet still falling faster than the target sheds its entry speed at the lava's own
+ // drag, so impact sets the depth; everything else is steered to the target quickly.
+ const verticalBlend=1-Math.exp(-(floatJet&&v.y<verticalTarget?drag:Math.max(3,drag*2))*dt)
  const fx=-2*(rx*rz+rw*ry),fz=-(1-2*(rx*rx+ry*ry))
  const fLenSq=fx*fx+fz*fz
  let fwdX=0,fwdZ=-1
  if(fLenSq>=.01){const invF=1/Math.sqrt(fLenSq);fwdX=fx*invF;fwdZ=fz*invF}
- const throttle=THREE.MathUtils.clamp(kind==='jet'?input.z:input.y,-1,1)
+ const throttle=jetUnder?0:THREE.MathUtils.clamp(kind==='jet'?input.z:input.y,-1,1)
  const acceleration=(lava?lavaCrawlPower.value:4)*throttle
  scratchVec.x=v.x*decay+fwdX*acceleration*dt;scratchVec.y=THREE.MathUtils.lerp(v.y,verticalTarget,verticalBlend);scratchVec.z=v.z*decay+fwdZ*acceleration*dt
  body.setLinvel(scratchVec,true)
  scratchVec.x=0;scratchVec.y=gravUp;scratchVec.z=0
  body.addForce(scratchVec,true)
+ // No leveller and no crawl turn for the floating Jet: righting it is the player's job.
+ if(floatJet)return
  // A damped leveller and slow yaw permit deliberate crawling out even after a tumble.
  // upAxis = q * (0,1,0); angular = upAxis x (0,1,0) = (-upAxis.z, 0, upAxis.x).
  const upX=2*(rx*ry-rw*rz),upZ=2*(ry*rz+rw*rx)

@@ -7,9 +7,10 @@ import type { Terrain } from '../world/Terrain'
 export const waterSinking = defineParam<boolean>({ id:'water.sinking', label:'Sinking physics', group:'Water', scope:'world', default:true })
 export const waterLinearDrag=defineParam({id:'water.linearDrag',label:'Linear drag (1/s)',group:'Water',scope:'world',default:.35,min:0,max:3,step:.05})
 export const waterQuadraticDrag=defineParam({id:'water.quadraticDrag',label:'Quadratic drag (1/m)',group:'Water',scope:'world',default:.06,min:0,max:.5,step:.01})
-function tuning(kind:string, buoyancy:number, friction=1, keep=1) {
+function tuning(kind:string, buoyancy:number, friction=1, keep=1, betaBuoyancy?:number) {
  return {
-  buoyancy:defineParam({id:`water.${kind}.buoyancy`,label:`${kind} buoyancy / weight`,group:'Water',scope:'world',default:buoyancy,min:0,max:4,step:.05}),
+  buoyancy:defineParam({id:`water.${kind}.buoyancy`,label:`${kind} buoyancy / weight`,group:'Water',scope:'world',default:buoyancy,
+   ...(betaBuoyancy===undefined?{}:{betaDefault:betaBuoyancy}),min:0,max:4,step:.05}),
   // A factor on the planing speed derived from the vehicle's weight and footprint (skip.ts), so
   // one vehicle can be made to skip more or less without touching the others. It replaced the
   // absolute water.<kind>.planingSpeed, whose old values are ignored wherever they still arrive.
@@ -20,9 +21,10 @@ function tuning(kind:string, buoyancy:number, friction=1, keep=1) {
   skipKeep:defineParam({id:`water.${kind}.skipKeep`,label:`${kind} skip energy kept factor`,group:'Water',scope:'world',default:keep,min:.1,max:1.4,step:.01}),
  }
 }
-// Sealed craft displace more than their weight; dense tracked armour has no reserve lift, and
+// Sealed craft displace more than their weight; the Jet floats hard on beta, so it surfaces fast
+// with its engines clear (issue 632, jet.liquidFloat); dense tracked armour has no reserve lift, and
 // neither does the Omega, an open truck that floods and drives the bed (issue 451).
-export const waterProfiles = { buggy:tuning('buggy',1.6,2.5,.3), cyber:tuning('cyber',1.85,2,.35), tank:tuning('tank',0), omega:tuning('omega',0), hovercraft:tuning('hovercraft',1.1), jet:tuning('jet',1,.75,1.2), zorb:tuning('zorb',2,.2,.5/.7) }
+export const waterProfiles = { buggy:tuning('buggy',1.6,2.5,.3), cyber:tuning('cyber',1.85,2,.35), tank:tuning('tank',0), omega:tuning('omega',0), hovercraft:tuning('hovercraft',1.1), jet:tuning('jet',1,.75,1.2,1.6), zorb:tuning('zorb',2,.2,.5/.7) }
 export const waterJetSkipPitch = defineParam({ id:'water.jet.skipPitch', label:'Jet skip bow lift', group:'Water', scope:'world', default:0.45, min:0, max:2, step:0.05 })
 function lookupWaterProfile(kind: string) {
  switch (kind) {

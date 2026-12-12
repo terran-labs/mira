@@ -20,6 +20,8 @@ import { BoundsGuard } from '../../src/modes/Tag'
 import { BotBrain } from '../../src/bots/BotBrain'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { harness } from './harness'
+import { jetLiquidFloat } from '../../shared/jetLiquidParams'
+import { waterProfiles } from '../../src/vehicles/buoyancy'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -139,6 +141,48 @@ describe('every vehicle leaves a pool under its own power', () => {
         h.step(v)
         const p = v.body.translation()
         if (Math.hypot(p.x, p.z) > RADIUS + 2) out = i * 0.02
+      }
+      expect(out).toBeLessThan(BOUND_S)
+    })
+  }
+})
+
+describe('the Jet under the float rule (beta, issue 632) is moved by nothing but physics and still leaves', () => {
+  // With jet.liquidFloat on, its engines are dead under water and lava: it floats up, then flies off.
+  const floatRule = () => {
+    params.set(jetLiquidFloat.def.id, 1)
+    params.set(waterProfiles.jet.buoyancy.def.id, waterProfiles.jet.buoyancy.def.betaDefault!)
+  }
+  for (const liquid of ['lava', 'water'] as const) for (const start of ['floating', 'sunk'] as const) {
+    it(`jet held ${start} in deep ${liquid} for a minute`, () => {
+      floatRule()
+      const { v, writes } = holdIn('jet', liquid, start, 60)
+      expect(writes).toEqual([])
+      const p = v.body.translation()
+      expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
+    }, 60_000)
+  }
+  const RADIUS = 25, BOUND_S = RADIUS / 1
+  for (const liquid of ['lava', 'water'] as const) for (const depth of [1.5, 4, 12]) for (const start of ['surface', 'bed'] as const) {
+    it(`jet from the ${start} of ${depth} m of ${liquid}`, () => {
+      floatRule()
+      const h = harness()
+      h.terrain.liquidHeightAt = (x, z) => Math.hypot(x, z) < RADIUS ? depth : -Infinity
+      h.terrain.liquidKindAt = (x, z) => Math.hypot(x, z) < RADIUS ? liquid : null
+      const input = new Input(new EventTarget() as unknown as Window)
+      ;(h.game as unknown as { input: Input }).input = input
+      const v = createVehicle(h.game, h.terrain, 'jet', new THREE.Vector3(0, start === 'surface' ? depth + 1 : 1.2, 0))
+      v.isLocal = true
+      h.step(v, 150)
+      // As a player would: hold lift (E) until clear of the surface, then pitch forward and fly out.
+      let out = Infinity, clear = false
+      for (let i = 0; i < BOUND_S / 0.02 && out === Infinity; i++) {
+        const p = v.body.translation()
+        clear ||= p.y > depth + 3
+        Object.assign(input.state, { y: clear ? 0.4 : 0, z: 1 })
+        h.step(v)
+        const q = v.body.translation()
+        if (Math.hypot(q.x, q.z) > RADIUS + 2) out = i * 0.02
       }
       expect(out).toBeLessThan(BOUND_S)
     })
