@@ -18,6 +18,8 @@ the governor after entry. WebGL starts at level 2 or below. For higher levels th
 selects the requested preset in the lobby, then enters through normal covered preparation.
 Measured drives trace backend.createRenderPipeline calls, retaining the first 512 identities
 and counting every request. Durations are synchronous CPU time. Startup calls are excluded.
+ordinaryDrops joins uncovered Auto level drops to the preceding and following five frames.
+A complete Auto drive may have no drops. Check the actual source and destination levels.
 A drive can qualify after a stock warm-up timeout. Reports retain the entry warnings. With --out the terminal prints a summary and the file holds
 the full evidence. Without --out JSON goes to stdout and the summary goes to stderr.
 Frame statistics use full durations of real foreground intervals overlapping the drive.
@@ -233,18 +235,45 @@ export function installPipelineTrace({ game = window.mira.game, limit = 512 } = 
   return trace
 }
 
+// Quality is judged after drawing. The new layout may first appear on the
+// next draw, and a later GPU wait need not coincide with its pipeline requests.
+// Join by game frame after the drive, including intervals below the hitch threshold.
+export function ordinaryDrops(transitions, intervals, requests) {
+  return transitions.filter(t => t.reason === 'level-drop' && t.auto && t.pinned === false &&
+    t.by === 'governor' && t.covered === false && t.from === t.level + 1 && t.playing).map(t => {
+    const nearby = intervals.filter(row => Math.abs(row.frame - t.frame) <= 5)
+    const frames = nearby.map(row => {
+      const calls = requests.entries.filter(call => call.frame === row.frame)
+      return { offset: row.frame - t.frame, frame: row.frame, intervalMs: row.intervalMs,
+        sequences: calls.map(call => call.sequence), syncMs: calls.reduce((sum, call) => sum + call.syncMs, 0) }
+    })
+    // Omitted identities cannot be assigned to a frame. Never interpret a
+    // truncated trace or a clipped drive boundary as proof of zero requests.
+    return { ...t, completeWindow: requests.omitted === 0 && frames.length === 11 &&
+      nearby.every((row, i) => row.frame === t.frame + i - 5 && !row.edge), frames }
+  })
+}
+
 // Read actual actor and lighting state. Polling once a second avoids per-frame probe callbacks.
 function poll({ intervalCursor, longCursor, init, trace, endAtMs }) {
   const { game, player, bots, shell, params } = window.mira
   const g = game.quality.governor
   if (init) {
     window.hitchRungs = []
-    let key = g.key
+    const shadow = () => params.get('gfx.shadowQuality')?.value
+    const previous = () => ({ from: g.level, fromRung: g.rung, fromRungs: g.ladder.length, fromShadow: shadow() })
+    let key = g.key, before = previous()
     window.addEventListener('mira:quality', ({ detail }) => {
       if (key === g.key) return
       key = g.key
-      window.hitchRungs.push({ atMs: performance.now(), frame: game.frames, level: g.level, rung: g.rung,
+      const change = game.quality.levelChanges.at(-1)
+      const matched = before.from !== g.level && change?.from === before.from && change.to === g.level
+      window.hitchRungs.push({ ...before, shadow: shadow(),
+        by: matched ? change.by : null, covered: matched ? change.covered : null,
+        auto: g.auto, pinned: g.levelPinned, playing: shell.playing && !shell.transitioning,
+        atMs: performance.now(), frame: game.frames, level: g.level, rung: g.rung,
         ratio: detail.pixelRatio, post: detail.post, reason: detail.reason })
+      before = previous()
     })
   }
   const intervals = game.readHitchIntervals(intervalCursor)
@@ -346,6 +375,7 @@ export function missingReadiness(state, { gfx, auto, playing, bots = false }) {
   const missing = []
   if (state.level !== gfx) missing.push('requested level')
   if (state.auto !== auto) missing.push('governor setting')
+  if (auto && state.pinned !== false) missing.push('unpinned level')
   if (state.applying || state.veil !== null) missing.push('graphics preparation')
   if (state.transitioning || state.playing !== playing) missing.push(playing ? 'in play' : 'in lobby')
   if (playing && !state.host) missing.push('room host')
@@ -535,6 +565,7 @@ async function run(browser, port, backend, config) {
     clearTimeout(deadline)
     await page.close()
   }
+  report.ordinaryDrops = ordinaryDrops(transitions, intervals, report.pipelineRequests)
   const stats = summarize(intervals, longFrames)
   for (const hitch of stats.hitches) {
     hitch.pipelineRequestSequences = report.pipelineRequests?.entries.filter(row => row.frame === hitch.frame).map(row => row.sequence) ?? []
@@ -562,6 +593,12 @@ function printSummary(r) {
   console.error('Ranked correlations (hitch counts)', r.rankedCorrelations, 'PMREM captures', r.pmremCaptures, 'PMREM synchronous ms', n(r.pmremCpuMs))
   console.error('Observed browser entries on long frames', r.browserEntriesOnLongFrames.length, 'sampled GPU queue latencies on long frames and breadcrumbs', r.gpuQueueSamplesOnLongFramesAndBreadcrumbs.length)
   console.error('Quality rung transitions', r.transitions)
+  console.error('Uncovered Auto level drops', r.ordinaryDrops.length)
+  for (const drop of r.ordinaryDrops) {
+    console.error('Auto', drop.from, 'to', drop.level, 'at frame', drop.frame, drop.completeWindow ? 'complete window' : 'partial window')
+    console.error(drop.frames.map(({ offset, frame, intervalMs, sequences, syncMs }) =>
+      ({ offset, frame, intervalMs, retainedRequests: sequences.length, syncMs })))
+  }
   console.error('Synchronous spans are inclusive and may nest within System updates or Render submission. Browser and previous-frame observations are correlations.')
   for (const h of r.hitches) {
     console.error(`  #${h.frame} ${n(h.intervalMs)} ms, unaccounted ${n(h.unaccountedMs)}, GPU queue latency ${n(h.gpuQueueMs)}, ${h.browserEntries?.length ?? 0} browser entries, events ${h.events?.join(', ') || 'none'}, prior frames ${h.breadcrumbs?.map(b => b.frame).join(', ') || 'unavailable'}`)
