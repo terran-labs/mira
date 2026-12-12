@@ -932,8 +932,11 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     {
       const L = evalAt(at)
       const py = (at ? (at.world as N).y : surfaceHeight) as N
-      const lowDamp = float(1).sub(horizonTerrainUniform.w)
-      const a = clamp(L.hazeFactor.mul(lowDamp), vec3(0), vec3(1)).toVar()
+      // The foreground haze reduction belongs to the horizon treatment. Keep the
+      // full height haze when looking down into it, over land and water alike.
+      const horizonShare = veilGrazingNode(cam.y.sub(py), L.dist).toVar()
+      const hazeKeep = float(1).sub(horizonTerrainUniform.w.mul(horizonShare))
+      const a = clamp(L.hazeFactor.mul(hazeKeep), vec3(0), vec3(1)).toVar()
       transmit.assign(vec3(1).sub(a))
       inscatter.assign(L.hazeColor.mul(a))
       // The open-water horizon (the owner, 11 December 2026: "I love how it looks ... when it's just
@@ -959,7 +962,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           const altFactor = exp(max(py.sub(sea), float(0)).mul(float(HORIZON_BALANCED_A.terrainAerialInvH)).negate())
           const tauAerial = dEff.mul(aerialDens).mul(altFactor.mul(0.35).add(0.65))
           const veil = min(float(1).sub(exp(tauAerial.negate())), min(horizonTerrainUniform.z, veilLimit))
-            .mul(veilGrazingNode(cam.y.sub(py), L.dist))
+            .mul(horizonShare)
           transmit.mulAssign(float(1).sub(veil))
           inscatter.assign(mix(inscatter, L.skyHorizonColor, veil))
         })
