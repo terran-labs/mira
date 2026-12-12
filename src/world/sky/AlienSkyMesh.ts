@@ -1206,6 +1206,13 @@ export class AlienSkyMesh extends Mesh {
       const rayLightSafe = max(ray.light, vec3(0.0)).toVar()
       const rayPow = ATMO_POWER === 1.5 ? rayLightSafe.mul(sqrt(rayLightSafe)) : pow(rayLightSafe, vec3(ATMO_POWER))
       const scattered = rayPow.mul(atmoU.light.x).toVar() as N
+      // The upper air's daylight hold (planetaryAtmo.upperDaylightGain): a thin sight line's column
+      // raised by e^lift up to one zenith column, to ATMO_POWER. A uniform branch: 0 below the hold and in space.
+      const lift = atmoU.daylightLift as N
+      If(lift.greaterThan(0).and(ray.column.lessThan(1)), () => {
+        const raise = min(exp(lift), float(1).div(max(ray.column, 1e-4))).toVar()
+        scattered.mulAssign(ATMO_POWER === 1.5 ? raise.mul(sqrt(raise)) : pow(raise, float(ATMO_POWER)))
+      })
       // A low sun's light leans to the planet's glow tint along deep sight lines (skip on daytime skies where grade == 0).
       If(gradeIn.greaterThan(0.001), () => {
         const warm = mix(vec3(1.0), duskTintIn.mul(duskTintIn), gradeIn.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.mul(1 / ATMO_DUSK_COLUMN), 1.0)))

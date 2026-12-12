@@ -36,6 +36,8 @@ export const atmoU = {
   light: liveU(lightValue, () => lightValue.set(atmoLive.sunScale, atmoLive.steps, atmoLive.limb, atmoLive.air)),
   /** (cloud shell height, daylight star brightness, the sun disc's intensity, the planet's own air 0 to 1). */
   extra: liveU(extraValue, () => extraValue.set(atmoLive.cloudHeight, atmoLive.starGain, atmoLive.discE, atmoLive.planetAir)),
+  /** The upper air's daylight hold for the camera, scale heights of air given back (planetaryAtmo.upperDaylightLift). */
+  daylightLift: (uniform(0) as N).setGroup(renderGroup).onRenderUpdate(() => atmoLive.daylightLift),
   /** Precomputed per-render (R + H, R + h0, 1 / H, (R + h0)^2) to skip per-sky-pixel divisions. */
   derived: liveU(derivedValue, () => {
     const r = atmoLive.radius, h = atmoLive.height, alt = atmoLive.altitude
