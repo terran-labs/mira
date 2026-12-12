@@ -9,6 +9,8 @@
 //   --presets <group>    deliver with this group from presets/export.json instead of the cut's own
 //   --music-dry-run      for the elevenlabs source: write the exact request to music/ and stop
 //   --plan-only          stop after printing the plans
+//   --segments-only      render (or reuse) the segments and stop: no join, mix, exports or clean-up
+//   --keep-work          keep the rendered segments after a passing run (a segment cache for the next run)
 //   --stills-only        render the look's reference stills and stop
 //   --qc-only            measure the existing outputs again; render nothing
 //   --shots <file>       use another edit description in the week folder (e.g. a draft)
@@ -151,6 +153,9 @@ for (const plan of Object.values(plans)) {
     console.log(`\n${name}: rendering ${plan.segments.length} segments at ${plan.format.width}x${plan.format.height}p${plan.format.fps}`)
     files = await timed(`${name} segments`, () => pool(plan.segments, jobs, (seg, k) =>
       renderSegment(seg, plan, seg.card ? null : clipInfo.get(plan.format.aspect === '9:16' && seg.shot.verticalPath ? seg.shot.verticalPath : seg.shot.clipPath), look, lut, segmentFile(paths.work, plan, k), { gameAudio: edit.gameAudio?.enabled })))
+    // --segments-only: render (or reuse) every segment into the work folder and stop there, to keep a
+    // review cut's segment cache warm while takes are still arriving; nothing is joined, mixed or deleted.
+    if (flag('segments-only')) { console.log(`${name}: ${files.length} segments ready in ${paths.work}`); continue }
     picture = join(paths.work, `${name}-picture.mov`)
     await timed(`${name} join`, () => joinSegments(plan, files, picture))
     mixed = await timed(`${name} mix`, () => mix(plan, music.wav, picture, mixWav, { gameAudio: edit.gameAudio }))
