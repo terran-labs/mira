@@ -54,7 +54,7 @@ export interface InlandBounds { any: boolean; minX: number; maxX: number; minZ: 
 
 /** Work per slice before the build yields, ms, checked every WATER_LEVEL_CHECK_CELLS cells: a Swamp world's rivers made 8-row bands take up to 60 ms. */
 export const WATER_LEVEL_SLICE_MS = 3
-export const WATER_LEVEL_CHECK_CELLS = 32
+export const WATER_LEVEL_CHECK_CELLS = 4
 
 /**
  * Build the map for a tile `size` metres across from `levelAt` (the liquid surface at rest, -Infinity
