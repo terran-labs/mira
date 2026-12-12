@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { Object3D, PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { params } from '../../shared/params'
 import { ChaseCamera } from '../../src/core/ChaseCamera'
 import { nearestImage, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
@@ -83,6 +84,26 @@ describe('a cinematic pose and the vehicles placed beside it share one copy of a
     expect(pose().position.z).toBeCloseTo(1030 - SIZE, 6)
     // The camera moved by the same tile, so it is still 10 m from the pose it eases toward.
     expect(Math.abs(pose().position.z - game.camera.position.z)).toBeCloseTo(10, 6)
+    chase.dispose()
+  })
+
+  // Camera mode 4 (roam) is a free camera a player can fly any distance from their vehicle.
+  it('keeps a roaming camera on the player\'s copy: past half a tile it moves a whole tile onto identical ground', () => {
+    const camera = new PerspectiveCamera(60), target = new Object3D()
+    target.position.set(0, 1, -400)
+    const game = { camera, input: { suspended: false } } as unknown as Game
+    const terrain = { heightAt: () => 0, wrapSize: SIZE } as unknown as Terrain
+    const chase = new ChaseCamera(game, terrain); chase.target = target
+    params.set('camera.mode', 4)
+    chase.update(0.02)
+    // Roamed 1340 m from the vehicle along +z: past half a tile.
+    camera.position.set(30, 20, 940)
+    chase.update(0.02)
+    expect(camera.position.z).toBeCloseTo(940 - SIZE, 3)
+    expect(camera.position.x).toBeCloseTo(30, 3)
+    // A vehicle kept beside that spot by keepSeam is on the camera's copy.
+    expect(Math.abs(camera.position.z - kept(30, 950, { x: 0, z: -400 }).z)).toBeLessThan(20)
+    params.set('camera.mode', 0)
     chase.dispose()
   })
 })

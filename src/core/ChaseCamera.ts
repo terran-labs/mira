@@ -1154,6 +1154,17 @@ export class ChaseCamera implements System {
       const rz = -(Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')))
       this.direction.set(rx, ry, rz).applyQuaternion(this.rotation)
       this.desired.copy(camera.position).addScaledVector(this.direction, dt * camRoamSpeed.value * (this.keys.has('ShiftLeft') ? 10 : 1))
+      // A roaming camera stays on the player's copy of a wrapping world, as a cinematic pose does
+      // (writeCinematicPose, issue 637): every other vehicle is kept at its image nearest the player,
+      // so a camera roamed more than half a tile away would look at a copy without them. Past half a
+      // tile it moves a whole tile with its lens, onto identical ground. Same limit: a vehicle right
+      // beside that half-tile line can be on the other copy while the camera stands at it.
+      const size = this.terrain.wrapSize
+      if (size && size > 0) {
+        const ox = nearestImage(this.desired.x, target.position.x, size) - this.desired.x
+        const oz = nearestImage(this.desired.z, target.position.z, size) - this.desired.z
+        if (ox || oz) { this.desired.x += ox; this.desired.z += oz; camera.position.x += ox; camera.position.z += oz }
+      }
     } else if (mode === 3 && !first && !reset) this.desired.copy(camera.position)
     else this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
     const armRadius = rigidCurve.value && (first || mode === 0 || mode === 2)
