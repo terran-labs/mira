@@ -48,19 +48,46 @@ export function capture(game, limits, maxEvents = 12000) {
     return { initial, limits, events, gpu, final, atLimit: events.length >= maxEvents }
   }
 
-  // A cached value can survive many frames. Count only completions of
-  // submissions seen during this trace, even when consecutive times match.
+  // Three can fulfill a failed resolve with its previous timestamps.
+  // Check the pool generation and every allocated render query. This says
+  // nothing about commands outside that pool (compute, present, etc.).
+  let pool, generation, priorPairs
   function collect() {
     if (!pending || p.pending) return
     pending.observedFrame = game.frames
+    pending.observedBeforeEvent = events.length
     pending.ageMs = performance.now() - pending.submittedAt
-    pending.ms = p.passCount && Number.isFinite(p.latestGpu) ? p.latestGpu : null
-    pending.status = pending.ms === null ? 'missing' : 'fresh'
+    pending.reportedMs = Number.isFinite(p.latestGpu) ? p.latestGpu : null
+    pending.passCount = p.passCount
+    const times = pool?.timestamps
+    if (p.gpuFailed) pending.status = 'failed'
+    else if (!p.passCount || pending.reportedMs === null) pending.status = 'missing'
+    else if (!times || !generation || !pending.ids) pending.status = 'unverified'
+    else if (generation === pool.frames) pending.status = 'stale'
+    else if (pending.priorPairs !== 0 || pending.pairs !== pending.ids.length ||
+        pending.pairs !== times.size || pending.pairs !== p.passCount ||
+        !pending.ids.every(id => Number.isFinite(times.get(id)) && times.get(id) > 0) ||
+        [...times.values()].reduce((a, b) => a + b, 0) !== p.latestGpu) pending.status = 'partial'
+    else {
+      pending.status = 'fresh'
+      pending.ms = pending.reportedMs
+      pending.passMs = pending.ids.map(id => times.get(id))
+    }
     pending = undefined
   }
-  if (p?.finishGpu) wrap(p, 'finishGpu', run => {
+  if (p?.startGpu) wrap(p, 'startGpu', (run, [renderer]) => {
     collect()
-    pending = { frame: game.frames, submittedAt: performance.now(), status: 'pending', ms: null }
+    const started = run()
+    if (started) priorPairs = (renderer.backend.timestampQueryPool.render?.currentQueryIndex ?? 0) / 2
+    return started
+  })
+  if (p?.finishGpu) wrap(p, 'finishGpu', (run, [renderer]) => {
+    collect()
+    pool = renderer?.backend?.timestampQueryPool?.render
+    generation = pool?.frames
+    pending = { frame: game.frames, submittedAt: performance.now(), status: 'pending', ms: null,
+      priorPairs, pairs: pool?.currentQueryIndex / 2, ids: pool?.queryOffsets && [...pool.queryOffsets.keys()] }
+    priorPairs = undefined
     gpu.push(pending)
     return run()
   })
@@ -89,8 +116,8 @@ export function capture(game, limits, maxEvents = 12000) {
     const event = { method, args, frame: game.frames, bots: !!g.bots, visibleGate: !!g.canClimbVisible }
     answers = []
     try {
-      const result = run()
       collect()
+      const result = run()
       if (answers.length) event.answers = answers
       if (result?.reason) {
         event.reason = result.reason
