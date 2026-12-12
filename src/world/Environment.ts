@@ -966,6 +966,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       airglowTint(sky.betaR.value.toArray() as [number, number, number], airglowNow)
       nightGlowColour(Number(skyNightGlow.value), Number(skyNightGlowHue.value), airglowNow, altitude, atmoLive.height, atmoLive.nightGlow)
       planetshineColour(Number(skyNightGlow.value), Number(skyNightGlowPlanetshine.value), shineWeight, shineColour, altitude, atmoLive.height, atmoLive.planetshine)
+      // Both are shares of this planet's own day sky (atmo.sunScale), so a strength means the same on every
+      // world and stands up to the exposure the bright day limb sets (#607: as fixed constants they did not show).
+      for (let i = 0; i < 3; i++) { atmoLive.nightGlow[i] *= atmo.sunScale; atmoLive.planetshine[i] *= atmo.sunScale }
       // The upper air's daylight hold (issue 556): the same lift for the shader's sky as for this copy.
       const daylight = atmo.daylight ??= { strength: 0, from: 0.2, to: 0.8 }
       daylight.strength = skyUpperDaylight.value; daylight.from = skyUpperDaylightFrom.value; daylight.to = skyUpperDaylightTo.value
