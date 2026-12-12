@@ -30,15 +30,15 @@
 
 /* A labelled switch: text, track, then the on/off word. The whole label is the target. */
 /* Doubled class: the shell's general label rule (block, with margins) must not apply here. */
-.mira-shell label.s3-switch-field.s3-switch-field { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; margin: 0; text-align: left; cursor: pointer; color: var(--s3-ink); font: 400 13px/1.3 'Barlow', sans-serif; user-select: none; -webkit-user-select: none; }
+.mira-shell label.s3-switch-field.s3-switch-field { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; margin: 0; text-align: left; cursor: pointer; color: var(--s3-ink); font: 400 13px/1.3 system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
 .mira-shell .s3-switch-field .s3-switch-text { flex: 1 1 auto; min-width: 0; }
-.mira-shell .s3-switch-word, .mira-shell .wi-row.is-switch output { min-width: 2.2em; font: 500 12px 'Barlow', sans-serif; letter-spacing: .06em; text-transform: lowercase; color: var(--s3-soft); }
+.mira-shell .s3-switch-word, .mira-shell .wi-row.is-switch output { min-width: 2.2em; font: 500 12px system-ui, sans-serif; letter-spacing: .06em; text-transform: lowercase; color: var(--s3-soft); }
 .mira-shell .s3-switch-field.is-checked .s3-switch-word, .mira-shell .wi-row.is-switch.is-checked output { color: var(--s3-accent-2, #f7f7f7); }
 .mira-shell .s3-switch-field.is-locked { cursor: not-allowed; }
 .mira-shell .s3-switch-field.is-locked .s3-switch-text { color: var(--s3-dim); }
 /* The lock: a small vector padlock and the reason ("host"). */
 .mira-shell .s3-switch-lock, .mira-shell .wi-row.is-switch .wi-lock {
-  display: inline-flex; align-items: center; gap: 3px; font: 500 10.5px 'Barlow', sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--s3-dim);
+  display: inline-flex; align-items: center; gap: 3px; font: 500 10.5px system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--s3-dim);
 }
 .mira-shell .s3-switch-lock[hidden], .mira-shell .wi-row.is-switch .wi-lock[hidden] { display: none; }
 .mira-shell .s3-switch-lock::before, .mira-shell .wi-row.is-switch .wi-lock::before {

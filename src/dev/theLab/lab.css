@@ -1,6 +1,6 @@
 /* The exhibit document owns this atmosphere. No Lab styles are attached to the game. */
 :root {
-  font: 15px/1.4 'Barlow', system-ui, sans-serif;
+  font: 15px/1.4 system-ui, sans-serif;
   color-scheme: light;
   --stage-ink: #3c3329;
   --stage-muted: #685f52;
@@ -74,7 +74,7 @@ main { flex:1;min-height:0;overflow:auto;padding:0 clamp(15px,4.5vw,76px) max(22
 }
 .mars-featured-actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:6px; width:100% }
 .mars-enter-cta {
-  appearance:none; cursor:pointer; text-decoration:none; font:600 .92rem/1 'Barlow',system-ui,sans-serif;
+  appearance:none; cursor:pointer; text-decoration:none; font:600 .92rem/1 system-ui, sans-serif;
   letter-spacing:.09em; text-transform:uppercase; color:#fffdf9;
   display:inline-flex; align-items:center; justify-content:center; gap:9px; min-height:46px; padding:12px 26px;
   border-radius:var(--glass-control-radius,24px); border:1px solid rgb(255 214 176 / .52);

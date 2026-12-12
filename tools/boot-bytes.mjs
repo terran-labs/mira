@@ -4,11 +4,10 @@
  *
  * The startup set is what the page needs before the lobby appears:
  *   - the document itself (index.html, after this plugin has written the total into it);
- *   - the entry script and every chunk it imports statically, with the CSS those chunks import;
- *   - the fonts the veil's own text is set in (VEIL_FONTS), which the startup CSS declares.
+ *   - the entry script and every chunk it imports statically, with the CSS those chunks import.
  * Not in it: the physics engine's WebAssembly (the lobby opens while it loads in place),
  * source maps, chunks imported only dynamically (the glass shader, tuners), the audio
- * worklets, the module workers, and font weights fetched after the veil.
+ * worklets, and the module workers.
  *
  * Sizes are decoded sizes, the file's own bytes, because that is what the browser reports as
  * decodedBodySize whatever the transfer encoding: a server that sends Brotli where the build
@@ -27,17 +26,12 @@ import { join } from 'node:path'
 const PLACEHOLDER = '__MIRA_BOOT_BYTES__'
 
 const baseName = file => file.slice(file.lastIndexOf('/') + 1)
-/** The veil's status line is Barlow 500 and its progress line Barlow 400 (index.html). */
-export const VEIL_FONTS = ['/fonts/barlow-400-latin.woff2', '/fonts/barlow-500-latin.woff2']
-const FONT = /url\((["']?)(\/fonts\/[^"')]+\.woff2)\1\)/g
-
 /**
  * The files of the startup set, by output path, with their byte sizes as generated (the build
  * itself measures them again as written). `bundle` is Rollup's
- * output bundle; `publicFile(path)` returns the bytes of a public file such as /fonts/x.woff2,
- * or null. The document is not included: its size is known only once the total is in it.
+ * output bundle. The document is not included: its size is known only once the total is in it.
  */
-export function startupFiles(bundle, publicFile) {
+export function startupFiles(bundle) {
   const files = new Map()
   const size = item => item.type === 'chunk' ? Buffer.byteLength(item.code) : (typeof item.source === 'string' ? Buffer.byteLength(item.source) : item.source.byteLength)
   const add = (path, bytes) => { if (!path.endsWith('.map')) files.set(path, bytes) }
@@ -58,20 +52,6 @@ export function startupFiles(bundle, publicFile) {
     add(name, size(chunk))
     queue.push(...chunk.imports)
     for (const css of chunk.viteMetadata?.importedCss ?? []) if (byName.has(css)) add(css, size(byName.get(css)))
-  }
-  // The veil's fonts, which the startup CSS must declare. Public files, so not in the bundle.
-  const declared = new Set()
-  for (const [path] of files) {
-    if (!path.endsWith('.css')) continue
-    const item = byName.get(path)
-    const text = typeof item.source === 'string' ? item.source : Buffer.from(item.source).toString('utf8')
-    for (const [, , url] of text.matchAll(FONT)) declared.add(url)
-  }
-  for (const url of VEIL_FONTS) {
-    if (!declared.has(url)) throw new Error(`The startup CSS no longer declares ${url}; update VEIL_FONTS in tools/boot-bytes.mjs`)
-    const bytes = publicFile(url)
-    if (bytes === null) throw new Error(`The veil's font ${url} is not in public/`)
-    add(url.slice(1), bytes)
   }
   return files
 }
@@ -104,21 +84,16 @@ export function countedTotal(html, fileBytes) {
 }
 
 export function bootBytes() {
-  let publicDir = 'public', files = null
-  const publicFile = url => {
-    const path = join(publicDir, url)
-    return existsSync(path) ? readFileSync(path).byteLength : null
-  }
+  let files = null
   return {
     name: 'mira-boot-bytes',
     apply: 'build',
     enforce: 'post',
-    configResolved(config) { publicDir = config.publicDir },
     transformIndexHtml: {
       order: 'post',
       handler(_html, ctx) {
         if (!ctx.bundle) return
-        files = startupFiles(ctx.bundle, publicFile)
+        files = startupFiles(ctx.bundle)
         return [{ tag: 'script', children: bootSetScript(files), injectTo: 'head-prepend' }]
       },
     },

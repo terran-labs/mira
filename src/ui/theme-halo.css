@@ -51,7 +51,7 @@
 .mira-shell.exploration-ui:is([data-glass], *) .world-inspector .wi-glass { --body: transparent; filter: none; }
 .mira-shell.exploration-ui:is([data-glass], *) .world-inspector :is(.wi-body, .wi-group, .wi-row:not(.is-selected), .rail-player-body) { background: none; }
 .mira-shell.exploration-ui:is([data-glass], *) .world-inspector .wi-glass::before { display: none; }
-.mira-shell.exploration-ui .world-inspector { font: 400 13.5px/1.4 'Barlow', sans-serif; color: var(--s3-ink); text-shadow: var(--halo-under); }
+.mira-shell.exploration-ui .world-inspector { font: 400 13.5px/1.4 system-ui, sans-serif; color: var(--s3-ink); text-shadow: var(--halo-under); }
 .mira-shell.exploration-ui .world-inspector *, .mira-shell.exploration-ui .world-inspector :is(button, input, select) { -webkit-backdrop-filter: none; backdrop-filter: none; }
 /* The quick selectors and the players list float as panels of their own. */
 .mira-shell.exploration-ui:is([data-glass], *) .world-inspector .rail-players { border-bottom: 1px solid var(--s3-line); }
@@ -71,14 +71,14 @@
 
 /* ---------- Top block: navigation, search, actions ---------- */
 .mira-shell.exploration-ui:is([data-glass], *) .world-inspector .wi-top { border-bottom: 1px solid var(--s3-line); }
-.mira-shell.exploration-ui .rail-navigation button { font: 500 11.5px 'Barlow', sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--s3-ink); }
+.mira-shell.exploration-ui .rail-navigation button { font: 500 11.5px system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--s3-ink); }
 .mira-shell.exploration-ui .rail-navigation :is(.exit-world, .rail-pause, .rail-close) { border-color: transparent; background: none; }
-.mira-shell.exploration-ui .rail-navigation .rail-close { font: 300 22px/1 'Barlow', sans-serif; letter-spacing: 0; color: var(--s3-dim); }
+.mira-shell.exploration-ui .rail-navigation .rail-close { font: 300 22px/1 system-ui, sans-serif; letter-spacing: 0; color: var(--s3-dim); }
 .mira-shell.exploration-ui .rail-navigation button:hover { border-color: var(--s3-line-quiet); }
-.mira-shell.exploration-ui .world-inspector .wi-top .wi-search { font: 400 13px/1.2 'Barlow', sans-serif; letter-spacing: .04em; color: var(--s3-ink); border-bottom: 1px solid var(--s3-line-quiet); background: none; }
+.mira-shell.exploration-ui .world-inspector .wi-top .wi-search { font: 400 13px/1.2 system-ui, sans-serif; letter-spacing: .04em; color: var(--s3-ink); border-bottom: 1px solid var(--s3-line-quiet); background: none; }
 .mira-shell.exploration-ui .world-inspector .wi-top .wi-search:focus { border-bottom-color: var(--s3-accent-2); box-shadow: 0 1px 0 rgb(205 205 205 / .35); }
 .mira-shell.exploration-ui .world-inspector .wi-search::placeholder { color: var(--s3-soft); }
-.mira-shell.exploration-ui .world-inspector .wi-actions button, .mira-shell.exploration-ui .world-inspector .wi-switch button { border: 1px solid var(--s3-line-quiet); border-radius: 999px; background: none; color: var(--s3-dim); font: 400 12px/1.3 'Barlow', sans-serif; letter-spacing: .03em; text-shadow: var(--halo-under); }
+.mira-shell.exploration-ui .world-inspector .wi-actions button, .mira-shell.exploration-ui .world-inspector .wi-switch button { border: 1px solid var(--s3-line-quiet); border-radius: 999px; background: none; color: var(--s3-dim); font: 400 12px/1.3 system-ui, sans-serif; letter-spacing: .03em; text-shadow: var(--halo-under); }
 .mira-shell.exploration-ui .world-inspector .wi-actions button:hover, .mira-shell.exploration-ui .world-inspector .wi-switch button:hover { border-color: var(--s3-line); color: var(--s3-ink); background: rgb(205 205 205 / .06); }
 /* Selected is light, not a filled blob: a bright rim, a faint inner glow, white text. */
 .mira-shell.exploration-ui .world-inspector .is-on { color: #fff; background: rgb(205 205 205 / .08); border-color: rgb(230 230 230 / .85); box-shadow: inset 0 0 8px rgb(205 205 205 / .18), var(--halo-glow); }
@@ -91,7 +91,7 @@
 .mira-shell.exploration-ui .wi-gi-status { color: var(--s3-dim); }
 
 /* ---------- Cards ---------- */
-.mira-shell.exploration-ui :is(.world-inspector .wi-head h3) { font: 500 11.5px/1 'Barlow', sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--s3-ink); text-shadow: var(--halo-under); }
+.mira-shell.exploration-ui :is(.world-inspector .wi-head h3) { font: 500 11.5px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--s3-ink); text-shadow: var(--halo-under); }
 .mira-shell.exploration-ui .world-inspector .wi-card.is-open > .wi-head h3 { color: #fff; text-shadow: var(--halo-under); }
 .mira-shell.exploration-ui .world-inspector .wi-sum { font-size: 13px; color: rgb(242 242 242 / .9); letter-spacing: 0; }
 .mira-shell.exploration-ui .world-inspector .wi-chev { width: 6px; height: 6px; border-right: 1px solid var(--s3-soft); border-bottom: 1px solid var(--s3-soft); }
@@ -102,10 +102,10 @@
 .mira-shell.exploration-ui .world-inspector .wi-blurb { font-size: 13px; color: var(--s3-dim); }
 .mira-shell.exploration-ui .world-inspector .wi-group { border-top: 0; }
 .mira-shell.exploration-ui .world-inspector .wi-group + .wi-group { border-top: 1px solid transparent; border-image: var(--rule) 1; }
-.mira-shell.exploration-ui .world-inspector .wi-group summary { font: 500 11px 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; color: var(--s3-dim); }
+.mira-shell.exploration-ui .world-inspector .wi-group summary { font: 500 11px system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; color: var(--s3-dim); }
 .mira-shell.exploration-ui .world-inspector .wi-group[open] > summary { color: var(--s3-ink); }
 .mira-shell.exploration-ui .world-inspector .wi-group summary::before { border-left-color: var(--s3-soft); }
-.mira-shell.exploration-ui .world-inspector .wi-group summary small { font: 400 12px 'Barlow', sans-serif; letter-spacing: 0; text-transform: none; color: var(--s3-soft); }
+.mira-shell.exploration-ui .world-inspector .wi-group summary small { font: 400 12px system-ui, sans-serif; letter-spacing: 0; text-transform: none; color: var(--s3-soft); }
 .mira-shell.exploration-ui .world-inspector .wi-label { font-size: 13px; color: var(--s3-ink); }
 .mira-shell.exploration-ui .world-inspector .wi-row { border-radius: var(--s3-radius-small); }
 /* The row being described (its tooltip showing) is not boxed: a tint that fades out at both
@@ -126,11 +126,11 @@
 /* Segmented choices: one rim around all the options, the chosen segment filled solid. Unlike a
    switch there is no knob and no on/off word, so a choice of one among several never reads as on/off. */
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-seg { gap: 2px 4px; padding: 0; border: 0; background: none; }
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-seg button { border: 1px solid transparent; border-radius: 999px; background: none; color: var(--s3-dim); font: 400 12.5px/1.3 'Barlow', sans-serif; letter-spacing: .02em; box-shadow: none; text-shadow: var(--halo-under); }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-seg button { border: 1px solid transparent; border-radius: 999px; background: none; color: var(--s3-dim); font: 400 12.5px/1.3 system-ui, sans-serif; letter-spacing: .02em; box-shadow: none; text-shadow: var(--halo-under); }
 /* Hover and the chosen segment: card-chrome.css (one outline, no fill). */
 
 /* Editable numbers: a faint dotted underline always says "you can type here". */
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-row .wi-num { color: var(--s3-accent-2); font: 500 13.5px 'Barlow', sans-serif; font-variant-numeric: tabular-nums; text-decoration-color: rgb(230 230 230 / .4); text-shadow: var(--halo-under); }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-row .wi-num { color: var(--s3-accent-2); font: 500 13.5px system-ui, sans-serif; font-variant-numeric: tabular-nums; text-decoration-color: rgb(230 230 230 / .4); text-shadow: var(--halo-under); }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row .wi-num:is(:hover, :focus-visible) { text-decoration-color: var(--s3-accent-2); }
 /* The focus ring follows a rounded edge rather than drawing a square box. */
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row .wi-num { border-radius: var(--glass-control-radius, 24px); }
@@ -140,8 +140,8 @@
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row input.wi-num-edit.is-invalid { border-color: var(--s3-warn); box-shadow: 0 0 0 3px rgb(255 176 138 / .16); }
 
 /* ---------- Tooltip, detail and sheet ---------- */
-.mira-shell.exploration-ui:is([data-glass], *) .wi-glass.wi-tooltip.wi-tooltip { --body: none; border: 1px solid var(--s3-line); border-left-color: var(--s3-line); border-radius: var(--halo-r); background: var(--halo-fill); padding: 12px 14px; font: 400 13px/1.45 'Barlow', sans-serif; }
-.mira-shell.exploration-ui .wi-tooltip strong, .mira-shell.exploration-ui .world-inspector .wi-detail strong { font: 500 11.5px/1.3 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; color: #fff; }
+.mira-shell.exploration-ui:is([data-glass], *) .wi-glass.wi-tooltip.wi-tooltip { --body: none; border: 1px solid var(--s3-line); border-left-color: var(--s3-line); border-radius: var(--halo-r); background: var(--halo-fill); padding: 12px 14px; font: 400 13px/1.45 system-ui, sans-serif; }
+.mira-shell.exploration-ui .wi-tooltip strong, .mira-shell.exploration-ui .world-inspector .wi-detail strong { font: 500 11.5px/1.3 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; color: #fff; }
 .mira-shell.exploration-ui .world-inspector .wi-detail p { color: var(--s3-dim); font-size: 13px; }
 .mira-shell.exploration-ui .world-inspector .wi-detail small { color: var(--s3-soft); }
 .mira-shell.exploration-ui .world-inspector .wi-chip { border: 1px solid var(--s3-line-quiet); color: var(--s3-dim); }
@@ -153,13 +153,13 @@
 .mira-shell.exploration-ui .world-inspector .wi-status { color: var(--s3-accent-2); text-shadow: var(--halo-under); }
 
 /* ---------- Players, music, diagnostics ---------- */
-.mira-shell.exploration-ui .rail-players > summary { font: 500 11.5px 'Barlow', sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--s3-ink); }
+.mira-shell.exploration-ui .rail-players > summary { font: 500 11.5px system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--s3-ink); }
 .mira-shell.exploration-ui .rail-players summary span { color: var(--s3-soft); }
 .mira-shell.exploration-ui .rail-player-body .score-row { font-size: 13px; border-bottom: 1px solid transparent; border-image: var(--rule) 1; }
 .mira-shell.exploration-ui .rail-diagnostics { font-size: 12px; color: var(--s3-dim); }
 
 /* ---------- Performance ---------- */
-.mira-shell.exploration-ui .performance-panel header strong { font: 500 11.5px 'Barlow', sans-serif; letter-spacing: .18em; text-transform: uppercase; }
+.mira-shell.exploration-ui .performance-panel header strong { font: 500 11.5px system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; }
 .mira-shell.exploration-ui .performance-panel header button { border-color: transparent; }
 .mira-shell.exploration-ui .performance-body { font-size: 12.5px; color: var(--s3-ink); }
 .mira-shell.exploration-ui .performance-body dt, .mira-shell.exploration-ui .performance-history { color: var(--s3-soft); }
@@ -170,15 +170,15 @@
 /* ---------- HUD pieces ---------- */
 .mira-shell.exploration-ui:is([data-glass], *) :is(.shell-toast, .match-hud, .race-hud, .join-card) { background: var(--halo-fill); font-weight: 400; }
 .mira-shell.exploration-ui .spawn-help { font-size: 12.5px; color: var(--s3-ink); text-shadow: var(--hud-under); }
-.mira-shell.exploration-ui .spawn-help strong { font: 500 11px 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; }
+.mira-shell.exploration-ui .spawn-help strong { font: 500 11px system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; }
 /* The minimap ring and its N: hud-column.css, with the rest of the left column. */
 /* The touch panels switch: a floating pill, clear of the screen edge. */
 .mira-shell.exploration-ui .hud-navigation { right: var(--edge-right); }
-.mira-shell.exploration-ui .hud-navigation .inspector-toggle { font: 500 11px 'Barlow', sans-serif; letter-spacing: .18em; text-transform: uppercase; }
+.mira-shell.exploration-ui .hud-navigation .inspector-toggle { font: 500 11px system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; }
 
 /* Touch controls: hairline rings, no fills to speak of, small letter-spaced captions. */
 /* Their surface is glass (glass.css); a button not yet given the class keeps the hairline ring. */
-.mira-shell.exploration-ui .touch-controls button, .touch-controls button { border-radius: 50%; font: 500 11.5px 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; }
+.mira-shell.exploration-ui .touch-controls button, .touch-controls button { border-radius: 50%; font: 500 11.5px system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; }
 .mira-shell.exploration-ui .touch-controls button:not(.liquid-glass), .touch-controls button:not(.liquid-glass) { border: 1px solid var(--s3-line, rgb(231 231 231 / .5)); background: radial-gradient(closest-side, rgb(2 9 15 / .34), rgb(2 9 15 / .16)); box-shadow: 0 0 6px rgb(205 205 205 / .12); color: #f3fbff; text-shadow: 0 0 1px rgb(0 8 14 / .9), 0 1px 2px rgb(0 8 14 / .55); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .touch-controls button:not(.liquid-glass):active { background: rgb(205 205 205 / .1); border-color: rgb(230 230 230 / .9); box-shadow: inset 0 0 8px rgb(205 205 205 / .2), 0 0 6px rgb(205 205 205 / .2); }
 .touch-controls .touch-stick { border: 1px solid rgb(236 236 236 / .4); background: radial-gradient(circle, transparent 66%, rgb(205 205 205 / .06)); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -188,11 +188,11 @@
 .mira-shell.exploration-ui .pause-veil { background: rgb(2 8 14 / .5); -webkit-backdrop-filter: none; backdrop-filter: none; border: 0; border-radius: 0; text-shadow: var(--halo-under); }
 .mira-shell.exploration-ui .pause-veil:hover { background: rgb(2 8 14 / .5); border: 0; box-shadow: none; }
 .mira-shell.exploration-ui .pause-veil strong { font-weight: 500; text-shadow: var(--halo-under); }
-.mira-shell.exploration-ui .pause-veil .pause-how { font: 500 12px 'Barlow', sans-serif; letter-spacing: .2em; color: var(--s3-accent-2); }
+.mira-shell.exploration-ui .pause-veil .pause-how { font: 500 12px system-ui, sans-serif; letter-spacing: .2em; color: var(--s3-accent-2); }
 .mira-shell.exploration-ui .pause-veil small { font-size: 13px; color: var(--s3-dim); }
 
 /* ---------- The reload notice: a slim capsule at the bottom centre ---------- */
-body #mira-build-notice, body .build-banner { border: 1px solid rgb(231 231 231 / .55); border-radius: 999px; background: rgb(3 11 19 / .34); box-shadow: 0 0 6px rgb(205 205 205 / .14), 0 0 34px rgb(0 6 12 / .22); color: #f3fbff; font: 400 13.5px/1.2 'Barlow', system-ui, sans-serif; letter-spacing: .03em; text-shadow: 0 0 1px rgb(0 8 14 / .9), 0 1px 2px rgb(0 8 14 / .55); -webkit-backdrop-filter: none; backdrop-filter: none; }
+body #mira-build-notice, body .build-banner { border: 1px solid rgb(231 231 231 / .55); border-radius: 999px; background: rgb(3 11 19 / .34); box-shadow: 0 0 6px rgb(205 205 205 / .14), 0 0 34px rgb(0 6 12 / .22); color: #f3fbff; font: 400 13.5px/1.2 system-ui, sans-serif; letter-spacing: .03em; text-shadow: 0 0 1px rgb(0 8 14 / .9), 0 1px 2px rgb(0 8 14 / .55); -webkit-backdrop-filter: none; backdrop-filter: none; }
 body #mira-build-notice:hover, body .build-banner:hover { border-color: rgb(230 230 230 / .9); }
 
 
@@ -208,7 +208,7 @@ body #mira-build-notice:hover, body .build-banner:hover { border-color: rgb(230 
 .mira-shell.exploration-ui .lobby-links.lobby-links button {
   min-height: 46px; min-width: 132px; padding: 0 26px; border: 1px solid var(--s3-line); border-radius: 999px;
   background: var(--halo-fill); box-shadow: var(--halo-glow), inset 0 0 12px rgb(205 205 205 / .05);
-  font: 500 12px/1 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif; letter-spacing: .22em; text-indent: .22em; text-transform: uppercase;
+  font: 500 12px/1 system-ui, sans-serif; letter-spacing: .22em; text-indent: .22em; text-transform: uppercase;
   color: var(--s3-ink); text-shadow: var(--halo-under); -webkit-backdrop-filter: none; backdrop-filter: none;
   transition: border-color .2s ease, box-shadow .2s ease, background-color .2s ease, color .2s ease;
 }
@@ -231,7 +231,7 @@ body #mira-build-notice:hover, body .build-banner:hover { border-color: rgb(230 
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
 }
 .mira-shell.exploration-ui .lobby-panels > section { max-width: 520px; }
-.mira-shell.exploration-ui :is(.lobby-panels > section, .in-play-about) h2 { font: 500 13px/1.2 'Barlow', sans-serif; letter-spacing: .26em; text-indent: .26em; text-transform: uppercase; color: var(--s3-ink); }
+.mira-shell.exploration-ui :is(.lobby-panels > section, .in-play-about) h2 { font: 500 13px/1.2 system-ui, sans-serif; letter-spacing: .26em; text-indent: .26em; text-transform: uppercase; color: var(--s3-ink); }
 
 /* Header and footer remain reachable while the card stack scrolls on short screens. */
 .mira-shell.exploration-ui .world-inspector .wi-cards { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
@@ -302,10 +302,10 @@ html[data-glass-material] .mira-shell.exploration-ui[data-ui-frost="off"] > .wor
 /* The galaxy reaches every edge. The footer keeps its spacing, without masking stars. */
 .mira-shell.exploration-ui .in-play-about h2 { margin: 0 0 24px; color: var(--s3-accent); text-indent: 0; }
 .mira-shell.exploration-ui .about-intro { padding-bottom: 24px; border-bottom: 1px solid transparent; border-image: var(--rule) 1; }
-.mira-shell.exploration-ui .about-intro .about-title { margin: 0 0 16px; max-width: 20ch; font: 400 clamp(26px, 4vw, 42px)/1.12 'Barlow', sans-serif; letter-spacing: -.02em; color: #fff3df; }
+.mira-shell.exploration-ui .about-intro .about-title { margin: 0 0 16px; max-width: 20ch; font: 400 clamp(26px, 4vw, 42px)/1.12 system-ui, sans-serif; letter-spacing: -.02em; color: #fff3df; }
 .mira-shell.exploration-ui .about-intro p { max-width: 65ch; margin: 0; }
 .mira-shell.exploration-ui .about-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin: 24px 0; }
-.mira-shell.exploration-ui .about-columns h3 { font: 500 12px/1.4 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; color: var(--s3-accent-2); margin: 0 0 12px; }
+.mira-shell.exploration-ui .about-columns h3 { font: 500 12px/1.4 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; color: var(--s3-accent-2); margin: 0 0 12px; }
 .mira-shell.exploration-ui .about-columns p { margin: 0 0 12px; }
 .mira-shell.exploration-ui .in-play-about p { font-size: 16px; line-height: 1.6; color: var(--s3-dim); }
 .mira-shell.exploration-ui .about-links { display: flex; flex-wrap: wrap; gap: 8px 24px; border-block: 1px solid transparent; border-image: var(--rule) 1; padding: 12px 0; }
@@ -371,11 +371,11 @@ body:has(> .mira-shell > .in-play-about[open]) > :is(.touch-controls, .mira-name
 /* The field: the title type for its placeholder; typed text at 16 px on touch, below which
    Safari zooms the page. */
 :root .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search[type=search] {
-  flex: 1 1 auto; width: auto; min-width: 0; padding: 0 12px; font: 400 13px/1 'Barlow', sans-serif; letter-spacing: .04em;
+  flex: 1 1 auto; width: auto; min-width: 0; padding: 0 12px; font: 400 13px/1 system-ui, sans-serif; letter-spacing: .04em;
 }
 :root .mira-shell.exploration-ui.has-touch .world-inspector .rail-command > input.wi-search[type=search] { font-size: 16px; }
 @media (pointer: coarse) { :root .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search[type=search] { font-size: 16px; } }
-.mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search::placeholder { font: 500 11.5px/1 'Barlow', sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--s3-dim); opacity: 1; }
+.mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search::placeholder { font: 500 11.5px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--s3-dim); opacity: 1; }
 :root .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search[type=search]:focus { border-color: var(--s3-accent-2); outline: 1px solid var(--s3-accent-2); outline-offset: 1px; }
 :root .mira-shell.exploration-ui .world-inspector.is-searching .rail-command > input.wi-search[type=search],
 :root .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search[type=search].is-active {

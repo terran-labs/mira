@@ -90,7 +90,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-vehicle-picker { justify-co
 html .mira-shell.exploration-ui .world-inspector :is(.wi-seg, .glass-stops) { justify-content: flex-end; }
 html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button, .wi-vehicle-option, .glass-stops > button) {
   position: relative; flex: 0 0 auto; box-sizing: border-box; min-width: 0; width: auto; height: 32px; min-height: 32px; margin: 0; padding: 0 12px;
-  font: 400 13px/1 'Barlow', sans-serif; letter-spacing: .02em; color: var(--s3-ink); text-decoration: none; white-space: nowrap;
+  font: 400 13px/1 system-ui, sans-serif; letter-spacing: .02em; color: var(--s3-ink); text-decoration: none; white-space: nowrap;
   background: transparent; box-shadow: none; border: 0; border-radius: var(--glass-control-radius, 24px);
   outline: 1px solid transparent; outline-offset: -1px; transition: outline-color .18s;
 }
@@ -268,8 +268,7 @@ details[open] > summary .accordion-arrow, [aria-expanded="true"] .accordion-arro
 
 /* ---- Figures that change in place (the owner, 25 November 2026: the World header's name
    "shouldn't skip left and right as the time changes") ---- */
-/* Tabular figures: every digit one width, in the same Barlow (all five bundled cuts carry the
-   tnum feature), so a ticking clock, count or timer never moves the text beside it. The card
+/* Tabular figures: every digit one width, in the system face, so a ticking clock, count or timer never moves the text beside it. The card
    headers' values (the World clock, player, bot and unread counts), the Performance card's
    level, resolution and diagnostics, and the game-mode timers and scores. The focus readouts
    (speed, altitude, clock) and the counter box already had fixed-width figures. */

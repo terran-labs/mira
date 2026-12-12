@@ -21,7 +21,7 @@ import { LATE_MIN_MS, earliestLift } from '../../src/ui/LoadingScreen'
 const chunk = (fileName: string, code: string, imports: string[] = [], extra: object = {}) => ({ type: 'chunk', fileName, code, imports, dynamicImports: [], isEntry: false, viteMetadata: { importedCss: new Set<string>() }, ...extra })
 const asset = (fileName: string, source: string | Uint8Array) => ({ type: 'asset', fileName, source })
 
-const CSS = '@font-face{src:url(/fonts/barlow-400-latin.woff2)}@font-face{src:url(/fonts/barlow-500-latin.woff2)}@font-face{src:url(/fonts/barlow-600-latin.woff2)}'
+const CSS = 'body{font-family:system-ui,sans-serif}'
 function bundle() {
   const entry = chunk('assets/index-AAAA1111.js', 'x'.repeat(1000) + 'new Worker(new URL(`/assets/terrainWorker-BBBB2222.js`,``+import.meta.url))', ['assets/three-CCCC3333.js'],
     { isEntry: true, dynamicImports: ['assets/GlassPost-DDDD4444.js'], viteMetadata: { importedCss: new Set(['assets/index-EEEE5555.css']) } })
@@ -38,36 +38,29 @@ function bundle() {
   ]
   return Object.fromEntries(files.map(f => [f.fileName, f]))
 }
-const fonts = (url: string) => ({ '/fonts/barlow-400-latin.woff2': 160, '/fonts/barlow-500-latin.woff2': 170, '/fonts/barlow-600-latin.woff2': 180 } as Record<string, number>)[url] ?? null
 
 describe('the startup set the build counts', () => {
-  it('is the entry, its static imports and their CSS, and the veil\'s own fonts; never the async physics wasm, a worker, a lazy chunk, a map or another weight', () => {
-    const files = startupFiles(bundle(), fonts)
+  it('is the entry, its static imports and their CSS; never the async physics wasm, a worker, a lazy chunk, a map or a font file', () => {
+    const files = startupFiles(bundle())
     expect(Object.fromEntries(files)).toEqual({
       'assets/index-AAAA1111.js': 1000 + 'new Worker(new URL(`/assets/terrainWorker-BBBB2222.js`,``+import.meta.url))'.length,
       'assets/index-EEEE5555.css': CSS.length,
       'assets/three-CCCC3333.js': 500,
       'assets/vendor-FFFF6666.js': 300,
-      'fonts/barlow-400-latin.woff2': 160,
-      'fonts/barlow-500-latin.woff2': 170,
     })
-  })
-  it('fails the build when the startup CSS stops declaring a font the veil is set in', () => {
-    const b = bundle(); (b['assets/index-EEEE5555.css'] as { source: string }).source = '@font-face{src:url(/fonts/barlow-400-latin.woff2)}'
-    expect(() => startupFiles(b, fonts)).toThrow(/barlow-500/)
   })
   it.each(['dev/theLab/mount.ts', 'dev/vehicleLab/lab.ts', 'ui/galaxy/creationPortal.ts', 'ui/galaxy/solarCorona.ts'])(
     'keeps %s behind the Sun even after the bundler splits shared chunks', source => {
       const output = bundle()
       const modules = { ['/checkout/src/' + source]: {} }
       Object.assign(output['assets/GlassPost-DDDD4444.js'], { modules })
-      expect(() => startupFiles(output, fonts)).not.toThrow()
+      expect(() => startupFiles(output)).not.toThrow()
       Object.assign(output['assets/vendor-FFFF6666.js'], { modules })
-      expect(() => startupFiles(output, fonts)).toThrow(/Sun must be opened/)
+      expect(() => startupFiles(output)).toThrow(/Sun must be opened/)
     },
   )
   it('writes the total into a slot of fixed width, and the veil adds up the same number from the emitted files', () => {
-    const files: Map<string, number> = startupFiles(bundle(), fonts)
+    const files: Map<string, number> = startupFiles(bundle())
     const page = `<head><script>${bootSetScript(files)}</script></head><body>${'p'.repeat(700)}</body>`
     const total = Buffer.byteLength(page) + [...files.values()].reduce((a, b) => a + b, 0)
     const filled = fillSlot(page, total)

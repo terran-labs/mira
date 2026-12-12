@@ -70,7 +70,7 @@ html:root .mira-shell.is-paused .pause-actions [data-shot-preview] {
 html .mira-shell .pause-actions button {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 9px; box-sizing: border-box;
   min-width: 0; min-height: 46px; height: 46px; padding: 0 20px; margin: 0;
-  font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; white-space: nowrap;
+  font: 500 12px/1 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; white-space: nowrap;
 }
 .mira-shell .pause-actions .pause-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .mira-shell .pause-actions .pause-short { display: none; }
@@ -83,7 +83,7 @@ html .mira-shell .pause-actions button {
 /* The status line ("Saved", or what went wrong) and the keys hint sit just above the row. */
 .mira-shell .pause-actions :is(.pause-shot-hint, .pause-shot-keys) {
   position: absolute; bottom: calc(100% + 10px); right: 0; padding: 5px 12px; border-radius: 999px;
-  background: rgb(2 8 14 / .55); color: var(--s3-ink, #eee); font: 400 12px/1.2 'Barlow', sans-serif; letter-spacing: .04em; text-transform: none; white-space: nowrap; pointer-events: none;
+  background: rgb(2 8 14 / .55); color: var(--s3-ink, #eee); font: 400 12px/1.2 system-ui, sans-serif; letter-spacing: .04em; text-transform: none; white-space: nowrap; pointer-events: none;
 }
 .mira-shell .pause-actions .pause-shot-hint[hidden] { display: none; }
 /* The keys hint, on hover or keyboard focus, where there is a keyboard to press S on. A span of
