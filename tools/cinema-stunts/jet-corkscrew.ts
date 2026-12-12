@@ -43,6 +43,9 @@ const cruise = Number(opt.cruise ?? 0.35), rateDeg = Number(opt.rate ?? 36), bra
 const stage = await makeStage(w, target[0], target[2], 3000)
 
 const rollAlt = Number(opt.rollAlt ?? NaN), descend = Number.isFinite(rollAlt), descentFrom = Number(opt.descentFrom ?? 1)
+// --pullAlt: after the roll, descend (inverted) from rollAlt to this by the pull, e.g. below the cloud
+// deck so the dive is clear; --diveZ: the throttle in the dive (default full), to end the dive higher.
+const pullAlt = Number(opt.pullAlt ?? rollAlt), diveZ = opt.diveZ !== undefined ? Number(opt.diveZ) : null
 let descentStart = { y: 0 }
 const altAt = (t: number) => descentStart.y - (descentStart.y - rollAlt) * smooth((t - descentFrom) / (T.roll - descentFrom))
 function fly(start: { x: number; y: number; z: number }, speed: number) {
@@ -81,7 +84,13 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
       const vNow = Math.max(30, Math.hypot(v.body.linvel().x, v.body.linvel().z))
       const slope = (altAt(t + 0.1) - altAt(t - 0.1)) / 0.2
       gamma = Math.max(-0.35, Math.min(0.15, (slope + (altT - pos.y) * 0.4) / vNow))
-      if (t >= T.roll) gamma = Math.max(-0.1, Math.min(0.1, (rollAlt - pos.y) * 0.01))
+      if (t >= T.roll) {
+        // The wanted height eases from rollAlt to pullAlt between the roll's end and the pull.
+        const e = smooth((t - T.roll - T.rollTime) / Math.max(0.1, T.pull - T.roll - T.rollTime))
+        const wantY = rollAlt + (pullAlt - rollAlt) * e, wantY2 = rollAlt + (pullAlt - rollAlt) * smooth((t + 0.2 - T.roll - T.rollTime) / Math.max(0.1, T.pull - T.roll - T.rollTime))
+        const vNow2 = Math.max(30, Math.hypot(v.body.linvel().x, v.body.linvel().z))
+        gamma = Math.max(-0.35, Math.min(0.1, ((wantY2 - wantY) / 0.2 + (wantY - pos.y) * 0.5) / vNow2))
+      }
     }
     const lv0 = new THREE.Vector3(u.x - corr * -u.z, 0, u.z - corr * u.x).normalize()
     const level = new THREE.Vector3(lv0.x * Math.cos(gamma), Math.sin(gamma), lv0.z * Math.cos(gamma))
@@ -108,6 +117,7 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
     const yd = (yawErr - prevYawErr) * 50; prevYawErr = yawErr
     st.w = t >= T.pull ? Math.max(-1, Math.min(1, -(yawErr * 3 + yd * 0.2))) : 0
     st.z = t < T.throttle ? cruise : cruise + (1 - cruise) * smooth((t - T.throttle) / 0.6)
+    if (diveZ !== null && t >= T.pull) st.z = 1 + (diveZ - 1) * smooth((t - T.pull) / 0.6)
     if (remain && t >= T.throttle + flame && t < T.pull) {
       const kt = remainTimes(), tt = Math.min(T.end, t + 0.5)
       let i = 0; while (i < kt.length - 2 && tt > kt[i + 1]) i++
