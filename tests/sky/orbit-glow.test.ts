@@ -61,6 +61,14 @@ describe('night-side glow (#607): airglow, starlight and planetshine', () => {
     expect(red[0]).toBeGreaterThan(red[2])
   })
 
+  it('at 0 leaves both of its uniforms exactly 0, so the sky shader skips its branch entirely', () => {
+    // The shader adds the night glow only inside If(nightGlow + planetshine > 0); with sky.nightGlow at 0
+    // (its default on both channels while #607's strength is reworked) neither the airglow nor planetshine may leave anything behind.
+    const blue: [number, number, number] = [0.3, 0.5, 1]
+    for (const hue of [-1, 120]) expect(nightGlowColour(0, hue, earth, 5000, H, [9, 9, 9])).toEqual([0, 0, 0])
+    expect(planetshineColour(0, 3, 1, blue, 5000, H, [9, 9, 9])).toEqual([0, 0, 0])
+  })
+
   it('weighs a neighbour by its size, lit share and brightness, and caps at 1', () => {
     const grey: [number, number, number] = [0.6, 0.6, 0.6]
     expect(planetshineWeight(0, 1, grey)).toBe(0)

@@ -94,10 +94,12 @@ export const skyOrbitGlow = defineParam<number>({
  * color on the night side of the planet". A faint airglow in the planet's air seen from high up and from
  * orbit, strongest at the limb, showing where the sun's own light in the air is dim (planetaryAtmo.ts
  * nightGlowColour). Fades in with height as sky.orbitGlow does, so the night sky from the ground is unchanged.
+ * Off on both channels while its strength is reworked (#607, the coordinator, 12 December 2026: five frame
+ * rounds missed the target); the slider stays so the owner can try it.
  */
 export const skyNightGlow = defineParam<number>({
   id: 'sky.nightGlow', label: 'Night-side glow seen from high up (0 off)', group: 'Sky', scope: 'client',
-  default: 0, betaDefault: 0.5, min: 0, max: 3, step: 0.05,
+  default: 0, min: 0, max: 3, step: 0.05,
 })
 /**
  * The night-side glow's airglow colour: -1 (the default) takes it from the world's own air (oxygen's green
