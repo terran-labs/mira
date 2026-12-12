@@ -1578,7 +1578,7 @@ export class QualityController implements QualitySource {
   /** Checks whether applying current post settings (or the level's start rung when shedOverride=0) requires building cold shaders. */
   needsPostWarm: (shedOverride?: number) => boolean = () => false
   /** Covers cold graphics settings behind the transition veil; defaults to immediate execution. */
-  preparePostChange: (label: string, apply: () => void) => void = (_label, apply) => apply()
+  preparePostChange: (label: string, apply: () => void, rollbackShading?: () => void) => void = (_label, apply) => apply()
 
   /** The player chooses a level: its whole preset applies and every override is cleared. */
   setLevel(level: number) {
@@ -1650,11 +1650,21 @@ export class QualityController implements QualitySource {
     for (const id of ids) { const value = id in this.overrides ? this.overrides[id] : preset[id]; if (value !== undefined) this.write(id, value) }
     this.publishQuality()
   }
-  private coverShadingChange(previous: number) {
+  private shadingRevision = 0
+  private coverShadingChange(previous: number, override: ParamValue | undefined, mixed = false) {
+    const revision = ++this.shadingRevision
     if (Math.round(previous) === Math.round(vehicleShading.value)) return
     // Showroom already follows the registry synchronously. Cover the next draw now.
     // Queued preparation must use the latest materials, never replay an earlier edit.
-    this.preparePostChange('Updating vehicle shading', () => {})
+    this.preparePostChange('Updating vehicle shading', () => {}, mixed ? undefined : () => {
+      // Even another edit back to the same value supersedes this one.
+      if (this.disposed || revision !== this.shadingRevision) return
+      const id = vehicleShading.def.id
+      if (override === undefined) delete this.overrides[id]
+      else this.overrides[id] = override
+      this.write(id, previous)
+      this.publishQuality()
+    })
   }
   /** Hand one parameter back to the level. */
   clearOverride(id: string) {
@@ -1667,19 +1677,24 @@ export class QualityController implements QualitySource {
       this.apply()
       return
     }
+    const override = this.overrides[id]
     delete this.overrides[id]
     const value = presetFor(this.governor.level)[id]
     const previous = vehicleShading.value
     if (value !== undefined) this.write(id, value)
-    if (id === vehicleShading.def.id) this.coverShadingChange(previous)
+    if (id === vehicleShading.def.id) this.coverShadingChange(previous, override)
     this.publishQuality()
   }
   clearOverrides() {
     const previous = vehicleShading.value
-    for (const id of Object.keys(this.overrides)) this.appliedIds.delete(id)
+    const override = this.overrides[vehicleShading.def.id]
+    const ids = Object.keys(this.overrides)
+    for (const id of ids) this.appliedIds.delete(id)
     this.overrides = {}
     this.apply()
-    this.coverShadingChange(previous)
+    if (override !== undefined || previous !== vehicleShading.value) {
+      this.coverShadingChange(previous, override, override === undefined || ids.length > 1)
+    }
   }
   /** A covered moment outside the lobby and menus, such as a respawn: a pending level climb may build its shaders now. */
   noteCovered() { const change = this.governor.applyPendingClimb(); if (change) { this.lastReason = change.reason; this.apply('governor', true) } }
@@ -1782,7 +1797,8 @@ export class QualityController implements QualitySource {
       if (id === vehicleShading.def.id) {
         const previous = lastShading
         lastShading = vehicleShading.value
-        if (!this.writing && source === 'local') this.coverShadingChange(previous)
+        if (!this.writing && source === 'local') this.coverShadingChange(previous, this.overrides[id])
+        else this.shadingRevision++
       }
       if (this.writing) return
       if (legacyTerrainPreset(id)) {
@@ -1950,6 +1966,7 @@ export class QualityController implements QualitySource {
     const levelChanged = this.appliedLevel !== level || this.reapply
     this.reapply = false
     if (levelChanged) {
+      this.shadingRevision++
       if (by === 'player') this.overrides = {}
       if (this.appliedLevel >= 0 && this.appliedLevel !== level) {
         this.levelChangeCount++
