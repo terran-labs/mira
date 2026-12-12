@@ -633,7 +633,7 @@ const underAt = Fn(([p, invFeather2]: [N, N]) => {
 /**
  * Single-evaluation cached near-plane medium mask (0 air, 1 liquid, feathered across FEATHER_PX),
  * guarded by `lensNearSea > 0.5`. Anchoring this var once at top-level lets water opacity, fog,
- * hazeCurve, and refraction share one 9x9 clipmap lookup instead of re-emitting it in each branch.
+ * water fog, and refraction share one 9x9 clipmap lookup instead of re-emitting it in each branch.
  */
 export const seaUnderAtLensVar = Fn(() => {
   const out = float(0).toVar()
