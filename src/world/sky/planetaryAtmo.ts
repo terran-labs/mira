@@ -626,7 +626,9 @@ export function planetarySkyBase(dir: Vec3, sun: Vec3, altitude: number, a: Atmo
   const dusk = grade > 0 ? duskTint(p, _dusk) : _dusk
   const airFloorScale = 0.1 * SKY_SCALE * air
   if (sunlight > 0 && a.sunScale > 0) {
-    const warm = grade * ATMO_DUSK_WARMTH * Math.min(1, ray.column * INV_ATMO_DUSK_COLUMN)
+    // Issue 649 (sky.upperDaylightWarmth): under the hold the warmth takes the air the held sky looks like.
+    const dl = a.daylight ? upperDaylightLift(altitude, a.shape.height, a.daylight.strength, a.daylight.from, a.daylight.to) : 0
+    const warm = grade * ATMO_DUSK_WARMTH * Math.min(1, ray.column * Math.exp(dl * terminatorLive.holdWarmth) * INV_ATMO_DUSK_COLUMN)
     const v0 = Math.max(0, ray.light[0] * sunlight)
     const v1 = Math.max(0, ray.light[1] * sunlight)
     const v2 = Math.max(0, ray.light[2] * sunlight)

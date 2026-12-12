@@ -49,7 +49,7 @@ import { spaceSunU, atmoMarchNode, atmoOn, atmoTransmittanceNode, atmoU, cloudSh
 import { SkyViewLut } from './SkyViewLut'
 import { galacticSkyNode } from './galacticSky'
 import { milkyWayLook } from './milkyWayParams'
-import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
+import { drawnSunHeight, terminatorOn, terminatorU, holdWarmthU } from './terminatorNodes'
 import { terminatorLive } from './terminator'
 import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
 import { CUTOFF_ANGLE, STEEPNESS, SUN_E_MAX, BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE } from './skyMath'
@@ -1235,7 +1235,9 @@ export class AlienSkyMesh extends Mesh {
       })
       // A low sun's light leans to the planet's glow tint along deep sight lines (skip on daytime skies where grade == 0).
       If(gradeIn.greaterThan(0.001), () => {
-        const warm = mix(vec3(1.0), duskTintIn.mul(duskTintIn), gradeIn.mul(ATMO_DUSK_WARMTH).mul(min(ray.column.mul(1 / ATMO_DUSK_COLUMN), 1.0)))
+        // Issue 649 (sky.upperDaylightWarmth): under the hold the warmth takes the air the held sky looks like.
+        const warmColumn = ray.column.mul(exp(lift.max(0.0).mul(holdWarmthU)))
+        const warm = mix(vec3(1.0), duskTintIn.mul(duskTintIn), gradeIn.mul(ATMO_DUSK_WARMTH).mul(min(warmColumn.mul(1 / ATMO_DUSK_COLUMN), 1.0)))
         scattered.mulAssign(warm)
       })
       // Deep air glows pale: the light scattered more than once that single scattering leaves out.

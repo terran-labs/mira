@@ -215,6 +215,16 @@ export const skyUpperDaylightSunrise = defineParam<number>({
   default: 1, min: 0, max: 1, step: 0.01,
 })
 /**
+ * Issue 649, the film's cold open above the cloud tops: how much of a low sun's warmth the sky keeps under the
+ * upper air's daylight hold. The dawn warmth grows with the air a sight line crosses; high up that air is thin,
+ * so the held sky came out bright and neutral (lavender) where a lower sky is amber. At 1 the warmth takes the
+ * air the hold makes the sky look like (its column raised by e to the lift), at 0 the thin air as shipped.
+ */
+export const skyUpperDaylightWarmth = defineParam<number>({
+  id: 'sky.upperDaylightWarmth', label: 'Blue day sky: dawn and dusk warmth at altitude', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
+/**
  * The day's stars under the upper-air hold (issue 645) follow the light the hold adds to the zenith,
  * as a share of the ground's zenith light: all back at or below `From`, hidden at or above `To`.
  */

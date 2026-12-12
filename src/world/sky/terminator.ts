@@ -76,6 +76,8 @@ export const terminatorLive = {
    * upper air's daylight hold draws a daylit sky, moving to gradeHeight as the hold lets go toward space.
    */
   skyGradeHeight: 1,
+  /** sky.upperDaylightWarmth (issue 649): how far the held sky's dawn warmth takes the held column, 0 to 1. */
+  holdWarmth: 0,
   /** Rows of the turn from the camera's frame to the sky's own, so the stars turn with the day. */
   starFrame: [1, 0, 0, 0, 1, 0, 0, 0, 1],
   /** The sun's look (sky.sunLook) and its strengths, already scaled for the exposure. */
