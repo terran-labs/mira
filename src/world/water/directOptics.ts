@@ -1,5 +1,5 @@
 import { Matrix4, Quaternion, Vector3, Vector4, type Node } from 'three/webgpu'
-import { Fn, If, Loop, float, int, mix, renderGroup, select, smoothstep, step, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, float, int, mix, renderGroup, smoothstep, step, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import type { LiquidFxTerrain } from './vehicleWaterFx'
 import { refractionState } from './refraction'
@@ -7,9 +7,6 @@ import { localBox, MAX_WATER_WHEELS } from './vehicleWaterFx'
 
 const PROXY_REACH = 24
 const PROXY_COUNT = MAX_WATER_WHEELS + 4
-// Collision boxes include empty space around tapered hulls. Expose only their inner region
-// through the depth-free path so rays beside a hull still use the full depth to the bed.
-const HULL_INTERIOR = 0.55
 const centres = Array.from({ length: PROXY_COUNT }, () => new Vector4())
 const axes = Array.from({ length: PROXY_COUNT }, () => new Vector4())
 const inverse = new Matrix4()
@@ -31,7 +28,8 @@ const countNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => count)
 const wheelCountNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => wheelCount)
 
 // A proxy estimates where a ray reaches the floating vehicle when the renderer cannot read
-// scene depth. Use the live wheels and solid hull. Only rays near the tracked vehicle test it.
+// scene depth. Expose live wheels and use the solid hull only to occlude them. A collision box
+// cannot establish the visible outline of a hull. Only rays near the tracked vehicle test it.
 export function updateDirectWaterSubject(
   vehicle: Vehicle,
   renderer: Parameters<typeof refractionState>[0],
@@ -58,17 +56,19 @@ export function updateDirectWaterSubject(
   inverse.compose(origin, rotation, unit).invert()
 
   let radius = 0
-  const add = (cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, visibleScale = 1) => {
+  const add = (cx: number, cy: number, cz: number, rx: number, ry: number, rz: number) => {
     if (count >= PROXY_COUNT || Math.min(rx, ry, rz) <= 0) return
     centres[count].set(cx, cy, cz, 0)
     axes[count].set(1 / rx, 1 / ry, 1 / rz, 0)
-    radius = Math.max(radius, Math.hypot(cx, cy, cz) + Math.max(rx, ry, rz) * visibleScale)
     count++
   }
   for (const w of vehicle.getWaterWheels()) {
-    add(w.x, w.y, w.z, w.width * 0.5, w.radius, w.radius)
+    const halfWidth = w.width * 0.5
+    radius = Math.max(radius, Math.hypot(w.x, w.y, w.z) + Math.max(halfWidth, w.radius))
+    add(w.x, w.y, w.z, halfWidth, w.radius, w.radius)
   }
   wheelCount = count
+  if (wheelCount === 0) return
   const n = vehicle.body.numColliders()
   for (let i = 0; i < n && count < PROXY_COUNT; i++) {
     const collider = vehicle.body.collider(i)
@@ -86,7 +86,7 @@ export function updateDirectWaterSubject(
     const rz = Math.abs(e[2]) * h.x + Math.abs(e[6]) * h.y + Math.abs(e[10]) * h.z
     add(
       centre.x + centreOffset.x, centre.y + centreOffset.y, centre.z + centreOffset.z,
-      rx, ry, rz, HULL_INTERIOR,
+      rx, ry, rz,
     )
   }
   entity.set(x, p.y, z, radius * radius)
@@ -103,28 +103,25 @@ export const directWaterDistance = Fn(([surface, direction, bed]: [Node<'vec3'>,
       const local = inverseNode.mul(vec4(surface, 1)).xyz.toVar()
       const ray = inverseNode.mul(vec4(direction, 0)).xyz.toVar()
       const wheelEnd = int(wheelCountNode).toVar()
-      // Use the full collider bounds only to stop a ray before it reaches a wheel behind the
-      // hull. The inset hull still estimates visibility, so the full box cannot clear open water.
+      // Hull bounds can stop a ray before it reaches a wheel. Only a wheel can shorten the
+      // estimated water path, so a collision shape never becomes a visible patch of clearer water.
       const hullFront = float(PROXY_REACH + 1).toVar()
-      If(wheelEnd.greaterThan(0), () => {
-        Loop({ start: wheelEnd, end: int(countNode), type: 'int', condition: '<' }, ({ i }) => {
-          const scale = (axisNode.element(i) as unknown as Node<'vec4'>).xyz
-          const offset = local.sub((centreNode.element(i) as unknown as Node<'vec4'>).xyz).mul(scale).toVar()
-          const dir = ray.mul(scale).toVar()
-          const inv = step(vec3(0), dir).mul(2).sub(1).div(dir.abs().max(1e-6)).toVar()
-          const near = offset.negate().sub(1).mul(inv).toVar()
-          const far = offset.negate().add(1).mul(inv).toVar()
-          const entry = near.min(far).toVar()
-          const exit = near.max(far).toVar()
-          const start = entry.x.max(entry.y).max(entry.z).max(0).toVar()
-          If(exit.x.min(exit.y).min(exit.z).greaterThanEqual(start), () => {
-            hullFront.assign(hullFront.min(start))
-          })
+      Loop({ start: wheelEnd, end: int(countNode), type: 'int', condition: '<' }, ({ i }) => {
+        const scale = (axisNode.element(i) as unknown as Node<'vec4'>).xyz
+        const offset = local.sub((centreNode.element(i) as unknown as Node<'vec4'>).xyz).mul(scale).toVar()
+        const dir = ray.mul(scale).toVar()
+        const inv = step(vec3(0), dir).mul(2).sub(1).div(dir.abs().max(1e-6)).toVar()
+        const near = offset.negate().sub(1).mul(inv).toVar()
+        const far = offset.negate().add(1).mul(inv).toVar()
+        const entry = near.min(far).toVar()
+        const exit = near.max(far).toVar()
+        const start = entry.x.max(entry.y).max(entry.z).max(0).toVar()
+        If(exit.x.min(exit.y).min(exit.z).greaterThanEqual(start), () => {
+          hullFront.assign(hullFront.min(start))
         })
       })
-      Loop({ start: int(0), end: int(countNode), type: 'int', condition: '<' }, ({ i }) => {
-        const wheel = i.lessThan(wheelEnd)
-        const scale = (axisNode.element(i) as unknown as Node<'vec4'>).xyz.mul(select(wheel, float(1), float(1 / HULL_INTERIOR)))
+      Loop({ start: int(0), end: wheelEnd, type: 'int', condition: '<' }, ({ i }) => {
+        const scale = (axisNode.element(i) as unknown as Node<'vec4'>).xyz
         const offset = local.sub((centreNode.element(i) as unknown as Node<'vec4'>).xyz).mul(scale).toVar()
         const v = ray.mul(scale).toVar()
         const a = v.dot(v).toVar()
@@ -134,7 +131,7 @@ export const directWaterDistance = Fn(([surface, direction, bed]: [Node<'vec3'>,
           const root = disc.sqrt()
           If(root.greaterThan(b), () => {
             const front = b.negate().sub(root).div(a).max(0)
-            const visible = select(wheel, smoothstep(0, 0.15, hullFront.sub(front)), float(1))
+            const visible = smoothstep(0, 0.15, hullFront.sub(front))
             const cover = smoothstep(0, 0.15, disc.div(a)).mul(visible)
             nearest.assign(nearest.min(mix(bed, front, cover)))
           })
