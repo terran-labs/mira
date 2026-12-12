@@ -193,6 +193,89 @@ factory picking this project up starts from the same rules.
 An issue names its branch, what is left and what done means. When the owner gives feedback
 on shipped work, record it on the matching issue, or open one, before building anything.
 
+**The issue is the record.** Set by the owner on 10 December 2026 and restated on
+11 December, after he opened `#612` to find a fix three hours old with no comments, no
+screenshots and none of the frames he had sent with his feedback: "Agents are supposed to
+post all their progress to issues."
+
+Someone who reads only the issue must be able to see what was reported, what was found, what
+changed and how it looks now. A folder on the build machine, a chat thread or a journal entry
+is not the record.
+
+- **Owner feedback goes on the issue first, with his media.** Quote his words exactly, name
+  the take, build and scene, and attach every screenshot or clip he sent, in the same comment,
+  before any building starts. A description of his image is not a substitute for the image.
+- **Post at each milestone, when it happens.** One comment each for: the fault reproduced, the
+  cause found, the fix committed, each matched before and after frame set, each suite or
+  browser result, the acceptance, and the beta that carries it. Never one summary at the end.
+- **Show it.** Any change a player can see carries matched before and after frames from the
+  same pose, scene, time and quality, at desktop and phone size where both apply, each with a
+  one-line caption saying what to look at. Include a short clip when the fault is in motion.
+- **Attach media to the comment.** Use GitHub's comment attachments through the installed
+  CLI: `gh issue comment <n> --body-file <file> --attach './frame.png#Alt text'` (images and
+  video; a `![alt](./frame.png)` reference in the body is rewritten to the uploaded asset;
+  see `gh issue comment --help`). Never commit evidence
+  images to the repository (that needs the owner's say-so each time) and never link a path on
+  the build machine as if a reader could open it.
+- **Say exactly what is true.** Each comment names the commit (read back from git), the
+  branch, and whether the thing is proposed, built, tested, accepted, on beta or live. Quote
+  result lines. State what was not checked, such as a scene or device the fix has not been
+  seen on.
+- **Read it back.** After posting, open the comment and confirm the text and every image
+  render.
+- **Acceptance checks the issue.** Whoever accepts a branch opens the issue and confirms the
+  owner's media, the matched frames and the result lines are there. A branch whose issue lacks
+  them is not accepted, whatever the tests say.
+- **Workers are told this in their first prompt.** A coordinator handing out work restates
+  this standard in the assignment and names the issue number.
+
+**Nothing built is left unshipped in silence.** Set by the owner on 11 December 2026, after
+he asked about the minimap's North Pole marker (`#586`) and learned it had sat built and tested
+on a branch for a day, reviewed by nobody and tracked by nobody, because its worker stopped and
+the coordinator's checklist never listed it: "Have other items been lost and never shipped?
+Who's keeping track of those?"
+
+The coordinator keeps track. Chat history, a worker's memory and a session checklist are not
+the record of what exists; git and the issues are. A branch with commits that are not on `main`
+is work somebody paid for, and it is in exactly one of these states, visible on its issue:
+
+- **On the next beta train**, labelled `ready-to-merge`, its tip named as accepted.
+- **Being worked or reviewed**, with a live worker named on the coordinator's checklist.
+- **Waiting on the owner**, labelled `needs-owner`, with an open Question Card that says what
+  he must decide.
+- **Unfinished and parked**, labelled `built-unshipped`, with a comment saying what is left.
+- **Dropped or superseded**, said so in a comment on the issue, and the branch deleted.
+
+How that is kept true:
+
+- **A builder who pushes a tested revision** labels the issue `built-unshipped` in the same
+  step, removes `factory:ready`, and messages the coordinator with the tip. "Available for
+  review" in a comment that nobody was told about is how work gets lost.
+- **The coordinator sweeps** at the start of every session, at every handoff between agents or
+  accounts, and before every beta train: run `node tools/unshipped-report.mjs` (until it is in
+  your checkout: `git for-each-ref --no-merged=origin/main refs/remotes/origin` beside
+  `gh issue list --state open`). Every branch it lists must be in one of the five states above.
+  Anything that is not gets reviewed, assigned, asked about or dropped before new backlog is
+  pulled. The sweep's result goes in the journal with the count.
+- **A handoff rebuilds from the record.** A coordinator taking over does not trust the
+  inherited checklist to be complete. It lists every unmerged branch and every open issue with
+  a branch, and reconciles the checklist to them, before reporting status to the owner.
+- **A worker that stops leaves a trail.** When a worker ends, errors or loses its account, the
+  coordinator records on each of its issues what was pushed, what was not, and where the
+  uncommitted work is, the same day.
+- **Reviews have an owner and a day.** A revision offered for review is reviewed in the same
+  session it arrives, or goes on the checklist with a name. Accepted work rides the next train;
+  an accepted branch that has missed two trains is a fault to explain on its issue.
+- **A work branch carries its issue number in its name**, as `fix/586-polar-marker`, so the
+  report can tie it to its issue. A branch named without one shows as untracked however well
+  its issue is labelled; rename it or open the issue. Guessing the issue from commit text
+  mislabels branches that carry another issue's commits, so the tool does not.
+- **Local-only branches are pushed.** Work that exists on one machine is one disk failure from
+  gone. Push every work branch the day it is made.
+- **When the owner asks where something is**, answer from git and the issue, say plainly
+  whether it is built, tested, accepted, on beta or live, and say who dropped it if it was
+  dropped.
+
 **Closing issues and queueing Factory work.**
 - Every PR body or merge commit onto `main` that resolves issues must list `Closes #<n>` for
   each resolved issue (repeat `Closes` per issue, for example `Closes #190, Closes #209`; bare
@@ -223,6 +306,38 @@ yourself; do not trust a reported hash. A builder finishing is not acceptance.
 against the staging Worker; uploading images to this repository or its README; editing or
 publishing the studio website; rewriting pushed history. An old go-ahead does not carry
 over to a new occasion.
+
+**Size the work to the machine.** Set by the owner on 11 December 2026, after a day in which
+the coordinator ran eight builders at once on the release Mac and everything got slower: "Are we
+learning here that you were running too many tasks in parallel and the overall delivery was
+massively slowed because of the contention on the machine?" Yes. The Mac has 12 cores (8
+performance, 4 efficiency). Its load average sat between 20 and 60 for six hours, mostly above 40. What that
+cost, measured that day: film captures ran at 1.4 to 4 frames a second against about 22 on a
+quiet machine; one build's frame cost measured 30 ms on one run and 312 ms on the next, so no
+performance number could be reported; tests timed out at their 60 second limit at load 47;
+full suites and browser probes were stopped and restarted from zero to clear the machine; and
+a beta sat staged for hours behind its own lane's jobs.
+
+More agents is not more throughput once the machine is full. The coordinator owns the load:
+
+- **Look before you add.** Read `uptime` and `tools/heavy.sh status` before starting a worker.
+  A one-minute load above the core count (12 on the M2) means the machine is already
+  oversubscribed: add no worker that will run suites, builds or browsers until it falls.
+- **At most three builders that need heavy jobs at once**, matching the queue's three heavy
+  slots. Further workers get work that needs none: reading, diagnosis from code, issue
+  records, reviews of diffs and posted frames. Say in each assignment which kind it is.
+- **One full suite at a time across the lane.** Builders run typecheck and the affected tests
+  while iterating and the full suite once, on the tip they hand over.
+- **The owner's deadline gets the machine first.** When he is waiting on something today, a
+  film cut or a release, clear the machine for it before he has to ask, and tell the other
+  workers to hold. Finishing one thing he is waiting for beats advancing eight.
+- **Releases and measurements run on a quiet machine.** Hold the lane's heavy jobs for a
+  release instead of letting its load gate wait behind them, and take frame cost only when the
+  load is below the core count; otherwise report it as unmeasured.
+- **Stopping a job throws its work away.** Before clearing the machine, let a job that is
+  nearly done finish, and count the restart cost when deciding who yields.
+- **Say what the queue is doing in estimates.** An estimate given to the owner at load 45 is a
+  guess; give the quiet-machine time and say the queue is the uncertainty.
 
 **The shared machine.** Heavy jobs (suites, builds, headless browsers) go through the trunk's
 `tools/heavy.sh`. Start the server, run the check and stop the server inside one job, with a
@@ -367,3 +482,31 @@ Set by the owner on 3 December 2026:
 - Follow `docs/ART-STYLE.md` and `.claude/skills/mira-art-style/SKILL.md` across all architectural, mineral, vegetation, creature, sky, cockpit, particle FX, and underwater visual work. Sharp angles belong to sci-fi monoliths and structures; natural rocks, cobbles, arches, and marine life must never use flat-faceted low-poly geometry.
 - Fire, lava surface, heat shimmer, smoke, cockpit geometry, and major visual FX reworks must follow the volumetric soft-wisp rules and cutout bans in `docs/ART-STYLE.md` Section 7 and ship 3 visual previews (`publish_preview` with `variantSet`) for owner sign-off before merging.
 
+
+## Filming principle: vehicles are already living in the scene
+
+Set by the owner on 11 December 2026, after telling the weekly video's agents several times: "when
+you're taking shots of vehicles, the vehicles look like they're organically present in the scene and
+not like they were dropped in, throttle ramped up, etc. on the starting frame." Earlier the same
+week: vehicles must be "driving naturally at the first frame of each shot."
+
+This applies to every captured shot of the game: weekly videos, trailers, share cards, release
+stills and review frames.
+
+- **Nothing starts on frame one.** Place every vehicle and run the simulation before the first
+  recorded frame (the scene's lead or preroll) until it has reached the state the shot shows. No
+  vehicle may spawn, drop onto its suspension, light its lamps, open its throttle or begin to
+  accelerate inside the recorded frames, unless the shot is about that action.
+- **Parked vehicles are at rest.** Suspension settled, no bounce, lamps already in their final
+  state, for at least a second before the first frame.
+- **Moving vehicles are already under way.** Steady speed, with throttle, flame, wake, spray, dust
+  and trails established before the first frame. A hovering or stationary start that then moves off
+  reads as staged; a shot that needs a standing start shows the vehicle arriving first.
+- **Check it from the trace, not by eye.** Before a take is sent for review, read each vehicle's
+  speed, vertical speed, suspension travel and throttle over the first second of recorded frames.
+  A take that shows a settle or a start-up there is filmed again; it is not sent on.
+- **A camera locked rigidly to a vehicle can make real motion look parked.** That is a framing
+  choice for the director, not a breach of this rule, but say so when you send the take.
+
+The capture tool should refuse or flag a take that breaks the first three points once it carries
+that check; until then the check is the person filming's job.

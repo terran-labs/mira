@@ -28,7 +28,7 @@
 .mira-shell.exploration-ui .rail-player-body .score-row.is-rich { margin: 0 -6px; padding-left: 6px; padding-right: 6px; border-bottom: 0; border-image: none; }
 
 /* ---- The panel ---- */
-.mira-shell .player-panel { --arrow-y: 24px; position: fixed; z-index: 59; box-sizing: border-box; display: flex; width: 300px; padding: 0; font: 400 13px/1.45 'Barlow', sans-serif; color: var(--s3-ink, #fff); text-shadow: none;
+.mira-shell .player-panel { --arrow-y: 24px; position: fixed; z-index: 59; box-sizing: border-box; display: flex; width: 300px; padding: 0; font: 400 13px/1.45 system-ui, sans-serif; color: var(--s3-ink, #fff); text-shadow: none;
   /* The panel's face is the sidebar cards' own (glass.css): the four face tokens each glass
      style sets, and at Liquid the cards' CSS face for surfaces the shader does not draw, which
      the panel joins through data-glass-surface="scroll" (PlayerPanel.ts). A change to the cards'
@@ -51,7 +51,7 @@
 .mira-shell .player-panel svg { filter: none; }
 .mira-shell .player-panel .pp-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 10px; align-items: center; }
 .mira-shell .player-panel .pp-head > .pp-vehicle { width: 28px; height: 16px; color: #fff; }
-.mira-shell .player-panel .pp-name { display: flex; align-items: center; margin: 0; font: 600 17px/1.25 'Barlow', sans-serif; letter-spacing: 0; overflow-wrap: anywhere; }
+.mira-shell .player-panel .pp-name { display: flex; align-items: center; margin: 0; font: 600 17px/1.25 system-ui, sans-serif; letter-spacing: 0; overflow-wrap: anywhere; }
 /* The sub-line starts under the name, past the mark slot. */
 .mira-shell .player-panel .pp-sub { grid-column: 1 / -1; margin: 0 0 0 calc(17px * 1.9); color: var(--s3-dim, #a9b0bd); font-size: 12px; }
 .mira-shell .player-panel .pp-sub:empty { display: none; }
@@ -83,7 +83,7 @@ html[data-glass-material] .mira-shell.exploration-ui .player-panel button.pp-tog
 .mira-shell .player-panel button:disabled { opacity: .45; cursor: default; }
 .mira-shell .player-panel .pp-eject-go { min-width: 96px; }
 .mira-shell .player-panel .pp-trait { display: grid; grid-template-columns: minmax(0, 1fr) auto var(--reset-slot, 24px); align-items: center; column-gap: 8px; margin-top: 14px; }
-.mira-shell .player-panel .pp-trait label { font: 500 13px/1.3 'Barlow', sans-serif; letter-spacing: 0; }
+.mira-shell .player-panel .pp-trait label { font: 500 13px/1.3 system-ui, sans-serif; letter-spacing: 0; }
 .mira-shell .player-panel .pp-trait output { color: var(--s3-dim, #a9b0bd); font-variant-numeric: tabular-nums; font-size: 12px; }
 .mira-shell .player-panel .pp-trait input { grid-column: 1 / -1; width: 100%; margin: 2px 0 0; height: 24px; accent-color: #fff; touch-action: pan-y; }
 .mira-shell .player-panel .pp-trait .pp-why { grid-column: 1 / -1; margin-top: 4px; }

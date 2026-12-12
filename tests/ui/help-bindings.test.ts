@@ -11,7 +11,7 @@ const input = readFileSync('src/core/Input.ts', 'utf8')
 
 describe('the help\'s key table', () => {
   it('names only keys the shared input binds', () => {
-    for (const action of ['forward', 'back', 'left', 'right', 'special', 'brake', 'fire'] as const)
+    for (const action of ['forward', 'back', 'left', 'right', 'special', 'brake', 'fire', 'hoverStrafeLeft', 'hoverStrafeRight'] as const)
       for (const code of KEYS[action]) expect(input, `${action}: ${code}`).toContain(`'${code}'`)
   })
   it('names the keys the jet reads for lift and thrust, the right way round', () => {

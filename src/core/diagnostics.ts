@@ -243,7 +243,7 @@ export interface NoticeContent { text: string; steps?: readonly string[]; action
  * greys, readable on a phone. Plain DOM and inline styles, not src/ui, so it works whatever
  * state the lobby is in and before any stylesheet has applied; the tokens fall back to their values.
  */
-export const NOTICE_STYLE = 'position:fixed;inset:0;z-index:2147483646;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;box-sizing:border-box;overflow:auto;background:rgb(8 8 9 / .94);color:var(--s3-ink,#efefef);font:17px/1.5 Barlow,system-ui,sans-serif;text-align:center'
+export const NOTICE_STYLE = 'position:fixed;inset:0;z-index:2147483646;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;box-sizing:border-box;overflow:auto;background:rgb(8 8 9 / .94);color:var(--s3-ink,#efefef);font:17px/1.5 system-ui, sans-serif;text-align:center'
 const BUTTON_STYLE = 'font:inherit;min-height:44px;padding:10px 28px;border-radius:999px;border:1px solid var(--s3-line,rgb(225 225 225 / .28));background:rgb(205 205 205 / .08);color:var(--s3-ink,#efefef);cursor:pointer'
 
 /** Fill `box` with a notice: the text, then the steps, then the action, then the details. */

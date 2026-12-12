@@ -30,7 +30,7 @@ const PLATE_MIN = 56, PLATE_MAX = 220
  *  border in label-plate.css). The element itself is sized by its content, so it can ease. */
 const HEIGHT = { person: [42, 29], bot: [37, 25] } as const
 /** Must match label-plate.css: name and tag fonts, letter spacing in em, and padding plus border. */
-const PERSON_NAME = '600 14px Barlow', BOT_NAME = '500 12px Barlow', NAME_SPACING = .08, PERSON_TAG = '500 10px Barlow', BOT_TAG = '500 9px Barlow', TAG_SPACING = .16
+const PERSON_NAME = '600 14px system-ui', BOT_NAME = '500 12px system-ui', NAME_SPACING = .08, PERSON_TAG = '500 10px system-ui', BOT_TAG = '500 9px system-ui', TAG_SPACING = .16
 const PLATE_INSET = 26 // balanced horizontal padding, border and kerning
 /** The bot mark and its gap before a bot's name, px at the bot name's 12 px (player-marks.css: 1.1em + .3em). */
 const BOT_MARK_WIDTH = 17
@@ -39,7 +39,7 @@ const CREATOR_MARK_WIDTH = 30
 /** The tinted circle badge and its gap before a human player's 14 px name (player-marks.css: .68em + .35em). */
 const PERSON_MARK_WIDTH = 15
 /** The stacked count ("+2"): its font (must match nameplates.css) and its gap from the name. */
-const MORE_FONT = '500 10px Barlow', MORE_GAP = 6
+const MORE_FONT = '500 10px system-ui', MORE_GAP = 6
 /**
  * Size follows how large a vehicle looks, not raw metres: plates are in CSS pixels, so on a
  * smaller screen the same car at the same distance is drawn smaller while its plate is not.
@@ -76,8 +76,8 @@ function textWidth(text: string, font: string, spacing: number, px: number): num
   if (!measure) return text.length * px * (.62 + spacing)
   measure.font = `${font}, sans-serif`
   const width = measure.measureText(text.toUpperCase()).width + text.length * px * spacing
-  // Until Barlow has loaded the fallback face is measured; do not keep that.
-  if (document.fonts?.status === 'loaded' && document.fonts.check(font)) { if (widths.size > 512) widths.clear(); widths.set(key, width) }
+  if (widths.size > 512) widths.clear()
+  widths.set(key, width)
   return width
 }
 
@@ -257,7 +257,6 @@ export class VehicleNameplates {
     const allocate = now >= this.nextAllocation
     if (allocate) { this.nextAllocation = now + ALLOCATE_MS; this.terrainBudget = 512; this.candidates.length = 0 }
     const instant = this.reducedMotion?.matches === true
-    const fontsReady = document.fonts?.status === 'loaded'
     const nearHemiMaxDistSq = this.bend.z > 0 ? (Math.PI * 0.48 / this.bend.z) ** 2 : Infinity
     const body = this.body
     let shownCount = 0
@@ -327,10 +326,10 @@ export class VehicleNameplates {
       // second line is only its note, and without one the plate is a single line.
       const name = t.name.length > 48 ? t.name.slice(0, 48) : t.name
       const tag = t.bot ? t.note : (t.note ? `Player · ${t.note}` : 'Player')
-      // Reuse cached plate width once fonts have loaded and name/tag/compact/moreCount/role are unchanged.
+      // Reuse cached plate width while name/tag/compact/moreCount/role are unchanged.
       let width = p.width
       const identityChanged = p.rawName !== name || p.isBot !== t.bot || p.rawRole !== t.role
-      if (!p.widthCached || !fontsReady || identityChanged || p.widthCompact !== compact || p.widthMore !== p.moreCount || (!compact && p.widthTag !== tag)) {
+      if (!p.widthCached || identityChanged || p.widthCompact !== compact || p.widthMore !== p.moreCount || (!compact && p.widthTag !== tag)) {
         // Room on the name line for the stacked count, if any: the plate grows by it.
         const moreWidth = p.moreCount ? Math.ceil(textWidth(`+${p.moreCount}`, MORE_FONT, NAME_SPACING, 10)) + MORE_GAP : 0
         // An even width, so centring by -50% lands on whole pixels and the text stays sharp.
@@ -338,7 +337,7 @@ export class VehicleNameplates {
           textWidth(name, t.bot ? BOT_NAME : PERSON_NAME, NAME_SPACING, base) + (t.bot ? BOT_MARK_WIDTH : t.role === 'creator' ? CREATOR_MARK_WIDTH : PERSON_MARK_WIDTH), compact ? 0 : textWidth(tag, t.bot ? BOT_TAG : PERSON_TAG, TAG_SPACING, t.bot ? 9 : 10)))) / 2)
         const padding = moreWidth ? `${(t.bot ? 9 : 10) + moreWidth}px` : ''
         if (p.paddingRight !== padding) { p.paddingRight = padding; p.el.style.paddingRight = padding }
-        p.widthCached = fontsReady
+        p.widthCached = true
         p.widthMore = p.moreCount
         p.widthTag = tag
         p.widthCompact = compact

@@ -11,7 +11,7 @@ import { BRAND_SET, ICON_COLOURS, logoSvg, LOGO_STILLS } from '../../src/ui/bran
 
 if (!process.argv[2]) throw new Error('Specify a directory for the authoring export')
 const directory = resolve(process.argv[2])
-const font = (await readFile(new URL('../../public/fonts/barlow-condensed-600-latin.woff2', import.meta.url))).toString('base64')
+const font = (await readFile(new URL('./fonts/barlow-condensed-600-latin.woff2', import.meta.url))).toString('base64')
 const browser = await chromium.launch({
   ...(process.env.MIRA_CHROME ? { executablePath: process.env.MIRA_CHROME } : { channel: 'chrome' }),
   headless: true,

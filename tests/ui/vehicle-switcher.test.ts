@@ -18,7 +18,6 @@ it('uses the shared card, close glyph and vehicle choices in the switcher', () =
   expect(option).toContain('viewBox="0 0 24 14"')
   expect(option).toContain('d="${option.glyph}"')
   expect(option).toContain("button.setAttribute('aria-checked', String(selected))")
-  expect(dialog).toContain('dialog.close(); this.switchVehicle(vehicle.id)')
 })
 
 it('withdraws the inspector behind native dialogs and the exit confirmation', () => {
@@ -119,13 +118,14 @@ it('switches to the chosen vehicle in place and mounts config + palette controls
       return makeNode('div')
     },
   }
+  const swap = vi.fn(() => ({ kind: 'jet' }))
   Object.assign(dom, { createElement: (tag: string) => tag === 'dialog' ? dialog : makeNode(tag), append: vi.fn() })
   Object.assign(shell, {
     openVehicleSwitcher: Shell.prototype['openVehicleSwitcher'], game: { canvas: {}, input: {} },
     choice: { vehicleKind: 'buggy-syn3h', bodyColor: '#1768b4', accentColor: '#49e6ff' },
     activeVehicleKind: 'buggy-syn3h', activeVehicleConfig: 0,
     syncThrottleBlock: vi.fn(),
-    vehicleSwap: vi.fn(() => ({ kind: 'jet' })), audio: { cue: vi.fn() },
+    vehicleSwap: swap, audio: { cue: vi.fn() },
     setTint: vi.fn(), randomizeTint: vi.fn(), openColorPalette: vi.fn(),
   })
   shell.keydown(event)
@@ -138,7 +138,8 @@ it('switches to the chosen vehicle in place and mounts config + palette controls
   expect(actions.children.map(c => c.className)).toEqual(['wi-randomize', 'wi-palette'])
   picker.children.find(button => button.dataset.segVehicle === 'jet')!.onclick()
   expect(dialog.close).toHaveBeenCalledOnce()
-  expect(shell.vehicleSwap).toHaveBeenCalledWith('jet')
+  expect(swap).toHaveBeenCalledWith('jet')
+  expect(swap.mock.invocationCallOrder[0]).toBeLessThan(dialog.close.mock.invocationCallOrder[0])
   expect(shell.choice.vehicleKind).toBe('jet')
 })
 

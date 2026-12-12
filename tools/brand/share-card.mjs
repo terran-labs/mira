@@ -81,7 +81,7 @@ export async function renderShareCard({ size = TAGLINE_SIZE } = {}) {
     browser = await chromium.launch({ ...(process.env.MIRA_CHROME ? { executablePath: process.env.MIRA_CHROME } : { channel: 'chrome' }), headless: true })
     const page = await browser.newPage()
     await page.route('**/*', (route) => route.abort())
-    const font = readFileSync(join(root, 'public/fonts/barlow-condensed-600-latin.woff2')).toString('base64')
+    const font = readFileSync(join(root, 'tools/brand/fonts/barlow-condensed-600-latin.woff2')).toString('base64')
     const r = await page.evaluate(async ({ sky, mark, box, font, W, H, size, text }) => {
       const i = new Image(); i.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sky)}`; await i.decode()
       const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d')

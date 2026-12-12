@@ -11,6 +11,7 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { curveFactor } from '../../world/curve'
 import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
+import { cloudDeckRayLimit } from './cloudOrbit'
 import { postCloudBase, postCloudBillow, postCloudDepth, postCloudTemporalBlend } from './params'
 
 type N = any
@@ -32,7 +33,7 @@ export function compatibleCloudDepth(previous: N, expected: N): N {
 export const CLOUD_NEAR_FROM = 20, CLOUD_NEAR_TO = 140
 /** The share of the set history weight kept for the nearest cloud, and how far it is smoothed over its neighbours. */
 export const CLOUD_NEAR_KEEP = 0.7, CLOUD_NEAR_SMOOTH = 0.75
-/** What an empty sight line is taken to show its cloud at: beyond any deck. */
+/** Reference distance for an empty sight line in the surface view. */
 export const CLOUD_NO_HIT = 10000
 /** The reach of a sight line that starts inside the deck: about as far as cloud lets the eye see. */
 export const CLOUD_INSIDE_REACH = 40
@@ -57,7 +58,7 @@ export function cloudReprojectDistanceCpu(camY: number, dirY: number, base: numb
     return out > 0 ? Math.min(out, CLOUD_INSIDE_REACH) : CLOUD_INSIDE_REACH
   }
   const d = camY < base ? (dirY > 0 ? shell(base, true) : -1) : (dirY < 0 ? shell(top, false) : -1)
-  return d > 0 ? Math.min(d, CLOUD_NO_HIT) : CLOUD_NO_HIT
+  return d > 0 ? (invR > 0 && camY > top ? d : Math.min(d, CLOUD_NO_HIT)) : CLOUD_NO_HIT
 }
 
 /** cloudReprojectDistanceCpu as nodes. */
@@ -79,7 +80,10 @@ export function cloudReprojectDistance(camY: N, dirY: N, base: N, top: N, invR: 
     If(camY.lessThan(base), () => {
       If(dirY.greaterThan(0), () => { const d = shell(base, true).toVar(); If(d.greaterThan(0), () => { out.assign(min(d, CLOUD_NO_HIT)) }) })
     }).ElseIf(camY.greaterThan(top), () => {
-      If(dirY.lessThan(0), () => { const d = shell(top, false).toVar(); If(d.greaterThan(0), () => { out.assign(min(d, CLOUD_NO_HIT)) }) })
+      If(dirY.lessThan(0), () => {
+        const d = shell(top, false).toVar()
+        If(d.greaterThan(0), () => { out.assign(select(invR.greaterThan(0), d, min(d, CLOUD_NO_HIT))) })
+      })
     }).Else(() => {
       out.assign(CLOUD_INSIDE_REACH)
       const up = shell(top, true).toVar(), down = shell(base, false).toVar()
@@ -227,14 +231,14 @@ export class CloudTemporal extends Node {
           const sceneDistance = viewSq.mul(invSceneDist).toVar()
           const viewRay = viewPos.mul(invSceneDist).toVar()
           const worldY = this.camera.camWorld.mul(vec4(viewRay, 0)).y.toVar()
-          const distance = sceneDistance.min(10000).toVar()
+          const rayLimit = cloudDeckRayLimit(sceneDistance, this.camera.camPos.y, this.slab.y, this.slab.z).toVar()
           // How far off the cloud a pixel shows is: where its sight line meets the deck's slab. (It was a flat
           // plane at the deck's middle height: within a few metres of that height the plane stood a metre in
           // front of the lens, and crossing it the distance jumped from a metre to ten kilometres, so the
           // history, nine parts in ten of the picture, was dragged across the view like a sheet. Issue 433.)
           const cloudDistance = cloudReprojectDistance(this.camera.camPos.y, worldY, this.slab.x, this.slab.y, this.slab.z).toVar()
-          const reusedScenePos = sceneDistance.lessThanEqual(10000).and(sceneDistance.lessThanEqual(cloudDistance)).select(float(1), float(0)).toVar()
-          distance.assign(min(distance, cloudDistance))
+          const distance = min(rayLimit, cloudDistance).toVar()
+          const reusedScenePos = sceneDistance.lessThanEqual(distance).select(float(1), float(0)).toVar()
           // Close cloud is kept less from the last frame and smoothed over its neighbours instead.
           const near = float(1).sub(smoothstep(CLOUD_NEAR_FROM, CLOUD_NEAR_TO, cloudDistance)).toVar()
           const clip = this.camera.prevClipFromView.mul(vec4(viewRay.mul(distance), 1)).toVar()

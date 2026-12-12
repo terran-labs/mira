@@ -3,7 +3,7 @@
  *  - World-scoped params (`water.surfBreaks`, `water.surfHeight`) and Room replication
  *  - Deterministic Archipelago placement over deep channels, clear of spawn pads and shores
  *  - Exact CPU kinematics (`evalSurfField`, analytic derivatives, wrapping, shoaling, set envelope)
- *  - WGSL and GLSL `shaderScopeErrors` and `'sea'`/`'river'` single-pipeline parity
+ *  - WGSL and GLSL `shaderScopeErrors` and shared water shader code
  *  - Wave-face physics for Rey (hoverboard), Hovercraft, and Cybertruck (Boat Mode)
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -303,8 +303,8 @@ describe('surf break kinematics, wrapping, shoaling, and set envelope', () => {
   })
 })
 
-describe('WGSL & GLSL shader compilation and single-pipeline parity', () => {
-  it('compiles WaterSurface (sea & river identically), beyondSurfaceNode, and drawnSeaHeight cleanly in WGSL and GLSL', () => {
+describe('WGSL and GLSL water shaders', () => {
+  it('shares sea and river shader code without sharing their captured bindings', () => {
     const sea = createWaterSurface('sea')
     const river = createWaterSurface('river')
     const ground = { size: 200, heightAt: () => -20 }
@@ -320,6 +320,9 @@ describe('WGSL & GLSL shader compilation and single-pipeline parity', () => {
     const splitMesh = new THREE.Mesh(boxGeo, splitMat)
 
     try {
+      // The apron has the inland layout. The node builder must still bind each material’s mode
+      // and wave state separately, or the WebGL 2 river can disappear into the seabed.
+      expect(sea.material.customProgramCacheKey()).not.toBe(river.material.customProgramCacheKey())
       const seaWgsl = buildStages(seaMesh, THREE.WGSLNodeBuilder)
       const riverWgsl = buildStages(riverMesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(seaWgsl.vertex, seaWgsl.fragment, 'wgsl'), 'Sea WGSL').toEqual([])

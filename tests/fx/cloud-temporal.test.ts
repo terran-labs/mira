@@ -2,11 +2,13 @@ import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
 import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudReprojectDistanceCpu, compatibleCloudDepth } from '../../src/fx/post/cloudTemporal'
 import { visitHighLayers } from '../../src/fx/post/cloudHighLayers'
+import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from '../../src/fx/post/cloudOrbit'
 
 // Evaluate one scalar lane of the shader expressions with the same inputs as the GPU.
 function scalar(n: any): number {
   if (n.isConstNode) return n.value
   if (n.isVarNode) return scalar(n.node)
+  if (n.condNode) return scalar(n.condNode) ? scalar(n.ifNode) : scalar(n.elseNode)
   const a = scalar(n.aNode)
   if (n.method === 'sqrt') return Math.sqrt(a)
   if (n.method === 'abs') return Math.abs(a)
@@ -16,8 +18,15 @@ function scalar(n: any): number {
     case '-': return a - b
     case '*': return a * b
     case '<': return Number(a < b)
+    case '>': return Number(a > b)
     case 'max': return Math.max(a, b)
+    case 'min': return Math.min(a, b)
+    case 'mix': return a + (b - a) * scalar(n.cNode)
     case 'clamp': return Math.min(scalar(n.cNode), Math.max(a, b))
+    case 'smoothstep': {
+      const t = Math.max(0, Math.min(1, (scalar(n.cNode) - a) / (b - a)))
+      return t * t * (3 - 2 * t)
+    }
     default: throw Error('Unexpected shader expression ' + (n.method ?? n.op))
   }
 }
@@ -99,4 +108,32 @@ it('holds near cloud less from the last frame than far cloud', () => {
   expect(CLOUD_NEAR_KEEP).toBeGreaterThan(0.3)
   expect(CLOUD_NEAR_KEEP).toBeLessThan(0.9)
   expect(CLOUD_NEAR_FROM).toBeLessThan(CLOUD_NEAR_TO)
+})
+
+it('maintains orbital deck coverage past the old range while respecting foreground depth', () => {
+  const base = 320, top = 488
+  for (const radius of [770, 57000]) for (const height of [9900, 10000, 10500, 11000, 13000]) {
+    const limit = (depth: number) => scalar(cloudDeckRayLimit(float(depth), float(height), float(top), float(1 / radius)))
+    const hit = cloudReprojectDistanceCpu(height, -1, base, top, 1 / radius)
+    expect(hit).toBeCloseTo(height - top)
+    expect(limit(height)).toBeGreaterThan(hit)
+    expect(limit(hit - 20)).toBeCloseTo(hit - 20)
+  }
+  expect(scalar(cloudDeckRayLimit(float(13000), float(13000), float(top), float(0)))).toBe(CLOUD_NO_HIT)
+  expect(scalar(cloudDeckRayLimit(float(13000), float(140), float(top), float(1 / 770)))).toBe(CLOUD_NO_HIT)
+})
+
+it('holds the surface deck and softens the orbital overhang around the planet limb', () => {
+  const radius = 770, top = 488, altitude = 2800
+  const visibility = (height: number, impactRatio: number) => scalar(cloudLimbVisibility(
+    cloudOrbitBlend(float(height), float(top), float(1 / radius)),
+    float(1 + height / radius), float(impactRatio / (1 + height / radius)),
+  ))
+  expect(visibility(140, 1.17)).toBe(1)
+  expect(visibility(altitude, 0.9)).toBe(1)
+  expect(visibility(altitude, 1.15)).toBe(0)
+  expect(visibility(altitude, 1)).toBeGreaterThan(visibility(altitude, 1.04))
+  expect(visibility(altitude, 1.04)).toBeGreaterThan(0)
+  expect(visibility(top + radius / 2, 1.15)).toBeGreaterThan(0)
+  expect(visibility(top + radius / 2, 1.15)).toBeLessThan(1)
 })

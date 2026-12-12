@@ -27,6 +27,7 @@
  * dozen creatures within sight of the camera and uploads three small instance buffers per family.
  */
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
+import { registerMantaFocusDepth } from './mantaFocusDepth'
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -869,6 +870,7 @@ export class AbyssalFauna {
   readonly jellies: Batch
   readonly mantas: Batch
   private readonly unsubscribe: (() => void) | undefined
+  private readonly unregisterFocusDepth: () => void
   /** The still water's height near the camera, kept from the last place it stood over water. */
   private level = 0
   private readonly stimuli: FaunaStimulus[] = []
@@ -1195,6 +1197,7 @@ export class AbyssalFauna {
     this.jellies.onBeforeRender = () => { this.jelliesWarmed = true }
     for (const mesh of this.meshList) registerAcrossWater(mesh, 'below')
     scene.add(this.mantas, this.jellies)
+    this.unregisterFocusDepth = registerMantaFocusDepth(scene, this.mantas)
   }
 
   private readonly meshList: readonly Batch[]
@@ -1289,6 +1292,7 @@ export class AbyssalFauna {
 
   dispose(): void {
     this.unsubscribe?.()
+    this.unregisterFocusDepth()
     this.field.clear()
     for (const mesh of this.meshes) { unregisterAcrossWater(mesh); this.scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() }
   }

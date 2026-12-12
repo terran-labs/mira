@@ -10,10 +10,15 @@
  *   and drops on taller peaks behind them, inverting near/far mountain depth). Instead it uses a
  *   strictly distance-monotonic Beer-Lambert optical depth with a tall 1200 m scale height and
  *   0.72 skyline cap so near < mid < far fogging holds across height differences.
+ *   It belongs to sight lines that run near level (skylines, far ridges, the sea's horizon). A
+ *   sight line that drops steeply onto the land, from a hilltop, a jet or a climb to orbit, keeps
+ *   the land's colour: the veil eases out between VEIL_GRAZE.from and VEIL_GRAZE.to (#607).
  */
 import * as THREE from 'three/webgpu'
-import { renderGroup, uniform } from 'three/tsl'
+import { float, max, renderGroup, smoothstep, uniform } from 'three/tsl'
 import { weatherHorizonBlend } from '../../../shared/previewParams'
+
+type N = any // TSL node
 
 /** Shipped production baseline for `WATER_HAZE.near` in `src/world/water/surface.ts`. */
 export const WATER_HAZE_NEAR_SHIPPED = 0.15
@@ -48,6 +53,23 @@ export function horizonBlendWeight(): number {
   const v = Number(weatherHorizonBlend.value)
   if (!Number.isFinite(v) || v <= 0) return 0
   return v >= 1 ? 1 : v
+}
+
+/**
+ * The sight line's drop per metre of sight (the sine of its angle below level, in the flat world)
+ * over which the horizon veil eases out. Level and rising sight lines take all of it.
+ */
+export const VEIL_GRAZE = { from: 0.15, to: 0.45 } as const
+
+/** Share of the horizon veil a sight line takes: 1 near level, 0 when it drops steeply. */
+export function veilGrazing(drop: number, dist: number): number {
+  if (!(dist > 0)) return 1
+  return 1 - THREE.MathUtils.smoothstep(drop / dist, VEIL_GRAZE.from, VEIL_GRAZE.to)
+}
+
+/** veilGrazing as nodes: `drop` is the camera's height above the point, `dist` the sight line's length. */
+export function veilGrazingNode(drop: N, dist: N): N {
+  return float(1).sub(smoothstep(VEIL_GRAZE.from, VEIL_GRAZE.to, drop.div(max(dist, 1e-3))))
 }
 
 /** Resolve exact water and terrain parameters for blend weight `t` in [0, 1]. */
@@ -113,6 +135,7 @@ export function evalHorizonAerialVeil(
   y: number,
   sea: number,
   blend = horizonBlendWeight(),
+  drop = 0,
 ): { veil: number; transmittance: number; tau: number } {
   const s = horizonBlendState(blend)
   if (!(s.terrainAerialDensity > 0) || !(s.terrainAerialCap > 0)) {
@@ -121,6 +144,6 @@ export function evalHorizonAerialVeil(
   const dEff = Math.max(0, dist - s.terrainAerialStart)
   const altFactor = Math.exp(-Math.max(0, y - sea) * s.terrainAerialInvH)
   const tau = dEff * s.terrainAerialDensity * (0.65 + 0.35 * altFactor)
-  const veil = Math.min(s.terrainAerialCap, 1 - Math.exp(-tau))
+  const veil = Math.min(s.terrainAerialCap, 1 - Math.exp(-tau)) * veilGrazing(drop, dist)
   return { veil, transmittance: 1 - veil, tau }
 }

@@ -12,7 +12,7 @@
   --k-quiet: var(--s3-line-quiet, rgb(225 225 225 / .15));
   --k-rose: #f3bfa8;
   color: var(--k-dim);
-  font: 400 15.5px/1.6 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif;
+  font: 400 15.5px/1.6 system-ui, sans-serif;
   letter-spacing: .005em;
   text-align: left;
   overflow-wrap: break-word;
@@ -32,7 +32,7 @@
   margin: 0 0 18px;
   padding: 0;
   border: 0;
-  font: 600 26px/1.08 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  font: 600 26px/1.08 var(--font-condensed);
   letter-spacing: .04em;
   text-transform: uppercase;
   color: var(--s3-accent-2, #f7f7f7);
@@ -68,7 +68,7 @@
   height: auto;
 }
 .keep-phone-art text {
-  font-family: 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif;
+  font-family: system-ui, sans-serif;
   fill: #fff;
 }
 .keep-phone-time { font-weight: 600; letter-spacing: .01em; }
@@ -91,7 +91,7 @@
   border-radius: 999px;
   border: 1px solid rgb(255 255 255 / .11);
   background: rgb(255 255 255 / .04);
-  font: 500 11.5px/1.1 'Barlow', sans-serif;
+  font: 500 11.5px/1.1 system-ui, sans-serif;
   letter-spacing: .06em;
   text-transform: uppercase;
   color: var(--k-ink);
@@ -128,7 +128,7 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 10px;
   min-height: 44px; max-width: 100%; padding: 0 20px; border-radius: 999px;
   border: 1px solid var(--k-ink); background: rgb(255 255 255 / .12);
-  color: var(--k-ink); font: 600 12.5px/1.2 'Barlow', sans-serif; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--k-ink); font: 600 12.5px/1.2 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase;
   cursor: pointer; transition: background-color .18s ease, border-color .18s ease, opacity .18s ease;
 }
 .mira-shell .keep-body button.keep-install-btn, .keep-body button.keep-install-btn {
@@ -161,7 +161,7 @@
 }
 .mira-shell .keep-body p.keep-callout-title, .keep-body .keep-callout-title {
   margin: 0 0 4px;
-  font: 600 14.5px/1.3 'Barlow', sans-serif;
+  font: 600 14.5px/1.3 system-ui, sans-serif;
   letter-spacing: .04em;
   text-transform: uppercase;
   color: #fff4ec;
@@ -186,7 +186,7 @@
   position: relative; display: inline-flex; align-items: center; gap: 7px;
   min-height: 44px; padding: 0 14px; border-radius: 999px;
   border: 1px solid var(--k-quiet); background: rgb(255 255 255 / .02);
-  color: var(--k-dim); font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .1em; text-transform: uppercase;
+  color: var(--k-dim); font: 500 12px/1 system-ui, sans-serif; letter-spacing: .1em; text-transform: uppercase;
   cursor: pointer; transition: border-color .18s ease, background-color .18s ease, color .18s ease;
 }
 .mira-shell.exploration-ui .keep-body button.keep-tab[data-detected="true"]::before, .keep-body button.keep-tab[data-detected="true"]::before {
@@ -213,7 +213,7 @@
 .keep-step-num {
   display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%;
   border: 1px solid var(--k-line); color: var(--k-ink);
-  font: 500 11.5px/1 'Barlow', sans-serif;
+  font: 500 11.5px/1 system-ui, sans-serif;
 }
 .keep-step-icon { display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; color: var(--k-ink); }
 .keep-cue { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
@@ -254,7 +254,7 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 44px; padding: 0 16px; border-radius: 999px;
   border: 1px solid var(--k-line); background: rgb(255 255 255 / .02);
-  color: var(--k-ink); font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .12em; text-transform: uppercase;
+  color: var(--k-ink); font: 500 12px/1 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase;
   cursor: pointer; transition: border-color .18s ease, background-color .18s ease;
 }
 .mira-shell .keep-body button.keep-copy-btn:not(.keep-pill-btn):is(:hover, :focus-visible), .keep-body button.keep-copy-btn:not(.keep-pill-btn):is(:hover, :focus-visible) {
@@ -268,7 +268,7 @@
 .keep-qr-fold > summary, .keep-other-devices > summary, .keep-manual-fold > summary {
   display: inline-flex; align-items: center; justify-content: space-between; gap: 10px;
   min-height: 44px; padding: 0 4px; list-style: none; cursor: pointer;
-  color: var(--k-ink); font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--k-ink); font: 500 12px/1 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase;
 }
 .keep-qr-fold > summary::-webkit-details-marker, .keep-other-devices > summary::-webkit-details-marker, .keep-manual-fold > summary::-webkit-details-marker { display: none; }
 .keep-qr-fold > summary:focus-visible, .keep-other-devices > summary:focus-visible, .keep-manual-fold > summary:focus-visible { outline: 2px solid var(--k-ink); outline-offset: 2px; border-radius: 6px; }
@@ -293,7 +293,7 @@
   display: inline-flex; align-items: center; gap: 8px; margin: 0 0 8px;
   padding: 6px 14px; border-radius: 999px;
   border: 1px solid rgb(243 191 168 / .48); background: rgb(243 191 168 / .12);
-  color: #fff6f0; font: 500 12px/1.2 'Barlow', sans-serif; letter-spacing: .12em; text-transform: uppercase;
+  color: #fff6f0; font: 500 12px/1.2 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase;
 }
 .keep-badge-icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .mira-shell .keep-body p.keep-installed-note { margin: 0 0 14px; font-size: 14.5px; }
@@ -305,7 +305,7 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 44px; box-sizing: border-box; padding: 0 18px;
   border: 1px solid var(--k-line); border-radius: 999px; background: rgb(255 255 255 / .02);
-  color: var(--k-ink); font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .14em; text-transform: uppercase; text-decoration: none;
+  color: var(--k-ink); font: 500 12px/1 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; text-decoration: none;
   cursor: pointer; transition: border-color .18s ease, background-color .18s ease;
 }
 .mira-shell .keep-body :is(a, button).keep-pill-btn.is-accent, .keep-body :is(a, button).keep-pill-btn.is-accent {
@@ -397,11 +397,11 @@ html[data-gfx="0"] .mira-shell.exploration-ui .keep-mobile-nudge,
   gap: 1px;
 }
 .keep-nudge-title {
-  font: 600 13px/1.2 'Barlow', sans-serif;
+  font: 600 13px/1.2 system-ui, sans-serif;
   color: #fff;
 }
 .keep-nudge-sub {
-  font: 400 11px/1.25 'Barlow', sans-serif;
+  font: 400 11px/1.25 system-ui, sans-serif;
   color: var(--s3-dim, #aeaeb2);
 }
 .mira-shell.exploration-ui .keep-mobile-nudge button.keep-nudge-cta {
@@ -414,7 +414,7 @@ html[data-gfx="0"] .mira-shell.exploration-ui .keep-mobile-nudge,
   border: 1px solid rgb(243 191 168 / .6);
   background: rgb(243 191 168 / .18);
   color: #fff7f2;
-  font: 600 11.5px/1 'Barlow', sans-serif;
+  font: 600 11.5px/1 system-ui, sans-serif;
   letter-spacing: .12em;
   text-transform: uppercase;
   white-space: nowrap;

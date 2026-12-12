@@ -365,7 +365,9 @@ else:
     lane_held_slots = HELD_SLOTS
 
 # A waiter says so while it waits, so status can list it; gone once it has a slot or ends.
-# MIRA_HEAVY_PRIORITY=1: a release-path job (a train run, or a branch blocking a release). While
+# MIRA_HEAVY_PRIORITY=1: a release-path job (a train run, or a branch blocking a release), or a
+# weekly video render the owner specifically asked to prioritise (11 December 2026;
+# ops/DECISIONS.md). While
 # a priority waiter waits, ordinary waiters take no free slot; among equals the oldest goes
 # first, so a free slot goes in turn rather than to whoever polls first.
 PRIORITY = os.environ.get('MIRA_HEAVY_PRIORITY') == '1'
