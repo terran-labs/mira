@@ -61,10 +61,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const a0 = cavernData.x
   const light = cavernData.y
   const glow = cavernData.z
-  // w packs the volcanic mask (0 to 1) with the cavity fill's level in its even whole numbers
-  // (packCavernW): arches and spring caves store the mask alone, so their bounce reads 0.
-  const fillLevel = cavernData.w.mul(0.5).floor()
-  const volcanic = cavernData.w.sub(fillLevel.mul(2))
+  const volcanic = cavernData.w
+  // The cavity fill (#602) has its own vertex value. It must never share one with the mask: the GPU
+  // blends vertex values across each triangle, so a packed value unpacked with floor() steps into
+  // contour lines wherever two corners differ. Arches carry no fill and their material never reads it.
+  const fill = isArch ? float(0) : attribute('caveFill', 'float')
   const stone = stoneLook(p, { scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w })
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(a0)).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
@@ -120,23 +121,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // about evenly (an integrating sphere). The baked `light` above darkens rock with depth as if
   // nothing bounced; this gives the deep rock back that bounce as daylight indirect light, rising
   // with the same depth (cavernVolume.ts, fill) and none round the portal, which the sky reaches.
-  // Nothing at night, nothing where no cavern baked a level, and 1 (no change) with
+  // Nothing at night, nothing where no cavern baked a fill, and 1 (no change) with
   // light.caveBounce at 0. One multiply-add per fragment on the indirect term: no pass.
-  material.aoNode = skipInNormalsPrePass(float(1).add(fillLevel.mul(1 / FILL_LEVELS).mul(bounce).mul(daylight)), float(1))
+  material.aoNode = skipInNormalsPrePass(float(1).add(fill.mul(bounce).mul(daylight)), float(1))
   applyCurve(material)
   return { material, lavaGlow, clock, daylight, dispose: () => material.dispose() }
-}
-
-/** Levels the cavity fill is stored at in cavernData.w. */
-export const FILL_LEVELS = 31
-/**
- * cavernData.w: the volcanic mask (0 to 1) plus twice the cavity fill's level, a whole number
- * from 0 to FILL_LEVELS, so floor(w / 2) is the level and w - 2 level the mask, exact in a float.
- */
-export function packCavernW(volcanic: number, fill = 0): number {
-  const mask = volcanic < 0 ? 0 : volcanic > 1 ? 1 : volcanic
-  const level = Math.round((fill > 0 ? (fill < 1 ? fill : 1) : 0) * FILL_LEVELS)
-  return mask + 2 * level
 }
 
 /** A geometry for the cave rock material from plain arrays. `fill` is the cavity fill, 0 where absent. */
@@ -153,11 +142,15 @@ export function caveRockGeometry(name: string, a: {
     cavernData[o] = skin[i]
     cavernData[o + 1] = light[i]
     cavernData[o + 2] = glow[i]
-    cavernData[o + 3] = packCavernW(volcanic[i], fill ? fill[i] : 0)
+    cavernData[o + 3] = volcanic[i]
   }
+  // Spring caves pass no fill: zeros, so the shared pipeline reads no bounce there.
+  const caveFill = new Float32Array(count)
+  if (fill) for (let i = 0; i < count; i++) caveFill[i] = fill[i] < 0 ? 0 : fill[i] > 1 ? 1 : fill[i]
   g.setAttribute('position', new THREE.BufferAttribute(a.positions, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(a.normals, 3))
   g.setAttribute('cavernData', new THREE.BufferAttribute(cavernData, 4))
+  g.setAttribute('caveFill', new THREE.BufferAttribute(caveFill, 1))
   g.setIndex(new THREE.BufferAttribute(a.indices, 1))
   g.computeBoundingBox()
   g.computeBoundingSphere()

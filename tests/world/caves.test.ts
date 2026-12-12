@@ -309,17 +309,22 @@ describe('rebuilds', () => {
 // (arches, spring caves, the hill's skin, open ground in front of the mouth) must read level 0,
 // or the open world would brighten under it.
 describe('the cavity fill', () => {
-  it('reads level 0 wherever no cavern baked one, and keeps the volcanic mask exact', async () => {
-    const { FILL_LEVELS, packCavernW } = await import('../../src/world/terrain/caves/rockMaterial')
-    const decode = (w: number) => { const level = Math.floor(w * 0.5); return { level, mask: w - 2 * level } }
-    for (const mask of [0, 0.25, 0.5, 0.999, 1]) {
-      // An arch writes the bare mask; a spring cave passes no fill.
-      expect(decode(mask)).toEqual({ level: 0, mask })
-      expect(decode(packCavernW(mask))).toEqual({ level: 0, mask })
-      const full = decode(Math.fround(packCavernW(mask, 1)))
-      expect(full.level).toBe(FILL_LEVELS)
-      expect(full.mask).toBeCloseTo(mask, 5)
+  // The fill once shared the mask's vertex value and was unpacked with floor(); blended across
+  // triangles, that drew stepped contour lines on the cave walls even with the fill off.
+  it('reads 0 where no cavern baked one, and leaves the volcanic mask untouched', async () => {
+    const { caveRockGeometry } = await import('../../src/world/terrain/caves/rockMaterial')
+    const mask = new Float32Array([0, 0.25, 0.5, 1])
+    const base = {
+      positions: new Float32Array(12), normals: new Float32Array(12), volcanic: mask,
+      skin: new Float32Array(4), light: new Float32Array(4), glow: new Float32Array(4), indices: new Uint32Array([0, 1, 2, 2, 1, 3]),
     }
+    const spring = caveRockGeometry('spring', base)
+    expect([...spring.getAttribute('caveFill').array]).toEqual([0, 0, 0, 0])
+    const cavern = caveRockGeometry('cavern', { ...base, fill: new Float32Array([0, 0.5, 1, 2]) })
+    expect([...cavern.getAttribute('caveFill').array]).toEqual([0, 0.5, 1, 1])
+    const w = (g: typeof cavern) => Array.from({ length: 4 }, (_, i) => g.getAttribute('cavernData').getW(i))
+    expect(w(cavern)).toEqual([...mask])
+    expect(w(spring)).toEqual([...mask])
   })
   it('is zero in front of the portal and on the hill, and lights the deep floor', () => {
     const { data } = world('volcanic', 3, 1)
