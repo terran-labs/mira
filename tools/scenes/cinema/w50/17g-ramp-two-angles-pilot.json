@@ -13,7 +13,7 @@
     }
   },
   "timeOfDay": 6.107,
-  "resolution": "1920x1440",
+  "resolution": "1920x1080",
   "fps": 30,
   "duration": 8.5,
   "preroll": 4,
@@ -239,6 +239,5 @@
     ]
   },
   "channel": "beta",
-  "lead": 3.0,
-  "matte": true
+  "lead": 3.0
 }
