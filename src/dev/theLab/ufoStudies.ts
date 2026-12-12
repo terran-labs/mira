@@ -128,7 +128,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   async function mountSpecimen(s: Specimen, canvas: HTMLCanvasElement) {
     const { scene, fit } = views.makeScene()
     const camera = new THREE.PerspectiveCamera(30, 1.6, 0.1, 1000)
-    const craft = make({ classId: s.classId, form: s.form, seed: s.seed, style: s.style, lod: 1 })
+    const craft = make({ classId: s.classId, form: s.form, seed: s.seed, style: s.style, lod: 0 })
     const R = craft.anchors.hullEnvelope.boundingRadius
     fit(R)
     seat(craft, R * 0.5)
@@ -282,7 +282,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   async function rebuildStyles() {
     const v = ++styleVersion
     for (const slot of styleSlots) {
-      const next = make({ classId: bench.classId, form: bench.form || undefined, seed: bench.seed, scale: bench.scale || undefined, style: slot.id, lod: 1 })
+      const next = make({ classId: bench.classId, form: bench.form || undefined, seed: bench.seed, scale: bench.scale || undefined, style: slot.id, lod: 0 })
       const R = next.anchors.hullEnvelope.boundingRadius
       seat(next, R * 0.45)
       await views.prepare(next.object, slot.view!)

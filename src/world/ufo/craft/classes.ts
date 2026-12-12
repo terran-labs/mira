@@ -64,7 +64,7 @@ function sphere(m: CraftMeshes, role: 'hull' | 'trim' | 'glow', c: V3, r: number
     prof.push({ r: Math.sin(a) * r, y: Math.cos(a) * r })
   }
   const start = m.parts[role].positions.length
-  lathe(m, role, prof, Math.max(8, d.seg >> 1))
+  lathe(m, role, prof, Math.max(10, d.seg >> 1))
   offset(m, role, start, c)
 }
 
@@ -90,7 +90,7 @@ const orb: ClassBuilder = (m, rng, form, S, d) => {
   const colour = lightColour(rng, pick(rng, ['white', 'amber', 'red', 'gold']))
   const lights: CraftLight[] = []
   const add = (c: V3, r: number, phase: number, col = colour) => {
-    sphere(m, 'glow', c, r, d, Math.max(4, d.rows >> 2))
+    sphere(m, 'glow', c, r, d, Math.max(6, d.rows >> 1))
     lights.push(light(c, col, r, 'orb', phase))
   }
   let variant = 'Single orb'
