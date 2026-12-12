@@ -197,6 +197,18 @@ export const skyUpperDaylightTo = defineParam<number>({
   id: 'sky.upperDaylightTo', label: 'Blue day sky: space begins (share of air height)', group: 'Sky', scope: 'client',
   default: 0.8, min: 0.3, max: 0.99, step: 0.01,
 })
+/**
+ * The day's stars under the upper-air hold (issue 645) follow the light the hold adds to the zenith,
+ * as a share of the ground's zenith light: all back at or below `From`, hidden at or above `To`.
+ */
+export const skyUpperDaylightStarsFrom = defineParam<number>({
+  id: 'sky.upperDaylightStarsFrom', label: 'Blue day sky: stars all back below (zenith light share)', group: 'Sky', scope: 'client',
+  default: 0.02, min: 0, max: 0.5, step: 0.005,
+})
+export const skyUpperDaylightStarsTo = defineParam<number>({
+  id: 'sky.upperDaylightStarsTo', label: 'Blue day sky: stars hidden above (zenith light share)', group: 'Sky', scope: 'client',
+  default: 0.16, min: 0.01, max: 1, step: 0.005,
+})
 
 /**
  * Issue 327. The volumetric clouds as strata with sunlit scattering (src/fx/post/cloudStrata.ts):
