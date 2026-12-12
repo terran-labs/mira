@@ -1679,7 +1679,7 @@ export function warmZorbShields(game: Game): System {
     // The first Zorb can open on either the full or the reduced post target.
     warmInLobby: true,
     precompileFirstMeshes: prepare,
-    precompileQualityMeshes: prepare,
+    precompileQualityMeshes: () => prepare(),
     precompileMeshes() {
       // The first covered world draw can run even when entry runs out of time before
       // the per-system warm pass. Game reveals these meshes only for that draw.
