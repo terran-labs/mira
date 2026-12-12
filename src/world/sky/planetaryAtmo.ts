@@ -28,6 +28,7 @@
  *    bright as it was. Both are grading, as Preetham's own were.
  */
 import { createDustOptics, type DustOptics } from './marsSky'
+import { spreadSunHeight, terminatorLive } from './terminator'
 import {
   BETA_EPSILON, CUTOFF_ANGLE, MIE_ZENITH_LENGTH, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, TWILIGHT_LEVEL, type RGB, type SkyParams, type Vec3,
   betaM, betaR, clamp, smoothstep, diffuseSkyLevel, glowTint, gradeGlow, lowSunGrade, luminance, nightTint, skyRadianceBase, sunE, twilightAmount, twilightTint,
@@ -450,7 +451,9 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     const sunCos = (rcSunY + t * cosTheta) / pr
     const toSun = sampleAtmoLut(a.lut, h * invH, sunCos, _lut)
     const midR = colR + 0.5 * dR + toSun[0], midM = colM + 0.5 * dM + toSun[1]
-    const lit = local ? localSunlight(sunCos) : 1
+    // #640 PROTOTYPE, NOT FOR MERGE: the step's light from the spread geometry (terminatorLive.lightSpread).
+    const spread = terminatorLive.lightSpread
+    const lit = local ? localSunlight(spread < 0.9999 ? spreadSunHeight(dir[0] * t / pr, (rc + dir[1] * t) / pr, dir[2] * t / pr, sun, spread) : sunCos) : 1
     light0 += (tauRP0 * dR + tauMP0 * dM) * Math.exp(-(tauR0 * midR + tauM0 * midM)) * lit
     light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM)) * lit
     light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM)) * lit
@@ -515,6 +518,8 @@ const INV_ATMO_SUN_STEEPNESS = 1 / ATMO_SUN_STEEPNESS
 const INV_ATMO_DUSK_COLUMN = 1 / ATMO_DUSK_COLUMN
 const ATMO_SUN_ZENITH = Math.max(0, 1 - Math.exp(-CUTOFF_ANGLE * INV_ATMO_SUN_STEEPNESS))
 const INV_ATMO_SUN_ZENITH = 1 / ATMO_SUN_ZENITH
+/** #640 PROTOTYPE, NOT FOR MERGE: localSunlight's constants, for the sky march's spread step sun on the GPU. */
+export const LOCAL_SUN = { invSteepness: INV_ATMO_SUN_STEEPNESS, invZenith: INV_ATMO_SUN_ZENITH }
 let _sunL_y = NaN, _sunL_r = NaN, _sunL_h = NaN, _sunL_alt = NaN, _sunL_val = 0
 export function atmoSunlight(sunY: number, shape: AtmoShape, altitude: number): number {
   if (sunY === _sunL_y && shape.radius === _sunL_r && shape.height === _sunL_h && altitude === _sunL_alt) return _sunL_val
