@@ -63,6 +63,8 @@ function replay(rows: Row[], cap: number, candidate: boolean, floor: boolean, sy
   let initialWait: number | null = null
   let maxCredit = 0, mismatchedTargets = 0, elapsed = 0
   const changes = []
+  const paceChanges = []
+  let fastP10Windows = 0
   for (const r of rows) {
     elapsed += r.frame
     const thermal = syntheticHeat ? GOVERNOR.thermalHoldAt : r.thermal
@@ -70,7 +72,7 @@ function replay(rows: Row[], cap: number, candidate: boolean, floor: boolean, sy
     if (r.headroom !== null) g.noteThermalHeadroom(r.headroom)
     if (candidate && !offered) offered = offerStep(g)
     if (r === rows[0]) initialWait = g.climbWaitMs()
-    const prev = g.last
+    const prev = g.last, display = g.displayMs
     if (g.targetMs !== r.target) mismatchedTargets++
     const change = g.sample(r.frame, true, r.phys)
     if (change) {
@@ -81,6 +83,8 @@ function replay(rows: Row[], cap: number, candidate: boolean, floor: boolean, sy
       const quick = g.paceMs > 0 && g.paceMs < g.targetMs * 0.9
       windows++
       if (quick) fast++
+      if (g.last.p10 < g.targetMs * 0.9) fastP10Windows++
+      if (display !== g.displayMs) paceChanges.push({ atMs: Math.round(elapsed), p10: g.last.p10, learned: g.displayMs })
       if (g.last.p90 > g.targetMs * GOVERNOR.slowFactor) slow++
       if (g.last.clean <= g.targetMs * (quick ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)) clean++
       // A change resets credit before sample returns.
@@ -88,7 +92,7 @@ function replay(rows: Row[], cap: number, candidate: boolean, floor: boolean, sy
     }
   }
   return { floor, syntheticHeat, initialWait, cap, candidate, offered, windows, fast, slow, clean, maxRetainedMs: Math.round(maxCredit), elapsedMs: Math.round(elapsed),
-    mismatchedTargets, changes, climbs, end: state(g) }
+    fastP10Windows, paceChanges, mismatchedTargets, changes, climbs, end: state(g) }
 }
 
 for (const run of ['shadow', 'span']) {
