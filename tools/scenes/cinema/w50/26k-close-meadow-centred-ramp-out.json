@@ -26,7 +26,7 @@
   "resolution": "1920x1080",
   "fps": 24,
   "duration": 24,
-  "preroll": 2,
+  "preroll": 3.5,
   "quality": 5,
   "motionBlur": false,
   "random": "w50-26f-close-meadow-friends",
