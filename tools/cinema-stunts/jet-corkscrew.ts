@@ -123,7 +123,7 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
       const altT = altAt(t)
       const vNow = Math.max(30, Math.hypot(v.body.linvel().x, v.body.linvel().z))
       const slope = (altAt(t + 0.1) - altAt(t - 0.1)) / 0.2
-      gamma = Math.max(-Number(opt.maxSink ?? 0.35), Math.min(0.15, (slope + (altT - pos.y) * 0.4) / vNow))
+      gamma = Math.max(-Number(opt.maxSink ?? 0.35), Math.min(Number(opt.maxClimb ?? 0.15), (slope + (altT - pos.y) * 0.4) / vNow))
       if (t >= T.roll && !altToPull) {
         // The wanted height eases from rollAlt to pullAlt between the roll's end and the pull.
         const e = smooth((t - T.roll - T.rollTime) / Math.max(0.1, T.pull - T.roll - T.rollTime))
@@ -139,7 +139,9 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
     E.crossVectors(F, want)
     const pitchErr = E.dot(R), yawErr = E.dot(U)
     const qd = (pitchErr - prevPitchErr) * 50; prevPitchErr = pitchErr
-    st.y = Math.max(-1, Math.min(1, -(pitchErr * 3 + qd * 0.25)))
+    // --diveGain g: stiffer pitch and rudder tracking of the target from the pull (a corkscrew's aim).
+    const dg = t >= T.pull ? Number(opt.diveGain ?? 1) : 1
+    st.y = Math.max(-1, Math.min(1, -(pitchErr * 3 * dg + qd * 0.25 * dg)))
     // In the keyed roll, near knife edge a pull only turns the jet; the stick eases off there (by the
     // cosine of the bank, --kneeFloor at least) and the nose drops by itself: the slow bank down.
     if (rollKeys && t >= rollKeys[0][0] && t < T.pull) st.y *= Math.max(Number(opt.kneeFloor ?? 0.15), Math.abs(Math.cos(phiU)))
@@ -162,13 +164,15 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
     } else {
       if (corkFrom < 0) corkFrom = t
       const rate = rateDeg * smooth((t - corkFrom) / 0.8)
-      x = Math.max(-1, Math.min(1, rate / 120 + (rate - rollRate) * 0.01))
+      // --rollCeiling: the full-stick roll rate (deg/s) the feed-forward divides by; 120 at default handling,
+      // about 240 in the dive with jet.rollDamping 0.5 and jet.controlResponse 1.
+      x = Math.max(-1, Math.min(1, rate / Number(opt.rollCeiling ?? 120) + (rate - rollRate) * 0.01))
     }
     st.x = x
     // Rudder on the yaw error in the dive (keeps the nose on the target as it rolls).
     const yd = (yawErr - prevYawErr) * 50; prevYawErr = yawErr
     // With --rollKeys the rudder also holds the course through the slow roll, where the bank would turn it.
-    const keyedRoll = !!rollKeys && t >= rollKeys[0][0] && t < T.pull, yg = keyedRoll ? Number(opt.rollRudder ?? 10) : 3
+    const keyedRoll = !!rollKeys && t >= rollKeys[0][0] && t < T.pull, yg = keyedRoll ? Number(opt.rollRudder ?? 10) : 3 * dg
     // In the keyed roll the roll input's own coordinated-turn yaw (jet.turnYaw) is fed forward against.
     st.w = t >= T.pull || keyedRoll ? Math.max(-1, Math.min(1, -(yawErr * yg + yd * 0.2 * yg / 3) + (keyedRoll ? x * Number(opt.rollFeed ?? 0) : 0))) : 0
     st.z = t < T.throttle ? cruise : cruise + (1 - cruise) * smooth((t - T.throttle) / 0.6)
