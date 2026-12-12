@@ -172,6 +172,14 @@ export const postCloudLayerApproach = defineParam({ id: 'post.cloudLayerApproach
 export const postCloudFromGround = defineParam({ id: 'post.cloudFromGround', label: 'Clouds: how visible from the ground (1 = as now)', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudFromSpace = defineParam({ id: 'post.cloudFromSpace', label: 'Clouds: how visible from high up and space (1 = as now)', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 /**
+ * Issue 646 (the owner, 12 December 2026: "how much they pick up the intensity of the sunrise when I'm
+ * flying through them ... I want them to light up with the sunrise majestic glow"). Scales the light a
+ * cloud sends forward toward the eye from a low sun (the forward lobe and the silver lining), weighted
+ * by how low the sun is, so midday clouds are unchanged (cloudLook.ts sunriseGlowGain). 1 is the look
+ * as shipped; up to 3 for a stronger glow.
+ */
+export const postCloudSunriseGlow = defineParam({ id: 'post.cloudSunriseGlow', label: 'Clouds: sunrise and sunset glow toward the sun (1 = as now)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
+/**
  * The low deck from baked noise and the weather map (post.cloudLook 2, issue 384). Each is a
  * uniform: dragging one rebuilds nothing.
  */
