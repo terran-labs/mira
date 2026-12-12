@@ -43,6 +43,13 @@ export interface CavernRockMesh {
   skin: Float32Array
   /** Light let in: 1 in the open, falling with depth past the portal. */
   occlusion: Float32Array
+  /**
+   * Interreflected daylight (#602), 0 to 1: how far the light let in through the mouth has to
+   * bounce round the cavity to reach this rock. 0 in the open, round the portal and on the hill's
+   * skin, which the sky and sun reach directly; rising inward as `occlusion` falls. rockMaterial.ts
+   * turns it into daylight indirect light, so the deep floor keeps the cavity's even bounce.
+   */
+  fill: Float32Array
   indices: Uint32Array
 }
 
@@ -188,7 +195,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   // --- Vertices of the meshed volume ---------------------------------------------------------
   const count = net.positions.length / 3
   const vPos = new Float32Array(count * 3), vNor = new Float32Array(count * 3)
-  const vVol = new Float32Array(count), vSkin = new Float32Array(count), vOcc = new Float32Array(count)
+  const vVol = new Float32Array(count), vSkin = new Float32Array(count), vOcc = new Float32Array(count), vFill = new Float32Array(count)
   /** 1 for a vertex nobody can see or touch: the cavity's bottom under the driven floor, or skin under the grid. */
   const under = new Uint8Array(count)
   /** 1 for a vertex of the rock's floor inside: drawn, but not collided with (the heightfield is the floor). */
@@ -237,6 +244,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     vSkin[v] = skin
     const depth = smoothstep(c.portal - 3, c.portal + 16, s)
     vOcc[v] = onFloor ? 1 - 0.62 * depth : 1 - 0.62 * depth * (1 - skin)
+    vFill[v] = depth * (onFloor ? 1 : 1 - skin)
     if (underFloor) under[v] = 1
     // Skin well inside the grid's cells is hidden under them: only a 1.5 m lap is kept.
     else if (hillSkin > 0.999 && coveredAt(world.x + 1.5, world.z + 1.5) && coveredAt(world.x - 1.5, world.z + 1.5)
@@ -322,7 +330,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const rock: CavernRockMesh = {
     positions: new Float32Array(rockCount * 3), normals: new Float32Array(rockCount * 3),
     volcanic: new Float32Array(rockCount), skin: new Float32Array(rockCount), occlusion: new Float32Array(rockCount),
-    indices: rockPart.indices,
+    fill: new Float32Array(rockCount), indices: rockPart.indices,
   }
   for (let i = 0; i < rockCount; i++) {
     const v = rockPart.order[i], v3 = v * 3, i3 = i * 3
@@ -332,7 +340,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     rock.normals[i3] = vNor[v3]
     rock.normals[i3 + 1] = vNor[v3 + 1]
     rock.normals[i3 + 2] = vNor[v3 + 2]
-    rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]
+    rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.fill[i] = vFill[v]
   }
 
   // One triangle list for physics: the ground first, then the rock without its floor.

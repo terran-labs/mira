@@ -304,3 +304,37 @@ describe('rebuilds', () => {
     rock.dispose(); look.dispose(); physics.free()
   })
 })
+
+// #602: the cavity fill lights only cavern rock past its portal. Anything without cavern data
+// (arches, spring caves, the hill's skin, open ground in front of the mouth) must read level 0,
+// or the open world would brighten under it.
+describe('the cavity fill', () => {
+  it('reads level 0 wherever no cavern baked one, and keeps the volcanic mask exact', async () => {
+    const { FILL_LEVELS, packCavernW } = await import('../../src/world/terrain/caves/rockMaterial')
+    const decode = (w: number) => { const level = Math.floor(w * 0.5); return { level, mask: w - 2 * level } }
+    for (const mask of [0, 0.25, 0.5, 0.999, 1]) {
+      // An arch writes the bare mask; a spring cave passes no fill.
+      expect(decode(mask)).toEqual({ level: 0, mask })
+      expect(decode(packCavernW(mask))).toEqual({ level: 0, mask })
+      const full = decode(Math.fround(packCavernW(mask, 1)))
+      expect(full.level).toBe(FILL_LEVELS)
+      expect(full.mask).toBeCloseTo(mask, 5)
+    }
+  })
+  it('is zero in front of the portal and on the hill, and lights the deep floor', () => {
+    const { data } = world('volcanic', 3, 1)
+    const c = data.caverns![0]
+    const v = buildCavernVolume(data, c)
+    const P = v.rock.positions, local = { s: 0, t: 0 }
+    let inside = 0
+    for (let i = 0; i < v.rock.fill.length; i++) {
+      const f = v.rock.fill[i]
+      expect(f >= 0 && f <= 1).toBe(true)
+      toLocal(c, P[i * 3] + c.centreX, P[i * 3 + 2] + c.centreZ, local)
+      if (local.s < c.portal - 3) expect(f).toBe(0)
+      if (v.rock.skin[i] >= 1) expect(f).toBe(0)
+      if (local.s > c.portal + 18 && f > 0.9) inside++
+    }
+    expect(inside).toBeGreaterThan(20)
+  })
+})

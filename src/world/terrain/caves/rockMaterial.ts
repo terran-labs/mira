@@ -18,9 +18,12 @@ import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { stoneLook } from '../BenthicReef'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { TerrainMaterial } from '../material'
+import { caveBounce } from './caveBounce'
 
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
+  /** 0 at night to 1 by day, from the sun's height (ProceduralTerrain, as the ground's). */
+  daylight: { value: number }
   /** Strength of a lava spring's inner glow (`world.springCaveGlow`). */
   lavaGlow: { value: number }
   /** Seconds, for the glow's slow flicker. */
@@ -38,6 +41,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Set once a frame for every cave (SpringCaves.update) and read by every rock mesh: one write a
   // pass in the render group, not one for each mesh sharing the material.
   const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
+  // Interreflected daylight (#602, light.caveBounce): its strength by day, set once a frame for every cave.
+  const daylight = uniform(1).setGroup(renderGroup)
+  const bounce = uniform(caveBounce.value).setGroup(renderGroup)
+  bounce.onRenderUpdate(() => caveBounce.value)
   const stoneU = uniform(new THREE.Vector4(
     isArch ? 0.6 : 0.45,
     isArch ? 1.3 : 1.25,
@@ -54,7 +61,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const a0 = cavernData.x
   const light = cavernData.y
   const glow = cavernData.z
-  const volcanic = cavernData.w
+  // w packs the volcanic mask (0 to 1) with the cavity fill's level in its even whole numbers
+  // (packCavernW): arches and spring caves store the mask alone, so their bounce reads 0.
+  const fillLevel = cavernData.w.mul(0.5).floor()
+  const volcanic = cavernData.w.sub(fillLevel.mul(2))
   const stone = stoneLook(p, { scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w })
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(a0)).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
@@ -106,25 +116,44 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     })
     return out
   })(), vec3(0))
+  // Daylight let in through a cavern's mouth bounces round the cavity until it lights the deep rock
+  // about evenly (an integrating sphere). The baked `light` above darkens rock with depth as if
+  // nothing bounced; this gives the deep rock back that bounce as daylight indirect light, rising
+  // with the same depth (cavernVolume.ts, fill) and none round the portal, which the sky reaches.
+  // Nothing at night, nothing where no cavern baked a level, and 1 (no change) with
+  // light.caveBounce at 0. One multiply-add per fragment on the indirect term: no pass.
+  material.aoNode = skipInNormalsPrePass(float(1).add(fillLevel.mul(1 / FILL_LEVELS).mul(bounce).mul(daylight)), float(1))
   applyCurve(material)
-  return { material, lavaGlow, clock, dispose: () => material.dispose() }
+  return { material, lavaGlow, clock, daylight, dispose: () => material.dispose() }
 }
 
-/** A geometry for the cave rock material from plain arrays. */
+/** Levels the cavity fill is stored at in cavernData.w. */
+export const FILL_LEVELS = 31
+/**
+ * cavernData.w: the volcanic mask (0 to 1) plus twice the cavity fill's level, a whole number
+ * from 0 to FILL_LEVELS, so floor(w / 2) is the level and w - 2 level the mask, exact in a float.
+ */
+export function packCavernW(volcanic: number, fill = 0): number {
+  const mask = volcanic < 0 ? 0 : volcanic > 1 ? 1 : volcanic
+  const level = Math.round((fill > 0 ? (fill < 1 ? fill : 1) : 0) * FILL_LEVELS)
+  return mask + 2 * level
+}
+
+/** A geometry for the cave rock material from plain arrays. `fill` is the cavity fill, 0 where absent. */
 export function caveRockGeometry(name: string, a: {
   positions: Float32Array; normals: Float32Array; volcanic: Float32Array
-  skin: Float32Array; light: Float32Array; glow: Float32Array; indices: Uint32Array
+  skin: Float32Array; light: Float32Array; glow: Float32Array; indices: Uint32Array; fill?: Float32Array
 }): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   g.name = name
-  const { skin, light, glow, volcanic } = a
+  const { skin, light, glow, volcanic, fill } = a
   const count = skin.length
   const cavernData = new Float32Array(count * 4)
   for (let i = 0, o = 0; i < count; i++, o += 4) {
     cavernData[o] = skin[i]
     cavernData[o + 1] = light[i]
     cavernData[o + 2] = glow[i]
-    cavernData[o + 3] = volcanic[i]
+    cavernData[o + 3] = packCavernW(volcanic[i], fill ? fill[i] : 0)
   }
   g.setAttribute('position', new THREE.BufferAttribute(a.positions, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(a.normals, 3))
