@@ -17,7 +17,7 @@
  * Built in the terrain's covered rebuild (never in view); 512 x 512 on any tile, 512 KB of half floats.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, atan, float, fract, length, max, renderGroup, select, sqrt, texture, uniform, vec2, vec3 } from 'three/tsl'
+import { If, atan, float, fract, length, max, renderGroup, select, sqrt, texture, uniform, vec2, vec3 } from 'three/tsl'
 import { curveRadiusNode, curveStateNode } from '../curve'
 
 type N = any // TSL node
@@ -37,9 +37,11 @@ let current: THREE.DataTexture = placeholder
 
 /** The map's texture node: its value is swapped when a world is built, so no shader is rebuilt for it. */
 const levelTex: N = texture(placeholder)
-/** (1 / tile size, 1 while a map is built, 0, 0). */
-const frameValue = new THREE.Vector4(0, 0, 0, 0)
-const levelFrame: N = uniform(frameValue).setGroup(renderGroup)
+/** 1 / tile size, and 1 while a map with inland water is live. Plain floats: a vector uniform read inside a
+ * laid-out shader function was declared as a scalar after a quality change (WGSL "cannot index into f32"). */
+const frameValue = { invSize: 0, on: 0 }
+const levelInvSize: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => frameValue.invSize)
+const levelOn: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => frameValue.on)
 
 function texelOf(level: number, ground: number, sea: number): number {
   if (!(level > ground)) return WATER_LEVEL_DRY
@@ -99,7 +101,7 @@ export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x:
   if (current !== placeholder) current.dispose()
   current = map
   levelTex.value = map
-  frameValue.set(1 / size, wet > 0 ? 1 : 0, 0, 0)
+  frameValue.invSize = 1 / size; frameValue.on = wet > 0 ? 1 : 0
   if (stats) { stats.totalMs = work; stats.longestSliceMs = longest; stats.slices = slices }
   lastBuild.totalMs = work; lastBuild.longestSliceMs = longest; lastBuild.slices = slices
   try { performance.mark('mira:water-level-map', { detail: { ...lastBuild, res, wet } }) } catch { /* Older engines. */ }
@@ -124,7 +126,7 @@ export function clearWaterLevelMap(): void {
   if (current !== placeholder) current.dispose()
   current = placeholder
   levelTex.value = placeholder
-  frameValue.set(0, 0, 0, 0)
+  frameValue.invSize = 0; frameValue.on = 0
 }
 
 /**
@@ -149,32 +151,33 @@ export function flatFromDrawn(drawn: N): N {
  * How far the air reaches along a sight line before inland water: the distance at which the ray from
  * `camPos` along the unit `ray` crosses the water's shell over the flat place behind the pixel at
  * `dist`, or `dist` itself where there is no inland water behind the pixel. Never shorter than the
- * crossing and never longer than `dist`.
+ * crossing and never longer than `dist`. Built inline in the caller's scope (no laid-out function):
+ * call inside an existing Fn.
  */
-export const inlandAirStop = Fn(([camPos, ray, dist]: [N, N, N]) => {
-  const out = float(dist).toVar()
-  If(levelFrame.y.greaterThan(0.5).and(dist.lessThan(WATER_LEVEL_BEDLESS)), () => {
-    const bed = flatFromDrawn(camPos.add(ray.mul(dist))).toVar()
-    const code = levelTex.sample(fract(bed.xz.mul(levelFrame.x).add(0.5))).level(float(0)).r.toVar()
+export function inlandAirStop(camPos: N, ray: N, dist: N): N {
+  const out = float(dist).toVar() as N
+  If(levelOn.greaterThan(0.5).and(dist.lessThan(WATER_LEVEL_BEDLESS)), () => {
+    const bed = flatFromDrawn(camPos.add(ray.mul(dist))).toVar() as N
+    const code = levelTex.sample(fract(bed.xz.mul(levelInvSize).add(0.5))).level(float(0)).r.toVar() as N
     // Inland water only (a height, not a code), and only where the bed lies under it.
     If(code.greaterThan(WATER_LEVEL_DRY / 2).and(code.lessThan(WATER_LEVEL_SEA / 2)).and(bed.y.lessThan(code)), () => {
       const state = curveStateNode as N, R = curveRadiusNode as N
       // The level's shell: a sphere of radius R + level round the drawn centre, or a plane when flat.
       const curved = state.z.greaterThan(0)
       const centre = vec3(state.x, R.negate(), state.y)
-      const rel = camPos.sub(centre).toVar()
+      const rel = camPos.sub(centre).toVar() as N
       const shell = R.add(code)
-      const b = rel.dot(ray).toVar()
-      const disc = b.mul(b).sub(rel.dot(rel).sub(shell.mul(shell))).toVar()
+      const b = rel.dot(ray).toVar() as N
+      const disc = b.mul(b).sub(rel.dot(rel).sub(shell.mul(shell))).toVar() as N
       const sphereHit = b.negate().sub(sqrt(max(disc, 0)))
       const planeHit = code.sub(camPos.y).div(select(ray.y.abs().greaterThan(1e-6), ray.y, float(-1e-6)))
-      const hit = select(curved, select(disc.greaterThan(0), sphereHit, dist), planeHit)
+      const hit = select(curved, select(disc.greaterThan(0), sphereHit, dist), planeHit).toVar() as N
       // A camera already under that water has no air in front of it on this ray; leave the path alone.
       If(hit.greaterThan(0), () => { out.assign(hit.min(dist)) })
     })
   })
   return out
-}, { camPos: 'vec3', ray: 'vec3', dist: 'float', return: 'float' })
+}
 
 /** The CPU mirror of a cell's code: what the map stores for a place with this level, ground and sea. */
 export const waterLevelTexel = texelOf
