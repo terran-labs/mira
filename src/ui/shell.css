@@ -89,6 +89,8 @@
 .vehicle-note, .panel-note { font-size: 15px; color: var(--s3-dim); }
 .world-controls, .host-controls, .paint-controls { text-align: left; border: 1px solid var(--s3-line-quiet); border-radius: var(--s3-radius); padding: 12px 16px; margin: 14px 0; }
 .world-controls legend, .host-controls legend, .paint-controls legend { padding: 0 8px; font-family: var(--font-condensed); font-weight: 600; color: #e8e8e8; }
+/* The hour where you stand (#651): a quiet line under the planet's UTC slider, always present so nothing moves. */
+.mira-shell .world-controls .sky-local { margin: 8px 0 0; text-align: left; font-size: 15px; color: rgb(232 232 232 / .78); }
 .sky-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .sky-presets button { font-size: 16px; }
 .world-lock-note { color: #e4ba8f; font-size: 15px; }

@@ -157,9 +157,15 @@ export const skyOrbitalStars = defineParam<number>({
   id: 'sky.orbitalStars', label: 'Spectral stars above the atmosphere', group: 'Sky', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
 })
+/**
+ * Issue 613. How bright the Milky Way is wherever it shows: from the ground at night and by day,
+ * at altitude and from orbit. Every part of the galaxy (glow, dust clouds, its star clusters) is
+ * multiplied by it after the exposure and the star boosts, so 0 removes it and 1 is the look as
+ * shipped. The owner, 12 December 2026: "It's still annoyingly bright." Beta starts dimmer.
+ */
 export const skyMilkyWay = defineParam<number>({
-  id: 'sky.milkyWay', label: 'Milky Way band', group: 'Sky', scope: 'client',
-  default: 1, min: 0, max: 2, step: 0.05,
+  id: 'sky.milkyWay', label: 'Milky Way brightness', group: 'Sky', scope: 'client',
+  default: 1, betaDefault: 0.4, min: 0, max: 2, step: 0.05,
 })
 /**
  * Issue 556. The Milky Way's glow by day, as a share of its night strength. The band is drawn at a

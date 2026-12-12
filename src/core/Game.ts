@@ -40,7 +40,7 @@ import { coveredTickDue, drawFrame, gpuDeadlineMs, startRenderer, viewState, wit
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics } from './quality'
+import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
@@ -1922,6 +1922,7 @@ export class Game {
 
   private postChain: (PostChain<THREE.WebGPURenderer, THREE.Scene, THREE.PerspectiveCamera> & {
     readonly activeGraphKey?: string | null
+    readonly drawnPostTier?: PostTier
     readonly vehicleWarmContext?: object | null
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T
@@ -1930,6 +1931,8 @@ export class Game {
     hasRenderPreset?(preset: AdjacentRenderPreset): boolean
     needsLiveBuild?(shedOverride?: number): boolean
   }) | null = null
+  get drawnPostTier(): PostTier | undefined { return this.postChain ? this.postChain.drawnPostTier : 'off' }
+
   /**
    * Hand every frame to a post-processing chain, or pass null to draw straight through the
    * renderer again. With no chain the frame is `renderer.render(scene, camera)`, unchanged.

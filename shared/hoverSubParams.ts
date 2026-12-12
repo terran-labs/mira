@@ -1,5 +1,6 @@
 import { defineParam } from './params'
 import './jetSubParams'
+import './jetLiquidParams'
 
 const subParam = (id: string, label: string, initial: number, min: number, max: number, step: number) =>
   defineParam({ id: `hover.sub.${id}`, label, group: 'Hovercraft', scope: 'world', default: initial, min, max, step })

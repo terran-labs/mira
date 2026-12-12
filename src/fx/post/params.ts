@@ -156,6 +156,37 @@ export const postCloudMidHeight = defineParam({ id: 'post.cloudMidHeight', label
 export const postCloudCirrus = defineParam({ id: 'post.cloudCirrus', label: 'High cirrus', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudCirrusHeight = defineParam({ id: 'post.cloudCirrusHeight', label: 'High cirrus height (m)', group: g, scope: c, default: 680, min: 300, max: 3000, step: 10 })
 /**
+ * Issue 646 (the owner, 12 December 2026: the streaky clouds "snap into being visible ... I think you
+ * should just have them very, very gradually smoothly disappear as I climb an altitude and get closer
+ * to them"). A thin layer (mid, cirrus) fades out as the camera comes within this many metres of its
+ * height, from above or below alike, and the switch between seeing it from under and from over
+ * happens inside that fade (cloudOrbit.ts thinLayerNear).
+ */
+export const postCloudLayerApproach = defineParam({ id: 'post.cloudLayerApproach', label: 'Streaky cloud layers: fade-out distance as you fly near them (m)', group: g, scope: c, default: 200, min: 20, max: 600, step: 10 })
+/**
+ * Issue 646 (the owner, 12 December 2026: "sliders in the beta for how visible the clouds are from the
+ * ground, how visible they are from space"). Multiplies every cloud layer's opacity, the deck and the
+ * thin layers, by the ground value up to the cirrus height and by the space value from 2.5 times it,
+ * blending smoothly between (cloudOrbit.ts cloudVisibility). 1 and 1 are the look as shipped.
+ */
+export const postCloudFromGround = defineParam({ id: 'post.cloudFromGround', label: 'Clouds: how visible from the ground (1 = as now)', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
+export const postCloudFromSpace = defineParam({ id: 'post.cloudFromSpace', label: 'Clouds: how visible from high up and space (1 = as now)', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
+/**
+ * Issue 646 (the owner, 12 December 2026: "how much they pick up the intensity of the sunrise when I'm
+ * flying through them ... I want them to light up with the sunrise majestic glow"). Scales the light a
+ * cloud sends forward toward the eye from a low sun (the forward lobe and the silver lining), weighted
+ * by how low the sun is, so midday clouds are unchanged (cloudLook.ts sunriseGlowGain). 1 is the look
+ * as shipped; up to 3 for a stronger glow.
+ */
+export const postCloudSunriseGlow = defineParam({ id: 'post.cloudSunriseGlow', label: 'Clouds: sunrise and sunset glow toward the sun (1 = as now)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
+/**
+ * Issue 646 (the owner, 12 December 2026: "clouds floating around the planet were much more visible 2
+ * days ago ... They looked super cute"). The ring of low cloud standing round the planet's edge seen
+ * from high up: 0 fades the deck out at the limb as 1f6790b34 did (the look since v26.12.1104), 1 keeps
+ * it whole there as on 10 December (cloudOrbit.ts cloudLimbVisibility). Beta shows the ring for him to judge.
+ */
+export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 'Clouds: ring of cloud round the planet seen from space (0 faded, 1 as on 10 December)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05 })
+/**
  * The low deck from baked noise and the weather map (post.cloudLook 2, issue 384). Each is a
  * uniform: dragging one rebuilds nothing.
  */

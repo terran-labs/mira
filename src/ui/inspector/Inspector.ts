@@ -26,6 +26,7 @@ import { effectiveDayLength } from '../../world/sky/dayCycle'
 import { defaultOf, differs, NOT_RESET, type ResetTarget } from './defaults'
 import { resetAllButton, resetButton, type ResetAllButton, type ResetButton } from '../resetControl'
 import { sunDayLength, sunTimeOfDay } from '../../world/sky/skyParams'
+import { localHourOr } from '../../world/sky/localHour'
 import { currentHour } from '../../world/sky/dayCycle'
 import './inspector.css'
 import './motion.css'
@@ -496,6 +497,9 @@ export class Inspector {
   setPlayerName(name: string): void { this.nameInput.value = name }
 
   private lastClockHour = NaN
+  /** The clock row's "Your local time" line (#651) and the hour it last showed. */
+  private localClock: { out: HTMLElement; format: (value: ParamValue) => string } | undefined
+  private lastLocalHour = NaN
   private lastColorBody = ''
   private lastColorAccent = ''
   private lastColorTrim?: string
@@ -533,6 +537,12 @@ export class Inspector {
     if (clock) {
       const hourQ = Math.round(currentHour() * 100) / 100
       if (hourQ !== this.lastClockHour) { this.lastClockHour = hourQ; clock.sync(hourQ) }
+      // Where the camera stands on the round planet; the planet's hour where no sky has run.
+      const local = this.localClock
+      if (local) {
+        const localQ = Math.round(localHourOr(currentHour()) * 100) / 100
+        if (localQ !== this.lastLocalHour) { this.lastLocalHour = localQ; const h = Math.floor(localQ) % 24, m = Math.floor((localQ % 1) * 60); setLiveText(local.out, `${local.format(localQ)} · ${h < 10 ? '0' : ''}${h}:${m < 10 ? '0' : ''}${m}`) }
+      }
     }
     this.syncVehicles()
     const name = this.options.playerName?.() ?? ''
@@ -632,6 +642,19 @@ export class Inspector {
       }
     }
     this.clockRow = this.rows.get(sunTimeOfDay.def.id)
+    // Under the planet's hour (UTC), the hour where you stand (#651): a line the row always has,
+    // so nothing moves when it fills in, in the day length row's note style and the row's format.
+    this.localClock = undefined; this.lastLocalHour = NaN
+    const clockEntry = this.clockRow ? this.rows.get(sunTimeOfDay.def.id) : undefined
+    const clockFormat = clockEntry ? this.resets.get(clockEntry.row)?.format : undefined
+    if (clockEntry && clockFormat) {
+      clockEntry.row.classList.add('wi-clock')
+      const note = document.createElement('small'); note.className = 'wi-day-note'
+      const name = document.createElement('span'); name.textContent = 'Your local time'
+      const out = document.createElement('output'); out.setAttribute('aria-label', 'Your local time')
+      note.append(name, out); clockEntry.row.append(note)
+      this.localClock = { out, format: clockFormat }
+    }
     this.editable = !canEditWorld(); this.update()
     this.refreshResets()
     const query = this.pendingQuery || this.element.querySelector<HTMLInputElement>('.wi-search')?.value || ''

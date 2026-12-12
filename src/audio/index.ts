@@ -1009,7 +1009,7 @@ export class GameAudio implements System {
     out.zorbed=v.zorbed
     out.kind=v.kind
     out.speed=Math.sqrt(velocity.x*velocity.x+velocity.y*velocity.y+velocity.z*velocity.z)
-    out.throttle=v.kind==='jet'?(v.wingsOpen&&v.input.brakes?0:Math.max(0,v.input.z)):v.input.y
+    out.throttle=v.thrustMuted?0:v.kind==='jet'?(v.wingsOpen&&v.input.brakes?0:Math.max(0,v.input.z)):v.input.y
     out.airborne=v.wheelsGrounded===0
     out.wings=v.wingsOpen
     out.slip=slip
