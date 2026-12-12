@@ -111,7 +111,7 @@ function surfaceFn(w: World) {
 export interface Stage {
   world: World
   /** Run one take; returns the samples (one per fixed step on the timeline). */
-  run(spec: RunSpec, onStep?: (s: Sample, v: Vehicle) => void, pilot?: (t: number, v: Vehicle, input: { x: number; y: number; z: number; w: number }) => void): Sample[]
+  run(spec: RunSpec, onStep?: (s: Sample, v: Vehicle) => void, pilot?: (t: number, v: Vehicle, input: { x: number; y: number; z: number; w: number; brakes: boolean }) => void): Sample[]
   /** Mushrooms given colliders on this stage. */
   mushrooms: Mushroom[]
 }
