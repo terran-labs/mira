@@ -65,10 +65,10 @@ const SNELL_EDGE_LO = 0.62
 const SNELL_EDGE_HI = 0.7
 /** How far the waves tip a sight line through the window (radians, about), and how much more per metre down (scattering). */
 const UNDER_WOBBLE = 0.008
-const UNDER_WOBBLE_DEPTH = 0.0006
+const UNDER_WOBBLE_DEPTH = 0.0003
 /** The sun's patch from under water: its angular width just under the surface (radians), how much wider per metre down, and its peak as a multiple of the sun's disc light. */
 const UNDER_SUN_WIDTH = 0.045
-const UNDER_SUN_SPREAD = 0.004
+const UNDER_SUN_SPREAD = 0.0025
 const UNDER_SUN_GAIN = 6.0
 
 const hermite = (x: N, e0: number | N, invSpan: number | N): Node<'float'> => {
@@ -1310,9 +1310,11 @@ export class AlienSkyMesh extends Mesh {
         // and loses its hard edge with depth.
         const t = seaNoiseTime as N
         const depthHere = (this.underwaterShaftState.x as N).sub(cameraPosition.y).clamp(0, 60)
+        // Slow, broad swells only: a high angular frequency here crinkles a disc into a lumpy,
+        // squarish outline (#648 frames, 12 December 2026).
         const wob = vec2(
-          sin(t.mul(1.7).add(direction.x.mul(23.0)).add(direction.z.mul(9.0))).add(sin(t.mul(2.9).add(direction.z.mul(31.0))).mul(0.5)),
-          sin(t.mul(1.3).add(direction.z.mul(19.0)).sub(direction.x.mul(11.0))).add(sin(t.mul(2.3).add(direction.x.mul(29.0))).mul(0.5)),
+          sin(t.mul(1.1).add(direction.x.mul(6.0)).add(direction.z.mul(2.5))).add(sin(t.mul(1.9).add(direction.z.mul(8.5)).add(1.3)).mul(0.4)),
+          sin(t.mul(0.9).add(direction.z.mul(5.0)).sub(direction.x.mul(3.0))).add(sin(t.mul(1.7).add(direction.x.mul(7.5)).add(2.1)).mul(0.4)),
         ).mul(depthHere.mul(UNDER_WOBBLE_DEPTH).add(UNDER_WOBBLE))
         direction.assign(normalize(vec3(across.x.add(wob.x), sqrt(max(float(1).sub(sinA.mul(sinA)), 0)), across.y.add(wob.y))))
       })
