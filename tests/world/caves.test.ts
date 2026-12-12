@@ -326,7 +326,9 @@ describe('the cavity fill', () => {
     expect(w(cavern)).toEqual([...mask])
     expect(w(spring)).toEqual([...mask])
   })
-  it('is zero in front of the portal and on the hill, and lights the deep floor', () => {
+  // What must stay true: no bounce on anything outside the cave (in front of the portal, or the
+  // hill's own skin, which is the open ground), and the floor inside does get it.
+  it('is zero in front of the portal and on the open ground, and lights the floor inside', () => {
     const { data } = world('volcanic', 3, 1)
     const c = data.caverns![0]
     const v = buildCavernVolume(data, c)

@@ -44,9 +44,9 @@ export interface CavernRockMesh {
   /** Light let in: 1 in the open, falling with depth past the portal. */
   occlusion: Float32Array
   /**
-   * Interreflected daylight (#602), 0 to 1: how far the light let in through the mouth has to
-   * bounce round the cavity to reach this rock. 0 in the open, round the portal and on the hill's
-   * skin, which the sky and sun reach directly; rising inward as `occlusion` falls. rockMaterial.ts
+   * Sunlight bounced in through the mouth (#602), 0 to 1: 0 in front of the portal and on the hill's
+   * skin (the open ground, which the sun reaches directly), full from a couple of metres past the
+   * portal inward, where the bounce off the sunlit ground in front of the mouth lands. rockMaterial.ts
    * turns it into sunlight bounced in through the mouth, so the deep floor stays readable when the sun cannot reach it.
    */
   fill: Float32Array
@@ -244,7 +244,9 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     vSkin[v] = skin
     const depth = smoothstep(c.portal - 3, c.portal + 16, s)
     vOcc[v] = onFloor ? 1 - 0.62 * depth : 1 - 0.62 * depth * (1 - skin)
-    vFill[v] = depth * (onFloor ? 1 : 1 - skin)
+    // The bounce off the sunlit ground in front of the mouth is strongest at the threshold, so it
+    // is full a couple of metres past the portal (#602 review), not as slowly as the darkening.
+    vFill[v] = smoothstep(c.portal - 3, c.portal + 2, s) * (onFloor ? 1 : 1 - skin)
     if (underFloor) under[v] = 1
     // Skin well inside the grid's cells is hidden under them: only a 1.5 m lap is kept.
     else if (hillSkin > 0.999 && coveredAt(world.x + 1.5, world.z + 1.5) && coveredAt(world.x - 1.5, world.z + 1.5)

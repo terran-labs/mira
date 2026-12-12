@@ -129,7 +129,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // floor is readable but never brighter than the ground outside. The light has bounced off this same rock, so
     // it takes the rock's own hue (warm in a red cave); it lands mostly on the up-facing floor,
     // less on walls and least on the roof. It follows the sun, not the sky's ambient light, so it
-    // matters most at the hours the sun can't look in. Zero round the portal, outside the cave, on
+    // matters most at the hours the sun can't look in. Zero in front of the portal, outside the cave, on
     // arches and spring caves (no fill baked), at night, and with the setting at 0.
     If(fill.greaterThan(0.001), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
