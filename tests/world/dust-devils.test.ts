@@ -13,7 +13,7 @@ import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { applyPlanet } from '../../src/world/planets'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { seaLevel } from '../../src/world/seaLevel'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { sharedTerrain } from './sharedTerrain'
 
 const WRAP = 8000
@@ -55,6 +55,8 @@ describe('where dust devils are', () => {
     // shield volcano leaves only about a third of its ground level enough.
     for (const seed of [4, 1]) {
       applyPlanet('ares', seed)
+      // sharedTerrain bypasses ProceduralTerrain.rebuildSteps, which snaps sea level on new ground.
+      snapSeaLevel()
       const data = sharedTerrain(seed, currentTerrainSettings())
       const sampler = new HeightSampler(data)
       const mars: DevilTerrain = { wrapSize: data.size, heightAt: (x, z) => sampler.heightAt(x, z) }
@@ -73,6 +75,7 @@ describe('where dust devils are', () => {
       expect(total / tries, `seed ${seed}`).toBeGreaterThan(1.5)
     }
     applyPlanet('volcanic', 1)
+    snapSeaLevel()
   })
 
   it('a devil drifts and lives on: it does not jump between frames', () => {
@@ -223,11 +226,13 @@ describe('the dust devils system', () => {
     cases.push({ name: 'flat', ground: flat, devils: [mk(10, 60), mk(10, 320)] })
     cases.push({ name: 'slope', ground: slope, devils: [mk(10, 120)] })
     applyPlanet('ares', 4)
+    snapSeaLevel()
     const data = sharedTerrain(4, currentTerrainSettings()), sampler = new HeightSampler(data)
     const mars = (x: number, z: number) => sampler.heightAt(x, z), live: Devil[] = []
     devilsNear({ wrapSize: data.size, heightAt: mars }, query({ seed: 4, sea: seaLevel(), max: 6 }), live)
     cases.push({ name: 'Mars', ground: mars, devils: live.filter(d => d.alpha > 0.5).map(d => ({ ...d, alpha: 1 })) })
     applyPlanet('volcanic', 1)
+    snapSeaLevel()
     expect(cases[2].devils.length).toBeGreaterThan(0)
     for (const c of cases) for (const d of c.devils) for (let li = 0; li < 3; li++) {
       const look = DEVIL_LOOKS[li], R = devilRingRadius(d, look)
