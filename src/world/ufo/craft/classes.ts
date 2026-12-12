@@ -432,11 +432,13 @@ function lantern(m: CraftMeshes, rng: Rng, S: number, d: Detail, glowColour: V3)
     }
     if (path.length > 1) m.tube('glow', path, rad, d.tube)
   }
+  // Small lamps at the mouth of the slot, just proud of the hull, so their halos sit in front
+  // of it as soft points rather than being cut into wedges by the shade around them.
   const lamps = rangeInt(rng, 3, 6)
   for (let k = 0; k < lamps; k++) {
     const t = (k + 0.5) / lamps * 0.8 + 0.1
     const w = Math.sin(t * Math.PI) ** 0.55 * (1 + asym * (t - 0.5))
-    lights.push(light([(t - 0.5) * L, arch * Math.sin(t * Math.PI), deep * w * 0.32], glowColour, tall * 0.18, 'core', k / lamps))
+    lights.push(light([(t - 0.5) * L, arch * Math.sin(t * Math.PI), deep * w * 1.02], glowColour, tall * 0.045, 'core', k / lamps))
   }
   return { variant: 'Lantern', lights, glowColour, veils: [], emitter: { position: [0, -tall + arch, 0], normal: [0, -1, 0], radius: deep * 0.6 } }
 }
