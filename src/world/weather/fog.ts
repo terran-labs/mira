@@ -20,7 +20,7 @@
  * Storminess thickens it a little and lifts it a little.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, cameraPosition, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, abs, asin, cameraPosition, cos, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff } from '../../../shared/previewParams'
@@ -30,7 +30,9 @@ import { atmosphereValue, storminess } from './params'
 import { unifiedFogOn } from './unifiedFog'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
 import { aerialLive, aerialOn, aerialScatteringNode, evalAerialInScope } from '../sky/aerialPerspective'
-import { HORIZON_BALANCED_A, horizonTerrainUniform, veilGrazingNode } from './horizonBlend'
+import { HORIZON_BALANCED_A, horizonTerrainUniform, horizonWaterUniform, veilGrazingNode } from './horizonBlend'
+import { horizonMeltWidth, horizonState } from '../curve'
+import { seaShieldLevel } from '../water/seaShield'
 
 type N = any // TSL node
 
@@ -888,6 +890,34 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // The land's composition (Balanced horizons, #559): the height haze and air eased by the shallow
   // haze damp, then the horizon veil on near-level sight lines (#607), then the fog banks. Written as
   // one transmit and in-scatter pair so water applies exactly the same air to its own surface (#631).
+  // 1 while the world has a sea and the camera is above it; the melt below reads nothing otherwise.
+  // The camera over the sea, once a frame: (1 while the world has a sea and the camera is above it,
+  // k = 1 + height over the sea / R, the sea horizon's dip angle). The melt below reads nothing at 0.
+  const seaCam = new THREE.Vector3()
+  const seaHere = live(seaCam, (frame) => {
+    const level = seaShieldLevel()
+    const camY = frame?.camera ? frame.camera.matrixWorld.elements[13] : 0
+    if (level === null || !(camY > level)) return seaCam.set(0, 1, 0)
+    const k = 1 + Math.max(camY - level, 0.05) * horizonState().invR
+    return seaCam.set(1, k, Math.acos(Math.min(1, 1 / k)))
+  })
+  const seaHorizonMelt = (rayDir: N | undefined, dist: N): N => {
+    const out = float(0).toVar() as N
+    If(seaHere.x.greaterThan(0.5), () => {
+      const dir = (rayDir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.normalize()) as N
+      // The ray's angle below level, mirrored about the horizon line for rays above it; then the sea's
+      // grazing sine where such a ray meets it, exact on the sphere: (R + h) cos(angle) = R cos(grazing).
+      const angle = asin(clamp(dir.y.negate(), -1, 1))
+      const below = min(max(angle, seaHere.z.mul(2).sub(angle)), Math.PI / 2)
+      const c = seaHere.y.mul(cos(below))
+      const grazing = max(float(1).sub(c.mul(c)), 0).sqrt()
+      const width = horizonMeltWidth(vec3(0, sea, 0), cam).mul(horizonWaterUniform.w)
+      const t = clamp(dist.sub(12).mul(1 / 68), 0, 1)
+      out.assign(float(1).sub(smoothstep(0, width, grazing)).mul(t.mul(t).mul(float(3).sub(t.mul(2)))))
+    })
+    return out
+  }
+
   const airAt = (at?: AirPoint): AirSample => {
     const transmit = vec3(1).toVar() as N
     const inscatter = vec3(0).toVar() as N
@@ -910,9 +940,21 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           inscatter.assign(mix(inscatter, L.skyHorizonColor, veil))
         })
       })
+      // The open-water horizon (the owner, 11 December 2026: "I love how it looks ... when it's just
+      // water to the horizon"). Near the sea's own horizon a sight line takes the whole air path toward
+      // the horizon colour. It is read from the sight line, not the surface: a ray dipping d below level
+      // from a camera whose sea horizon dips t meets the sea at a grazing sine of sqrt(d^2 - t^2), the
+      // same number the sea's surface gives there, and a ray just above the horizon line takes the
+      // mirrored value, so land and inland water standing at that horizon melt with the sea (#631).
+      const melt = seaHorizonMelt(at?.dir, L.dist)
+      const hF = L.hazeFactor
+      const target = mix(L.hazeColor, L.skyHorizonColor, horizonWaterUniform.z)
+      transmit.assign(mix(transmit, vec3(1).sub(hF), melt))
+      inscatter.assign(mix(inscatter, target.mul(hF), melt))
       if (L.hasBanks) {
-        transmit.mulAssign(float(1).sub(L.bankFactor))
-        inscatter.assign(mix(inscatter, L.bankColor, L.bankFactor))
+        const bank = L.bankFactor.mul(float(1).sub(melt.mul(horizonWaterUniform.z)))
+        transmit.mulAssign(float(1).sub(bank))
+        inscatter.assign(mix(inscatter, L.bankColor, bank))
       }
     }
     return { transmit, inscatter }

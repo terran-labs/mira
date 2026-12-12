@@ -58,3 +58,35 @@ describe('one atmosphere for land and water (#631)', () => {
     expect(material).toBeTruthy()
   })
 })
+
+describe('the open-water horizon melt, read from the sight line (#631)', () => {
+  it('gives a sea point the grazing its own surface gives, so the open-water horizon is unchanged', async () => {
+    const { seaMeltGrazingCpu } = await import('../../src/world/weather/atmosphere')
+    for (const R of [770, 2000]) for (const h of [2, 4.7, 30, 150]) {
+      const horizonAngle = Math.acos(R / (R + h))
+      for (const u of [0.5, 0.75, 0.9, 0.98]) {
+        // Exact geometry: the sea point a share u of the way round to the camera's true horizon.
+        const a = u * horizonAngle
+        const px = R * Math.sin(a), py = R * Math.cos(a) - R
+        const vx = px, vy = py - h, len = Math.hypot(vx, vy)
+        const drop = -vy / len
+        // The sea's grazing sine at the point: the line to the camera against the surface normal there.
+        const grazing = (-vx * Math.sin(a) + -vy * Math.cos(a)) / len
+        expect(seaMeltGrazingCpu(drop, h, 1 / R)).toBeCloseTo(grazing, 3)
+      }
+    }
+  })
+
+  it('melts a ray just above the horizon line as the matching ray just below it, and only near the line', async () => {
+    const { seaMeltGrazingCpu } = await import('../../src/world/weather/atmosphere')
+    const R = 770, h = 4.7, dip = Math.acos(R / (R + h))
+    for (const e of [0.001, 0.003, 0.01]) expect(seaMeltGrazingCpu(Math.sin(dip - e), h, 1 / R)).toBeCloseTo(seaMeltGrazingCpu(Math.sin(dip + e), h, 1 / R), 9)
+    expect(seaMeltGrazingCpu(Math.sin(dip), h, 1 / R)).toBeLessThan(1e-6)
+    // Looking well up (a peak against the sky) or well down (the near sea) is far from the horizon.
+    expect(seaMeltGrazingCpu(-0.3, h, 1 / R)).toBeGreaterThan(0.3)
+    expect(seaMeltGrazingCpu(0.5, h, 1 / R)).toBeGreaterThan(0.4)
+    // A flat world: the plain sine of the ray, as the sea's flat rule.
+    expect(seaMeltGrazingCpu(0.2, 10, 0)).toBeCloseTo(0.2, 12)
+    expect(seaMeltGrazingCpu(-0.2, 10, 0)).toBeCloseTo(0.2, 12)
+  })
+})
