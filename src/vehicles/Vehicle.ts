@@ -347,6 +347,9 @@ export abstract class Vehicle implements System {
   private readonly prevQuat = new THREE.Quaternion()
   private readonly currPos = new THREE.Vector3()
   private readonly currQuat = new THREE.Quaternion()
+  private readonly swapStillPos = new THREE.Vector3()
+  private readonly swapStillQuat = new THREE.Quaternion()
+  private swapStillSteps = 0
 
   /** Current world Y gravity acceleration (m/s^2, negative downward). */
   get worldGravityY(): number { return this.game.world.gravity.y }
@@ -913,12 +916,40 @@ export abstract class Vehicle implements System {
     const r = this.state.rotation()
     this.currPos.set(t.x, t.y, t.z)
     this.currQuat.set(r.x, r.y, r.z, r.w)
+    if (this.isLocal) this.sampleSwapRest(kinematic)
     if (this.zorb.active) {
       const v = kinematic ? this.zorbVelocity.subVectors(this.currPos, this.prevPos).divideScalar(dt) : this.zorbVelocity.copy(this.state.linvel())
       this.zorb.observe(v, this.zorb.centre(this.zorbCentre, this.currPos, this.currQuat), this.game.world.gravity, dt, this.terrain)
       this.zorb.capSpin(kinematic)
     }
   }
+  /** An awake suspension can report a tiny velocity even while its pose is stable. */
+  private sampleSwapRest(kinematic: boolean): void {
+    const { x, y, z, w } = this.input
+    if (kinematic || this.wheelsGrounded === 0 || this.zorbed || x !== 0 || y !== 0 || z !== 0 || w !== 0) {
+      this.swapStillSteps = 0
+      return
+    }
+    if (this.swapStillSteps === 0 || !this.nearSwapRestPose(this.currPos, this.currQuat)) {
+      this.swapStillPos.copy(this.currPos)
+      this.swapStillQuat.copy(this.currQuat)
+      this.swapStillSteps = 1
+    } else if (this.swapStillSteps < 8) {
+      this.swapStillSteps++
+    }
+  }
+
+  private nearSwapRestPose(position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }): boolean {
+    const p = this.swapStillPos, q = this.swapStillQuat
+    return Math.abs(p.x - position.x) <= 2e-6 && Math.abs(p.y - position.y) <= 5e-6 && Math.abs(p.z - position.z) <= 2e-6
+      && Math.abs(q.x - rotation.x) <= 2e-6 && Math.abs(q.y - rotation.y) <= 2e-6
+      && Math.abs(q.z - rotation.z) <= 2e-6 && Math.abs(q.w - rotation.w) <= 2e-6
+  }
+
+  hasSettledSwapPose(position: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number }): boolean {
+    return this.swapStillSteps >= 8 && this.wheelsGrounded > 0 && this.nearSwapRestPose(position, rotation)
+  }
+
   private readonly zorbVelocity = new THREE.Vector3()
   private readonly zorbCentre = new THREE.Vector3()
 
@@ -1140,14 +1171,20 @@ export abstract class Vehicle implements System {
     this.liquidState.fastWingContact=false
     this.liquidState.wingLaunchSpeed=0
     tmpQuat.setFromAxisAngle(UP_AXIS, heading)
-    this.body.setTranslation(position, true)
-    this.body.setRotation(tmpQuat, true)
+    this.snapPose(position, tmpQuat)
     this.body.setLinvel(ZERO_VEC, true)
     this.body.setAngvel(ZERO_VEC, true)
+  }
+
+  /** Set the exact body and interpolation pose without changing its motion. */
+  snapPose(position: THREE.Vector3, rotation: THREE.Quaternion): void {
+    this.swapStillSteps = 0
+    this.body.setTranslation(position, true)
+    this.body.setRotation(rotation, true)
     this.currPos.copy(position)
     this.prevPos.copy(position)
-    this.currQuat.copy(tmpQuat)
-    this.prevQuat.copy(tmpQuat)
+    this.currQuat.copy(rotation)
+    this.prevQuat.copy(rotation)
   }
 
   getState(): VehicleState {

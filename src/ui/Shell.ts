@@ -4316,7 +4316,7 @@ export class Shell implements System {
     const picker = dialog.querySelector('.wi-vehicle-picker')!
     for (const vehicle of playVehicles()) {
       const button = vehicleOption(vehicle, vehicle.id === current)
-      button.onclick = () => { dialog.close(); this.switchVehicle(vehicle.id) }
+      button.onclick = () => { this.switchVehicle(vehicle.id); dialog.close() }
       picker.append(button)
     }
     const section = dialog.querySelector('section')
@@ -4328,7 +4328,7 @@ export class Shell implements System {
       cfgPicker.setAttribute('aria-label', 'Vehicle configuration')
       for (const cfg of configs) {
         const button = configOption(cfg, cfg.id === this.activeVehicleConfig)
-        button.onclick = () => { dialog.close(); this.switchVehicleConfig(cfg.id) }
+        button.onclick = () => { this.switchVehicleConfig(cfg.id); dialog.close() }
         cfgPicker.append(button)
       }
       section?.append(cfgPicker)
