@@ -62,6 +62,11 @@ export const terminatorLive = {
   ambientKeys: [0, 0, 0] as RGB, camAmbient: 1,
   /** sky.terminatorSoftness. */
   softness: 1,
+  /**
+   * The share of each place's angle round the planet that its light is worked out for (issue 640), 1 / N with N from sky.terminatorScale eased to 1 by the top of the air.
+   * invR above is already divided by N; the clouds' and sky's own sun heights read this.
+   */
+  lightSpread: 1,
   /** The sun's angle above the planet's edge as the camera sees it, radians; negative behind the planet. */
   sunClearance: 1,
   /** The sun height the sky's low-sun grade is worked out for: the camera's on the ground, the brightest ground in view above the air. */
@@ -72,6 +77,18 @@ export const terminatorLive = {
   sunLook: 0, sunGlow: 0, sunRays: 0, sunSize: 1,
   /** Two unit vectors square to the sun's direction, for the pattern of its rays. */
   sunRight: [1, 0, 0] as Vec3, sunUp: [0, 0, 1] as Vec3,
+}
+
+/**
+ * The spread of the round planet's day and night at a camera `altitude` metres up (issue 640):
+ * `scale` (sky.terminatorScale) on the ground and below `from` of the air's height, easing to 1 by
+ * the air's top `shellTop`, so from orbit the line between day and night lies on the drawn globe.
+ */
+export function terminatorSpread(scale: number, from: number, altitude: number, shellTop: number): number {
+  const n = Math.max(1, Number.isFinite(scale) ? scale : 1)
+  if (!(shellTop > 0)) return n
+  const start = clamp(from, 0, 1) * shellTop
+  return 1 + (n - 1) * (1 - smoothstep(start, Math.max(shellTop, start + 1e-3), altitude))
 }
 
 /** Which way is up at the point (dx, dz) metres from the camera's ground point, in the drawn picture. */
@@ -91,6 +108,18 @@ export function localSunHeight(dx: number, dz: number, invR: number, sun: Vec3):
   return clamp(up[0] * sun[0] + up[1] * sun[1] + up[2] * sun[2], -1, 1)
 }
 const _up: Vec3 = [0, 1, 0]
+
+/**
+ * Issue 640. The sun height over the drawn place whose unit up is (x, y, z),
+ * with the camera's up being +y, after turning that place back toward the camera by `spread`
+ * of its angle (terminatorLive.lightSpread). spread 1 is the drawn sphere's own.
+ */
+export function spreadSunHeight(x: number, y: number, z: number, sun: Vec3, spread: number): number {
+  if (!(spread < 0.9999)) return clamp(x * sun[0] + y * sun[1] + z * sun[2], -1, 1)
+  const a = Math.acos(clamp(y, -1, 1)) * spread, flat = Math.hypot(x, z)
+  const s = flat > 1e-9 ? Math.sin(a) / flat : 0
+  return clamp(x * s * sun[0] + Math.cos(a) * sun[1] + z * s * sun[2], -1, 1)
+}
 
 /**
  * A sky direction given in the camera's frame, in the frame of the point (dx, dz): its y is the

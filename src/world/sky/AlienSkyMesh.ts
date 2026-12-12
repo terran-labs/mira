@@ -32,7 +32,7 @@ import {
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
-import { skyAuroraConfluence, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
+import { skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { skyIonoLayers, skyViewLut } from './skyParams'
 import { params } from '../../../shared/params'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
@@ -125,7 +125,7 @@ const celestialBodyDiscF16 = wgslFn(`
 fn celestialBodyDiscF16(
   curCol : vec3<f32>, direction : vec3<f32>, disk : vec4<f32>, color : vec4<f32>,
   light : vec3<f32>, phase : f32, Fex : vec3<f32>, bg : vec3<f32>,
-  flags : vec4<f32>, vis : f32, bodyMeta : vec4<f32>, texSample : vec4<f32>
+  flags : vec4<f32>, vis : f32, bodyMeta : vec4<f32>, texSample : vec4<f32>, soft : vec2<f32>
 ) -> vec3<f32> {
   let along = dot(direction, disk.xyz);
   let tanSq = max(0.0, 1.0 - along * along);
@@ -192,7 +192,11 @@ fn celestialBodyDiscF16(
     }
   }
   let ndotl = f16(dot(n, light));
-  let lit = max(ndotl, 0.0h);
+  // A soft terminator (issue 640, sky.bodyTerminatorSoftness): Lambert outside a band of half width
+  // soft.x round the line, (n.l + w)^2 / 4w inside it, so value and slope run on without a step.
+  let sw = f16(soft.x);
+  var lit = max(ndotl, 0.0h);
+  if (sw > 0.0h && ndotl < sw) { let a = max(ndotl + sw, 0.0h); lit = a * a / (4.0h * sw); }
   let rimF = 1.0h - clamp(f16(dot(n, -direction)), 0.0h, 1.0h);
   let atmoWeight = clamp(f16(color.w), 0.0h, 1.0h);
   let rim = rimF * rimF * rimF * lit * atmoWeight;
@@ -208,7 +212,8 @@ fn celestialBodyDiscF16(
     let w = clamp(f16(shine), 0.0h, 1.0h) * (1.0h - smoothstep(0.0h, 0.2h, lit));
     fill = mix(vec3<f16>(0.03h), vec3<f16>(0.035h, 0.061h, 0.099h) * bounce + 0.008h, w);
   }
-  let surface = albedo * (lit * 0.97h + fill) + vec3<f16>(0.23h, 0.52h, 0.86h) * rim + twilightScatter + lavaGlow;
+  let nightLift = f16(soft.y) * (1.0h - min(lit, 1.0h));
+  let surface = albedo * (lit * 0.97h + fill + nightLift) + vec3<f16>(0.23h, 0.52h, 0.86h) * rim + twilightScatter + lavaGlow;
   let bgH = vec3<f16>(clamp(bg, vec3<f32>(0.0), vec3<f32>(65000.0)));
   let throughAir = mix(bgH, surface, clamp(vec3<f16>(Fex) * f16(vis), vec3<f16>(0.0h), vec3<f16>(1.0h)));
   let curH = vec3<f16>(clamp(curCol, vec3<f32>(0.0), vec3<f32>(65000.0)));
@@ -217,7 +222,7 @@ fn celestialBodyDiscF16(
 `)
 
 /** Pure leaf WGSL helper for celestial body disc + surface shading (shared across all MAX_CELESTIAL_BODIES slots). */
-const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample]: [N, N, N, N, N, N, N, N, N, N, N, N]) => {
+const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample, soft]: [N, N, N, N, N, N, N, N, N, N, N, N, N]) => {
   const out = vec3(curCol).toVar()
   const skyNeedOn = flags.x.greaterThan(0.5)
   const openAmt = flags.y
@@ -289,7 +294,12 @@ const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phas
       })
     })
     const ndotl = dot(n, light).toVar()
+    // A soft terminator (issue 640, sky.bodyTerminatorSoftness): see the f16 copy above.
     const lit = max(ndotl, 0).toVar()
+    If(soft.x.greaterThan(0).and(ndotl.lessThan(soft.x)), () => {
+      const a = max(ndotl.add(soft.x), 0)
+      lit.assign(a.mul(a).div(soft.x.mul(4)))
+    })
     const rimF = float(1).sub(clamp(dot(n, direction.negate()), 0, 1)).toVar()
     const atmoWeight = clamp(color.w, 0, 1)
     const rim = rimF.mul(rimF).mul(rimF).mul(lit).mul(atmoWeight)
@@ -302,7 +312,8 @@ const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phas
     const lavaGlow = vec3(1.15, 0.36, 0.08).mul(nightEmissive.mul(bodyMeta.w).mul(nightSide).mul(0.65))
     const fill = vec3(0.025).toVar()
     If(shine.greaterThan(0), () => { fill.assign(earthshineNode(n, disk.xyz, phase, shine, lit)) })
-    const surface = albedo.mul(lit.mul(0.97).add(fill)).add(vec3(0.23, 0.52, 0.86).mul(rim)).add(twilightScatter).add(lavaGlow)
+    const nightLift = soft.y.mul(float(1).sub(min(lit, 1)))
+    const surface = albedo.mul(lit.mul(0.97).add(fill).add(nightLift)).add(vec3(0.23, 0.52, 0.86).mul(rim)).add(twilightScatter).add(lavaGlow)
     // Air remains in front of the opaque globe. Background stars disappear even on its night side.
     const throughAir = mix(bg, surface, vis.mul(Fex))
     out.addAssign(throughAir.sub(out).mul(limb.mul(openAmt)))
@@ -310,17 +321,26 @@ const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phas
   return out
 }, {
   curCol: 'vec3', direction: 'vec3', disk: 'vec4', color: 'vec4', light: 'vec3',
-  phase: 'float', Fex: 'vec3', bg: 'vec3', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', return: 'vec3',
+  phase: 'float', Fex: 'vec3', bg: 'vec3', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', soft: 'vec2', return: 'vec3',
 })
+
+/**
+ * The other worlds' terminator (issue 640): (half width of the soft band in n.l, night-side lift), from
+ * sky.bodyTerminatorSoftness and sky.bodyNightLift, read once a frame. Softness S gives w = 0.135 (S - 1),
+ * which widens the band from black to an eighth of full light about S times: 7 degrees at 1, 26 at 4, 55 at 8.
+ */
+const bodyTerminatorValue = new Vector2(0, 0)
+const bodyTerminatorU = uniform(bodyTerminatorValue).setGroup(renderGroup).onRenderUpdate(() =>
+  bodyTerminatorValue.set(0.135 * Math.max(0, skyBodyTerminatorSoftness.value - 1), Math.max(0, skyBodyNightLift.value)))
 
 const callCelestialBodyDisc = (
   curCol: N, direction: N, disk: N, color: N, light: N, phase: N, Fex: N, bg: N, flags: N, vis: N, bodyMeta: N, texSample: N,
 ): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
     enableF16(builder)
-    return celestialBodyDiscF16({ curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample }) as N
+    return celestialBodyDiscF16({ curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample, soft: bodyTerminatorU }) as N
   }
-  return celestialBodyDiscFp32Fn(curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample)
+  return celestialBodyDiscFp32Fn(curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample, bodyTerminatorU)
 })()
 
 /** The sky's cloud layer settings, as nodes. AlienSkyMesh passes its uniforms. */
