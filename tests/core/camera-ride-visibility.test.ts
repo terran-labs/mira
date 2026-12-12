@@ -3,6 +3,7 @@ import { BoxGeometry, Group, InstancedMesh, Mesh, MeshBasicNodeMaterial } from '
 import { params } from '../../shared/params'
 import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility, rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
 import { rideAuthoredMaterials } from '../../src/vehicles/effects/arrivalLook'
+import { MovingBatch } from '../../src/vehicles/jetgen/MovingBatch'
 
 const id = rideVehicleVisibility.def.id
 
@@ -41,6 +42,31 @@ describe('ride vehicle visibility', () => {
     reloaded.select('jet')
     expect(rideVehicleVisibility.value).toBe(75)
     reloaded.dispose()
+  })
+
+  it('keeps newly deployed gear and independent copies visible in Ride X-ray', () => {
+    const handle = new Mesh(new BoxGeometry(), new MeshBasicNodeMaterial())
+    const gear = new Group().add(handle)
+    const batch = new MovingBatch(gear, [handle], 'gear')
+    const copy = handle.clone()
+    gear.add(copy)
+    gear.visible = false
+    const look = new RideVehicleLook()
+    try {
+      look.select({ object: new Group().add(gear), colors: { accent: 0xffffff, body: 0xffffff } })
+      look.apply(50)
+      gear.visible = copy.visible = true
+      for (const mesh of [batch.mesh, copy]) {
+        expect(mesh.visible).toBe(true)
+        expect(mesh.layers.mask).toBe(0)
+        expect(mesh.children.some(child => child.userData.arrival && child.visible)).toBe(true)
+      }
+    } finally {
+      look.dispose()
+      batch.dispose()
+      handle.geometry.dispose()
+      handle.material.dispose()
+    }
   })
 
   it('restores old materials without touching remote instances or pre-hidden parts', () => {

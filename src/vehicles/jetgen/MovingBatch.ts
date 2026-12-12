@@ -1,6 +1,11 @@
 import * as THREE from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
+// These meshes remain transform handles for life. A clone or a mesh sharing
+// their geometry can still be a drawable in its own right.
+const handles = new WeakSet<THREE.Mesh>()
+export function isMovingBatchHandle(mesh: THREE.Mesh): boolean { return handles.has(mesh) }
+
 /**
  * Several small moving parts drawn as one mesh. The source meshes stay in the scene graph as
  * invisible transform handles, so the mechanism that moves them is unchanged; `update()` copies
@@ -57,6 +62,7 @@ export class MovingBatch {
       })
       offset += count
       geometries.push(g); source.visible = false
+      handles.add(source)
     }
     const geometry = mergeGeometries(geometries)
     for (let i = 0; i < geometries.length; i++) geometries[i].dispose()
