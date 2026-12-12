@@ -37,6 +37,14 @@ interface WheelSurface {
 
 const wheelTemplates = new WeakMap<T.Object3D, Map<string, WheelSurface[]>>()
 
+/**
+ * Find the contact points of the wheel a build mounts from `node` at `width` (adoptGlb's own
+ * surfaces), so the first such truck in play finds them ready (issue 592, treadWarm.ts).
+ */
+export function warmOmegaTread(node: T.Object3D, width: number): void {
+  for (const surface of wheelSurfaces(node, width, false)) treadPoints(surface.geometry)
+}
+
 function wheelSurfaces(node: T.Object3D, width: number, fitWidth: boolean): WheelSurface[] {
   let variants = wheelTemplates.get(node)
   const key = `${fitWidth ? "fit" : "stock"}:${width}`
@@ -147,7 +155,11 @@ export class OmegaWheels {
   /** True once the shared industrial track-pod GLB has replaced the headless fallback links. */
   get hasGlbPods(): boolean { return this.glbPods.length > 0 }
 
-  /** Find each wheel surface's contact points now, at mounting, not on the first seated frame. */
+  /**
+   * Find each wheel surface's contact points now, at mounting, not on the first seated frame. Only
+   * for the mounted stock wheel (shared, and found by the loading cover): the stand-in each truck
+   * builds is replaced in a browser before it is seated, so it is left to the first seat.
+   */
   private warmTread(): void {
     if (this.seatsTyres) for (const mesh of this.meshes) treadPoints(mesh.geometry)
   }
@@ -192,7 +204,6 @@ export class OmegaWheels {
       this.object.add(mesh)
     }
     for (let i = 0; i < count; i++) this.set(i, 0, 0, 0, 0, 0, 1, 1)
-    this.warmTread()
     this.commit()
   }
 

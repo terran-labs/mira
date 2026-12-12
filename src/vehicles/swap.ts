@@ -4,6 +4,7 @@ import { recordEntryWarmIssue } from '../core/diagnostics'
 import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game } from '../core/Game'
 import { coverPose } from '../core/coveredFleet'
+import { warmAlternateTreads } from './treadWarm'
 import type { Terrain } from '../world/Terrain'
 import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
@@ -249,6 +250,13 @@ export function createVehicleSwapper(
           recordEntryWarmIssue('Player vehicle warm-up failed')
           console.warn('Covered vehicle warm draw failed', kind, config, error)
         }
+      }
+      if (disposed) return
+      // The alternate builds' tyre contact points, so the first one in play finds them ready (issue 592).
+      try {
+        await warmAlternateTreads(kinds, label => warm.yieldFrame(label))
+      } catch (error) {
+        console.warn('Covered tyre warm-up failed', error)
       }
     } finally {
       warmStats.current = null

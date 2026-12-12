@@ -10,6 +10,9 @@ import { ConvexHull } from 'three/addons/math/ConvexHull.js'
 
 const POINTS = new WeakMap<BufferGeometry, Float32Array>()
 
+/** How many hulls have been found this session: a test's view of whether one was found in play. */
+export const treadStats = { hulls: 0 }
+
 /**
  * The vertices of a drawn wheel that can touch a support plane: its convex hull's (issue 592). The
  * farthest reach in any direction is always at a hull vertex, so this is exact, and a tyre of a few
@@ -32,6 +35,7 @@ export function treadPoints(geometry: BufferGeometry): Float32Array {
     }
   } catch { /* A degenerate wheel (flat, or a line) has no hull: walk every vertex. */ }
   const list = kept.size >= 4 ? [...kept] : all
+  treadStats.hulls++
   points = new Float32Array(list.length * 3)
   list.forEach((p, i) => { points![i * 3] = p.x; points![i * 3 + 1] = p.y; points![i * 3 + 2] = p.z })
   POINTS.set(geometry, points)

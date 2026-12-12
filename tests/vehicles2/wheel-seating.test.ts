@@ -24,7 +24,8 @@ import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { roleOf } from '../../src/vehicles/skins/showroom'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { harness } from './harness'
-import { treadPoints, treadReach } from '../../src/vehicles/skins/treadReach'
+import { treadPoints, treadReach, treadStats } from '../../src/vehicles/skins/treadReach'
+import { warmAlternateTreads } from '../../src/vehicles/treadWarm'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { OmegaWheels } from '../../src/vehicles/omega/omegaWheels'
@@ -174,5 +175,32 @@ describe('a tyre reduced to its contact points reaches as far as the whole tyre 
       gear.adoptGlb(node!, build.width, () => new THREE.MeshStandardMaterial())
       for (const mesh of gear.meshes) check(`omega ${build.id} ${mesh.name}`, mesh.geometry)
     }
+  })
+})
+
+/**
+ * The loading cover finds every alternate build's tyre hull (treadWarm.ts). The bug this catches: a
+ * Behemoth, Leviathan or 6x6 that works out its hull the first time it appears in play, a hitch the
+ * owner's rule (a longer load beats any hitch in play) forbids.
+ */
+describe('the loading cover prepares every alternate build\'s tyres (issue 592)', () => {
+  it('mounting an alternate build in play finds no new hull to work out', async () => {
+    await warmAlternateTreads(['cyber', 'omega'], async () => {})
+    const before = treadStats.hulls
+    for (const config of [1, 3]) {
+      const [, , wheels] = await loadCyberShape(config)
+      wheels!.traverse(o => {
+        const mesh = o as THREE.Mesh
+        const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
+        // CyberSkin mounts this very geometry (its mount transform is the identity).
+        if (mesh.isMesh && material?.name === 'CyberTyre') treadPoints(mesh.geometry)
+      })
+    }
+    for (const build of OMEGA_BUILDS.filter(b => b.gear !== 'tracks')) {
+      const [base, delta] = await loadOmegaShape(build.id)
+      const node = delta?.getObjectByName('omega-wheel') ?? base.getObjectByName('omega-wheel')
+      new OmegaWheels(build.gear, build.wheels.length).adoptGlb(node!, build.width, () => new THREE.MeshStandardMaterial())
+    }
+    expect(treadStats.hulls - before).toBe(0)
   })
 })
