@@ -1,7 +1,9 @@
 import * as T from 'three/webgpu'
 import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxStep } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
-import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO } from '../../../shared/previewParams'
+import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO, terrainLimbEase, terrainLimbEaseStart } from '../../../shared/previewParams'
+import { curveFactor } from '../curve'
+import { easedHeight, limbEase, limbWeight, type LimbEase } from './limbEase'
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
 import { bicubicElevation } from './bicubic'
@@ -61,6 +63,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     if (mesh.position.x !== x || mesh.position.z !== z) mesh.position.set(x, 0, z)
   }
   let lastCell = -1, lastSpacing = -1, finest = data.cell
+  const limb: LimbEase = { gain: 0, from: 0, to: 0 }
   const updateLod = (camera: T.Vector3) => {
     const cx = camera.x, cz = camera.z
     field.eye.value.set(cx, cz)
@@ -82,6 +85,15 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.smooth.value = finest < data.cell ? 1 : 0
     field.finest.value = finest
     field.microGain.value = finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0
+    // The planet's outline from above (#607): 0 below the derived floor, so the ground is untouched.
+    const invR = curveFactor()
+    limbEase({
+      radius: invR > 0 ? 1 / invR : Infinity, height: camera.y, halfTile: data.size * 0.5,
+      relief: field.relief, strength: Number(terrainLimbEase.value), startDegrees: Number(terrainLimbEaseStart.value),
+    }, limb)
+    field.limbGain.value = limb.gain
+    field.limbBand.value.set(limb.from, limb.to)
+    field.limbInvR.value = invR
     field.sea.value = seaLevel()
     field.setCavity(terrainCavityAO.value > 0.5)
     group.userData.radius = radius
@@ -175,6 +187,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
         }
       }
     }
+    if (limb.gain > 0) y = easedHeight(y, limbWeight(limb, Math.hypot(out.x - eye.x, out.z - eye.y) * field.limbInvR.value))
     out.y = y
   }
   const triHeight = (

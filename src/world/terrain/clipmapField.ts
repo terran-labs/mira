@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
@@ -110,6 +110,14 @@ export class ClipmapField {
   readonly sea = uniform(0)
   readonly profile = uniform(new T.Vector4())
   readonly harmonics = uniform(new T.Vector2())
+  /** The outline ease (#607, limbEase.ts), set once a frame by the clipmap update: 0 skips it. */
+  readonly limbGain = uniform(0).setGroup(renderGroup)
+  /** Angles round the planet (radians) where a vertex's ease begins and is full. */
+  readonly limbBand = uniform(new T.Vector2(0, 1)).setGroup(renderGroup)
+  /** 1 / the drawn sphere's radius (curve.ts), 0 when flat. */
+  readonly limbInvR = uniform(0).setGroup(renderGroup)
+  /** The world's highest relief over the sphere, metres, from the last update: the ease's floor needs it. */
+  relief = 0
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
   readonly cavity = uniform(0)
   private data: TerrainData | null = null
@@ -129,6 +137,9 @@ export class ClipmapField {
     this.cell.value = data.cell
     this.invCell.value = 1 / data.cell
     this.halfTile.value = data.cell * n * 0.5
+    let top = 0
+    for (let i = 0; i < data.heights.length; i++) if (data.heights[i] > top) top = data.heights[i]
+    this.relief = top
     this.profile.value.fromArray(reliefProfile(data.settings?.look ?? 0, data.size))
     this.harmonics.value.fromArray(reliefHarmonics(data.settings?.look ?? 0))
   }
@@ -281,7 +292,31 @@ export class ClipmapField {
     const nB = unpackNormal(unpackBits(b)).toVar()
     const nC = unpackNormal(unpackBits(c)).toVar()
     const baseNormal = interpolateTri(nCorner, nB, nC).toVar()
-    const normal = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVarying('vClipNormal')
+    // The planet's outline from above (#607, limbEase.ts): a vertex near the limb, seen from high up,
+    // is drawn eased toward the sphere (y 0). Uniform branch: at gain 0 (any camera below the derived
+    // floor, and production) the height and normal are exactly the shipped ones.
+    const raw = elevation.add(micro.x).toVar()
+    const limb = Fn(() => {
+      const w = float(0).toVar()
+      If(this.limbGain.greaterThan(0), () => {
+        const t = clampedWorld.sub(this.eye).length().mul(this.limbInvR)
+        w.assign(smoothstep(this.limbBand.x, this.limbBand.y, t).mul(this.limbGain))
+      })
+      return w
+    })().toVar()
+    // Only what stands above the sphere is eased; at 0 the two sides meet, so nothing jumps.
+    const height = raw.sub(raw.max(0).mul(limb))
+    const shaded = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVar()
+    const normal = Fn(() => {
+      const n = shaded.toVar()
+      If(limb.greaterThan(0), () => {
+        // A height scaled by (1 - w) has its slope scaled the same; eased in over the first 2 m above
+        // the sphere so the kink at y 0 does not light as a seam.
+        const s = float(1).sub(limb.mul(smoothstep(0, 2, raw))).toVar()
+        n.assign(vec3(shaded.x.mul(s), shaded.y, shaded.z.mul(s)).normalize())
+      })
+      return n
+    })().toVarying('vClipNormal')
     // The baked cavity light rides the volcanic channel's whole-number part (cavity.ts). Each corner
     // is taken apart before the three are mixed: a mix of packed values means nothing. Off, the
     // channel is the plain mask, read exactly as it always was.
@@ -304,7 +339,7 @@ export class ClipmapField {
     // vClipNormal, and vClipAttrs all reuse one evaluation instead of re-fetching the atlas.
     const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
     return {
-      position: vec3(local.x, fetchAnchor.add(elevation).add(micro.x), local.y),
+      position: vec3(local.x, fetchAnchor.add(height), local.y),
       volcanic: clipAttrs.x,
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,
