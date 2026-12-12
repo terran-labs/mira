@@ -83,3 +83,16 @@ test('the page sampler reads body, controls and lamps, and leaves out vehicles t
   assert.equal(rows[0].lamps, 5); assert.equal(rows[0].speed, 3); assert.equal(rows[0].throttle, 0.4); assert.ok(Math.abs(rows[0].pitch) < 1e-12)
   assert.equal(rows[1].throttle, 0.7)
 })
+
+test('a vehicle never in frame in that second is reported off camera and never faults', () => {
+  // Bug caught: a player left settling at a spawn pad far off camera failing a take of the bots.
+  const settle = (t) => ({ ...still, y: 1 + 0.06 * Math.exp(-6 * t) * Math.cos(20 * t), vy: -0.3 * Math.exp(-6 * t), speed: 0.3 * Math.exp(-6 * t) })
+  const off = judgeStart(second('player', (t) => ({ ...settle(t), inView: false })))
+  assert.equal(off.ok, true)
+  assert.equal(off.vehicles[0].state, 'off camera')
+  assert.equal(off.vehicles[0].faults.length, 0)
+  assert.match(startLines(off)[0], /^start state player: ok \(off camera, speed/)
+  // In frame for even one frame of the second: judged as usual.
+  const glimpsed = judgeStart(second('player', (t, i) => ({ ...settle(t), inView: i === 20 })))
+  assert.equal(glimpsed.ok, false)
+})

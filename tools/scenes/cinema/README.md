@@ -236,7 +236,8 @@ under 0.5 m/s is parked and must not travel more than 0.02 m up and down, move v
 than 0.05 m/s, pitch or roll through more than 0.5 degrees, or change its lamps by more than 5%.
 A moving vehicle must not start from rest (under 1 m/s on frame 0, over 3 m/s later) or open its
 throttle from idle (under 0.05 on frame 0, over 0.2 later). A vehicle that first appears after
-frame 0 is a spawn in view. Every run prints each vehicle's numbers, pass or fail, and keeps them
+frame 0 is a spawn in view. The rule is about what the viewer sees: a vehicle that is never in
+frame during that second is reported "off camera" with its numbers and never faults. Every run prints each vehicle's numbers, pass or fail, and keeps them
 in the record's `startState`. A fault prints `START-STATE FAULT` with the vehicle and its numbers,
 and the run exits 2 once the film and record are written (`--allow-start-fault` keeps 0). A shot
 that is about the start says so: `"allowStart": "the shot is the launch"`, `true`, or

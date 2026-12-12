@@ -16,6 +16,10 @@
  *            frame, over THROTTLE_OPEN later)
  *   any      faults when it appears after the first frame (a spawn in view)
  *
+ * The rule is about what the viewer sees: a vehicle that is never in frame during that second
+ * (its centre never projects inside the picture, with IN_VIEW_MARGIN to spare for its size) is
+ * reported "off camera" with its numbers and never faults.
+ *
  * The thresholds are first values (11 December 2026), set before any take was measured: every run
  * prints the measured numbers, pass or fail, so they can be tuned from real takes.
  */
@@ -34,6 +38,8 @@ export const LAMP_CHANGE = 0.05
 export const REST_SPEED = 1
 /** ... if it is over this later in the second, m/s. */
 export const MOVING_SPEED = 3
+/** How far outside the picture (in normalised device units, 1 is the edge) a centre still counts as in frame. */
+export const IN_VIEW_MARGIN = 0.1
 /** Throttle (drive or thrust, absolute) under this on the first frame is idle. */
 export const THROTTLE_IDLE = 0.05
 /** ... and over this later in the second is a throttle opened in view. */
@@ -77,15 +83,17 @@ export function judgeStart(samples, allowStart) {
       startThrottle: round(Math.abs(present[0]?.throttle ?? 0)), topThrottle: round(most('throttle')),
       lampChange: round(lampTop > 0 ? range('lamps') / lampTop : 0),
     }
-    const state = meanSpeed < PARKED_SPEED ? 'parked' : 'moving'
+    // Samples without inView (older callers) count as in frame.
+    const seen = present.some((r) => r.inView !== false)
+    const state = !seen ? 'off camera' : meanSpeed < PARKED_SPEED ? 'parked' : 'moving'
     const faults = []
-    if (first > 0) faults.push(`appears on frame ${first}, not frame 0 (a spawn in view)`)
+    if (seen && first > 0) faults.push(`appears on frame ${first}, not frame 0 (a spawn in view)`)
     if (state === 'parked') {
       if (measured.travel > SETTLE_TRAVEL) faults.push(`settles: travels ${measured.travel} m up and down (most ${SETTLE_TRAVEL})`)
       if (measured.topVSpeed > SETTLE_VSPEED) faults.push(`moves vertically at ${measured.topVSpeed} m/s (most ${SETTLE_VSPEED})`)
       if (measured.pitchRange > SETTLE_TILT || measured.rollRange > SETTLE_TILT) faults.push(`rocks: pitch ${measured.pitchRange} and roll ${measured.rollRange} degrees (most ${SETTLE_TILT})`)
       if (measured.lampChange > LAMP_CHANGE) faults.push(`lamps change by ${Math.round(measured.lampChange * 100)}% (most ${LAMP_CHANGE * 100}%)`)
-    } else {
+    } else if (state === 'moving') {
       if (measured.startSpeed < REST_SPEED && measured.topSpeed > MOVING_SPEED) faults.push(`starts from rest: ${measured.startSpeed} m/s on frame 0, ${measured.topSpeed} m/s later`)
       if (measured.startThrottle < THROTTLE_IDLE && measured.topThrottle > THROTTLE_OPEN) faults.push(`opens its throttle in view: ${measured.startThrottle} on frame 0, ${measured.topThrottle} later`)
     }
@@ -121,9 +129,16 @@ export function sampleStart(mira) {
     const deg = (s) => Math.asin(Math.max(-1, Math.min(1, s))) * 180 / Math.PI
     const input = v.getState?.().input ?? v.input ?? {}
     const throttle = Math.max(Math.abs(Number(input.y) || 0), Math.abs(Number(input.z) || 0))
+    // In frame: the drawn centre projected through the game camera lands inside the picture.
+    let inView = true
+    const camera = mira.game?.camera
+    if (camera && v.object.getWorldPosition) {
+      const c = v.object.getWorldPosition(camera.position.clone()).project(camera)
+      inView = c.z > -1 && c.z < 1 && Math.abs(c.x) <= 1.1 && Math.abs(c.y) <= 1.1 // 1 + IN_VIEW_MARGIN: the page has no imports
+    }
     let lamps = 0
     v.object.traverse((o) => { if (o.isLight && o.visible !== false) lamps += Number(o.intensity) || 0 })
-    out.push({ id, y: p.y, vy: l.y, speed: Math.hypot(l.x, l.y, l.z), pitch: deg(fy), roll: deg(ry), throttle, lamps })
+    out.push({ id, y: p.y, vy: l.y, speed: Math.hypot(l.x, l.y, l.z), pitch: deg(fy), roll: deg(ry), throttle, lamps, inView })
   }
   return out
 }
