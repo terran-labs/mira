@@ -1279,7 +1279,9 @@ export class AlienSkyMesh extends Mesh {
         const glow = nightGlowU.mul(towardDusk).add(planetshineU.mul(lean)).toVar()
         const litLum = dot(lit, vec3(0.2126, 0.7152, 0.0722))
         const glowLum = dot(glow, vec3(0.2126, 0.7152, 0.0722)).max(1e-6)
-        lit.addAssign(glow.mul(shape).mul(float(1).sub(smoothstep(0, glowLum.mul(3), litLum))))
+        // Nothing where the day's own light in the air is as bright as the glow or brighter, so the
+        // sunlit halo keeps its hue (at 8ff18947b a ratio of 3 left it tinted green).
+        lit.addAssign(glow.mul(shape).mul(float(1).sub(smoothstep(glowLum.mul(0.25), glowLum, litLum))))
       })
       const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(airLocal))
       return lowSunGraded(base, gradeIn, glowTintIn)
