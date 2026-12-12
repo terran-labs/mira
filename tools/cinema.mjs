@@ -85,7 +85,7 @@ import { drawnDifference, readTake, replayScene, writeTake } from './lib/cinema-
 import { judgeStart, sampleStart, startLines } from './lib/cinema-start.mjs'
 import { worldKey } from './lib/cinema-takes.mjs'
 import { REALTIME_CODECS, REALTIME_KEY_SECONDS, REALTIME_QUEUE, pageRealtimeEncoder, realtimeBitrate, realtimeMuxArgs, realtimeRefusals } from './lib/cinema-realtime.mjs'
-import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, clockRateAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
+import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, cameraKeyWarnings, clockRateAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 import { LENS_MIN_SUBFRAMES, apertureSamples, blendFocus, lensAt, lensCleanliness, subjectBoxes } from './lib/cinema-lens.mjs'
 import { DEFAULT_SEGMENT_FRAMES, findUnchanged, joinParts, openParts, partWriter, shotIdentity } from './lib/cinema-parts.mjs' // issue 619 item 9
 
@@ -220,6 +220,8 @@ function traceRange(text) {
 const breakdown = (p, n) => PHASES.map((k) => `${k} ${(p[k + 'Ms'] / n).toFixed(1)}`).join(', ')
 const load = () => loadavg().map((l) => l.toFixed(1)).join(' ')
 const log = (text) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1).padStart(7)} s] ${text}`)
+// Camera keys on the camera clock (cinema-scene.mjs cameraKeyWarnings): keys the shot never reaches.
+for (const w of cameraKeyWarnings(scene)) log(`warning: ${w}`)
 
 // --- the frame sink: pixels in from the page over a WebSocket, straight on to ffmpeg -------------
 let ffmpegDone = null, ffmpegError = ''

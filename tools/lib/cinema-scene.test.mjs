@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { CLOCK_RANGE, ENCODERS, FILM_PARAMS, TIME_SCALE_RANGE, clockRateAt, applyAxes, axesAt, crops, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter, timeScaleAt } from './cinema-scene.mjs'
+import { CLOCK_RANGE, ENCODERS, FILM_PARAMS, TIME_SCALE_RANGE, clockRateAt, applyAxes, axesAt, crops, draftOf, encoderArgs, frameSteps, readScene, sceneAddress, softwareAdapter, timeScaleAt, cameraKeyWarnings, cameraTimeAt, cameraKeyTimes } from './cinema-scene.mjs'
 
 // Bugs caught: sub-frames that do not add up to one frame, so a shot drifts off its timeline and
 // out of step with sound; a master without its BT.709 limited-range tags, which an editor reads
@@ -191,4 +191,26 @@ test('the world and camera clocks ease between keys, never run backwards, and ke
   assert.throws(() => readScene({ clocks: { world: [[0, -1]] } }), /clocks.world/)
   assert.throws(() => readScene({ clocks: { world: [[0, 9]] } }), /clocks.world/)
   assert.throws(() => readScene({ clocks: { world: 0.5 }, timeScale: [{ at: 0, scale: 1 }, { at: 1, scale: 0.5 }] }), /not both/)
+})
+
+// Bug caught (12 December 2026): cold-open scenes keyed their rig in recorded seconds under a ramped
+// camera clock, so the dive's keys (23.55 to 28.19) lay past the clock's end (about 20.64) and were
+// never played; the dives showed a level look instead of the base.
+test('camera keys are checked against the camera clock: unreached keys and early ends are warned', () => {
+  const base = { fps: 24, duration: 10, preroll: 3, lead: 2 }
+  const rig = (last) => ({ type: 'rig', subject: 'player', follow: { offset: [[2, [0, 3, 10]], [last, [0, 2, 5]]] }, roll: [[2, 0], [last, 5]] })
+  // Camera at half speed: 10 s of film is 5 s of camera, from the lead at 2: the clock ends at 7.
+  const half = readScene({ ...base, clocks: { world: 1, camera: 0.5 }, camera: rig(12) })
+  assert.ok(Math.abs(cameraTimeAt(half, 10) - 7) < 1e-9)
+  const w = cameraKeyWarnings(half)
+  assert.equal(w.length, 1)
+  assert.match(w[0], /^CAMERA KEYS NEVER REACHED: 2 camera keys lie past the camera clock's last frame at 7 s, from 12 s/)
+  assert.deepEqual(cameraKeyWarnings(readScene({ ...base, clocks: { world: 1, camera: 0.5 }, camera: rig(7) })), [])
+  assert.match(cameraKeyWarnings(readScene({ ...base, clocks: { world: 1, camera: 0.5 }, camera: rig(3) }))[0], /camera keys end at 3 s, 4 s before/)
+  // No clocks: the camera runs on world time, real time here; the older timeScale slows it too.
+  assert.deepEqual(cameraKeyWarnings(readScene({ ...base, camera: rig(12) })), [])
+  assert.equal(cameraKeyWarnings(readScene({ ...base, camera: rig(13) })).length, 1)
+  assert.equal(cameraKeyWarnings(readScene({ ...base, timeScale: 0.5, camera: rig(12) })).length, 1)
+  // Keys of the older shot types and shots cut in later are counted from their shot's start.
+  assert.deepEqual(cameraKeyTimes({ shots: [{ at: 0, type: 'free', keys: [{ t: 0 }, { t: 4 }] }, { at: 4, type: 'rig', orbit: { radius: [[0, 10], [3, 5]] } }] }).map((k) => k.t), [0, 4, 4, 7])
 })
