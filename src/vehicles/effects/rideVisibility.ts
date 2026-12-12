@@ -4,6 +4,7 @@ import { defineParam, params } from '../../../shared/params'
 import { retire } from '../../core/retire'
 import { applyCurve } from '../../world/curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
+import { cloneWithWaterHalf } from '../../world/water/sideOfSurface'
 import { ArrivalMaterials, arrivalSilhouette, rideAuthoredMaterials, type ArrivalState } from './arrivalLook'
 
 export const rideVehicleVisibility = defineParam<number>({
@@ -91,7 +92,7 @@ export class RideVehicleLook {
   private fadeMaterial(original: T.Material): T.Material {
     let fade = this.fades.get(original)
     if (fade) return fade
-    fade = original.clone()
+    fade = cloneWithWaterHalf(original)
     fade.transparent = true
     fade.depthWrite = false
     fade.forceSinglePass = true
