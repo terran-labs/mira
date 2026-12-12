@@ -1,0 +1,103 @@
+{
+  "name": "w50-21t-buggy-flowers-parallel",
+  "about": "Flowers 21t (owner: flowers bending under the wheels and springing back; the lessons of 21s): 26l's meadow on alpine 7, the camera on the ramp's side looking away from it (ramp behind the lens), 0.3 m above the ground, tracking alongside a buggy that drives a straight line across the frame left to right through the flower patch at 3 m/s, 8 m off, so the near flowers pass through the foreground and the wheels bend the ones they cross. cover.swishRise 9. 3 s lead.",
+  "channel": "beta",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 1,
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0,
+      "world.spaceBases": 0,
+      "cover.swishRise": 9
+    }
+  },
+  "timeOfDay": 13.83,
+  "dayLength": 0,
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 8.0,
+  "preroll": 3.5,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "camera": {
+    "type": "rig",
+    "subject": 0,
+    "smooth": 0.6,
+    "follow": {
+      "frame": "world",
+      "offset": [
+        -2.492,
+        0.3,
+        -7.602
+      ]
+    },
+    "look": {
+      "smooth": 0.5,
+      "aim": [
+        0,
+        1.1,
+        0
+      ]
+    },
+    "focal": 24,
+    "safety": {
+      "ground": true,
+      "liquid": true,
+      "clearance": 0.2
+    }
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 13.0,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            -392.34,
+            -523.54
+          ],
+          "face": [
+            -400.9,
+            -520.74
+          ],
+          "speed": 3.0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 3.0,
+        "points": [
+          [
+            -400.9,
+            -520.74
+          ],
+          [
+            -412.3,
+            -517.0
+          ],
+          [
+            -423.7,
+            -513.26
+          ],
+          [
+            -433.21,
+            -510.15
+          ]
+        ]
+      }
+    ]
+  }
+}
