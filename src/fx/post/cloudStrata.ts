@@ -464,10 +464,12 @@ export function cloudVolumeStrata(
     const lamp = source.sunColor, horizon = source.horizonColor
     cloudNightScattering(sunDirection.y, nightClouds.value, s)
     sunVec[0] = sunDirection.x; sunVec[1] = sunDirection.y; sunVec[2] = sunDirection.z
-    // The owner's sunrise glow (post.cloudSunriseGlow, issue 646): 1 unless the sun is low.
-    s.glow = sunriseGlowGain(postCloudSunriseGlow.value, sunDirection.y)
+    // The owner's sunrise glow (post.cloudSunriseGlow, issue 646): 1 unless the sun is low, set below by the deck's share of sunlight.
+    s.glow = 1
     for (let i = 0; i < 3; i++) {
       layerLightShares(sunDirection.y, lifts[i], shares)
+      // Only the sun's share is the sunrise: under the moon, a night deck is unchanged.
+      if (i === 0) s.glow = 1 + (sunriseGlowGain(postCloudSunriseGlow.value, sunDirection.y) - 1) * (sky ? Math.max(0, Math.min(1, shares.sun)) : 0)
       if (sky && shares.sun > 0) {
         layerSunlight(sunVec, lifts[i], sky.params, postCloudSunset.value, sky.twilight, rgb)
         const k = sky.intensity * shares.sun
