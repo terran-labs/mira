@@ -1,0 +1,141 @@
+{
+  "name": "w50-22d-omega-base-windows",
+  "channel": "beta",
+  "about": "Set 1 vehicles couplet (the owner, 11 December: drive up next to a space base, windows rolling down): the Stock Omega drives up beside alpine 7's spiral skydeck in morning sun and rolls to a stop; as it slows the player presses Space, which slides the Sky Panels back and drops the door glass (Omega.ts roofOpen, the real control). Beta v26.12.1012.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "omega",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "playerChoice": {
+    "vehicleKind": "omega",
+    "bodyColor": "#e67e22",
+    "accentColor": "#1b1b1b"
+  },
+  "timeOfDay": 0.6,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 11.07,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "axes": [
+    {
+      "at": 0,
+      "y": 0.55
+    },
+    {
+      "at": 4.4,
+      "y": 0.55
+    },
+    {
+      "at": 5.0,
+      "y": 0.0
+    }
+  ],
+  "input": [
+    {
+      "at": 5.0,
+      "code": "ShiftLeft",
+      "down": true
+    },
+    {
+      "at": 7.4,
+      "code": "ShiftLeft",
+      "down": false
+    },
+    {
+      "at": 6.2,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 6.3,
+      "code": "Space",
+      "down": false
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            664,
+            -320
+          ],
+          "face": [
+            664,
+            -180
+          ],
+          "speed": 10
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "heading",
+    "safety": {
+      "ground": true,
+      "liquid": true,
+      "clearance": 0.6
+    },
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          -4.5,
+          1.4,
+          -7.5
+        ],
+        "aim": [
+          0,
+          1.0,
+          0
+        ],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 5.0,
+        "offset": [
+          -5.0,
+          1.5,
+          -6.5
+        ],
+        "aim": [
+          0,
+          1.1,
+          0
+        ],
+        "fov": 42
+      },
+      {
+        "t": 11.07,
+        "offset": [
+          -4.2,
+          1.6,
+          -4.8
+        ],
+        "aim": [
+          0,
+          1.3,
+          0.5
+        ],
+        "fov": 40
+      }
+    ]
+  }
+}

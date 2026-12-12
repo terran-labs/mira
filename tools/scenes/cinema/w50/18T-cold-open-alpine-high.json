@@ -1,0 +1,593 @@
+{
+  "channel": "beta",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "jet",
+    "params": {
+      "bots.count": 0,
+      "world.arrivalCourt": 0,
+      "sun.spatialScale": 0,
+      "sun.dayLength": 0
+    }
+  },
+  "fps": 30,
+  "duration": 28.19,
+  "preroll": 3.33,
+  "lead": 2.33,
+  "input": [
+    {
+      "at": 0.05,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 0.15,
+      "code": "Space",
+      "down": false
+    }
+  ],
+  "axes": [
+    {
+      "at": 0,
+      "x": 0,
+      "y": 0,
+      "z": 0.3,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 7.2,
+      "x": 0.001,
+      "y": 0,
+      "z": 0.304,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 7.26,
+      "x": 0.001,
+      "y": 0,
+      "z": 0.334,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 7.34,
+      "x": 0.001,
+      "y": 0,
+      "z": 0.412,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 7.66,
+      "x": 0.002,
+      "y": 0,
+      "z": 0.876,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 7.74,
+      "x": 0.002,
+      "y": 0,
+      "z": 0.958,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 7.8,
+      "x": 0.002,
+      "y": 0,
+      "z": 0.993,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 10.98,
+      "x": 0.001,
+      "y": 0,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 11,
+      "x": -0.106,
+      "y": 0,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 11.02,
+      "x": -0.01,
+      "y": 0,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 11.06,
+      "x": 0.044,
+      "y": 0,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 11.14,
+      "x": 0.192,
+      "y": 0,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 11.44,
+      "x": 0.906,
+      "y": 0.008,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 11.48,
+      "x": 0.989,
+      "y": 0.015,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 11.5,
+      "x": 1,
+      "y": 0.02,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 11.94,
+      "x": 1,
+      "y": 0.211,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 12.18,
+      "x": 1,
+      "y": 0.207,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 12.48,
+      "x": 1,
+      "y": 0.122,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 12.54,
+      "x": 0.781,
+      "y": 0.107,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 12.6,
+      "x": 0.534,
+      "y": 0.09,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 12.62,
+      "x": 0.458,
+      "y": 0.084,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 12.66,
+      "x": 0.333,
+      "y": 0.068,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 12.72,
+      "x": 0.175,
+      "y": 0.038,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 12.78,
+      "x": 0.05,
+      "y": 0.004,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 12.84,
+      "x": -0.043,
+      "y": -0.032,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 12.9,
+      "x": -0.107,
+      "y": -0.064,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 12.94,
+      "x": -0.135,
+      "y": -0.088,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.04,
+      "x": -0.168,
+      "y": -0.209,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.22,
+      "x": -0.136,
+      "y": -0.412,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.28,
+      "x": -0.114,
+      "y": -0.455,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.34,
+      "x": -0.092,
+      "y": -0.473,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.4,
+      "x": -0.07,
+      "y": -0.465,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.46,
+      "x": -0.052,
+      "y": -0.431,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.54,
+      "x": -0.032,
+      "y": -0.349,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.68,
+      "x": -0.005,
+      "y": -0.135,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.7,
+      "x": 0.032,
+      "y": -0.101,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.74,
+      "x": 0.134,
+      "y": -0.033,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.8,
+      "x": 0.323,
+      "y": 0.064,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.9,
+      "x": 0.696,
+      "y": 0.194,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.94,
+      "x": 0.85,
+      "y": 0.226,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 13.98,
+      "x": 1,
+      "y": 0.242,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 14.08,
+      "x": 1,
+      "y": 0.246,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 14.86,
+      "x": 1,
+      "y": -0.031,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 14.88,
+      "x": -1,
+      "y": -0.037,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 14.9,
+      "x": 0.631,
+      "y": -0.044,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 15,
+      "x": 0.356,
+      "y": -0.082,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 15.04,
+      "x": 0.259,
+      "y": -0.096,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 15.06,
+      "x": 0.512,
+      "y": -0.102,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 15.08,
+      "x": 0.857,
+      "y": -0.108,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 15.1,
+      "x": 0.943,
+      "y": -0.113,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 15.12,
+      "x": 1,
+      "y": -0.116,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 15.18,
+      "x": 1,
+      "y": -0.12,
+      "z": 1,
+      "w": 0,
+      "ease": "linear"
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 2.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            -789.8,
+            510,
+            -1396.9
+          ],
+          "heading": -130,
+          "speed": 88
+        }
+      }
+    ]
+  },
+  "timeOfDay": 6.9,
+  "note": "axes and input are in GAME seconds (the capture keys them on simulated time); duration here is game seconds; for 18T set your timeScale 0.4495 and film duration 28.19",
+  "name": "w50-18T-cold-open-alpine-high",
+  "resolution": "3840x2160",
+  "quality": 5,
+  "motionBlur": false,
+  "matte": true,
+  "clocks": {
+    "world": 0.4495,
+    "camera": 0.4495
+  },
+  "camera": {
+    "type": "follow",
+    "subject": "player",
+    "frame": "heading",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "offset": [
+          7,
+          3,
+          16
+        ],
+        "aim": [
+          0,
+          0,
+          -14
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 7.17,
+        "offset": [
+          6.2,
+          2.6,
+          14.6
+        ],
+        "aim": [
+          0,
+          0,
+          -14
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 11.0,
+        "offset": [
+          4.6,
+          2.5,
+          10.5
+        ],
+        "aim": [
+          0,
+          0,
+          -11
+        ],
+        "roll": 0,
+        "fov": 40
+      },
+      {
+        "t": 12.0,
+        "offset": [
+          7,
+          4.5,
+          10
+        ],
+        "aim": [
+          0,
+          -1,
+          -9
+        ],
+        "roll": -15,
+        "fov": 41
+      },
+      {
+        "t": 12.62,
+        "offset": [
+          8,
+          6,
+          9
+        ],
+        "aim": [
+          0,
+          -3,
+          -7
+        ],
+        "roll": -25,
+        "fov": 42
+      },
+      {
+        "t": 13.5,
+        "offset": [
+          8,
+          12,
+          6
+        ],
+        "aim": [
+          0,
+          -16,
+          -3
+        ],
+        "roll": -35,
+        "fov": 44
+      },
+      {
+        "t": 15.0,
+        "offset": [
+          5,
+          14,
+          1
+        ],
+        "aim": [
+          0,
+          -30,
+          -4
+        ],
+        "roll": -12,
+        "fov": 45
+      }
+    ]
+  },
+  "about": "Cold open test for the owner (unaccepted sky candidate 2e0435233): the original friends-cut shot's camera and slow pace transplanted to alpine 7 with the spiral skydeck: the #619 solver's slow sunrise flight at 510 m on the one-shared-sky setting (sun ahead-left), world and camera clocks at 0.4495 over 28.19 s; the original's camera from behind-right-above (offset 16 back, 7 right, 3 up, aim 14 ahead, fov 40), easing about a third closer from 'Easy on the throttle' (10.76) to the roll; the roll eased in from 'roll' (19.29), inverted about 22.9, the pull on 'Pull it down' (23.55), diving at the skydeck 909 m ahead at the cut."
+}

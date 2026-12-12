@@ -1,0 +1,160 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 2,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-26h-close-meadow-take4-flowers",
+  "about": "Closing shot (owner: take 4 'absolutely perfect'; 'move it... further away from the ramp', 'a few more flowers nearby', 'just the raw majesty of nature'): take 4's exact layout (four buggies' spacing, headings and distance, beams at post.froxelLampGain 15, the slow camera drift) re-placed relative to the camera at the #619 scout's clean spot A on the same alpine 7 meadow: camera (-346, 24.3, -625) toward the same cliffs and aurora, no structure, ramp strip or road in a 60 deg frame, 22% flower cover within 15 m. Group moved 3 m right together and the camera tilted down 5 deg so it ends inside the 16:9 master with the lower-left corner clear. Matte on.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "aurora": "1",
+      "comet": "1",
+      "weather": "0"
+    },
+    "params": {
+      "sky.auroraActivity": 1,
+      "weather.auroraFrequency": 1,
+      "weather.cometFrequency": 1,
+      "bots.tagBeams": false,
+      "post.volumetricFogDensity": 0,
+      "weather.fogDensity": 4e-05,
+      "bots.count": 4,
+      "sky.auroraSpeed": 0.05,
+      "world.spaceBases": 0,
+      "post.froxelLampGain": 15
+    }
+  },
+  "timeOfDay": 2.22,
+  "duration": 24.0,
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          -346.0,
+          24.3,
+          -625.0
+        ],
+        "target": [
+          -307.9,
+          21.2,
+          -705.1
+        ],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 12,
+        "position": [
+          -342.1,
+          24.6,
+          -624.5
+        ],
+        "target": [
+          -308.6,
+          20.8,
+          -705.3
+        ],
+        "fov": 43
+      },
+      {
+        "t": 24,
+        "position": [
+          -338.1,
+          24.8,
+          -624.3
+        ],
+        "target": [
+          -309.4,
+          20.5,
+          -705.4
+        ],
+        "fov": 42
+      }
+    ]
+  },
+  "bots": {
+    "bots": 4,
+    "kinds": [
+      "buggy",
+      "buggy",
+      "buggy",
+      "buggy"
+    ],
+    "end": 24,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "place": [
+          {
+            "at": [
+              -340.2,
+              -640.0
+            ],
+            "face": [
+              -337.2,
+              -649.5
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              -335.9,
+              -641.2
+            ],
+            "face": [
+              -330.7,
+              -649.8
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              -333.6,
+              -637.9
+            ],
+            "face": [
+              -330.0,
+              -647.3
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              -329.4,
+              -639.8
+            ],
+            "face": [
+              -323.7,
+              -648.1
+            ],
+            "speed": 0
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "do": "stay"
+      }
+    ]
+  },
+  "channel": "beta",
+  "matte": true
+}

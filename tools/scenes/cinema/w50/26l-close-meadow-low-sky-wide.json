@@ -1,0 +1,160 @@
+{
+  "name": "w50-26l-close-meadow-low-sky-wide",
+  "about": "Close 26l (owner on 26j: ramp out, substantially more sky, less near grass; 26k came in too close, the row lined up and hid the yellow buggy): take 4's place, backdrop, flowers and four parked friends at take 4's scale, the camera low (3 m above the group, 20 to 23 m off, easing back), orbited 6 deg away from the ramp (ramp 49 deg left, frame edge 35.8), looking up 8.5 to 8 deg so the group sits in the bottom fifth under the aurora and cliff massif, drifting to centre. 3 s lead: parked and at rest before frame 0.",
+  "channel": "beta",
+  "planet": "alpine",
+  "seed": 7,
+  "params": {
+    "sky.auroraActivity": 1,
+    "weather.auroraFrequency": 1,
+    "weather.cometFrequency": 1,
+    "bots.tagBeams": false,
+    "post.volumetricFogDensity": 0,
+    "weather.fogDensity": 4e-05,
+    "bots.count": 4,
+    "sky.auroraSpeed": 0.05,
+    "world.spaceBases": 0,
+    "post.froxelLampGain": 15
+  },
+  "query": {
+    "aurora": "1",
+    "comet": "1",
+    "weather": "0"
+  },
+  "timeOfDay": 2.22,
+  "dayLength": 0,
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 24,
+  "preroll": 3.5,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "w50-26f-close-meadow-friends",
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 3.0,
+        "position": [
+          -427.09,
+          19.9,
+          -503.53
+        ],
+        "target": [
+          -358.47,
+          34.68,
+          -574.75
+        ],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 15.0,
+        "position": [
+          -428.21,
+          20.05,
+          -502.53
+        ],
+        "target": [
+          -356.29,
+          34.4,
+          -570.52
+        ],
+        "fov": 44
+      },
+      {
+        "t": 27.0,
+        "position": [
+          -429.32,
+          20.2,
+          -501.52
+        ],
+        "target": [
+          -355.8,
+          34.12,
+          -567.86
+        ],
+        "fov": 44
+      }
+    ]
+  },
+  "bots": {
+    "bots": 4,
+    "kinds": [
+      "buggy",
+      "buggy",
+      "buggy",
+      "buggy"
+    ],
+    "end": 27.0,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "place": [
+          {
+            "at": [
+              -417.37,
+              -518.68
+            ],
+            "face": [
+              -411.77,
+              -526.98
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              -412.87,
+              -518.68
+            ],
+            "face": [
+              -405.47,
+              -525.38
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              -411.67,
+              -514.88
+            ],
+            "face": [
+              -405.57,
+              -522.78
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              -407.07,
+              -515.48
+            ],
+            "face": [
+              -399.27,
+              -521.78
+            ],
+            "speed": 0
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "do": "stay"
+      }
+    ]
+  },
+  "lead": 3.0
+}

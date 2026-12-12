@@ -1,0 +1,133 @@
+{
+  "name": "w50-05-cave-master",
+  "about": "MASTER of 05-cave.json (unchanged but for frame rate and sub-frames). Drivable hillside caves (5 December): a buggy drives out of a cavern toward the daylight at its mouth; the camera follows it down the tunnel, stops inside the mouth and lets it go. 9:16 crop centre: frame centre.",
+  "world": {
+    "planet": "volcanic",
+    "seed": 7,
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 12.5,
+  "resolution": "3840x2160",
+  "fps": 60,
+  "duration": 7.5,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": {
+    "subframes": 16,
+    "shutter": 180
+  },
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "safety": {
+      "ground": true,
+      "liquid": true,
+      "clearance": 0.5
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          243.96,
+          75.49,
+          -894.62
+        ],
+        "aim": [
+          0,
+          0.7,
+          0
+        ],
+        "fov": 44
+      },
+      {
+        "t": 3,
+        "position": [
+          261.51,
+          75.54,
+          -889.91
+        ]
+      },
+      {
+        "t": 5.5,
+        "position": [
+          280.21,
+          75.8,
+          -887.9
+        ],
+        "ease": "out"
+      },
+      {
+        "t": 7.5,
+        "position": [
+          282.21,
+          75.84,
+          -887.49
+        ],
+        "aim": [
+          0,
+          1.0,
+          0
+        ],
+        "fov": 40
+      }
+    ]
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 7.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            252.4,
+            -891.47
+          ],
+          "face": [
+            269.89,
+            -889.17
+          ],
+          "speed": 3
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 8,
+        "points": [
+          [
+            263.59,
+            -889.7
+          ],
+          [
+            278.19,
+            -888.25
+          ],
+          [
+            289.8,
+            -884.91
+          ],
+          [
+            299.0,
+            -881.0
+          ],
+          [
+            311.88,
+            -875.53
+          ],
+          [
+            321.08,
+            -871.62
+          ]
+        ]
+      }
+    ]
+  }
+}

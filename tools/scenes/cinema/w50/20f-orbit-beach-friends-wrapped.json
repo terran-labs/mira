@@ -1,0 +1,222 @@
+{
+  "name": "w50-20f-orbit-beach-friends-wrapped",
+  "about": "Orbit (owner: buggies parked on the archipelago 7 beach facing the swells; camera slow at first, then a strong eased acceleration up to the orbital overview, the planet still turning as it pulls out; held x so it stays lit; on the #607 haze build): the #619 scout's south beach at (272, 962), swells head-on, clear climb column; the camera drifts over the parked friends to the surf for 3 s, then climbs straight up over x 270.3 to 9 km, its look swinging 40 degrees. timeOfDay 12.3 (about 15:26 local at x 272). 20f: the game placed the buggies on the tile's wrapped z (945 - 2048 = -1103) while the camera stayed at z 936, so they were never drawn near it; camera and parking both given in the wrapped z now.",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "params": {
+    "bots.tagBeams": false,
+    "world.spaceBases": 0
+  },
+  "query": {
+    "weather": "0"
+  },
+  "weather": 0.1,
+  "timeOfDay": 12.3,
+  "dayLength": 0,
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 11.5,
+  "preroll": 3.5,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "w50-20d-orbit-beach-pullout",
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 3.0,
+        "position": [
+          270.5,
+          6.0,
+          -1112.0
+        ],
+        "target": [
+          272.6,
+          -1.0,
+          -1073.0
+        ],
+        "fov": 50,
+        "ease": "inOut"
+      },
+      {
+        "t": 6.0,
+        "position": [
+          270.3,
+          8.0,
+          -1116.0
+        ],
+        "target": [
+          272.5,
+          -2.0,
+          -1076.0
+        ],
+        "fov": 50
+      },
+      {
+        "t": 7.6,
+        "position": [
+          270.3,
+          40,
+          -1116.0
+        ],
+        "target": [
+          274.5,
+          0.0,
+          -1056.1
+        ],
+        "fov": 50
+      },
+      {
+        "t": 9.0,
+        "position": [
+          270.3,
+          300,
+          -1116.0
+        ],
+        "target": [
+          307.7,
+          0.0,
+          -939.9
+        ],
+        "fov": 49
+      },
+      {
+        "t": 10.4,
+        "position": [
+          270.3,
+          1400,
+          -1116.0
+        ],
+        "target": [
+          372.9,
+          0.0,
+          -834.1
+        ],
+        "fov": 48
+      },
+      {
+        "t": 11.8,
+        "position": [
+          270.3,
+          3800,
+          -1116.0
+        ],
+        "target": [
+          439.3,
+          0.0,
+          -798.1
+        ],
+        "fov": 46
+      },
+      {
+        "t": 13.2,
+        "position": [
+          270.3,
+          6800,
+          -1116.0
+        ],
+        "target": [
+          500.9,
+          0.0,
+          -789.1
+        ],
+        "fov": 45
+      },
+      {
+        "t": 14.5,
+        "position": [
+          270.3,
+          9000,
+          -1116.0
+        ],
+        "target": [
+          540.3,
+          0.0,
+          -794.3
+        ],
+        "fov": 44,
+        "ease": "out"
+      }
+    ]
+  },
+  "bots": {
+    "bots": 4,
+    "kinds": [
+      "buggy",
+      "buggy",
+      "buggy",
+      "buggy"
+    ],
+    "end": 14.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "place": [
+          {
+            "at": [
+              277.5,
+              -1102.9
+            ],
+            "face": [
+              278.7,
+              -1082.9
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              273.3,
+              -1100.6
+            ],
+            "face": [
+              274.5,
+              -1080.6
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              269.1,
+              -1097.3
+            ],
+            "face": [
+              270.3,
+              -1077.4
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              264.7,
+              -1098.6
+            ],
+            "face": [
+              265.9,
+              -1078.6
+            ],
+            "speed": 0
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "do": "stay"
+      }
+    ]
+  }
+}

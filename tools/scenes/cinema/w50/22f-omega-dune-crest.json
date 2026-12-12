@@ -1,0 +1,146 @@
+{
+  "name": "w50-22f-omega-dune-crest",
+  "channel": "beta",
+  "about": "Vehicles couplet, Omega (owner, cut 12): the Stock Omega, already driving, climbs the sunny flowery dune on archipelago 7 and rolls to a stop on its crest with the sea and islands behind; wide camera from behind and inland; Space only at the last half second so the panels just start back and we glimpse the gecko. Stop point to check by trace (crest near (583, 32)).",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "vehicle": "omega",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "playerChoice": {
+    "vehicleKind": "omega",
+    "bodyColor": "#e67e22",
+    "accentColor": "#1b1b1b"
+  },
+  "timeOfDay": 3.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 8.0,
+  "preroll": 3,
+  "quality": 5,
+  "motionBlur": false,
+  "axes": [
+    {
+      "at": 0,
+      "y": 0.4
+    },
+    {
+      "at": 4.2,
+      "y": 0.4
+    },
+    {
+      "at": 4.8,
+      "y": 0.0
+    },
+    {
+      "at": 10.0,
+      "y": 0.0
+    }
+  ],
+  "input": [
+    {
+      "at": 4.8,
+      "code": "ShiftLeft",
+      "down": true
+    },
+    {
+      "at": 7.2,
+      "code": "ShiftLeft",
+      "down": false
+    },
+    {
+      "at": 9.4,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 9.5,
+      "code": "Space",
+      "down": false
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            535,
+            62
+          ],
+          "face": [
+            652,
+            -8
+          ],
+          "speed": 9
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "safety": {
+      "ground": true,
+      "liquid": true,
+      "clearance": 0.8
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 566,
+          "z": 80,
+          "up": 2.2
+        },
+        "aim": [
+          0,
+          1.0,
+          0
+        ],
+        "fov": 44,
+        "ease": "inOut"
+      },
+      {
+        "t": 6.5,
+        "position": {
+          "x": 569,
+          "z": 79,
+          "up": 2.4
+        },
+        "aim": [
+          0,
+          1.1,
+          0
+        ],
+        "fov": 40,
+        "ease": "inOut"
+      },
+      {
+        "t": 10.0,
+        "position": {
+          "x": 571,
+          "z": 78,
+          "up": 2.6
+        },
+        "aim": [
+          0,
+          1.4,
+          0
+        ],
+        "fov": 20
+      }
+    ]
+  },
+  "lead": 2.0
+}

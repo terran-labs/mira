@@ -1,0 +1,92 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-25-aurora",
+  "about": "Set 1 aurora couplet: 'Auroras up above you and the wildflowers below / Quiet little planet, taking it all slow'. Night on alpine 7: a slow push-in over the wildflowers toward a buggy with its headlights lit, aurora curtains overhead. Turned south so no space base is in frame. Beta v26.12.1012.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "aurora": "1",
+      "comet": "1",
+      "weather": "0"
+    },
+    "params": {
+      "sky.auroraActivity": 1,
+      "weather.auroraFrequency": 1,
+      "weather.cometFrequency": 1,
+      "bots.tagBeams": false,
+      "post.volumetricFogDensity": 0,
+      "weather.fogDensity": 4e-05
+    }
+  },
+  "timeOfDay": 3.0,
+  "duration": 15.0,
+  "camera": {
+    "type": "free",
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": -442,
+          "z": -517,
+          "up": 0.7
+        },
+        "target": [
+          -456,
+          36,
+          -600
+        ],
+        "fov": 52,
+        "ease": "inOut"
+      },
+      {
+        "t": 15,
+        "position": {
+          "x": -437,
+          "z": -528,
+          "up": 0.6
+        },
+        "target": [
+          -455,
+          34,
+          -598
+        ],
+        "fov": 48
+      }
+    ]
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 15.0,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            -448,
+            -560
+          ],
+          "face": [
+            -480,
+            -560
+          ],
+          "speed": 0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "stay"
+      }
+    ]
+  },
+  "channel": "beta"
+}
