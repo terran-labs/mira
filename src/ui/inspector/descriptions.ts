@@ -6,6 +6,8 @@
 export const DESCRIPTIONS: Record<string, string> = {
   'net.shareLocation': 'Other players see your state or region and country, never closer. Off, they see only your kind of device.',
   'help.tips': 'Short tips right of the minimap for the vehicle you are in. Each goes once you have used its keys, and this device remembers. Show tips again brings them all back.',
+  'sky.milkyWay': 'How bright the Milky Way is across the sky: on the ground at night, at altitude and from orbit. 0 hides it, 1 is its full original glow. The stars stay either way.',
+  'sky.milkyWayAltitude': 'How much brighter the Milky Way grows as you climb out of the air. 1 is the full rise, about four times brighter above the clouds than on the ground; 0 keeps it as dim as it is from the ground at every height.',
   'world.seed': 'The number the whole planet grows from. The same seed and settings always make the same world, on every device.',
   'world.gravity': 'How hard the planet pulls. Lower it and vehicles float over jumps; raise it and they hug the ground.',
   'world.lavaAltitude': 'How high the sea stands. Raise it and the coast floods; lower it and more land appears.',
