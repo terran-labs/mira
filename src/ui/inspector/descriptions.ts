@@ -65,4 +65,10 @@ export const DESCRIPTIONS: Record<string, string> = {
   'hud.glass': 'Choose Liquid or Flat for the interface.',
   'hud.mode': 'Full shows the panels. Driving shows only what you see with the mouse captured. Hidden shows nothing but the world, for pictures. I cycles them; Esc returns to Full.',
   'hud.units': 'Metric shows speed in km/h and heights and distances in metres (the default); imperial shows mph and feet.',
+  // Clouds seen from altitude (issue 646).
+  'post.cloudLayerApproach': 'How gradually the high streaky cloud layers fade away as you fly toward them, in metres. They are gone at their own height and whole this far above or below it, the same going up and coming down, so they never snap in or out.',
+  'post.cloudFromGround': 'How visible all the clouds are while you are low, near the ground. 1 is the normal look; lower makes the sky clearer, higher makes cloud denser.',
+  'post.cloudFromSpace': 'How visible all the clouds are from high up and from orbit. 1 is the normal look. It takes over smoothly as you climb past the highest cloud layer.',
+  'post.cloudSunriseGlow': 'How brightly clouds light up toward a low sun at sunrise and sunset, the warm glow and silver edges you see looking into the sun through cloud. 1 is the normal look, up to 3 for a stronger glow. Clouds under a high sun are unchanged.',
+  'post.cloudLimbRing': 'From high up and from orbit: how much of the low cloud stands round the planet\'s edge as a ring. 0 fades it out at the edge; 1 keeps the whole ring, the look from 10 December.',
 }

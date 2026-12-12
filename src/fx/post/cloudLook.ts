@@ -444,3 +444,16 @@ export function layerSunlight(sun: Vec3, lift: number, p: SkyParams, strength: n
   }
   return out
 }
+
+/**
+ * The owner's sunrise glow (post.cloudSunriseGlow, issue 646): the gain on a cloud's forward-scattered
+ * sunlight for a sun at height `sunY` (the sine of its elevation). `glow` in full while the sun is within
+ * about 5 degrees of the horizon or below it, 1 once it is above about 20 degrees, smooth between. 1 at
+ * glow 1 whatever the sun.
+ */
+export function sunriseGlowGain(glow: number, sunY: number): number {
+  if (!Number.isFinite(glow) || glow === 1) return 1
+  const t = Math.min(1, Math.max(0, (sunY - 0.08) / (0.35 - 0.08)))
+  const low = 1 - t * t * (3 - 2 * t)
+  return 1 + (Math.max(0, glow) - 1) * low
+}
