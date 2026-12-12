@@ -24,6 +24,11 @@ import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { roleOf } from '../../src/vehicles/skins/showroom'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { harness } from './harness'
+import { treadPoints, treadReach } from '../../src/vehicles/skins/treadReach'
+import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
+import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
+import { OmegaWheels } from '../../src/vehicles/omega/omegaWheels'
+import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -114,6 +119,60 @@ describe('drawn tyres stand on the drawn ground (issue 592)', () => {
         expect(Number.isFinite(low[i]), `${build.name} wheel ${i} draws no tyre`).toBe(true)
         expect(Math.abs(low[i]), `${build.name} wheel ${i}, steer ${steer}, rolled ${roll} steps: ${(low[i] * 1000).toFixed(1)} mm`).toBeLessThan(.001)
       }
+    }
+  })
+})
+
+/**
+ * Seating walks only each tyre's extreme points (treadPoints), not every vertex. The bug this
+ * catches: a reduction that drops a point the tyre stands on, drawing it sunk into the ground.
+ * Checked on the stock tyres the game mounts, against the full walk, over the tilts, spins, steers
+ * and sizes seating meets.
+ */
+describe('a tyre reduced to its contact points reaches as far as the whole tyre (issue 592)', () => {
+  const full = (geometry: THREE.BufferGeometry) => {
+    const p = geometry.attributes.position, out = new Float32Array(p.count * 3)
+    for (let i = 0; i < p.count; i++) { out[i * 3] = p.getX(i); out[i * 3 + 1] = p.getY(i); out[i * 3 + 2] = p.getZ(i) }
+    return out
+  }
+  const check = (name: string, geometry: THREE.BufferGeometry) => {
+    const all = full(geometry), few = treadPoints(geometry)
+    expect(few.length, `${name} keeps fewer points`).toBeLessThan(all.length)
+    let seed = 7
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    const n = new THREE.Vector3(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ')
+    let worst = 0
+    for (let k = 0; k < 3000; k++) {
+      // A support normal no more than 60 degrees from up (WheelRenderSupport.setPlane), any steer and spin, sizes 0.8 to 1.6.
+      const tilt = rand() * Math.PI / 3, around = rand() * Math.PI * 2
+      n.set(Math.sin(tilt) * Math.cos(around), Math.cos(tilt), Math.sin(tilt) * Math.sin(around))
+      const size = 0.8 + 0.8 * rand(), width = 0.8 + 0.8 * rand()
+      m.compose(new THREE.Vector3(), q.setFromEuler(e.set(rand() * Math.PI * 2, (rand() - 0.5) * 1.2, 0)), new THREE.Vector3(width, size, size))
+      worst = Math.max(worst, treadReach(all, n, m) - treadReach(few, n, m))
+    }
+    expect(worst, `${name}: ${(worst * 1000).toFixed(3)} mm short of the whole tyre`).toBeLessThan(1e-5)
+  }
+
+  it('Cyber stock tyres', async () => {
+    for (const config of [0, 1, 3]) {
+      const [, , wheels] = await loadCyberShape(config)
+      wheels!.updateMatrixWorld(true)
+      const inv = wheels!.matrixWorld.clone().invert()
+      wheels!.traverse(o => {
+        const mesh = o as THREE.Mesh
+        const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
+        if (mesh.isMesh && material?.name === 'CyberTyre') check(`cyber ${config} ${mesh.name}`, mesh.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld)))
+      })
+    }
+  })
+
+  it('Omega stock wheels as mounted', async () => {
+    for (const build of OMEGA_BUILDS.filter(b => b.gear !== 'tracks')) {
+      const [base, delta] = await loadOmegaShape(build.id)
+      const node = delta?.getObjectByName('omega-wheel') ?? base.getObjectByName('omega-wheel')
+      const gear = new OmegaWheels(build.gear, build.wheels.length)
+      gear.adoptGlb(node!, build.width, () => new THREE.MeshStandardMaterial())
+      for (const mesh of gear.meshes) check(`omega ${build.id} ${mesh.name}`, mesh.geometry)
     }
   })
 })

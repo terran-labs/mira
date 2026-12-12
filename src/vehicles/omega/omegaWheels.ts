@@ -147,6 +147,11 @@ export class OmegaWheels {
   /** True once the shared industrial track-pod GLB has replaced the headless fallback links. */
   get hasGlbPods(): boolean { return this.glbPods.length > 0 }
 
+  /** Find each wheel surface's contact points now, at mounting, not on the first seated frame. */
+  private warmTread(): void {
+    if (this.seatsTyres) for (const mesh of this.meshes) treadPoints(mesh.geometry)
+  }
+
   /** True when this running gear is tyres, which the vehicle seats on the drawn ground (issue 592). Track pods are not. */
   get seatsTyres(): boolean { return this.gear !== 'tracks' }
 
@@ -187,6 +192,7 @@ export class OmegaWheels {
       this.object.add(mesh)
     }
     for (let i = 0; i < count; i++) this.set(i, 0, 0, 0, 0, 0, 1, 1)
+    this.warmTread()
     this.commit()
   }
 
@@ -330,6 +336,7 @@ export class OmegaWheels {
       this.object.add(mesh)
     }
     this.mirrored = true
+    this.warmTread()
     for (let i = 0; i < this.count; i++) this.set(i, 0, 0, 0, 0, 0, 1, 1)
     this.commit()
   }

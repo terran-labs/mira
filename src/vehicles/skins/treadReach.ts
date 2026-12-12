@@ -1,4 +1,5 @@
-import type { BufferGeometry, Matrix4, Object3D, Vector3 } from 'three/webgpu'
+import { Vector3, type BufferGeometry, type Matrix4, type Object3D } from 'three/webgpu'
+import { ConvexHull } from 'three/addons/math/ConvexHull.js'
 
 /**
  * How far a drawn wheel reaches from its hub toward the ground, read from the wheel's own drawn
@@ -9,17 +10,30 @@ import type { BufferGeometry, Matrix4, Object3D, Vector3 } from 'three/webgpu'
 
 const POINTS = new WeakMap<BufferGeometry, Float32Array>()
 
-/** A geometry's vertex positions as a flat array, read once and kept for as long as the geometry lives. */
+/**
+ * The vertices of a drawn wheel that can touch a support plane: its convex hull's (issue 592). The
+ * farthest reach in any direction is always at a hull vertex, so this is exact, and a tyre of a few
+ * thousand vertices keeps a few hundred: seating walks those each draw instead of the whole mesh.
+ * Found once per geometry and kept for as long as it lives; geometries are shared, so every
+ * vehicle of a build pays once, when its wheels are mounted. Checked against the full walk in
+ * tests/vehicles2/wheel-seating.test.ts on the stock tyres.
+ */
 export function treadPoints(geometry: BufferGeometry): Float32Array {
   let points = POINTS.get(geometry)
   if (points) return points
   const position = geometry.attributes.position
-  points = new Float32Array(position.count * 3)
-  for (let i = 0; i < position.count; i++) {
-    points[i * 3] = position.getX(i)
-    points[i * 3 + 1] = position.getY(i)
-    points[i * 3 + 2] = position.getZ(i)
-  }
+  const all: Vector3[] = []
+  for (let i = 0; i < position.count; i++) all.push(new Vector3(position.getX(i), position.getY(i), position.getZ(i)))
+  const kept = new Set<Vector3>()
+  try {
+    for (const face of new ConvexHull().setFromPoints(all).faces) {
+      let edge = face.edge
+      do { kept.add(edge.head().point); edge = edge.next } while (edge !== face.edge)
+    }
+  } catch { /* A degenerate wheel (flat, or a line) has no hull: walk every vertex. */ }
+  const list = kept.size >= 4 ? [...kept] : all
+  points = new Float32Array(list.length * 3)
+  list.forEach((p, i) => { points![i * 3] = p.x; points![i * 3 + 1] = p.y; points![i * 3 + 2] = p.z })
   POINTS.set(geometry, points)
   return points
 }

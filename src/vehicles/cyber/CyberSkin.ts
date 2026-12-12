@@ -581,6 +581,7 @@ export class CyberSkin implements BuggySkin {
       }
     }
 
+    this.warmTread()
     this.mountLinkages()
     this.applyTyreScales()
     this.applyShowroomSafe()
@@ -628,9 +629,15 @@ export class CyberSkin implements BuggySkin {
         fallbackTrack: built.trackAnim,
       })
     }
+    this.warmTread()
     this.mountLinkages()
     this.applyTyreScales()
     this.registerDetail()
+  }
+
+  /** Find each tyre's contact points now, at mounting, not on the first seated frame (issue 592). */
+  private warmTread(): void {
+    for (const h of this.wheelHandles) for (const mesh of h.tyres ?? []) treadPoints(mesh.geometry)
   }
 
   /** The drawn hub's rest height over the drawing's ground (cyber_build.py BUILDS `hub`). */

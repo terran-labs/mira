@@ -994,8 +994,9 @@ export class Omega extends Vehicle {
   override seatsDrawnTyres(): boolean { return this.gear.seatsTyres }
 
   prepareWorldDraw(): void {
-    // Every build whose running gear is tyres, its middle axle included (issue 592); track pods are not seated.
-    if (!this.gear.seatsTyres || !this.object.visible || this.object.userData.materializing ||
+    // Every build whose running gear is tyres, its middle axle included (issue 592); track pods are
+    // not seated. Only at full detail: the farther levels hide the wheels (`gear.object`).
+    if (!this.gear.seatsTyres || this.level !== 0 || !this.object.visible || this.object.userData.materializing ||
         !this.load.some(load => load > 0)) return
     this.wheelRenderSupport.setFrame(this.object)
     this.placeWheels(this.wheelAlpha, this.wheelRenderSupport)
