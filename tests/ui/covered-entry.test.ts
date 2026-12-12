@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Mesh, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { coverPose } from '../../src/core/coveredFleet'
 import { guardDevice } from '../../src/core/deviceLoss'
 import { params } from '../../shared/params'
 import { QualityController, vehicleShading } from '../../src/core/quality'
@@ -384,6 +385,63 @@ it('ends covered entry and reports one loss when its pending pipelines reject', 
   expect(shell.closeMenu).toHaveBeenCalledOnce()
   expect(errors).not.toHaveBeenCalled()
   expect(warnings.mock.calls.filter(([line]) => String(line).includes('outstanding render pipelines'))).toHaveLength(1)
+})
+
+it.each(['complete', 'missing', 'throw', 'preset'])('covers both Jet gear states and the other bot before reveal (%s)', async outcome => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  if (outcome === 'throw') vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const scene = new Scene(), jet = new Mesh(), buggy = new Mesh(), gear = new MeshBasicMaterial()
+  const original = jet.material
+  const poses = [['up', jet, original], ['down', jet, gear], ['buggy', buggy, buggy.material]] as const
+  const confirmed = new Set<string>(), individual = new Set<string>()
+  let grouped = false, leaked = false
+  const bots: System = {
+    drawReliefFleet() {},
+    async warmClimbLooks(warm) {
+      leaked ||= scene.children.length !== 0 || jet.material !== original
+      for (const [key, actor, material] of poses) {
+        coverPose(warm, key, actor, draw => {
+          const saved = actor.material
+          actor.material = material
+          scene.add(actor)
+          try { draw(undefined, actor, key) }
+          finally { actor.removeFromParent(); actor.material = saved }
+        })
+      }
+    },
+  }
+  const stats = { render: { drawCalls: 0 } }
+  const backend = { parallel: true, createRenderPipeline() {}, draw(row: { key: string }, info: typeof stats) {
+    if (outcome === 'missing' && row.key === 'buggy') return
+    confirmed.add(row.key)
+    info.render.drawCalls++
+  } }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } }, render() {
+    if (scene.children.length > 1) {
+      grouped = true
+      if (outcome === 'throw') throw new Error('interrupted bot draw')
+    }
+    for (const [key, object, material] of poses) {
+      if (object.parent !== scene || object.material !== material) continue
+      if (scene.children.length === 1) individual.add(key)
+      const row = { key, scene, object, material, geometry: object.geometry, pipeline: {} }
+      backend.draw(row, stats)
+    }
+  } }
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene, renderer, systems: [bots],
+    quality: { governor: { level: 2 }, settleCoveredPostBudget() {}, takePixelRatio() {} },
+  })
+  const shading = outcome !== 'preset'
+  const change = game.prepareManualQuality(() => {}, new AbortController().signal, undefined, false, shading ? vi.fn() : undefined)
+  await vi.advanceTimersByTimeAsync(30)
+  await change
+  expect(grouped).toBe(shading)
+  expect(outcome === 'complete' ? confirmed : individual).toEqual(new Set(poses.map(([key]) => key)))
+  expect(leaked).toBe(false)
+  expect(scene.children).toEqual([])
+  expect(jet.material).toBe(original)
 })
 
 it.each(['dispose', 'deadline'])('releases a cold manual change on %s and prevents a late draw', async reason => {

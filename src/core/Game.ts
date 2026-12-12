@@ -1295,7 +1295,7 @@ export class Game {
         await frame()
         await frame() // Let normal system updates adopt the new geometry and effects.
         stop.signal.throwIfAborted()
-        await this.warmVisibleQuality(stop.signal, progress, prepareGlass)
+        await this.warmVisibleQuality(stop.signal, progress, prepareGlass, !!onShadingTimeout)
         if (this.quality.governor.level === this.incompleteEntryLevel) this.incompleteEntryLevel = undefined
       }
       // MANUAL_PREPARE_SOFT_MS is a point to tell the player it is taking a while, not a cut-off:
@@ -1329,7 +1329,8 @@ export class Game {
     }
   }
 
-  private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean): Promise<void> {
+  private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean,
+    shadingOnly: boolean): Promise<void> {
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const submit = () => {
       signal.throwIfAborted()
@@ -1387,6 +1388,22 @@ export class Game {
     for (const system of this.systems) {
       if (!system.warmClimbLooks) continue
       progress('Preparing vehicles')
+      // Only the bot reserve owns drawReliefFleet. Stage its full manual sweep and
+      // confirm each pose with a fresh set for the selected shading tier.
+      if (shadingOnly && batch && system.drawReliefFleet) {
+        try {
+          const complete = await warmCoveredFleet(warm => system.warmClimbLooks!(warm), new Set(), batch,
+            async () => signal.throwIfAborted(), work => work, submit, () => undefined)
+          signal.throwIfAborted()
+          if (complete) continue
+        } catch (error) {
+          signal.throwIfAborted()
+          console.warn('Grouped bot preparation failed, preparing individual poses', error)
+          await batch.ready()
+          signal.throwIfAborted()
+        }
+        // A missing owner or failed group must still get the ordinary individual draws.
+      }
       await system.warmClimbLooks({
         draw: () => { if (batch) batch.run(true, submit); else submit() },
         yieldFrame: async () => { if (!batch) await frame(); signal.throwIfAborted() },
