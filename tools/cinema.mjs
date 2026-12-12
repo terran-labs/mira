@@ -30,6 +30,8 @@
  *   --film      the film look: Ultra with its ranges and steps raised to the registry's maxima
  *               (FILM_PARAMS in tools/lib/cinema-scene.mjs); the scene's own params still win
  *   --no-stills skip the review still and contact sheet written beside every film
+ *   --allow-start-fault  keep the exit status 0 when the start-state check finds a fault (the
+ *               record and console still say START-STATE FAULT; tools/lib/cinema-start.mjs)
  *   --no-blur   one draw a frame, whatever the scene says about motion blur
  *   --subframes N   sub-frames a frame for motion blur (overrides the scene)
  *   --frames N  record only the first N frames
@@ -73,6 +75,7 @@ import { parseArgs } from './lib/showcase-scenes.mjs'
 import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
 // Takes (issue 619): record every capture's vehicles, replay one with another camera.
 import { drawnDifference, readTake, replayScene, writeTake } from './lib/cinema-take.mjs'
+import { judgeStart, sampleStart, startLines } from './lib/cinema-start.mjs'
 import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, clockRateAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 import { LENS_MIN_SUBFRAMES, apertureSamples, blendFocus, lensAt, lensCleanliness, subjectBoxes } from './lib/cinema-lens.mjs'
 import { DEFAULT_SEGMENT_FRAMES, findUnchanged, joinParts, openParts, partWriter, shotIdentity } from './lib/cinema-parts.mjs' // issue 619 item 9
@@ -134,7 +137,7 @@ function within(promise, ms, what) {
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'replay', 'no-take', 'matte', 'no-lens', 'force', 'segment', 'check'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'replay', 'no-take', 'matte', 'no-lens', 'force', 'segment', 'check', 'allow-start-fault'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
@@ -427,6 +430,8 @@ async function recordShot({ frames, steps, sink, every, trace, clocks, lead, fps
     socket.send(pixels)
   })
   let sending = null
+  // The start-state check (tools/lib/cinema-start.mjs): every vehicle on each of the first second's frames.
+  const startSamples = []
   // Issue 619: the lens for each sub-frame, the subjects for the matte and the matte's own socket.
   const V = s.game.camera.position.constructor
   const subjectOf = (who) => who === 'player' ? s.player?.object : s.bots.vehicles[who]?.object
@@ -485,6 +490,7 @@ async function recordShot({ frames, steps, sink, every, trace, clocks, lead, fps
       }
       // Take (issue 619): where every vehicle is drawn in this frame, for comparing runs.
       c.takeSample?.()
+      if (index < fps) startSamples.push(window.__cinemaSampleStart(s))
       if (skipping) continue // issue 619 item 9
       const b = wall()
       if (device) await device.queue.onSubmittedWorkDone()
@@ -508,7 +514,7 @@ async function recordShot({ frames, steps, sink, every, trace, clocks, lead, fps
     socket.close()
     matteSocket?.close()
   }
-  return { width: s.game.canvas.width, height: s.game.canvas.height, phases }
+  return { width: s.game.canvas.width, height: s.game.canvas.height, phases, startSamples }
 }
 /* eslint-enable no-undef */
 
@@ -634,7 +640,7 @@ try {
 
   // The analogue controls' functions, by their source, so the page runs exactly what cinema-scene.mjs tests.
   // Installed before the shot begins: a scene lead applies them inside the preroll.
-  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}; window.__cinemaClockRateAt = ${clockRateAt}`), 30000, 'Installing the analogue controls, the lens and the clocks')
+  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}; window.__cinemaClockRateAt = ${clockRateAt}; window.__cinemaSampleStart = ${sampleStart}`), 30000, 'Installing the analogue controls, the lens and the clocks')
   const prerollStart = Date.now()
   // Take (issue 619): what a recorded take keeps to be replayed later, or the take to replay.
   const take = replayTake ? { replay: replayTake, meta: null }
@@ -715,6 +721,12 @@ try {
       log(`replay: ${r.played} of ${r.steps} steps played (${r.before} held before the take, ${r.after} after it), ${r.bodies} bodies and ${r.inputs} controls set, ${r.keyframes} keyframes (${r.leavesSet} values set, ${r.leavesSkipped} not), ${r.buildMismatches} build mismatches${r.mismatchExamples.length ? ` (${r.mismatchExamples.join('; ')})` : ''}, clock offset ${r.clockOffset} s, ${r.clockMismatches} clock mismatches`)
     }
   }
+  // The start-state check (AGENTS.md, "Filming principle: vehicles are already living in the
+  // scene"): the first second of every vehicle, judged, with the numbers printed pass or fail.
+  const startState = judgeStart(shotResult.startSamples ?? [], scene.allowStart)
+  record.startState = startState
+  for (const line of startLines(startState)) log(line)
+  if (!startState.ok) log(options['allow-start-fault'] ? 'START-STATE FAULT allowed by --allow-start-fault' : 'START-STATE FAULT: the film and its record are written; the run exits 2 (--allow-start-fault to keep 0)')
   record.captureEnded = await page.evaluate(() => { window.mira.capture.end(); return window.mira.capture.ended ?? null })
   record.bytes = (await stat(output)).size
   if (!options['no-stills']) record.stills = await reviewStills(output, baseName, scene.frames / scene.fps)
@@ -736,6 +748,7 @@ try {
     const moved = drawnDifference(JSON.parse(await readFile(resolve(options.compare), 'utf8')).drawn, record.drawn)
     if (moved) log(`drawn vehicles against ${options.compare}: largest difference ${moved.max.toFixed(6)} m (${moved.key}, frame ${moved.frame}) over ${moved.frames} frames of ${moved.keys.join(', ')}`)
   }
+  if (!startState.ok && !options['allow-start-fault']) process.exitCode = 2
 } catch (error) {
   // No half-written film is left behind: ffmpeg stopped and waited for, then its file removed.
   if (ffmpeg) {

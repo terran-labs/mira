@@ -225,6 +225,25 @@ A shot runs on two clocks (issue 619), each a rate per second of film: a number,
 - The older `timeScale` keys still work, linear as before, with the camera on world time. Give one
   or the other, not both.
 
+## Start-state check (every take)
+
+The owner's rule (AGENTS.md, "Filming principle: vehicles are already living in the scene"): no
+vehicle may spawn, settle onto its suspension, rock, light its lamps, open its throttle or start
+from rest in the first second of recorded frames. The capture tool checks every take
+(`tools/lib/cinema-start.mjs`): on each of the first `fps` frames it samples every vehicle's
+height, vertical speed, speed, pitch and roll, throttle and lamp brightness. A vehicle averaging
+under 0.5 m/s is parked and must not travel more than 0.02 m up and down, move vertically faster
+than 0.05 m/s, pitch or roll through more than 0.5 degrees, or change its lamps by more than 5%.
+A moving vehicle must not start from rest (under 1 m/s on frame 0, over 3 m/s later) or open its
+throttle from idle (under 0.05 on frame 0, over 0.2 later). A vehicle that first appears after
+frame 0 is a spawn in view. Every run prints each vehicle's numbers, pass or fail, and keeps them
+in the record's `startState`. A fault prints `START-STATE FAULT` with the vehicle and its numbers,
+and the run exits 2 once the film and record are written (`--allow-start-fault` keeps 0). A shot
+that is about the start says so: `"allowStart": "the shot is the launch"`, `true`, or
+`{ "bot0": "reason" }` per vehicle; the faults stay in the record, marked allowed. The fix for a
+fault is a longer `lead` or preroll, so the vehicle is placed and under way before frame 0. The
+thresholds are first values (11 December 2026), to be tuned from real takes.
+
 ## Bot timeline (`bots`)
 
 ```json

@@ -47,6 +47,9 @@
  *                       "vehicleConfigs": { "omega": 1 } },   // optional: the player's saved vehicle
  *              // choice (localStorage mira.vehicle, src/ui/VehicleChoice.ts), written before the game
  *              // loads, exactly as a player's own saved choice would be; the game sanitises it
+ *     "allowStart": "the shot is the launch",   // optional: the shot is about a vehicle starting, so the
+ *              // start-state check (cinema-start.mjs) reports but does not fail it; true, a reason,
+ *              // or { "bot0": "reason" } per vehicle
  *     "channel": "beta",                   // optional: production (default) or beta, whose defaults
  *              // the game runs with (tools/cinema.mjs --channel overrides it)
  *     "film": true,                        // optional: the film look (FILM_PARAMS), Ultra with its
@@ -154,6 +157,8 @@ export function readScene(raw) {
   need(Array.isArray(input) && input.every((e) => isObject(e) && Number(e.at) >= 0 && typeof e.code === 'string' && typeof e.down === 'boolean'), 'input: [{ at, code, down }]')
   const axes = readAxes(raw.axes, need)
   need(raw.channel === undefined || raw.channel === 'production' || raw.channel === 'beta', 'channel: production or beta')
+  need(raw.allowStart === undefined || raw.allowStart === true || raw.allowStart === false || typeof raw.allowStart === 'string'
+    || (isObject(raw.allowStart) && Object.values(raw.allowStart).every((r) => r === true || typeof r === 'string')), 'allowStart: true, a reason, or { "<vehicle>": "reason" }')
   need(raw.playerChoice === undefined || (isObject(raw.playerChoice) && typeof raw.playerChoice.vehicleKind === 'string'), 'playerChoice: { vehicleKind, bodyColor?, accentColor?, vehicleConfigs? }')
   need(raw.start === undefined || (isObject(raw.start) && Number.isFinite(raw.start.x) && Number.isFinite(raw.start.z)), 'start: { x, z, heading?, clearance? }')
   need(raw.film === undefined || typeof raw.film === 'boolean', 'film: true or false')
@@ -175,7 +180,7 @@ export function readScene(raw) {
     name, width, height, openGate, crops: res ? crops(width, height, openGate) : null, fps, duration, preroll, quality, timeOfDay, dayLength, weather, epochMs, blur,
     world: typeof world === 'string' ? world : null,
     planet: raw.planet ?? worldObject.planet ?? null, seed: raw.seed ?? worldObject.seed ?? null, vehicle: raw.vehicle ?? worldObject.vehicle ?? null,
-    random: raw.random ?? name, start: raw.start ?? null, input: [...input].sort((a, b) => a.at - b.at), axes, channel: raw.channel ?? null, playerChoice: raw.playerChoice ?? null,
+    random: raw.random ?? name, start: raw.start ?? null, input: [...input].sort((a, b) => a.at - b.at), axes, channel: raw.channel ?? null, playerChoice: raw.playerChoice ?? null, allowStart: raw.allowStart ?? null,
     film: raw.film === true,
     params: { ...(raw.film === true ? FILM_PARAMS : {}), ...(worldObject.params ?? {}), ...(raw.params ?? {}) }, query: { ...(worldObject.query ?? {}), ...(raw.query ?? {}) },
     camera: raw.camera ?? null, bots: raw.bots ?? null,
