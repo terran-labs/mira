@@ -191,7 +191,7 @@ if Z4:
             b_ = body(i); n_ = nose(b_[3:7]); tot += sum(b_[10 + c] * n_[c] for c in range(3)) * DT
         return math.degrees(tot)
     gC = game(CORK)
-    tt = CORK
+    tt = round(CORK + 0.125, 6)   # the [gC, 0] key below is the corkscrew start; never two keys at one time
     while tt <= END + 1e-6:
         g = game(tt); u = min(max((tt - CORK) / 0.8, 0), 1); w = u * u * (3 - 2 * u)
         ROLLK.append([round(g, 3), round(ROLL_SIGN * RATIO * w * cumroll(gC, g), 2)])
