@@ -16,7 +16,7 @@
  */
 import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
-  Fn, If, abs, acos, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionWorld, renderGroup, select, sin,
+  Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionWorld, renderGroup, select, sin,
   smoothstep, sqrt, uniform, uniformArray, vec2, vec3, vec4, length,
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
@@ -398,10 +398,14 @@ class TerminatorSunLightNode extends DirectionalLightNode {
         // direction is the camera's too. Choosing sun or night by this place's softened height there set
         // the camera's moonlight along the sun's direction for a band of the dusk, then turned it in one
         // step (#415). Far round the planet each place keeps its own, as the clouds' placeLight does.
-        If(terms.y.lessThan(0.5), () => {
+        // Issue 647: the direction moves from the place's own to the camera's by the same near weight
+        // the colour does. Switching it at a weight of 0.5, where the colour was still half the camera's
+        // light, cut a hard edge across any slope facing between the two directions.
+        If(terms.y.lessThan(0.9995), () => {
           const toward = select(terms.z.greaterThan(SUN_SET_HEIGHT), terminatorU.sun, terminatorU.night)
           // directionIn rotates a unit vector and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
-          out.assign((cameraViewMatrix as N).mul(vec4(directionIn(termFrame, toward), 0)).xyz)
+          const own = (cameraViewMatrix as N).mul(vec4(directionIn(termFrame, toward), 0)).xyz
+          out.assign(normalize(mix(own, out, terms.y)))
         })
       })
       return out
