@@ -48,11 +48,21 @@ import {defineParam} from '../../../shared/params'
  * so nothing appears at full brightness. The jet's trail starts above TRAIL_START m/s and
  * stops below TRAIL_STOP: the gap keeps it from chattering at one speed.
  */
-const TRAIL_START=22,TRAIL_STOP=18,TRAIL_INTERVAL=.04,TRAIL_WIDTH=.1,TRAIL_LIFE=.8,TRAIL_ALPHA=.22
+const TRAIL_START=22,TRAIL_STOP=18,TRAIL_INTERVAL=.04,TRAIL_WIDTH=.1,TRAIL_ALPHA=.22
 /** Seconds over which a newly laid stretch of trail eases in from nothing. */
 const TRAIL_TIP_FADE=.06
-/** Trails share one ring; enough for every vehicle in a crowded room to trail at once. */
-const TRAIL_CAPACITY=2048
+/**
+ * How long a stretch of wingtip trail lasts, seconds (issue 650). 0.8 is the look as shipped; a
+ * rolling jet with a longer life leaves a spiral off each tip instead of a short swoosh.
+ */
+export const trailLife=defineParam<number>({id:'fx.trailLife',label:'Wingtip trail length (s)',group:'Effects',scope:'client',default:.8,min:.2,max:4,step:.1})
+/**
+ * Trails share one ring; enough for every vehicle in a crowded room to trail at once at the
+ * longest life. A full ring refuses a new quad at the wingtip (keepLive), so the ring grows with
+ * the slider's top end: 2,048 quads held 0.8 s of trail for about 50 vehicles, and this holds
+ * trailLife's maximum for as many. Expired quads draw nothing, so a short life costs no more fill.
+ */
+const TRAIL_CAPACITY=Math.ceil(2048*(trailLife.def.max??4)/.8)
 export const trailFadeIn=defineParam<number>({id:'fx.trailFadeIn',label:'Wingtip trail fade in (s)',group:'Effects',scope:'client',default:.3,min:0,max:2,step:.05})
 
 const greenPlasma=plasmaSprite(false),redPlasma=plasmaSprite(true)
@@ -374,6 +384,8 @@ class EffectWorld implements System {
     const clock=this.clock;this.dust.clock.value=clock;this.energy.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
     this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value;this.marks.shoulder.value=tyreMarkShoulder.value;this.marks.wallShade.value=tyreMarkWallShade.value
+    // The trail ring in use grows with the trail's life, so the shipped 0.8 s draws what it always did (issue 650).
+    this.trails.setSpan(2048*trailLife.value/.8)
     this.marks.expire();this.trails.expire()
     const drawDist = qualityBudget().drawDistance
     const drawDistSq = drawDist * drawDist
@@ -1108,7 +1120,7 @@ class VehicleEffects {
         }else{const t=MK2_FITTINGS.wingTips[i];this.point(t.x,t.y,t.z,tip)}
         // Laid where the bent ribbon meets the rigidly drawn wingtip at any height (issue 528).
         trailAnchor(p,tip,trailInvR)
-        if(this.hasTip[i])this.tipQuad[i]=w.trails.trail(prev,this.tipBorn[i],this.tipAlpha[i],tip,alpha,trailWidthAt(TRAIL_WIDTH,tip.y,trailInvR),TRAIL_LIFE,trailColor,this.tipQuad[i])
+        if(this.hasTip[i])this.tipQuad[i]=w.trails.trail(prev,this.tipBorn[i],this.tipAlpha[i],tip,alpha,trailWidthAt(TRAIL_WIDTH,tip.y,trailInvR),trailLife.value,trailColor,this.tipQuad[i])
         if(lay||!this.hasTip[i]){prev.copy(tip);this.tipBorn[i]=w.clock;this.tipAlpha[i]=alpha;this.tipQuad[i]=-1;this.hasTip[i]=true}
       }
     }else this.stopTrails()
