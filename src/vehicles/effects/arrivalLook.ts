@@ -150,9 +150,10 @@ export class ArrivalMaterials {
   readonly flash: T.MeshBasicNodeMaterial
   readonly beam: T.MeshBasicNodeMaterial
   readonly ghost: T.MeshBasicNodeMaterial
-  constructor() {
+
+  private static uniforms(): Uniforms {
     const read = (object: T.Object3D | null | undefined) => object?.userData?.arrival as ArrivalState | undefined
-    this.u = {
+    return {
       progress: uniform(0).onObjectUpdate(({ object }) => read(object)?.progress ?? 0),
       release: uniform(0).onObjectUpdate(({ object }) => read(object)?.release ?? 0),
       strength: uniform(1).onObjectUpdate(({ object }) => read(object)?.strength ?? 1),
@@ -164,6 +165,15 @@ export class ArrivalMaterials {
       accent: uniform(DEFAULT_ACCENT).onObjectUpdate(({ object }) => read(object)?.accent ?? DEFAULT_ACCENT),
       body: uniform(DEFAULT_BODY).onObjectUpdate(({ object }) => read(object)?.body ?? DEFAULT_BODY),
     }
+  }
+
+  /** A ride look needs its own silhouette without the ground, flash and beam graphs. */
+  static createGhost(): T.MeshBasicNodeMaterial {
+    return ghostMaterial(ArrivalMaterials.uniforms())
+  }
+
+  constructor() {
+    this.u = ArrivalMaterials.uniforms()
     this.ground = groundMaterial(this.u)
     this.flash = flashMaterial(this.u)
     this.beam = beamMaterial(this.u)

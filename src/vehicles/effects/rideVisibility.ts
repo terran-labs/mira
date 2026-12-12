@@ -70,7 +70,7 @@ export class RideVehicleLook {
     xrayFront: new T.Vector2(), far: 0, flashStrength: 0,
     accent: new T.Color(), body: new T.Color(),
   }
-  private materials?: ArrivalMaterials
+  private ghostMaterial?: T.MeshBasicNodeMaterial
   private target?: RideTarget
   private applied = false
 
@@ -118,11 +118,11 @@ export class RideVehicleLook {
     const entries = Array.isArray(original) ? original : [original]
     let ghost: T.Mesh | undefined
     if (entries.some(m => m.visible && !m.transparent)) {
-      if (!this.materials) {
-        this.materials = new ArrivalMaterials()
-        applyCurve(this.materials.ghost)
+      if (!this.ghostMaterial) {
+        this.ghostMaterial = ArrivalMaterials.createGhost()
+        applyCurve(this.ghostMaterial)
       }
-      ghost = arrivalSilhouette(source, this.materials.ghost)
+      ghost = arrivalSilhouette(source, this.ghostMaterial)
       // The shared ghost shader reads object-local look state, just as it does during arrivals.
       ghost.userData.arrival = this.state
       ghost.userData.arrivalGhost = true
@@ -247,6 +247,6 @@ export class RideVehicleLook {
 
   dispose(): void {
     this.select(undefined)
-    this.materials?.dispose()
+    this.ghostMaterial?.dispose()
   }
 }
