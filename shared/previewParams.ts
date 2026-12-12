@@ -198,6 +198,14 @@ export const skyUpperDaylightTo = defineParam<number>({
   default: 0.8, min: 0.3, max: 0.99, step: 0.01,
 })
 /**
+ * How much of the sun's own colour grade, warm at sunrise and sunset, the sky keeps under the upper
+ * air's daylight hold (issue 649). 1 is the sun's own; 0 the above-the-air grade the sky had before.
+ */
+export const skyUpperDaylightSunrise = defineParam<number>({
+  id: 'sky.upperDaylightSunrise', label: 'Blue day sky: keeps the sunrise colour', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.01,
+})
+/**
  * The day's stars under the upper-air hold (issue 645) follow the light the hold adds to the zenith,
  * as a share of the ground's zenith light: all back at or below `From`, hidden at or above `To`.
  */

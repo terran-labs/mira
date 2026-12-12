@@ -211,7 +211,7 @@ export class SkyViewLut {
     const sd = this.inputs.sunDirection.value
     const gt = this.inputs.glowTint.value
     const dt = this.inputs.duskTint.value
-    const gradeH = terminatorLive.on > 0 ? terminatorLive.gradeHeight : sd.y
+    const gradeH = terminatorLive.on > 0 ? terminatorLive.skyGradeHeight : sd.y
     const d = atmoLive.dust
     s[0] = atmoLive.radius
     s[1] = atmoLive.height
