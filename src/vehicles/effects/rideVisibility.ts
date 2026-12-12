@@ -180,17 +180,27 @@ export class RideVehicleLook {
       // the covered stand-in only. The actual X-ray silhouette never casts a shadow.
       const { source, warm } = part
       if (restore) {
-        const instance = source as T.InstancedMesh
-        if (instance.isInstancedMesh) {
-          const standIn = warm as T.InstancedMesh
-          standIn.count = instance.count
-          if (part.ghost) (part.ghost as T.InstancedMesh).count = instance.count
+        if (source instanceof T.InstancedMesh) {
+          for (const copy of [warm, part.ghost]) {
+            if (!(copy instanceof T.InstancedMesh) || copy.count === source.count) continue
+            const count = copy.count
+            restore.push(() => { copy.count = count })
+            copy.count = source.count
+          }
         }
         const { receiveShadow, castShadow } = warm
-        restore.push(() => { warm.receiveShadow = receiveShadow; warm.castShadow = castShadow })
+        const mask = warm.layers.mask
+        restore.push(() => {
+          warm.layers.mask = mask
+          warm.receiveShadow = receiveShadow
+          warm.castShadow = castShadow
+        })
+        // Match the layers the solid fade will use. Only ride's own X-ray hide
+        // has a saved mask, and a newer external selection takes precedence.
+        warm.layers.mask = source.layers.mask === 0 && part.solidLayers !== undefined
+          ? part.solidLayers : source.layers.mask
         warm.receiveShadow = source.receiveShadow
-        // A masked source must not gain a caster through its visible child.
-        warm.castShadow = source.castShadow && source.layers.mask === warm.layers.mask
+        warm.castShadow = source.castShadow
       }
       yield warm
       if (part.ghost) yield part.ghost
