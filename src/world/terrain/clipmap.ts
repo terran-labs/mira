@@ -1,8 +1,7 @@
 import * as T from 'three/webgpu'
 import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxStep } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
-import { clipmapSpacing, microDisplacement, microDisplacementScale, skyPlanetaryAtmo, terrainCavityAO } from '../../../shared/previewParams'
-import { horizonState, lowestHeight } from '../curve'
+import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO } from '../../../shared/previewParams'
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
 import { bicubicElevation } from './bicubic'
@@ -12,7 +11,6 @@ import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
 import { HeightSampler } from './sampler'
-import { orbitalRimBlend, orbitalRimFloor, orbitalRimHeight } from './orbitalRim'
 
 const CELL_OFFSETS = [0, -1, 1] as const
 
@@ -85,20 +83,11 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.finest.value = finest
     field.microGain.value = finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0
     field.sea.value = seaLevel()
-    const half = data.size / 2
-    const planetRadius = horizonState().R
-    const rim = skyPlanetaryAtmo.value > 0 ? orbitalRimBlend(camera.y, planetRadius, half) : 0
-    field.orbitalRim.value.x = rim
-    if (rim > 0) {
-      const dry = (data.settings?.dry ?? 0) > 0
-      field.orbitalRim.value.y = orbitalRimFloor(dry, dry ? lowestHeight(data.heights) : 0,
-        field.sea.value, camera.y, planetRadius, half, data.cell)
-    }
     field.setCavity(terrainCavityAO.value > 0.5)
     group.userData.radius = radius
     group.userData.maxStep = cap
     group.userData.morphStart = cutover.start
-    const ranges = lattice.rings.get(radius)!
+    const half = data.size / 2, ranges = lattice.rings.get(radius)!
     const previous = drawnCount
     drawnCount = ringCount = apronStep = 0
     for (let step = finest; ; step *= 2) {
@@ -186,9 +175,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
         }
       }
     }
-    const rim = field.orbitalRim.value
-    out.y = rim.x > 0 ? orbitalRimHeight(y,
-      Math.max(Math.abs(out.x - eye.x), Math.abs(out.z - eye.y)), halfTile, rim.x, rim.y) : y
+    out.y = y
   }
   const triHeight = (
     p: { x: number; y: number; z: number }, q: { x: number; y: number; z: number }, r: { x: number; y: number; z: number },
