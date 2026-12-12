@@ -1,0 +1,200 @@
+{
+  "name": "w50-10e-jets-display",
+  "about": "Jets (owner: longer in feel, tight formation, one jet passing right by the lens on 'borrowed', display-team passes and breaks, bright midday sun, not pale): the friends-cut 10b vee on archipelago 7, tightened to 10 m, the left wing passing 6 m from the lens at film 1.06 s, then a break 2.26 s in: leader climbs straight on, wings peel up and out. Local midday (timeOfDay 11.2 at x 110).",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "params": {
+    "bots.tagBeams": false,
+    "world.spaceBases": 0
+  },
+  "query": {
+    "weather": "0"
+  },
+  "timeOfDay": 11.2,
+  "dayLength": 0,
+  "resolution": "1920x1440",
+  "fps": 30,
+  "duration": 7.0,
+  "preroll": 2,
+  "lead": 2.0,
+  "quality": 5,
+  "motionBlur": false,
+  "matte": true,
+  "random": "w50-10e-jets-display",
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "safety": {
+      "liquid": true,
+      "ground": true,
+      "clearance": 1.5
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          110.0,
+          11.0,
+          272.0
+        ],
+        "aim": [
+          0,
+          0,
+          0
+        ],
+        "fov": 34
+      },
+      {
+        "t": 9.0,
+        "position": [
+          113.0,
+          11.6,
+          271.5
+        ],
+        "aim": [
+          0,
+          2,
+          0
+        ],
+        "fov": 30,
+        "ease": "inOut"
+      }
+    ]
+  },
+  "bots": {
+    "bots": 3,
+    "kinds": [
+      "jet",
+      "jet",
+      "jet"
+    ],
+    "end": 9.0,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2
+        ],
+        "place": [
+          {
+            "at": [
+              -14.640000000000015,
+              10.0,
+              256.0
+            ],
+            "heading": -90,
+            "speed": 44.0
+          },
+          {
+            "at": [
+              -24.640000000000015,
+              10.0,
+              266.0
+            ],
+            "heading": -90,
+            "speed": 44.0
+          },
+          {
+            "at": [
+              -24.640000000000015,
+              10.0,
+              246.0
+            ],
+            "heading": -90,
+            "speed": 44.0
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 44.0,
+        "altitude": 10.0,
+        "points": [
+          [
+            585.36,
+            10.0,
+            256.0
+          ]
+        ],
+        "clearance": 6,
+        "floor": "below"
+      },
+      {
+        "t": 0,
+        "bot": [
+          1,
+          2
+        ],
+        "do": "formation",
+        "leader": 0,
+        "shape": "vee",
+        "spacing": 10.0,
+        "clearance": 6,
+        "floor": "below"
+      },
+      {
+        "t": 4.26,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 50.0,
+        "altitude": 60,
+        "points": [
+          [
+            422.79999999999995,
+            60,
+            256.0
+          ]
+        ],
+        "clearance": 6,
+        "floor": "below"
+      },
+      {
+        "t": 4.26,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 50.0,
+        "altitude": 50,
+        "points": [
+          [
+            322.79999999999995,
+            30,
+            346.0
+          ],
+          [
+            432.79999999999995,
+            50,
+            476.0
+          ]
+        ],
+        "clearance": 6,
+        "floor": "below"
+      },
+      {
+        "t": 4.26,
+        "bot": 2,
+        "do": "waypoints",
+        "speed": 50.0,
+        "altitude": 50,
+        "points": [
+          [
+            322.79999999999995,
+            30,
+            166.0
+          ],
+          [
+            432.79999999999995,
+            50,
+            36.0
+          ]
+        ],
+        "clearance": 6,
+        "floor": "below"
+      }
+    ]
+  }
+}
