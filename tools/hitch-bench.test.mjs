@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { compare, driveWindow, entryWarmth, identifyBuild, installPipelineTrace, missingReadiness, options, ordinaryDrops, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
+import { compare, drawnDecisions, driveWindow, entryWarmth, identifyBuild, installPipelineTrace, missingReadiness, options, ordinaryDrops, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
 
 test('default fixture and explicit single-renderer controls', () => {
   const defaults = options([])
@@ -12,6 +12,8 @@ test('default fixture and explicit single-renderer controls', () => {
   assert.equal(defaults.dpr, 1)
   assert.equal(options(['--dpr', '1.25']).dpr, 1.25)
   assert.equal(defaults.channel, 'production')
+  assert.equal(defaults.drawnEffects, false)
+  assert.equal(options(['--drawn-effects']).drawnEffects, true)
   const explicit = options(['--channel', 'beta', '--backend', 'webgl', '--gfx', '0', '--seconds', '90', '--seed', '123', '--auto'])
   assert.equal(explicit.channel, 'beta')
   assert.deepEqual(explicit.backends, ['webgl'])
@@ -69,6 +71,9 @@ test('comparison uses matched fixtures and complete renderer runs', () => {
   after.config.auto = true
   assert.throws(() => compare(base, after), /auto/)
   after.config.auto = false
+  after.config.drawnEffects = true
+  assert.throws(() => compare(base, after), /drawn-effects/)
+  delete after.config.drawnEffects
   after.runs[0].complete = false
   assert.throws(() => compare(base, after), /complete/)
 })
@@ -255,4 +260,69 @@ test('only an uncovered Auto drop links the decision to subsequent draws and del
   assert.equal(ordinaryDrops([drop], intervals, requests)[0].completeWindow, false)
   delete intervals[1].edge
   assert.equal(ordinaryDrops([drop], intervals, { ...requests, omitted: 1 })[0].completeWindow, false)
+})
+
+test('only a newly completed gameplay draw can supply the state before a decision', () => {
+  const quality = { governor: { level: 3, rung: 1, settings: { kind: 'resolution', post: 1 } }, postBudget: 1,
+    frame() { assert.equal(this, quality); this.postBudget = 0; return trace.decision({ kind: 'post' }) } }
+  const game = { quality, frames: 10, draws: 8, renderer: { backend: { createRenderPipeline() {} } } }
+  const original = quality.frame
+  installPipelineTrace({ game })
+  assert.equal(quality.frame, original)
+  const trace = installPipelineTrace({ game, drawnEffects: true })
+  trace.active = true
+  assert.equal(quality.frame({ draws: 8 }, true).beforeDraw, null)
+  assert.equal(quality.frame({ draws: ++game.draws }, false).beforeDraw, null)
+  quality.postBudget = 1
+  game.frames++
+  const { beforeDraw: before, kind } = quality.frame({ draws: ++game.draws }, true)
+  assert.deepEqual([before.kind, kind], ['resolution', 'post'])
+  assert.equal(before.budget, 1)
+  assert.equal(before.tier, null)
+  assert.equal(before.graph, null)
+  assert.deepEqual(trace.decision({}), { beforeDraw: null, kind: 'resolution' })
+  delete quality.governor.settings.kind
+  assert.equal(trace.decision({}).kind, null)
+  assert.equal(trace.draws.changes.length, 1)
+})
+
+test('pinned High post shedding and restoration have their own draw and request windows', () => {
+  for (const delay of [26, 29]) {
+    const beforeDraw = { frame: 20, draw: 10, level: 3, rung: 0, post: 1, budget: 1, tier: 'lite', graph: 'effects' }
+    const shed = { frame: 20, from: 3, level: 3, fromRung: 0, rung: 1, post: 0, beforeDraw,
+      reason: 'shed', pinned: true, auto: true, playing: true }
+    const changes = Array.from({ length: delay }, (_, i) => ({ ...beforeDraw, frame: 21 + i, draw: 11 + i,
+      rung: 1, post: 0, budget: (delay - i - 1) / delay }))
+    const base = Object.assign(changes.at(-1), { tier: 'base', graph: 'look' })
+    const restore = { ...shed, frame: base.frame, beforeDraw: base, fromRung: 1, rung: 0, post: 1, reason: 'restore' }
+    const last = { ...beforeDraw, frame: base.frame + 1, draw: base.draw + 1, budget: 0.04 }
+    const intervals = Array.from({ length: 60 }, (_, frame) => ({ frame, intervalMs: 16 }))
+    const requests = { omitted: 0, entries: [{ frame: base.frame, sequence: 9, syncMs: 2 }] }
+    assert.deepEqual(ordinaryDrops([shed, restore], intervals, requests), [])
+    const [down, up] = drawnDecisions([shed, restore], { changes: [...changes, last], last }, intervals, requests)
+    assert.equal(down.first.frame, 21)
+    assert.equal(down.delayFrames, delay)
+    assert.equal(down.completeWindow, true)
+    assert.deepEqual(down.frames[5].sequences, [9])
+    assert.equal(up.delayFrames, 1)
+    assert.equal(up.drawn.tier, 'lite')
+  }
+})
+
+test('a later unrelated graph cannot satisfy a superseded, settled or incomplete request', () => {
+  const beforeDraw = { frame: 10, draw: 5, level: 3, rung: 0, post: 1, budget: 1, tier: 'lite', graph: 'A' }
+  const t = { frame: 10, from: 3, level: 3, fromRung: 0, rung: 1, post: 0, playing: true, beforeDraw }
+  const first = { ...beforeDraw, frame: 11, draw: 6, rung: 1, post: 0, budget: 0.5 }
+  const late = { ...first, frame: 12, draw: 7, budget: 0, graph: 'B' }
+  const status = (changes, next = []) => drawnDecisions([t, ...next], { changes, last: changes.at(-1) },
+    [], { entries: [], omitted: 0 })[0].status
+  assert.equal(status([first, late], [{ frame: 11, beforeDraw: first }]), 'superseded')
+  assert.equal(status([{ ...first, budget: 0 }, late]), 'unchanged')
+  assert.equal(status([first]), 'truncated')
+  assert.equal(status([{ ...first, budget: 0, tier: null, graph: null }, late]), 'missing')
+  const older = { ...t, beforeDraw: { ...beforeDraw, tier: null } }
+  const changed = { ...late, tier: null, frame: 11, draw: 6 }
+  const [graphOnly] = drawnDecisions([older], { changes: [changed], last: changed }, [], { entries: [], omitted: 1 })
+  assert.deepEqual(graphOnly.changed, ['graph'])
+  assert.equal(graphOnly.completeWindow, false)
 })
