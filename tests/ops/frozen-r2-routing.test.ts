@@ -98,6 +98,21 @@ describe('frozen versions', () => {
     }
   })
 
+  it('serves the original Barlow faces and licence when a frozen stylesheet supplies the referrer', async () => {
+    const files = ['barlow-400-latin.woff2', 'barlow-500-latin.woff2', 'barlow-600-latin.woff2',
+      'barlow-condensed-500-latin.woff2', 'barlow-condensed-600-latin.woff2', 'OFL-Barlow.txt']
+    for (const file of files) {
+      const path = '/fonts/' + file
+      const key = 'v/26.12.923' + path
+      const type = file.endsWith('.woff2') ? 'font/woff2' : 'text/plain'
+      const archive = bucket({ [key]: { body: file, type } })
+      const response = await call({ ASSETS, FROZEN: archive }, path, { headers: { Referer: 'https://mira.cc/assets/index-OLD.css' } })
+      expect(await response.text()).toBe(file)
+      expect(response.headers.get('content-type')).toBe(type)
+      expect(archive.keys).toEqual([key])
+    }
+  })
+
   it('serves every other version from R2, with type, ETag and caching by kind', async () => {
     for (const address of ['/?v=26.11.1503', '/?v=v26.11.1503', '/index.html?v=26.11.1503&room=abc']) {
       const page = await call(env, address)

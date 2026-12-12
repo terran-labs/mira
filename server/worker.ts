@@ -506,9 +506,11 @@ async function serveVersioned(req: Request, url: URL, env: Env): Promise<Respons
     if (direct[1] === await ownVersion(req, env)) return fromOwnAssets(req, env, direct[2], direct[1], 'direct')
     return (await fromR2(req, env, direct[1], direct[2], 'direct')) ?? notFound()
   }
-  // Old manifests and installed apps can ask for these immutable PNGs without
-  // a Referer. Production 26.12.923 archived all four at their original bytes.
-  if (/^\/brand\/mira3-(?:apple-touch-icon|icon-192|icon-512|icon-maskable-512)\.png$/.test(url.pathname)) {
+  // Frozen stylesheets and manifests request these immutable files without a versioned
+  // referring document. Production 26.12.923 archived the original bytes.
+  const oldIcon = /^\/brand\/mira3-(?:apple-touch-icon|icon-192|icon-512|icon-maskable-512)\.png$/.test(url.pathname)
+  const oldFont = /^\/fonts\/(?:barlow-(?:400|(?:condensed-)?[56]00)-latin\.woff2|OFL-Barlow\.txt)$/.test(url.pathname)
+  if (oldIcon || oldFont) {
     return (await fromR2(req, env, '26.12.923', url.pathname, 'direct')) ?? notFound()
   }
   const isDocument = url.pathname === '/' || url.pathname === '/index.html'
