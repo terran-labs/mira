@@ -141,6 +141,15 @@ export const skyLimbShafts = defineParam<number>({
   group: 'Sky', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
 })
 /**
+ * sky.shaftSkyFloor: the sky light that stays inside a shaft's shadow, a share of the sun there (#556).
+ * Without it the blue sky behind bright cloud at a low sun went grey; 0.38 is the value ported from the
+ * unshipped fix and lifts about 40 percent of that grey. The owner raises it to taste. A client setting: it is a look.
+ */
+export const skyShaftSkyFloor = defineParam<number>({
+  id: 'sky.shaftSkyFloor', label: 'Sky light kept inside cloud and mountain shadows (preview)',
+  group: 'Sky', scope: 'client', default: 0.38, min: 0, max: 1, step: 0.01,
+})
+/**
  * sky.spaceSun: the sun sharpens as the air thins with height: a harder disc, a tighter corona,
  * less haze round it and fine diffraction spikes (src/world/sky/AlienSkyMesh.ts). 0 is the sun
  * as shipped at every height. A client setting: it is a look.

@@ -37,6 +37,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.starTwinkle': 'How far each star dims as it slowly twinkles. 0 holds them steady.',
   'sky.starSize': 'The smallest a star is drawn across, in pixels. Smaller is sharper but can shimmer as the camera turns.',
   'sky.turbidity': 'How hazy the air is. More haze gives a whiter sky and a softer sun.',
+  'sky.shaftSkyFloor': 'How much sky light stays inside the shadows that mountains and cloud cast through the air. Higher keeps the sky behind bright cloud blue when the sun is low; lower makes those shadows deeper and greyer.',
   'weather.cloudCoverage': 'How much of the sky the clouds fill.',
   'weather.fogDensity': 'How quickly the distance fades into the air.',
   'game.mode': 'What everyone in the room is doing: exploring with no game running, a game of Tag, or King of the Hill on the summit.',

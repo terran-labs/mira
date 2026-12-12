@@ -131,7 +131,8 @@ export const SHAFT_CLOUD_MOST = 0.45
 /**
  * The sky light scattered more than once that stays inside a shaft's shadow, a share of the step's sun
  * (#556, ported from pico/sky-fog-556 d6344b780): without it the day's blue sky behind bright cloud was
- * crushed to grey and near black (Alpine 373048, sun 10 degrees up; frames on #556).
+ * crushed to grey and near black (Alpine 373048, sun 10 degrees up; frames on #556). The default of
+ * sky.shaftSkyFloor, which the owner can raise live: at this value the grey is about 40 percent lifted.
  */
 export const SHAFT_SKY_FLOOR = 0.38
 /** A cloud's shade is looked for no further than this toward a low sun, metres along the ground. */
@@ -150,10 +151,11 @@ export function shaftCloud(cover: number, amount: number): number {
   return 1 - SHAFT_CLOUD_MOST * Math.min(1, Math.max(0, amount)) * ramp(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover)
 }
 /** A step's sun after the shade, at `strength` (sky.limbShafts): between the step's own sun and none of it. */
-export function shaftSun(stepSun: number, land: number, cloud: number, strength: number): number {
+export function shaftSun(stepSun: number, land: number, cloud: number, strength: number, skyFloor = SHAFT_SKY_FLOOR): number {
   const k = Math.min(1, Math.max(0, Number.isFinite(strength) ? strength : 0))
   const rawLit = Math.min(1, Math.max(0, land)) * Math.min(1, Math.max(0, cloud))
-  const lit = SHAFT_SKY_FLOOR + (1 - SHAFT_SKY_FLOOR) * (Number.isFinite(rawLit) ? rawLit : 1)
+  const floor = Math.min(1, Math.max(0, Number.isFinite(skyFloor) ? skyFloor : SHAFT_SKY_FLOOR))
+  const lit = floor + (1 - floor) * (Number.isFinite(rawLit) ? rawLit : 1)
   const out = stepSun * (1 - k + k * lit)
   return Number.isFinite(out) ? Math.min(Math.max(0, stepSun), Math.max(0, out)) : 0
 }
@@ -170,8 +172,8 @@ export function shaftTile(px: number, py: number, pz: number, radius: number): {
   return { x: px * k, z: pz * k }
 }
 
-/** What the sky's shader reads for the shafts, written by Environment each frame. `strength` 0 skips all of it. `crisp` is the space sun's share (spaceSunCrisp). */
-export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0 }
+/** What the sky's shader reads for the shafts, written by Environment each frame. `strength` 0 skips all of it. `crisp` is the space sun's share (spaceSunCrisp). `skyFloor` is sky.shaftSkyFloor. */
+export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0, skyFloor: SHAFT_SKY_FLOOR }
 const blankHalf = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
 blankHalf.name = 'Limb shaft shade stand-in'
 blankHalf.needsUpdate = true
@@ -184,6 +186,7 @@ const shadeValue = new Vector4(), shade2Value = new Vector4()
 const shadeU: N = liveU(shadeValue, () => shadeValue.set(atmoShade.strength, atmoShade.invSize, atmoShade.camX, atmoShade.camZ))
 const shade2U: N = liveU(shade2Value, () => shade2Value.set(atmoShade.top, atmoShade.cloud, atmoShade.cloudHeight, atmoShade.weatherInvSize))
 const shadeLandTopU: N = liveU(260, () => atmoShade.landTop)
+const shadeSkyFloorU: N = liveU(SHAFT_SKY_FLOOR, () => atmoShade.skyFloor)
 /**
  * How far the sun has sharpened, 0 to 1 (issue 387, sky.spaceSun): none in the planet's full
  * air, all of it above the air, by the setting. `air` is the air at the camera, 1 at the sea
@@ -406,8 +409,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
                 const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
                 lit.mulAssign(float(1.0).sub(shade2U.y.mul(SHAFT_CLOUD_MOST).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
               })
-              // The sky light scattered more than once stays inside the shadow (SHAFT_SKY_FLOOR, #556).
-              const shadedLit = lit.mul(1 - SHAFT_SKY_FLOOR).add(SHAFT_SKY_FLOOR)
+              // The sky light scattered more than once stays inside the shadow (sky.shaftSkyFloor, #556).
+              const shadedLit = mix(shadeSkyFloorU, float(1.0), lit)
               stepSun.mulAssign(mix(float(1.0), shadedLit, shadeU.x))
             })
           })
