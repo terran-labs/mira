@@ -22,6 +22,7 @@
  * Each take's record says `warm`.
  */
 import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -44,12 +45,28 @@ const takeTimeout = Number(options['take-timeout'] ?? 1800) * 1000
 const t0 = Date.now()
 const log = (text) => console.log(`[takes ${((Date.now() - t0) / 1000).toFixed(1).padStart(7)} s] ${text}`)
 
-let server = null, context = null, profile = null
+let server = null, context = null, profile = null, take = null
+/**
+ * Stop one child this runner started, by its handle (its own pid): SIGTERM, then SIGKILL if it has
+ * not exited within `graceMs`. Resolves once it has exited, or after the SIGKILL's own bounded wait.
+ */
+const stopChild = (child, graceMs = 15000) => new Promise((done) => {
+  if (!child || child.exitCode !== null || child.signalCode !== null) { done(); return }
+  const kill = setTimeout(() => { child.kill('SIGKILL'); setTimeout(done, 5000) }, graceMs)
+  child.once('exit', () => { clearTimeout(kill); done() })
+  child.kill('SIGTERM')
+})
 const stop = async () => {
+  await stopChild(take)
   await context?.close().catch(() => {})
-  if (server && server.exitCode === null) server.kill('SIGTERM')
+  await stopChild(server)
   if (profile) await rm(profile, { recursive: true, force: true }).catch(() => {})
 }
+/** True when nothing listens on 127.0.0.1:`p`: a take must attach to this runner's Chrome, never another's. */
+const portFree = (p) => new Promise((ok) => {
+  const probe = createServer().once('error', () => ok(false)).once('listening', () => probe.close(() => ok(true)))
+  probe.listen(p, '127.0.0.1')
+})
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { stop().finally(() => process.exit(signal === 'SIGINT' ? 130 : 143)) })
 
 const results = []
@@ -62,6 +79,7 @@ try {
     server.once('exit', (code) => { clearTimeout(timer); fail(new Error(`serve-stable exited with ${code}`)) })
   })
   // A persistent context is the browser's default one: the one a take attached over CDP sees.
+  if (!(await portFree(cdpPort))) throw new Error(`port ${cdpPort} (Chrome's debugging port, --port + 1000) is in use: give another --port`)
   profile = await mkdtemp(join(tmpdir(), 'mira-cinema-takes-'))
   context = await chromium.launchPersistentContext(profile, { channel: 'chrome', headless: false, args: [...GPU_ARGS, `--remote-debugging-port=${cdpPort}`],
     viewport: { width: 960, height: 540 }, deviceScaleFactor: 2 })
@@ -70,11 +88,12 @@ try {
   for (const [i, scene] of scenes.entries()) {
     const started = Date.now()
     log(`take ${i + 1} of ${scenes.length}: ${scene}`)
-    const child = spawn(process.execPath, [join(here, 'cinema.mjs'), ...takeArgs({ scene, cdp: `http://127.0.0.1:${cdpPort}`, dir, port, out: options.out, options })], { stdio: 'inherit' })
+    const child = take = spawn(process.execPath, [join(here, 'cinema.mjs'), ...takeArgs({ scene, cdp: `http://127.0.0.1:${cdpPort}`, dir, port, out: options.out, options })], { stdio: 'inherit' })
     const code = await new Promise((ok) => {
-      const timer = setTimeout(() => { log(`take ${i + 1} ran past ${takeTimeout / 1000} s; stopping it (pid ${child.pid})`); child.kill('SIGTERM') }, takeTimeout)
+      const timer = setTimeout(() => { log(`take ${i + 1} ran past ${takeTimeout / 1000} s; stopping it (pid ${child.pid})`); stopChild(child) }, takeTimeout)
       child.once('exit', (c, sig) => { clearTimeout(timer); ok(c ?? (sig ? 143 : 1)) })
     })
+    take = null
     results.push({ scene, code, seconds: Math.round((Date.now() - started) / 100) / 10 })
     log(`take ${i + 1} ${code === 0 ? 'done' : code === 2 ? 'done with a START-STATE FAULT' : `failed (exit ${code})`} in ${results.at(-1).seconds} s`)
   }
