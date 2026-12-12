@@ -36,15 +36,16 @@ const WHEEL_SLACK = 0.08
 const GRAVITY = 9.81
 const hub = new THREE.Vector3(), bodyPose = new THREE.Quaternion(), capCentre = new THREE.Vector3(), wheelPoint = new THREE.Vector3(), down = new THREE.Vector3(), capPoint = new THREE.Vector3()
 
-/** The cone, about the vehicle's down axis, inside which the cap must lie from a hub (cos 45°). */
+/** The cone, about the vehicle's down axis and about gravity, inside which the cap must lie from a hub (cos 45°). */
 const UNDER_WHEEL_COS = Math.SQRT1_2
 
 /**
  * Whether one cap piece lies under a wheel the way its suspension ray meets the ground: the
- * nearest point of the piece is within the wheel's reach and below the hub along the vehicle's
- * `down` axis (unit, world frame). A wheel pressed against the rim's side or caught under the lip
- * is beside or below the cap, carries none of the vehicle's weight onto it, and must not tip it
- * (issue 625: an Omega nosed against a rim held the cap tilted toward it). Writes the point to `out`.
+ * nearest point of the piece is within the wheel's reach and below the hub, within 45°, both along
+ * the vehicle's `down` axis (unit, world frame) and along gravity. A wheel pressed against the
+ * rim's side or caught under the lip is beside or below the cap, carries none of the vehicle's
+ * weight onto it, and must not tip it (issue 625: an Omega nosed against a rim held the cap tilted
+ * toward it). Writes the point to `out`.
  */
 export function capUnderWheel(col: RAPIER.Collider, hub: THREE.Vector3, down: THREE.Vector3, radius: number, out: THREE.Vector3): boolean {
   const proj = col.projectPoint(hub, false)
@@ -58,8 +59,13 @@ export function capUnderWheel(col: RAPIER.Collider, hub: THREE.Vector3, down: TH
   if (dist < 1e-3) return true
   // Outside, the cap's surface is below the hub. Inside, the hub has sunk into the cap from above,
   // so the nearest way out is up.
-  const along = (dx * down.x + dy * down.y + dz * down.z) / dist
-  return proj.isInside ? -along >= UNDER_WHEEL_COS : along >= UNDER_WHEEL_COS
+  const sign = proj.isInside ? -1 : 1
+  const along = sign * (dx * down.x + dy * down.y + dz * down.z) / dist
+  // The cap must also be below the hub in the world: a vehicle stood on its tail with its belly to
+  // the cap has the rim "under" its wheels by its own axis, yet puts no weight on it (round 4: an
+  // Omega nose-up against a rim held the cap tipped, and the tipped rim pinned its nose).
+  const fall = -sign * dy / dist
+  return along >= UNDER_WHEEL_COS && fall >= UNDER_WHEEL_COS
 }
 const tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion(), invTilt = new THREE.Quaternion()
 const pos = new THREE.Vector3(), velocity = new THREE.Vector3(), impulse = new THREE.Vector3(), point = new THREE.Vector3()

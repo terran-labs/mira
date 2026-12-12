@@ -86,7 +86,7 @@ it('a wheel standing anywhere on a giant cap stands on its drawn surface, at res
 
 // Bug: a wheel pressed against a cap's rim from the side, or caught under its lip, was counted as
 // weight on the cap and held it tipped toward the vehicle (an Omega nosed against a rim, round 3).
-it('only a wheel with the cap below it, along the vehicle\'s down axis, stands on the cap', async () => {
+it('only a wheel with the cap below it, along the vehicle\'s down axis and gravity, stands on the cap', async () => {
   await initPhysics()
   for (const style of [0, 1, 2]) {
     const m = contact(style, 1.5)
@@ -126,6 +126,9 @@ it('only a wheel with the cap below it, along the vehicle\'s down axis, stands o
         // Caught under the lip, a wheel's radius below the rim and a little inward.
         const under = new THREE.Vector3(ux * (rim!.p.length() - .3), rim!.y - r - .1, uz * (rim!.p.length() - .3))
         expect(stands(under), `${label}: under the lip`).toBe(false)
+        // Stood on its tail against the rim, belly to the cap: the rim is along the vehicle's down
+        // axis, but carries none of its weight.
+        expect(stands(rim!.p, new THREE.Vector3(-ux, 0, -uz)), `${label}: on its tail against the rim`).toBe(false)
       }
     } finally { world.free() }
   }
