@@ -180,6 +180,13 @@ export const postCloudFromSpace = defineParam({ id: 'post.cloudFromSpace', label
  */
 export const postCloudSunriseGlow = defineParam({ id: 'post.cloudSunriseGlow', label: 'Clouds: sunrise and sunset glow toward the sun (1 = as now)', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 /**
+ * Issue 646 (the owner, 12 December 2026: "clouds floating around the planet were much more visible 2
+ * days ago ... They looked super cute"). The ring of low cloud standing round the planet's edge seen
+ * from high up: 0 fades the deck out at the limb as 1f6790b34 did (the look since v26.12.1104), 1 keeps
+ * it whole there as on 10 December (cloudOrbit.ts cloudLimbVisibility). Beta shows the ring for him to judge.
+ */
+export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 'Clouds: ring of cloud round the planet seen from space (0 faded, 1 as on 10 December)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05 })
+/**
  * The low deck from baked noise and the weather map (post.cloudLook 2, issue 384). Each is a
  * uniform: dragging one rebuilds nothing.
  */

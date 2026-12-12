@@ -13,10 +13,14 @@ export function cloudDeckRayLimit(viewDistance: N, altitude: N, deckTop: N, invR
   return mix(min(viewDistance, 10000), viewDistance, blend)
 }
 
-/** The physical deck height stays fixed. Ease the optical column out at the rendered globe's limb. */
-export function cloudLimbVisibility(orbitBlend: N, cameraRadiusRatio: N, rayHorizontal: N): N {
+/**
+ * The physical deck height stays fixed. Ease the optical column out at the rendered globe's limb, by
+ * `1 - ring` of the way: at ring 1 (post.cloudLimbRing) the deck stands whole round the planet's edge
+ * as it did on 10 December (issue 646).
+ */
+export function cloudLimbVisibility(orbitBlend: N, cameraRadiusRatio: N, rayHorizontal: N, ring: N = float(0)): N {
   const impact = cameraRadiusRatio.mul(rayHorizontal)
-  return float(1).sub(orbitBlend.mul(smoothstep(0.97, 1.075, impact)))
+  return float(1).sub(orbitBlend.mul(float(1).sub(ring)).mul(smoothstep(0.97, 1.075, impact)))
 }
 
 const hermiteCpu = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t) }

@@ -70,4 +70,5 @@ export const DESCRIPTIONS: Record<string, string> = {
   'post.cloudFromGround': 'How visible all the clouds are while you are low, near the ground. 1 is the normal look; lower makes the sky clearer, higher makes cloud denser.',
   'post.cloudFromSpace': 'How visible all the clouds are from high up and from orbit. 1 is the normal look. It takes over smoothly as you climb past the highest cloud layer.',
   'post.cloudSunriseGlow': 'How brightly clouds light up toward a low sun at sunrise and sunset, the warm glow and silver edges you see looking into the sun through cloud. 1 is the normal look, up to 3 for a stronger glow. Clouds under a high sun are unchanged.',
+  'post.cloudLimbRing': 'From high up and from orbit: how much of the low cloud stands round the planet\'s edge as a ring. 0 fades it out at the edge; 1 keeps the whole ring, the look from 10 December.',
 }

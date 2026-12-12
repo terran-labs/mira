@@ -53,7 +53,7 @@ import {
 } from './cloudLook'
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
-  postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLayerApproach, postCloudMidHeight, postCloudMultiScatter, postCloudOutflow, postCloudPowder, postCloudSilver, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
+  postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLayerApproach, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudOutflow, postCloudPowder, postCloudSilver, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
 } from './params'
 
 type N = any
@@ -543,6 +543,7 @@ export function cloudVolumeStrata(
   const invLayerApproach = live(() => 1 / Math.max(1, postCloudLayerApproach.value))
   const fromGround = live(() => Math.max(0, postCloudFromGround.value))
   const fromSpace = live(() => Math.max(0, postCloudFromSpace.value))
+  const limbRing = live(() => Math.max(0, Math.min(1, postCloudLimbRing.value)))
   const powder = live(() => Math.max(0, Math.min(1, postCloudPowder.value)))
   const fill = frameNumber(f => postCloudFill.value * f.ambient)
   const fillBase = live(() => postCloudFill.value), nightShare = live(() => nightAmbientShare(nightClouds.value))
@@ -1214,7 +1215,7 @@ export function cloudVolumeStrata(
             deckStop.assign(min(deckStop, planet.x))
           })
           If(orbitBlend.greaterThan(0), () => {
-            deckVisibility.mulAssign(cloudLimbVisibility(orbitBlend, relY.mul(invR), length(direction.xz)))
+            deckVisibility.mulAssign(cloudLimbVisibility(orbitBlend, relY.mul(invR), length(direction.xz), limbRing))
           })
         })
       })
