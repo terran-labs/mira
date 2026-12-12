@@ -901,6 +901,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const k = 1 + Math.max(camY - level, 0.05) * horizonState().invR
     return seaCam.set(1, k, Math.acos(Math.min(1, 1 / k)))
   })
+  /** Height above the sea, metres, over which the open-water horizon melt fades out on what stands there. */
+  const SEA_MELT_SHORE = { from: 3, to: 15 }
   const seaHorizonMelt = (rayDir: N | undefined, dist: N): N => {
     const out = float(0).toVar() as N
     If(seaHere.x.greaterThan(0.5), () => {
@@ -946,7 +948,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       // from a camera whose sea horizon dips t meets the sea at a grazing sine of sqrt(d^2 - t^2), the
       // same number the sea's surface gives there, and a ray just above the horizon line takes the
       // mirrored value, so land and inland water standing at that horizon melt with the sea (#631).
-      const melt = seaHorizonMelt(at?.dir, L.dist)
+      // Only what stands at the waterline melts: the sea (its waves included) and a shore or an island's
+      // foot; cliffs and mesas on the horizon line keep the land's own air (Balanced horizons, #559).
+      const melt = seaHorizonMelt(at?.dir, L.dist).mul(float(1).sub(smoothstep(SEA_MELT_SHORE.from, SEA_MELT_SHORE.to, py.sub(sea))))
       const hF = L.hazeFactor
       const target = mix(L.hazeColor, L.skyHorizonColor, horizonWaterUniform.z)
       transmit.assign(mix(transmit, vec3(1).sub(hF), melt))
