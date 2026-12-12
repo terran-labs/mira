@@ -718,6 +718,7 @@ export class PostChain {
   drawnSceneTexture(): THREE.Texture | null { return this.drawnSceneTarget()?.texture ?? null }
   /** The graph used for the live scene, excluding parked and warm-up graphs. */
   get activeGraphKey(): string { return this.drewGraph && this.built ? this.built.key : 'off' }
+  get drawnPostTier(): PostTier { return this.drewGraph && this.built ? this.built.tier : 'off' }
   /** The actual scene-pass identity used to prepare vehicles. Direct draws use the renderer itself. */
   get vehicleWarmContext(): object | null { return this.built?.scenePass ?? null }
   /** A visible vehicle uses render objects owned by the full post graph. Three keys
@@ -2160,7 +2161,7 @@ export class PostChain {
             If(cloudNeed.or(skyOpen), () => {
               ctx.ensureRay()
               const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.toVar()
-              If(cloudNeed.and(share.greaterThan(0.0005)), () => {
+              If(cloudNeed.and(share.greaterThan(0)), () => {
                 cloud.assign(vec4(mix(cloud.rgb, skyBanks.bankColor.mul(cloud.a), share), cloud.a))
               })
               If(skyOpen, () => {
@@ -2172,7 +2173,7 @@ export class PostChain {
         If(cloud.a.greaterThan(0).or(cloud.r.add(cloud.g).add(cloud.b).greaterThan(0)), () => {
           out.assign(out.mul(float(1).sub(cloud.a)).add(cloud.rgb))
         })
-        If(bankShare.greaterThan(0.0005), () => {
+        If(bankShare.greaterThan(0), () => {
           out.assign(mix(out, skyBanks.bankColor, bankShare))
         })
         return out
@@ -2215,7 +2216,7 @@ export class PostChain {
               })
               If(far.greaterThanEqual(0.99995), () => {
                 const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(edge).mul(vis).mul(openSkyAboveSea).toVar()
-                If(share.greaterThan(0.0005), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
+                If(share.greaterThan(0), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
               })
             })
           })

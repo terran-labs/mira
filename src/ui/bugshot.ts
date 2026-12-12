@@ -4,11 +4,12 @@ import { systemReportLines } from '../core/diagnosticSystem'
 import { lateShaderWorkCount } from "../core/diagnosticShaders"
 import { fieldSwitchLine } from '../core/fieldSwitches'
 import type { PerformanceSnapshot } from '../core/performance'
+import type { PostTier } from '../core/quality'
 
 const COMMIT_HASH_RE = /[0-9a-f]{40,64}$/i
 const WORD_SPLIT_RE = /(?<=\s)/
 
-export function bugshotSections(snapshot: PerformanceSnapshot | null, world: string[], at: Date, live?: { fps: number; drawCalls: number; triangles: number; build?: string }) {
+export function bugshotSections(snapshot: PerformanceSnapshot | null, world: string[], at: Date, live?: { fps: number; drawCalls: number; triangles: number; build?: string; postTier?: PostTier }) {
   const system = systemReportLines(snapshot)
   const systemByKey = new Map<string, string>()
   for (let i = 0; i < system.length; i++) {
@@ -21,6 +22,8 @@ export function bugshotSections(snapshot: PerformanceSnapshot | null, world: str
   }
   const pick = (name: string) => systemByKey.get(name) ?? name + ': unavailable'
   const p = snapshot?.history.at(-1), q = snapshot?.quality
+  const postSetting = params.get('post.on')?.value
+  const postStatus = postSetting === true ? 'on' : postSetting === false ? 'off' : 'unavailable'
   const currentChannel = channel()
   const isBeta = currentChannel === 'beta'
   const allParams = params.all()
@@ -46,7 +49,8 @@ export function bugshotSections(snapshot: PerformanceSnapshot | null, world: str
       'Live pipelines: ' + (snapshot?.pipelines?.live ?? 'unavailable'), "Post-reveal build calls: " + lateShaderWorkCount()],
     ['Renderer / device', pick('Renderer').split(';')[0], snapshot?.environment.adapter || pick('Adapter').split(';')[0], pick('Browser'), pick('OS').split(' (')[0],
       'Viewport ' + innerWidth + ' × ' + innerHeight + ' · DPR ' + devicePixelRatio,
-      q ? 'Scale ' + (q.pixelRatio / devicePixelRatio).toFixed(2) + ' · post ' + q.post + ' · shadows ' + q.shadows : 'Render settings unavailable'],
+      q ? 'Scale ' + (q.pixelRatio / devicePixelRatio).toFixed(2) + ' · shadows ' + q.shadows : 'Render settings unavailable',
+      'Post setting ' + postStatus + ' · graph ' + (live?.postTier ?? 'unavailable') + ' · governor budget ' + (q?.post ?? 'unavailable')],
     ['World / player', ...world],
     ['Previews / diagnostics', "Beta previews: " + previewText, "Overrides: " + overrideText, fieldSwitchLine(), snapshot?.environment.deviceLost ? 'Graphics device lost' : 'No device loss recorded'],
   ]

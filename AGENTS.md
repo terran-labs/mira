@@ -154,8 +154,10 @@ they drove.** Lava, deep water, a fall, being stuck or lying upside down are pla
 and to get out of, not failures the game repairs. In practice:
 
 - Lava and water slow, float, sink and heat a vehicle by physics. Nothing teleports a
-  player out, and every vehicle can leave a pool under its own power (a jet's lift climbs
-  through lava; a capsized buggy floats back onto its wheels). King of the Hill counts a player in lava as off the hill until they drive
+  player out, and every vehicle can leave a pool under its own power (a jet's engines are
+  dead under water and lava: it floats up, the player turns it to surface nose first, and it
+  flies off from the surface, `jet.liquidFloat`, on beta until the owner signs it off, #632;
+  a capsized buggy floats back onto its wheels). King of the Hill counts a player in lava as off the hill until they drive
   out; it never sends them to their pad.
 - Automatic uprighting (`Vehicle.uprightRescue`) never fires in or over lava or water. On
   dry ground it stays, pending the owner's decision.

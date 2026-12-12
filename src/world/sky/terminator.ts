@@ -71,12 +71,34 @@ export const terminatorLive = {
   sunClearance: 1,
   /** The sun height the sky's low-sun grade is worked out for: the camera's on the ground, the brightest ground in view above the air. */
   gradeHeight: 1,
+  /**
+   * The sun height the sky's own colour grade is worked out for (issue 649): the sun's own height while the
+   * upper air's daylight hold draws a daylit sky, moving to gradeHeight as the hold lets go toward space.
+   */
+  skyGradeHeight: 1,
   /** Rows of the turn from the camera's frame to the sky's own, so the stars turn with the day. */
   starFrame: [1, 0, 0, 0, 1, 0, 0, 0, 1],
   /** The sun's look (sky.sunLook) and its strengths, already scaled for the exposure. */
   sunLook: 0, sunGlow: 0, sunRays: 0, sunSize: 1,
   /** Two unit vectors square to the sun's direction, for the pattern of its rays. */
   sunRight: [1, 0, 0] as Vec3, sunUp: [0, 0, 1] as Vec3,
+}
+
+/**
+ * The sun height the sky's colour grade follows (issue 649). gradeHeight leans toward the brightest
+ * ground over the planet's edge as the air at the camera thins, which is right above the air; but on a
+ * small planet the air is a few percent of the ground's by 400 m, so a sunrise climb through the air
+ * was graded for a sun about 24 degrees up and lost its warm light. While the hold
+ * (sky.upperDaylight, `strength`) draws a daylit sky, below `to` of the air's height `top`, the sky's
+ * grade keeps the sun's own height `sunY`, by `keep` (sky.upperDaylightSunrise); it lets go over the
+ * hold's own release, to the top of the air. With the hold off it is gradeHeight.
+ */
+export function skyGradeHeight(sunY: number, gradeHeight: number, strength: number, keep: number, to: number, altitude: number, top: number): number {
+  const held = clamp(strength, 0, 1) * clamp(keep, 0, 1)
+  if (!(held > 0) || !(top > 0)) return gradeHeight
+  const start = clamp(to, 0, 0.999) * top
+  const share = held * (1 - smoothstep(start, top, altitude))
+  return gradeHeight + (sunY - gradeHeight) * share
 }
 
 /**
@@ -89,6 +111,22 @@ export function terminatorSpread(scale: number, from: number, altitude: number, 
   if (!(shellTop > 0)) return n
   const start = clamp(from, 0, 1) * shellTop
   return 1 + (n - 1) * (1 - smoothstep(start, Math.max(shellTop, start + 1e-3), altitude))
+}
+
+/**
+ * The sun light's direction at a place (issue 647), mirrored by TerminatorSunLightNode: its own
+ * direction `own` moving to the camera's `cam` (both unit) by the near weight `w`. Where the two nearly
+ * oppose their mix shrinks toward zero length, so below a squared length of 0.01 it takes whichever
+ * holds the larger weight. Always finite and unit length.
+ */
+export function blendLightDirection(own: Vec3, cam: Vec3, w: number, out: Vec3 = [0, 1, 0]): Vec3 {
+  const t = clamp(Number.isFinite(w) ? w : 1, 0, 1)
+  const x = own[0] + (cam[0] - own[0]) * t, y = own[1] + (cam[1] - own[1]) * t, z = own[2] + (cam[2] - own[2]) * t
+  const len2 = x * x + y * y + z * z
+  if (len2 > 0.01) { const k = 1 / Math.sqrt(len2); out[0] = x * k; out[1] = y * k; out[2] = z * k; return out }
+  const pick = t >= 0.5 ? cam : own
+  out[0] = pick[0]; out[1] = pick[1]; out[2] = pick[2]
+  return out
 }
 
 /** Which way is up at the point (dx, dz) metres from the camera's ground point, in the drawn picture. */

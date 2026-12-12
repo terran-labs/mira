@@ -81,7 +81,7 @@ export function bankDepthCpu(
   let valleySum = 0
   for (const [p, w] of [[at.cam, 1], [at.mid, 4], [at.end, 1]] as const) valleySum += w * p.valley * bankProfile(camY, endY, sea + p.top, valleySoft)
   const total = coastSum / 6 * bankProfile(camY, endY, sea, bankHeight) + valleySum / 6
-  if (!(total > 0.00001) || !Number.isFinite(total)) return 0
+  if (!(total > 0) || !Number.isFinite(total)) return 0
   let tau = Math.min(length * total, FOG_BANK_TAU_MAX)
   if (summitSpan !== undefined) {
     const bankTop = sea + Math.max(bankHeight, at.end.top, at.cam.top)
@@ -110,7 +110,7 @@ export function skyBankFactor(layers: FogLayers | null | undefined, camPos: N, d
       // preventing a curved horizontal Mach-band fog cutoff across misty open sky.
       const smoothUp = dir.y.add(sqrt(dir.y.mul(dir.y).add(0.12 * 0.12))).mul(0.5)
       const tau = bank.depth({ cam: camPos, pXZ: end, y: camPos.y.add(smoothUp.mul(OPEN_BANK_REACH)), L: float(OPEN_BANK_REACH) }).toVar()
-      If(tau.greaterThan(0.0001), () => { out.assign(float(1).sub(exp(tau.negate()))) })
+      out.assign(float(1).sub(exp(tau.negate())))
     })
     return out
   })()

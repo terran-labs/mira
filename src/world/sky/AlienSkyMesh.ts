@@ -1206,7 +1206,7 @@ export class AlienSkyMesh extends Mesh {
       const sy = this.sunDirection.value.y
       // Above the air the sky is graded for the brightest ground in view, not the ground under the
       // camera (sky.orbitalTerminator): terminatorU.shape.w, read here so the shader pays nothing for it.
-      const g = 1.0 - smoothstepCpu(0.02, 0.45, terminatorLive.on > 0 ? terminatorLive.gradeHeight : sy)
+      const g = 1.0 - smoothstepCpu(0.02, 0.45, terminatorLive.on > 0 ? terminatorLive.skyGradeHeight : sy)
       const df = smoothstepCpu(-0.08, 0.3, sy)
       const ng = (1.0 - smoothstepCpu(-0.2, 0.0, sy)) * this.cloudNightGlow.value
       const cv = 1.0 + (0.24 - 1.0) * smoothstepCpu(-0.1, 0.35, sy)

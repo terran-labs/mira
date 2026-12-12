@@ -88,6 +88,16 @@ describe('the sky takes the fog banks the land does', () => {
     for (const camY of [sea - 3, sea + 2, 400]) for (const dy of [-0.3, 0, 0.3, 1]) expect(sky(camY, dy, everywhere(none))).toBe(0)
   })
 
+  it('keeps the integrated tail of a thinning bank continuous on long rays', () => {
+    // A density cutoff at 1e-5 dropped optical depth from about 0.012 to zero on the sky.
+    for (const reach of [400, OPEN_BANK_REACH]) {
+      for (const d of [0, 1e-8, 9.99e-6, 1.001e-5]) {
+        const at = everywhere(coast(d))
+        expect(bankDepthCpu(sea, sea, reach, sea, bankHeight, soft, at)).toBeCloseTo(d * reach, 12)
+      }
+    }
+  })
+
   it('is finite and under the banks\' ceiling for any input', () => {
     const places = [none, coast(FOG_BANK_DENSITY * 2), lake(FOG_BANK_DENSITY * 2, 60), { coast: 1e6, valley: 1e6, top: 1e6 }]
     for (const cam of places) for (const end of places) for (const camY of [-50, 0, 3, 80, 5000]) for (const dy of [-1, -0.001, 0, 1e-6, 0.3, 1]) {
