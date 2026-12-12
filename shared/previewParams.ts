@@ -968,6 +968,15 @@ export const terrainMacroNormalsAA = defineParam<number>({
   group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
 
+/** Strength of extra sky light scattered inside the water at twilight. Zero leaves the shipped look. */
+export const waterTwilightScatter = defineParam<number>({
+  id: 'water.twilightScatter', label: 'Twilight water scatter', group: 'Water', scope: 'world',
+  default: 0, min: 0, max: 2, step: 0.05,
+})
+export const waterTwilightWarmth = defineParam<number>({
+  id: 'water.twilightWarmth', label: 'Twilight water warmth', group: 'Water', scope: 'world',
+  default: 0, min: 0, max: 1, step: 0.05,
+})
 /**
  * Water's optics (issue 442, src/world/water/opticalLook.ts). 1 lets wave crests glow with a low
  * sun behind them, and takes the bed's colour away red first with depth where the water draws the

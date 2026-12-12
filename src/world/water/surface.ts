@@ -41,7 +41,7 @@ import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveFactor, curveInverseRadius } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
-import { cameraInWaterNode, liquidDaylightNode } from './daylight'
+import { cameraInWaterNode, liquidDaylightNode, twilightBodyNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn, waterSceneCopy } from './refraction'
@@ -1731,7 +1731,18 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     })
     return out
   })()
-  material.emissiveNode = select(faceDirection.greaterThan(0), sunPathGlow.add(crestLight), below)
+  // Extra skylight scattered by the body before air and the existing water-path blend.
+  // Use the water colour for selective loss without treating scattered light as paint.
+  const twilightScatter = Fn(() => {
+    const out = vec3(0).toVar()
+    const light = twilightBodyNode as N
+    If(light.r.add(light.g).add(light.b).greaterThan(0), () => {
+      const hue = deepColour.div(max(max(deepColour.r, deepColour.g), max(deepColour.b, float(1e-5))))
+      out.assign(light.mul(mix(vec3(1), hue, 0.35)).mul(float(1).sub(foam.mul(0.9))))
+    })
+    return out
+  })()
+  material.emissiveNode = select(faceDirection.greaterThan(0), sunPathGlow.add(crestLight).add(twilightScatter), below)
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea
