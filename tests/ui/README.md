@@ -257,8 +257,8 @@ On 14 November 2026 the owner chose the Dark Star theme of the new terranlabs.co
 Mira. Source: /Users/vtn/dev/terranlabs.com at 68c1e06.
 
 - Colours and type: Dark Star's tokens (`--s3-*` and the few `--theme-*` names that site's
-  CSS reads) and its two families, Barlow and Barlow Condensed, served from `public/fonts`
-  under the SIL Open Font License.
+  CSS reads) with native system type for controls and a condensed native stack for display text.
+  The original Barlow faces and SIL Open Font License are in `tools/brand/fonts/`.
 - Buttons: that site's glass button, `.liquid-glass`, copied verbatim into `shell.css`
   between two marker comments, with its pointer-facing rim (`Shell.glass`, a port of
   GlassShine.tsx). `Shell.glass` gives every button the class; the quiet text links are

@@ -5,6 +5,7 @@ import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
 import { fwidth } from 'three/tsl'
 import { select } from 'three/tsl'
 import { FOCUS_WIDE_PREFILTER_PX, focusSpacingLimit, focusWidthNode } from './underwaterFocusWidth'
+import { mantaFocusPass } from '../../world/water/mantaFocusDepth'
 import { focusGuard } from './focusGuard'
 import { channel } from '../../core/channel'
 import { flatShaderSelected, glassShaderSelected } from '../../ui/glassMaterial'
@@ -80,7 +81,7 @@ import { rayGlowShare } from '../../world/sky/skyMath'
 import { sunOpticsLive } from '../../world/sky/sunOptics'
 import { CLOUD_AIR_SHARE, SHADE_CORE_COS, SHADE_GONE_COS, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
-import { seaShieldOpen, seaShieldOpenSoft } from '../../world/water/seaShield'
+import { seaShieldDistanceNode, seaShieldOpen, seaShieldOpenSoft } from '../../world/water/seaShield'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { cloudShade } from '../../world/weather/cloudShadow'
 import { FroxelFogNode } from './froxelFog'
@@ -492,6 +493,7 @@ interface Built {
   /** Both blur passes sleep when the lens is wholly in air. */
   focusHorizontal: N | null
   focusTex: N | null
+  mantaFocus?: ReturnType<typeof mantaFocusPass>
   /** Volumetric fog march and bilateral filters: sleep underwater, on airless worlds, or when faded out. */
   fogMarched: N | null
   fogAveraged: N | null
@@ -711,8 +713,9 @@ export class PostChain {
   }
   /** The drawn graph's scene pass sample count (0 under temporal AA), or null before one is built. */
   sceneSamples(): number | null { return this.built?.scenePass?.renderTarget?.samples ?? null }
+  drawnSceneTarget() { return this.drewGraph ? this.built?.scenePass?.renderTarget ?? null : null }
   /** The scene pass colour this frame's graph drew, or null when the frame did not go through a graph (?frameProbe=1, core/frameProbe.ts). */
-  drawnSceneTexture(): THREE.Texture | null { return this.drewGraph ? (this.built?.scenePass as { renderTarget?: { texture?: THREE.Texture } } | null)?.renderTarget?.texture ?? null : null }
+  drawnSceneTexture(): THREE.Texture | null { return this.drawnSceneTarget()?.texture ?? null }
   /** The graph used for the live scene, excluding parked and warm-up graphs. */
   get activeGraphKey(): string { return this.drewGraph && this.built ? this.built.key : 'off' }
   /** The actual scene-pass identity used to prepare vehicles. Direct draws use the renderer itself. */
@@ -1103,6 +1106,7 @@ export class PostChain {
     const focusPassStrength = this.covered ? 1 : focusAmount
     updateFocusPass(built.focusHorizontal, focusPassStrength)
     updateFocusPass(built.focusTex, focusPassStrength)
+    built.mantaFocus?.setActive(focusAmount > 0.001, this.covered)
     const fogPassStrength = this.covered ? 1 : u.fog.value
     updateFocusPass(built.fogMarched, fogPassStrength)
     updateFocusPass(built.fogAveraged, fogPassStrength)
@@ -1358,6 +1362,7 @@ export class PostChain {
     const focusUpdate = graph.focusTex?.autoUpdate
     const focusStrength = this.u.focus.value
     if (graph.focusTex) { graph.focusTex.autoUpdate = true; this.u.focus.value = 1 }
+    graph.mantaFocus?.setActive(false, true)
     const fogMarchedUpdate = graph.fogMarched?.autoUpdate
     const fogAveragedUpdate = graph.fogAveraged?.autoUpdate
     const fogVolumeUpdate = graph.fogVolume?.autoUpdate
@@ -1396,6 +1401,7 @@ export class PostChain {
       if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = seenUpdate
       if (graph.focusHorizontal) graph.focusHorizontal.autoUpdate = horizontalUpdate
       if (graph.focusTex) { graph.focusTex.autoUpdate = focusUpdate; this.u.focus.value = focusStrength }
+      graph.mantaFocus?.setActive(false)
       if (graph.fogMarched) { graph.fogMarched.autoUpdate = fogMarchedUpdate; this.u.fog.value = fogStrength }
       if (graph.fogAveraged) graph.fogAveraged.autoUpdate = fogAveragedUpdate
       if (graph.fogVolume) graph.fogVolume.autoUpdate = fogVolumeUpdate
@@ -1707,6 +1713,8 @@ export class PostChain {
     let sunSeenRef: N = null
     let horizontalRef: N = null
     let focusRef: N = null
+    const mantaFocus = focusOn ? mantaFocusPass(scene, camera) : undefined
+    if (mantaFocus) disposables.push(mantaFocus.pass)
     let fogMarchedRef: N = null
     let fogAveragedRef: N = null
     let fogVolumeRef: N = null
@@ -2266,14 +2274,18 @@ export class PostChain {
         const out = vec3(inHdr).toVar()
         If(froxelFog.active.greaterThan(0.5), () => {
           ctx.ensureView()
+          ctx.ensureRay()
+          // The translucent sea leaves the seabed in the depth buffer. Stop the air path at the
+          // sea as the ray-marched fog does, so distant bed silhouettes cannot modulate water.
+          const distance = min(ctx.dist, seaShieldDistanceNode(u.camPos.y, ctx.ray.y)).toVar()
           const dry = ctx.vis
           if (froxelSun) {
             // Material fog already accounts for the scene's base extinction.
-            const mist = froxelFog.lookupVolume(ctx.p, ctx.dist).toVar()
+            const mist = froxelFog.lookupVolume(ctx.p, distance).toVar()
             const weight = dry.mul(u.fog).toVar()
             out.assign(inHdr.mul(float(1).sub(mist.a.mul(weight))).add(mist.rgb.mul(weight)))
           } else {
-            out.addAssign(froxelFog.lookup(ctx.p, ctx.dist).mul(dry))
+            out.addAssign(froxelFog.lookup(ctx.p, distance).mul(dry))
           }
         })
         return out
@@ -2303,6 +2315,18 @@ export class PostChain {
           })
           If(path.greaterThan(u.focusParams.x), () => {
             const soft = hermite(path, u.focusParams.x, u.focusParams.y).toVar()
+            if (mantaFocus) If(mantaFocus.enabled.greaterThan(0.5), () => {
+              const hit = mantaFocus.texture.sample(p).level(float(0)).rg.toVar()
+              If(hit.y.greaterThan(0.005), () => {
+                const wingDistance = hit.x.div(hit.y).toVar()
+                // The closest opaque surface still occludes the wing. Only the covered share
+                // of this pixel takes the manta's focus, leaving transmitted background soft.
+                If(wingDistance.lessThan(distance), () => {
+                  const wingSoft = hermite(min(wingDistance, path), u.focusParams.x, u.focusParams.y)
+                  soft.assign(mix(soft, wingSoft, hit.y))
+                })
+              })
+            })
             // Skip vehicle-sphere sqrt and invHermite on ~95% of pixels outside the 3.6 m guard radius.
             const edge = u.focusSubject.w
             If(edge.greaterThan(0), () => {
@@ -3047,7 +3071,7 @@ export class PostChain {
     }
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
   }
 }
 

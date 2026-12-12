@@ -21,8 +21,8 @@
  *             registry (omega.turnShare, omega.steerFloor); in the air every wheel reaches its
  *             full lock (#513, omega.airSteerReach).
  *   Stability ChassisStability: roll relief and the tail fin (omega.finCoeff).
- *   Looks     In the browser the body and wheels are the sculpted omega-*.glb meshes (omegaGlb.ts),
- *             mounted when the file arrives over the box build, which headless tests keep.
+ *   Looks     In the browser the procedural body and wheels follow the authored Omega sculpt,
+ *             mounted over the box build when ready. Headless tests keep the box build.
  *             The body takes the player's paint (Neptune Blue until they choose), its lamps
  *             follow the shared headlight level and the brake, and other players see it at
  *             three detail levels. Every build's running gear is kept, hidden, under the
@@ -42,6 +42,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
 import { RayCaster } from '../rayCast'
+import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import type { Terrain } from '../../world/Terrain'
 import {
   omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
@@ -71,8 +72,8 @@ import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, wheelZ, type OmegaBuild } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
-import { OMEGA_BASE_GLB, loadOmegaGlb, omegaDeltaGlbUrl } from './omegaGlb'
-import { SHARED_TRACK_POD_GLB } from '../trackPod'
+import { loadOmegaGlb } from './omegaGlb'
+import { loadTrackPod } from '../trackPod'
 
 /** The standard build's weight in the game's mass units (the buggy is 30, the tank 241), and in kilograms. */
 export const OMEGA_MASS = 118
@@ -353,22 +354,20 @@ export class Omega extends Vehicle {
       if (this.linkage) this.linkage.object.visible = next === 0
     })
     this.placeWheels(1)
-    const deltaUrl = omegaDeltaGlbUrl(build.id)
     this.sculpting = typeof window === 'undefined'
       ? Promise.resolve(false)
       : Promise.all([
-        loadOmegaGlb(OMEGA_BASE_GLB),
-        deltaUrl ? loadOmegaGlb(deltaUrl) : Promise.resolve(null),
+        import('./stockBase').then(module => module.loadOmegaShape(build.id)),
         build.gear === 'tracks'
-          ? loadOmegaGlb(SHARED_TRACK_POD_GLB).catch(err => {
-            console.warn('Shared track pod GLB failed to load; keeping fallback pod', err)
+          ? loadTrackPod().catch(err => {
+            console.warn('Shared track pod could not be built; keeping fallback pod', err)
             return null
           })
           : Promise.resolve(null),
-      ]).then(([baseGltf, deltaGltf, podGltf]) => {
+      ]).then(([[baseScene, deltaScene], pod]) => {
         if (this.gone) return false
-        // A file missing a node throws before anything is changed, so the box build stays whole.
-        this.mountSculpted(baseGltf.scene, podGltf?.scene, deltaGltf?.scene)
+        // The mount validates required nodes before replacing the fallback.
+        this.mountSculpted(baseScene, pod ?? undefined, deltaScene)
         return true
       }).catch(err => {
         console.warn('Omega mesh failed to load or mount; keeping the box build', err)
@@ -377,10 +376,10 @@ export class Omega extends Vehicle {
   }
 
   /**
-   * Mount parsed modular `omega-base.glb` (+ optional config-delta GLB) over the box build: the
+   * Mount the procedural base and optional configuration delta over the box build: the
    * body's close and distant builds, road/offroad wheels, and (for Tracks) the shared industrial
-   * track-pod GLB when supplied. The showroom comes off first and goes back on after, so every
-   * new surface gets its look. Public so tests can mount files read from disk.
+   * track pod when supplied. The showroom comes off first and goes back on after, so every
+   * new surface gets its look. The vehicle tests exercise the same mount path.
    */
   mountSculpted(baseScene: THREE.Object3D, trackPodScene?: THREE.Object3D, deltaScene?: THREE.Object3D | null): void {
     const mountPodOnly = this.craft.sculpted && this.build.gear === 'tracks' && Boolean(trackPodScene) && !this.gear.hasGlbPods
@@ -964,7 +963,11 @@ export class Omega extends Vehicle {
   }
 
   /** Put each drawn wheel where the suspension has it, blended between the last two steps. */
-  private placeWheels(alpha: number): void {
+  private readonly wheelRenderSupport = new WheelRenderSupport()
+  private readonly wheelHub = new THREE.Vector3()
+  private wheelAlpha = 1
+
+  private placeWheels(alpha: number, support?: WheelRenderSupport): void {
     const hubX = this.hubX, width = this.build.width * (1 + (omegaTireScale.value - 1) * 0.5)
     for (let i = 0; i < this.wheelCount; i++) {
       const wheel = this.wheels[i], bumpY = this.bumpYFor(wheel)
@@ -972,9 +975,15 @@ export class Omega extends Vehicle {
       const steer = this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * alpha
       const spin = this.lastSpin[i] + (this.spin[i] - this.lastSpin[i]) * alpha
       const run = this.lastRun[i] + (this.run[i] - this.lastRun[i]) * alpha
-      this.gear.set(i, wheel.side * hubX, bumpY - drop, wheelZ(wheel), steer, spin, this.tyre, width, run)
+      const hub = this.wheelHub.set(wheel.side * hubX, bumpY - drop, wheelZ(wheel))
+      const effect = this.wheelEffects[i]
+      if (support && effect.grounded && this.load[i] > 0 && support.setPlane(effect.point, effect.normal)) {
+        const tread = this.gear.treadExtent(support.normal, wheel.side, steer, this.tyre, width)
+        hub.y = clamp(support.height(hub, tread), bumpY - this.build.travel * (1 + DROOP_EXTRA), bumpY)
+      }
+      this.gear.set(i, hub.x, hub.y, hub.z, steer, spin, this.tyre, width, run)
       if (this.linkage) {
-        LINK.x = wheel.side * hubX; LINK.y = bumpY - drop; LINK.z = wheelZ(wheel); LINK.restY = bumpY - this.build.travel / 2
+        LINK.x = hub.x; LINK.y = hub.y; LINK.z = hub.z; LINK.restY = bumpY - this.build.travel / 2
         this.linkage.set(i, wheel.side, LINK)
       }
     }
@@ -982,9 +991,17 @@ export class Omega extends Vehicle {
     this.linkage?.commit()
   }
 
+  prepareWorldDraw(): void {
+    if (this.build.gear !== 'road' || this.build.is6x6 || !this.object.visible || this.object.userData.materializing ||
+        !this.load.some(load => load > 0)) return
+    this.wheelRenderSupport.setFrame(this.object)
+    this.placeWheels(this.wheelAlpha, this.wheelRenderSupport)
+  }
+
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
     if (!this.object.visible && !this.isLocal) return
+    this.wheelAlpha = alpha
     this.placeWheels(alpha)
     this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump)
     if (this.roofOpen !== this.sentRoof) { this.sentRoof = this.roofOpen; this.craft.setRoofOpen(this.roofOpen) }

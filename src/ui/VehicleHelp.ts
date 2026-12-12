@@ -1,11 +1,17 @@
 import type { VehicleKind } from '../vehicles'
+import { hoverStrafeThrust } from '../../shared/previewParams'
 import { keycap, shortcut } from './keycap'
+
+function hoverDriveHelp(): string {
+  const drive = 'W / S: thrust and reverse · A / D: turn'
+  return hoverStrafeThrust.value > 0 ? drive + ' · Q / E: strafe left / right' : drive
+}
 
 export function vehicleHelp(kind: VehicleKind, hoverSub = false): string[] {
   // Lift-off first: on the ground W only tips the nose, and the throttle is what flies.
   if (kind === 'jet') return ['Hold E to lift off and climb · Q: come down', 'W / S: nose down / up · A / D: bank', 'Space: switch hover and flight · in flight E / Q: more / less thrust', 'Shift: brake · X: zorb ball (Space hops)']
-  if (kind === 'hovercraft' && hoverSub) return ['W / S: thrust and reverse · A / D: turn', 'Space: switch to sub near water, hop elsewhere', 'In sub mode E / Q: climb / dive · Space: switch to hover', 'Shift: brake · X: zorb ball (Space hops)']
-  if (kind === 'hovercraft') return ['W / S: thrust and reverse · A / D: turn', 'Shift: brake · Space: maglev hop · X: zorb ball (Space hops)']
+  if (kind === 'hovercraft' && hoverSub) return [hoverDriveHelp(), 'Space: switch to sub near water, hop elsewhere', 'In sub mode E / Q: climb / dive · Space: switch to hover', 'Shift: brake · X: zorb ball (Space hops)']
+  if (kind === 'hovercraft') return [hoverDriveHelp(), 'Shift: brake · Space: maglev hop · X: zorb ball (Space hops)']
   // The Cyber truck has cold-gas thrusters (except 6x6 Leviathan) and no wings.
   if (kind === 'cyber') return ['W / S or arrows: drive · A / D: steer', 'Space: thrusters pop up · W + Space: boost', 'In the air: Space lifts · W / S pitch · Q / E roll · A / D yaw', 'Shift: brake · X: zorb ball (Space hops) · L or click: Plasma Tag']
   // The Omega truck has four-wheel crab steer (Q / E) and a removable 4-panel roof (Space).
@@ -54,7 +60,7 @@ const KEYS_LINE = (gear: boolean) => gear ? 'Number keys: choose gear · Y: Chat
 export function quickHelp(kind: VehicleKind, touch = false, gear = false): string[] {
   if (touch) return [kind === 'jet' ? 'Hold THR + to lift off' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn' : 'Left thumb: drive and steer']
   if (kind === 'jet') return ['Hold E to lift off · Q: come down', 'W / S: pitch · A / D: bank · Space: hover or cruise', MOUSE_LOOK, KEYS_LINE(gear)]
-  if (kind === 'hovercraft') return ['W / S: thrust and reverse · A / D: turn · Space: hop · Shift: brake', MOUSE_LOOK, KEYS_LINE(gear)]
+  if (kind === 'hovercraft') return [hoverDriveHelp() + ' · Space: hop · Shift: brake', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'cyber') return ['WASD or arrows: drive · Space: thrusters · W + Space: boost', 'Shift: brake · L or click: Plasma Tag · X: zorb ball (Space hops)', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'omega') return ['WASD or arrows: drive · Q / E: crab steer', 'Space: 4-panel roof · Shift: brake · X: zorb ball (Space hops)', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'rey') return ['WASD: walk & carve · Q / E: strafe · Space: energy hoverboard', 'Shift: jump, ollie & cliff glide · Grapple a Hovercraft to wakeboard', MOUSE_LOOK, KEYS_LINE(gear)]

@@ -208,7 +208,9 @@ export class TAAUNode extends Node {
   private _readIndex = 0
   private _validHistory = false
   private _jitterIndex = 0
+  private _stillFrames = 0
   private readonly _originalProjectionMatrix = new Matrix4()
+  private readonly _sceneOffsetUv = uniform(new Vector2())
   private readonly _curProjInv = new Matrix4()
   private readonly _reprojMatrix = uniform(new Matrix4())
   private readonly _savedProj = new Matrix4()
@@ -288,6 +290,7 @@ export class TAAUNode extends Node {
     if (Math.abs(next - this.renderScale) < 1e-4) return
     this.renderScale = next
     this._isSubRes.value = next < 0.999 ? 1 : 0
+    this._stillFrames = 0
   }
 
   /** Expose backing targets so PostChain's reuseStats and disposal account for them. */
@@ -309,6 +312,7 @@ export class TAAUNode extends Node {
     if (this._targets[0].width !== w || this._targets[0].height !== h) {
       this._targets[0].setSize(w, h)
       this._targets[1].setSize(w, h)
+      this._stillFrames = 0
       this.resetHistory()
     }
     this._outputSize.value.set(w, h)
@@ -326,13 +330,13 @@ export class TAAUNode extends Node {
     // Zero-MRT reprojection runs 1 mat4*vec4 + 1 divide per pixel instead of 4 mat4*vec4 + 2 divides.
     // When camera view and unjittered projection are bit-identical to the prior frame, skip matrix
     // invert/multiplies on CPU and skip depth load + reprojection on GPU via _stationary.
+    const sp = this._savedProj.elements, cp = this._originalProjectionMatrix.elements
+    const sv = this._savedView.elements, cv = this.camera.matrixWorldInverse.elements
+    let same = true
+    for (let i = 0; i < 16; i++) {
+      if (sp[i] !== cp[i] || sv[i] !== cv[i]) { same = false; break }
+    }
     if (this._validHistory) {
-      const sp = this._savedProj.elements, cp = this._originalProjectionMatrix.elements
-      const sv = this._savedView.elements, cv = this.camera.matrixWorldInverse.elements
-      let same = true
-      for (let i = 0; i < 16; i++) {
-        if (sp[i] !== cp[i] || sv[i] !== cv[i]) { same = false; break }
-      }
       if (same) {
         this._stationary.value = 1
         if (!this._reprojIsIdentity) {
@@ -360,16 +364,34 @@ export class TAAUNode extends Node {
       this._savedView.copy(this.camera.matrixWorldInverse)
       this._savedProj.copy(this._originalProjectionMatrix)
     }
-    const [jx, jy] = _haltonOffsets[this._jitterIndex]
+    const hadSettled = this._stillFrames === _haltonOffsets.length
+    if (!same) this._stillFrames = 0
+    else if (this._validHistory) this._stillFrames = Math.min(this._stillFrames + 1, _haltonOffsets.length)
+    // A pause can invalidate color history without moving the view. Keep the settled
+    // raster phase across that reset so the first fresh sample stays on the same edges.
+    if (hadSettled && this._stillFrames === 0) this._jitterIndex = 1
+    // Hold the first Halton phase after settling. It stays close to the texel center while
+    // retaining a sub-pixel sample.
+    const [jx, jy] = _haltonOffsets[this._stillFrames === _haltonOffsets.length ? 0 : this._jitterIndex]
     // Jitter in low-res render-pixel units so sub-res samples reconstruct full-res detail.
     const w = Math.max(1, renderWidth), h = Math.max(1, renderHeight)
-    this.camera.setViewOffset?.(w, h, jx - 0.5, jy - 0.5, w, h)
+    const x = jx - 0.5, y = jy - 0.5
+    if (this.camera.setViewOffset) {
+      this.camera.setViewOffset(w, h, x, y, w, h)
+      // A positive view offset shifts the scene toward smaller top-left texture coordinates.
+      this._sceneOffsetUv.value.set(-x / w, -y / h)
+    }
   }
 
   clearViewOffset(): void {
     this.camera.clearViewOffset?.()
+    this._sceneOffsetUv.value.set(0, 0)
     this._velocityCtx?.setProjectionMatrix(null)
-    this._jitterIndex = (this._jitterIndex + 1) % _haltonOffsets.length
+    // Let a settled camera gather a full Halton cycle, then hold a nonzero phase.
+    // Repeatedly moving the raster under a stable view can make narrow edges flash indefinitely.
+    if (this._stillFrames < _haltonOffsets.length) {
+      this._jitterIndex = (this._jitterIndex + 1) % _haltonOffsets.length
+    }
   }
 
   updateBefore(frame: N): boolean | undefined {
@@ -472,22 +494,20 @@ export class TAAUNode extends Node {
       const useF16 = useShaderF16(b)
       if (useF16) enableF16(b)
       const uvNode = uv().toVar()
-      const makeLowCoord = () => {
-        const lowSize: N = vec2(this.beautyNode.size()).toVar()
-        const lowMax: N = lowSize.sub(vec2(1, 1)).toVar()
-        const basePos: N = clamp(uvNode.mul(lowSize).floor() as N, vec2(0, 0), lowMax)
-        const baseTexel: N = ivec2(basePos).toVar()
-        return { lowMax, baseTexel, bx: baseTexel.x, by: baseTexel.y }
-      }
+      // The history target and reprojection matrix use unjittered UVs. Align the current
+      // frame and its clamp neighborhood to that same output pixel before blending.
+      const currentUv = uvNode.add(this._sceneOffsetUv).toVar()
 
-      // Single shader for all render scales (0.5..1.0): at 1.0x linear sampling at texel center
-      // matches point load, while sub-resolution scales bilinearly upsample without rebuilding.
-      const currentRgb = max(this.beautyNode.sample(uvNode).level(float(0)).rgb, vec3(0)).toVar()
+      // The same linear sample aligns the scene at native scale and upsamples it below 1x.
+      const currentRgb = max(this.beautyNode.sample(currentUv).level(float(0)).rgb, vec3(0)).toVar()
       const blended = vec3(currentRgb).toVar()
       // Guard reprojection, 4-tap neighborhood loads, and Catmull-Rom history fetches behind _hasHistory.
       If(this._hasHistory.greaterThan(0.5), () => {
-        const { lowMax, baseTexel, bx, by } = makeLowCoord()
+        const lowSize: N = vec2(this.beautyNode.size()).toVar()
+        const lowMax: N = lowSize.sub(vec2(1, 1)).toVar()
+        const baseTexel: N = ivec2(clamp(currentUv.mul(lowSize).floor() as N, vec2(0, 0), lowMax)).toVar()
         const lowMaxI: N = ivec2(lowMax).toVar()
+        const bx = baseTexel.x, by = baseTexel.y
         const historyUv = vec2(uvNode).toVar()
         const validUv = float(1).toVar()
         const velUv = vec2(0).toVar()
@@ -558,7 +578,7 @@ export class TAAUNode extends Node {
             x0 = bx.sub(int(1)).max(int(0)).toVar(); x1 = bx.add(int(1)).min(lowMaxI.x).toVar()
             y0 = by.sub(int(1)).max(int(0)).toVar(); y1 = by.add(int(1)).min(lowMaxI.y).toVar()
           }
-          // Current sample + 5-tap cross (+) YCoCg variance neighborhood in low-res texels (half the bandwidth of 3x3).
+          // Current sample and its four axial neighbors form the YCoCg variance box.
           const n0 = max(this.beautyNode.load(ivec2(x0, by)).rgb, vec3(0)).toVar()
           const n1 = max(this.beautyNode.load(ivec2(x1, by)).rgb, vec3(0)).toVar()
           const n2 = max(this.beautyNode.load(ivec2(bx, y0)).rgb, vec3(0)).toVar()

@@ -2,7 +2,8 @@
 import * as THREE from 'three/webgpu'
 import { defineParam, params } from '../../shared/params'
 import type { Terrain } from '../world/Terrain'
-import type { Vehicle } from '../vehicles/Vehicle'
+import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
+import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from '../vehicles/effects/rideVisibility'
 import type { Game, System } from './Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from './physics'
 import { CameraDirector } from './CameraDirector'
@@ -30,6 +31,7 @@ export function placeCurvedCamera(target: THREE.Vector3, eye: THREE.Vector3, rad
   eye.set(target.x + dx * scale, Math.sqrt(rSq + distSq) - radius, target.z + dz * scale)
 }
 import { waterUnderwater } from '../world/water/underwater'
+import { nearestImage } from '../../shared/wrap'
 const number = (id: string, label: string, value: number, min: number, max: number, step = 0.1) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value, min, max, step })
 const boolean = (id: string, label: string, value: boolean) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value })
 // _Runtime.prefab:8755-8795, terra.buggy.prefab:586, CoreCamera.cs:177.
@@ -401,6 +403,8 @@ function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number
 
 /** Seconds ChaseCamera holds manual scenic orbit/zoom during Daydream before gently resuming director shots. */
 export const DAYDREAM_ORBIT_HOLD_SECONDS = 11
+/** Keep view-relative controls steady over the pauses between small mouse corrections. */
+const MOUSE_LOOK_CONTROL_SECONDS = .4
 
 export class ChaseCamera implements System {
   target: THREE.Object3D | null = null
@@ -466,6 +470,7 @@ export class ChaseCamera implements System {
   private speed = 0
   private elapsed = 0
   private lastManual = -Infinity
+  private lastMouseLook = -Infinity
   private dragging = false
   private scopeHeld = false
   private hiddenTarget: THREE.Object3D | null = null
@@ -478,6 +483,10 @@ export class ChaseCamera implements System {
   private readonly hidden: { object: THREE.Object3D; wasVisible: boolean }[] = []
   private hidWhole = false
   private hideCheck = 0
+  private rideLook?: RideVehicleLook
+  private readonly rideLooks = new Map<THREE.Object3D, RideVehicleLook>()
+  private readonly ridePreference = new RideVisibilityPreference()
+  private rideHiddenVehicle?: CameraVehicle
 
   private readonly armTilt = new THREE.Quaternion()
   constructor(private readonly game: Game, private readonly terrain: Terrain) {
@@ -528,6 +537,7 @@ export class ChaseCamera implements System {
     }) as EventListener)
     listen(window, 'pointermove', ((event: PointerEvent) => {
       if ((!this.dragging && document.pointerLockElement !== game.canvas) || this.game.input.suspended) return
+      if (event.pointerType === 'mouse' && (event.movementX || event.movementY)) this.lastMouseLook = this.elapsed
       this.look(event.movementX, event.movementY)
     }) as EventListener)
     // Touch aiming (src/ui/TouchControls.ts): finger travel in CSS px, treated as mouse travel.
@@ -791,7 +801,30 @@ export class ChaseCamera implements System {
     }
   }
 
-  setVehicle(vehicle: CameraVehicle | null): void { this.restoreVisibility(); this.vehicle = vehicle; this.target = vehicle?.object ?? null }
+  setVehicle(vehicle: CameraVehicle | null): void {
+    this.restoreVisibility()
+    this.vehicle = vehicle
+    this.target = vehicle?.object ?? null
+    this.rideLook = vehicle ? this.rideLookFor(vehicle.object) : undefined
+    if (vehicle) this.rideLook?.select(vehicle)
+    this.ridePreference.select(vehicle?.kind)
+  }
+
+  private rideLookFor(root: THREE.Object3D): RideVehicleLook {
+    let look = this.rideLooks.get(root)
+    if (!look) {
+      look = new RideVehicleLook()
+      look.select({ object: root, colors: { accent: 0xffffff, body: 0xffffff } })
+      this.rideLooks.set(root, look)
+    }
+    return look
+  }
+
+  precompileVehicleMeshes(root?: THREE.Object3D): Iterable<THREE.Mesh> {
+    return root ? this.rideLookFor(root).precompileMeshes() : []
+  }
+  precompileMeshes(): Iterable<THREE.Mesh> { return this.rideLook?.precompileMeshes() ?? [] }
+  precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
   /**
    * External pose override for cinematic shots (attract mode). While set, the camera eases
@@ -803,10 +836,40 @@ export class ChaseCamera implements System {
     this.writeCinematicPose(position, target, fov)
   }
   private writeCinematicPose(position: THREE.Vector3, target: THREE.Vector3, fov?: number): void {
-    if (!this.cinematic) this.cinematic = { position: new THREE.Vector3(), target: new THREE.Vector3(), look: target.clone() }
-    this.cinematic.position.copy(position); this.cinematic.target.copy(target); this.cinematic.fov = fov
+    // On a wrapping world every other vehicle is kept at its image nearest the player
+    // (ProceduralTerrain.keepSeam), and the ground's colliders are centred on the player. A pose
+    // asked for more than half a tile from the player is moved by whole tiles to the player's
+    // copy, position, target and look together, so the framing is the same and whatever was placed
+    // beside it is on screen (issue 637: the film tool parked buggies by a beach 2048 m from the
+    // camera's copy). Limit: a moving pose whose path crosses half a tile from the player changes
+    // copy there; the camera goes with it at once (the ground is the same), but a vehicle beside
+    // that crossing can be on the other copy for the frames it takes. A shot that needs that
+    // stretch should place the player near the camera.
+    const size = this.terrain.wrapSize, body = this.vehicle?.body
+    let ox = 0, oz = 0
+    if (size && size > 0 && body?.isValid?.()) {
+      const here = body.translation()
+      ox = nearestImage(position.x, here.x, size) - position.x
+      oz = nearestImage(position.z, here.z, size) - position.z
+    }
+    if (!this.cinematic) {
+      this.cinematic = { position: new THREE.Vector3(), target: new THREE.Vector3(), look: target.clone() }
+      this.cinematic.look.x += ox; this.cinematic.look.z += oz
+    } else if (ox !== this.cinematicImage.x || oz !== this.cinematicImage.z) {
+      // The pose changed copy: move what eases toward it by the same tiles, so the view cuts to
+      // the identical ground instead of sweeping across the world.
+      const dx = ox - this.cinematicImage.x, dz = oz - this.cinematicImage.z
+      this.cinematic.look.x += dx; this.cinematic.look.z += dz
+      this.game.camera.position.x += dx; this.game.camera.position.z += dz
+    }
+    this.cinematicImage.x = ox; this.cinematicImage.z = oz
+    this.cinematic.position.set(position.x + ox, position.y, position.z + oz)
+    this.cinematic.target.set(target.x + ox, target.y, target.z + oz)
+    this.cinematic.fov = fov
     this.blend = null
   }
+  /** The whole-tile offset the current cinematic pose was moved by to the player's copy. */
+  private readonly cinematicImage = { x: 0, z: 0 }
   /**
    * Back to following the vehicle. With `blendSeconds` above 0 the view does not cut: it eases
    * from wherever the camera is (position, orientation and field of view) into the live chase
@@ -815,6 +878,7 @@ export class ChaseCamera implements System {
    */
   clearCinematicPose(blendSeconds = 0): void {
     this.cinematic = null; this.previousTarget = null
+    this.cinematicImage.x = this.cinematicImage.z = 0
     const camera = this.game.camera
     this.blend = blendSeconds > 0 ? { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length: blendSeconds, own: null } : null
   }
@@ -900,6 +964,8 @@ export class ChaseCamera implements System {
       this.cinematic.position.x += dx; this.cinematic.position.z += dz
       this.cinematic.target.x += dx; this.cinematic.target.z += dz
       this.cinematic.look.x += dx; this.cinematic.look.z += dz
+      // The pose is now that many tiles from where it was asked: the next one written lands there too.
+      this.cinematicImage.x += dx; this.cinematicImage.z += dz
     }
     if (this.blend) {
       this.blend.from.x += dx; this.blend.from.z += dz
@@ -915,6 +981,10 @@ export class ChaseCamera implements System {
     // Give the chase camera back its own last pose before it updates.
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
     this.follow(dt)
+    const drivingView = this.target != null && this.target === this.vehicle?.object && !this.cinematic && !this.blend &&
+      Math.round(camMode.value) < 3 && !this.game.input.suspended && !this.game.input.typing
+    if (!drivingView) this.lastMouseLook = -Infinity
+    camera.userData.mouseLookActive = drivingView && this.elapsed - this.lastMouseLook < MOUSE_LOOK_CONTROL_SECONDS
     // Read the blend again: following can end one (a new shot) or begin one (the director
     // handing back), and a blend begun this frame must shape this frame too, or the view
     // would show the bare chase pose for one frame before easing toward it.
@@ -1152,6 +1222,17 @@ export class ChaseCamera implements System {
       const rz = -(Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')))
       this.direction.set(rx, ry, rz).applyQuaternion(this.rotation)
       this.desired.copy(camera.position).addScaledVector(this.direction, dt * camRoamSpeed.value * (this.keys.has('ShiftLeft') ? 10 : 1))
+      // A roaming camera stays on the player's copy of a wrapping world, as a cinematic pose does
+      // (writeCinematicPose, issue 637): every other vehicle is kept at its image nearest the player,
+      // so a camera roamed more than half a tile away would look at a copy without them. Past half a
+      // tile it moves a whole tile with its lens, onto identical ground. Same limit: a vehicle right
+      // beside that half-tile line can be on the other copy while the camera stands at it.
+      const size = this.terrain.wrapSize
+      if (size && size > 0) {
+        const ox = nearestImage(this.desired.x, target.position.x, size) - this.desired.x
+        const oz = nearestImage(this.desired.z, target.position.z, size) - this.desired.z
+        if (ox || oz) { this.desired.x += ox; this.desired.z += oz; camera.position.x += ox; camera.position.z += oz }
+      }
     } else if (mode === 3 && !first && !reset) this.desired.copy(camera.position)
     else this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
     const armRadius = rigidCurve.value && (first || mode === 0 || mode === 2)
@@ -1308,6 +1389,14 @@ export class ChaseCamera implements System {
     // target is already hidden: look again now and then until some are found.
     if (first && (this.hiddenTarget !== target || (this.hidWhole && ++this.hideCheck >= 30))) this.hideForRide(target)
     else if (!first && (this.hiddenTarget !== null || this.hidden.length > 0)) this.restoreVisibility()
+    if (mode === 1 && !this.scopeHeld && vehicle && !vehicle.object.userData.materializing) {
+      const visibility = rideVehicleVisibility.value
+      this.setRideHidden(visibility === 0 ? vehicle : undefined)
+      this.rideLook?.apply(visibility)
+    } else {
+      this.setRideHidden(undefined)
+      this.rideLook?.restore()
+    }
   }
   private hideForRide(target: THREE.Object3D): void {
     this.restoreVisibility()
@@ -1322,8 +1411,24 @@ export class ChaseCamera implements System {
     for (const h of this.hidden) h.object.visible = false
   }
   private restoreVisibility() {
+    this.rideLook?.restore()
     for (const h of this.hidden) h.object.visible = h.wasVisible
     this.hidden.length = 0; this.hiddenTarget = null; this.hidWhole = false
+    this.setRideHidden(undefined)
   }
-  dispose() { this.restoreVisibility(); for (const off of this.unbind) off(); this.unbind.length = 0 }
+  private setRideHidden(vehicle: CameraVehicle | undefined): void {
+    if (this.rideHiddenVehicle === vehicle) return
+    this.rideHiddenVehicle?.setHidden(VehicleHidden.ride, false)
+    this.rideHiddenVehicle = vehicle
+    vehicle?.setHidden(VehicleHidden.ride, true)
+  }
+  dispose() {
+    this.restoreVisibility()
+    for (const look of this.rideLooks.values()) look.dispose()
+    this.rideLooks.clear()
+    this.rideLook = undefined
+    this.ridePreference.dispose()
+    for (const off of this.unbind) off()
+    this.unbind.length = 0
+  }
 }

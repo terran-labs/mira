@@ -30,8 +30,8 @@
     <meta name="twitter:image:alt" content="The Mira logo, a black silhouette in a gold glow, over a dark starfield, above the words Your galaxy awaits" />
     <link rel="canonical" href="https://mira.cc/" />
     <script type="application/ld+json">{"@context":"https://schema.org","@type":"VideoGame","name":"Mira","url":"https://mira.cc/","gamePlatform":"Web browser","description":"Drive, fly and explore alien worlds together in your browser."}</script>
-    <link rel="manifest" href="/brand/mira3-manifest.webmanifest" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/brand/mira3-apple-touch-icon.png" />
+    <link rel="manifest" href="/brand/mira3-install1.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/brand/mira3-install1-apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" sizes="any" href="/brand/mira3-favicon.svg" />
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #01020a; color: #e8e6e3;
@@ -61,8 +61,8 @@
          phone can take that long to build a world. */
       :root { --theme-bg-root: #01020a; --theme-text-primary: #f7f9fd; --theme-heading-accent: #2997ff; }
       /* The loading veil (lib/boot.ts, BootGate.tsx): the theme's own space
-         colour and a small mark, over everything, until the first screen's fonts
-         and scene are ready. Then the mark opens out, the veil fades and the page
+         colour and a small mark, over everything, until the first scene
+         is ready. Then the mark opens out, the veil fades and the page
          shows through, all at once and never piece by piece. It is only displayed
          once the layout's bootstrap script has marked the document. */
       .boot-veil {
@@ -199,7 +199,7 @@
       .boot-ring { stroke: color-mix(in srgb, var(--theme-text-primary) 30%, transparent); stroke-width: 1.5; }
       .boot-arc { stroke-width: 3; }
       .boot-orbit { stroke: color-mix(in srgb, var(--theme-text-primary) 22%, transparent); }
-      .boot-status, .boot-still { margin: 0; color: var(--theme-text-primary); font: 500 17px/1.4 Barlow, "Avenir Next", "Segoe UI", system-ui, sans-serif; }
+      .boot-status, .boot-still { margin: 0; color: var(--theme-text-primary); font: 500 17px/1.4 system-ui, sans-serif; }
       /* The status line is a dry joke about what is loading, rotated by LoadingScreen. Two
          lines of height are reserved so a long one never moves the rest of the veil, and the
          cross-fade is on opacity only. Screen readers hear the plain phase from LoadingScreen's
@@ -234,7 +234,7 @@
       html[data-boot-retry] .boot-veil { animation: none; }
       /* Given up: the seconds and megabytes no longer mean anything, and the longer message takes their place. */
       html[data-boot-retry="failed"] .boot-still { visibility: hidden; }
-      .boot-retry { grid-row: 6; align-self: start; margin-top: 20px; padding: 10px 22px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--theme-text-primary) 40%, transparent); background: color-mix(in srgb, var(--theme-text-primary) 10%, transparent); color: var(--theme-text-primary); font: 500 16px/1.2 Barlow, "Avenir Next", "Segoe UI", system-ui, sans-serif; cursor: pointer; animation: boot-retry-in 0.4s ease both; }
+      .boot-retry { grid-row: 6; align-self: start; margin-top: 20px; padding: 10px 22px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--theme-text-primary) 40%, transparent); background: color-mix(in srgb, var(--theme-text-primary) 10%, transparent); color: var(--theme-text-primary); font: 500 16px/1.2 system-ui, sans-serif; cursor: pointer; animation: boot-retry-in 0.4s ease both; }
       .boot-retry:focus-visible { outline: 2px solid var(--theme-heading-accent); outline-offset: 3px; }
       html[data-intro] .boot-retry { position: fixed; left: 50%; top: calc(var(--boot-under) + 5.6em); translate: -50% 0; margin: 0; }
       @keyframes boot-retry-in { from { opacity: 0; } }
@@ -313,7 +313,7 @@
       .tap-gate {
         position: fixed; inset: 0; z-index: 1001; display: block; width: 100%; height: 100%; margin: 0; padding: 0;
         border: 0; border-radius: 0; background: transparent; color: var(--theme-text-primary);
-        font: 500 17px/1.4 Barlow, "Avenir Next", "Segoe UI", system-ui, sans-serif; letter-spacing: 0.02em;
+        font: 500 17px/1.4 system-ui, sans-serif; letter-spacing: 0.02em;
         cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; outline: none;
       }
       .tap-gate-line {

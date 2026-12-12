@@ -4,6 +4,7 @@
 // images are shaders, vectors or generated at run time. The only bitmaps allowed are the
 // ones platforms demand (install icons and the social share card) and the Welcome guide's
 // curated pictures, which load only once the player opens it (ABOUT_PICTURES below).
+// Vehicle models are generated in the game and lab. Authored GLBs stay outside the build.
 //
 //   node tools/check-shipped-assets.mjs            # checks dist/ (the built site)
 //   node tools/check-shipped-assets.mjs public     # checks the static source folder
@@ -15,6 +16,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+export const GLB = /\.glb$/i
 export const AUDIO = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|aiff?|wma|mid|midi|weba)$/i
 export const IMAGE = /\.(png|jpe?g|webp|gif|bmp|ico|avif|tga|tiff?|ktx2?|hdr|exr|dds|basis)$/i
 /** Bitmaps a platform requires. Paths are relative to the checked folder. */
@@ -22,8 +24,8 @@ export const IMAGE = /\.(png|jpe?g|webp|gif|bmp|ico|avif|tga|tiff?|ktx2?|hdr|exr
 // Legacy unprefixed/mira-/mira2- sets and static mira3-share.png were purged in #476
 // (archived releases serve their own copies from R2; the share card is generated at build time).
 export const REQUIRED_BITMAPS = [
-  'brand/mira3-apple-touch-icon.png', 'brand/mira3-icon-192.png',
-  'brand/mira3-icon-512.png', 'brand/mira3-icon-maskable-512.png',
+  'brand/mira3-install1-apple-touch-icon.png', 'brand/mira3-install1-icon-192.png',
+  'brand/mira3-install1-icon-512.png', 'brand/mira3-install1-icon-maskable-512.png',
 ]
 /**
  * The owner's one content exception (AGENTS.md): curated About pictures, the Welcome guide's
@@ -37,6 +39,7 @@ export const REQUIRED_BITMAPS = [
  * og:image). Never tracked: tests/ops/no-bitmaps.test.ts keeps it out of the repository.
  */
 export const SHARE_CARDS = /^brand\/share-[0-9a-f]{8}\.png$/
+const ARCHIPELAGO_INVITE = /^assets\/archipelago-invite-[0-9a-f]{8}\.webp$/
 export const ABOUT_PICTURES = /^welcome\/[a-z0-9-]+-1280\.webp$/
 
 /**
@@ -70,23 +73,27 @@ function walk(dir, out = []) {
   return out
 }
 
-/** Every shipped audio file and every bitmap that no platform requires. */
+/** Report GLBs, recorded audio and bitmaps outside the approved paths. */
 export function findForbidden(dir, allow = []) {
   const allowed = new Set([...REQUIRED_BITMAPS, ...allow])
-  const audio = [], images = [], waived = []
+  const audio = [], images = [], models = [], waived = []
   for (const path of walk(dir)) {
     const name = relative(dir, path).split(sep).join('/')
     // Frozen earlier releases (tools/frozen-versions.mjs) ship unchanged, as they were when
     // each passed this check. They are what a judge is promised, so they are not re-judged.
     if (name.startsWith('v/')) continue
+    if (GLB.test(name)) {
+      models.push({ path: name, bytes: statSync(path).size })
+      continue
+    }
     const kind = AUDIO.test(name) ? audio : IMAGE.test(name) ? images : null
     if (!kind) continue
     const item = { path: name, bytes: statSync(path).size }
-    if (kind === images && (ABOUT_PICTURES.test(name) || SHARE_CARDS.test(name))) continue
+    if (kind === images && (ABOUT_PICTURES.test(name) || SHARE_CARDS.test(name) || ARCHIPELAGO_INVITE.test(name))) continue
     if (!allowed.has(name)) kind.push(item)
     else if (allow.includes(name)) waived.push(item)
   }
-  return { audio, images, waived }
+  return { audio, images, models, waived }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -102,8 +109,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   for (const f of found.waived) console.log(`waived by --allow:${line(f)}`)
   if (found.audio.length) console.error(`Shipped audio files are not allowed. Synthesise the sound instead:\n${found.audio.map(line).join('\n')}`)
   if (found.images.length) console.error(`Shipped bitmaps are not allowed unless a platform requires them. Generate them instead:\n${found.images.map(line).join('\n')}`)
+  if (found.models.length) console.error(`Forbidden GLB files in the published package:\n${found.models.map(line).join('\n')}`)
   const card = shareCardProblems(dir)
   if (card.length) console.error(`The share card is wrong:\n${card.map((p) => `  ${p}`).join('\n')}`)
-  if (found.audio.length || found.images.length || card.length) process.exit(1)
-  console.log(`check-shipped-assets: ${dir} ships no audio files and no unrequired bitmaps${existsSync(join(dir, 'index.html')) ? ', and its share card is built and the declared size' : ''}`)
+  if (found.audio.length || found.images.length || found.models.length || card.length) process.exit(1)
+  console.log(`check-shipped-assets: ${dir} ships no GLBs, audio files or unrequired bitmaps${existsSync(join(dir, 'index.html')) ? ', and its share card is built and the declared size' : ''}`)
 }

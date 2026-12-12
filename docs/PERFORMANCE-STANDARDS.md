@@ -162,7 +162,9 @@ Vehicle spray and splashes (`src/world/water/spraySim.ts`, `spray.ts`, `vehicleW
 
 Underwater focus is enabled from High upward. Both blur passes sleep on dry frames (issue #332, 5 December 2026).
 
-The wide underwater focus (`post.underwaterFocusWidth` 6, issue #501, 9 December 2026; graduated to default 9 December 2026; `src/fx/post/underwaterFocusWidth.ts`) changes only the reduced picture's first pass away from a waterline: four colour and four depth reads a reduced texel in place of one and one at half resolution (Cinematic, Ultra), the same four and four at quarter resolution (High). Texture reads a screen pixel, counted from the shaders: 5 previously and 6.5 wide at half resolution, 3.1 either way at quarter resolution. No pass, render target or material is added and the width is a uniform, so a change builds nothing. The closer ramp (`post.underwaterFocusNear` 9 m and `post.underwaterFocusFar` 32 m, graduated from 14 m and 60 m) softens more of the frame, so the composite's one blurred read is taken on more pixels; it was already counted. The force-field canopy, nozzle glows, wings, tank field, zorb shells, thruster plumes, headlight beams and lamp glare now fade with the water between them and the camera (`src/world/water/glowSight.ts`): above water a fragment pays one uniform compare, under water one exponential and an inverse square root. The focus's guard round the watched vehicle is sized from the vehicle's mesh bounds (`src/fx/post/focusGuard.ts`, never smaller than the 3.6 m it replaced): a walk of the vehicle's visible meshes on the CPU twice a second while the focus is on, nothing on the GPU. Not measured on the reference phone or an idle desktop.
+The wide underwater focus (`post.underwaterFocusWidth`, issue #501, 9 December 2026, `src/fx/post/underwaterFocusWidth.ts`) changes only the reduced picture's first pass away from a waterline: four colour and four depth reads a reduced texel in place of one and one at half resolution (Cinematic, Ultra), the same four and four at quarter resolution (High). Texture reads a screen pixel, counted from the shaders: 5 previously and 6.5 wide at half resolution, 3.1 either way at quarter resolution. This width is a uniform, so changing it builds nothing. The closer ramp (`post.underwaterFocusNear` 9 m and `post.underwaterFocusFar` 32 m, graduated from 14 m and 60 m) softens more of the frame, so the composite's one blurred read is taken on more pixels; it was already counted. The force-field canopy, nozzle glows, wings, tank field, zorb shells, thruster plumes, headlight beams and lamp glare now fade with the water between them and the camera (`src/world/water/glowSight.ts`): above water a fragment pays one uniform compare, under water one exponential and an inverse square root. The focus's guard round the watched vehicle is sized from the vehicle's mesh bounds (`src/fx/post/focusGuard.ts`, never smaller than the 3.6 m it replaced): a walk of the vehicle's visible meshes on the CPU twice a second while the focus is on, nothing on the GPU. Not measured on the reference phone or an idle desktop.
+
+The manta focus buffer (issue #564, 10 December 2026) draws the manta batch at half resolution during underwater focus when mantas are present. The focus shader then reads wing distance and coverage for pixels beyond its clear range. The color pass and its depth buffer keep their existing water ordering. The added cost has yet to be measured on the reference phone or an idle desktop.
 
 The reworked sun shafts (`post.shaftRework`, issue #360, 5 December 2026; graduated to default 9 December 2026; `src/fx/post/godRays.ts`) run wherever the shipped sun rays run in the post chain, Medium and up, and replace them in the graph; with the switch off the graph is the shipped one. They are one pass more and fewer samples. Shipped: a mask and one march at half the frame's resolution at Cinematic and Ultra and a quarter at Medium and High, 48 taps a pixel (24 at Medium and High), then one mask read and five march reads a screen pixel. Reworked: the same mask, then two radial blurs at a quarter of the frame's resolution at every level, 12 taps a pixel each (8 at Medium and High), then one mask read and four blur reads a screen pixel. In texels drawn, as a share of the frame: 0.375 against 0.5 at Cinematic and Ultra, and 0.1875 against 0.125 at Medium and High. In taps, as full frames of single reads: 1.5 against 12 at Cinematic and Ultra, and 1 against 1.5 at Medium and High. Both blur targets are half float (the shipped march target was 8 bit at twice the size on a side at Cinematic and Ultra). The three looks and every slider are uniforms and build nothing. All three passes sleep while the sun is out of view, as the shipped ones do, and also wherever there is no air in view (an airless world, space) or none the physical sun (`sky.sunLook` 4, issue #470, 8 December 2026) finds to light; the composite skips them on the same strength. The physical sun's halo, parhelic band and sundogs are a few exponentials and two arc cosines inside the sky's existing guarded sun block, each behind its own strength and angle test: no pass, no render target. The in-world composite no longer evaluates the three-octave streak pattern. Since issue #493 (10 December 2026) the mask writes a third channel, the emitter as if nothing stood in the way, and evaluates the emitter on every mask texel, terrain included (it skipped solid texels before): a sky direction and the emitter's square root, inverse square root and two guarded exponentials more on solid texels, at a quarter or a sixteenth of the frame's pixels. The two blurs carry three channels in the same texture reads. The composite adds no light any more: where the way to the sun is open (most of the sky) it stops at one subtraction and compare, and where it is shut, within 45 degrees of the sun, it takes a division and two smoothsteps in place of the old lift, warm light and shoulder. The cascade now always reaches at least 0.95 of the way to the sun (the same taps, spread over a longer way). Expected about the same or cheaper overall; not measured. The sky's cheap rays gain one uniform branch that picks the pattern; with the switch off it evaluates the shipped arithmetic. Its frame cost has not been measured on the reference phone or on an idle desktop.
 
@@ -387,7 +389,7 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   planet tap cancels pending slices. Covered entry finishes unconfirmed looks on the
   destination's actual rendering layout. Since 9 December 2026 (`src/vehicles/swap.ts`),
   covered entry warms only default shader-covering config 0 per vehicle kind (plus the
-  player's active non-zero config) and prefetches vehicle `.glb` meshes in parallel, because
+  player's active non-zero config), because
   alternate in-game builds reuse config 0's exact shaders and materials. Independent player
   vehicles, bot models, gear
   registrations and shield materials share a covered draw. A change of gear or detail on
@@ -410,15 +412,12 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   screen through its flight to the selected planet. Keep the game canvas hidden and its
   loop throttled during that flight. Apply the destination world, join its room and warm its
   graphics once the cloud covers the view. Keep that cover through preparation.
-- **No binary assets in ordinary play, with one dated truck-mesh exception.** Owner's decision,
-  14 November 2026 (`AGENTS.md`, generate it, do not ship it): geometry, shaders and audio are
-  generated. On 8 December 2026 the owner authorized pre-generated geometry-only `.glb` meshes
-  for Cyber (#450) and Omega (#451) under `public/models/vehicles/{cyber,omega}*.glb` with
-  strictly 0 embedded images or textures and 0 Draco WebAssembly decoders (materials and textures
-  stay procedural showroom PBR), enforced by `tools/runtime-assets-check.mjs` and blocking tests
-  (`tests/ops/runtime-assets.test.ts`, `tests/vehicles2/retired-kinds.test.ts`). Switcher
-  selection is gated to authenticated admins (`isVehicleSelectable`) while keeping remote
-  visibility (`isVehicleAvailable`) in shared rooms.
+- **Vehicle geometry is generated in ordinary play and in the laboratory.** Cyber and Omega generate
+  their stock and optional configurations (#610, #611, #616, #617). Laboratory Tracks selection
+  generates the shared mechanical pod on demand (#621). The authored GLBs are archived in
+  `tools/models/`. The runtime asset gate rejects model requests, and
+  `tests/vehicles2/retired-kinds.test.ts` checks the published source tree for model files.
+  Cyber selection is gated to authenticated admins, with remote visibility in shared rooms.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
 
@@ -429,7 +428,7 @@ be generated at run time is generated, because a shader or a few numbers arrive 
 bundle and a bitmap is a separate request and megabytes on a phone. What the build enforces:
 
 - **The startup set is counted** (`tools/boot-bytes.mjs`): the document, the entry script and
-  every chunk it imports statically with their CSS, and the veil's fonts. The total is written
+  every chunk it imports statically with their CSS. The total is written
   into the page for the loading bar, and the build fails if the emitted files do not add up to
   it. The physics WebAssembly, dynamically imported chunks, worklets and workers are outside it
   and load behind the lobby.
@@ -512,7 +511,7 @@ Enforced today, so a change need not re-prove it:
 - `tools/build-size-check.mjs`, in `tools/release.sh` and `npm run test:tools` (settled owner
   rule, 8 December 2026, `#476`): enforces zero video/gif binaries in deployed `dist/`, total
   deployed `dist/` (excluding `.map` and `v/`) `<= 21.0 MiB` raw and `<= 8.2 MiB` gzip,
-  `<= 1.0 MiB` per `.glb`, `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
+  zero GLBs in the game and laboratory (#622), `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
   other deployed image. Welcome/About stills stay lightweight WebP files loaded only after
   deliberate entry, and external reference meshes stay outside git in `/tmp/`.
 

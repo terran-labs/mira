@@ -37,13 +37,13 @@ import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAu
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, upperDaylightLift, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type CloudSky } from '../fx/post/cloudLook'
-import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, weatherCloudShadows } from '../../shared/previewParams'
+import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
@@ -721,6 +721,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const cachedDuskTint: RGB = [0, 0, 0]
   let marsSky = false
   let marsStarsByDay = 1
+  let daylightStarHold = 1
   let terrainLookForSky = params.get('terrain.look')
   let atmoTable = 0
   const groundSky: typeof skyRadiance = (dir, sunDir, p, out) => planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
@@ -961,6 +962,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.radius = atmo.shape.radius
       atmoLive.height = atmo.shape.height
       atmoLive.altitude = altitude
+      // The upper air's daylight hold (issue 556): the same lift for the shader's sky as for this copy.
+      const daylight = atmo.daylight ??= { strength: 0, from: 0.2, to: 0.8 }
+      daylight.strength = skyUpperDaylight.value; daylight.from = skyUpperDaylightFrom.value; daylight.to = skyUpperDaylightTo.value
+      atmoLive.daylightLift = upperDaylightLift(altitude, atmo.shape.height, daylight.strength, daylight.from, daylight.to)
       // The air is measured from height 0 as always; only the solid ground it ends on drops with the camera.
       // A dry world's ground is its lowest land from every height, a sea world's the lower of 0 and the sea
       // (skyFloorHeight). The land is drawn half the tile round the camera: past that the sky's sphere shows.
@@ -1058,7 +1063,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.starCellRadius.value = 0.24 - 0.12 * starAir
     sky.starTwinkle.value = P.skyStarTwinkle.value * starAir
     sky.orbitalStars.value = skyOrbitalStars.value
-    sky.milkyWay.value = skyOrbitalStars.value > 0 ? skyMilkyWay.value : 0
+    // By day the band's glow is a share of the night's (sky.milkyWayByDay, issue 556); the stars are not.
+    const milkyWayDay = skyMilkyWayByDay.value + (1 - skyMilkyWayByDay.value) * night
+    sky.milkyWay.value = skyOrbitalStars.value > 0 ? skyMilkyWay.value * milkyWayDay : 0
     sky.orbitalStarBoost.value = skyOrbitalStarBoost.value
     sky.spaceClarity.value = 1 - effectiveAir
     // In daylight the camera must first leave the dense lower air. The shader then
@@ -1068,7 +1075,11 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // height against the shell's, not by the air's density there, which on this small planet is already about half
     // its ground value 65 m up and left the stars and the galaxy at 40 percent over a daylit Mars (issue 493).
     marsStarsByDay = 1 - (1 - marsDayStars(marsSky, sun[1])) * marsInsideAir(atmoLive.altitude, atmoLive.height)
-    sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * marsStarsByDay
+    // While the upper air's daylight hold keeps the sky blue (sky.upperDaylight, issue 556) the day's stars
+    // stay hidden: the gate above reads the thin air at the camera, not the sky the hold draws. They come
+    // back as the hold lets go toward space. Over the first scale height of lift, so no step.
+    daylightStarHold = planetary ? 1 - smoothstep(0, 1, atmoLive.daylightLift) : 1
+    sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * marsStarsByDay * daylightStarHold
     const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
@@ -1428,7 +1439,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       // Above the air the sky is dark by day and the stars are out, raised to what a night's
       // exposure shows of them: the exposure stays the sunlit ground's.
       const boost = Math.min(STAR_DAY_BOOST, Math.max(1, autoExposure(cachedNightSky, P.skyAutoExposure.value) / expAdapted))
-      atmoLive.starGain = P.skyStars.value * (1 - atmoLive.air) * boost * marsStarsByDay
+      atmoLive.starGain = P.skyStars.value * (1 - atmoLive.air) * boost * marsStarsByDay * daylightStarHold
       // The sun's look (sky.sunLook): its corona and rays hold their brightness on screen whatever
       // the exposure, and are fuller above the air, where the sky round them is black.
       const tl = terminatorLive
@@ -1660,6 +1671,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       sky.orbitMap.dispose()
       atmoLive.on = 0
       atmoLive.local = 0
+      atmoLive.daylightLift = 0
       aerialLive.on = 0
       terminatorLive.on = 0
       delete scene.userData.headlightLevel

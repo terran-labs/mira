@@ -9,6 +9,8 @@ import { releaseFeed } from './tools/release-feed.mjs'
 import { rapierWasmAsset } from './tools/rapier-wasm.mjs'
 import { bootBytes } from './tools/boot-bytes.mjs'
 import { devLabel } from './tools/build-label.mjs'
+import { installIcons } from './tools/brand/install-icons'
+import { archipelagoInviteAsset } from './tools/brand/archipelago-invite.mjs'
 import { shareCardAsset } from './tools/brand/share-card.mjs'
 
 // When launched by the preview broker, PASEO_PREVIEW_ORIGIN is the HTTPS origin the owner
@@ -114,7 +116,7 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), rapierWasmAsset(), shareCardAsset(), bootBytes()],
+  plugins: [glassNotices(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,

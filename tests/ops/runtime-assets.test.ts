@@ -4,8 +4,6 @@
  * them. The browser session itself is too heavy for the unit suite; this keeps its
  * classification and allowlist honest.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error A plain Node script, shared with the release gate.
 import { ALLOWLIST, allowed, attributeStreams, classify, violations } from '../../tools/runtime-assets-check.mjs'
@@ -39,19 +37,22 @@ describe('allowlist', () => {
       expect(entry.pattern).toBeInstanceOf(RegExp)
     }
   })
-  it('accepts the Barlow weights, owner-authorized Cyber/Omega vehicle GLBs, and no other model', () => {
-    expect(allowed({ kind: 'font', path: '/fonts/barlow-400-latin.woff2' })).toBeTruthy()
-    expect(allowed({ kind: 'font', path: '/fonts/barlow-condensed-600-latin.woff2' })).toBeTruthy()
+  it('rejects font downloads and vehicle models', () => {
+    expect(allowed({ kind: 'font', path: '/fonts/barlow-400-latin.woff2' })).toBeNull()
+    expect(allowed({ kind: 'font', path: '/fonts/barlow-condensed-600-latin.woff2' })).toBeNull()
     expect(allowed({ kind: 'font', path: '/fonts/lato-thin.woff2' })).toBeNull()
-    expect(allowed({ kind: 'model', path: '/models/vehicles/cyber-standard.glb' })).toBeTruthy()
-    for (const build of ['stock', 'offroad', 'tracks', '6x6']) expect(allowed({ kind: 'model', path: `/models/vehicles/omega-${build}.glb` })).toBeTruthy()
+    expect(allowed({ kind: 'model', path: '/models/vehicles/cyber-wheel-track.glb' })).toBeNull()
+    for (const build of ['behemoth', 'tracks', 'leviathan']) expect(allowed({ kind: 'model', path: `/models/vehicles/cyber-delta-${build}.glb` })).toBeNull()
+    for (const build of ['offroad', 'tracks', '6x6']) expect(allowed({ kind: 'model', path: `/models/vehicles/omega-delta-${build}.glb` })).toBeNull()
+    expect(allowed({ kind: 'model', path: '/models/vehicles/cyber-base.glb' })).toBeNull()
+    expect(allowed({ kind: 'model', path: '/models/vehicles/omega-base.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/vehicles/buggy.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/jet.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/models/textures/jet.bin' })).toBeNull()
   })
   it('lets the browser fetch an icon from the link tag, but not game code', () => {
-    expect(allowed({ kind: 'image', type: 'other', path: '/brand/mira3-apple-touch-icon.png' })).toBeTruthy()
-    expect(allowed({ kind: 'image', type: 'image', path: '/brand/mira3-apple-touch-icon.png' })).toBeNull()
+    expect(allowed({ kind: 'image', type: 'other', path: '/brand/mira3-install1-apple-touch-icon.png' })).toBeTruthy()
+    expect(allowed({ kind: 'image', type: 'image', path: '/brand/mira3-install1-apple-touch-icon.png' })).toBeNull()
     expect(allowed({ kind: 'image', type: 'other', path: '/brand/mira3-share.png' })).toBeNull()
   })
 })
@@ -74,7 +75,7 @@ describe('violations', () => {
       { kind: 'vector', path: '/brand/favicon.svg' },
       { kind: 'image', path: '', generated: true },
     ]
-    expect(violations(records).map((r: { kind: string }) => r.kind)).toEqual(['audio', 'image', 'video', 'font', 'model'])
+    expect(violations(records).map((r: { kind: string }) => r.kind)).toEqual(['audio', 'image', 'video', 'font', 'model', 'font'])
   })
   it('accepts WebAssembly only as the physics engine fetched from its own file', () => {
     const fine = [
@@ -102,25 +103,5 @@ describe('counted WebAssembly streams', () => {
   it('still fails a pathless stream that matches no allowed fetch', () => {
     const decodes = attributeStreams([{ kind: 'wasm', source: 'stream', path: '', bytes: 1234 }], [engine])
     expect(violations(decodes)).toHaveLength(1)
-  })
-})
-
-describe('shipped vehicle GLBs contain strictly zero embedded images or textures', () => {
-  it('every GLB under public/models/vehicles/ carries zero images and zero textures in its glTF JSON chunk', () => {
-    const dir = new URL('../../public/models/vehicles', import.meta.url).pathname
-    if (!existsSync(dir)) return
-    const files = readdirSync(dir).filter(f => f.endsWith('.glb'))
-    for (const file of files) {
-      const buf = readFileSync(join(dir, file))
-      expect(buf.subarray(0, 4).toString('ascii'), `${file} must be binary glTF`).toBe('glTF')
-      const jsonLen = buf.readUInt32LE(12)
-      expect(buf.readUInt32LE(16), `${file} first chunk must be JSON`).toBe(0x4e4f534a)
-      const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8')) as {
-        images?: unknown[]
-        textures?: unknown[]
-      }
-      expect(gltf.images ?? [], `${file} must not embed bitmap images`).toHaveLength(0)
-      expect(gltf.textures ?? [], `${file} must not reference bitmap textures`).toHaveLength(0)
-    }
   })
 })

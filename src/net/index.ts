@@ -434,6 +434,8 @@ export class NetClient implements System {
   private wasHost = false
   /** The shell's play state last frame: leaving play (Exit world) drops the gear. */
   private wasDriving = false
+  /** Changes on every welcome or transfer of room authority, even between two render frames. */
+  hostTerm = 0
   private welcomed = false
   private oversizedMessages = 0
   private readonly recordOversize = (length: number) => {
@@ -2506,6 +2508,7 @@ export class NetClient implements System {
         this.raceBridge.receive(msg.race)
         break
       case 'welcome': {
+        this.hostTerm++
         longFrames.event('network.welcome')
         this.welcomedAt = performance.now()
         // Bot-on-bot rams are reported only to a room that says it understands them.
@@ -2827,6 +2830,7 @@ export class NetClient implements System {
 
   private onGame(msg: Extract<ServerMessage, { type: 'game' }>): void {
     const before = this.game
+    if (msg.game.host !== before.host) this.hostTerm++
     this.game = normalizeGame(msg.game)
     msg.game = this.game
     for (const [id, score] of Object.entries(msg.game.scores)) {

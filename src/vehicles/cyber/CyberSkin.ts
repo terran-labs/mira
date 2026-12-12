@@ -1,9 +1,8 @@
 /**
  * Photorealistic Cyber exoskeleton skin (issue 450):
- *   - Loads owner-authorized texture-free Blender geometry-only GLBs (/models/vehicles/cyber-*.glb)
- *     for all four live configurations (Standard, Baja Knobby, Tracks, Leviathan 6x6) plus their
- *     three canonical wheel / mechanical track-pod GLBs (uncompressed binary glTF, zero Draco WASM,
- *     zero embedded images or textures).
+ *   - Generates the stock body, cabin, lights, wheels and distant geometry from the authored
+ *     dimensions. Behemoth, Tracks and Leviathan compose their configuration deltas over this
+ *     base. Tracks also mounts the fleet's shared mechanical pod.
  *   - Applies 100% procedural showroom PBR materials at runtime: brushed 30X stainless steel, matte
  *     automotive cladding, deep dark wheel-well liners, slatted vault tonneau, dark-satin alloy
  *     wheels, ventilated steel rotors, procedural rubber tyres & scrolling chevron tracks, and
@@ -11,14 +10,15 @@
  *     reflections, subtle interior visibility, ZERO force-field hex).
  *   - Discrete LOD0 / LOD1 / LOD2 registered with registerVehicleDetail (zero DynamicDrawUsage).
  *   - Headless Node environments (no DOM/fetch) fall back to a lightweight procedural stand-in and
- *     tests can also call attachGlbAssets() directly with parsed GLB scenes from disk.
+ *     tests can also call attachGlbAssets() directly with generated scenes and the shared track pod.
  */
 import * as T from 'three/webgpu'
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import type { BuggySkin } from '../skins/BuggySkin'
 import { markReducedShowroomDetail, setRole } from '../skins/showroom'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
-import { detailLevel, mergeStatic, registerVehicleDetail } from '../skins/mergeStatic'
+import { stockDraws } from '../skins/stockDraws'
+import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
+import { detailLevel, mergedSurfaces, mergeStatic, registerVehicleDetail } from '../skins/mergeStatic'
 import type { WheelSpec } from '../MiraBuggy'
 import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type PlumeShape, type PlumeWater, type ThrusterLook } from '../jetgen/JetPlume'
 import { params } from '../../../shared/params'
@@ -26,48 +26,17 @@ import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
 import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
 import type { CyberThrusterMode } from './Cyber'
+import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { trimTint } from '../skins/trimTint'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
 import {
-  SHARED_TRACK_POD_GLB, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
+  loadTrackPod, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
   mountTrackPodCorner, updateTrackPodScroll, type TrackPodHandle,
 } from '../trackPod'
 
-/** Shared base GLB carrying interior, glass, lightbars, thrusters, Standard body/LODs, and smooth road wheel. */
-export const CYBER_BASE_GLB = '/models/vehicles/cyber-base.glb'
-
-/** Optional per-config delta GLB composed on top of `CYBER_BASE_GLB` (Standard lives inside base). */
-export const CYBER_DELTA_GLBS: Readonly<Record<number, string | null>> = {
-  [CYBER_CONFIG.standard]: null,
-  [CYBER_CONFIG.knobby]: '/models/vehicles/cyber-delta-behemoth.glb',
-  [CYBER_CONFIG.tracks]: '/models/vehicles/cyber-delta-tracks.glb',
-  [CYBER_CONFIG.leviathan]: '/models/vehicles/cyber-delta-leviathan.glb',
-}
-
-/** Shipped texture-free Cyber body GLB paths (allowlisted in tools/runtime-assets-check.mjs). */
-export const CYBER_BODY_GLBS: Readonly<Record<number, string>> = {
-  [CYBER_CONFIG.standard]: CYBER_BASE_GLB,
-  [CYBER_CONFIG.knobby]: '/models/vehicles/cyber-delta-behemoth.glb',
-  [CYBER_CONFIG.tracks]: '/models/vehicles/cyber-delta-tracks.glb',
-  [CYBER_CONFIG.leviathan]: '/models/vehicles/cyber-delta-leviathan.glb',
-}
-
-export const CYBER_WHEEL_GLBS: Readonly<Record<'aero' | 'baja' | 'track', string>> = {
-  aero: CYBER_BASE_GLB,
-  baja: '/models/vehicles/cyber-delta-behemoth.glb',
-  track: SHARED_TRACK_POD_GLB,
-}
-
-/** Exact affine carry mapping Standard-frame `Shared_*` nodes into Leviathan 6x6's stretched frame (+X right, +Y up, -Z forward). */
-const LEVIATHAN_KA = (3.02 + 4.0) / (2.80 + 2.84)
-const LEVIATHAN_KB = 3.02 - 2.80 * LEVIATHAN_KA
-const LEVIATHAN_CARRY = new T.Matrix4()
-  .makeTranslation(0, 0, -LEVIATHAN_KB)
-  .multiply(new T.Matrix4().makeScale(1.23, 1.145, LEVIATHAN_KA))
-
-/** Reference dimensions baked into the canonical road/off-road wheel GLBs. */
+/** Reference dimensions of the authored road and off-road wheels. */
 const WHEEL_GLB_BASE_RADIUS = 0.45
 export const WHEEL_GLB_BASE_HALF_W: Record<'aero' | 'baja' | 'track', number> = {
   aero: 0.152,
@@ -75,40 +44,11 @@ export const WHEEL_GLB_BASE_HALF_W: Record<'aero' | 'baja' | 'track', number> = 
   track: TRACK_POD_HALF_WIDTH,
 }
 
-export function cyberBodyGlbUrl(config: number): string {
-  return CYBER_BODY_GLBS[config] ?? CYBER_BASE_GLB
-}
-
-export function cyberDeltaGlbUrl(config: number): string | null {
-  return CYBER_DELTA_GLBS[config] ?? null
-}
-
 /** Fleet Tire Standard (PATTERN.md Rule 10): smooth road carcass on Standard, hybrid macro-shoulder off-road on Behemoth & Leviathan, shared track pods on Tracks. */
 export function cyberWheelKind(config: number): 'aero' | 'baja' | 'track' {
   if (config === CYBER_CONFIG.tracks) return 'track'
   if (config === CYBER_CONFIG.knobby || config === CYBER_CONFIG.leviathan) return 'baja'
   return 'aero'
-}
-
-export function cyberWheelGlbUrl(config: number): string {
-  return CYBER_WHEEL_GLBS[cyberWheelKind(config)]
-}
-
-/** Shared GLB promise cache so swaps and multiple vehicles never re-fetch or re-parse a GLB. */
-const glbCache = new Map<string, Promise<GLTF>>()
-let sharedLoader: GLTFLoader | null = null
-
-function loadCyberGlb(url: string): Promise<GLTF> {
-  let pending = glbCache.get(url)
-  if (!pending) {
-    if (!sharedLoader) sharedLoader = new GLTFLoader()
-    pending = sharedLoader.loadAsync(url).catch(err => {
-      glbCache.delete(url)
-      throw err
-    })
-    glbCache.set(url, pending)
-  }
-  return pending
 }
 
 /**
@@ -377,20 +317,14 @@ export class CyberSkin implements BuggySkin {
     this.setLights(false, false)
 
     if (typeof window !== 'undefined') {
-      const deltaUrl = cyberDeltaGlbUrl(config)
-      const wheelUrl = cyberWheelGlbUrl(config)
       this.ready = Promise.all([
-        loadCyberGlb(CYBER_BASE_GLB),
-        deltaUrl ? loadCyberGlb(deltaUrl) : Promise.resolve(null),
-        wheelUrl === CYBER_BASE_GLB || wheelUrl === deltaUrl ? Promise.resolve(null) : loadCyberGlb(wheelUrl),
-      ]).then(([baseGltf, deltaGltf, wheelGltf]) => {
+        import('./stockBase').then(module => module.loadCyberShape(config)),
+        config === CYBER_CONFIG.tracks ? loadTrackPod() : null,
+      ]).then(([[base, delta, wheels], pod]) => {
         if (this.disposed) return
-        const resolvedWheel = wheelUrl === CYBER_BASE_GLB
-          ? baseGltf.scene
-          : wheelUrl === deltaUrl && deltaGltf
-            ? deltaGltf.scene
-            : (wheelGltf?.scene ?? baseGltf.scene)
-        this.attachGlbAssets(baseGltf.scene, resolvedWheel, deltaGltf?.scene)
+        const wheelScene = pod ?? wheels
+        if (!wheelScene) throw new Error('Cyber configuration is missing its running gear')
+        this.attachGlbAssets(base, wheelScene, delta)
       })
     } else {
       this.buildFallback()
@@ -437,6 +371,12 @@ export class CyberSkin implements BuggySkin {
     this.detachDetail = () => {}
     this.detach?.()
     this.detach = undefined
+    for (const group of [this.body, this.lod1, this.lod2]) {
+      group.traverse(o => {
+        if (o instanceof T.Mesh && mergedSurfaces.has(o.material)) o.material.dispose()
+      })
+    }
+    this.wheelsGroup.traverse(o => { if (o instanceof T.InstancedMesh) o.dispose() })
     this.body.clear()
     this.lod1.clear()
     this.lod2.clear()
@@ -446,12 +386,12 @@ export class CyberSkin implements BuggySkin {
     this.linkages?.dispose()
     this.linkages = null
     this.hubCap.length = 0
-    for (const g of this.owned) g.dispose()
+    for (const g of this.owned) releaseVehicleGeometry(g)
     this.owned.length = 0
   }
 
   /**
-   * Attach parsed modular base + optional config-delta + wheel/pod GLB scenes with 100% procedural
+   * Mount the shared cabin, configuration body and wheels or track pods with procedural
    * showroom PBR materials, static per-LOD batching, and discrete LOD1/LOD2.
    */
   attachGlbAssets(baseScene: T.Object3D, wheelScene: T.Object3D, deltaScene?: T.Object3D | null): void {
@@ -477,7 +417,6 @@ export class CyberSkin implements BuggySkin {
         mat4.multiplyMatrices(invRoot, o.matrixWorld)
         if (extraMat) mat4.premultiply(extraMat)
         geo.applyMatrix4(mat4)
-        this.owned.push(geo)
         const mesh = new T.Mesh(geo, mat)
         mesh.name = o.name
         const unlit = mat === this.canopy || mat === this.head || mat === this.tail || mat === this.amber
@@ -487,30 +426,47 @@ export class CyberSkin implements BuggySkin {
       })
     }
 
-    const finalizeLod = (target: T.Group, reduced: boolean, far: boolean) => {
-      mergeStatic(target, true)
-      if (!far) target.traverse(o => { if (o instanceof T.Mesh && o.material === this.paint) { this.glbTonneau.push(o); o.visible = !this.solar?.isEnabled } })
-      target.traverse(o => { if (o instanceof T.Mesh && (o.material === this.canopy || o.material === this.driverSeat)) o.userData.hideInRide = true })
+    // Static body and distant wheels are immutable after batching. Keep each driver's
+    // material uniforms, showroom attachments and moving wheel handles independent.
+    const palette = Object.fromEntries(this.sources.map((material, i) => [String(i), material]))
+    const mountLod = (target: T.Group, cacheKey: string, reduced: boolean, far: boolean, build: (group: T.Group) => void) => {
+      const group = stockDraws(baseScene, bodySrc, cacheKey, palette, () => {
+        const parts = new T.Group()
+        build(parts)
+        mergeStatic(parts, true)
+        return parts
+      })
+      for (const child of [...group.children]) target.add(child)
+      target.traverse(o => {
+        if (!(o instanceof T.Mesh)) return
+        this.owned.push(o.geometry)
+        if (!far && o.material === this.paint) {
+          this.glbTonneau.push(o)
+          o.visible = !this.solar.isEnabled
+        }
+        if (o.material === this.canopy || o.material === this.driverSeat) o.userData.hideInRide = true
+      })
       target.position.set(0, groundY, 0)
       if (reduced) markReducedShowroomDetail(target)
     }
 
     // LOD0: modular Class-A exterior (LOD0_Steel + LOD0_Cladding) composed with shared interior/glass/lights/thrusters.
-    const legacyLod0 = bodySrc.getObjectByName('LOD0')
-    if (legacyLod0) {
-      appendNode(legacyLod0, invBody, this.body, false)
-    } else {
-      appendNode(bodySrc.getObjectByName('LOD0_Steel'), invBody, this.body, false)
-      appendNode(bodySrc.getObjectByName('LOD0_Cladding'), invBody, this.body, false)
-      const sharedCarry = six ? LEVIATHAN_CARRY : undefined
-      const sharedNames = [
-        'Shared_Window', 'Shared_FrontLight', 'Shared_RearLight',
-        'Shared_Interior', 'Shared_Trim', 'Shared_Seats', 'Shared_DriverSeat', 'Shared_Screen',
-        ...(six ? [] : ['Shared_Thruster']),
-      ]
-      for (const name of sharedNames) appendNode(baseScene.getObjectByName(name), invBase, this.body, false, sharedCarry)
-    }
-    finalizeLod(this.body, false, false)
+    mountLod(this.body, six ? 'long body' : 'body', false, false, group => {
+      const legacyLod0 = bodySrc.getObjectByName('LOD0')
+      if (legacyLod0) {
+        appendNode(legacyLod0, invBody, group, false)
+      } else {
+        appendNode(bodySrc.getObjectByName('LOD0_Steel'), invBody, group, false)
+        appendNode(bodySrc.getObjectByName('LOD0_Cladding'), invBody, group, false)
+        const sharedCarry = six ? LEVIATHAN_CARRY : undefined
+        const sharedNames = [
+          'Shared_Window', 'Shared_FrontLight', 'Shared_RearLight',
+          'Shared_Interior', 'Shared_Trim', 'Shared_Seats', 'Shared_DriverSeat', 'Shared_Screen',
+          ...(six ? [] : ['Shared_Thruster']),
+        ]
+        for (const name of sharedNames) appendNode(baseScene.getObjectByName(name), invBase, group, false, sharedCarry)
+      }
+    })
 
     const appendPlainLodWheels = (target: T.Group, segments: number, far: boolean) => {
       const halfW = this.config === CYBER_CONFIG.knobby ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth
@@ -520,7 +476,6 @@ export class CyberSkin implements BuggySkin {
         const wg = new T.CylinderGeometry(r, r, halfW * 2, segments)
         wg.rotateZ(Math.PI / 2)
         wg.translate(w.side * this.shape.hub.x, hubY, -this.shape.hub.z * w.axle)
-        this.owned.push(wg)
         const wm = new T.Mesh(wg, this.liner)
         wm.name = 'LOD_Wheel'
         wm.castShadow = !far
@@ -529,12 +484,17 @@ export class CyberSkin implements BuggySkin {
       }
     }
 
-    appendNode(bodySrc.getObjectByName('LOD1'), invBody, this.lod1, false)
-    appendPlainLodWheels(this.lod1, 8, false)
-    finalizeLod(this.lod1, true, false)
-    appendNode(bodySrc.getObjectByName('LOD2'), invBody, this.lod2, true)
-    appendPlainLodWheels(this.lod2, 6, true)
-    finalizeLod(this.lod2, true, true)
+    // The lab may supply its own shape and axle layout for a configuration.
+    const wheelKey = [this.config, this.shape.wheelRadius, this.shape.tyreHalfWidth, this.shape.hub.x,
+      this.shape.hub.z, ...this.layout.flatMap(w => [w.side, w.axle])].join(',')
+    mountLod(this.lod1, 'LOD1:' + wheelKey, true, false, group => {
+      appendNode(bodySrc.getObjectByName('LOD1'), invBody, group, false)
+      appendPlainLodWheels(group, 8, false)
+    })
+    mountLod(this.lod2, 'LOD2:' + wheelKey, true, true, group => {
+      appendNode(bodySrc.getObjectByName('LOD2'), invBody, group, true)
+      appendPlainLodWheels(group, 6, true)
+    })
 
     this.body.visible = this.detail === 0
     this.lod1.visible = this.detail === 1
@@ -561,7 +521,7 @@ export class CyberSkin implements BuggySkin {
       if (wheelNodes.length === 0) wheelNodes.push(wheelScene)
     }
     const invWheel = (legacyWheelRoot ?? wheelScene).matrixWorld.clone().invert()
-    const mLocal = new T.Matrix4()
+    const mLocal = new T.Matrix4(), identity = new T.Matrix4()
 
     for (let i = 0; i < this.layout.length; i++) {
       const side = this.layout[i].side
@@ -597,9 +557,8 @@ export class CyberSkin implements BuggySkin {
             if (!(o instanceof T.Mesh)) return
             const srcMat = Array.isArray(o.material) ? o.material[0] : o.material
             const mat = this.mapGlbMaterial(srcMat?.name ?? '')
-            const geo = o.geometry.clone()
             mLocal.multiplyMatrices(invWheel, o.matrixWorld)
-            geo.applyMatrix4(mLocal)
+            const geo = mLocal.equals(identity) ? retainVehicleGeometry(o.geometry) : o.geometry.clone().applyMatrix4(mLocal)
             this.owned.push(geo)
             const caliper = o.name === 'Wheel_Caliper' || srcNode.name === 'Wheel_Caliper'
             const mesh = caliper ? new T.Mesh(geo, mat) : new T.InstancedMesh(geo, mat, 1)

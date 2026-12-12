@@ -8,7 +8,7 @@
 .chat-strip {
   position: fixed; z-index: 22; left: 242px; bottom: var(--edge-bottom); width: clamp(260px, calc(50vw - var(--rail-width, 352px)), 360px);
   display: flex; flex-direction: column; gap: 3px; pointer-events: none; transition: opacity .4s ease;
-  color: var(--s3-ink, #f4f4f4); font: 400 13.5px/1.35 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif;
+  color: var(--s3-ink, #f4f4f4); font: 400 13.5px/1.35 system-ui, sans-serif;
 }
 /* A desktop shows incoming chat in the upper right while driving, like notifications: newest at
    the bottom, so an arrival never moves the lines already there (the owner, 25 November 2026).
@@ -131,7 +131,7 @@ html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-he
 /* Inside the card, top to bottom in Messages: the log, then the field (the owner, 22 November
    2026: "The 'Say something nice' field should be the last thing in the chat dialog"). The active
    tab's scroller sits right under the header's rule, and keeps its own vertical scroll. */
-.chat-body:not([hidden]) { display: flex; flex-direction: column; color: var(--s3-ink, #f4f4f4); font: 400 13.5px/1.35 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif; }
+.chat-body:not([hidden]) { display: flex; flex-direction: column; color: var(--s3-ink, #f4f4f4); font: 400 13.5px/1.35 system-ui, sans-serif; }
 /* Nothing inside shrinks: when the stack is short the card's body or active pane handles scroll. */
 .chat-body > * { flex: none; }
 .chat-pane[hidden] { display: none; }
@@ -179,7 +179,7 @@ html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-
 .chat-empty { color: var(--s3-soft, #cfcfcf); padding: 6px 0; }
 /* A name on the card: the card's glass is dark enough that it needs only a whisper of shadow.
    Over the game (the strip) the bubble's own --glass-under applies instead. */
-:root .mira-shell .chat-name, :root .mira-shell.exploration-ui .world-inspector .chat-name { display: inline; margin: 0 6px 0 0; padding: 0; min-height: 0; border: 0; border-radius: 0; background: none; box-shadow: none; font: 600 13.5px/1.35 'Barlow', sans-serif; letter-spacing: .01em; text-shadow: 0 1px 1px rgb(0 0 0 / .25); cursor: pointer; }
+:root .mira-shell .chat-name, :root .mira-shell.exploration-ui .world-inspector .chat-name { display: inline; margin: 0 6px 0 0; padding: 0; min-height: 0; border: 0; border-radius: 0; background: none; box-shadow: none; font: 600 13.5px/1.35 system-ui, sans-serif; letter-spacing: .01em; text-shadow: 0 1px 1px rgb(0 0 0 / .25); cursor: pointer; }
 :root .mira-shell .chat-name:disabled { cursor: default; opacity: 1; }
 :root .mira-shell .chat-strip .chat-name { text-shadow: 0 1px 2px rgb(0 0 0 / .5); }
 /* A bot's mark (playerMarks.ts) needs no shadow of its own on a card; over the game it gets one. */
@@ -193,7 +193,7 @@ html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-
 /* The field and Send: one gradient rule above, nothing below, and no underline on the field
    itself; it sits on the card. Send is the card's primary action, so it is filled. */
 .chat-form { position: relative; --chat-field-min: 40px; --chat-field-inset: 18px; display: flex; align-items: center; gap: 8px; padding: 8px 0 0; border-top: 1px solid transparent; border-image: var(--rule) 1; }
-:root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form :is(textarea.chat-field.chat-field, textarea.chat-measure.chat-measure) { flex: 1; min-width: 0; height: var(--chat-field-min); min-height: var(--chat-field-min); margin: 0; padding: calc((var(--chat-field-min) - 1lh) / 2) var(--chat-field-inset); box-sizing: border-box; border: 0; background: none; box-shadow: none; resize: none; overflow: hidden; color: inherit; font: 400 14px/1.35 'Barlow', sans-serif; }
+:root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form :is(textarea.chat-field.chat-field, textarea.chat-measure.chat-measure) { flex: 1; min-width: 0; height: var(--chat-field-min); min-height: var(--chat-field-min); margin: 0; padding: calc((var(--chat-field-min) - 1lh) / 2) var(--chat-field-inset); box-sizing: border-box; border: 0; background: none; box-shadow: none; resize: none; overflow: hidden; color: inherit; font: 400 14px/1.35 system-ui, sans-serif; }
 /* The prompt: the browser's own placeholder grey (#757575 in Chrome, faded further in Firefox)
    vanished into the glass (issue #68). The card's ink, lighter, so it reads on Liquid and Flat
    over bright and dark scenes and still reads as a prompt beside typed white text. */
@@ -201,7 +201,7 @@ html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-
 :root .mira-shell.exploration-ui .world-inspector .chat-body .chat-form textarea.chat-field.chat-field:focus-visible { outline: none; border-radius: var(--glass-control-radius, 24px); background: rgb(255 255 255 / .06); }
 :root .mira-shell.exploration-ui .world-inspector .chat-form .chat-send {
   min-height: 40px; padding: 0 18px; border: 1px solid rgb(255 255 255 / .22); border-radius: var(--glass-control-radius, 24px);
-  background: rgb(255 255 255 / .22); color: #fff; font: 600 12px 'Barlow', sans-serif; letter-spacing: .06em;
+  background: rgb(255 255 255 / .22); color: #fff; font: 600 12px system-ui, sans-serif; letter-spacing: .06em;
   cursor: pointer; outline: 1px solid transparent; outline-offset: -1px;
   transition: background-color .18s, border-color .18s, color .18s, opacity .18s, outline-color .18s;
 }

@@ -127,7 +127,7 @@ html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-randomize,
   height: 44px;
   margin: 0 0 0 auto;
   padding: 0 14px;
-  font: 400 13.5px/1 Barlow, sans-serif;
+  font: 400 13.5px/1 system-ui, sans-serif;
   letter-spacing: .02em;
   color: var(--s3-ink, #efefef);
   background: rgb(194 194 194 / .08);
@@ -167,7 +167,7 @@ html .mira-shell.exploration-ui dialog.color-palette-dialog.modal-card.wi-glass 
   padding: 0 14px;
   margin: 0;
   box-sizing: border-box;
-  font: 400 15px/1.2 Barlow, sans-serif;
+  font: 400 15px/1.2 system-ui, sans-serif;
   color: var(--s3-ink, #efefef);
   background: rgb(4 14 24 / .42);
   border: 1px solid var(--s3-line-quiet, rgb(211 211 211 / .22));
@@ -192,7 +192,7 @@ html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-save-btn,
   height: 44px;
   margin: 0;
   padding: 0 18px;
-  font: 500 14px/1 Barlow, sans-serif;
+  font: 500 14px/1 system-ui, sans-serif;
   letter-spacing: .03em;
   color: var(--s3-on-ink, #141416);
   background: var(--s3-on-fill, #ececec);
@@ -233,7 +233,7 @@ html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-save-btn:h
 }
 .cp-saved-head h3 {
   margin: 0;
-  font: 500 12.5px/1.2 Barlow, sans-serif;
+  font: 500 12.5px/1.2 system-ui, sans-serif;
   letter-spacing: .16em;
   text-transform: uppercase;
   color: var(--s3-soft, #a8a8a8);

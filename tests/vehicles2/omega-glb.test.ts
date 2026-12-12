@@ -1,28 +1,20 @@
-/**
- * Invariants for the Omega's sculpted meshes (#451), public/models/vehicles/omega-*.glb, as the
- * game mounts them (src/vehicles/omega/omegaGlb.ts, OmegaBody.attachGlb, Omega.mountSculpted).
- * Headless Node keeps the box build, so each file is read from disk and mounted by hand here.
- * Each assertion names the bug it would catch.
- */
-import fs from 'node:fs'
-import path from 'node:path'
+/** Authored Omega configurations as the game mounts, articulates and releases them. */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { initPhysics } from '../../src/core/physics'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import {
-  DROP_GLASS, GLASS_SWING, OMEGA_6X6_REAR_SHIFT_Z, OMEGA_BASE_GLB, OMEGA_DELTA_GLBS, OMEGA_GLBS, OMEGA_GLB_MATERIALS,
+  DROP_GLASS, GLASS_SWING, OMEGA_6X6_REAR_SHIFT_Z, OMEGA_GLB_MATERIALS,
   ROOF_BAY_PITCH, ROOF_BAY_Z, omegaGlassPose, omegaRoofCrown, omegaRoofPanelPose,
 } from '../../src/vehicles/omega/omegaGlb'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
 
-const PUBLIC_ROOT = path.resolve(__dirname, '../../public')
 const BASE_NODES = [
   'omega-body', 'omega-shared-front', 'omega-shared-rear', 'omega-drop-glass-side', 'omega-drop-glass-back',
   'omega-roof', 'omega-steering', 'omega-wheel', 'omega-lod1', 'omega-lod2',
@@ -32,19 +24,8 @@ const DELTA_NODES: Readonly<Record<number, readonly string[]>> = {
   2: ['omega-body', 'omega-lod1', 'omega-lod2'],
   3: ['omega-body', 'omega-lod1', 'omega-lod2'],
 }
-const FILES = OMEGA_BUILDS.map(b => [b.name, b.id, OMEGA_GLBS[b.id]] as const)
+const BUILDS = OMEGA_BUILDS.map(b => [b.name, b.id] as const)
 
-function fileOf(url: string): string { return path.join(PUBLIC_ROOT, url.replace(/^\//, '')) }
-function glbJson(url: string): { images?: unknown[]; textures?: unknown[]; extensionsRequired?: string[]; nodes: { name: string; rotation?: number[]; scale?: number[] }[] } {
-  const buf = fs.readFileSync(fileOf(url))
-  expect(buf.readUInt32LE(0)).toBe(0x46546c67)
-  return JSON.parse(buf.subarray(20, 20 + buf.readUInt32LE(12)).toString('utf8'))
-}
-function parse(url: string): Promise<GLTF> {
-  const buf = fs.readFileSync(fileOf(url))
-  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
-  return new Promise((resolve, reject) => new GLTFLoader().parse(ab, '', resolve, reject))
-}
 function triangles(root: THREE.Object3D): number {
   let n = 0
   root.traverse(o => { if (o instanceof THREE.Mesh) n += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3 })
@@ -71,29 +52,22 @@ function meanZ(root: THREE.Object3D, material: THREE.Material): number {
   return sum / count
 }
 
-describe('Omega sculpted meshes on disk', () => {
-  it.each(FILES)('%s: no images, textures or Draco', (_name, _id, url) => {
-    // Bug caught: a re-export embeds a bitmap or needs the Draco decoder, an extra request on every phone.
-    const json = glbJson(url)
-    expect(json.images ?? []).toHaveLength(0)
-    expect(json.textures ?? []).toHaveLength(0)
-    expect(json.extensionsRequired ?? []).not.toContain('KHR_draco_mesh_compression')
-  })
-
-  it.each(FILES)('%s: every node the game mounts is there, unrotated and unscaled', (_name, id, url) => {
-    // Bug caught: an export leaves Blender's axis turn or a scale on a node, and the truck mounts on its side or the wrong size.
-    const json = glbJson(url)
-    const names = json.nodes.map(n => n.name)
+describe('Omega procedural base and configuration geometry', () => {
+  it.each(BUILDS)('%s: every node the game mounts is there, unrotated and unscaled', async (_name, id) => {
+    const [base, delta] = await loadOmegaShape(id)
+    const nodes = (delta ?? base).children
     const required = id === 0 ? BASE_NODES : DELTA_NODES[id]
+    const names = nodes.map(node => node.name)
     for (const name of required) expect(names, name).toContain(name)
-    for (const node of json.nodes) {
-      if (node.rotation) expect(node.rotation, node.name).toEqual([0, 0, 0, 1])
-      if (node.scale) expect(node.scale, node.name).toEqual([1, 1, 1])
+    for (const node of nodes) {
+      expect(node.quaternion.toArray(), node.name).toEqual([0, 0, 0, 1])
+      expect(node.scale.toArray(), node.name).toEqual([1, 1, 1])
     }
   })
 
-  it.each(FILES)('%s: distant levels within budget, every material mapped', async (_name, _id, url) => {
-    const scene = (await parse(url)).scene
+  it.each(BUILDS)('%s: distant levels within budget, every material mapped', async (_name, id) => {
+    const [base, delta] = await loadOmegaShape(id)
+    const scene = delta ?? base
     // Bug caught: a distant level exported at full detail, paid for by every far-off truck (PERFORMANCE-STANDARDS).
     expect(triangles(scene.getObjectByName('omega-lod1')!)).toBeLessThanOrEqual(3000)
     expect(triangles(scene.getObjectByName('omega-lod2')!)).toBeLessThanOrEqual(750)
@@ -110,10 +84,34 @@ describe('Omega sculpted meshes on disk', () => {
 })
 
 describe('Omega sculpted meshes mounted', () => {
-  it.each(FILES)('%s: faces forward, takes the roof off and puts it back, turns its wheel', async (_name, id) => {
-    const baseScene = (await parse(OMEGA_BASE_GLB)).scene
-    const deltaUrl = OMEGA_DELTA_GLBS[id]
-    const deltaScene = deltaUrl ? (await parse(deltaUrl)).scene : null
+  it.each(BUILDS)('%s: keeps a second truck drawn and independently paintable when the first leaves', async (_name, id) => {
+    const h = harness()
+    const spawn = async () => {
+      const [base, delta] = await loadOmegaShape(id)
+      const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, id)
+      truck.mountSculpted(base, undefined, delta)
+      return truck
+    }
+    const [first, second] = await Promise.all([spawn(), spawn()])
+    const bodyDraw = (truck: Omega) => truck.craft.object.getObjectByName('omega-body')!
+      .getObjectByName('Merged static surfaces') as THREE.Mesh
+    const geometry = bodyDraw(first).geometry
+    expect(bodyDraw(second).geometry).toBe(geometry)
+    expect(first.craft.glbMaterial('paint')).not.toBe(second.craft.glbMaterial('paint'))
+    let disposed = false
+    const onDispose = () => { disposed = true }
+    geometry.addEventListener('dispose', onDispose)
+    first.dispose()
+    expect(disposed).toBe(false)
+    second.craft.setRoofOpen(1)
+    expect(second.craft.sculptedParts!.drop.position.y).toBeCloseTo(-DROP_GLASS)
+    second.dispose()
+    expect(disposed).toBe(true)
+    geometry.removeEventListener('dispose', onDispose)
+  })
+
+  it.each(BUILDS)('%s: faces forward, takes the roof off and puts it back, turns its wheel', async (_name, id) => {
+    const [baseScene, deltaScene] = await loadOmegaShape(id)
     const h = harness()
     const v = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, id)
     v.mountSculpted(baseScene, undefined, deltaScene)

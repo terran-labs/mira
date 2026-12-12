@@ -497,6 +497,7 @@ async function fromOwnAssets(req: Request, env: Env, path: string, version: stri
 const notFound = () => new Response('not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
 const DIRECT = /^\/v\/(\d+\.\d+\.\d+)(\/(?![/\\])[^\\]+)$/
 const HASHED_ASSET = /^\/assets\/.*-[A-Za-z0-9_-]{8}\.(?:js|css|wasm|glb|md|json)$/
+const HASHED_INVITE = /^\/assets\/archipelago-invite-[0-9a-f]{8}\.webp$/
 async function serveVersioned(req: Request, url: URL, env: Env): Promise<Response> {
   if (req.method !== 'GET' && req.method !== 'HEAD') return env.ASSETS.fetch(req)
   if (url.pathname === '/v/versions.json') return env.ASSETS.fetch(req)
@@ -505,6 +506,13 @@ async function serveVersioned(req: Request, url: URL, env: Env): Promise<Respons
   if (direct) {
     if (direct[1] === await ownVersion(req, env)) return fromOwnAssets(req, env, direct[2], direct[1], 'direct')
     return (await fromR2(req, env, direct[1], direct[2], 'direct')) ?? notFound()
+  }
+  // Frozen pages, stylesheets and manifests request these files without a versioned
+  // referring document. Production 26.12.923 archived the original bytes.
+  const oldIcon = /^\/brand\/mira3-(?:apple-touch-icon|icon-192|icon-512|icon-maskable-512)\.png$/.test(url.pathname)
+  const oldFont = /^\/fonts\/(?:barlow-(?:400|(?:condensed-)?[56]00)-latin\.woff2|OFL-Barlow\.txt)$/.test(url.pathname)
+  if (oldIcon || oldFont || url.pathname === '/welcome/lagoon-splash-1280.webp') {
+    return (await fromR2(req, env, '26.12.923', url.pathname, 'direct')) ?? notFound()
   }
   const isDocument = url.pathname === '/' || url.pathname === '/index.html'
   let referrerV: string | null = null
@@ -526,7 +534,8 @@ async function serveVersioned(req: Request, url: URL, env: Env): Promise<Respons
     // A root file this version never had: the latest build's, as a browser would get it.
   }
   const latest = await env.ASSETS.fetch(req)
-  if (latest.status !== 404 || isDocument || !HASHED_ASSET.test(url.pathname)) return latest
+  if (latest.status !== 404 || isDocument) return latest
+  if (!HASHED_ASSET.test(url.pathname) && !HASHED_INVITE.test(url.pathname)) return latest
   // A content-hashed file the latest build no longer has, asked without a usable Referer: the
   // release that owns it is in R2. Only hashed names are searched.
   const mine = await ownVersion(req, env)

@@ -1,43 +1,32 @@
 /**
- * Blocking invariants for the upgraded Kevlar track tread shader, shared GLB Mattracks pod
+ * Blocking invariants for the upgraded Kevlar track tread shader, shared mechanical pod
  * mounting across Cyber (#450) and Omega (#451), and chamfer-a +/-15 deg all-4-tracks steering
  * (counter-phase turning + 4-track diagonal crab walk).
  */
-import fs from 'node:fs'
-import path from 'node:path'
+import { stockOmegaBase } from '../../src/vehicles/omega/stockBase'
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { vehicleShading } from '../../src/core/quality'
 import { TRACK_LUGS, applyShowroom, setRole, wrapTrackScroll } from '../../src/vehicles/skins/showroom'
 import {
-  SHARED_TRACK_POD_GLB, TRACK_POD_HALF_WIDTH, TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH,
+  loadTrackPod, TRACK_POD_HALF_WIDTH, TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH,
 } from '../../src/vehicles/trackPod'
 import { Cyber, CYBER_TRACKS_CHASSIS, CYBER_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE } from '../../src/vehicles/cyber/shape'
-import { CYBER_BASE_GLB, CyberSkin, cyberDeltaGlbUrl } from '../../src/vehicles/cyber/CyberSkin'
+import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
+import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CRAB } from '../../src/vehicles/accessories'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA } from '../../src/vehicles/omega/omegaBody'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
-import { OMEGA_BASE_GLB, OMEGA_DELTA_GLBS } from '../../src/vehicles/omega/omegaGlb'
+import { omegaVariant } from '../../src/vehicles/omega/omegaVariant'
 import { POD_RADIUS } from '../../src/vehicles/omega/omegaWheels'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
-
-const PUBLIC_ROOT = path.resolve(__dirname, '../../public')
-const loader = new GLTFLoader()
-
-function parseGlb(publicUrl: string): Promise<GLTF> {
-  const filePath = path.join(PUBLIC_ROOT, publicUrl.replace(/^\//, ''))
-  const buf = fs.readFileSync(filePath)
-  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
-  return new Promise((resolve, reject) => loader.parse(ab, '', resolve, reject))
-}
 
 describe('Procedural 3D Kevlar chevron track tread shader', () => {
   it('compiles beveled V-chevron relief, valley AO, and shared per-object scrolling at tiers 1..3', () => {
@@ -84,19 +73,17 @@ describe('Procedural 3D Kevlar chevron track tread shader', () => {
   })
 })
 
-describe('Shared GLB track pod mounting across Cyber and Omega', () => {
-  it('mounts cyber-wheel-track.glb at exact 1.65 m chamfer-a length and ground contact on BOTH Cyber and Omega with matched left/right scroll', async () => {
-    const [cyberBase, cyberTracksDelta, omegaBase, omegaTracksDelta, trackPod] = await Promise.all([
-      parseGlb(CYBER_BASE_GLB),
-      parseGlb(cyberDeltaGlbUrl(CYBER_CONFIG.tracks)!),
-      parseGlb(OMEGA_BASE_GLB),
-      parseGlb(OMEGA_DELTA_GLBS[2]!),
-      parseGlb(SHARED_TRACK_POD_GLB),
+describe('Shared track pod mounting across Cyber and Omega', () => {
+  it.each(['Cyber', 'Omega'])('keeps both trucks grounded with independent moving pods when %s leaves first', async first => {
+    const [[cyberBase, cyberTracksDelta, cyberWheelsSource], trackPod] = await Promise.all([
+      loadCyberShape(CYBER_CONFIG.tracks),
+      loadTrackPod(),
     ])
+    expect(cyberWheelsSource).toBeNull()
 
     // 1. Cyber Tracks
     const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.tracks)
-    skin.attachGlbAssets(cyberBase.scene, trackPod.scene, cyberTracksDelta.scene)
+    skin.attachGlbAssets(cyberBase, trackPod, cyberTracksDelta)
     const cyberWheels = skin.object.getObjectByName('cyber-wheels')!
     expect(cyberWheels.children).toHaveLength(4)
     skin.setWheel(0, new THREE.Vector3(-0.955, 0, -1.924), 0, -2.0) // left (-X), forward roll (spin < 0)
@@ -114,13 +101,12 @@ describe('Shared GLB track pod mounting across Cyber and Omega', () => {
     const cBox = new THREE.Box3().setFromObject(rightBeltC)
     expect(cBox.max.z - cBox.min.z).toBeCloseTo(TRACK_POD_TARGET_LENGTH, 2)
     expect(cBox.min.y).toBeCloseTo(-CYBER_SHAPE.wheelRadius, 2)
-    skin.dispose()
 
-    // 2. Omega Tracks (replaces fallback links with the exact same shared GLB pod)
+    // 2. Omega Tracks (replaces fallback links with the same shared pod)
     const h = harness()
     const omega = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, 2)
     expect(omega.gear.hasGlbPods).toBe(false) // Headless fallback intact before mountSculpted
-    omega.mountSculpted(omegaBase.scene, trackPod.scene, omegaTracksDelta.scene)
+    omega.mountSculpted(stockOmegaBase(), trackPod, omegaVariant(2))
     expect(omega.gear.hasGlbPods).toBe(true)
     expect(omega.gear.meshes).toHaveLength(0)
 
@@ -149,7 +135,31 @@ describe('Shared GLB track pod mounting across Cyber and Omega', () => {
     expect(oBox.max.z - oBox.min.z).toBeCloseTo(TRACK_POD_TARGET_LENGTH, 2)
     expect(oBox.min.y).toBeCloseTo(-POD_RADIUS, 2)
 
-    omega.dispose()
+    expect(rightBeltO.geometry).toBe(rightBeltC.geometry)
+    expect(rightBeltO.material).not.toBe(rightBeltC.material)
+    const cyberRun = rightBeltC.userData.trackScroll
+    omega.gear.set(1, 0.97, 0, -1.6, 0.1, -0.09, 1, 1, -0.7)
+    expect(rightBeltO.userData.trackScroll).toBeCloseTo(-0.7)
+    expect(rightBeltC.userData.trackScroll).toBe(cyberRun)
+
+    // Every corner retains the same source buffers. Only the last truck releases them.
+    const releases = new Map<THREE.BufferGeometry, number>()
+    const onRelease = (event: { target: THREE.BufferGeometry }) => {
+      releases.set(event.target, releases.get(event.target)! + 1)
+    }
+    trackPod.traverse(node => {
+      if (!(node instanceof THREE.Mesh) || releases.has(node.geometry)) return
+      releases.set(node.geometry, 0)
+      node.geometry.addEventListener('dispose', onRelease)
+    })
+    const [departing, surviving] = first === 'Cyber' ? [skin, omega] : [omega, skin]
+    departing.dispose()
+    expect([...releases.values()].every(count => count === 0)).toBe(true)
+    surviving.dispose()
+    for (const [geometry, count] of releases) {
+      geometry.removeEventListener('dispose', onRelease)
+      expect(count).toBe(1)
+    }
     h.world.free()
   })
 })

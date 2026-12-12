@@ -3,10 +3,12 @@ import * as THREE from 'three/webgpu'
 import { mergeStatic, mergedSurfaces } from './mergeStatic'
 import { setRole } from './showroom'
 
+import { BUGGY_TYRE_PROFILE, BUGGY_TYRE_SEGMENTS } from './buggyTread'
+
 /** The approved smooth tyre profile, generated in the wheel frame with axle along X.
  * Same dimensions and chrome ring as the lab study; the shared tyre role supplies tread.
  */
-export function smoothBuggyWheel(segments = 16): THREE.Group {
+export function smoothBuggyWheel(segments = BUGGY_TYRE_SEGMENTS): THREE.Group {
   const group = new THREE.Group()
   const revolve = (profile: number[][], material: THREE.MeshStandardMaterial) => {
     const positions: number[] = [], indices: number[] = []
@@ -26,7 +28,7 @@ export function smoothBuggyWheel(segments = 16): THREE.Group {
     mesh.castShadow = mesh.receiveShadow = true
     group.add(mesh)
   }
-  revolve([[-.2, .4], [-.245, .44], [-.235, .5], [-.13, .52], [.13, .52], [.235, .5], [.245, .44], [.2, .4]],
+  revolve(BUGGY_TYRE_PROFILE,
     setRole(new THREE.MeshStandardMaterial({ color: 0x171b20 }), 'tyre'))
   revolve([[.2, .4], [.19, .345], [-.19, .345], [-.2, .4]],
     setRole(new THREE.MeshStandardMaterial({ color: 0xc4ccd6 }), 'chrome'))

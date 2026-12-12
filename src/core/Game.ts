@@ -167,7 +167,7 @@ export interface System {
   /** Dormant local effects needed on both the initial and reduced entry targets. */
   precompileFirstMeshes?(): Iterable<THREE.Mesh>
   /** World-space fixtures that depend on the vehicle currently being prepared. */
-  precompileVehicleMeshes?(): Iterable<THREE.Mesh>
+  precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
   precompileQualityMeshes?(): Iterable<THREE.Mesh>
   /** The governor has just climbed a level outside play: adopt the new level's looks now, before its preparation draw. */
@@ -647,6 +647,27 @@ export class Game {
     this.drawWorldCapture(1)
   }
 
+  // Only a presented world frame selects the diagnostic source. Covered preparation
+  // may draw another graph, and switching chains can precede the next actual draw.
+  private presentedWorldSurface: { readonly width: number; readonly height: number } | null = null
+  private drawPresentedWorld(frameMs: number): void {
+    drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+    this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
+  }
+
+  // A quality change can shrink the previous target to 1 × 1 while its last
+  // picture is still presented. Keep that size until the replacement is drawn.
+  private holdPresentedWorldSize(): void {
+    const surface = this.presentedWorldSurface
+    if (surface) this.presentedWorldSurface = { width: surface.width, height: surface.height }
+  }
+
+  diagnosticRenderSize() {
+    const available = this.renderer && !(this.renderer as unknown as GuardedRenderer)._isDeviceLost
+    const visible = available && !this.isPreEntry?.() && !this.canvasHidden && this.view() !== 'covered'
+    return { canvas: available ? this.canvas : null, scene: visible ? this.presentedWorldSurface : null }
+  }
+
   private drawWorldCapture(draws: number): boolean {
     let drawn = false
     runGuarded(this.renderer as unknown as GuardedRenderer, () => {
@@ -656,7 +677,7 @@ export class Game {
       const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: { frameId: number } } })._nodes?.nodeFrame
       for (let i = 0; i < draws; i++) {
         if (this.paused && clock) clock.frameId++
-        drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+        this.drawPresentedWorld(16)
       }
       drawn = true
     })
@@ -1154,12 +1175,12 @@ export class Game {
       else if (profile) {
         const gpu = profile.startGpu(this.renderer, now)
         const submit = performance.now()
-        try { drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs) }
+        try { this.drawPresentedWorld(frameMs) }
         finally {
           profile.add(Phase.Render, performance.now() - submit)
           if (gpu) profile.finishGpu(this.renderer)
         }
-      } else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+      } else this.drawPresentedWorld(frameMs)
       probing?.afterDraw()
       if (flashSwitches.presentHold) {
         const queue = (this.renderer.backend as { device?: GPUDevice }).device?.queue
@@ -1394,6 +1415,7 @@ export class Game {
     const work = async () => {
       await frame(); check()
       if (!q.pendingClimbReady()) return
+      this.holdPresentedWorldSize()
       this.applyingQuality = true
       slice(() => { climbed = q.takePendingClimb() !== null })
       if (!climbed) return
@@ -1461,7 +1483,7 @@ export class Game {
       if (batch) slice(() => this.prepareClimbedLevel({ systems: false, fleet: true, standIns: [...standIns, ...fleetStandIns] }, draws(false)))
       await frame(); check()
       // The first presented frame at the new level: its render scale is applied with it (deferPixelRatio).
-      slice(() => { this.quality.takePixelRatio(); this.viewFit?.fit(); drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16) })
+      slice(() => { this.quality.takePixelRatio(); this.viewFit?.fit(); this.drawPresentedWorld(16) })
       await this.finishWorldFrame(run.signal, check, false)
       check()
       // Ordinary frames behind the veil until no shader work is left, as a manual change ends.
@@ -1565,6 +1587,7 @@ export class Game {
     let applied = false
     // The level this change replaces, for falling back to if the new one cannot be prepared.
     const previous = this.quality.governor.level
+    this.holdPresentedWorldSize()
     this.applyingQuality = true
     try {
       const prepare = async () => {
@@ -1811,7 +1834,7 @@ export class Game {
         for (const system of systemsWithHiddenMeshes) {
           // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
           // the arrival silhouette registered when the buggy skin attaches) change with a pose.
-          expose(vehicleRoot ? system.precompileVehicleMeshes?.()
+          expose(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
             : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.())
           if (view === 'entry') expose(system.precompileFirstMeshes?.())
         }

@@ -27,7 +27,7 @@
 .mira-shell .buggy-forward-hold {
   position: fixed; left: 50%; top: calc(50% - 44px); transform: translateX(-50%); z-index: 12;
   pointer-events: none; white-space: nowrap; color: #fff; text-shadow: var(--hud-under);
-  font: 600 12px/1.2 'Barlow Condensed', 'Arial Narrow', sans-serif; letter-spacing: .12em; text-transform: uppercase;
+  font: 600 12px/1.2 var(--font-condensed); letter-spacing: .12em; text-transform: uppercase;
 }
 .focus-hud .fh-left, .focus-hud .fh-right {
   --fh-u: max(100cqw / 1600, 100cqh / 900);

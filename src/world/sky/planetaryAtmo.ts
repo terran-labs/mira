@@ -50,6 +50,38 @@ export const ATMO_MIN_ALTITUDE = 0.5
 export const ATMO_EYE_HEIGHT = 3
 /** Preetham's contrast: its in-scattered light is raised to this power, and so is this model's. */
 export const ATMO_POWER = 1.5
+
+/**
+ * The upper air's daylight hold (sky.upperDaylight, issue 556). The air thins to a third every
+ * sixth of the shell, so from 420 m up on a 720 m shell a sight line above level crosses about
+ * 3 percent of the ground's air and the day sky came out black with stars while the ground below
+ * was in full sun. A jet's flight over the cloud deck is in that air.
+ *
+ * Graded, not physical: a thin sight line (under one zenith column) is lit as if the camera were
+ * no higher than `from` of the shell, by at most `strength` of the way, and the hold lets go
+ * evenly between `to` of the shell and its top, where the sky is the black of space as before.
+ * Below `from` and above the shell nothing changes. Returned as scale heights of air given back:
+ * the ray's column is multiplied by up to e to this power, never past one zenith column, so the
+ * limb, whose sight lines cross more than that, is untouched and stays the brightest air in view.
+ */
+export function upperDaylightLift(altitude: number, shellHeight: number, strength: number, from: number, to: number): number {
+  if (!(strength > 0) || !(shellHeight > 0)) return 0
+  const held = Math.max(0, altitude - from * shellHeight)
+  if (held === 0) return 0
+  const release = 1 - smoothstep(Math.min(to, 0.999) * shellHeight, shellHeight, altitude)
+  return Math.min(1, strength) * release * held / (shellHeight * RAYLEIGH_SCALE_SHARE)
+}
+
+/**
+ * The gain a sight line's graded light takes for `lift` (upperDaylightLift): its column raised
+ * by e^lift, capped at one zenith column, all to ATMO_POWER. 1 for lift 0 or a column of 1 or more.
+ */
+export function upperDaylightGain(column: number, lift: number): number {
+  if (!(lift > 0) || !(column < 1)) return 1
+  const raise = Math.min(Math.exp(lift), 1 / Math.max(column, 1e-4))
+  return ATMO_POWER === 1.5 ? raise * Math.sqrt(raise) : Math.pow(raise, ATMO_POWER)
+}
+
 const THREE_OVER_SIXTEENPI = 0.05968310365946075
 const ONE_OVER_FOURPI = 0.07957747154594767
 
@@ -85,6 +117,8 @@ export const atmoLive = {
   groundRadius: 770,
   /** 1 while each stretch of air takes the sun's strength over its own ground (sky.orbitalTerminator), 0 for one strength for the whole sky. */
   local: 0,
+  /** upperDaylightLift for the camera now (sky.upperDaylight): 0 below the hold and above the air. */
+  daylightLift: 0,
 }
 
 /**
@@ -272,10 +306,12 @@ export interface AtmoState {
   local: number
   /** Martian dust (marsSky.ts, sky.marsRealism): off everywhere else, and the march is as shipped. */
   dust: DustOptics
+  /** The upper air's daylight hold (upperDaylightLift): strength 0 is off and the sky is as shipped. */
+  daylight?: { strength: number; from: number; to: number }
 }
 
 export function createAtmoState(): AtmoState {
-  return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1, local: 0, dust: createDustOptics() }
+  return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1, local: 0, dust: createDustOptics(), daylight: { strength: 0, from: 0.2, to: 0.8 } }
 }
 
 interface AtmoCacheKey {
@@ -564,9 +600,12 @@ export function planetarySkyBase(dir: Vec3, sun: Vec3, altitude: number, a: Atmo
     const p0 = ATMO_POWER === 1.5 ? v0 * Math.sqrt(v0) : Math.pow(v0, ATMO_POWER)
     const p1 = ATMO_POWER === 1.5 ? v1 * Math.sqrt(v1) : Math.pow(v1, ATMO_POWER)
     const p2 = ATMO_POWER === 1.5 ? v2 * Math.sqrt(v2) : Math.pow(v2, ATMO_POWER)
-    out[0] = a.sunScale * p0 * (grade > 0 ? 1 + (dusk[0] * dusk[0] - 1) * warm : 1)
-    out[1] = a.sunScale * p1 * (grade > 0 ? 1 + (dusk[1] * dusk[1] - 1) * warm : 1)
-    out[2] = a.sunScale * p2 * (grade > 0 ? 1 + (dusk[2] * dusk[2] - 1) * warm : 1)
+    const d = a.daylight
+    const lift = d ? upperDaylightLift(altitude, a.shape.height, d.strength, d.from, d.to) : 0
+    const scale = a.sunScale * upperDaylightGain(ray.column, lift)
+    out[0] = scale * p0 * (grade > 0 ? 1 + (dusk[0] * dusk[0] - 1) * warm : 1)
+    out[1] = scale * p1 * (grade > 0 ? 1 + (dusk[1] * dusk[1] - 1) * warm : 1)
+    out[2] = scale * p2 * (grade > 0 ? 1 + (dusk[2] * dusk[2] - 1) * warm : 1)
     const deep = smoothstep(1, ATMO_DEEP_COLUMN, ray.column), grey = luminance(out)
     const paleK = ATMO_DEEP_PALE * deep * (1 - grade)
     const gainK = 1 + (ATMO_DEEP_GAIN - 1) * deep

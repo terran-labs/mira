@@ -108,8 +108,6 @@ const VAULT_DEPTH = 0.26
 const HOUSING = 0.18
 /** Slats in the roll-up cover. */
 const SLATS = 24
-/** The fore pages' upward tilt, so their far end clears the roof's peak and the windscreen. */
-const FORE_TILT = 0.10
 
 /**
  * The page's geometry in its own frame: from x = 0 to w, z = 0 to l, top face at y = 0 and back at
@@ -332,8 +330,8 @@ export class SolarTonneau {
     if (part === 'aft') {
       return out.copy(col).multiply(tr.makeTranslation(0, flat(local, ph.aft), l)).multiply(rot.makeRotationX(-Math.PI * (1 - ph.aft)))
     }
-    // A half turn about the front edge, through upright, ending tilted up by FORE_TILT over the cab.
-    return out.copy(col).multiply(tr.makeTranslation(0, flat(local, ph.fore), 0)).multiply(rot.makeRotationX(Math.PI * (1 - ph.fore) + FORE_TILT * ph.fore)).multiply(tr.makeTranslation(0, 0, -l))
+    // A half turn about the front edge places the fore page in the column’s plane.
+    return out.copy(col).multiply(tr.makeTranslation(0, flat(local, ph.fore), 0)).multiply(rot.makeRotationX(Math.PI * (1 - ph.fore))).multiply(tr.makeTranslation(0, 0, -l))
   }
 
   /** Pose everything at fold value t. */

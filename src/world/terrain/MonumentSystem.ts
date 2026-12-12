@@ -968,7 +968,9 @@ export class Monument implements System {
       mesh.position.set(a.x, a.y, a.z)
       freezeMatrix(mesh)
       this.archGroup.add(mesh)
-      mesh.userData.rigidCurveRoot = true
+      // The long launch deck must bend along the driving surface. A single rigid pivot
+      // projects the lip above a tyre that is supported at the same flat-world position.
+      if (a.kind !== 'launch-ramp') mesh.userData.rigidCurveRoot = true
       let paving: THREE.Mesh | null = null
       if (shape.paving) {
         paving = this.buildPaving(shape.paving, a, yaw, `monument-architecture-${a.kind}-paving`)

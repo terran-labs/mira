@@ -30,7 +30,7 @@ export const licencesHtml = `<details class="welcome-credits"><summary><span>Cre
 <li>cocopon: Tweakpane controls, <a href="/brand/licenses/tweakpane.txt" target="_blank" rel="noopener">MIT</a>.</li>
 <li>Łukasz Dziedzic: Lato Thin, <a href="/brand/licenses/lato.txt" target="_blank" rel="noopener">SIL OFL 1.1</a>.</li>
 <li>Google: Roboto Thin, <a href="/brand/licenses/roboto-apache.txt" target="_blank" rel="noopener">Apache 2.0</a>, <a href="/brand/licenses/roboto-notice.txt" target="_blank" rel="noopener">font notice</a>.</li>
-<li>Barlow Project Authors: bundled Barlow fonts, <a href="/brand/licenses/barlow.txt" target="_blank" rel="noopener">SIL OFL 1.1</a>.</li>
+<li>Barlow Project Authors: Barlow type used in the share artwork, <a href="/brand/licenses/barlow.txt" target="_blank" rel="noopener">SIL OFL 1.1</a>.</li>
 <li>Marked contributors: dashboard Markdown, <a href="/brand/licenses/marked.txt" target="_blank" rel="noopener">MIT notices</a>.</li>
 <li>ws contributors: development room server, <a href="/brand/licenses/ws.txt" target="_blank" rel="noopener">MIT</a>.</li></ul>
 <p>All the music and sound is synthesized in your browser as you play; there are no recordings.</p>

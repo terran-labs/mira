@@ -103,6 +103,14 @@ describe('room-wide chatter budget', () => {
 })
 
 describe('bot banter', () => {
+  it('addresses the named bot when the new host hears a request before its first tick', () => {
+    const w = fakeWorld(2)
+    w.director.hear(1, 'Detodak, who are you')
+    w.run(5)
+    expect(w.director.counts['req.who']).toBe(1)
+    expect(w.said[0].bot).toBe(w.bots[1].id)
+  })
+
   it('never talks over itself: one line at a time, spaced for reading', () => {
     const w = fakeWorld()
     w.run(1800)

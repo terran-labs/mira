@@ -85,7 +85,8 @@ describe('Omega-only sub-lava furnace exploration (#477)', () => {
     const terrain = lavaCalderaTerrain(10, -10)
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 1000)
     const scene = new THREE.Scene()
-    const chase = new ChaseCamera({ scene, camera } as unknown as Game, terrain)
+    const input = { suspended: false, typing: false }
+    const chase = new ChaseCamera({ scene, camera, input } as unknown as Game, terrain)
 
     const deepPose = new THREE.Vector3(0, -5, 0)
 

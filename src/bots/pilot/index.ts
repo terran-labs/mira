@@ -15,6 +15,6 @@ export function createPilot(vehicle: Vehicle, terrain: Terrain): Pilot | null {
   switch (vehicle.kind) {
     case 'jet': return createJetPilot(vehicle, terrain)
     case 'hovercraft': return createHovercraftPilot(vehicle, terrain)
-    default: return createGroundPilot(vehicle)
+    default: return createGroundPilot(vehicle, terrain)
   }
 }

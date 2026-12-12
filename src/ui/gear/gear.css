@@ -1,6 +1,6 @@
 /* The gear selector: a vertical drum floating near the centre-left edge, drawn by light in the
    Halo look (src/ui/theme-halo.css): 1 px hairlines with a tight faint halo, no fills and no
-   blur, pills fully round, one 16 px radius, Barlow with 11 px spaced capitals for small labels,
+   blur, pills fully round, one 16 px radius, system type with 11 px spaced capitals for small labels,
    the selected slot shown as a brighter rim, and a soft dark falloff behind text so it reads
    over a bright sky. Every colour comes from the --s3-* tokens, and the Halo theme's
    --halo-glow and --halo-under are used when present, so a theme restyles it with no edits.
@@ -15,7 +15,7 @@
   left: var(--gear-left, max(20px, calc(var(--safe-left) + 14px))); top: var(--gear-top, 50%);
   width: calc(var(--gs-width) + var(--gear-detail-width, 220px)); height: calc(var(--gs-pitch) * var(--gs-slots));
   transform: translateY(-50%); box-sizing: border-box; pointer-events: none;
-  color: var(--s3-ink); font: 400 13.5px/1.4 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif;
+  color: var(--s3-ink); font: 400 13.5px/1.4 system-ui, sans-serif;
   transition: opacity .3s ease, height .22s cubic-bezier(.2,.8,.2,1);
 }
 .gear-selector[hidden], .gear-actions[hidden], .gear-selector [hidden] { display: none !important; }
@@ -70,7 +70,7 @@
 }
 .gear-selector .gs-index { color: var(--s3-soft, var(--s3-dim)); font-variant-numeric: tabular-nums; }
 .gear-selector .is-active .gs-index { color: var(--s3-accent-2); }
-.gear-selector .gs-text { font: 500 14px/1 'Barlow', sans-serif; letter-spacing: .18em; text-transform: uppercase; }
+.gear-selector .gs-text { font: 500 14px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; }
 
 /* Beside the active slot: what it does, how it is doing and what to press. */
 .gear-selector .gs-detail {
@@ -99,12 +99,12 @@
 /* What the gear holds and how to let go (GearSelector releaseHint), on a desktop the first line
    of the detail beside the selected name: the status bright, the way to let go quieter, its key
    a keycap, coming in with the bar's .15 s fade. On touch the status stays under the name. */
-.gear-selector .gs-held { margin: 3px 0 7px; white-space: nowrap; font: 500 10.5px/1.2 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; }
+.gear-selector .gs-held { margin: 3px 0 7px; white-space: nowrap; font: 500 10.5px/1.2 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; }
 .gear-selector .gs-held-status { color: var(--s3-accent-2); }
 .gear-selector[data-touch] .gs-meter .gs-status { display: none; }
-.gear-selector .gs-release { margin-left: 10px; color: var(--s3-dim); font: 500 10.5px/1.2 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; animation: gs-release-in .15s ease; }
+.gear-selector .gs-release { margin-left: 10px; color: var(--s3-dim); font: 500 10.5px/1.2 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; animation: gs-release-in .15s ease; }
 @keyframes gs-release-in { from { opacity: 0; } }
-.gear-selector .gs-status { color: var(--s3-accent-2); font: 500 10.5px/1.2 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.gear-selector .gs-status { color: var(--s3-accent-2); font: 500 10.5px/1.2 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
 /* The charge ring round the selected node (GearSelector ringEl; placed in hud-column.css):
    one thin white stroke from 12 o'clock clockwise, drawn to the level (Plasma Thunder's charge,
    Grapple's cord tension, Yoink's hold). None at rest; complete at full, with a soft glow of its
@@ -116,10 +116,10 @@
 @keyframes gs-ring-full { 50% { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--s3-accent-2) 85%, transparent)); } }
 .gear-selector .gs-hints { list-style: none; margin: 9px 0 0; padding: 0; display: grid; gap: 5px; }
 .gear-selector .gs-hints li { display: flex; align-items: center; gap: 8px; min-height: 18px; white-space: nowrap; }
-.gear-selector .gs-keys { display: inline-flex; align-items: center; gap: 3px; font: 500 11px/1 'Barlow', sans-serif; letter-spacing: .14em; text-transform: uppercase; }
+.gear-selector .gs-keys { display: inline-flex; align-items: center; gap: 3px; font: 500 11px/1 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; }
 .gear-selector .gs-or { color: var(--s3-dim); font-size: 10px; opacity: .7; }
 .gear-selector .gs-act { color: var(--s3-ink); font-size: 13.5px; letter-spacing: .03em; }
-.gear-selector .gs-keyhint { margin-top: 9px; color: var(--s3-soft, var(--s3-dim)); font: 500 11px/1 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; }
+.gear-selector .gs-keyhint { margin-top: 9px; color: var(--s3-soft, var(--s3-dim)); font: 500 11px/1 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; }
 .gear-selector .gs-hints:not([hidden]) + .gs-keyhint { margin-top: 11px; }
 
 /* Cursor captured: a quieter, slimmer display the pointer passes through. */
@@ -195,7 +195,7 @@ html[data-touch-hand="left"] .gear-actions.is-above { flex-direction: row; }
 :root .gear-actions button.gs-action {
   /* Size and type only: the surface is the shared glass button's (.liquid-glass.glass-round). */
   width: var(--thumb-size, 62px); height: var(--thumb-size, 62px); min-height: 0; padding: 0 4px; margin: 0; border-radius: 50%;
-  font: 500 11px/1.1 'Barlow', sans-serif; letter-spacing: .1em; text-transform: uppercase; white-space: normal; overflow-wrap: anywhere;
+  font: 500 11px/1.1 system-ui, sans-serif; letter-spacing: .1em; text-transform: uppercase; white-space: normal; overflow-wrap: anywhere;
   pointer-events: auto; touch-action: none; cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
 /* Held: the glass class's pressed look (.liquid-glass.held, src/ui/glass.css); nothing here. */
