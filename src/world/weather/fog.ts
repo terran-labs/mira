@@ -942,10 +942,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       // island's foot and just under the sea's tangent, #631).
       const melt = seaHorizonMelt(at?.dir, L.dist).mul(float(1).sub(smoothstep(SEA_MELT_SHORE.from, SEA_MELT_SHORE.to, py.sub(sea))))
       const hF = L.hazeFactor
-      // Toward the horizon sky's colour, but never darker than the haze it replaces: at night the sky's
-      // horizon is darker than the haze, and a melt toward it drew a dark band under the tangent and at
-      // an island's foot (#631, the owner's island at night).
-      const target = mix(L.hazeColor, max(L.skyHorizonColor, L.hazeColor), horizonWaterUniform.z)
+      const target = mix(L.hazeColor, L.skyHorizonColor, horizonWaterUniform.z)
       transmit.assign(mix(transmit, vec3(1).sub(hF), melt))
       inscatter.assign(mix(inscatter, target.mul(hF), melt))
       const aerialDens = horizonTerrainUniform.y
