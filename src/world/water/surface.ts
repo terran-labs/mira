@@ -47,6 +47,7 @@ import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, undersideHaze, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn, waterSceneCopy } from './refraction'
+import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
@@ -1609,40 +1610,23 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const shoreClear = shoreFoamState.x
   const foam: Sum = shoreFoamState.y
   const riverFade: THREE.Node<'float'> = shoreFoamState.z
-  // A running river is clearer than standing water: twice the clarity, so its bed shows.
-  // (Its clarity eases back to standing water's as it settles into some.)
-  const viewY = toCam.y.mul(invDist)
-  // On sea/still settle == 1 so s >= 0.999 takes the exact single waterOpacityFn path with zero extra work.
-  const negInvClarity1 = uniform(-2.3 / Math.max(1e-4, waterClarity.value))
+  const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
-    .onRenderUpdate(() => -2.3 / Math.max(1e-4, waterClarity.value))
-  const negInvClarity2 = negInvClarity1.mul(0.5)
-  const clearness = Fn(() => {
-    const s = settle.toVar()
-    const c1 = float(1).toVar()
-    const has1 = s.greaterThan(0.001).toVar()
-    If(has1, () => {
-      c1.assign(callWaterOpacity(viewY, float(0), path, negInvClarity1, grazingHere))
-    })
-    const out = float(c1).toVar()
-    If(s.lessThan(0.999), () => {
-      const c2 = callWaterOpacity(viewY, float(0), path, negInvClarity2, grazingHere)
-      out.assign(select(has1, mix(c2, c1, s), c2))
-    })
-    return out
-  })()
-  const baseOpacity = clearness.mul(shoreClear).toVar()
-  const behindIsAbove = Fn(() => {
-    const out = float(0).toVar()
+    .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
+  const foamOpacity = foam.mul(0.9)
+  const surfaceOpacity = Fn(() => {
+    // Plain blending reads along the straight screen ray. Its bed estimate uses the local
+    // water depth and ray angle. The sea can also curve away and leave that ray in air.
+    const bedDistance = depth.max(0).div(abs(grazingHere).max(0.012)).toVar()
     If(uIsSea, () => {
-      out.assign(float(1).sub(sightLineMeetsBed(surfaceY, depth, baseOpacity, grazingHere, bedAt)))
+      const base = callWaterOpacity(float(0), foamOpacity, bedDistance, negInvClarity1, grazingHere)
+      const meetsBed = sightLineMeetsBed(surfaceY, depth, base, grazingHere, bedAt)
+      bedDistance.assign(mix(float(-12).div(negInvClarity1).max(bedDistance), bedDistance, meetsBed))
     })
-    return out
+    const distance = directWaterDistance(p, toCam.negate().mul(invDist), bedDistance)
+    const alpha = callWaterOpacity(float(0), foamOpacity, distance, negInvClarity1, grazingHere)
+    return max(alpha.mul(shoreClear), foamOpacity).mul(riverFade)
   })()
-  // Faded to clear at the shore, the foam band excepted: it lies on clear water. A sight line
-  // that leaves the water without meeting the bed is whole as before (it meets the bed at once
-  // where the water is shallow, so this never redraws the shoreline).
-  const surfaceOpacity = max(max(baseOpacity, behindIsAbove), foam.mul(0.9)).mul(riverFade)
   const above = Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
@@ -1886,7 +1870,6 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     If(opticalOn.greaterThan(0.5), () => { out.assign(exp(absorbRatesU.mul(distance))) })
     return out
   })
-  const foamOpacity = foam.mul(0.9)
   refractThrough(material, { x: sx, z: sz }, depth, {
     opacity: distance => callWaterOpacity(float(0), foamOpacity, distance, negInvClarity1, grazingHere),
     absorb: distance => absorbExtra(distance),
