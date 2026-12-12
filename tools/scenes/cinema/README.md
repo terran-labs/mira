@@ -225,6 +225,17 @@ A shot runs on two clocks (issue 619), each a rate per second of film: a number,
 - The older `timeScale` keys still work, linear as before, with the camera on world time. Give one
   or the other, not both.
 
+## Real-time drafts (`--realtime`)
+
+For approving action, camera and timing quickly. `node tools/cinema.mjs --scene s.json --realtime`
+steps the world exactly as any capture (one fixed step a frame on the capture clock), so cues, the
+rig, both clocks, takes and the start-state check behave the same, but each frame goes straight to
+the browser's hardware video encoder (WebCodecs; HEVC, or H.264 where HEVC is not offered) with its
+exact time, and ffmpeg only copies the stream into `<name>-realtime.mp4`. Nothing is read back to
+the CPU, which was most of a stepped draft's frame. It is a draft: 1920 on its long side, the build
+stamped in a corner, no motion blur, lens, matte or pixel hashes (`--compare` the takes instead),
+and no resumable parts.
+
 ## Start-state check (every take)
 
 The owner's rule (AGENTS.md, "Filming principle: vehicles are already living in the scene"): no

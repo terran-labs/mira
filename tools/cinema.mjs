@@ -30,6 +30,9 @@
  *   --film      the film look: Ultra with its ranges and steps raised to the registry's maxima
  *               (FILM_PARAMS in tools/lib/cinema-scene.mjs); the scene's own params still win
  *   --no-stills skip the review still and contact sheet written beside every film
+ *   --realtime  a draft encoded in the page (tools/lib/cinema-realtime.mjs): stepped frame by frame
+ *               exactly as any capture, but each frame goes to the browser's hardware video encoder
+ *               instead of being read back and sent to ffmpeg; no sub-frames, lens, matte or hashes
  *   --allow-start-fault  keep the exit status 0 when the start-state check finds a fault (the
  *               record and console still say START-STATE FAULT; tools/lib/cinema-start.mjs)
  *   --no-blur   one draw a frame, whatever the scene says about motion blur
@@ -76,6 +79,7 @@ import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
 // Takes (issue 619): record every capture's vehicles, replay one with another camera.
 import { drawnDifference, readTake, replayScene, writeTake } from './lib/cinema-take.mjs'
 import { judgeStart, sampleStart, startLines } from './lib/cinema-start.mjs'
+import { REALTIME_CODECS, REALTIME_KEY_SECONDS, REALTIME_QUEUE, pageRealtimeEncoder, realtimeBitrate, realtimeMuxArgs, realtimeRefusals } from './lib/cinema-realtime.mjs'
 import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, clockRateAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 import { LENS_MIN_SUBFRAMES, apertureSamples, blendFocus, lensAt, lensCleanliness, subjectBoxes } from './lib/cinema-lens.mjs'
 import { DEFAULT_SEGMENT_FRAMES, findUnchanged, joinParts, openParts, partWriter, shotIdentity } from './lib/cinema-parts.mjs' // issue 619 item 9
@@ -137,7 +141,7 @@ function within(promise, ms, what) {
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'replay', 'no-take', 'matte', 'no-lens', 'force', 'segment', 'check', 'allow-start-fault'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'replay', 'no-take', 'matte', 'no-lens', 'force', 'segment', 'check', 'allow-start-fault', 'realtime'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
@@ -155,7 +159,9 @@ if (options.film) rawScene.film = true
 let scene = readScene(rawScene)
 // The hour the scene sets, by either field, is set again on the capture's clock (beginShot).
 scene.timeOfDay ??= typeof scene.params['sun.timeOfDay'] === 'number' ? scene.params['sun.timeOfDay'] : null
-const draft = Boolean(options.draft)
+// A real-time draft is a draft (1920 on its long side), encoded in the page.
+const realtime = Boolean(options.realtime)
+const draft = Boolean(options.draft) || realtime
 if (draft) scene = draftOf(scene)
 if (options['no-blur']) scene.blur = null
 if (options.subframes !== undefined) {
@@ -177,17 +183,22 @@ else if (scene.lens && scene.blur.subframes < LENS_MIN_SUBFRAMES) lensWarnings.p
 // --- end issue 619 ---
 const channel = typeof options.channel === 'string' ? options.channel : scene.channel ?? 'production'
 if (channel !== 'production' && channel !== 'beta') throw new Error('--channel takes production or beta')
-const encoder = typeof options.encoder === 'string' ? options.encoder : draft ? 'hevc_videotoolbox' : 'prores_ks'
-if (!ENCODERS[encoder]) throw new Error(`--encoder takes ${Object.keys(ENCODERS).join(', ')}`)
+if (realtime) {
+  const no = realtimeRefusals(scene, options)
+  if (no.length) throw new Error(`--realtime cannot: ${no.join('; ')}`)
+}
+const encoder = realtime ? 'webcodecs' : typeof options.encoder === 'string' ? options.encoder : draft ? 'hevc_videotoolbox' : 'prores_ks'
+if (!realtime && !ENCODERS[encoder]) throw new Error(`--encoder takes ${Object.keys(ENCODERS).join(', ')}`)
+const ext = realtime ? 'mp4' : ENCODERS[encoder].ext
 const outDir = resolve(typeof options.out === 'string' ? options.out : process.env.MIRA_CINEMA_DIR ?? join(homedir(), 'Movies', 'MiraWeekly'))
 const inRepo = relative(root, outDir)
 if (!inRepo.startsWith('..') && !isAbsolute(inRepo)) throw new Error(`--out ${outDir} is inside the repository; films never go there`)
 const runTag = Date.now().toString(36)
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-')
 const baseName = `${scene.name}-${stamp}${draft ? '-draft' : ''}${scene.blur ? `-blur${scene.blur.subframes}` : ''}`
-const output = join(outDir, `${baseName}.${ENCODERS[encoder].ext}`)
+const output = join(outDir, `${baseName}${realtime ? '-realtime' : ''}.${ext}`)
 // Issue 619: the matte clip and its boxes, beside the film.
-const matteOutput = scene.matte ? join(outDir, `${baseName}-matte.${ENCODERS[encoder].ext}`) : null
+const matteOutput = scene.matte ? join(outDir, `${baseName}-matte.${ext}`) : null
 const boxesOutput = scene.matte ? join(outDir, `${baseName}-boxes.json`) : null
 const steps = frameSteps(scene.fps, scene.blur)
 const hashAt = new Set(hashedFrames(scene.frames))
@@ -217,7 +228,27 @@ const held = []
 // Three bytes a pixel: the page packs RGB on the GPU (Game.captureFrame('rgb')), a quarter fewer
 // bytes over the socket than RGBA, and the socket is the slowest part of a 4K frame.
 const frameBytes = scene.width * scene.height * 3
+/** Real-time drafts: the page's encoded stream, copied into the film once the page names its codec. */
+const realtimeStats = { codec: null, chunks: 0, bytes: 0, frames: null }
+function onRealtime(data, binary) {
+  if (!binary) {
+    const [word, value] = String(data).split(' ')
+    if (word === 'codec') {
+      realtimeStats.codec = value
+      ffmpeg = spawn(FFMPEG, realtimeMuxArgs({ format: value, fps: scene.fps, output }), { stdio: ['pipe', 'ignore', 'pipe'] })
+      ffmpeg.stderr.on('data', (d) => { ffmpegError += d })
+      ffmpeg.stdin.on('error', (e) => { ffmpegError += `\nstdin: ${e.message}` })
+      ffmpegDone = new Promise((ok, fail) => ffmpeg.on('close', (code, signal) => code === 0 ? ok() : fail(new Error(`ffmpeg exited ${code ?? signal}: ${ffmpegError.trim().slice(0, 800)}`))))
+      ffmpegDone.catch(() => {})
+    } else if (word === 'end') realtimeStats.frames = Number(value)
+    return
+  }
+  realtimeStats.chunks++; realtimeStats.bytes += data.length
+  sinkStats.firstWriteAt ||= performance.now()
+  ffmpeg.stdin.write(data)
+}
 function startFfmpeg() {
+  if (realtime) return // started when the page names its codec (onRealtime)
   if (parts) { ffmpeg = writerFor('film', 'rgb24'); ffmpeg.once = (e, cb) => ffmpeg.done.then(cb, cb); ffmpegDone = ffmpeg.done; return } // issue 619 item 9
   ffmpeg = spawn(FFMPEG, encoderArgs({ width: scene.width, height: scene.height, fps: scene.fps, output, encoder, input: 'rgb24' }), { stdio: ['pipe', 'ignore', 'pipe'] })
   ffmpeg.stderr.on('data', (d) => { ffmpegError += d })
@@ -399,7 +430,7 @@ async function beginShot({ scene, steps, take }) {
  * in flight). Progress goes out as console lines the tool reads; the tool can stop it with
  * __cinema.abort.
  */
-async function recordShot({ frames, steps, sink, every, trace, clocks, lead, fps, lens, lensSamples, matte, startFrame = 0 }) {
+async function recordShot({ frames, steps, sink, every, trace, clocks, lead, fps, lens, lensSamples, matte, startFrame = 0, realtime = null }) {
   // Two clocks (issue 619). Each sub-frame's share of film time is scaled by the world clock's rate
   // at its middle, so the world advances by rate x film time: frozen at 0, slowed below 1. The
   // shutter, a share of the frame, covers that share of the world's time, so a frozen world has no
@@ -430,6 +461,29 @@ async function recordShot({ frames, steps, sink, every, trace, clocks, lead, fps
     socket.send(pixels)
   })
   let sending = null
+  // Real-time drafts (cinema-realtime.mjs): the page's own encoder, its stream on a socket of its own.
+  let rt = null, rtSocket = null, stampCopy = null
+  if (realtime) {
+    rtSocket = new WebSocket(sink + '/realtime')
+    rtSocket.binaryType = 'arraybuffer'
+    await new Promise((ok, fail) => { rtSocket.onopen = ok; rtSocket.onerror = () => fail(new Error('The real-time sink did not answer')) })
+    const canvas = s.game.canvas
+    rt = await window.__cinemaRealtimeEncoder({ ...realtime, width: canvas.width, height: canvas.height, fps, send: (bytes) => rtSocket.send(bytes) })
+    rtSocket.send('codec ' + rt.format)
+    // A draft wears its build in a corner: drawn onto a copy of the frame, since nothing reads it back.
+    if (realtime.label) {
+      stampCopy = new OffscreenCanvas(canvas.width, canvas.height)
+      const g = stampCopy.getContext('2d'), px = Math.max(12, Math.round(canvas.height / 54))
+      stampCopy.stamp = () => {
+        g.drawImage(canvas, 0, 0)
+        g.font = `${px}px monospace`
+        const w = g.measureText(realtime.label).width
+        g.fillStyle = 'rgba(0,0,0,0.75)'; g.fillRect(0, canvas.height - px * 1.8, w + px, px * 1.8)
+        g.fillStyle = '#fff'; g.fillText(realtime.label, px / 2, canvas.height - px * 0.5)
+        return stampCopy
+      }
+    }
+  }
   // The start-state check (tools/lib/cinema-start.mjs): every vehicle on each of the first second's frames.
   const startSamples = []
   // Issue 619: the lens for each sub-frame, the subjects for the matte and the matte's own socket.
@@ -477,7 +531,7 @@ async function recordShot({ frames, steps, sink, every, trace, clocks, lead, fps
         }
         // Analogue controls (scene axes): into the player's Input.external, the path the touch sticks use.
         if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, window.__cinemaAxesAt(cin.axes, cin.shotMs / 1000))
-        if (!c.step(dtMs, { grab: !skipping, jitter: st.jitter, frameStart: k === 0, lens: lensFor(k), matte: matte && k === matteMid ? subjects : undefined })) throw new Error(`frame ${index}: the world was not drawn`)
+        if (!c.step(dtMs, { grab: !skipping && !rt, jitter: st.jitter, frameStart: k === 0, lens: lensFor(k), matte: matte && k === matteMid ? subjects : undefined })) throw new Error(`frame ${index}: the world was not drawn`)
         if (index === 0 && k === 0 && lens) console.log('cinema:lens ' + JSON.stringify(s.game.captureLensView))
         // --trace N: every sub-frame of frame N. --trace N-M: the first sub-frame of each frame N to M.
         if (index >= trace[0] && index <= trace[1] && (trace[0] === trace[1] || k === 0)) {
@@ -492,6 +546,14 @@ async function recordShot({ frames, steps, sink, every, trace, clocks, lead, fps
       c.takeSample?.()
       if (index < fps) startSamples.push(window.__cinemaSampleStart(s))
       if (skipping) continue // issue 619 item 9
+      if (rt) {
+        // In the task that drew it (a WebGPU canvas keeps its picture only until the task ends).
+        const b = wall()
+        await rt.encode(stampCopy ? stampCopy.stamp() : s.game.canvas, index)
+        phases.drawMs += b - a; phases.sendWaitMs += wall() - b; phases.totalMs += wall() - a
+        if ((index + 1) % every === 0 || index + 1 === frames) console.log('cinema:progress ' + JSON.stringify({ done: index + 1, ...phases }))
+        continue
+      }
       const b = wall()
       if (device) await device.queue.onSubmittedWorkDone()
       const g = wall()
@@ -508,13 +570,19 @@ async function recordShot({ frames, steps, sink, every, trace, clocks, lead, fps
       if ((index + 1) % every === 0 || index + 1 === frames) console.log('cinema:progress ' + JSON.stringify({ done: index + 1, ...phases }))
     }
     await sending
+    if (rt) {
+      await rt.flush()
+      rtSocket.send('end ' + frames)
+      while (rtSocket.bufferedAmount > 0) await new Promise((ok) => setTimeout(ok, 10))
+    }
   } finally {
     // The shot is over: every axis goes back to the player.
     if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, {})
     socket.close()
     matteSocket?.close()
+    rtSocket?.close()
   }
-  return { width: s.game.canvas.width, height: s.game.canvas.height, phases, startSamples }
+  return { width: s.game.canvas.width, height: s.game.canvas.height, phases, startSamples, encoded: rt ? frames : undefined, codec: rt?.codec }
 }
 /* eslint-enable no-undef */
 
@@ -532,11 +600,11 @@ if (identity && !options.force && options.trace === undefined && options.compare
 if (options.check) { log(identity ? 'needs filming' : 'needs filming (a running game is never skipped)'); process.exit(3) }
 const segment = options.segment === undefined ? DEFAULT_SEGMENT_FRAMES : Number(options.segment)
 if (!Number.isInteger(segment) || segment < 1) throw new Error('--segment takes a whole number of frames')
-const parts = identity ? await openParts(outDir, scene.name, identity.hash, scene.matte ? ['film', 'matte'] : ['film']) : null
+const parts = identity && !realtime ? await openParts(outDir, scene.name, identity.hash, scene.matte ? ['film', 'matte'] : ['film']) : null
 if (parts?.removed.length) log(`removed stale parts: ${parts.removed.join(', ')}`)
 if (parts?.start) { received = matteReceived = parts.start; hashAt.add(parts.start); log(`resuming from frame ${parts.start}: ${Object.values(parts.keep).flat().length} finished parts kept in ${parts.dir}`) }
 /** The parts' writer for one stream, shaped like the ffmpeg child the sink drives. */
-const writerFor = (stream, input, onPart) => partWriter({ ffmpeg: FFMPEG, dir: parts.dir, stream, ext: ENCODERS[encoder].ext, start: parts.start, segment,
+const writerFor = (stream, input, onPart) => partWriter({ ffmpeg: FFMPEG, dir: parts.dir, stream, ext, start: parts.start, segment,
   args: (path) => encoderArgs({ width: scene.width, height: scene.height, fps: scene.fps, output: path, encoder, input }), onPart })
 // --- end issue 619 item 9 ---
 
@@ -551,6 +619,7 @@ try {
   await new Promise((ok, fail) => { sink.once('listening', ok); sink.once('error', fail) })
   sink.on('connection', (socket, request) => {
     if (request.url === '/matte') socket.on('message', (data, binary) => onMatte(socket, data, binary)) // issue 619
+    else if (request.url === '/realtime') socket.on('message', (data, binary) => onRealtime(data, binary))
     else socket.on('message', (data, binary) => { if (binary) onFrame(socket, data) })
   })
   const sinkUrl = `ws://127.0.0.1:${sink.address().port}`
@@ -640,7 +709,7 @@ try {
 
   // The analogue controls' functions, by their source, so the page runs exactly what cinema-scene.mjs tests.
   // Installed before the shot begins: a scene lead applies them inside the preroll.
-  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}; window.__cinemaClockRateAt = ${clockRateAt}; window.__cinemaSampleStart = ${sampleStart}`), 30000, 'Installing the analogue controls, the lens and the clocks')
+  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}; window.__cinemaClockRateAt = ${clockRateAt}; window.__cinemaSampleStart = ${sampleStart}; window.__cinemaRealtimeEncoder = ${pageRealtimeEncoder}`), 30000, 'Installing the analogue controls, the lens and the clocks')
   const prerollStart = Date.now()
   // Take (issue 619): what a recorded take keeps to be replayed later, or the take to replay.
   const take = replayTake ? { replay: replayTake, meta: null }
@@ -678,10 +747,17 @@ try {
   let shotResult
   // Generous: a minute for each sub-frame of each frame, and ten more, on the most loaded machine.
   try { shotResult = await within(page.evaluate(recordShot, { frames: scene.frames, steps, sink: sinkUrl, every: scene.fps, trace: traceRange(options.trace), clocks: scene.clocks, lead: scene.lead, fps: scene.fps,
-    lens: scene.lens, lensSamples: scene.lens ? apertureSamples(steps.length, scene.lens.bokeh, scene.random) : null, matte: scene.matte, startFrame: parts?.start ?? 0 }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
+    lens: scene.lens, lensSamples: scene.lens ? apertureSamples(steps.length, scene.lens.bokeh, scene.random) : null, matte: scene.matte, startFrame: parts?.start ?? 0,
+    realtime: realtime ? { codecs: REALTIME_CODECS, bitrate: realtimeBitrate(scene.width, scene.height, scene.fps), keyEvery: Math.max(1, Math.round(scene.fps * REALTIME_KEY_SECONDS)), queue: REALTIME_QUEUE, label: stampLabel } : null }), 600000 + scene.frames * steps.length * 60000, 'Recording') }
   finally { clearInterval(watch) }
   if (errors.gpu.length) throw new Error(`${errors.gpu.length} WebGPU errors while recording, first: ${errors.gpu[0]}`)
-  if (received !== scene.frames) throw new Error(`the sink received ${received} of ${scene.frames} frames`)
+  if (realtime) {
+    if (realtimeStats.frames !== scene.frames || shotResult.encoded !== scene.frames) throw new Error(`the page encoded ${shotResult.encoded ?? 0} and reported ${realtimeStats.frames} of ${scene.frames} frames`)
+    if (!ffmpeg) throw new Error('the page never named its codec')
+    // Every chunk the page sent has arrived before its "end" (one socket, in order).
+    if (realtimeStats.chunks !== scene.frames) log(`warning: the page's encoder gave ${realtimeStats.chunks} chunks for ${scene.frames} frames`)
+    log(`real-time draft: ${scene.frames} frames in ${realtimeStats.chunks} chunks (${shotResult.codec}, ${(realtimeStats.bytes / 2 ** 20).toFixed(1)} MiB), encoded in the page`)
+  } else if (received !== scene.frames) throw new Error(`the sink received ${received} of ${scene.frames} frames`)
   ffmpeg.stdin.end()
   await within(ffmpegDone, 600000, 'ffmpeg finishing the film')
   if (parts) { const j = await joinParts({ ffmpeg: FFMPEG, dir: parts.dir, stream: 'film', output, frames: scene.frames }); record.parts = { segment, joined: j.parts, resumedFrom: parts.start } } // issue 619 item 9
@@ -702,8 +778,10 @@ try {
   record.recordSeconds = Math.round((Date.now() - recordStart) / 100) / 10
   record.msPerFrame = Math.round(record.recordSeconds * 1000 / scene.frames)
   record.phaseMsPerFrame = Object.fromEntries(Object.entries(shotResult.phases).map(([k, v]) => [k, Math.round(v / scene.frames * 10) / 10]))
-  record.encoder = { name: encoder, msPerFrame: Math.round(sinkStats.encodeMs / scene.frames * 10) / 10,
-    fps: Math.round(scene.frames / Math.max(1e-3, (sinkStats.lastDoneAt - sinkStats.firstWriteAt) / 1000) * 10) / 10 }
+  record.encoder = realtime
+    ? { name: 'webcodecs', codec: shotResult.codec, chunks: realtimeStats.chunks, bytes: realtimeStats.bytes, inPage: true }
+    : { name: encoder, msPerFrame: Math.round(sinkStats.encodeMs / scene.frames * 10) / 10,
+      fps: Math.round(scene.frames / Math.max(1e-3, (sinkStats.lastDoneAt - sinkStats.firstWriteAt) / 1000) * 10) / 10 }
   record.loadAtEnd = load()
   // Take (issue 619): the recorded take, written beside the record, or what the replay did.
   const takeOut = await page.evaluate(() => window.mira.capture.takeEnd?.() ?? null)
@@ -737,7 +815,7 @@ try {
   await writeFile(join(outDir, `${baseName}.json`), JSON.stringify(record, null, 2) + '\n')
   if (parts) await rm(parts.dir, { recursive: true, force: true }) // issue 619 item 9: joined, no longer needed
   log(`where a frame's time went (ms): ${breakdown(shotResult.phases, scene.frames)}`)
-  log(`ffmpeg (${encoder}) took a frame in ${record.encoder.msPerFrame} ms on average, ${record.encoder.fps} frames a second over the shot`)
+  if (!realtime) log(`ffmpeg (${encoder}) took a frame in ${record.encoder.msPerFrame} ms on average, ${record.encoder.fps} frames a second over the shot`)
   log(`done: ${output}, ${(record.bytes / 2 ** 20).toFixed(1)} MiB; recording ${record.recordSeconds} s (${record.msPerFrame} ms a frame), total ${record.totalSeconds} s; load average ${record.loadAtStart} at start, ${record.loadAtEnd} at end`)
   for (const [i, h] of Object.entries(hashes)) log(`frame ${i} sha256 ${h.slice(0, 16)}`)
   if (typeof options.compare === 'string') {
