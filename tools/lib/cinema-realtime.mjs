@@ -59,7 +59,10 @@ export function realtimeRefusals(scene, options) {
  * stream read at exactly `fps`, copied, tagged BT.709 limited range as the browser encodes it.
  */
 export function realtimeMuxArgs({ format, fps, output }) {
-  return ['-hide_banner', '-loglevel', 'error', '-y', '-f', format, '-framerate', String(fps), '-i', 'pipe:0',
+  // `-r` on the input, not `-framerate`: the raw stream's own timing info (which Chrome's encoder
+  // writes at twice the frame rate) otherwise wins, and a 3 s draft came out 1.43 s long (measured
+  // 12 December 2026); `-r` stamps frame n at n / fps exactly.
+  return ['-hide_banner', '-loglevel', 'error', '-y', '-f', format, '-r', String(fps), '-i', 'pipe:0',
     '-c', 'copy', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
     '-movflags', '+faststart+write_colr', output]
 }

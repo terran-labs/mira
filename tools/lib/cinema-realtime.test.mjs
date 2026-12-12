@@ -22,7 +22,9 @@ test('frame times are exact integers that add up to the film\'s seconds, at ever
 
 test('the page stream is copied into the film at exactly its rate, tagged BT.709', () => {
   const args = realtimeMuxArgs({ format: 'hevc', fps: 30, output: '/tmp/x.mp4' }).join(' ')
-  for (const want of ['-f hevc', '-framerate 30', '-i pipe:0', '-c copy', '-color_primaries bt709', '-color_range tv', '+write_colr']) assert.ok(args.includes(want), want)
+  // Bug caught (12 December 2026): -framerate let the stream's own timing win, and a 3 s draft played in 1.43 s.
+  assert.ok(args.includes('-r 30 -i pipe:0') && !args.includes('-framerate'), 'the rate is forced on the input')
+  for (const want of ['-f hevc', '-i pipe:0', '-c copy', '-color_primaries bt709', '-color_range tv', '+write_colr']) assert.ok(args.includes(want), want)
   assert.ok(!/libx26|videotoolbox|-crf|-b:v/.test(args), 'no re-encode')
   assert.deepEqual(REALTIME_CODECS.map((c) => c.format), ['hevc', 'h264'])
   assert.equal(realtimeBitrate(1920, 1080, 30), 30e6)
