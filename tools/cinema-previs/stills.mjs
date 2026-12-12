@@ -39,7 +39,7 @@ for (let i = 0; i < argv.length; i++) if (argv[i].startsWith('--') && !own.has(a
 
 const log = (...a) => console.log('stills:', ...a)
 let server = null, browser = null
-const watchdog = setTimeout(() => { log('gave up after 10 minutes'); finish(1) }, 10 * 60000)
+const watchdog = setTimeout(() => { log('gave up after 15 minutes'); finish(1) }, 15 * 60000)
 async function finish(code) {
   clearTimeout(watchdog)
   try { await browser?.close() } catch { /* closed */ }
@@ -61,10 +61,26 @@ try {
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--autoplay-policy=no-user-gesture-required'] })
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } })
   page.on('pageerror', (e) => log('page error:', e.message))
+  // The game runs in an iframe: its errors arrive as console messages of every frame.
+  page.on('console', (m) => { if (m.type() === 'error') log('console error:', m.text().slice(0, 300)) })
   const q = new URLSearchParams({ scene, quality: opt('quality') ?? '2', guides: opt('guides') ?? '16x9,9x16,safe,captions,shade' })
   if (opt('film')) q.set('film', opt('film'))
   await page.goto(`http://${opt('host') ?? 'beta.localhost'}:${port}/__previs/?${q}`, { timeout: 60000 })
-  await page.waitForFunction(() => window.__previs?.views[0].ready, null, { timeout: 300000, polling: 500 })
+  // Up to 10 minutes for the world (a loaded machine is slow to start one); on a timeout, say
+  // where it stopped: the page's own status line and the game's progress.
+  const readyFrom = Date.now()
+  try {
+    await page.waitForFunction(() => window.__previs?.views[0].ready, null, { timeout: 600000, polling: 500 })
+    log(`ready after ${Math.round((Date.now() - readyFrom) / 1000)} s`)
+  } catch (e) {
+    const where = await page.evaluate(() => {
+      const v = window.__previs?.views[0], s = v?.mira
+      return { message: document.getElementById('message')?.textContent ?? null, iframe: v?.iframe.src ?? null,
+        game: s?.game ? { tick: s.game.tick, playing: s.shell?.playing ?? null, dropping: s.shell?.dropping ?? null, terrainReady: s.terrain?.ready ?? null,
+          holdDraws: s.game.holdDraws ?? null, player: s.player?.kind ?? null, grounded: s.player?.wheelsGrounded ?? null } : 'no window.mira in the game frame' }
+    }).catch((err) => ({ unreadable: err.message }))
+    throw new Error(`the scene never became ready: ${JSON.stringify(where)}`)
+  }
   const times = opt('at') ? opt('at').split(',').map(Number) : null
   const files = await page.evaluate(async (times) => {
     const P = window.__previs, { shotInOut } = await import('/__previs/lib/song.mjs')
