@@ -316,6 +316,52 @@ describe('levels, fine-tuning and the governor', () => {
     expect(params.get('post.motionBlur')!.value).toBe(presetFor(4)['post.motionBlur'])
     c.dispose()
   })
+  it('covers a new vehicle look before the next draw, including a reset during a pending edit (#151)', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    try {
+      const id = 'gfx.vehicleShading', shade = params.get(id)!
+      const pending: (() => void)[] = []
+      c.preparePostChange = (_label, apply) => pending.push(apply)
+      const finishChange = () => {
+        expect(pending).toHaveLength(1)
+        pending.shift()!()
+      }
+      c.setLevel(2)
+      const initial = Number(shade.value)
+      const other = initial === shade.def.min ? shade.def.max! : shade.def.min!
+      const post = !params.get('post.on')!.value
+      params.set('post.on', post)
+      expect(pending).toHaveLength(0)
+
+      params.set(id, other)
+      finishChange()
+      expect(c.getQualityState().overrides[id]).toBe(other)
+      c.clearOverride(id)
+      finishChange()
+      expect(shade.value).toBe(initial)
+      expect(c.getQualityState().overrides).toEqual({ 'post.on': post })
+
+      params.set(id, other)
+      finishChange()
+      c.clearOverrides()
+      finishChange()
+      expect(shade.value).toBe(initial)
+      expect(c.getQualityState().overrides).toEqual({})
+
+      // A reset before the veil paints must win even as earlier callbacks run.
+      params.set(id, other)
+      c.clearOverride(id)
+      for (const apply of pending.splice(0)) {
+        apply()
+        expect(shade.value).toBe(initial)
+      }
+      // The registry accepts fractions, but the showroom draws the nearest tier.
+      params.set(id, initial + Math.sign(other - initial) * 0.1)
+      c.clearOverride(id)
+      c.clearOverrides()
+      expect(pending).toHaveLength(0)
+    } finally { c.dispose() }
+  })
   it('returns the same state object until something changes, and announces each change once', async () => {
     const { c } = await boot({ adapter: 'available' })
     const seen: QualityState[] = []
