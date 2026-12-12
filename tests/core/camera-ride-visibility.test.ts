@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BoxGeometry, BufferAttribute, CustomBlending, Group, InstancedMesh, type Line2NodeMaterial, type Material, Matrix4, Mesh, MeshBasicNodeMaterial, OneFactor, SphereGeometry } from 'three/webgpu'
+import { BoxGeometry, BufferAttribute, CustomBlending, Group, InstancedMesh, type InterleavedBufferAttribute, type Line2NodeMaterial, type Material, Matrix4, Mesh, MeshBasicNodeMaterial, OneFactor, SphereGeometry } from 'three/webgpu'
 import { vec4 } from 'three/tsl'
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { params } from '../../shared/params'
@@ -120,14 +120,39 @@ describe('ride vehicle visibility (issue 653)', () => {
     expect(depth()?.visible).toBe(false)
     // wireLines live under target.object and are sorted by WaterEffects.sortVehicleAcross once, never double-registered.
     for (const w of wires()) expect(trackedAcrossWater().has(w)).toBe(false)
-    // The second instance's edges are written where that instance is (3 m along x).
-    const ends = (wires()[0].geometry.attributes.instanceStart as unknown as { data: { array: Float32Array } }).data.array
-    // A box has 12 edges: instance 1 is segments 12 to 23, six floats each (start, end).
-    const meanX = () => { let xs = 0; for (let i = 12 * 6; i < 24 * 6; i += 3) xs += ends[i]; return xs / 24 }
-    expect(meanX()).toBeCloseTo(3, 5)
-    // A part that moves is rewritten where it now is.
-    source.setMatrixAt(1, new Matrix4().makeTranslation(5, 0, 0)); look.apply(25)
-    expect(meanX()).toBeCloseTo(5, 5)
+    const { instanceStart, instanceEnd } = wires()[0].geometry.attributes
+    const { data } = instanceStart as InterleavedBufferAttribute
+    expect((instanceEnd as InterleavedBufferAttribute).data).toBe(data)
+    const ends = data.array as Float32Array
+    const width = featureEdges(geometry)!.count * 3 // xyz per endpoint
+    const box = (i: number) => ends.subarray(i * width, (i + 1) * width)
+    const uploaded = ends.slice()
+    const version = data.version
+    data.clearUpdateRanges() // Simulate acknowledging only the initial upload.
+    const translated = (x: number) => uploaded.subarray(0, width).map((v, i) => i % 3 === 0 ? v + x : v)
+    expect(box(1)).toEqual(translated(3))
+
+    // A skipped draw must not strand the first box at its old position when the second changes.
+    const checkPending = () => {
+      expect(box(0)).toEqual(translated(-2))
+      const replay = uploaded.slice()
+      for (const { start, count } of data.updateRanges) replay.set(ends.subarray(start, start + count), start)
+      expect(data.version).toBeGreaterThan(version)
+      expect(replay).toEqual(ends)
+    }
+    source.setMatrixAt(0, new Matrix4().makeTranslation(-2, 0, 0))
+    look.apply(25)
+    expect(box(0)).toEqual(translated(-2))
+    source.count = 1
+    look.apply(25)
+    expect(box(1)).toEqual(new Float32Array(width))
+    checkPending()
+
+    source.count = 2
+    source.setMatrixAt(1, new Matrix4().makeTranslation(5, 0, 0))
+    look.apply(25)
+    expect(box(1)).toEqual(translated(5))
+    checkPending()
     expect(scans()).toHaveLength(0)
 
     // Bug: fittings other systems draw on the vehicle (its physical headlamps) left solid in a faded
