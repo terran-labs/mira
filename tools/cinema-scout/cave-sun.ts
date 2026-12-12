@@ -91,6 +91,9 @@ function judge(epoch: number, tod: number) {
 const outAz = (Math.atan2(-c.dirX, c.dirZ) * 180 / Math.PI + 360) % 360
 console.error(`cavern mouth (${c.x.toFixed(1)}, ${c.y.toFixed(2)}, ${c.z.toFixed(1)}), into the hill (${c.dirX.toFixed(2)}, ${c.dirZ.toFixed(2)}), outward compass ${outAz.toFixed(0)}, ${floor.length} floor stations to ${floor[floor.length - 1].s} m`)
 
+// --tod T: judge that one hour at the default epoch and stop (for checking a filmed setting).
+if (opt.tod !== undefined) { console.log(JSON.stringify(judge(CAPTURE_EPOCH_MS, Number(opt.tod)))); process.exit(0) }
+
 // Sweep: epochs across a season cycle (the declination's period on this world, found below) and hours.
 const period = Number(opt.period ?? 240), estep = Number(opt.epochStep ?? 4)
 const cands: { epoch: number; tod: number; az: number; el: number }[] = []
