@@ -28,6 +28,25 @@ manager owns it (`bots.daydream`), so the composition root needs no wiring.
   far left, 5 minutes at the last stop before the right end, off at the far right.
 - Capture: `node tools/drive-capture.mjs --scenario tools/scenarios/daydream.json`.
 
+## Choreography for filmed shots
+
+`choreo.ts`, reached as `bots.choreo` (issue 535). A timeline of cues per bot over simulation
+time: swap its vehicle, place it with a heading and a velocity, then set the brain's directives,
+a waypoint list at a speed, or a formation slot behind a leader (vee, line abreast, echelon,
+column; jets through the jet pilot's formation flight). When the timeline ends every bot goes
+back to its own mind. Cues fire in the fixed step at or after their time and steer from
+simulation state only, so the same timeline in the same world plays the same way.
+
+A timeline's `bots` turns on capture mode (`BotManager.setCapture`): exactly that many bots
+whatever the graphics level, simulated on this client even with no room host, all present at
+once with no arrival cloud. It writes no shared or saved setting (the governor reads a
+capture hold on the pacer), is refused unless the client is offline or alone in its room, and
+ends if anyone joins. `bots.choreo.release()` turns it off and restores the bot line-up it
+changed. Ordinary play never sets it.
+
+The JSON shape, the landmarks a place can name and the camera paths that go with it are in
+`tools/scenes/cinema/README.md`. Tests: `tests/bots/choreo.test.ts`.
+
 ## Bot character
 
 Each bot gets a `Personality` from the world seed and its id (boldness, curiosity,

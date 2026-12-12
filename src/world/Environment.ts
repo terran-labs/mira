@@ -64,6 +64,7 @@ import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
 import { qualityLevel, resolvedQualityProfile } from '../core/quality'
 import { worldSeed } from '../../shared/params'
+import { onCaptureClock } from '../core/clock'
 
 /** Share of an aurora's light that reaches the ground as sky light: about a third of the moon's. */
 const AURORA_SKYLIGHT = 0.032
@@ -691,6 +692,22 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const avgSky: RGB = [0, 0, 0]
   const auroraResult = { style: 0, drawn: true }
   let adapted = Number.NaN
+  // A capture (core/clock.ts, issue 535) starts with the eye adapted to the scene as it is, not to
+  // wherever the wall-clock settle left it: the next update sets it straight to its target, so the
+  // first frames do not drift and two runs of a scene agree.
+  // The clouds, the aurora's curtain clock and the reflection cadence too (issue 619): each is summed
+  // frame by frame (weather/clouds.ts, below), so the page's time before the capture would leave them
+  // somewhere else in every run. From a capture's first frame they start at zero and move only on the
+  // capture's clock (11 December 2026: two replays of one take differed mostly in the clouds, PSNR
+  // 36 dB, with every vehicle drawn in the same place). Read when a capture begins, long after the
+  // lets below are set.
+  const stopCaptureExposure = onCaptureClock(on => {
+    if (!on) return
+    adapted = Number.NaN
+    sky.cloudOffset.value.set(0, 0)
+    curtainSeconds = 0
+    reflectionElapsed = 0
+  })
   const hc = horizonColors(sun, P.currentSkyParams())
   /** The planetary atmosphere's own horizon, for the fog and haze as the camera leaves the ground. */
   const hcAtmo = horizonColors(sun, P.currentSkyParams())
@@ -1643,6 +1660,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     prepareWorldDraw: prepareReflections,
     prepareWorldCapture: prepareReflections,
     dispose() {
+      stopCaptureExposure()
       unskipSkyPrePass()
       unlisten()
       unbindDay()

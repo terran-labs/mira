@@ -257,7 +257,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const tune = jetPilotTuning
     const speedNow = vel.length()
     const altitude = goal.altitude ?? tune.cruiseAltitude
-    const flightAltitude = Math.max(altitude, tune.flightAltitude) + (goal.tow ? jetTowClearance.value : 0)
+    // A filmed timeline's height rule (DriveGoal.heightRule) sets the height to fly at outright.
+    const rule = goal.heightRule
+    const flightAltitude = rule ? rule.clearance : Math.max(altitude, tune.flightAltitude) + (goal.tow ? jetTowClearance.value : 0)
     const keepWings = Boolean(goal.keepWings && goal.stopWithin === undefined)
     const far = keepWings || dist > Math.max(tune.returnDistance, speedNow * 4)
     let noseClearanceCached = Number.NaN
@@ -294,7 +296,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       const launchFloor = keepWings ? .55 : .7
       const maxTurnDeg = keepWings ? 115 : tune.flightMaxTurn
       const minSpeed = keepWings ? 20 : 21
-      const minHeight = keepWings ? 8 : 10
+      const minHeight = rule ? Math.max(gearHeight * 2, rule.clearance * .5) : keepWings ? 8 : 10
       const minUp = keepWings ? .25 : .3
       if (mode === 'launch' && hs > 17 && turn < launchTurn && height > flightAltitude * launchFloor && up.y > .8) { mode = 'flight'; gammaIntegral = 0; trackHx = NaN; trackTurn = 0 }
       else if (mode === 'flight' && (speedNow < minSpeed || height < minHeight || up.y < minUp || turn > maxTurnDeg * DEG)) mode = 'launch'
@@ -305,6 +307,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     else if (mode === 'launch') {
       // Hover flat out toward the goal and climb, so the wings open above stall speed.
       hoverGoal.x = goal.x; hoverGoal.z = goal.z; hoverGoal.speed = 30; hoverGoal.altitude = flightAltitude; hoverGoal.stopWithin = undefined; hoverGoal.tow = goal.tow
+      hoverGoal.heightRule = rule
       hoverControl(hoverGoal, input, dt, dist, height, groundHere, true)
     } else if (escaping) {
       const edx = escapeGoal.x - pos.x, edz = escapeGoal.z - pos.z
@@ -313,6 +316,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     else if (Number.isFinite(climbOutY)) {
       hoverGoal.x = pos.x; hoverGoal.z = pos.z; hoverGoal.speed = 0
       hoverGoal.altitude = climbOutY - groundHere + gearHeight
+      hoverGoal.heightRule = undefined
       hoverControl(hoverGoal, input, dt, 0, height, groundHere)
     } else hoverControl(goal, input, dt, dist, height, groundHere)
 
@@ -351,7 +355,8 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     // Terrain along the path (issue 525): the wanted direction when slow, the velocity when fast.
     // Slow so every rise on it is climbed before it is reached; a rise the jet cannot yet clear
     // stops it short, where it climbs straight up.
-    const altitude = goal.altitude ?? tune.cruiseAltitude
+    const rule = goal.heightRule
+    const altitude = rule ? rule.clearance : goal.altitude ?? tune.cruiseAltitude
     const towing = goal.tow === true
     const clearance = pathClearance(altitude, towing)
     let pathTarget = -Infinity
@@ -428,7 +433,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     ax = leanX; az = leanZ
 
     // Vertical plan: hold altitude above the highest surface ahead.
-    const target = Math.max(targetHeight(altitude, groundHere), aheadSurface + altitude * .6, pathTarget)
+    const target = rule?.floor === 'below' ? groundHere + rule.clearance : Math.max(targetHeight(altitude, groundHere), aheadSurface + altitude * .6, pathTarget)
     let vyWant = clamp((target - pos.y) * tune.heightGain + clamp(surfaceRate, -tune.maxSink, tune.maxClimb), -tune.maxSink, tune.maxClimb)
     // Never sink fast near the surface.
     if (height < 5) vyWant = Math.max(vyWant, -1)
@@ -512,7 +517,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const lx = hx * flankCos + hz * flankSin, lz = -hx * flankSin + hz * flankCos
     const rx = hx * flankCos - hz * flankSin, rz = hx * flankSin + hz * flankCos
     let centerPeak = groundHere, leftPeak = centerPeak, rightPeak = centerPeak
-    const samples = keepWings ? 12 : 10
+    const rule = goal.heightRule, below = rule?.floor === 'below'
+    // Under a `below` height rule only the ground beneath counts: no crest scan, no climb out.
+    const samples = below ? 0 : keepWings ? 12 : 10
     const towing = goal.tow === true
     // Half a second of travel between samples, further when towing: faster sees further.
     const spacing = speed * .5 * (towing ? tune.towLookAhead : 1), gearHeight2 = gearHeight * 2
@@ -568,7 +575,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const ground = Math.max(centerPeak, leftPeak, rightPeak)
     // Hold the heading while the side it would turn toward is too high: climb first, turn after.
     if (turnBlocked) { ux = hx; uz = hz }
-    if (centerPeak - Math.min(leftPeak, rightPeak) > 8 && centerPeak - pos.y > -10) {
+    if (!below && centerPeak - Math.min(leftPeak, rightPeak) > 8 && centerPeak - pos.y > -10) {
       const clearLeft = leftPeak <= rightPeak
       ux = clearLeft ? lx : rx
       uz = clearLeft ? lz : rz
@@ -597,7 +604,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       }
     }
     const gamma = Math.asin(clamp(vel.y / speed, -1, 1))
-    const floorY = ground + (goal.targetAltitudeY !== undefined ? Math.max(14, altitude * .5) : altitude)
+    const floorY = rule ? ground + rule.clearance : ground + (goal.targetAltitudeY !== undefined ? Math.max(14, altitude * .5) : altitude)
     const wantY = Math.max(floorY, goal.targetAltitudeY ?? floorY) + peerClimbBias
     const gammaWant = clamp((wantY - pos.y) * tune.flightHeightGain / speed, -.25, .35)
     const gammaError = gammaWant - gamma
