@@ -164,6 +164,7 @@ it('keeps a live motor spark visible when a halo changes before the next draw', 
 
     sparks.setHalo(0, 1, 2, 3, .2, 1, 1, 1)
     sparks.commit(4.2, true)
+    expect(sparks.mesh.geometry.instanceCount).toBeGreaterThan(sparks.halos)
     // Three copies the whole buffer when an update has no explicit ranges.
     if (sparks.mesh.visible && data.version !== version) {
       if (!data.updateRanges.length) gpu.set(data.array)
