@@ -74,6 +74,11 @@ const UNDER_SUN_GAIN = 6.0
 const UNDER_SUN_SKIRT = 0.06
 /** How far the waves' caustics swing the patch's brightness either way. */
 const UNDER_SUN_SHIMMER = 0.15
+/** The patch's peak falls by e every this many metres down, on top of the path loss. */
+const UNDER_SUN_FADE_M = 10
+/** Depths (m) over which the patch goes from white to the water's own hue. */
+const UNDER_SUN_TINT_FROM = 2
+const UNDER_SUN_TINT_TO = 25
 
 const hermite = (x: N, e0: number | N, invSpan: number | N): Node<'float'> => {
   if (typeof e0 === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(e0, e0 + 1 / invSpan, x)
@@ -1990,7 +1995,14 @@ export class AlienSkyMesh extends Mesh {
           const sunPath = depthCam.div(max(cosSw, 0.05))
           const keep = exp(sunPath.mul(this.waterLoss).negate())
           const peak = float(UNDER_SUN_WIDTH).div(width).pow(2).mul(UNDER_SUN_GAIN).mul(this.underwaterSun)
-          sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(lobe).mul(shimmer).mul(keep).mul(peak))
+          // Deeper down the patch dims past what the path loss alone gives the capped disc light, and
+          // takes the water's colour: a white glow just under the surface, a dim tinted one at 30 m
+          // (#648 review: at 30 m it stayed white while the window darkened).
+          const fade = exp(depthCam.div(UNDER_SUN_FADE_M).negate())
+          const tint = this.underwaterTint as N
+          const hue = tint.div(max(max(tint.x, tint.y), max(tint.z, float(1e-4))))
+          const colour = mix(vec3(1), hue, smoothstep(UNDER_SUN_TINT_FROM, UNDER_SUN_TINT_TO, depthCam))
+          sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(colour).mul(lobe).mul(shimmer).mul(keep).mul(peak).mul(fade))
         })
         const water = scatteredWater(this.underwaterTint, shafts)
         outColor.assign(mix(baseOut, water, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
