@@ -541,7 +541,7 @@ export class Inspector {
       const local = this.localClock
       if (local) {
         const localQ = Math.round(localHourOr(currentHour()) * 100) / 100
-        if (localQ !== this.lastLocalHour) { this.lastLocalHour = localQ; setLiveText(local.out, local.format(localQ)) }
+        if (localQ !== this.lastLocalHour) { this.lastLocalHour = localQ; const h = Math.floor(localQ) % 24, m = Math.floor((localQ % 1) * 60); setLiveText(local.out, `${local.format(localQ)} · ${h < 10 ? '0' : ''}${h}:${m < 10 ? '0' : ''}${m}`) }
       }
     }
     this.syncVehicles()
