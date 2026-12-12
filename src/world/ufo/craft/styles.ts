@@ -1,0 +1,220 @@
+/**
+ * Surface treatments for UFO craft (#630). All TSL, no textures.
+ *
+ * Craft geometry is built at unit size (greatest extent 1) and scaled by its object, so
+ * `positionLocal` reads the same across a one metre orb and a two kilometre pyramid: stone
+ * grain, liquid ripples and light filaments keep their proportion to the hull. Each style's
+ * materials are made once and shared by every craft wearing it; swapping a style swaps a
+ * material and never rebuilds geometry. Colours that differ per craft (a glow, an aura)
+ * travel in a vertex colour attribute so their materials can be shared too.
+ */
+import * as THREE from 'three/webgpu'
+import {
+  abs, attribute, clamp, color, dot, exp, float, mix, mx_fractal_noise_float, mx_noise_float,
+  normalView, positionLocal, positionView, positionViewDirection, pow, sin, smoothstep, time, uv, vec2, vec3, vec4,
+} from 'three/tsl'
+import type { CraftStyleId } from './types'
+import { ufoParams } from './params'
+
+type FloatNode = THREE.Node<'float'>
+
+/** Facing ratio, 1 where the surface faces the camera and 0 at the silhouette. */
+const facing = () => abs(dot(normalView, positionViewDirection))
+
+/**
+ * Perturb the view-space normal by a procedural height using screen derivatives
+ * (Mikkelsen 2010, the same construction three's bump map uses for textures).
+ */
+function bumpNormal(h: FloatNode, strength: FloatNode) {
+  const p = positionView
+  const n = normalView
+  const sx = p.dFdx(), sy = p.dFdy()
+  const r1 = sy.cross(n), r2 = n.cross(sx)
+  const det = dot(sx, r1)
+  const dh = vec2(h.dFdx(), h.dFdy()).mul(strength)
+  const grad = det.sign().mul(r1.mul(dh.x).add(r2.mul(dh.y)))
+  return det.abs().mul(n).sub(grad).normalize()
+}
+
+export interface StyleInfo {
+  readonly id: CraftStyleId
+  readonly label: string
+  /** One line for the page: what it looks like and what it costs. */
+  readonly summary: string
+}
+
+export const STYLE_INFO: Readonly<Record<CraftStyleId, StyleInfo>> = {
+  'obsidian-mirror': { id: 'obsidian-mirror', label: 'Obsidian mirror', summary: 'Black volcanic glass under a clear coat: the sky slides across it and nothing else does. Two specular lobes, no noise.' },
+  'weathered-stone': { id: 'weathered-stone', label: 'Weathered stone', summary: 'Grey stone banded by slow strata and pitted by age, as if it had waited a long time. Three noise reads and a derivative bump.' },
+  'pearl-liquid-metal': { id: 'pearl-liquid-metal', label: 'Pearl liquid metal', summary: 'A mirror metal with a thin-film sheen that shifts hue with the angle, its surface slowly rippling. Iridescence and one moving noise.' },
+  'pure-light': { id: 'pure-light', label: 'Pure light', summary: 'No surface at all: the form is only light, brightest at its edges, with filaments drifting through it. Additive, no lighting.' },
+  'veiled-glass': { id: 'veiled-glass', label: 'Veiled glass', summary: 'Clear at the centre and milky at the edges, so the craft\'s inner lights show through. Transparent, sorted, no refraction pass.' },
+}
+
+export interface StyleMaterials {
+  readonly hull: THREE.Material
+}
+
+export interface SharedMaterials {
+  /** Emissive seams, bands and light cores; colour from the vertex colour attribute. */
+  readonly glow: THREE.MeshBasicNodeMaterial
+  /** The clear sphere of a cube in a sphere, whatever the style. */
+  readonly shell: THREE.MeshPhysicalNodeMaterial
+  /** Instanced soft light sprites around every light. */
+  readonly halo: THREE.SpriteNodeMaterial
+  /** A soft aura shell around a form (the lens). */
+  readonly aura: THREE.MeshBasicNodeMaterial
+  /** Light filling an opening (the corona). */
+  readonly disc: THREE.MeshBasicNodeMaterial
+  /** A lit cloud bank of soft sprites (the cloud ship). */
+  readonly cloud: THREE.SpriteNodeMaterial
+}
+
+const cache = new Map<CraftStyleId, StyleMaterials>()
+let shared: SharedMaterials | undefined
+
+function obsidian(): StyleMaterials {
+  const m = new THREE.MeshPhysicalNodeMaterial({ color: 0x050608, roughness: 0.07, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.025 })
+  // Faint conchoidal ripples catch the reflection without reading as texture.
+  const h = mx_noise_float(positionLocal.mul(5)).mul(0.5).add(mx_noise_float(positionLocal.mul(17)).mul(0.15))
+  m.normalNode = bumpNormal(h, float(0.0035))
+  m.name = 'ufo-obsidian'
+  return { hull: m }
+}
+
+function stone(): StyleMaterials {
+  const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
+  const p = positionLocal
+  const grain = mx_fractal_noise_float(p.mul(9), 4, 2, 0.5).toVar()
+  const strata = sin(p.y.mul(46).add(grain.mul(5)).add(mx_noise_float(p.mul(2)).mul(3))).mul(0.5).add(0.5).toVar()
+  const pits = smoothstep(0.42, 0.62, mx_noise_float(p.mul(38))).toVar()
+  const light = color(0x9a958b), dark = color(0x4a4741), warm = color(0x7d6a55)
+  const base = mix(dark, light, clamp(grain.mul(0.5).add(0.5), 0, 1))
+  m.colorNode = mix(mix(base, warm, strata.mul(0.22)), dark.mul(0.6), pits.mul(0.5))
+  m.roughnessNode = float(0.86).add(pits.mul(0.1))
+  m.normalNode = bumpNormal(grain.mul(0.6).add(strata.mul(0.25)).sub(pits.mul(0.4)), float(0.012).mul(ufoParams.stoneRelief.uniform))
+  m.name = 'ufo-stone'
+  return { hull: m }
+}
+
+function pearl(): StyleMaterials {
+  const m = new THREE.MeshPhysicalNodeMaterial({
+    color: 0xeef0f6, metalness: 1, roughness: 0.16, iridescence: 1, iridescenceIOR: 1.33,
+  })
+  const flow = vec3(0, time.mul(0.04), time.mul(0.025))
+  const h = mx_noise_float(positionLocal.mul(6).add(flow)).add(mx_noise_float(positionLocal.mul(15).sub(flow.mul(2))).mul(0.3))
+  m.normalNode = bumpNormal(h, float(0.006).mul(ufoParams.liquidRipple.uniform))
+  m.iridescenceThicknessNode = mix(float(220), float(640), h.mul(0.5).add(0.5))
+  m.name = 'ufo-pearl'
+  return { hull: m }
+}
+
+function pureLight(): StyleMaterials {
+  const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+  const f = float(1).sub(facing()).toVar()
+  const p = positionLocal
+  const drift = mx_noise_float(p.mul(4).add(vec3(0, time.mul(0.08), 0))).toVar()
+  const filaments = pow(abs(sin(p.y.mul(38).add(drift.mul(4)).sub(time.mul(0.35)))), float(18)).mul(0.35)
+  const body = float(0.1).add(pow(f, float(2.4)).mul(0.95)).add(filaments.mul(float(1).sub(f)))
+  m.colorNode = mix(color(0xffe2b0), color(0xa8dcff), f).mul(body).mul(ufoParams.lightBrightness.uniform)
+  // Added light takes no fog: fog would add its own colour where the light is zero.
+  m.fog = false
+  m.name = 'ufo-pure-light'
+  return { hull: m }
+}
+
+function veiled(): StyleMaterials {
+  const m = new THREE.MeshPhysicalNodeMaterial({ color: 0xdfe9f2, roughness: 0.06, metalness: 0, transparent: true, depthWrite: false, clearcoat: 0.6 })
+  const f = float(1).sub(facing()).toVar()
+  m.opacityNode = mix(float(0.07), float(0.82), pow(f, float(1.8)))
+  const veil = mx_noise_float(positionLocal.mul(5).add(vec3(time.mul(0.03), 0, 0))).mul(0.5).add(0.5)
+  m.emissiveNode = color(0xcfe4ff).mul(f.mul(veil).mul(0.08))
+  m.name = 'ufo-veiled-glass'
+  return { hull: m }
+}
+
+const BUILD: Record<CraftStyleId, () => StyleMaterials> = {
+  'obsidian-mirror': obsidian, 'weathered-stone': stone, 'pearl-liquid-metal': pearl, 'pure-light': pureLight, 'veiled-glass': veiled,
+}
+
+export function styleMaterials(style: CraftStyleId): StyleMaterials {
+  let s = cache.get(style)
+  if (!s) { s = BUILD[style](); cache.set(style, s) }
+  return s
+}
+
+export function sharedMaterials(): SharedMaterials {
+  if (shared) return shared
+  const vColour = attribute('color', 'vec3')
+  const glow = new THREE.MeshBasicNodeMaterial()
+  const breathe = sin(time.mul(0.7)).mul(0.12).add(0.88)
+  glow.colorNode = vColour.mul(ufoParams.glowIntensity.uniform).mul(breathe)
+  glow.name = 'ufo-glow'
+
+  const shell = new THREE.MeshPhysicalNodeMaterial({ color: 0xffffff, roughness: 0.03, metalness: 0, transparent: true, depthWrite: false })
+  shell.opacityNode = mix(float(0.03), float(0.55), pow(float(1).sub(facing()), float(3)))
+  shell.name = 'ufo-shell'
+
+  // Halos: a hot pinpoint core and a soft halo that fades to nothing before its quad's edge.
+  const halo = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+  const aLight = attribute('aLight', 'vec4')
+  const aTint = attribute('aTint', 'vec4')
+  halo.positionNode = aLight.xyz
+  halo.scaleNode = vec2(aLight.w, aLight.w).mul(ufoParams.haloReach.uniform)
+  const pulse = sin(time.mul(1.4).add(aTint.w.mul(6.2832))).mul(0.2).add(0.8).toVarying('vPulse')
+  const tint = aTint.xyz.toVarying('vTint')
+  const q = uv().mul(2).sub(1)
+  const r2 = dot(q, q)
+  const reach = ufoParams.haloReach.uniform
+  const core = exp(r2.mul(reach).mul(reach).mul(-2.2))
+  const soft = pow(clamp(float(1).sub(r2), 0, 1), float(3)).mul(0.28)
+  halo.colorNode = tint.mul(core.mul(3).add(soft)).mul(pulse).mul(ufoParams.glowIntensity.uniform)
+  halo.fog = false
+  halo.name = 'ufo-halo'
+
+  // An aura: brightest where it faces the camera, nothing at its silhouette.
+  const aura = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+  const shimmer = mx_noise_float(positionLocal.mul(3).add(vec3(0, time.mul(0.2), 0))).mul(0.25).add(0.75)
+  aura.colorNode = vColour.mul(pow(facing(), float(2.6)).mul(0.6).mul(shimmer)).mul(ufoParams.glowIntensity.uniform)
+  aura.fog = false
+  aura.name = 'ufo-aura'
+
+  // The opening's light: a soft swirl, strongest in a band just inside the ring, zero at the rim.
+  const disc = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
+  const dq = uv().mul(2).sub(1)
+  const dr = dq.length()
+  const ang = dq.y.atan(dq.x)
+  const swirl = mx_noise_float(vec3(dr.mul(3).sub(time.mul(0.05)), ang.sin().mul(1.5), ang.cos().mul(1.5).add(time.mul(0.03)))).mul(0.5).add(0.5)
+  const band = smoothstep(1, 0.82, dr).mul(float(0.22).add(smoothstep(0.15, 0.9, dr).mul(0.78)))
+  disc.colorNode = vColour.mul(band.mul(swirl).mul(0.9)).mul(ufoParams.glowIntensity.uniform)
+  disc.fog = false
+  disc.name = 'ufo-disc'
+
+  // Cloud: soft lit sprites drifting slowly round the hull, lit from below by the craft.
+  const cloud = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false })
+  const aPuff = attribute('aPuff', 'vec4')
+  const aSeed = attribute('aSeed', 'vec4')
+  const turn = time.mul(aSeed.y.mul(0.006).add(0.004))
+  const cs = turn.cos(), sn = turn.sin()
+  cloud.positionNode = vec3(aPuff.x.mul(cs).sub(aPuff.z.mul(sn)), aPuff.y.add(sin(time.mul(0.05).add(aSeed.x.mul(6.28))).mul(aPuff.w.mul(0.05))), aPuff.x.mul(sn).add(aPuff.z.mul(cs)))
+  cloud.scaleNode = vec2(aPuff.w, aPuff.w)
+  cloud.rotationNode = aSeed.z.mul(6.28).add(time.mul(0.01))
+  const cq = uv().mul(2).sub(1)
+  const density = mx_fractal_noise_float(vec3(cq.mul(1.6), aSeed.x.mul(9).add(time.mul(0.015))), 3, 2, 0.5).mul(0.5).add(0.5)
+  const fall = pow(clamp(float(1).sub(dot(cq, cq)), 0, 1), float(1.6))
+  const under = clamp(aSeed.w, 0, 1)
+  const cloudTint = attribute('color', 'vec3').toVarying('vCloudTint')
+  cloud.colorNode = vec4(mix(color(0xd8d4cc), cloudTint.mul(1.6), under.mul(0.6)), 1)
+  cloud.opacityNode = smoothstep(0.35, 0.85, density.mul(fall).mul(1.6)).mul(0.55).mul(ufoParams.cloudDensity.uniform)
+  cloud.name = 'ufo-cloud'
+
+  shared = { glow, shell, halo, aura, disc, cloud }
+  return shared
+}
+
+export function disposeCraftMaterials(): void {
+  for (const s of cache.values()) s.hull.dispose()
+  cache.clear()
+  if (shared) for (const m of Object.values(shared)) (m as THREE.Material).dispose()
+  shared = undefined
+}

@@ -169,7 +169,11 @@ export interface Craft {
   dispose(): void
 }
 
-/** The class's natural size range in metres (greatest extent), drawn from when `scale` is omitted. */
+/**
+ * The class's natural size range in metres (greatest extent), drawn from when `scale` is
+ * omitted. Paired orbs and formations, whose extent is the spread of their lights, draw
+ * from wider ranges of their own.
+ */
 export const CRAFT_SCALE_RANGE: Readonly<Record<CraftClassId, readonly [number, number]>> = {
   orb: [1, 40],
   saucer: [8, 320],

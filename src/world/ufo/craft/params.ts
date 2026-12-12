@@ -1,0 +1,31 @@
+/**
+ * UFO Studies settings on the parameter registry (#630). Lab only for now: nothing in the
+ * game imports this module, so these settings appear wherever the lab lists parameters and
+ * nowhere else. Each is mirrored into a TSL uniform, so moving a slider builds nothing.
+ */
+import { defineParam, params } from '../../../../shared/params'
+import { uniform } from 'three/tsl'
+
+function live(id: string, label: string, value: number, min: number, max: number, step: number) {
+  const param = defineParam<number>({ id, label, group: 'UFO Studies', scope: 'client', default: value, min, max, step })
+  return { param, uniform: uniform(param.value) }
+}
+
+export const ufoParams = {
+  glowIntensity: live('ufo.glowIntensity', 'Craft light brightness', 2.2, 0, 6, 0.05),
+  haloReach: live('ufo.haloReach', 'Light halo reach (times core)', 6, 2, 14, 0.5),
+  lightBrightness: live('ufo.lightBrightness', 'Pure light body brightness', 1, 0, 3, 0.05),
+  stoneRelief: live('ufo.stoneRelief', 'Weathered stone relief', 1, 0, 3, 0.05),
+  liquidRipple: live('ufo.liquidRipple', 'Liquid metal ripple', 1, 0, 3, 0.05),
+  cloudDensity: live('ufo.cloudDensity', 'Cloud ship cloud density', 1, 0, 2, 0.05),
+  mistRate: live('ufo.mistRate', 'Hull mist amount', 1, 0, 2, 0.05),
+  mistFall: live('ufo.mistFall', 'Hull mist fall speed', 1, 0.2, 3, 0.05),
+  mistOpacity: live('ufo.mistOpacity', 'Hull mist opacity', 0.32, 0, 1, 0.01),
+  tendrilSway: live('ufo.tendrilSway', 'Jellyfish tendril sway', 1, 0, 3, 0.05),
+} as const
+
+export const UFO_PARAM_IDS: readonly string[] = Object.values(ufoParams).map(l => l.param.def.id)
+
+params.onChange((id, value) => {
+  for (const l of Object.values(ufoParams)) if (l.param.def.id === id && typeof value === 'number') l.uniform.value = value
+})

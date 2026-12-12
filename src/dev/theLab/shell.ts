@@ -92,6 +92,15 @@ async function mount() {
     }, { signal })
     signal.addEventListener('abort', () => waitForLabRelease(signal, disposeLabFrame(frame)), { once: true })
     panel.append(frame)
+  } else if (section === 'UFO Studies') {
+    // The page is built in code so lab.html stays as it is (#630).
+    const panel = document.createElement('section')
+    panel.id = 'ufo-panel'
+    panel.setAttribute('aria-label', 'UFO Studies')
+    main.prepend(panel)
+    const { mountUfoStudies } = await import('./ufoStudies')
+    if (signal.aborted) return
+    await mountUfoStudies(panel, query, signal, portal)
   } else if (section === 'Effects' && query.get('item') === 'water-splashes') {
     const panel = document.querySelector<HTMLElement>('#splash-panel')!
     panel.hidden = false
