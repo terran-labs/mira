@@ -165,3 +165,16 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
   html:root .mira-shell .pause-veil :is(strong, .pause-drag-hint),
   .mira-shell .pause-actions .pause-shot-keys { transition: none; }
 }
+
+/* A blocking card over the pause screen (the Vehicle Switcher, the exit confirm): the pause title,
+   its hints and the actions fade out so they never read through the card's glass (#560), as the
+   inspector, tooltip and FPS meter do for every modal (inspector.css). The dimmed backdrop stays;
+   nothing moves. */
+html .mira-shell.is-paused :is(.pause-veil :is(strong, .pause-hints, .pause-how, small), .pause-actions) { transition: opacity .2s ease; }
+html .mira-shell.exploration-ui.is-paused:has(dialog[open], .exit-confirm:not([hidden]), .join-card:not([hidden]), .join-view:not([hidden]))
+:is(.pause-veil :is(strong, .pause-hints, .pause-how, small), .pause-actions) {
+  opacity: 0; pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  html .mira-shell.is-paused :is(.pause-veil :is(strong, .pause-hints, .pause-how, small), .pause-actions) { transition: none; }
+}
