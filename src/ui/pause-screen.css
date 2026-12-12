@@ -41,7 +41,7 @@ html:root .mira-shell.exploration-ui .pause-veil.is-fading {
   border-radius: 999px;
   background: var(--dialog-dim);
   color: var(--s3-ink);
-  font: 500 13px/1.3 'Barlow', sans-serif;
+  font: 500 13px/1.3 system-ui, sans-serif;
   pointer-events: none;
 }
 .mira-shell .resume-status:empty { opacity: 0; }
