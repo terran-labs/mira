@@ -230,6 +230,47 @@ describe('the camera clock', () => {
   })
 })
 
+describe('the world seam', () => {
+  // Bug caught (12 December 2026, cold open 18Y5): a followed vehicle crossing the wrapping world's
+  // seam jumps a whole tile, and the rig eased its anchor and look across the world for about 0.7 s.
+  // A subject at 60 m/s crosses mid-shot; the camera's pose relative to it must not notice.
+  const TILE = (flat as unknown as { size: number }).size
+  const unwrapped = (t: number) => new THREE.Vector3(TILE / 2 - 200 + 60 * t, 30 + 2 * Math.sin(t), 40)
+  const wrapped = (t: number) => { const p = unwrapped(t); if (p.x > TILE / 2 + 4) p.x -= TILE; return p }
+  const spec: CameraPathSpec = { type: 'rig', subject: 'player', smooth: 0.3,
+    follow: { frame: 'world', offset: [[0, [-16, 3, 7]], [4, [-12, 2.5, 5]], [8, [-6, 6, 1.5]]] }, look: { smooth: 0.25, aim: [[0, [14, 0, 0]], [8, [8, -2, 0]]] } }
+  /** Camera offset from the subject and look direction, every frame; `seam` says how the jump arrives. */
+  function relative(at: (t: number) => THREE.Vector3, seam: 'none' | 'shift' | 'jump') {
+    const clock = { t: 0 }
+    const player = new CameraPathPlayer(parseCameraPath(spec, flat), 0)
+    const subject = movingSubject(at, clock)
+    const out: { offset: THREE.Vector3; look: THREE.Vector3 }[] = []
+    let shifted = false
+    for (let i = 0; i <= 8 * 60; i++) {
+      clock.t = i / 60
+      // The player's wrap: the terrain shifts the camera, and so the path, in the same step.
+      if (seam === 'shift' && !shifted && at(clock.t).x < 0) { player.shift(-TILE, 0); shifted = true }
+      const o = pose()
+      expect(player.sample(clock.t, { terrain: flat, player: subject, alpha: 1 }, o)).toBe(true)
+      out.push({ offset: o.position.clone().sub(at(clock.t)), look: o.target.clone().sub(o.position).normalize() })
+    }
+    return out
+  }
+  it('keeps the camera\'s pose relative to a subject continuous when it wraps, shifted or re-seated', () => {
+    const ref = relative(unwrapped, 'none')
+    for (const seam of ['shift', 'jump'] as const) {
+      const got = relative(wrapped, seam)
+      let worstOffset = 0, worstLook = 0
+      for (let i = 0; i < ref.length; i++) {
+        worstOffset = Math.max(worstOffset, got[i].offset.distanceTo(ref[i].offset))
+        worstLook = Math.max(worstLook, got[i].look.distanceTo(ref[i].look))
+      }
+      expect(worstOffset, `${seam}: camera offset from the subject`).toBeLessThan(1e-6)
+      expect(worstLook, `${seam}: look direction`).toBeLessThan(1e-9)
+    }
+  })
+})
+
 describe('scene files', () => {
   it('refuse a rig with no base, two bases or nothing to look at', () => {
     expect(() => parseCameraPath({ type: 'rig', duration: 4, look: { at: [0, 0, 0] } } as CameraPathSpec, flat)).toThrow(/exactly one of/)

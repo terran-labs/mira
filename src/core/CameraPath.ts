@@ -81,6 +81,8 @@ export interface LandmarkTerrain {
   summit?(): { x: number; z: number; rimRadius: number; rimHeight: number; landing?: { x: number; y: number; z: number } } | null
   spawnPoint?(index: number): { position: { x: number; y: number; z: number }; heading: number }
   roadPaths?(): readonly { kind: string; points: readonly { x: number; y: number; z: number }[] }[]
+  /** The wrapping world's tile size, metres: a subject moving a whole tile crossed the seam. */
+  readonly size?: number
 }
 
 /** The point `along` metres down a polyline (negative from its far end) and the travel heading there. */
@@ -436,7 +438,15 @@ export class CameraPathPlayer {
    */
   constructor(readonly path: ParsedCameraPath, readonly start: number, readonly clock: (() => number) | null = null) {}
 
-  shift(dx: number, dz: number): void { this.shiftX += dx; this.shiftZ += dz }
+  /**
+   * The world moved a whole tile at the seam (ChaseCamera.shift): fixed places shift with it, and
+   * every rig's smoothing state too, in the same step, so the camera's pose relative to a subject
+   * that crossed is continuous rather than eased across the world (issue 619).
+   */
+  shift(dx: number, dz: number): void {
+    this.shiftX += dx; this.shiftZ += dz
+    for (const rig of this.rigs.values()) rig.shift(dx, dz)
+  }
 
   shotAt(time: number): ParsedShot {
     const shots = this.path.shots
@@ -479,7 +489,7 @@ export class CameraPathPlayer {
     }
     if (shot.rig) {
       let rig = this.rigs.get(shot)
-      if (!rig) this.rigs.set(shot, rig = new RigPlayer(shot.rig))
+      if (!rig) this.rigs.set(shot, rig = new RigPlayer(shot.rig, ctx.terrain.size ?? 0))
       const poser = (ref: SubjectRef, frame: 'heading' | 'world', pos: THREE.Vector3, quat: THREE.Quaternion): boolean => {
         const found = this.subject(ref, ctx)
         if (!found) return false

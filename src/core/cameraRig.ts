@@ -227,10 +227,35 @@ export class Follower {
   private readonly from = new THREE.Vector3()
   private time = Number.NaN
   private primed = false
-  constructor(private readonly smooth: number) {}
+  /**
+   * @param tile the wrapping world's tile size, metres (0 for none): a target that moves a whole
+   * number of tiles between samples crossed the seam, and the follower moves with it (seamJump).
+   */
+  constructor(private readonly smooth: number, private readonly tile = 0) {}
+  /**
+   * The world moved by a whole tile at the seam (ChaseCamera.shift, Terrain keepSeam): move the
+   * follower's own state with it, so the next sample follows on from the same place on the new copy
+   * instead of easing across the world. Velocities are unchanged: a shift is not motion.
+   */
+  shift(dx: number, dz: number): void {
+    this.x.x += dx; this.x.z += dz
+    this.last.x += dx; this.last.z += dz
+    this.from.x += dx; this.from.z += dz
+  }
+  /**
+   * A target that moved a whole number of tiles since the last sample was re-seated on another copy
+   * of the world (a bot kept at its image nearest the player): shift with it. No vehicle covers half
+   * a tile (over a kilometre) between two samples, so any such move is a seam jump.
+   */
+  private seamJump(target: THREE.Vector3): void {
+    if (!(this.tile > 0) || !(this.time === this.time)) return
+    const kx = Math.round((target.x - this.last.x) / this.tile), kz = Math.round((target.z - this.last.z) / this.tile)
+    if (kx || kz) this.shift(kx * this.tile, kz * this.tile)
+  }
   /** The smoothed point at `time` for a target now at `target`, into `out`. */
   step(time: number, target: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
     if (!(this.smooth > 0)) return out.copy(target)
+    if (time >= this.time) this.seamJump(target)
     if (!(time >= this.time)) {
       // First sample, or the clock went back (a new take): start settled on the target.
       this.x.copy(target); this.v.set(0, 0, 0); this.u.set(0, 0, 0); this.last.copy(target); this.time = time; this.primed = false
@@ -428,10 +453,18 @@ export class RigPlayer {
   private readonly lookFollow: Follower
   /** A heading orbit's subject's forward direction, smoothed like the anchor (as a point 10 m out). */
   private readonly headingFollow: Follower
-  constructor(readonly rig: ParsedRig) {
-    this.anchorFollow = new Follower(rig.smooth)
-    this.lookFollow = new Follower(rig.lookSmooth)
+  /** @param tile the wrapping world's tile size in metres, for seam jumps (0 for none). */
+  constructor(readonly rig: ParsedRig, tile = 0) {
+    this.anchorFollow = new Follower(rig.smooth, tile)
+    this.lookFollow = new Follower(rig.lookSmooth, tile)
+    // A direction, not a place: never shifted.
     this.headingFollow = new Follower(rig.smooth)
+  }
+
+  /** The world moved a whole tile at the seam: the rig's smoothed anchor and look move with it. */
+  shift(dx: number, dz: number): void {
+    this.anchorFollow.shift(dx, dz)
+    this.lookFollow.shift(dx, dz)
   }
 
   /** The pose `time` seconds into the shot. False when a subject it needs is gone. */
