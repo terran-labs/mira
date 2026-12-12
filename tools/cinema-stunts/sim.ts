@@ -10,7 +10,7 @@
  * before the first recorded frame.
  */
 import * as THREE from 'three/webgpu'
-import { initPhysics, createWorld, FIXED_DT, RAPIER } from '../../src/core/physics'
+import { initPhysics, createWorld, FIXED_DT, RAPIER, groups, GROUP_TERRAIN, GROUP_ALL } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -32,11 +32,13 @@ import { seaLevel } from '../../src/world/seaLevel'
 import { axesAt } from '../lib/cinema-scene.mjs'
 import { activate, type World } from '../cinema-scout/world'
 import { archShape } from '../cinema-scout/structures'
+import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { scenery, type Mushroom } from '../cinema-scout/scenery'
 import { WeatherSystem } from '../../src/world/weather/WeatherSystem'
 import { setWeatherClock } from '../../src/world/weather/wind'
 
 let ready: Promise<void> | null = null
+const cavernVolumes = new Map<unknown, ReturnType<typeof buildCavernVolume>>()
 export function physicsReady(): Promise<void> { return (ready ??= initPhysics()) }
 
 export interface AxisKey { at: number; x?: number; y?: number; z?: number; w?: number; ease?: 'linear' | 'in' | 'out' | 'inOut' }
@@ -144,6 +146,14 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
   const build = () => {
     const world = createWorld(Number(worldGravity.value))
     createTerrainCollider(world, w.data, cx, cz)
+    // Caverns: roof, walls and collar as one triangle mesh, placed as Caverns.ts places it (the floor is the heightfield).
+    for (const c of w.data.caverns ?? []) {
+      if (!near(c.centreX, c.centreZ)) continue
+      const vol = cavernVolumes.get(c) ?? buildCavernVolume(w.data, c, 1)
+      cavernVolumes.set(c, vol)
+      world.createCollider(RAPIER.ColliderDesc.trimesh(vol.collider.vertices, vol.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(1).setTranslation(c.centreX, 0, c.centreZ))
+    }
     for (const a of w.data.architectures ?? []) {
       if (!near(a.x, a.z)) continue
       const shape = archShape(w, a), yaw = Math.atan2(a.dirX, a.dirZ)
