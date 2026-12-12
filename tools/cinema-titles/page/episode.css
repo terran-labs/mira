@@ -189,6 +189,9 @@ body.portrait .end .credit { font-size: calc(var(--u) * 2.0); }
 .end .credits.left { justify-content: flex-start; gap: calc(var(--u) * 1.6); }
 .end .credits.right { justify-content: flex-end; gap: calc(var(--u) * 1.6); }
 .end .credits.stacked { flex-direction: column; align-items: center; justify-content: flex-end; gap: calc(var(--u) * 1.0); }
+/* layout: centre puts the mark and the credit on one small centred line, as part of the card's stack (the
+   owner, 11 December 2026, for 9:16: "Into the stack, clear of controls"; set its height with end.credits.y). */
+.end .credits.centre { justify-content: center; align-items: center; gap: calc(var(--u) * 1.0); }
 
 /* The fast route's layers (episode.js poseLayer): `base` is everything but the closing card's
    domain; `live` is the domain alone. Together they are the whole picture. */

@@ -139,7 +139,9 @@ same downbeats as the cuts.
   **Credits' place**: `end.credits: { "y": 0.89, "layout": "left" }` moves the mark and the credit:
   `y` is the height of their foot as a share of the frame's (it may be below the safe area, on the
   grass under a horizon), `layout` is `corners`, `left`, `right` (both at one side, where a subject
-  fills the other corner) or `stacked`. Band and credits are both set per format when the wide and
+  fills the other corner), `stacked`, or `centre` (the mark and the credit on one small centred line,
+  part of the card's stack: the owner's choice for 9:16 on 11 December 2026, "Into the stack, clear of
+  controls", at `y` 0.64, just above the platforms' bottom-controls line at 0.65). Band and credits are both set per format when the wide and
   tall crops of a shot differ, as they do: `"band": { "16x9": [0, 0.74], "9x16": [0, 0.84] }`,
   `"credits": { "9x16": { "y": 0.89 } }`.
   **Domain**: `end.domainStyle` dresses the domain. All take their colours from the lobby's planet
