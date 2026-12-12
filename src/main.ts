@@ -49,7 +49,7 @@ import { Game } from './core/Game'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, startNetworking } from './net'
-import { BOT_ID_BASE } from '../shared/protocol'
+import { BOT_ID_BASE, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
 import { HostBanter } from './bots/banter/HostBanter'
@@ -753,7 +753,60 @@ async function main(): Promise<void> {
   // Handles for debugging and automated checks.
   // The game does not run in a background tab: one controller, obeyed by the loop here. Audio
   // and the lobby follow the same controller from their own modules.
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics } })
+  // `capture` is the filming handle (?capture=1, tools/cinema.mjs): begin, step one frame, read the
+  // canvas's pixels, end. See Game.beginCapture.
+  // A capture runs this page on a clock of its own, far slower than the wall: other people in the
+  // room would see this player crawl. So it starts only off line or alone in its room (bots aside),
+  // and ends the moment anyone else is there.
+  const othersInRoom = (): number => {
+    const net = sessionNetwork
+    if (!net) return 0
+    let others = 0
+    for (const p of net.players.values()) if (!p.bot && !isBotId(p.id) && p.id !== net.id) others++
+    return others
+  }
+  // One notion of capturing: the bots' capture mode (bots.choreo.play with `bots`, tools/scenes/
+  // cinema) ends whenever the game's does, for any reason.
+  // A take (issue 619) ends with the capture too: a replay gives the bots' minds back.
+  let takeModule: typeof import('./core/captureTake') | null = null
+  game.onCaptureEnded = () => { bots.choreo.release(); takeModule?.releaseTake() }
+  // What a take covers: the player and every bot by index, the clock, and the bots' minds.
+  const takeSource = {
+    subjects: () => [{ key: 'player', vehicle: slot.current ?? null }, ...bots.vehicles.map((vehicle, i) => ({ key: `bot${i}`, vehicle }))],
+    clock: () => ({ time: game.time, tick: game.tick }),
+    brains: () => bots.brainList,
+  }
+  const othersReason = () => { const n = othersInRoom(); return n ? `${n === 1 ? 'someone else is' : `${n} others are`} in this room` : null }
+  // Before the room's welcome its player list is empty, not known: starting then could film in a
+  // shared room. So a capture starts only once the room has answered, or with the browser off line.
+  const startReason = (): string | null => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null
+    if (!sessionNetwork) return 'this page has not joined a world yet'
+    if (!sessionNetwork.connected) return 'the room has not answered yet; try again once connected'
+    return othersReason()
+  }
+  const capture = {
+    begin: async (options?: { epochMs?: number; seed?: string | number; openGate?: number | null }) => {
+      const refused = startReason()
+      if (refused) throw new Error(`Capture refused: ${refused}`)
+      // While it runs, only someone else arriving ends it: a dropped connection does not.
+      return game.beginCapture({ ...options, guard: othersReason })
+    },
+    step: (dtMs: number, options?: Parameters<Game['stepFrame']>[1]) => game.stepFrame(dtMs, options),
+    frame: (format?: 'rgba' | 'rgb') => game.captureFrame(format),
+    end: () => game.endCapture(),
+    get ended() { return game.captureEnded },
+    hideInCapture: (object: Parameters<Game['hideInCapture']>[0]) => game.hideInCapture(object),
+    // Takes (issue 619, core/captureTake.ts, loaded on first use): record this capture's vehicles
+    // step by step, or replay a recorded take so the same moment can be filmed with another camera.
+    take: async (options: Parameters<typeof import('./core/captureTake')['startTake']>[2]) => {
+      takeModule ??= await import('./core/captureTake')
+      return takeModule.startTake(game, takeSource, options)
+    },
+    takeSample: () => takeModule?.sampleTake(),
+    takeEnd: () => takeModule?.endTake() ?? null,
+  }
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.
