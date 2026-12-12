@@ -718,6 +718,7 @@ export class PostChain {
   drawnSceneTexture(): THREE.Texture | null { return this.drawnSceneTarget()?.texture ?? null }
   /** The graph used for the live scene, excluding parked and warm-up graphs. */
   get activeGraphKey(): string { return this.drewGraph && this.built ? this.built.key : 'off' }
+  get drawnPostTier(): PostTier { return this.drewGraph && this.built ? this.built.tier : 'off' }
   /** The actual scene-pass identity used to prepare vehicles. Direct draws use the renderer itself. */
   get vehicleWarmContext(): object | null { return this.built?.scenePass ?? null }
   /** A visible vehicle uses render objects owned by the full post graph. Three keys

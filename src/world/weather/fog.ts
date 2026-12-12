@@ -427,7 +427,7 @@ export interface FogLayerValues {
   hazeFactor: N
   skyHorizonColor: N
   dist: N
-  veilAir: N
+  veilLimit: N
   bankColor: N
   bankFactor: N
   hasBanks: boolean
@@ -832,10 +832,10 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const aShare = hRes.w as N
     const hazeAmount = float(3).sub(tG.x.add(tG.y).add(tG.z)).toVar() as N
     const hasH = hazeAmount.greaterThan(0).toVar() as N
-    // If height haze is the only air, ease the veil out with it. A cutoff in the tiny
-    // haze tail must not switch off the full veil in a single step.
-    const veilFromHaze = smoothstep(0, 0.0001, hazeAmount)
-    const veilAir = sun ? select(aerialOn, float(1), veilFromHaze) : veilFromHaze
+    // When height haze is the only air, it bounds the veil's opacity. Even far away,
+    // a barely visible haze tail cannot introduce a visible veil edge.
+    const hazeLimit = max(hazeAmount.div(3), float(0))
+    const veilLimit = sun ? select(aerialOn, float(1), hazeLimit) : hazeLimit
     const dir = vec3(0, 1, 0).toVar() as N
     const placeVal = (sun?.placeFn ? float(1) : (sun?.place ?? float(1))).toVar() as N
     const hasAir = (sun ? hasH.or(aerialOn) : hasH).toVar() as N
@@ -879,7 +879,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
     }
     if (!banks) {
-      return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, veilAir, bankColor: fCol, bankFactor: float(0), hasBanks: false }
+      return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, veilLimit, bankColor: fCol, bankFactor: float(0), hasBanks: false }
     }
     const tB = float(1).toVar() as N
     const tb = (at && pointBankDepth ? pointBankDepth((at.world as N).xz, y, distL) : evalBankDepth!(distL)).toVar() as N
@@ -888,7 +888,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const bCol = bankColorIsUniform
       ? bankColor
       : mix(vec3(dot(fCol, vec3(0.2126, 0.7152, 0.0722))), fCol, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow)
-    return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, veilAir, bankColor: bCol, bankFactor: bFac, hasBanks: true }
+    return { hazeColor: fCol, hazeFactor: hFac, skyHorizonColor: skyHorizonCol, dist: distL, veilLimit, bankColor: bCol, bankFactor: bFac, hasBanks: true }
   }
 
   const evalInScope = (): FogLayerValues => evalAt()
@@ -952,14 +952,14 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       transmit.assign(mix(transmit, vec3(1).sub(hF), melt))
       inscatter.assign(mix(inscatter, target.mul(hF), melt))
       const aerialDens = horizonTerrainUniform.y
-      const veilAir = L.veilAir.toVar()
-      If(aerialDens.greaterThan(0).and(veilAir.greaterThan(0)), () => {
+      const veilLimit = L.veilLimit.toVar()
+      If(aerialDens.greaterThan(0).and(veilLimit.greaterThan(0)), () => {
         const dEff = max(L.dist.sub(horizonTerrainUniform.x), float(0)).toVar()
         If(dEff.greaterThan(0), () => {
           const altFactor = exp(max(py.sub(sea), float(0)).mul(float(HORIZON_BALANCED_A.terrainAerialInvH)).negate())
           const tauAerial = dEff.mul(aerialDens).mul(altFactor.mul(0.35).add(0.65))
-          const veil = min(float(1).sub(exp(tauAerial.negate())), horizonTerrainUniform.z)
-            .mul(veilGrazingNode(cam.y.sub(py), L.dist)).mul(veilAir)
+          const veil = min(float(1).sub(exp(tauAerial.negate())), min(horizonTerrainUniform.z, veilLimit))
+            .mul(veilGrazingNode(cam.y.sub(py), L.dist))
           transmit.mulAssign(float(1).sub(veil))
           inscatter.assign(mix(inscatter, L.skyHorizonColor, veil))
         })

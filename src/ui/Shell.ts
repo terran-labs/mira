@@ -2522,7 +2522,7 @@ export class Shell implements System {
       "Players " + this.playerCount + " · bots " + this.sessionBotCount,
       "Player XYZ " + (pos ? [pos.x, pos.y, pos.z].map(n => n.toFixed(1)).join(", ") : "unavailable"),
       this.telemetry.speed.toFixed(1) + " m/s · altitude " + this.telemetry.altitude.toFixed(1) + " m",
-    ], new Date(), { ...this.game.performance, build })
+    ], new Date(), { ...this.game.performance, build, postTier: this.game.drawnPostTier })
     sections[2].push("Render buffer " + this.game.canvas.width + " × " + this.game.canvas.height,
       "AA selection: " + (["preset", "TAAU velocity", "edge AA", "TAAU depth"][postAAMode.value] ?? "unknown"),
       "Temporal " + postTemporal.value + " · TAAU preset " + postTaauPreset.value)
