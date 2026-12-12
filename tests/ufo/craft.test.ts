@@ -96,4 +96,26 @@ describe('UFO craft generator', () => {
     expect(c.parts.map(p => p.mesh.geometry)).toEqual(before)
     c.dispose()
   })
+
+  it('takes presence, light levels and formation morphs without rebuilding or breaking geometry', () => {
+    for (const classId of CRAFT_CLASS_IDS) {
+      const c = generateCraft({ classId, seed: 5, form: classId === 'orb' ? 'formation' : undefined })
+      const geometries = c.parts.map(p => p.mesh.geometry)
+      const materials = c.parts.map(p => p.mesh.material)
+      const before = positions(c).map(a => a.slice())
+      c.setPresence(0.4, 0.6, 1)
+      for (const p of c.parts) expect(p.mesh.userData.ufoPresence, classId).toBe(0.4)
+      c.setLightLevels(c.anchors.lights.map((_, i) => i % 2))
+      c.setLightLevels([NaN, -1])
+      for (const m of [1, 0.5, 0]) {
+        c.setFormation(m)
+        for (const a of positions(c)) expect(a.every(Number.isFinite), classId).toBe(true)
+      }
+      // Back at morph 0 every vertex is where the seed put it.
+      expect(positions(c), classId).toEqual(before)
+      expect(c.parts.map(p => p.mesh.geometry)).toEqual(geometries)
+      expect(c.parts.map(p => p.mesh.material)).toEqual(materials)
+      c.dispose()
+    }
+  })
 })

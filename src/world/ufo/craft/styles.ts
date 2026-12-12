@@ -11,7 +11,7 @@
 import * as THREE from 'three/webgpu'
 import {
   abs, attribute, clamp, color, dot, exp, float, mix, mx_fractal_noise_float, mx_noise_float,
-  normalView, positionLocal, positionView, positionViewDirection, pow, sin, smoothstep, time, uv, vec2, vec3, vec4,
+  max, normalView, positionLocal, positionView, positionViewDirection, pow, sin, smoothstep, time, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import type { CraftStyleId } from './types'
 import { ufoParams } from './params'
@@ -68,6 +68,46 @@ export interface SharedMaterials {
   readonly disc: THREE.MeshBasicNodeMaterial
   /** A lit cloud bank of soft sprites (the cloud ship). */
   readonly cloud: THREE.SpriteNodeMaterial
+}
+
+/**
+ * Presence, dissolve and extra glow for one craft, read per object at draw time
+ * (`Craft.setPresence` writes them to each part's `userData`). The materials stay shared by
+ * every craft and nothing is rebuilt when the values change.
+ */
+function presenceNodes() {
+  const read = (key: string, fallback: number) =>
+    uniform(fallback).onObjectUpdate(({ object }) => {
+      const v = (object?.userData as Record<string, unknown> | undefined)?.[key]
+      return typeof v === 'number' && Number.isFinite(v) ? v : fallback
+    })
+  const presence = read('ufoPresence', 1), dissolve = read('ufoDissolve', 0), glow = read('ufoGlow', 0)
+  // The hull breaks into noise from the threshold up; a thin lit seam runs along the break.
+  const n = mx_noise_float(positionLocal.mul(7)).mul(0.5).add(0.5)
+  const t = max(dissolve, float(1).sub(presence)).mul(1.15).sub(0.07)
+  const mask = smoothstep(t.sub(0.02), t.add(0.02), n)
+  const seam = float(1).sub(smoothstep(0, 0.05, abs(n.sub(t)))).mul(smoothstep(-0.07, -0.04, t))
+  return { presence, dissolve, glow, mask, seam }
+}
+
+const SEAM = 0xffe6c0
+
+/** Give a style's hull the presence hooks. Opaque hulls discard where dissolved. */
+function withPresence(m: THREE.Material, kind: 'opaque' | 'additive' | 'transparent'): THREE.Material {
+  const nm = m as THREE.MeshStandardNodeMaterial
+  const p = presenceNodes()
+  const added = color(SEAM).mul(p.seam.mul(3).add(p.glow.mul(0.45)))
+  if (kind === 'opaque') {
+    nm.opacityNode = p.mask
+    nm.alphaTest = 0.5
+    nm.emissiveNode = nm.emissiveNode ? (nm.emissiveNode as ReturnType<typeof color>).add(added) : added
+  } else if (kind === 'transparent') {
+    nm.opacityNode = (nm.opacityNode as ReturnType<typeof float>).mul(p.mask).add(p.seam.mul(0.6))
+    nm.emissiveNode = (nm.emissiveNode as ReturnType<typeof color>).add(added)
+  } else {
+    nm.colorNode = (nm.colorNode as ReturnType<typeof color>).mul(p.mask).mul(float(1).add(p.glow)).add(added)
+  }
+  return m
 }
 
 const cache = new Map<CraftStyleId, StyleMaterials>()
@@ -134,7 +174,11 @@ function veiled(): StyleMaterials {
 }
 
 const BUILD: Record<CraftStyleId, () => StyleMaterials> = {
-  'obsidian-mirror': obsidian, 'weathered-stone': stone, 'pearl-liquid-metal': pearl, 'pure-light': pureLight, 'veiled-glass': veiled,
+  'obsidian-mirror': () => ({ hull: withPresence(obsidian().hull, 'opaque') }),
+  'weathered-stone': () => ({ hull: withPresence(stone().hull, 'opaque') }),
+  'pearl-liquid-metal': () => ({ hull: withPresence(pearl().hull, 'opaque') }),
+  'pure-light': () => ({ hull: withPresence(pureLight().hull, 'additive') }),
+  'veiled-glass': () => ({ hull: withPresence(veiled().hull, 'transparent') }),
 }
 
 export function styleMaterials(style: CraftStyleId): StyleMaterials {
@@ -148,11 +192,17 @@ export function sharedMaterials(): SharedMaterials {
   const vColour = attribute('color', 'vec3')
   const glow = new THREE.MeshBasicNodeMaterial()
   const breathe = sin(time.mul(0.7)).mul(0.12).add(0.88)
-  glow.colorNode = vColour.mul(ufoParams.glowIntensity.uniform).mul(breathe)
+  const gp = presenceNodes()
+  // Per-light level (`Craft.setLightLevels`) for bodies that are lights, such as orbs.
+  const vLevel = attribute('aLevel', 'float')
+  glow.colorNode = vColour.mul(ufoParams.glowIntensity.uniform).mul(breathe).mul(vLevel).mul(float(1).add(gp.glow)).add(color(SEAM).mul(gp.seam.mul(3)))
+  glow.opacityNode = gp.mask
+  glow.alphaTest = 0.5
   glow.name = 'ufo-glow'
 
   const shell = new THREE.MeshPhysicalNodeMaterial({ color: 0xffffff, roughness: 0.03, metalness: 0, transparent: true, depthWrite: false })
-  shell.opacityNode = mix(float(0.03), float(0.55), pow(float(1).sub(facing()), float(3)))
+  const sp = presenceNodes()
+  shell.opacityNode = mix(float(0.03), float(0.55), pow(float(1).sub(facing()), float(3))).mul(sp.mask)
   shell.name = 'ufo-shell'
 
   // Halos: a hot pinpoint core and a soft halo that fades to nothing before its quad's edge.
@@ -161,7 +211,9 @@ export function sharedMaterials(): SharedMaterials {
   const aTint = attribute('aTint', 'vec4')
   halo.positionNode = aLight.xyz
   halo.scaleNode = vec2(aLight.w, aLight.w).mul(ufoParams.haloReach.uniform)
-  const pulse = sin(time.mul(1.4).add(aTint.w.mul(6.2832))).mul(0.2).add(0.8).toVarying('vPulse')
+  const hp = presenceNodes()
+  const level = attribute('aLevel', 'float').toVarying('vHaloLevel')
+  const pulse = sin(time.mul(1.4).add(aTint.w.mul(6.2832))).mul(0.2).add(0.8).mul(level).mul(hp.presence).mul(float(1).add(hp.glow)).toVarying('vPulse')
   const tint = aTint.xyz.toVarying('vTint')
   const q = uv().mul(2).sub(1)
   const r2 = dot(q, q)
@@ -175,7 +227,7 @@ export function sharedMaterials(): SharedMaterials {
   // An aura: brightest where it faces the camera, nothing at its silhouette.
   const aura = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
   const shimmer = mx_noise_float(positionLocal.mul(3).add(vec3(0, time.mul(0.2), 0))).mul(0.25).add(0.75)
-  aura.colorNode = vColour.mul(pow(facing(), float(2.6)).mul(0.6).mul(shimmer)).mul(ufoParams.glowIntensity.uniform)
+  aura.colorNode = vColour.mul(pow(facing(), float(2.6)).mul(0.6).mul(shimmer)).mul(ufoParams.glowIntensity.uniform).mul(presenceNodes().presence)
   aura.fog = false
   aura.name = 'ufo-aura'
 
@@ -186,7 +238,7 @@ export function sharedMaterials(): SharedMaterials {
   const ang = dq.y.atan(dq.x)
   const swirl = mx_noise_float(vec3(dr.mul(3).sub(time.mul(0.05)), ang.sin().mul(1.5), ang.cos().mul(1.5).add(time.mul(0.03)))).mul(0.5).add(0.5)
   const band = smoothstep(1, 0.82, dr).mul(float(0.22).add(smoothstep(0.15, 0.9, dr).mul(0.78)))
-  disc.colorNode = vColour.mul(band.mul(swirl).mul(0.9)).mul(ufoParams.glowIntensity.uniform)
+  disc.colorNode = vColour.mul(band.mul(swirl).mul(0.9)).mul(ufoParams.glowIntensity.uniform).mul(presenceNodes().presence)
   disc.fog = false
   disc.name = 'ufo-disc'
 
@@ -205,7 +257,7 @@ export function sharedMaterials(): SharedMaterials {
   const under = clamp(aSeed.w, 0, 1)
   const cloudTint = attribute('color', 'vec3').toVarying('vCloudTint')
   cloud.colorNode = vec4(mix(color(0xd8d4cc), cloudTint.mul(1.6), under.mul(0.6)), 1)
-  cloud.opacityNode = smoothstep(0.35, 0.85, density.mul(fall).mul(1.6)).mul(0.55).mul(ufoParams.cloudDensity.uniform)
+  cloud.opacityNode = smoothstep(0.35, 0.85, density.mul(fall).mul(1.6)).mul(0.55).mul(ufoParams.cloudDensity.uniform).mul(presenceNodes().presence)
   cloud.name = 'ufo-cloud'
 
   shared = { glow, shell, halo, aura, disc, cloud }

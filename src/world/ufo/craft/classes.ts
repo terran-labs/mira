@@ -38,6 +38,10 @@ export interface ClassResult {
   glowColour: V3
   /** Parts with slow motion of their own, read by `Craft.update`. */
   spin?: { role: 'hull' | 'trim'; axis: V3; rate: number }
+  /** Glow vertices that belong to each light (orbs): light index, first and end vertex. */
+  lightBodies?: [number, number, number][]
+  /** A second arrangement of the lights for `Craft.setFormation` (formations only). */
+  formationB?: V3[]
 }
 
 export type ClassBuilder = (m: CraftMeshes, rng: Rng, form: string, S: number, d: Detail) => ClassResult
@@ -89,8 +93,11 @@ function glowBand(m: CraftMeshes, r: number, y: number, h: number, d: Detail) {
 const orb: ClassBuilder = (m, rng, form, S, d) => {
   const colour = lightColour(rng, pick(rng, ['white', 'amber', 'red', 'gold']))
   const lights: CraftLight[] = []
+  const lightBodies: [number, number, number][] = []
   const add = (c: V3, r: number, phase: number, col = colour) => {
+    const start = m.parts.glow.positions.length / 3
     sphere(m, 'glow', c, r, d, Math.max(6, d.rows >> 1))
+    lightBodies.push([lights.length, start, m.parts.glow.positions.length / 3])
     lights.push(light(c, col, r, 'orb', phase))
   }
   let variant = 'Single orb'
@@ -126,8 +133,19 @@ const orb: ClassBuilder = (m, rng, form, S, d) => {
       else c = [range(rng, -1, 1) * half, range(rng, -0.15, 0.15) * half, range(rng, -1, 1) * half]
       add(c, r * range(rng, 0.8, 1.2), shape === 'line' ? i / n : rng())
     }
+    // The pattern the formation rearranges into: another shape of the same span.
+    const other = pick(rng, (['line', 'V', 'arc', 'ring'] as const).filter(x => x !== shape))
+    const formationB: V3[] = lights.map((_, i) => {
+      const t = n === 1 ? 0 : i / (n - 1) * 2 - 1
+      if (other === 'line') return [t * half, 0, 0]
+      if (other === 'V') return [-Math.abs(t) * half * 0.6 + half * 0.3, 0, t * half]
+      if (other === 'arc') return [Math.cos(t * 1.1) * half - half * 0.5, 0, Math.sin(t * 1.1) * half]
+      const a = (i / n) * Math.PI * 2
+      return [Math.cos(a) * half, 0, Math.sin(a) * half]
+    })
+    return { variant, lights, veils: [], glowColour: colour, lightBodies, formationB }
   }
-  return { variant, lights, veils: [], glowColour: colour }
+  return { variant, lights, veils: [], glowColour: colour, lightBodies }
 }
 
 // ---------------------------------------------------------------------------------------

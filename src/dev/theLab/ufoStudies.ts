@@ -147,7 +147,8 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   const bench = {
     classId: (CRAFT_CLASS_IDS as readonly string[]).includes(query.get('u.class') ?? '') ? query.get('u.class') as CraftClassId : 'monolith' as CraftClassId,
     form: query.get('u.form') ?? '',
-    seed: Number.isFinite(Number(query.get('u.seed'))) && query.get('u.seed') ? Math.trunc(Number(query.get('u.seed'))) : 17,
+    // `u.wseed`: the arrivals study owns `u.seed`.
+    seed: Number.isFinite(Number(query.get('u.wseed'))) && query.get('u.wseed') ? Math.trunc(Number(query.get('u.wseed'))) : 17,
     scale: Math.max(0, Number(query.get('u.scale')) || 0),
     style: (CRAFT_STYLE_IDS as readonly string[]).includes(query.get('u.style') ?? '') ? query.get('u.style') as CraftStyleId : 'weathered-stone' as CraftStyleId,
     lod: (['0', '1', '2'].includes(query.get('u.lod') ?? '') ? Number(query.get('u.lod')) : 0) as CraftLod,
@@ -184,7 +185,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     naturalInput.checked = !bench.scale
     styleSelect.value = bench.style
     lodSelect.value = String(bench.lod)
-    save('u.class', bench.classId); save('u.form', bench.form); save('u.seed', String(bench.seed))
+    save('u.class', bench.classId); save('u.form', bench.form); save('u.wseed', String(bench.seed))
     save('u.scale', bench.scale ? bench.scale.toPrecision(4) : undefined); save('u.style', bench.style); save('u.lod', String(bench.lod))
   }
 
@@ -389,6 +390,8 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   const disposers: (() => void)[] = []
   signal.addEventListener('abort', () => { for (const d of disposers.splice(0)) { try { d() } catch (e) { console.error(e) } } }, { once: true })
   void (async () => {
+    // The motion studies draw real generated craft, not their stand-ins.
+    try { await (await import('./ufoStudiesCraft')).useRealCraftInStudies() } catch (error) { console.error('Real craft for the studies', error) }
     for (const load of Object.values(STUDY_MODULES)) {
       try {
         const mod = await load()

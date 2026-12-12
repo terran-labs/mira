@@ -124,6 +124,8 @@ function geometryOf(m: MeshData, inv: number, colour?: V3): THREE.BufferGeometry
     const c = new Float32Array(pos.length)
     for (let i = 0; i < c.length; i += 3) { c[i] = colour[0]; c[i + 1] = colour[1]; c[i + 2] = colour[2] }
     g.setAttribute('color', new THREE.BufferAttribute(c, 3))
+    // Glow bodies carry a level per vertex so a light's own body dims with its halo.
+    g.setAttribute('aLevel', new THREE.BufferAttribute(new Float32Array(pos.length / 3).fill(1), 1).setUsage(THREE.DynamicDrawUsage))
   }
   const vertexCount = pos.length / 3
   g.setIndex(vertexCount > 65535 ? new THREE.BufferAttribute(new Uint32Array(m.indices), 1) : new THREE.BufferAttribute(new Uint16Array(m.indices), 1))
@@ -145,6 +147,8 @@ function haloMesh(lights: readonly CraftLight[], inv: number): THREE.Mesh | unde
   })
   g.setAttribute('aLight', new THREE.InstancedBufferAttribute(a, 4))
   g.setAttribute('aTint', new THREE.InstancedBufferAttribute(t, 4))
+  g.setAttribute('aLevel', new THREE.InstancedBufferAttribute(new Float32Array(lights.length).fill(1), 1).setUsage(THREE.DynamicDrawUsage))
+  ;(g.getAttribute('aLight') as THREE.InstancedBufferAttribute).setUsage(THREE.DynamicDrawUsage)
   g.instanceCount = lights.length
   const mesh = new THREE.Mesh(g, sharedMaterials().halo)
   mesh.frustumCulled = false
@@ -277,6 +281,20 @@ export function generateCraft(options: CraftOptions): Craft {
   }
   const swayAlong = meshes.parts.trim.sway
 
+  // Hooks for motion: presence, per-light levels and formation morph. All write values that
+  // shaders read per object or per instance; none builds a material or pipeline.
+  const glowPart = parts.find(p => p.role === 'glow')
+  const glowLevel = glowPart?.mesh.geometry.getAttribute('aLevel') as THREE.BufferAttribute | undefined
+  const glowPos = glowPart?.mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined
+  const glowBase = glowPos ? (glowPos.array as Float32Array).slice() : undefined
+  const haloGeo = halo?.geometry
+  const haloLight = haloGeo?.getAttribute('aLight') as THREE.InstancedBufferAttribute | undefined
+  const haloLevel = haloGeo?.getAttribute('aLevel') as THREE.InstancedBufferAttribute | undefined
+  const haloBase = haloLight ? (haloLight.array as Float32Array).slice() : undefined
+  const lightBodies = result.lightBodies ?? []
+  const formationA = lights.map(l => l.position)
+  const formationB = result.formationB?.map(p => shift(p))
+
   let clock = 0
   const spinAxis = result.spin ? new THREE.Vector3(...result.spin.axis).normalize() : undefined
   const spinPart = result.spin ? parts.find(p => p.role === result.spin!.role) : undefined
@@ -285,6 +303,43 @@ export function generateCraft(options: CraftOptions): Craft {
   return {
     classId, seed, style, lod, scale, form, variant: result.variant, object, parts, triangles,
     anchors: { centreOfLift, undersideEmitter: emitter, lights, hullEnvelope },
+    setPresence(presence, dissolve, glow) {
+      for (const p of parts) Object.assign(p.mesh.userData, { ufoPresence: presence, ufoDissolve: dissolve, ufoGlow: glow })
+    },
+    setLightLevels(levels) {
+      if (haloLevel) {
+        const a = haloLevel.array as Float32Array
+        for (let i = 0; i < a.length; i++) { const v = levels[i]; a[i] = Number.isFinite(v) ? Math.max(0, v) : 1 }
+        haloLevel.needsUpdate = true
+      }
+      if (glowLevel && lightBodies.length) {
+        const a = glowLevel.array as Float32Array
+        for (const [li, start, end] of lightBodies) { const v = levels[li]; a.fill(Number.isFinite(v) ? Math.max(0, v) : 1, start, end) }
+        glowLevel.needsUpdate = true
+      }
+    },
+    setFormation(morph) {
+      if (!formationB || !haloLight || !haloBase) return
+      const m = Math.min(1, Math.max(0, morph))
+      const n = lights.length
+      const hp = haloLight.array as Float32Array
+      const gp = glowPos?.array as Float32Array | undefined
+      for (let i = 0; i < n; i++) {
+        // Each member moves on its own beat, rising a little as it goes.
+        const lag = (i / Math.max(1, n - 1)) * 0.35
+        const u = Math.min(1, Math.max(0, (m - lag) / 0.65))
+        const e = u * u * (3 - 2 * u)
+        const a = formationA[i], b = formationB[i]
+        const dx = (b[0] - a[0]) * e, dy = (b[1] - a[1]) * e + Math.sin(e * Math.PI) * scale * 0.04, dz = (b[2] - a[2]) * e
+        hp[i * 4] = haloBase[i * 4] + dx * inv; hp[i * 4 + 1] = haloBase[i * 4 + 1] + dy * inv; hp[i * 4 + 2] = haloBase[i * 4 + 2] + dz * inv
+        const body = lightBodies.find(x => x[0] === i)
+        if (gp && glowBase && body) for (let v = body[1]; v < body[2]; v++) {
+          gp[v * 3] = glowBase[v * 3] + dx * inv; gp[v * 3 + 1] = glowBase[v * 3 + 1] + dy * inv; gp[v * 3 + 2] = glowBase[v * 3 + 2] + dz * inv
+        }
+      }
+      haloLight.needsUpdate = true
+      if (glowPos) { glowPos.needsUpdate = true; glowPart!.mesh.geometry.computeBoundingSphere() }
+    },
     setStyle(next) {
       style = next
       ;(this as { style: CraftStyleId }).style = next

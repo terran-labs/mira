@@ -161,6 +161,19 @@ export interface Craft {
   readonly anchors: CraftAnchors
   /** Triangles drawn by hull, trim and glow parts (halo and veil quads excluded). */
   readonly triangles: number
+  /**
+   * How much of the craft is here: `presence` 0 gone to 1 fully here, `dissolve` 0..1 how much
+   * of the hull is broken into noise (a lit seam runs along the break), `glow` extra light.
+   * Read per object by shared materials: changing it builds nothing.
+   */
+  setPresence(presence: number, dissolve: number, glow: number): void
+  /** One level per anchor light (0 off, 1 normal, more is brighter); halos and orb bodies follow. */
+  setLightLevels(levels: ArrayLike<number>): void
+  /**
+   * Formations only: 0 is the seed's pattern, 1 a second pattern of the same span, each member
+   * moving on its own beat. Anchor light positions keep the 0 pattern. Other craft ignore it.
+   */
+  setFormation(morph: number): void
   /** Swap the surface treatment without rebuilding geometry. */
   setStyle(style: CraftStyleId): void
   /** Advance pulses and slow internal motion. Seconds. */
