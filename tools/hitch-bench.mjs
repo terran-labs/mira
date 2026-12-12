@@ -11,7 +11,7 @@ import { wrapDistance } from '../shared/wrap.ts'
 import { serveStable } from './serve-stable.mjs'
 
 const help = `tools/heavy.sh node tools/hitch-bench.mjs [--dir BUILT_CHECKOUT] [--backend webgpu|webgl|both]
-  [--channel production|beta] [--seconds 60..90] [--gfx 0..5] [--dpr FACTOR] [--seed 1..999999] [--auto] [--out REPORT.json] [--compare BEFORE.json] [--fail-on-periodic]
+  [--channel production|beta] [--seconds 60..90] [--gfx 0..5] [--dpr FACTOR] [--seed 1..999999] [--auto] [--drawn-effects] [--out REPORT.json] [--compare BEFORE.json] [--fail-on-periodic]
 Default: production channel, both renderers, 75 seconds each, fixed Cinematic (4), Alpine seed 4,
 1440x900 CSS pixels at DPR 1 (use --dpr 2 for Retina), real Chrome, held W, moving sun and live host bots. Use --auto to release
 the governor after entry. WebGL starts at level 2 or below. For higher levels the rig
@@ -19,6 +19,8 @@ selects the requested preset in the lobby, then enters through normal covered pr
 Measured drives trace backend.createRenderPipeline calls, retaining the first 512 identities
 and counting every request. Durations are synchronous CPU time. Startup calls are excluded.
 ordinaryDrops joins uncovered Auto level drops to the preceding and following five frames.
+--drawn-effects separately samples completed gameplay draws before quality decisions.
+It reports post changes and nearby requests as correlations. Use the same flag on both arms.
 A complete Auto drive may have no drops. Check the actual source and destination levels.
 A drive can qualify after a stock warm-up timeout. Reports retain the entry warnings. With --out the terminal prints a summary and the file holds
 the full evidence. Without --out JSON goes to stdout and the summary goes to stderr.
@@ -34,7 +36,7 @@ export function options(args) {
   const strings = ['dir', 'backend', 'channel', 'seconds', 'gfx', 'dpr', 'seed', 'out', 'compare']
   const { values } = parseArgs({ args, options: {
     ...Object.fromEntries(strings.map(name => [name, { type: 'string' }])),
-    auto: { type: 'boolean' }, 'fail-on-periodic': { type: 'boolean' }, help: { type: 'boolean' },
+    auto: { type: 'boolean' }, 'drawn-effects': { type: 'boolean' }, 'fail-on-periodic': { type: 'boolean' }, help: { type: 'boolean' },
   } })
   const number = (key, fallback, min, max) => {
     const value = Number(values[key] ?? fallback)
@@ -47,7 +49,7 @@ export function options(args) {
   if (!['production', 'beta'].includes(channel)) throw Error('Expected --channel production or beta')
   const backend = values.backend ?? 'both'
   if (!['webgpu', 'webgl', 'both'].includes(backend)) throw Error('Expected --backend webgpu, webgl or both')
-  return { dir: resolve(values.dir ?? '.'), channel, dpr, backends: backend === 'both' ? ['webgpu', 'webgl'] : [backend],
+  return { dir: resolve(values.dir ?? '.'), channel, dpr, drawnEffects: !!values['drawn-effects'], backends: backend === 'both' ? ['webgpu', 'webgl'] : [backend],
     seconds: number('seconds', 75, 60, 90), gfx: number('gfx', 4, 0, 5), seed: number('seed', 4, 1, 999999),
     auto: values.auto ?? false, failOnPeriodic: values['fail-on-periodic'] ?? false, out: values.out, compare: values.compare, help: values.help }
 }
@@ -195,13 +197,42 @@ export function summarize(intervals, longFrames) {
 const host = () => ({ loadAverage: loadavg(), freeMemoryBytes: freemem() })
 const viewport = { width: 1440, height: 900 }
 
-// Installed once, after entry. The stock backend hook still owns compilation and
-// shader timing. Only pipeline requests enter this wrapper, including thrown calls.
-export function installPipelineTrace({ game = window.mira.game, limit = 512 } = {}) {
+// Installed once, after entry. The stock backend still owns compilation and shader timing.
+export function installPipelineTrace({ game = window.mira.game, limit = 512, drawnEffects = false } = {}) {
   const backend = game.renderer.backend
   const original = backend.createRenderPipeline
   if (typeof original !== 'function') throw Error('Renderer lacks createRenderPipeline')
   const trace = { active: false, total: 0, omitted: 0, entries: [] }
+  if (drawnEffects) {
+    const quality = game.quality, frame = quality?.frame
+    const draws = trace.draws = { changes: [], omitted: 0, last: null }
+    const params = globalThis.window?.mira?.params
+    let count = game.draws, current = null, boundary = true
+    // A decision can be emitted synchronously inside frame(). Never borrow an older draw.
+    trace.decision = detail => {
+      boundary = true
+      return { beforeDraw: current, kind: detail.kind ?? quality.governor.settings?.kind ?? null }
+    }
+    if (typeof frame === 'function' && Number.isSafeInteger(count)) quality.frame = function (metrics, playing) {
+      const fresh = game.draws > count && metrics?.draws === game.draws
+      count = game.draws
+      if (!trace.active || !fresh || playing !== true) return frame.apply(this, arguments)
+      const g = quality.governor, last = draws.last
+      current = { frame: game.frames, draw: count, level: g.level, rung: g.rung, kind: g.settings?.kind ?? null,
+        scale: params?.get('post.taauScale')?.value ?? null, terrain: params?.get('terrain.lodRadius')?.value ?? null,
+        pixelRatio: game.renderer.getPixelRatio?.() ?? null, post: g.settings?.post ?? null,
+        requestedTier: quality.postTier ?? null, budget: quality.postBudget ?? null, tier: game.drawnPostTier ?? null,
+        graph: game.postChain?.activeGraphKey ?? null }
+      if (boundary || last.draw + 1 !== count || current.budget !== last.budget || current.post !== last.post ||
+          current.tier !== last.tier || current.graph !== last.graph) {
+        if (draws.changes.length < 512) draws.changes.push(current)
+        else draws.omitted++
+      }
+      draws.last = current
+      boundary = false
+      try { return frame.apply(this, arguments) } finally { current = null }
+    }
+  }
   const identity = value => value ? { id: value.id ?? null, type: value.type ?? null, name: value.name || null } : null
   backend.createRenderPipeline = function (ro, ...args) {
     if (!trace.active) return original.call(this, ro, ...args)
@@ -238,19 +269,56 @@ export function installPipelineTrace({ game = window.mira.game, limit = 512 } = 
 // Quality is judged after drawing. The new layout may first appear on the
 // next draw, and a later GPU wait need not coincide with its pipeline requests.
 // Join by game frame after the drive, including intervals below the hitch threshold.
+function requestWindow(frame, intervals, requests) {
+  const nearby = intervals.filter(row => Math.abs(row.frame - frame) <= 5)
+  const frames = nearby.map(row => {
+    const calls = requests.entries.filter(call => call.frame === row.frame)
+    return { offset: row.frame - frame, frame: row.frame, intervalMs: row.intervalMs,
+      sequences: calls.map(call => call.sequence), syncMs: calls.reduce((sum, call) => sum + call.syncMs, 0) }
+  })
+  // An omitted identity or clipped boundary prevents a claim of zero requests.
+  return { completeWindow: requests.omitted === 0 && frames.length === 11 &&
+    nearby.every((row, i) => row.frame === frame + i - 5 && !row.edge), frames }
+}
+
 export function ordinaryDrops(transitions, intervals, requests) {
   return transitions.filter(t => t.reason === 'level-drop' && t.auto && t.pinned === false &&
-    t.by === 'governor' && t.covered === false && t.from === t.level + 1 && t.playing).map(t => {
-    const nearby = intervals.filter(row => Math.abs(row.frame - t.frame) <= 5)
-    const frames = nearby.map(row => {
-      const calls = requests.entries.filter(call => call.frame === row.frame)
-      return { offset: row.frame - t.frame, frame: row.frame, intervalMs: row.intervalMs,
-        sequences: calls.map(call => call.sequence), syncMs: calls.reduce((sum, call) => sum + call.syncMs, 0) }
-    })
-    // Omitted identities cannot be assigned to a frame. Never interpret a
-    // truncated trace or a clipped drive boundary as proof of zero requests.
-    return { ...t, completeWindow: requests.omitted === 0 && frames.length === 11 &&
-      nearby.every((row, i) => row.frame === t.frame + i - 5 && !row.edge), frames }
+    t.by === 'governor' && t.covered === false && t.from === t.level + 1 && t.playing)
+    .map(t => ({ ...t, ...requestWindow(t.frame, intervals, requests) }))
+}
+
+// A level or scale can switch graphs on the next draw. The post gate sheds
+// at zero budget and restores on the first positive step. Never search the
+// rest of the drive for an unrelated graph change. The next decision's own
+// draw can still finish this one because the draw precedes the decision.
+export function drawnDecisions(transitions, draws, intervals, requests) {
+  return transitions.map((t, index) => {
+    const before = t.beforeDraw, next = transitions[index + 1]
+    const result = { index, frame: t.frame, first: null }
+    if (!before || before.frame !== t.frame || before.level !== t.from || before.rung !== t.fromRung ||
+        !t.playing || !draws?.last) return { ...result, status: 'missing' }
+    if (next?.frame === t.frame) return { ...result, status: 'superseded' }
+    let previous = before
+    for (const row of draws.changes) {
+      if (row.frame <= t.frame) continue
+      if (next && (row.frame > next.frame || (row.frame === next.frame && next.beforeDraw?.draw !== row.draw))) break
+      if (row.post == null || t.post == null) return { ...result, status: 'missing' }
+      if (row.level !== t.level || row.rung !== t.rung || row.post !== t.post) return { ...result, status: 'superseded' }
+      if (row.draw !== previous.draw + 1) return { ...result, status: 'missing' }
+      result.first ??= row
+      const shedding = before.post === 1 && t.post === 0 && row.budget != null && previous.budget != null && row.budget < previous.budget
+      const changed = ['tier', 'graph'].filter(k => previous[k] != null && row[k] != null && previous[k] !== row[k])
+      if (changed.length && (previous === before || (shedding && row.budget === 0))) {
+        return { ...result, status: 'changed', changed, previous, drawn: row, delayFrames: row.frame - t.frame,
+          delayDraws: row.draw - before.draw, ...requestWindow(row.frame, intervals, requests) }
+      }
+      if (!shedding || row.budget === 0) {
+        const missing = [previous, row].some(d => d.tier == null || d.graph == null || d.budget == null)
+        return { ...result, status: missing ? 'missing' : 'unchanged' }
+      }
+      previous = row
+    }
+    return { ...result, status: draws.omitted || !next ? 'truncated' : 'superseded' }
   })
 }
 
@@ -266,13 +334,15 @@ function poll({ intervalCursor, longCursor, init, trace, endAtMs }) {
     window.addEventListener('mira:quality', ({ detail }) => {
       if (key === g.key) return
       key = g.key
-      const change = game.quality.levelChanges.at(-1)
+      const change = game.quality.levelChanges?.at(-1)
       const matched = before.from !== g.level && change?.from === before.from && change.to === g.level
       window.hitchRungs.push({ ...before, shadow: shadow(),
         by: matched ? change.by : null, covered: matched ? change.covered : null,
         auto: g.auto, pinned: g.levelPinned, playing: shell.playing && !shell.transitioning,
         atMs: performance.now(), frame: game.frames, level: g.level, rung: g.rung,
-        ratio: detail.pixelRatio, post: detail.post, reason: detail.reason })
+        ratio: detail.pixelRatio, post: detail.post, reason: detail.reason,
+        ...(trace.decision && { ...trace.decision(detail), requestedTier: game.quality.postTier ?? detail.postTier ?? null,
+          scale: detail.taauScale ?? null, terrain: detail.terrainRadius ?? null }) })
       before = previous()
     })
   }
@@ -300,7 +370,7 @@ function poll({ intervalCursor, longCursor, init, trace, endAtMs }) {
   else if (state.atMs >= endAtMs) trace.active = false
   const requests = { total: trace.total, omitted: trace.omitted, entries: trace.entries.splice(0) }
   return { requests, keyDown: init ? window.hitchKeyDown : undefined, intervals: init ? { cursor: intervals.cursor } : intervals, long: init ? { cursor: long.cursor } : long,
-    state, transitions: window.hitchRungs.splice(0) }
+    state, transitions: window.hitchRungs.splice(0), draws: !trace.active ? trace.draws : undefined }
 }
 
 const distance = (a, b, size) => size ? wrapDistance(a[0], a[2], b[0], b[2], size) : Math.hypot(a[0] - b[0], a[2] - b[2])
@@ -485,7 +555,7 @@ async function run(browser, port, backend, config) {
       await waitReady('enable automatic quality', { ...fixed, auto: true, bots: true }, 60000)
     }
     phase = 'measured drive'
-    const trace = await page.evaluateHandle(installPipelineTrace)
+    const trace = await page.evaluateHandle(installPipelineTrace, { drawnEffects: config.drawnEffects })
     await page.evaluate(() => {
       window.addEventListener('keydown', event => {
         if (event.code === 'KeyW') window.hitchKeyDown = { eventMs: event.timeStamp, handledMs: performance.now(), frame: window.mira.game.frames }
@@ -534,6 +604,8 @@ async function run(browser, port, backend, config) {
     intervals = windowed.intervals
     longFrames = windowed.longFrames
     report.coverage = windowed.coverage
+    if (config.drawnEffects) report.drawnEffects = { ...batch.draws,
+      decisions: drawnDecisions(transitions, batch.draws, intervals, requests) }
     const inputFrame = intervals.find(row => row.frame === report.input?.frame)
     if (inputFrame) report.input.eventToNextGameFrameMs = inputFrame.startMs + inputFrame.intervalMs - report.input.eventMs
     const { coveredMs, gaps } = windowed.coverage
@@ -618,6 +690,7 @@ function printSummary(r) {
 const difference = (a, b) => Number.isFinite(a) && Number.isFinite(b) ? a - b : null
 
 export function compare(before, after) {
+  if (!!before.config.drawnEffects !== !!after.config.drawnEffects) throw Error('Cannot compare different --drawn-effects')
   for (const key of ['gfx', 'auto', 'seconds', 'seed', 'channel', 'dpr']) {
     if (before.config[key] !== after.config[key]) throw Error('Cannot compare different --' + key)
   }
