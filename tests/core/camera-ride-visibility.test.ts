@@ -112,12 +112,16 @@ describe('ride vehicle visibility (issue 653)', () => {
     expect(meanX()).toBeCloseTo(5, 5)
     expect(scans()).toHaveLength(0)
 
+    // Bug: fittings other systems draw on the vehicle (its physical headlamps) left solid in a faded
+    // view. They read the solid share the look publishes, and it is gone once the look is off.
+    expect(object.userData.rideSolid).toBeCloseTo(.25, 9)
     look.apply(0)
     expect(source.layers.mask).toBe(0)
     expect(wires().every(w => !w.visible)).toBe(true)
     expect(depth()?.visible).toBe(false)
 
     look.restore()
+    expect(object.userData.rideSolid).toBeUndefined()
     expect(source.material).toBe(material)
     expect(source.layers.mask).toBe(1)
     expect(hidden.visible).toBe(false)

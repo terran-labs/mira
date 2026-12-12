@@ -48,6 +48,12 @@ import {defineParam} from '../../../shared/params'
  * so nothing appears at full brightness. The jet's trail starts above TRAIL_START m/s and
  * stops below TRAIL_STOP: the gap keeps it from chattering at one speed.
  */
+/**
+ * The local vehicle in ride view below half visibility (rideVisibility.ts sets userData.rideSolid):
+ * its body is fading to an outline, so fittings drawn by this lane on it are left out (issue 653).
+ * Light it throws (beams, pools on the ground) and effects in the world stay.
+ */
+const rideFaded=(o:T.Object3D)=>typeof o.userData.rideSolid==='number'&&o.userData.rideSolid<.5
 const TRAIL_START=22,TRAIL_STOP=18,TRAIL_INTERVAL=.04,TRAIL_WIDTH=.1,TRAIL_LIFE=.8,TRAIL_ALPHA=.22
 /** Seconds over which a newly laid stretch of trail eases in from nothing. */
 const TRAIL_TIP_FADE=.06
@@ -808,6 +814,8 @@ class VehicleEffects {
   writeHeadlamps(batch:HeadlampBatch,night:number,switched:boolean){
     const o=this.vehicle.object
     if(!this.mounts||!o.visible||o.userData.materializing===true)return
+    // In ride view below half visibility the body is going or gone: its lamp units go with it (issue 653).
+    if(rideFaded(o))return
     this.root.updateWorldMatrix(true,false)
     const pose=lampPoseFor(this.vehicle.kind),m=this.root.matrixWorld.elements
     // The lamps' height: the vehicle's origin moved to the beam origin's height and reach.
@@ -818,7 +826,7 @@ class VehicleEffects {
     batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size)
   }
   writeLamps(batch:T.InstancedMesh,index:number,night=headlightLevel(this.world.game.scene),bright=headlightBrightness.value):number {
-    if(this.vehicle.object.userData.ownLamps===true)return index
+    if(this.vehicle.object.userData.ownLamps===true||rideFaded(this.vehicle.object))return index
     this.tailMaterial.color.setRGB(this.lastTailBraking ? 5 : 2 * night, 0, 0)
     this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar((this.coneFade.value??night) * bright)
     this.root.updateWorldMatrix(true,true)

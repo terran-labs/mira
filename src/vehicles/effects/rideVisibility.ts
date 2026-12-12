@@ -518,6 +518,9 @@ export class RideVehicleLook {
     this.applied = true
     const { solid, wire } = rideVisibilityMix(percent)
     this.alpha.value = solid
+    // Fittings other systems draw on this vehicle (the effects lane's physical headlamps and lamp
+    // glows) read this, so nothing solid hangs in a faded view (issue 653).
+    this.target.object.userData.rideSolid = solid
     this.centreClear.value = centre
     this.edgeClear.value = edge
     if (this.wireMaterial && this.haloMaterial) {
@@ -583,6 +586,7 @@ export class RideVehicleLook {
   restore(): void {
     if (!this.applied) return
     this.applied = false
+    if (this.target) delete this.target.object.userData.rideSolid
     for (const part of this.parts.values()) this.restorePart(part)
     if (this.wireShown) {
       this.wireShown = false
