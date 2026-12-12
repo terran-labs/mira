@@ -132,9 +132,9 @@ export function orbitGlowScale(glow: number, altitude: number, height: number): 
  */
 export const NIGHT_GLOW_BASE = 0.008
 /** Oxygen's green airglow line, the colour the upper air of an Earth-like world gives off by itself. */
-const AIRGLOW_OXYGEN: RGB = [0.3, 1, 0.55]
+const AIRGLOW_OXYGEN: RGB = [0.15, 1, 0.45]
 /** Starlight scattered by the air: faint and a neutral blue. Its share of the night glow. */
-const STARLIGHT: RGB = [0.62, 0.75, 1], STARLIGHT_SHARE = 0.2
+const STARLIGHT: RGB = [0.62, 0.75, 1], STARLIGHT_SHARE = 0.1
 /** A neighbour this size (6 degrees across), fully lit and of middling brightness, gives planetshine 1. */
 export const PLANETSHINE_REF = Math.sin(3 * Math.PI / 180) ** 2 * 0.6
 
@@ -149,8 +149,10 @@ const toLum1 = (c: RGB, out: RGB): RGB => { const l = Math.max(1e-6, lumOf(c)); 
 export function airglowTint(betaR: ArrayLike<number>, out: RGB = [0, 0, 0]): RGB {
   const top = Math.max(1e-12, betaR[0], betaR[1], betaR[2])
   const sky: RGB = [betaR[0] / top, betaR[1] / top, betaR[2] / top]
-  // Mostly oxygen's own green, so the night glow reads as its own colour and not a dim copy of the day halo.
-  const mixed: RGB = [AIRGLOW_OXYGEN[0] * 0.75 + sky[0] * 0.25, AIRGLOW_OXYGEN[1] * 0.75 + sky[1] * 0.25, AIRGLOW_OXYGEN[2] * 0.75 + sky[2] * 0.25]
+  // Mostly oxygen's own green, so the night glow reads as its own colour and not a dim copy of the day
+  // halo. The shares are kept saturated on purpose: the tone curve pales a faint glow, and at 0.75 oxygen
+  // with a fifth of starlight the #607 frames of 12 December read cream-white on Desert 2.
+  const mixed: RGB = [AIRGLOW_OXYGEN[0] * 0.85 + sky[0] * 0.15, AIRGLOW_OXYGEN[1] * 0.85 + sky[1] * 0.15, AIRGLOW_OXYGEN[2] * 0.85 + sky[2] * 0.15]
   return toLum1(mixed, out)
 }
 

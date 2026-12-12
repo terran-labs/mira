@@ -49,6 +49,13 @@ describe('night-side glow (#607): airglow, starlight and planetshine', () => {
     for (const hue of [-1, 0, 120, 240]) expect(lum(nightGlowColour(1.5, hue, earth, 3000, H, [0, 0, 0]))).toBeCloseTo(1.5 * NIGHT_GLOW_BASE, 9)
   })
 
+  it('is a colour, not white, on its own air (the #607 frames of 12 December read cream-white)', () => {
+    for (const air of [earth, rusty]) {
+      const c = nightGlowColour(1, -1, air, 3000, H, [0, 0, 0])
+      expect((Math.max(...c) - Math.min(...c)) / Math.max(...c)).toBeGreaterThan(0.6)
+    }
+  })
+
   it('follows the hue override when one is set', () => {
     const red = nightGlowColour(1, 0, earth, 3000, H, [0, 0, 0])
     expect(red[0]).toBeGreaterThan(red[2])

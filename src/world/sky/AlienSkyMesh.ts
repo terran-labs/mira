@@ -1263,7 +1263,16 @@ export class AlienSkyMesh extends Mesh {
         // The air's own glow is strongest beside the terminator, where it joins the day arc, and falls away
         // smoothly to a quarter of that opposite the sun, so the sunlit side stays plainly the brighter arc
         // (the coordinator's review of the #607 frames: a ring the same all round read as a copy of the day halo).
-        const towardDusk = viewDir ? smoothstep(-0.7, 0.5, dot(viewDir, this.sunDirection as N)).mul(0.75).add(0.25) : float(1)
+        // Keyed on where the sight line grazes the planet, not on the view direction: from orbit the whole
+        // ring sits within a few degrees of one heading, so the view direction alone left it uniform. The
+        // camera is straight above the centre in the sky's frame (the view LUT's model), so the grazing
+        // point's up is the part of +y square to the ray.
+        let towardDusk: N = float(1)
+        if (viewDir) {
+          const across = vec3(0.0, 1.0, 0.0).sub(viewDir.mul(viewDir.y)).toVar() as N
+          const limbUp = across.div(max(length(across), 1e-4))
+          towardDusk = smoothstep(-0.7, 0.5, dot(limbUp, this.sunDirection as N)).mul(0.75).add(0.25)
+        }
         const glow = nightGlowU.mul(towardDusk).add(planetshineU.mul(lean)).toVar()
         const litLum = dot(lit, vec3(0.2126, 0.7152, 0.0722))
         const glowLum = dot(glow, vec3(0.2126, 0.7152, 0.0722)).max(1e-6)
