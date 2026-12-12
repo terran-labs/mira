@@ -2,7 +2,7 @@ import type { Node } from 'three/webgpu'
 import { Fn, If, abs, clamp, dot, exp, float, floor, fract, max, min, mix, sin, smoothstep, time, uniform, vec3, vec4, wgslFn } from 'three/tsl'
 import { params } from '../../../shared/params'
 import { enableF16, fastGalacticNoise3, useShaderF16 } from '../../core/shaderF16'
-import { milkyWayDust, milkyWayGlow, milkyWayLook, milkyWayTint, milkyWayWander, milkyWayWidth } from './milkyWayParams'
+import { milkyWayAltitude, milkyWayDust, milkyWayGlow, milkyWayLook, milkyWayTint, milkyWayWander, milkyWayWidth } from './milkyWayParams'
 
 /** Direction and pixel footprint in the rotating celestial frame. Gain includes sky visibility. */
 export interface GalacticSkyInputs {
@@ -96,10 +96,11 @@ export function galacticBandSample([x, y, z]: RGB) {
  * At its brightest it is about half the old band's peak, and it stays far below the brightest
  * stars at every clarity (tests/sky/galactic-sky.test.ts).
  */
-export interface MilkyWayTune { glow: number; width: number; wander: number; dust: number; tint: number }
+/** `altitude` (sky.milkyWayAltitude): 1 is the shipped brightening as the air thins, 0 none. */
+export interface MilkyWayTune { glow: number; width: number; wander: number; dust: number; tint: number; altitude?: number }
 export const MILKY_WAY_DEFAULTS: MilkyWayTune = {
   glow: milkyWayGlow.def.default, width: milkyWayWidth.def.default, wander: milkyWayWander.def.default,
-  dust: milkyWayDust.def.default, tint: milkyWayTint.def.default,
+  dust: milkyWayDust.def.default, tint: milkyWayTint.def.default, altitude: milkyWayAltitude.def.default,
 }
 /** Neutral, warm and cool tints, each of luminance 1. */
 const NEUTRAL: RGB = [1, 1, 1], WARM_TINT: RGB = [1.18, .97, .74], COOL_TINT: RGB = [.88, 1.0, 1.17]
@@ -138,17 +139,17 @@ export function organicBandSample([x, y, z]: RGB, t: MilkyWayTune = MILKY_WAY_DE
 export function organicBandRGB(direction: RGB, clarity: number, intensity: number, t: MilkyWayTune = MILKY_WAY_DEFAULTS): RGB {
   const b = organicBandSample(direction, t)
   const warmth = Math.min(1, Math.max(0, b.bulge * .8 + b.dust * .5 + (b.mottle - .5) * .2))
-  const k = intensity * ORGANIC_SCALE * b.lum * lerp(.25, 1, smooth(.15, 1, clarity))
+  const k = intensity * ORGANIC_SCALE * b.lum * lerp(.25, lerp(.25, 1, t.altitude ?? 1), smooth(.15, 1, clarity))
   return [0, 1, 2].map(i => k * lerp(NEUTRAL[i], lerp(COOL_TINT[i], WARM_TINT[i], warmth), t.tint)) as unknown as RGB
 }
 
 /** Exposed diffuse RGB at full sky visibility, before line-of-sight extinction. */
-export function galacticBandRGB(direction: RGB, clarity: number, intensity: number): RGB {
+export function galacticBandRGB(direction: RGB, clarity: number, intensity: number, altitude = milkyWayAltitude.def.default): RGB {
   const { bandMask, halo, bulge, cloud } = galacticBandSample(direction)
   const rgb = (i: number) => {
     const colour = lerp(COOL[i], WARM[i], bulge) + ROSE[i] * smooth(.52, .78, cloud) * .38
-    return intensity * (COOL[i] * halo * lerp(.10, .26, clarity)
-      + colour * bandMask * (.38 + cloud) * lerp(.17, .85, smooth(.15, 1, clarity)))
+    return intensity * (COOL[i] * halo * lerp(.10, lerp(.10, .26, altitude), clarity)
+      + colour * bandMask * (.38 + cloud) * lerp(.17, lerp(.17, .85, altitude), smooth(.15, 1, clarity)))
   }
   return [rgb(0), rgb(1), rgb(2)]
 }
@@ -349,11 +350,12 @@ const live = (param: { value: number; def: { id: string } }) => {
   params.onChange(id => { if (id === param.def.id) node.value = param.value })
   return node
 }
-let organic: { look: N; glow: N; width: N; wander: N; dust: N; tint: N } | null = null
+let organic: { look: N; glow: N; width: N; wander: N; dust: N; tint: N; altitude: N } | null = null
 /** One uniform per band setting, shared by every sky: a drag shows next frame with no rebuild. */
 const organicControls = () => organic ??= {
   look: live(milkyWayLook), glow: live(milkyWayGlow), width: live(milkyWayWidth),
   wander: live(milkyWayWander), dust: live(milkyWayDust), tint: live(milkyWayTint),
+  altitude: live(milkyWayAltitude),
 }
 
 /** The organic band in the shader, as `organicBandSample` and `organicBandRGB`. Returns (rgb, star mask). */
@@ -393,7 +395,8 @@ function organicBand(d: V, clarity: N): Node<'vec4'> {
       warmth.assign(clamp(bulge.mul(.8).add(dust.mul(.5)).add(mottle.sub(.5).mul(.2)), 0, 1))
     })
     const tint = mix(vec3(...NEUTRAL), mix(vec3(...COOL_TINT), vec3(...WARM_TINT), warmth), u.tint)
-    out.assign(vec4(tint.mul(lum).mul(ORGANIC_SCALE).mul(mix(.25, 1, smoothstep(.15, 1, clarity))), mask))
+    // Brighter as the air thins (clarity), by sky.milkyWayAltitude: the ground value stays, the clear-air one comes down.
+    out.assign(vec4(tint.mul(lum).mul(ORGANIC_SCALE).mul(mix(.25, mix(.25, 1, u.altitude), smoothstep(.15, 1, clarity))), mask))
     return out
   })()
 }
@@ -403,7 +406,7 @@ export function galacticSkyNode(i: GalacticSkyInputs): V {
   return Fn(() => {
     const light = vec3(0).toVar(), mask = float(0).toVar()
     const clarity = clamp(i.clarity, 0, 1).toVar()
-    const look = organicControls().look
+    const look = organicControls().look, altitude = organicControls().altitude
     const includeOrganic = i.milkyWayLookMode === undefined || i.milkyWayLookMode === 1
     const includeLegacy = i.milkyWayLookMode === undefined || i.milkyWayLookMode === 0
     if (includeOrganic) {
@@ -423,7 +426,7 @@ export function galacticSkyNode(i: GalacticSkyInputs): V {
         const lat = dot(i.skyDir, vec3(...NORMAL)).toVar(), width = abs(lat).toVar()
         const lat2 = lat.mul(lat).toVar()
         const halo = exp(lat2.mul(-4.5)).mul(.35)
-        light.addAssign(vec3(...COOL).mul(halo).mul(mix(.10, .26, clarity)).mul(i.milkyWay))
+        light.addAssign(vec3(...COOL).mul(halo).mul(mix(.10, mix(.10, .26, altitude), clarity)).mul(i.milkyWay))
         If(width.lessThan(BAND_LIMIT), () => {
           const octave = (scale: number, phase: number) => noise3(i.skyDir.mul(scale).add(vec3(phase, -phase, 2 * phase))).toVar()
           const warp = octave(3, 7), mid = octave(8, 13), grain = octave(21, 23)
@@ -434,7 +437,7 @@ export function galacticSkyNode(i: GalacticSkyInputs): V {
           mask.assign(envelope.mul(cloud.add(.3)).mul(float(1).sub(rift.mul(.78))).clamp(0,1))
           const bulge = smoothstep(.38, 1, i.skyDir.x).mul(exp(lat.mul(lat).mul(-32))).toVar()
           const colour = mix(vec3(...COOL), vec3(...WARM), bulge).add(vec3(...ROSE).mul(smoothstep(.52,.78,cloud)).mul(.38))
-          light.addAssign(colour.mul(mask).mul(cloud.add(.38)).mul(mix(.17, .85, smoothstep(.15, 1, clarity))).mul(i.milkyWay))
+          light.addAssign(colour.mul(mask).mul(cloud.add(.38)).mul(mix(.17, mix(.17, .85, altitude), smoothstep(.15, 1, clarity))).mul(i.milkyWay))
           If(mask.greaterThan(.05).and(clarity.greaterThan(.2)), () => {
             light.addAssign(layer(2, i, mask, clarity).mul(smoothstep(.2,.45,clarity)).mul(i.milkyWay))
           })
