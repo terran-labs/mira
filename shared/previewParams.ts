@@ -811,7 +811,22 @@ export const skyTerminatorSoftness = defineParam<number>({
  */
 export const skyTerminatorScale = defineParam<number>({
   id: 'sky.terminatorScale', label: 'Terminator: day and night spread near the ground', group: 'Sky', scope: 'world',
-  default: 8, min: 1, max: 16, step: 0.5,
+  default: 8, min: 1, max: 16, step: 0.1,
+})
+/**
+ * The other worlds and moons drawn in the sky (issue 640, owner 12 December 2026: "let's make the gradient
+ * transition from day to night of the other planets in the sky, 8 times smoother as well ... make it
+ * adjustable, and have their night side be slightly lighter"): how many times softer the day-to-night band
+ * across their faces is than plain Lambert light. 1 is the shipped look. A slider read into one uniform.
+ */
+export const skyBodyTerminatorSoftness = defineParam<number>({
+  id: 'sky.bodyTerminatorSoftness', label: 'Other worlds: day to night softness (times)', group: 'Sky', scope: 'client',
+  default: 1, betaDefault: 8, min: 1, max: 8, step: 0.1,
+})
+/** The other worlds' night side, lifted by this share of their day light (issue 640). 0 is the shipped look. */
+export const skyBodyNightLift = defineParam<number>({
+  id: 'sky.bodyNightLift', label: 'Other worlds: night side lift', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 0.03, min: 0, max: 0.2, step: 0.005,
 })
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({
