@@ -337,9 +337,16 @@ clamped cells at the wrap boundary.
 Grotto mushrooms bend in the existing instanced material at every level of detail. The
 instance matrix supplies the tip direction and the existing vertex buffer carries the neck
 height. A hit adds no vertex buffers, draw calls or material variants. With the spring
-upgrade enabled, every drawn size uses the nearby spring system, including elders. The contact profile is shared by plants of the same seed, formation and shape
-variant. Its cap samples come from the lightest drawn mesh. Changing draw detail leaves
-that profile in place. See `Grottos.ts` and `mushroomContact.ts` (issue #388).
+upgrade enabled, every drawn size uses the nearby spring system, including elders. The contact
+profile is shared by plants of the same seed, formation and shape variant. Cap pieces use samples
+from the finest drawn mesh (#625). Their convex faces are prepared with the world, and a sphere
+check skips individual cap contact queries when the chassis is out of reach. Changing draw detail
+leaves the contact profile in place. See `Grottos.ts` and `mushroomContact.ts` (#388, #625).
+
+Cavern fill (#602) adds one vertex attribute to the existing cave rock geometry and uses its
+existing draw. With the fill enabled, the game updates the direct-sun share for at most one
+nearby cavern per frame, and measures again only after the sun has moved by a degree
+(`Caverns.setSun`, `sunReach.ts`).
 
 **Mars pebbles (issue 486 Phase 2, 9 December 2026; `terrain.marsPebbles`, graduated to default 9 December 2026; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
 triangles for cells within 16 m and a far shape of 20 out to the reach; one geometry each blends
