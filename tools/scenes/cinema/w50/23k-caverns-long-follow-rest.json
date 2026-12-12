@@ -1,6 +1,6 @@
 {
   "name": "w50-23k-caverns-long-follow-rest",
-  "about": "Caverns (owner: the friends-cut cave follow, smoother and more majestic, the buggy a little faster): the scout's 104 m centreline from the back of the chamber, buggy at 9.5 m/s; the camera rides behind it at the same pace, then decelerates on one 6 s raised-cosine ease to rest about 26 m inside the mouth while the buggy drives out into daylight and pulls up on the lip (the scout's lip ending; past it is a 24 m drop); the look rides the buggy's line and settles on the bright opening. Source clip: masters/w50-05-cave-master-20261210-063915-blur16 (scene masters/05-cave.json).",
+  "about": "Caverns (owner: the friends-cut cave follow, smoother and more majestic, the buggy a little faster): the scout's 104 m centreline from the back of the chamber, buggy at 9.5 m/s; the camera rides behind it at the same pace, then decelerates on one 6 s raised-cosine ease to rest about 26 m inside the mouth while the buggy drives out into daylight and pops over the lip down the hill under its own momentum, leaving frame while the camera stays in the cave; the look rides the buggy's line and settles on the bright opening. Source clip: masters/w50-05-cave-master-20261210-063915-blur16 (scene masters/05-cave.json).",
   "world": {
     "planet": "volcanic",
     "seed": 7,
@@ -529,8 +529,16 @@
             -884.91
           ],
           [
-            303,
-            -879.3
+            299.0,
+            -881.0
+          ],
+          [
+            311.88,
+            -875.53
+          ],
+          [
+            321.08,
+            -871.62
           ]
         ]
       }
