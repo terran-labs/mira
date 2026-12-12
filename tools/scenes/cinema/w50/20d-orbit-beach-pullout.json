@@ -1,0 +1,222 @@
+{
+  "name": "w50-20d-orbit-beach-pullout",
+  "about": "Orbit (owner: buggies parked on the archipelago 7 beach facing the swells; camera slow at first, then a strong eased acceleration up to the orbital overview, the planet still turning as it pulls out; held x so it stays lit; on the #607 haze build): the #619 scout's south beach at (272, 962), swells head-on, clear climb column; the camera drifts over the parked friends to the surf for 3 s, then climbs straight up over x 271.2 to 9 km, its look swinging 40 degrees. timeOfDay 12.3 (about 15:26 local at x 272).",
+  "channel": "beta",
+  "planet": "archipelago",
+  "seed": 7,
+  "params": {
+    "bots.tagBeams": false,
+    "world.spaceBases": 0
+  },
+  "query": {
+    "weather": "0"
+  },
+  "weather": 0.1,
+  "timeOfDay": 12.3,
+  "dayLength": 0,
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 11.5,
+  "preroll": 3.5,
+  "quality": 5,
+  "motionBlur": false,
+  "random": "w50-20d-orbit-beach-pullout",
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 3.0,
+        "position": [
+          270.7,
+          5.3,
+          940.2
+        ],
+        "target": [
+          273.0,
+          0.5,
+          978.1
+        ],
+        "fov": 50,
+        "ease": "inOut"
+      },
+      {
+        "t": 6.0,
+        "position": [
+          271.2,
+          8.5,
+          944.0
+        ],
+        "target": [
+          273.2,
+          0.5,
+          980.0
+        ],
+        "fov": 50
+      },
+      {
+        "t": 7.6,
+        "position": [
+          271.2,
+          40,
+          944.0
+        ],
+        "target": [
+          275.4,
+          0.0,
+          1003.9
+        ],
+        "fov": 50
+      },
+      {
+        "t": 9.0,
+        "position": [
+          271.2,
+          300,
+          944.0
+        ],
+        "target": [
+          308.6,
+          0.0,
+          1120.1
+        ],
+        "fov": 49
+      },
+      {
+        "t": 10.4,
+        "position": [
+          271.2,
+          1400,
+          944.0
+        ],
+        "target": [
+          373.8,
+          0.0,
+          1225.9
+        ],
+        "fov": 48
+      },
+      {
+        "t": 11.8,
+        "position": [
+          271.2,
+          3800,
+          944.0
+        ],
+        "target": [
+          440.2,
+          0.0,
+          1261.9
+        ],
+        "fov": 46
+      },
+      {
+        "t": 13.2,
+        "position": [
+          271.2,
+          6800,
+          944.0
+        ],
+        "target": [
+          501.8,
+          0.0,
+          1270.9
+        ],
+        "fov": 45
+      },
+      {
+        "t": 14.5,
+        "position": [
+          271.2,
+          9000,
+          944.0
+        ],
+        "target": [
+          541.2,
+          0.0,
+          1265.7
+        ],
+        "fov": 44,
+        "ease": "out"
+      }
+    ]
+  },
+  "bots": {
+    "bots": 4,
+    "kinds": [
+      "buggy",
+      "buggy",
+      "buggy",
+      "buggy"
+    ],
+    "end": 14.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "place": [
+          {
+            "at": [
+              277.5,
+              945.1
+            ],
+            "face": [
+              278.7,
+              965.1
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              273.3,
+              947.4
+            ],
+            "face": [
+              274.5,
+              967.4
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              269.1,
+              950.7
+            ],
+            "face": [
+              270.3,
+              970.6
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              264.7,
+              949.4
+            ],
+            "face": [
+              265.9,
+              969.4
+            ],
+            "speed": 0
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "do": "stay"
+      }
+    ]
+  },
+  "lead": 3.0
+}

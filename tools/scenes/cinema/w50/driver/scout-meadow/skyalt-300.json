@@ -1,0 +1,74 @@
+{
+  "channel": "beta",
+  "name": "skyalt-300",
+  "about": "Cold open: the player's jet glides at dawn, eases its throttle up, rolls inverted on the song's word 'roll' and pulls through a split-S into a dive at the spiral skydeck on 'dive'. Flown with eased analogue controls (scene axes), real physics.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "jet",
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 23.8,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 1.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            640,
+            800,
+            845
+          ],
+          "heading": 0,
+          "speed": 70
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          640,
+          300,
+          600
+        ],
+        "target": [
+          900,
+          340,
+          560
+        ],
+        "fov": 60
+      },
+      {
+        "t": 1,
+        "position": [
+          640,
+          300,
+          600
+        ],
+        "target": [
+          900,
+          340,
+          560
+        ],
+        "fov": 60
+      }
+    ]
+  }
+}

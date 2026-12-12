@@ -1,0 +1,225 @@
+{
+  "scene": {
+    "name": "skyalt-420",
+    "width": 1920,
+    "height": 1440,
+    "openGate": 1.7777777777777777,
+    "crops": {
+      "16x9": [
+        0,
+        180,
+        1920,
+        1080
+      ],
+      "4x5": [
+        384,
+        0,
+        1152,
+        1440
+      ],
+      "9x16": [
+        555,
+        0,
+        810,
+        1440
+      ],
+      "composed": [
+        0,
+        180,
+        1920,
+        1080
+      ]
+    },
+    "fps": 30,
+    "duration": 1,
+    "preroll": 1,
+    "quality": 5,
+    "timeOfDay": 23.8,
+    "dayLength": 0,
+    "weather": null,
+    "epochMs": 1796774400000,
+    "blur": null,
+    "world": null,
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "jet",
+    "random": "skyalt-420",
+    "start": null,
+    "input": [],
+    "axes": [],
+    "channel": "beta",
+    "playerChoice": null,
+    "params": {
+      "bots.count": 0
+    },
+    "query": {},
+    "camera": {
+      "type": "free",
+      "safety": false,
+      "keys": [
+        {
+          "t": 0,
+          "position": [
+            640,
+            420,
+            600
+          ],
+          "target": [
+            900,
+            460,
+            560
+          ],
+          "fov": 60
+        },
+        {
+          "t": 1,
+          "position": [
+            640,
+            420,
+            600
+          ],
+          "target": [
+            900,
+            460,
+            560
+          ],
+          "fov": 60
+        }
+      ]
+    },
+    "bots": {
+      "bots": 0,
+      "player": true,
+      "end": 0.5,
+      "cues": [
+        {
+          "t": 0,
+          "bot": "player",
+          "place": {
+            "at": [
+              640,
+              800,
+              845
+            ],
+            "heading": 0,
+            "speed": 70
+          }
+        }
+      ]
+    },
+    "frames": 30,
+    "prerollFrames": 30,
+    "timeScale": [
+      {
+        "at": 0,
+        "scale": 1
+      }
+    ],
+    "file": "/tmp/mira-535-driver/scout-meadow/skyalt-420.json"
+  },
+  "draft": true,
+  "encoder": {
+    "name": "hevc_videotoolbox",
+    "msPerFrame": 13,
+    "fps": 21.3
+  },
+  "output": "/tmp/mira-535-driver/scout-meadow/skyalt-420-20261211-111056-draft.mp4",
+  "master": {
+    "width": 1920,
+    "height": 1440,
+    "openGate": 1.7777777777777777,
+    "crops": {
+      "16x9": [
+        0,
+        180,
+        1920,
+        1080
+      ],
+      "4x5": [
+        384,
+        0,
+        1152,
+        1440
+      ],
+      "9x16": [
+        555,
+        0,
+        810,
+        1440
+      ],
+      "composed": [
+        0,
+        180,
+        1920,
+        1080
+      ]
+    }
+  },
+  "steps": 1,
+  "started": "2026-12-11T11:10:56.552Z",
+  "loadAtStart": "30.9 25.4 19.9",
+  "build": {
+    "version": "v26.12.1013",
+    "versionCommit": "2d20bb077e41c27834a51ed424f7e57f37a74011",
+    "commit": "c57a73b086d66128960dc4d7656767fd96b46e4b",
+    "builtFrom": "7af9abbb3518872a7cebdb73c3a78fc2ef1d7f65",
+    "overlay": true,
+    "ledger": "origin/main:release-notes/betas.tsv",
+    "channel": "beta",
+    "spaceBases": 1
+  },
+  "address": "http://beta.localhost:5391/?planet=alpine&seed=7&vehicle=jet&room=cinema-mxivxnhk-skyalt-420&capture=1&freeze=1&gfx=5&autoplay=1&name=Cinema",
+  "adapter": {
+    "vendor": "apple",
+    "architecture": "metal-3",
+    "device": "",
+    "description": "",
+    "isFallbackAdapter": false,
+    "limits": {
+      "adapterMaxStorageBufferBindingSize": 4294967292,
+      "adapterMaxBufferSize": 4294967292,
+      "maxTextureDimension2D": 16384,
+      "deviceMaxStorageBufferBindingSize": null
+    }
+  },
+  "params": {
+    "gfx.auto": false,
+    "gfx.quality": 5,
+    "daydream.seconds": 0,
+    "sun.dayLength": 0,
+    "hud.mode": 2,
+    "sun.timeOfDay": 23.8,
+    "bots.count": 0
+  },
+  "quality": "Ultra",
+  "loadSeconds": 8.6,
+  "hooks": [
+    "camera.playPath",
+    "bots.choreo.play"
+  ],
+  "prerollPipelines": 0,
+  "recordSeconds": 2.3,
+  "msPerFrame": 77,
+  "phaseMsPerFrame": {
+    "totalMs": 56.2,
+    "drawMs": 6.1,
+    "gpuMs": 23,
+    "mapMs": 1.9,
+    "copyMs": 1,
+    "readOtherMs": 0.1,
+    "sendMs": 48.2,
+    "sendWaitMs": 12.1
+  },
+  "loadAtEnd": "25.0 24.4 19.6",
+  "captureEnded": "ended",
+  "bytes": 1496812,
+  "hashes": {
+    "0": "5449796faf797cc579f1dc0621564ef45a6c9eb85d9c3489897a68464a328b08",
+    "7": "4d04eb3756278785a136343f89d7d8bc01d0e324a00aa6e2a2063e68a25dc8b1",
+    "15": "d2c8ccd9a9caa59f88a1b747443ae3a942d841dc5022fd98d173e48fdd687049",
+    "22": "93d588f55ce3b6b343d079280aaac395371f804387842840397ae8c9d28faa0d",
+    "29": "749116c80062b01b5fa0407290112decdea4d71d938db49f9aa32adbbce67376"
+  },
+  "pageErrors": [],
+  "totalSeconds": 11.1
+}

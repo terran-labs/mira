@@ -1,0 +1,135 @@
+{
+  "name": "w50-21q-buggy-flowers-close",
+  "channel": "beta",
+  "about": "Plants couplet fallback (owner: 'a happy little buggy driving through some beautiful flowers and having them bend down and spring back up, really slow and gentle'): alpine 7, the #619 scout's flower meadow at (-354, 26) (37 flowers in 5 colours along the wheel tracks), a 654 m snow peak 381 m behind, 15:00 local with the sun behind the camera. A bot buggy at 2.5 m/s on a gentle radius-40 curve, already moving (3 s lead); flowers bend under the wheels and rise slowly (cover.swishRise 8); the camera at wheel height (0.4 m) 3 m from the tracks on a slow drift, a wide lens looking up past the flowers toward the peak, so the flowers under the wheels fill the foreground as the buggy crosses. Bases off.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 1,
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0,
+      "world.spaceBases": 0,
+      "cover.swishRise": 8
+    }
+  },
+  "timeOfDay": 19.15,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 10.0,
+  "preroll": 4,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 13.0,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            -339.8,
+            46.9
+          ],
+          "face": [
+            -343.3,
+            40.3
+          ],
+          "speed": 2.5
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 2.5,
+        "points": [
+          [
+            -343.3,
+            40.3
+          ],
+          [
+            -346.1,
+            35
+          ],
+          [
+            -349.7,
+            30.2
+          ],
+          [
+            -354,
+            26
+          ],
+          [
+            -358.8,
+            22.5
+          ],
+          [
+            -364.2,
+            19.7
+          ],
+          [
+            -369.8,
+            17.8
+          ]
+        ]
+      }
+    ]
+  },
+  "camera": {
+    "type": "rig",
+    "safety": {
+      "ground": true,
+      "liquid": true,
+      "clearance": 0.25
+    },
+    "path": [
+      {
+        "x": -355.2,
+        "z": 29.0,
+        "up": 0.35
+      },
+      {
+        "x": -356.1,
+        "z": 28.2,
+        "up": 0.4
+      },
+      {
+        "x": -356.9,
+        "z": 27.3,
+        "up": 0.45
+      }
+    ],
+    "along": {
+      "keys": [
+        [
+          0,
+          0
+        ],
+        [
+          13,
+          1
+        ]
+      ],
+      "start": "moving",
+      "end": "moving"
+    },
+    "look": {
+      "at": {
+        "x": -326.4,
+        "z": -2.8,
+        "up": 14
+      },
+      "smooth": 0.5
+    },
+    "focal": 20
+  }
+}

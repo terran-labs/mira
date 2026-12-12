@@ -1,0 +1,257 @@
+{
+  "name": "w50-17k-ramp-pair-long-follow",
+  "about": "Bots couplet (owner, cut 12: follow them up the ramp, then a different angle for an expansive jump): the pair on archipelago 7's launch ramp (scene 17), already rolling on frame one; shot A follows them up the ramp, a hard cut at the lip to shot B, a wide side angle 40 m off for the flight and the landing on the strip.  17g: filmed at 1x on the ramp overlay (tools base, #612 + #563, the original ramp pilot 45d2065a9) with a trace, to time the jump; the time ramp goes on a replay (17h). 17k (owner's line 'take the ramps in pairs'; editor fill 43.51 to 46.76): the pair starts 30 m behind 17g's start on the same line, just past the hollow at (910, 131) where 17i and 17j's green buggy stalled (17j's start was 15 m up a hillside); placed already at 13.3 m/s with a 2 s lead, so both are at pace on frame 0 and the follow runs about 5.7 s before the cut; everything after the cut as 17g.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0
+    }
+  },
+  "timeOfDay": 6.107,
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 11.76,
+  "preroll": 4,
+  "quality": 5,
+  "motionBlur": false,
+  "camera": {
+    "shots": [
+      {
+        "at": 0,
+        "type": "track",
+        "subject": 0,
+        "keys": [
+          {
+            "t": 0,
+            "position": {
+              "x": 913.23,
+              "z": 119.68,
+              "up": 5
+            },
+            "aim": [
+              0,
+              1,
+              0
+            ],
+            "fov": 46,
+            "ease": "in"
+          },
+          {
+            "t": 2.26,
+            "position": {
+              "x": 924.7,
+              "z": 147.4,
+              "up": 5
+            },
+            "aim": [
+              0,
+              1,
+              0
+            ],
+            "fov": 46
+          },
+          {
+            "t": 6.76,
+            "position": {
+              "x": 948.8,
+              "z": 200.2,
+              "up": 9
+            },
+            "aim": [
+              0,
+              1,
+              0
+            ],
+            "fov": 46
+          },
+          {
+            "t": 7.66,
+            "position": {
+              "x": 950.5,
+              "z": 214.0,
+              "up": 9.5
+            },
+            "aim": [
+              0,
+              1,
+              0
+            ],
+            "fov": 46
+          }
+        ]
+      },
+      {
+        "at": 7.66,
+        "type": "track",
+        "subject": 0,
+        "keys": [
+          {
+            "t": 0,
+            "position": {
+              "x": 994.0,
+              "z": 236.0,
+              "up": 3.0
+            },
+            "aim": [
+              0,
+              1.0,
+              0
+            ],
+            "fov": 50,
+            "ease": "inOut"
+          },
+          {
+            "t": 6.2,
+            "position": {
+              "x": 996.0,
+              "z": 246.0,
+              "up": 3.4
+            },
+            "aim": [
+              0,
+              0.8,
+              0
+            ],
+            "fov": 46
+          }
+        ]
+      }
+    ]
+  },
+  "bots": {
+    "bots": 2,
+    "kinds": [
+      "buggy",
+      "buggy"
+    ],
+    "end": 13.76,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1
+        ],
+        "place": [
+          {
+            "at": [
+              913.83,
+              141.08
+            ],
+            "face": [
+              949.0,
+              226.1
+            ],
+            "speed": 13.3
+          },
+          {
+            "at": [
+              910.63,
+              140.28
+            ],
+            "face": [
+              946.6,
+              227.1
+            ],
+            "speed": 13.3
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 13.3,
+        "points": [
+          [
+            937.5,
+            198.4
+          ],
+          [
+            949.0,
+            226.1
+          ],
+          [
+            952.8,
+            235.3
+          ],
+          [
+            965.1,
+            264.9
+          ],
+          [
+            975.8,
+            290.8
+          ]
+        ]
+      },
+      {
+        "t": 7.46,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 40,
+        "points": [
+          [
+            965.1,
+            264.9
+          ],
+          [
+            979.6,
+            300.0
+          ]
+        ]
+      },
+      {
+        "t": 7.46,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 40,
+        "points": [
+          [
+            962.7,
+            265.9
+          ],
+          [
+            977.2,
+            301.0
+          ]
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 13.3,
+        "points": [
+          [
+            935.1,
+            199.4
+          ],
+          [
+            946.6,
+            227.1
+          ],
+          [
+            950.4,
+            236.3
+          ],
+          [
+            962.7,
+            265.9
+          ],
+          [
+            973.4,
+            291.8
+          ]
+        ]
+      }
+    ]
+  },
+  "channel": "beta",
+  "lead": 2.0
+}

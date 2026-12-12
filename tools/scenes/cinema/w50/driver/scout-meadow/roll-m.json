@@ -1,0 +1,95 @@
+{
+  "name": "scout-roll-m",
+  "channel": "beta",
+  "about": "Closing shot: alpine 7 flower meadow at night under a broad aurora; the buggy idles with lamps on among flowers and red mushrooms; slow push and crane, settled for the last 3 s. Heading 235. No base, ramp or monolith.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "aurora": "1",
+      "comet": "1",
+      "weather": "0"
+    },
+    "params": {
+      "sky.auroraActivity": 1,
+      "weather.auroraFrequency": 1,
+      "weather.cometFrequency": 1,
+      "bots.tagBeams": false,
+      "post.volumetricFogDensity": 0,
+      "weather.fogDensity": 4e-05,
+      "bots.count": 1
+    }
+  },
+  "timeOfDay": 1.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 2.0,
+  "preroll": 25,
+  "quality": 5,
+  "motionBlur": false,
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 24,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            74.8,
+            188.0
+          ],
+          "face": [
+            65.9,
+            183.4
+          ],
+          "speed": 0
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "stay"
+      }
+    ]
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 68,
+          "z": 198,
+          "up": 0.4
+        },
+        "target": {
+          "x": 95.2,
+          "z": 144.5,
+          "up": 22
+        },
+        "fov": 66,
+        "roll": -6
+      },
+      {
+        "t": 2,
+        "position": {
+          "x": 68,
+          "z": 198,
+          "up": 0.4
+        },
+        "target": {
+          "x": 95.2,
+          "z": 144.5,
+          "up": 22
+        },
+        "fov": 66,
+        "roll": -6
+      }
+    ]
+  }
+}

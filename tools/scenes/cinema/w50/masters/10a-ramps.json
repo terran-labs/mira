@@ -1,0 +1,167 @@
+{
+  "resolution": "3840x2160",
+  "fps": 60,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": {
+    "subframes": 16,
+    "shutter": 180
+  },
+  "name": "w50-10a-ramps-master",
+  "about": "MASTER of 10a-ramps.json (unchanged but for frame rate and sub-frames). Monolith ramps (2 December) and bots that jump them in pairs (3 December): two buggies launch side by side and fly toward a camera beside the landing ramp, lit by a low sun behind it. 9:16 crop centre: on the lead buggy, held at centre.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 19.45,
+  "duration": 8,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": [
+          -150,
+          20,
+          -700
+        ],
+        "aim": [
+          0,
+          1,
+          -2
+        ],
+        "fov": 32
+      },
+      {
+        "t": 8,
+        "position": [
+          -151,
+          20.5,
+          -701
+        ],
+        "aim": [
+          0,
+          1,
+          -2
+        ],
+        "fov": 30
+      }
+    ]
+  },
+  "bots": {
+    "bots": 2,
+    "kinds": [
+      "buggy",
+      "buggy"
+    ],
+    "end": 8,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1
+        ],
+        "place": [
+          {
+            "at": [
+              -8,
+              -731.3000000000001
+            ],
+            "heading": 90,
+            "speed": 26
+          },
+          {
+            "at": [
+              -8,
+              -726.9
+            ],
+            "heading": 90,
+            "speed": 26
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 32,
+        "points": [
+          [
+            -30,
+            -731.3000000000001
+          ],
+          [
+            -90,
+            -731.3000000000001
+          ],
+          [
+            -150,
+            -731.3000000000001
+          ],
+          [
+            -210,
+            -731.3000000000001
+          ],
+          [
+            -260,
+            -731.3000000000001
+          ]
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 1,
+        "do": "waypoints",
+        "speed": 32,
+        "points": [
+          [
+            -30,
+            -726.9
+          ],
+          [
+            -90,
+            -726.9
+          ],
+          [
+            -150,
+            -726.9
+          ],
+          [
+            -210,
+            -726.9
+          ],
+          [
+            -260,
+            -726.9
+          ]
+        ]
+      }
+    ]
+  },
+  "timeScale": [
+    {
+      "at": 0,
+      "scale": 1
+    },
+    {
+      "at": 3.0,
+      "scale": 0.35
+    },
+    {
+      "at": 6.0,
+      "scale": 0.35
+    },
+    {
+      "at": 7.0,
+      "scale": 1
+    }
+  ]
+}
