@@ -34,6 +34,7 @@ import { submergedThrusters } from '../../vehicles/thrusterOutlets'
 import { lensCoverNow } from './drawnSurface'
 import { AbyssalFauna, type FaunaStimulus } from './AbyssalFauna'
 import { liquidDaylight } from './daylight'
+import { updateDirectWaterSubject } from './directOptics'
 
 /** Heights (m) of a hovercraft's hull and of a jet above the liquid where they stop disturbing it. */
 const HOVER_REACH=6,JET_REACH=5,INV_HOVER_REACH=1/HOVER_REACH,INV_JET_REACH=1/JET_REACH
@@ -298,6 +299,7 @@ export class WaterEffects implements System {
         }
       }
     }
+    updateDirectWaterSubject(this.player, game.renderer, camPos, size, terrain, playerWaterSurface)
     this.ripples.update(dt,camPos.x,camPos.z)
     const camKind=waterUnderwater.value?terrain.liquidKindAt?.(camPos.x,camPos.z)??null:null
     const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z)??-Infinity:-Infinity
