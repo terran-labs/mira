@@ -328,6 +328,20 @@ describe('the cavity fill', () => {
   })
   // What must stay true: no bounce on anything outside the cave (in front of the portal, or the
   // hill's own skin, which is the open ground), and the floor inside does get it.
+  // The fill is judged per cavern from how much of its floor the sun reaches (sunReach.ts).
+  it('measures the sun reaching a cavern floor: none at night, some down the mouth', async () => {
+    const { cavernSunShare } = await import('../../src/world/terrain/caves/sunReach')
+    const { data } = world('volcanic', 3, 1)
+    const c = data.caverns![0]
+    expect(cavernSunShare(data, c, { x: 0, y: -1, z: 0 })).toBe(0)
+    // A low sun straight down the tunnel, behind a viewer standing in the mouth, reaches the floor.
+    const intoMouth = cavernSunShare(data, c, { x: -c.dirX, y: Math.tan(8 * Math.PI / 180), z: -c.dirZ })
+    expect(intoMouth).toBeGreaterThan(0)
+    for (const sun of [{ x: 0, y: 1, z: 0 }, { x: c.dirX, y: 0.3, z: c.dirZ }, { x: 0.6, y: 0.5, z: -0.6 }]) {
+      const share = cavernSunShare(data, c, sun)
+      expect(share >= 0 && share <= 1).toBe(true)
+    }
+  })
   it('is zero in front of the portal and on the open ground, and lights the floor inside', () => {
     const { data } = world('volcanic', 3, 1)
     const c = data.caverns![0]

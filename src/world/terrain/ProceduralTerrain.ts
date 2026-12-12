@@ -157,6 +157,8 @@ export class ProceduralTerrain implements Terrain {
   private followCamera: () => void = () => {}
   private skyMesh: AlienSkyMesh | null = null
   private sunLight: THREE.DirectionalLight | null = null
+  /** The sky's light (Environment.ts), read for the cave fill's estimate of light already there (#602). */
+  private skyHemi: THREE.HemisphereLight | null = null
   private readonly sunDirScratch = new THREE.Vector3(0.4, 0.5, 0.7)
 
   /**
@@ -270,6 +272,14 @@ export class ProceduralTerrain implements Terrain {
             else onGround.setRGB(0, 0, 0)
             const g = groundColour(this.data.settings.look, 'dust')
             this.caveRock.outsideGround.value.set(g[0], g[1], g[2])
+            this.caverns?.setSun(this.sunDirScratch)
+            if (!this.skyHemi || this.skyHemi.parent !== game.scene) {
+              this.skyHemi = null
+              for (const o of game.scene.children) if (o instanceof THREE.HemisphereLight) { this.skyHemi = o; break }
+            }
+            const sky = this.skyHemi
+            if (sky) this.caveRock.skyLight.value.set(sky.color.r * sky.intensity, sky.color.g * sky.intensity, sky.color.b * sky.intensity)
+            else this.caveRock.skyLight.value.set(0, 0, 0)
           }
         }
       }

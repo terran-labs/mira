@@ -20,12 +20,13 @@ export const caveBounce = defineParam({
  * both: the sunlit ground in front of the mouth first, then the rock. 0 is the rock's hue alone.
  */
 /**
- * Where the bounce gives way (#602 review): it fills a shortfall, so it fades out as the rock's own
- * light approaches this share of the sunlit open ground outside, with a soft knee from half of it.
- * A dark cave gets the full fill; a cave the sun already lights gets little or none.
+ * When the bounce gives way (#602 review): it makes up a shortfall, judged coarsely from the light
+ * a cavern's rock already gets (the sky's light times the baked cave value, plus the sun on the
+ * share of its floor the sun reaches, sunReach.ts), fading out as that nears this share of the
+ * sunlight on open ground. A dim cavern gets the full fill; a well-lit one little or none.
  */
 export const caveBounceKnee = defineParam({
-  id: 'light.caveBounceKnee', label: 'Cave bounce light: fades out as rock reaches this share of sunlit ground', group: 'Light', scope: 'client',
+  id: 'light.caveBounceKnee', label: 'Cave bounce light: gone once the cave gets this share of open sunlight', group: 'Light', scope: 'client',
   default: 0.5, min: 0.05, max: 1, step: 0.01,
 })
 

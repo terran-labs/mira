@@ -28,6 +28,7 @@ import type { CavernPlacement } from './cavernShape'
 import { type CavernVolume, buildCavernVolume } from './cavernVolume'
 import { terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
+import { cavernSunShare } from './sunReach'
 import { freezeMatrix } from '../../staticMatrix'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
@@ -176,6 +177,8 @@ export class Caverns implements System {
       stats.count++
     }
     this.stats = stats
+    this.sunY = -1
+    this.sunX = this.sunZ = 0
     this.lastSyncX = NaN
     this.lastSyncZ = NaN
     markStaticCurveTree(this.group)
@@ -299,6 +302,25 @@ export class Caverns implements System {
 
   update(): void {
     this.place()
+  }
+
+  private sunX = 0
+  private sunY = -1
+  private sunZ = 0
+
+  /**
+   * The sun's direction (#602, the cave fill): how much of each cavern's floor it lights, put on
+   * that cavern's meshes for rockMaterial.ts. Worked out again only once the sun has moved a
+   * quarter of a degree, so a stopped clock costs nothing and a running one a few rays a second.
+   */
+  setSun(dir: { x: number; y: number; z: number }): void {
+    if (dir.x * this.sunX + dir.y * this.sunY + dir.z * this.sunZ > 0.99999 && this.entries.length) return
+    this.sunX = dir.x; this.sunY = dir.y; this.sunZ = dir.z
+    const data = this.sampler.data
+    for (const entry of this.entries) {
+      const share = cavernSunShare(data, entry.placement, dir)
+      for (const level of entry.levels) { level.ground.userData.caveSunShare = share; level.rock.userData.caveSunShare = share }
+    }
   }
 
   dispose(): void {
