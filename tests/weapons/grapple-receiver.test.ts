@@ -148,4 +148,33 @@ describe('vehicle tow receivers', () => {
       expect(grapple.activeLength).toBeCloseTo(from.distanceTo(noseWorld(target, new THREE.Vector3())), 5)
     } finally { fixture.close() }
   })
+
+  // Bug caught: another player's cord tied to a vehicle's front, drawn and pulled at its rear
+  // receiver on this client, because the chosen end did not reach the receiving side (#579).
+  it('a relayed cord with e nose holds the target\'s front grapple point on a receiving client; without it, the receiver', ({ onTestFinished }) => {
+    for (const key of ['bungee.allowed', 'bungee.vehicles']) {
+      const before = params.get(key)!.value
+      onTestFinished(() => { params.set(key, before) })
+      params.set(key, true)
+    }
+    const fixture = setup('buggy', 'buggy', Math.PI)
+    const { owner, target, world } = fixture
+    // A third player's client: vehicle 1's cord reaches it only through the room.
+    const game = { world, camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), canvas: {}, time: 0, input: { state: { fire: false } } } as unknown as Game
+    const viewer = new Bungee(game, {
+      self: () => 3, vehicleOf: id => id === 1 ? owner : id === 2 ? target : undefined,
+      idOfBody: () => null, owns: () => false, lagOf: () => 0, wrapSize: () => 0, now: () => game.time,
+      inHand: () => false,
+    }, { addEventListener() {} } as unknown as Window)
+    try {
+      const anchorOf = () => {
+        const v = viewer as unknown as { cords: Map<number, unknown>; cordTargetPhysics(c: unknown, ref: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 | null }
+        return v.cordTargetPhysics(v.cords.get(1), towHitchWorld(owner, new THREE.Vector3()), new THREE.Vector3())!
+      }
+      viewer.applyRemote(1, { s: 'on', to: 2, e: 'nose', r: 14 })
+      expect(anchorOf().distanceTo(noseWorld(target, new THREE.Vector3()))).toBeLessThan(1e-6)
+      viewer.applyRemote(1, { s: 'on', to: 2, r: 14 })
+      expect(anchorOf().distanceTo(towHitchWorld(target, new THREE.Vector3()))).toBeLessThan(1e-6)
+    } finally { viewer.dispose(); fixture.close() }
+  })
 })
