@@ -1,7 +1,7 @@
 // The owner's atmosphere glow setting (sky.orbitGlow, #607, 12 December 2026): it must never change
 // the sky seen from the ground, must reach its value from the air shell's top up, and must not jump.
 import { describe, expect, it } from 'vitest'
-import { NIGHT_GLOW_BASE, nightGlowColour, orbitGlowScale } from '../../src/world/sky/planetaryAtmo'
+import { NIGHT_GLOW_BASE, PLANETSHINE_REF, airglowTint, nightGlowColour, orbitGlowScale, planetshineColour, planetshineWeight } from '../../src/world/sky/planetaryAtmo'
 
 const H = 720
 
@@ -28,18 +28,47 @@ describe('orbit glow scale', () => {
   })
 })
 
-describe('night-side glow colour', () => {
+describe('night-side glow (#607): airglow, starlight and planetshine', () => {
   const lum = (c: number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+  const earth = airglowTint([5.8e-6, 13.5e-6, 30.2e-6])
+  const rusty = airglowTint([19.9e-6, 13.6e-6, 5.75e-6])
+
+  it('takes its colour from the world\'s air: teal over an Earth-like air, warmer over a red one', () => {
+    expect(earth[1]).toBeGreaterThan(earth[0])
+    expect(earth[2]).toBeGreaterThan(earth[0])
+    expect(rusty[0] / rusty[2]).toBeGreaterThan(earth[0] / earth[2])
+    expect(lum(earth)).toBeCloseTo(1, 9)
+  })
+
   it('is nothing from the ground, at 0, or below a quarter of the shell', () => {
-    for (const alt of [1, 50, 0.25 * H]) expect(lum(nightGlowColour(2, 170, alt, H, [0, 0, 0]))).toBe(0)
-    expect(lum(nightGlowColour(0, 170, 5000, H, [0, 0, 0]))).toBe(0)
+    for (const alt of [1, 50, 0.25 * H]) expect(lum(nightGlowColour(2, -1, earth, alt, H, [0, 0, 0]))).toBe(0)
+    expect(lum(nightGlowColour(0, -1, earth, 5000, H, [0, 0, 0]))).toBe(0)
   })
-  it('has the strength as its brightness at any hue, from the shell top up', () => {
-    for (const hue of [0, 120, 170, 240, 359]) expect(lum(nightGlowColour(1.5, hue, 3000, H, [0, 0, 0]))).toBeCloseTo(1.5 * NIGHT_GLOW_BASE, 9)
+
+  it('has the strength as its brightness, whichever colour, from the shell top up', () => {
+    for (const hue of [-1, 0, 120, 240]) expect(lum(nightGlowColour(1.5, hue, earth, 3000, H, [0, 0, 0]))).toBeCloseTo(1.5 * NIGHT_GLOW_BASE, 9)
   })
-  it('changes colour with the hue', () => {
-    const a = nightGlowColour(1, 170, 3000, H, [0, 0, 0]), b = nightGlowColour(1, 20, 3000, H, [0, 0, 0])
-    expect(a[2] > a[0]).toBe(true)
-    expect(b[0] > b[2]).toBe(true)
+
+  it('follows the hue override when one is set', () => {
+    const red = nightGlowColour(1, 0, earth, 3000, H, [0, 0, 0])
+    expect(red[0]).toBeGreaterThan(red[2])
+  })
+
+  it('weighs a neighbour by its size, lit share and brightness, and caps at 1', () => {
+    const grey: [number, number, number] = [0.6, 0.6, 0.6]
+    expect(planetshineWeight(0, 1, grey)).toBe(0)
+    expect(planetshineWeight(0.05, 0, grey)).toBe(0)
+    expect(planetshineWeight(Math.sqrt(PLANETSHINE_REF / 0.6), 1, grey)).toBeCloseTo(1, 6)
+    expect(planetshineWeight(0.2, 1, grey)).toBe(1)
+    expect(planetshineWeight(0.02, 0.5, grey)).toBeLessThan(planetshineWeight(0.02, 1, grey))
+  })
+
+  it('adds planetshine in the neighbour\'s colour, scaled by its share, and none from the ground', () => {
+    const blue: [number, number, number] = [0.3, 0.5, 1]
+    const out = planetshineColour(1, 2, 0.5, blue, 3000, H, [0, 0, 0])
+    expect(lum(out)).toBeCloseTo(NIGHT_GLOW_BASE, 9)
+    expect(out[2]).toBeGreaterThan(out[0])
+    expect(lum(planetshineColour(1, 2, 0.5, blue, 10, H, [0, 0, 0]))).toBe(0)
+    expect(lum(planetshineColour(1, 0, 0.5, blue, 3000, H, [0, 0, 0]))).toBe(0)
   })
 })

@@ -99,10 +99,18 @@ export const skyNightGlow = defineParam<number>({
   id: 'sky.nightGlow', label: 'Night-side glow seen from high up (0 off)', group: 'Sky', scope: 'client',
   default: 0, betaDefault: 0.5, min: 0, max: 3, step: 0.05,
 })
-/** The night-side glow's colour, as a hue in degrees: 170 is a soft teal, apart from the day side's blue. */
+/**
+ * The night-side glow's airglow colour: -1 (the default) takes it from the world's own air (oxygen's green
+ * leaned toward the sky's colour, planetaryAtmo.ts airglowTint), 0 to 360 overrides it with that hue.
+ */
 export const skyNightGlowHue = defineParam<number>({
-  id: 'sky.nightGlowHue', label: 'Night-side glow colour (hue, degrees)', group: 'Sky', scope: 'client',
-  default: 170, min: 0, max: 360, step: 1,
+  id: 'sky.nightGlowHue', label: 'Night-side glow colour (hue in degrees; -1 from the world\'s air)', group: 'Sky', scope: 'client',
+  default: -1, min: -1, max: 360, step: 1,
+})
+/** How much light from neighbouring worlds and moons above the horizon adds to the night-side glow (planetshine). */
+export const skyNightGlowPlanetshine = defineParam<number>({
+  id: 'sky.nightGlowPlanetshine', label: 'Night-side glow: light from neighbouring worlds and moons', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 3, step: 0.05,
 })
 /**
  * Issue 607. From high over a small planet, the land near the limb is drawn eased toward the

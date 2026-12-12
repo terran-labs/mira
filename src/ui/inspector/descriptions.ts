@@ -69,6 +69,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'terrain.limbEase': 'How much the land near the planet\'s edge is rounded off when you see the whole planet from high up, so the outline is smooth instead of a ring of crags. 0 off, 1 full. Nothing changes near the ground or in physics.',
   'terrain.limbEaseStart': 'How far in from the planet\'s edge, in degrees round the planet, the rounding begins. Larger rounds more of the land you see at an angle; smaller keeps more of it but leaves more crags on the outline.',
   'sky.orbitGlow': 'How bright the planet\'s air glows when you are high up or in orbit. 1 is the normal look. The sky seen from the ground does not change.',
-  'sky.nightGlow': 'A faint glow in the air on the planet\'s night side, seen from high up or in orbit, strongest at the edge. 0 turns it off. The night sky from the ground does not change.',
-  'sky.nightGlowHue': 'The colour of the night-side glow, as a hue in degrees: 0 red, 60 yellow, 120 green, 170 teal, 240 blue, 300 purple.',
+  'sky.nightGlow': 'A faint glow in the air on the planet\'s night side, seen from high up or in orbit, strongest at the edge: the upper air\'s own glow, starlight scattered by the air, and light from neighbouring worlds. It fades into the day side\'s glow without a seam. 0 turns it off. The night sky from the ground does not change.',
+  'sky.nightGlowHue': 'The colour of the night-side glow. -1 takes it from the planet\'s own air: the faint green glow of the upper air, leaned toward the colour of its sky. 0 to 360 picks a hue instead: 0 red, 60 yellow, 120 green, 170 teal, 240 blue, 300 purple.',
+  'sky.nightGlowPlanetshine': 'How much light from neighbouring worlds and moons adds to the night-side glow. A big, brightly lit neighbour above the horizon brightens and tints its side of the planet\'s edge. 0 leaves only the air\'s own glow and starlight.',
 }

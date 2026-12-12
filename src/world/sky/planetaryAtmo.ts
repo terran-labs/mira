@@ -119,24 +119,76 @@ export function orbitGlowScale(glow: number, altitude: number, height: number): 
 
 /** Linear sky radiance of the night-side glow at strength 1, where a sight line grazes deep air. */
 export const NIGHT_GLOW_BASE = 0.004
+/** Oxygen's green airglow line, the colour the upper air of an Earth-like world gives off by itself. */
+const AIRGLOW_OXYGEN: RGB = [0.3, 1, 0.55]
+/** Starlight scattered by the air: faint and a neutral blue. Its share of the night glow. */
+const STARLIGHT: RGB = [0.62, 0.75, 1], STARLIGHT_SHARE = 0.3
+/** A neighbour this size (6 degrees across), fully lit and of middling brightness, gives planetshine 1. */
+export const PLANETSHINE_REF = Math.sin(3 * Math.PI / 180) ** 2 * 0.6
+
+const lumOf = (c: RGB) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+const toLum1 = (c: RGB, out: RGB): RGB => { const l = Math.max(1e-6, lumOf(c)); out[0] = c[0] / l; out[1] = c[1] / l; out[2] = c[2] / l; return out }
+
 /**
- * The night-side glow (the owner, 12 December 2026: "perhaps we could just have a bit of a glow, perhaps
- * a slightly different color on the night side of the planet"), into `out`: a hue at `hueDegrees`, at
- * `strength` times NIGHT_GLOW_BASE, faded in with the camera's height as orbitGlowScale is (0 below a
- * quarter of the shell), so the night sky from the ground is unchanged. AlienSkyMesh shapes it by the
- * sight line's air (strongest at the limb) and lets the sun's own scattered light outshine it.
+ * The airglow's colour for a world whose air scatters by `betaR` (Rayleigh, per channel): oxygen's green
+ * leaned toward the world's own sky colour, so an Earth-like air glows teal and a redder air warmer.
+ * Luminance 1.
  */
-export function nightGlowColour(strength: number, hueDegrees: number, altitude: number, height: number, out: RGB): RGB {
+export function airglowTint(betaR: ArrayLike<number>, out: RGB = [0, 0, 0]): RGB {
+  const top = Math.max(1e-12, betaR[0], betaR[1], betaR[2])
+  const sky: RGB = [betaR[0] / top, betaR[1] / top, betaR[2] / top]
+  const mixed: RGB = [AIRGLOW_OXYGEN[0] * 0.6 + sky[0] * 0.4, AIRGLOW_OXYGEN[1] * 0.6 + sky[1] * 0.4, AIRGLOW_OXYGEN[2] * 0.6 + sky[2] * 0.4]
+  return toLum1(mixed, out)
+}
+
+/** A hue in degrees at a gentle saturation, luminance 1: the owner's override of the airglow's colour. */
+function hueColour(hueDegrees: number, out: RGB): RGB {
+  const h = (((hueDegrees % 360) + 360) % 360) / 60, c = 0.55, x = c * (1 - Math.abs((h % 2) - 1)), m = 0.45 * (1 - c)
+  const [r, g, b] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x]
+  return toLum1([r + m, g + m, b + m], out)
+}
+
+/** The camera-height fade shared by the glow settings: 0 below a quarter of the shell, 1 from its top. */
+function highFade(altitude: number, height: number): number {
   const from = 0.25 * height, to = Math.max(from + 1, height)
   const t = Math.min(1, Math.max(0, (altitude - from) / (to - from)))
-  const k = Math.max(0, Number.isFinite(strength) ? strength : 0) * NIGHT_GLOW_BASE * t * t * (3 - 2 * t)
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * The night-side glow (the owner, 12 December 2026: "there's still atmosphere on the dark side and it's
+ * still being... illuminated by starlight slash bounce lights off planets"), into `out`. Two of its
+ * three sources, each luminance-weighted: the upper air's own airglow (its colour from `airTint`, the
+ * world's air, unless `hueDegrees` is 0 or more, the owner's override) and starlight scattered by the air
+ * (a neutral blue, STARLIGHT_SHARE of it). At `strength` times NIGHT_GLOW_BASE, faded in with the
+ * camera's height, so the night sky from the ground is unchanged. The third source, planetshine, is
+ * planetshineColour. AlienSkyMesh shapes all of it by the sight line's air (strongest at the limb) and
+ * lets the sun's own scattered light outshine it, so it hands over to the day glow without a seam.
+ */
+export function nightGlowColour(strength: number, hueDegrees: number, airTint: RGB, altitude: number, height: number, out: RGB): RGB {
+  const k = Math.max(0, Number.isFinite(strength) ? strength : 0) * NIGHT_GLOW_BASE * highFade(altitude, height)
   if (!(k > 0)) { out[0] = 0; out[1] = 0; out[2] = 0; return out }
-  // Hue at a fixed, gentle saturation, normalised to luminance 1 so the hue does not change the strength.
-  const h = (((hueDegrees % 360) + 360) % 360) / 60, c = 0.55, x = c * (1 - Math.abs((h % 2) - 1)), m = 1 - c
-  const [r, g, b] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x]
-  const R = r + m * 0.45, G = g + m * 0.45, B = b + m * 0.45
-  const lum = 0.2126 * R + 0.7152 * G + 0.0722 * B
-  out[0] = (R / lum) * k; out[1] = (G / lum) * k; out[2] = (B / lum) * k
+  const air: RGB = hueDegrees >= 0 ? hueColour(hueDegrees, [0, 0, 0]) : [airTint[0], airTint[1], airTint[2]]
+  const star = toLum1(STARLIGHT, [0, 0, 0])
+  for (let i = 0; i < 3; i++) out[i] = (air[i] * (1 - STARLIGHT_SHARE) + star[i] * STARLIGHT_SHARE) * k
+  return out
+}
+
+/** How much light a neighbouring world or moon throws on the air, 0 to 1: its apparent area, lit share and brightness. */
+export function planetshineWeight(sinRadius: number, phase: number, colour: RGB): number {
+  if (!(sinRadius > 0) || !(phase > 0)) return 0
+  return Math.min(1, (sinRadius * sinRadius * phase * lumOf(colour)) / PLANETSHINE_REF)
+}
+
+/**
+ * Planetshine on the night-side glow, into `out`: the brightest neighbour's colour (luminance 1) at
+ * `strength` times `share` (sky.nightGlowPlanetshine) times its weight, faded with height as the glow is.
+ */
+export function planetshineColour(strength: number, share: number, weight: number, colour: RGB, altitude: number, height: number, out: RGB): RGB {
+  const k = Math.max(0, strength) * Math.max(0, share) * Math.max(0, weight) * NIGHT_GLOW_BASE * highFade(altitude, height)
+  if (!(k > 0)) { out[0] = 0; out[1] = 0; out[2] = 0; return out }
+  toLum1(colour, out)
+  out[0] *= k; out[1] *= k; out[2] *= k
   return out
 }
 
@@ -155,6 +207,8 @@ export const atmoLive = {
   glow: 1,
   /** The night-side glow's colour now (nightGlowColour): added to the sky where its own light is dim. */
   nightGlow: [0, 0, 0] as RGB,
+  /** Planetshine on the night glow (planetshineColour), and the direction of the neighbour that throws it. */
+  planetshine: [0, 0, 0] as RGB, planetshineDir: [0, 1, 0] as RGB,
   /** The planet's own air, 0 to 1 (AtmoState.air). */
   planetAir: 1,
   /** limbSine for the camera. */

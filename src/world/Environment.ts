@@ -35,11 +35,11 @@ import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
-import { skyNightGlow, skyNightGlowHue, skyOrbitGlow } from '../../shared/previewParams'
+import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, nightGlowColour, orbitGlowScale, upperDaylightLift, upperDaylightStars, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, airglowTint, atmoLive, nightGlowColour, orbitGlowScale, planetshineColour, planetshineWeight, upperDaylightLift, upperDaylightStars, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
@@ -440,6 +440,8 @@ function capRGB(c: RGB, max: number): RGB {
 
 export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   const scene = game.scene
+  // Scratch for the night-side glow (#607): the brightest neighbour's colour, and the airglow's colour now.
+  const shineColour: [number, number, number] = [0, 0, 0], airglowNow: [number, number, number] = [0, 0, 0]
   const discPool = Array.from({ length: MAX_CELESTIAL_BODIES }, () => ({
     id: undefined as string | undefined, kind: undefined as CelestialKind | undefined,
     radius: 0, direction: [0, 0, 0] as Vec3,
@@ -875,6 +877,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     sky.celestialEnabled.value = Number(celestial)
     let brightest = 0
     let moonDirection: typeof sun | undefined
+    // The brightest neighbour for the night-side glow's planetshine (#607): its weight, colour and direction.
+    let shineWeight = 0
     if (celestial) {
       const bodies = surfaceSky(currentPlanet().id, now, hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun)
       celestialBodies.length = bodies.length
@@ -897,6 +901,12 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
         sky.syncCelestialMeta(i, body.id, body.spin ?? 0, atlasBudget)
         const strength = Math.min(1, body.orbitalRadius * body.orbitalRadius * 25) * body.phase * smoothstep(0, 0.18, bd[1])
         if (strength > brightest) { brightest = strength; moonDirection = bd }
+        const shine = planetshineWeight(Math.sin(body.radius), body.phase, [slot.color.value.x, slot.color.value.y, slot.color.value.z])
+        if (shine > shineWeight) {
+          shineWeight = shine
+          shineColour[0] = slot.color.value.x; shineColour[1] = slot.color.value.y; shineColour[2] = slot.color.value.z
+          atmoLive.planetshineDir[0] = bd[0]; atmoLive.planetshineDir[1] = bd[1]; atmoLive.planetshineDir[2] = bd[2]
+        }
       }
     } else {
       celestialBodies.length = 0
@@ -950,7 +960,9 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       // The owner's glow setting (sky.orbitGlow): the sky's drawn light from high up; 1 below a quarter of the shell.
       atmoLive.glow = orbitGlowScale(Number(skyOrbitGlow.value), altitude, atmoLive.height)
       // The owner's night-side glow (sky.nightGlow, sky.nightGlowHue): a faint airglow seen from high up.
-      nightGlowColour(Number(skyNightGlow.value), Number(skyNightGlowHue.value), altitude, atmoLive.height, atmoLive.nightGlow)
+      airglowTint(sky.betaR.value.toArray() as [number, number, number], airglowNow)
+      nightGlowColour(Number(skyNightGlow.value), Number(skyNightGlowHue.value), airglowNow, altitude, atmoLive.height, atmoLive.nightGlow)
+      planetshineColour(Number(skyNightGlow.value), Number(skyNightGlowPlanetshine.value), shineWeight, shineColour, altitude, atmoLive.height, atmoLive.planetshine)
       // The upper air's daylight hold (issue 556): the same lift for the shader's sky as for this copy.
       const daylight = atmo.daylight ??= { strength: 0, from: 0.2, to: 0.8 }
       daylight.strength = skyUpperDaylight.value; daylight.from = skyUpperDaylightFrom.value; daylight.to = skyUpperDaylightTo.value
