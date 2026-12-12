@@ -280,7 +280,8 @@ export class ProceduralTerrain implements Terrain {
             this.caveRock.outsideGround.value.set(g[0], g[1], g[2])
             this.caverns?.setSun(this.sunDirScratch)
           }
-          // The sky light both cave lights read (#602 fill, #644 mouth sky); nothing while both are off.
+          // The sky light the cave fill reads (#602), and the mouth's horizon colour for the cave's
+          // sky ambient (#644); nothing while both are off.
           if (this.caveRock && (caveBounce.value > 0 || caveMouthSky.value > 0)) {
             if (!this.skyHemi || this.skyHemi.parent !== game.scene) {
               this.skyHemi = null
