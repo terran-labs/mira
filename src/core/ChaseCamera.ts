@@ -940,6 +940,20 @@ export class ChaseCamera implements System {
     // Unclamped: every shot type holds its last keys past the end by itself, and a rig shot keeps
     // following its moving subject (its smoothing needs time to go on) instead of freezing.
     if (!path.sample(time, { terrain: this.terrain, player, alpha: blend }, pose)) return true // subject gone: hold the last pose
+    // On the player's copy of a wrapping world, as every cinematic pose is (writeCinematicPose,
+    // issue 637): keepSeam keeps every other vehicle at its image nearest the player, so a path
+    // keyed in world coordinates more than half a tile from the player would film a copy without
+    // the bots its scene placed. The pose is written fresh each frame with no easing, so moving it
+    // by whole tiles is a cut onto identical ground; a seam shift moves the path and the player
+    // alike (path.shift) and leaves this offset unchanged. Same limit: a vehicle right beside the
+    // half-tile line can be on the other copy while the camera stands at it.
+    const size = this.terrain.wrapSize
+    if (size && size > 0 && player) {
+      const here = player.body.translation()
+      const ox = nearestImage(pose.position.x, here.x, size) - pose.position.x
+      const oz = nearestImage(pose.position.z, here.z, size) - pose.position.z
+      if (ox || oz) { pose.position.x += ox; pose.position.z += oz; pose.target.x += ox; pose.target.z += oz }
+    }
     const camera = this.game.camera
     this.restoreVisibility()
     camera.userData.firstPerson = false

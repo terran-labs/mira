@@ -106,4 +106,22 @@ describe('a cinematic pose and the vehicles placed beside it share one copy of a
     params.set('camera.mode', 0)
     chase.dispose()
   })
+
+  // The film tool's scripted camera (ChaseCamera.playPath, cinema tools) writes its pose each frame
+  // without going through writeCinematicPose. Take 20e on 590b3f3a4 kept the camera at z 936.
+  it('films a scripted free path on the player\'s copy: take 20e\'s camera lands beside its buggies', async () => {
+    const camera = new PerspectiveCamera(60)
+    const game = { camera, canvas: new EventTarget(), input: { suspended: false }, time: 0 } as unknown as Game
+    const terrain = { size: SIZE, wrapSize: SIZE, heightAt: () => 0, liquidHeightAt: () => 0, normalAt: (_x: number, _z: number, out: Vector3) => out.set(0, 1, 0), spawnPoint: () => ({ position: new Vector3(), heading: 0 }), dispose() {} } as unknown as Terrain
+    const chase = new ChaseCamera(game, terrain)
+    const player = { x: 313.8, z: -224.2 }
+    ;(chase as unknown as { vehicle: unknown }).vehicle = { kind: 'buggy', body: { isValid: () => true, translation: () => ({ x: player.x, y: 15, z: player.z }) } }
+    await chase.playPath({ type: 'free', safety: false, keys: [{ t: 0, position: [270.5, 6, 936], target: [272.6, -1, 975] }, { t: 3, position: [270.5, 6, 936], target: [272.6, -1, 975] }] })
+    chase.update(1 / 60, 1)
+    const bot = kept(277.5, 945.1, player)
+    expect(camera.position.z).toBeCloseTo(936 - SIZE, 3)
+    expect(Math.abs(camera.position.z - bot.z)).toBeLessThan(20)
+    expect(Math.abs(camera.position.x - bot.x)).toBeLessThan(20)
+    chase.dispose()
+  })
 })
