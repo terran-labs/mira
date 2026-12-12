@@ -1,0 +1,128 @@
+{
+  "name": "w50-21s-buggy-flowers-close-meadow",
+  "about": "Flowers 21s (coordinator: one more attempt at the close's meadow, daylight): one buggy crosses the frame left to right through 26l's flower patch on a gentle curve toward the lens at 2.2 m/s; the camera 9 m off its path, 0.5 m up, 20 mm, panning gently on a 2 m dolly, its look above the buggy so sky and the cliff massif fill the top; 26l's bearing keeps the ramp out. timeOfDay 19.8 (local about 15:00), sun behind the lens; cover.swishRise 9 for the spring-back. 3 s lead.",
+  "channel": "beta",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 1,
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0,
+      "world.spaceBases": 0,
+      "cover.swishRise": 9
+    }
+  },
+  "timeOfDay": 19.8,
+  "dayLength": 0,
+  "resolution": "1920x1080",
+  "fps": 24,
+  "duration": 8.0,
+  "preroll": 3.5,
+  "lead": 3.0,
+  "quality": 5,
+  "motionBlur": false,
+  "camera": {
+    "type": "rig",
+    "path": [
+      [
+        -418.54455871644114,
+        17.4,
+        -510.5188360276167
+      ],
+      [
+        -417.4643647210439,
+        17.4,
+        -509.4780762415432
+      ]
+    ],
+    "along": {
+      "keys": [
+        [
+          0,
+          0
+        ],
+        [
+          11.0,
+          1
+        ]
+      ],
+      "start": "moving",
+      "end": "moving"
+    },
+    "look": {
+      "subject": 0,
+      "smooth": 0.8,
+      "aim": [
+        0,
+        2.2,
+        0
+      ]
+    },
+    "focal": 20,
+    "safety": {
+      "ground": true,
+      "liquid": true,
+      "clearance": 0.3
+    }
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 13.0,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            -417.77,
+            -522.27
+          ],
+          "face": [
+            -413.02,
+            -517.69
+          ],
+          "speed": 2.2
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 2.2,
+        "points": [
+          [
+            -413.02,
+            -517.69
+          ],
+          [
+            -410.13,
+            -514.35
+          ],
+          [
+            -407.24,
+            -511.01
+          ],
+          [
+            -404.35,
+            -507.67
+          ],
+          [
+            -401.39,
+            -504.4
+          ],
+          [
+            -395.97,
+            -498.49
+          ]
+        ]
+      }
+    ]
+  }
+}
