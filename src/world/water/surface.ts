@@ -717,7 +717,7 @@ fn waterCrestLightF16(
 const FOAM_LIN = new THREE.Color(FOAM)
 const waterBodyLiftedF16 = wgslFn(`
 fn waterBodyLiftedF16(
-  path : f32, isRiver : f32, settle : f32, opticalOn : f32,
+  path : f32, opticalOn : f32,
   shallowCol : vec3<f32>, deepCol : vec3<f32>, bodyRates : vec3<f32>,
   crestN : f32, visual : f32, scatter : f32, foam : f32
 ) -> vec3<f32> {
@@ -726,13 +726,7 @@ fn waterBodyLiftedF16(
   let h1 = t1 * t1 * (3.0h - t1 * 2.0h);
   let t2 = clamp((p - 9.0h) * ${(1 / 21).toFixed(6)}h, 0.0h, 1.0h);
   let h2 = t2 * t2 * (3.0h - t2 * 2.0h);
-  let lagoon = h1 * ${LAGOON_BAND.toFixed(4)}h + h2 * ${(1 - LAGOON_BAND).toFixed(4)}h;
-  var grade = lagoon;
-  if (isRiver > 0.5) {
-    let tr = clamp((p - 0.3h) * ${(1 / 8.7).toFixed(6)}h, 0.0h, 1.0h);
-    let hr = tr * tr * (3.0h - tr * 2.0h);
-    grade = mix(hr, lagoon, f16(settle));
-  }
+  let grade = h1 * ${LAGOON_BAND.toFixed(4)}h + h2 * ${(1 - LAGOON_BAND).toFixed(4)}h;
   let sh = vec3<f16>(shallowCol);
   let dp = vec3<f16>(deepCol);
   var body = dp;
@@ -1461,15 +1455,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const crestN = crest.mul(invAmpTotal).add(crestFar).mul(shoalHere).add(surfFrag.z.mul(1.15)).toVar()
   // What the water itself sends back: the shallow tint where little of it lies along the
   // sight line, the deep colour once the line has crossed about a clarity's worth.
-  // A river is a few metres deep at most: it darkens over its own depths, so its pools read deep.
-  // The sea grades as a lagoon does: the shallow colour holds over the first few metres (with the
-  // bed showing through, from the opacity), eases to a band between the planet's two colours, and
-  // drops to the deep colour past the shelf. Both colours are the planet's own, so a murky world
-  // stays murky. A river keeps its short ramp.
+  // The same shallow-to-deep palette applies wherever this water flows or collects.
   const grazingHere = bentGrazing(p, cameraPosition).toVar()
   const path = waterPath(depth, grazingHere).toVar()
-  const lagoon = hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))
-  const grade = select(uIsRiver, mix(hermite(path, 0.3, 1 / 8.7), lagoon, settle), lagoon)
+  const grade = hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))
   // Water's optics (issue 442, opticalLook.ts): one switch for the crest light, the body's colour
   // with depth and the bed's colour loss. 0 with water.opticalLook off.
   const opticalOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (waterOpticalLook.value > 0.5 ? 1 : 0))
@@ -1648,7 +1637,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     if (useShaderF16(builder)) {
       enableF16(builder)
       return waterBodyLiftedF16({
-        path, isRiver: waterModeU.y, settle, opticalOn,
+        path, opticalOn,
         shallowCol: shallowColour, deepCol: deepColour, bodyRates,
         crestN, visual, scatter, foam,
       })
