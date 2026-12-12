@@ -79,10 +79,9 @@ export interface AirTerms {
   /** The fog banks' share and colour. */
   bank: number
   bankColor: [number, number, number]
-  /** The open-water horizon melt's weight (0 off), the colour it melts toward, and Balanced A's sky blend. */
+  /** The open-water horizon melt's weight (0 off) and the colour it melts toward. */
   melt?: number
   meltTarget?: [number, number, number]
-  skyBlend?: number
 }
 
 /** airAt on the CPU: the same composition, step for step. */
@@ -94,8 +93,7 @@ export function composeAirCpu(t: AirTerms): { transmit: [number, number, number]
     const m = t.melt ?? 0, hF = t.hazeFactor[i], target = t.meltTarget?.[i] ?? t.hazeColor[i]
     T = T + (1 - hF - T) * m; S = S + (target * hF - S) * m
     T *= 1 - t.veil; S = S + (t.skyHorizon[i] - S) * t.veil
-    const bank = t.bank * (1 - m * (t.skyBlend ?? 0))
-    T *= 1 - bank; S = S + (t.bankColor[i] - S) * bank
+    T *= 1 - t.bank; S = S + (t.bankColor[i] - S) * t.bank
     transmit[i] = T; inscatter[i] = S
   }
   return { transmit, inscatter }

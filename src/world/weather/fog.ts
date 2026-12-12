@@ -957,10 +957,11 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           inscatter.assign(mix(inscatter, L.skyHorizonColor, veil))
         })
       })
+      // A fog bank lying across a shore reads the same on land and water, at the horizon too. (Easing it
+      // out under the melt, as the old sea path did, left a dark band along the waterline, #631.)
       if (L.hasBanks) {
-        const bank = L.bankFactor.mul(float(1).sub(melt.mul(horizonWaterUniform.z)))
-        transmit.mulAssign(float(1).sub(bank))
-        inscatter.assign(mix(inscatter, L.bankColor, bank))
+        transmit.mulAssign(float(1).sub(L.bankFactor))
+        inscatter.assign(mix(inscatter, L.bankColor, L.bankFactor))
       }
     }
     return { transmit, inscatter }

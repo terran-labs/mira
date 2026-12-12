@@ -101,7 +101,7 @@ describe('the horizon melt only adds air (#631)', () => {
       const base = {
         hazeFactor: [rnd(), rnd(), rnd()] as [number, number, number], hazeColor: [0.6, 0.6, 0.65] as [number, number, number], lowDamp: 0.35,
         veil: rnd() * 0.72, skyHorizon: [0.8, 0.8, 0.85] as [number, number, number], bank: rnd() * 0.5, bankColor: [0.7, 0.7, 0.7] as [number, number, number],
-        meltTarget: [0.8, 0.8, 0.85] as [number, number, number], skyBlend: 1,
+        meltTarget: [0.8, 0.8, 0.85] as [number, number, number]
       }
       const without = composeAirCpu({ ...base, melt: 0 })
       const melted = composeAirCpu({ ...base, melt: rnd(), bank: 0 })
@@ -112,5 +112,17 @@ describe('the horizon melt only adds air (#631)', () => {
       }
       expect(without.transmit.every((v) => v >= 0 && v <= 1)).toBe(true)
     }
+  })
+})
+
+describe('fog banks under the horizon melt (#631)', () => {
+  it('lay the same bank over what stands at the waterline, melted or not', async () => {
+    const { composeAirCpu } = await import('../../src/world/weather/atmosphere')
+    // Easing the bank out under the melt left a dark band along the island's waterline.
+    const t = { hazeFactor: [0.3, 0.3, 0.3] as [number, number, number], hazeColor: [0.5, 0.5, 0.55] as [number, number, number], lowDamp: 0.35,
+      veil: 0.1, skyHorizon: [0.7, 0.7, 0.75] as [number, number, number], bank: 0.4, bankColor: [0.8, 0.8, 0.8] as [number, number, number],
+      meltTarget: [0.7, 0.7, 0.75] as [number, number, number] }
+    const noBank = (m: number) => composeAirCpu({ ...t, bank: 0, melt: m }), withBank = (m: number) => composeAirCpu({ ...t, melt: m })
+    for (const m of [0, 0.5, 1]) for (let i = 0; i < 3; i++) expect(withBank(m).transmit[i] / noBank(m).transmit[i]).toBeCloseTo(1 - t.bank, 12)
   })
 })
