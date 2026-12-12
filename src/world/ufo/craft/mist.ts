@@ -1,26 +1,38 @@
 /**
- * Hull mist (#630): cold mist gathering on a craft's crest, creeping over and down its hull
- * and falling from its lower edge as a slow curtain that spreads and thins.
+ * Hull mist (#630), in three looks for the owner to choose between (`ufo.mistLook`):
  *
- * It reads only `HullEnvelope`, so it works on any craft (and on anything else that can
- * describe itself as stacked sections). Each puff is a soft sprite whose density is noise
- * shaped and fades to nothing well inside its quad: no edge, no disc, no sticker. Puffs are
- * stepped on the CPU (a few hundred, a few microseconds) and drawn in one instanced draw.
+ * 1. Pouring sheet: a thin sheet that clings to the hull, slides slowly outward and downhill
+ *    over it and pours off its widest edge in long slow curtains that thin as they fall.
+ * 2. Cloud shelf: a layered shelf of low cloud the craft stands in, banked around the hull's
+ *    lower part and drifting slowly round it.
+ * 3. Faint breath: a barely there veil around the whole hull that shows only when you look
+ *    towards the light through it, the way breath shows against a low sun.
  *
- * The flow: mist is heavier than air, so a puff on the hull slides outward and downhill,
- * held on the surface by the envelope's top at its radius; past the widest point it lets go
- * and falls, slowing to a drift, and spreads out below the craft.
+ * It reads only `HullEnvelope`, so it works on any craft. Each puff is a soft sprite, wider or
+ * taller as its look needs, whose density is a gaussian broken gently by slow broad noise and
+ * reaches nothing well inside its quad: no edge, no disc, no outline (ART-STYLE section 7).
+ * Puffs are many, large against the hull and faint each, so together they read as one body of
+ * mist. They are stepped on the main thread and drawn in one instanced draw; switching look
+ * reseeds them and builds nothing.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, clamp, color, dot, exp, float, mx_fractal_noise_float, time, uv, vec2, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, clamp, color, dot, exp, float, mix, mx_fractal_noise_float, positionWorld, pow, time, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { archRng } from '../../architecture/grammar'
-import { envelopeRadiusAt } from './build'
 import { ufoParams } from './params'
 import type { HullEnvelope } from './types'
 
-const POOL = 640
+const POOL = 760
 
-interface Puff { x: number; y: number; z: number; dx: number; dz: number; vy: number; age: number; life: number; size: number; alive: boolean; seed: number }
+/** Where the key light comes from in the lab's scenes; `HullMist.setSun` changes it. */
+const sun = uniform(new THREE.Vector3(-3, 2.2, 1.4).normalize())
+
+interface Puff {
+  x: number; y: number; z: number
+  dx: number; dz: number; vy: number; spin: number
+  age: number; life: number
+  sx: number; sy: number; alpha: number
+  alive: boolean; seed: number
+}
 
 let material: THREE.SpriteNodeMaterial | undefined
 function mistMaterial(): THREE.SpriteNodeMaterial {
@@ -29,20 +41,31 @@ function mistMaterial(): THREE.SpriteNodeMaterial {
   const a = attribute('aMist', 'vec4')
   const s = attribute('aMistLife', 'vec4')
   m.positionNode = a.xyz
-  m.scaleNode = vec2(a.w, a.w)
-  m.rotationNode = s.y.mul(6.28).add(time.mul(0.02))
+  m.scaleNode = vec2(a.w, s.w)
+  m.rotationNode = float(0)
+  // How much this mist shows only against the light: 1 for the breath look, read per object.
+  const breath = uniform(0).onObjectUpdate(({ object }) => (object?.userData?.mistBreath as number | undefined) ?? 0)
   const q = uv().mul(2).sub(1)
   const life = s.x.toVarying('vMistLife')
   const seed = s.y.toVarying('vMistSeed')
-  // Wide, low-contrast wisps: a gaussian body broken gently by slow low-frequency noise, so
-  // neighbouring puffs melt into one sheet instead of reading as separate balls.
-  const density = mx_fractal_noise_float(vec3(q.mul(0.7), seed.mul(17).add(time.mul(0.02))), 2, 2, 0.5).mul(0.5).add(0.55)
+  const lit = s.z.toVarying('vMistLight')
+  const density = mx_fractal_noise_float(vec3(q.mul(0.75), seed.mul(17).add(time.mul(0.015))), 2, 2, 0.5).mul(0.5).add(0.6)
   const body = exp(dot(q, q).mul(-3.2)).sub(0.0408).max(0)
-  m.colorNode = color(0xe4e9ec).mul(float(0.9).add(s.z.toVarying('vMistLight').mul(0.14)))
-  m.opacityNode = clamp(body.mul(density).mul(density), 0, 1).mul(life).mul(ufoParams.mistOpacity.uniform)
+  // Forward scattering: brightest looking towards the light through the mist.
+  const toward = positionWorld.sub(cameraPosition).normalize()
+  const phase = pow(clamp(dot(toward, sun), 0, 1), float(5)).mul(1.6).add(0.06)
+  const shade = mix(color(0x9fa8b0), color(0xeef0f1), lit)
+  const glow = color(0xfff0dc).mul(phase.mul(breath))
+  m.colorNode = shade.add(glow)
+  m.opacityNode = clamp(body.mul(density).mul(density), 0, 1).mul(life).mul(ufoParams.mistOpacity.uniform).mul(mix(float(1), phase, breath))
   m.name = 'ufo-hull-mist'
   material = m
   return m
+}
+
+/** Radius of one envelope section along a horizontal direction (ux, uz unit). */
+function sectionRadius(sec: { rx: number; rz: number }, ux: number, uz: number): number {
+  return sec.rx > 0 && sec.rz > 0 ? 1 / Math.sqrt((ux / sec.rx) ** 2 + (uz / sec.rz) ** 2) : 0
 }
 
 export class HullMist {
@@ -54,6 +77,7 @@ export class HullMist {
   private readonly rng: () => number
   private readonly height: number
   private readonly maxR: number
+  private look = 0
   private spawn = 0
 
   constructor(private readonly env: HullEnvelope, seed = 1) {
@@ -68,75 +92,157 @@ export class HullMist {
     this.geometry.setAttribute('aMist', new THREE.InstancedBufferAttribute(this.a, 4).setUsage(THREE.DynamicDrawUsage))
     this.geometry.setAttribute('aMistLife', new THREE.InstancedBufferAttribute(this.s, 4).setUsage(THREE.DynamicDrawUsage))
     this.geometry.instanceCount = 0
-    for (let i = 0; i < POOL; i++) this.puffs.push({ x: 0, y: 0, z: 0, dx: 1, dz: 0, vy: 0, age: 0, life: 1, size: 1, alive: false, seed: this.rng() })
+    for (let i = 0; i < POOL; i++) this.puffs.push({ x: 0, y: 0, z: 0, dx: 1, dz: 0, vy: 0, spin: 0, age: 0, life: 1, sx: 1, sy: 1, alpha: 1, alive: false, seed: this.rng() })
     this.mesh = new THREE.Mesh(this.geometry, mistMaterial())
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 5
     this.mesh.name = 'ufo-hull-mist'
-    // Start part way through so the first frame already shows a settled flow.
-    for (let i = 0; i < 240; i++) this.update(1 / 4)
+    this.reset(this.currentLook())
   }
 
-  /** Highest point of the hull's upper surface at horizontal distance r in direction (dx, dz). */
-  private topAt(r: number, dx: number, dz: number): number {
+  /** Point the forward scattering at a scene's key light (a direction towards the light). */
+  static setSun(direction: THREE.Vector3): void { sun.value.copy(direction).normalize() }
+
+  private currentLook(): 1 | 2 | 3 {
+    const v = Math.round(ufoParams.mistLook.param.value)
+    return v === 2 ? 2 : v === 3 ? 3 : 1
+  }
+
+  /** Highest point of the hull's upper surface at horizontal distance r, along (ux, uz). */
+  private topAt(r: number, ux: number, uz: number): number {
     const sec = this.env.sections
-    for (let k = sec.length - 1; k >= 0; k--) {
-      if (envelopeRadiusAt(this.env, sec[k].y - 1e-6, dx, dz) >= r) return sec[k].y
-    }
+    for (let k = sec.length - 1; k >= 0; k--) if (sectionRadius(sec[k], ux, uz) >= r) return sec[k].y
     return -Infinity
   }
 
-  update(dt: number): void {
-    const H = this.height, rng = this.rng
+  /** Hull radius at height y along (ux, uz), interpolated between sections. */
+  private radiusAt(y: number, ux: number, uz: number): number {
+    const sec = this.env.sections
+    if (y <= sec[0].y || y >= sec[sec.length - 1].y) return 0
+    let i = 1
+    while (i < sec.length - 1 && sec[i].y < y) i++
+    const f = (y - sec[i - 1].y) / Math.max(1e-9, sec[i].y - sec[i - 1].y)
+    return sectionRadius(sec[i - 1], ux, uz) * (1 - f) + sectionRadius(sec[i], ux, uz) * f
+  }
+
+  /** Reseed every puff for a look. Shelf and breath start already settled; the sheet pre-rolls. */
+  private reset(look: 1 | 2 | 3): void {
+    this.look = look
+    this.mesh.userData.mistBreath = look === 3 ? 1 : 0
+    for (const p of this.puffs) p.alive = false
+    this.spawn = 0
+    if (look === 1) for (let i = 0; i < 70; i++) this.step(0.9)
+    else for (const p of this.puffs.slice(0, look === 2 ? 300 : 170)) this.born(p, true)
+    this.write()
+  }
+
+  /** Start a puff for the current look. `settled` places it part way through its life. */
+  private born(p: Puff, settled = false): void {
+    const H = this.height, rng = this.rng, env = this.env
+    const a = rng() * Math.PI * 2
+    const ux = Math.cos(a), uz = Math.sin(a)
+    p.alive = true; p.age = 0; p.vy = 0; p.dx = ux; p.dz = uz
+    if (this.look === 1) {
+      // From the crest: a thin flat sheet that will follow the hull down.
+      const c = env.crest[Math.floor(rng() * env.crest.length)]
+      const r0 = Math.hypot(c[0], c[2]) + rng() * H * 0.04
+      if (Math.hypot(c[0], c[2]) > H * 0.02) { const b = Math.atan2(c[2], c[0]) + (rng() - 0.5) * 1.4; p.dx = Math.cos(b); p.dz = Math.sin(b) }
+      p.x = p.dx * r0; p.y = c[1]; p.z = p.dz * r0
+      p.life = 55 + rng() * 35
+      p.sx = H * (0.16 + rng() * 0.1); p.sy = H * 0.05
+      p.alpha = 0.55
+      p.spin = 0
+    } else if (this.look === 2) {
+      // A shelf: three loose layers round the hull's lower part, standing off its surface.
+      const layer = Math.floor(rng() * 3)
+      const y = env.bottomY + H * (0.06 + layer * 0.13 + (rng() - 0.5) * 0.08)
+      const r = Math.max(this.radiusAt(y, ux, uz), H * 0.05) + H * (0.06 + rng() * 0.5)
+      p.x = ux * r; p.y = y; p.z = uz * r
+      p.life = 80 + rng() * 60
+      p.sx = H * (0.38 + rng() * 0.3); p.sy = H * (0.07 + rng() * 0.05)
+      p.alpha = 0.5
+      p.spin = (rng() < 0.5 ? -1 : 1) * (0.006 + rng() * 0.008)
+    } else {
+      // Breath: large faint puffs over the whole hull, just off its surface.
+      const y = env.bottomY + H * (rng() * 1.1 - 0.05)
+      const r = this.radiusAt(y, ux, uz) + H * (0.04 + rng() * 0.16)
+      p.x = ux * r; p.y = y; p.z = uz * r
+      p.life = 60 + rng() * 40
+      p.sx = H * (0.35 + rng() * 0.25); p.sy = p.sx * 0.8
+      p.alpha = 0.7
+      p.spin = (rng() - 0.5) * 0.006
+    }
+    if (settled) p.age = rng() * p.life
+  }
+
+  private step(dt: number): void {
+    const H = this.height
     const rate = ufoParams.mistRate.param.value
     const fall = ufoParams.mistFall.param.value
-    // Speeds scale with the hull so a two kilometre shell pours as slowly as it should look.
-    const creep = H * 0.018 * fall, drop = H * 0.03 * fall
-    this.spawn += dt * rate * 30
+    const creep = H * 0.011 * fall, drop = H * 0.022 * fall
+    if (this.look === 1) this.spawn += dt * rate * 9
     for (const p of this.puffs) {
       if (!p.alive) {
-        if (this.spawn < 1) continue
-        this.spawn -= 1
-        const c = this.env.crest[Math.floor(rng() * this.env.crest.length)]
-        let dx = c[0], dz = c[2]
-        if (Math.hypot(dx, dz) < H * 0.02) { const a = rng() * Math.PI * 2; dx = Math.cos(a); dz = Math.sin(a) }
-        else { const a = Math.atan2(dz, dx) + (rng() - 0.5) * 1.6; dx = Math.cos(a); dz = Math.sin(a) }
-        const r0 = Math.hypot(c[0], c[2]) + rng() * H * 0.03
-        Object.assign(p, { x: dx * r0, y: c[1] + H * 0.01, z: dz * r0, dx, dz, vy: 0, age: 0, life: 22 + rng() * 18, size: H * (0.09 + rng() * 0.07), alive: true })
+        if (this.look === 1) { if (this.spawn >= 1) { this.spawn -= 1; this.born(p) } }
+        else if (rate > 0 && this.rng() < dt * 0.02 * rate) this.born(p)
         continue
       }
       p.age += dt
-      const r = Math.hypot(p.x, p.z)
-      const surface = this.topAt(r, p.dx, p.dz)
-      const lift = p.size * 0.18
-      let out = creep * (0.6 + p.seed * 0.8)
-      if (p.y > surface + lift + 1e-6 || surface === -Infinity) {
-        // Free of the hull: fall, slowing to a drift, and spread once below it.
-        p.vy = Math.max(-drop, p.vy - drop * 0.6 * dt)
-        if (p.y < this.env.bottomY) { p.vy *= 1 - 0.35 * dt; out *= 1.4 } else out *= 0.25
-        p.y += p.vy * dt
-        if (surface !== -Infinity) p.y = Math.max(p.y, surface + lift)
+      if (this.look === 1) {
+        const r = Math.hypot(p.x, p.z)
+        const surface = this.topAt(r, p.dx, p.dz)
+        const hold = p.sy * 0.35
+        let out = creep * (0.6 + p.seed * 0.7)
+        if (surface === -Infinity || p.y > surface + hold + 1e-6) {
+          // Over the edge: fall slowly as a curtain, stretching downward, barely moving out.
+          p.vy = Math.max(-drop, p.vy - drop * 0.35 * dt)
+          p.y += p.vy * dt
+          if (surface !== -Infinity) p.y = Math.max(p.y, surface + hold)
+          out *= p.y < this.env.bottomY ? 0.5 : 0.12
+          p.sy = Math.min(H * 0.32, p.sy + H * 0.012 * dt)
+          p.sx = Math.max(H * 0.07, p.sx - H * 0.002 * dt)
+        } else {
+          p.y = surface + hold
+          p.vy = 0
+        }
+        const nr = r + out * dt
+        p.x = p.dx * nr; p.z = p.dz * nr
+        if (p.age > p.life || p.y < this.env.bottomY - H * 1.1 || nr > this.maxR * 2.5) p.alive = false
       } else {
-        p.y = surface + lift
-        p.vy = 0
+        // Shelf and breath drift slowly round the hull; breath also rises a little.
+        const c = Math.cos(p.spin * dt), sn = Math.sin(p.spin * dt)
+        const x = p.x * c - p.z * sn, z = p.x * sn + p.z * c
+        p.x = x; p.z = z
+        if (this.look === 3) p.y += H * 0.002 * dt
+        if (p.age > p.life) this.born(p)
       }
-      const nr = r + out * dt
-      p.x = p.dx * nr; p.z = p.dz * nr
-      p.size += dt * H * 0.004
-      if (p.age > p.life || p.y < this.env.bottomY - H * 0.9 || nr > this.maxR * 3) p.alive = false
     }
+  }
+
+  private write(): void {
+    const H = this.height
     let n = 0
     for (const p of this.puffs) {
       if (!p.alive) continue
       const t = p.age / p.life
-      const alpha = Math.min(1, t / 0.12) * Math.min(1, (1 - t) / 0.35)
-      this.a[n * 4] = p.x; this.a[n * 4 + 1] = p.y; this.a[n * 4 + 2] = p.z; this.a[n * 4 + 3] = p.size
-      this.s[n * 4] = Math.max(0, alpha); this.s[n * 4 + 1] = p.seed; this.s[n * 4 + 2] = Math.min(1, Math.max(0, (p.y - this.env.bottomY) / H)); this.s[n * 4 + 3] = 0
+      const fade = Math.max(0, Math.min(1, t / 0.15) * Math.min(1, (1 - t) / 0.3))
+      this.a[n * 4] = p.x; this.a[n * 4 + 1] = p.y; this.a[n * 4 + 2] = p.z; this.a[n * 4 + 3] = p.sx
+      this.s[n * 4] = fade * p.alpha
+      this.s[n * 4 + 1] = p.seed
+      this.s[n * 4 + 2] = Math.min(1, Math.max(0, (p.y - this.env.bottomY) / H * 0.8 + 0.25))
+      this.s[n * 4 + 3] = p.sy
       n++
     }
     this.geometry.instanceCount = n
     ;(this.geometry.getAttribute('aMist') as THREE.InstancedBufferAttribute).needsUpdate = true
     ;(this.geometry.getAttribute('aMistLife') as THREE.InstancedBufferAttribute).needsUpdate = true
+  }
+
+  update(dt: number): void {
+    const look = this.currentLook()
+    if (look !== this.look) this.reset(look)
+    this.step(dt)
+    this.write()
   }
 
   dispose(): void {

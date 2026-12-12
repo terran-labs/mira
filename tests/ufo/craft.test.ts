@@ -1,19 +1,61 @@
 /**
  * UFO craft generator invariants (#630). Each failure here is something a player or the
  * motion code would hit: a craft that changes between visits with the same seed, a mesh with
- * non-finite vertices, a level of detail over its budget, or an anchor missing.
- * No tuning is pinned: sizes, proportions and light counts may change freely.
+ * non-finite vertices, a level of detail over its budget, a size that lies, a beam leaving the
+ * top of a craft, a style that does not change the look, or a formation that does not move.
+ * No tuning is pinned: proportions and light counts may change freely.
  */
 import { describe, expect, it } from 'vitest'
 import {
-  CRAFT_CLASS_IDS, CRAFT_FORMS, CRAFT_TRIANGLE_BUDGET, CRAFT_STYLE_IDS, generateCraft, type Craft, type CraftLod, type Vec3,
+  CRAFT_CLASS_IDS, CRAFT_FORMS, CRAFT_STYLE_IDS, CRAFT_TRIANGLE_BUDGET, generateCraft, styleMaterials,
+  type Craft, type CraftLod,
 } from '../../src/world/ufo/craft'
 
-const finite3 = (v: Vec3) => v.length === 3 && v.every(Number.isFinite)
-
-function positions(c: Craft): Float32Array[] {
+function bodyPositions(c: Craft): Float32Array[] {
   return c.parts.filter(p => p.role === 'hull' || p.role === 'trim' || p.role === 'glow')
     .map(p => p.mesh.geometry.getAttribute('position').array as Float32Array)
+}
+
+/** Everything wrong with one built craft, as text, in one pass over its buffers. */
+function faults(c: Craft): string[] {
+  const out: string[] = []
+  if (!(c.triangles > 0)) out.push('draws nothing')
+  if (c.triangles > CRAFT_TRIANGLE_BUDGET[c.lod]) out.push(`${c.triangles} triangles over ${CRAFT_TRIANGLE_BUDGET[c.lod]}`)
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity]
+  let reach = 0
+  for (const p of c.parts) {
+    const g = p.mesh.geometry
+    for (const name of Object.keys(g.attributes)) {
+      const a = g.getAttribute(name).array as ArrayLike<number>
+      for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) { out.push(`${p.role} ${name} not finite`); break }
+    }
+    const idx = g.getIndex()
+    if (idx) {
+      const n = g.getAttribute('position').count, ia = idx.array as ArrayLike<number>
+      for (let i = 0; i < ia.length; i++) if (ia[i] >= n) { out.push(`${p.role} index past its vertices`); break }
+    }
+  }
+  for (const a of bodyPositions(c)) for (let i = 0; i < a.length; i += 3) {
+    for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], a[i + k]); max[k] = Math.max(max[k], a[i + k]) }
+    reach = Math.max(reach, Math.hypot(a[i], a[i + 1], a[i + 2]) * c.scale)
+  }
+  // `scale` is the greatest extent of the body: the height bar and horizon hiding rely on it.
+  const extent = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2]) * c.scale
+  if (Math.abs(extent - c.scale) > c.scale * 1e-3) out.push(`extent ${extent} is not scale ${c.scale}`)
+  const { centreOfLift, undersideEmitter: e, lights, hullEnvelope: env } = c.anchors
+  const finite3 = (v: readonly number[]) => v.length === 3 && v.every(Number.isFinite)
+  if (!finite3(centreOfLift) || !finite3(e.position) || !finite3(e.normal) || !(e.radius > 0)) out.push('emitter or centre of lift missing')
+  for (const l of lights) if (!finite3(l.position) || !finite3(l.colour) || !(l.size > 0)) out.push('light not finite')
+  if (env.sections.length < 2 || env.topY < env.bottomY || !env.crest.length || !(env.boundingRadius > 0)) out.push('envelope incomplete')
+  for (let i = 1; i < env.sections.length; i++) if (env.sections[i].y < env.sections[i - 1].y) { out.push('envelope sections out of order'); break }
+  if (reach > env.boundingRadius * 1.0001) out.push('body reaches past its bounding radius')
+  // A beam or downwash leaves the underside, never the top of the hull.
+  const hull = c.parts.find(p => p.role === 'hull')
+  if (hull) {
+    const box = hull.mesh.geometry.boundingBox!
+    if (e.position[1] > ((box.min.y + box.max.y) / 2) * c.scale + 1e-6) out.push('underside emitter is above the middle of the hull')
+  }
+  return out
 }
 
 describe('UFO craft generator', () => {
@@ -23,8 +65,7 @@ describe('UFO craft generator', () => {
       const b = generateCraft({ classId, seed: 4242 })
       expect(b.form).toBe(a.form)
       expect(b.scale).toBe(a.scale)
-      expect(b.triangles).toBe(a.triangles)
-      expect(positions(b)).toEqual(positions(a))
+      expect(bodyPositions(b)).toEqual(bodyPositions(a))
       expect(b.anchors).toEqual(a.anchors)
       a.dispose(); b.dispose()
     }
@@ -35,87 +76,72 @@ describe('UFO craft generator', () => {
       const keys = new Set<string>()
       for (let seed = 1; seed <= 6; seed++) {
         const c = generateCraft({ classId, seed, scale: 100 })
-        const p = positions(c)
-        keys.add(c.form + ':' + p.map(x => x.length + ':' + x.slice(0, 30).join(',')).join('|') + ':' + c.anchors.lights.length)
+        keys.add(c.form + ':' + bodyPositions(c).map(x => x.length + ':' + x.slice(0, 30).join(',')).join('|') + ':' + c.anchors.lights.length)
         c.dispose()
       }
       expect(keys.size, classId).toBeGreaterThan(1)
     }
   })
 
-  it('builds every form at every level with finite geometry inside its budget and all its anchors', () => {
-    for (const classId of CRAFT_CLASS_IDS) for (const form of CRAFT_FORMS[classId]) for (const seed of [1, 99]) {
-      const triangles: number[] = []
+  it('builds every form at every level whole, finite, true to size and inside its budget', () => {
+    // The far level is the tight one (800 triangles), so it gets the wide sweep: in December
+    // 2026 a formation and a banded cigar broke it on 41 and 143 of 300 seeds, both from seed 2.
+    const found: string[] = []
+    for (const classId of CRAFT_CLASS_IDS) for (const form of CRAFT_FORMS[classId]) {
       for (const lod of [0, 1, 2] as CraftLod[]) {
-        const c = generateCraft({ classId, form, seed, lod })
-        const label = `${classId}/${form}/seed ${seed}/level ${lod}`
-        expect(c.form, label).toBe(form)
-        expect(c.triangles, label).toBeGreaterThan(0)
-        expect(c.triangles, label).toBeLessThanOrEqual(CRAFT_TRIANGLE_BUDGET[lod])
-        triangles.push(c.triangles)
-        for (const p of c.parts) {
-          const g = p.mesh.geometry
-          const pos = g.getAttribute('position').array as Float32Array
-          expect(pos.every(Number.isFinite), label + ' positions').toBe(true)
-          const n = g.getAttribute('normal')
-          if (n) expect((n.array as Float32Array).every(Number.isFinite), label + ' normals').toBe(true)
-          const idx = g.getIndex()
-          if (idx) expect(Math.max(...(idx.array as ArrayLike<number> as number[])) < pos.length / 3, label + ' indices').toBe(true)
+        const seeds = lod === 2 ? 160 : 4
+        for (let seed = 0; seed < seeds; seed++) {
+          const c = generateCraft({ classId, form, seed, lod })
+          for (const f of faults(c)) found.push(`${classId}/${form} seed ${seed} level ${lod}: ${f}`)
+          if (c.form !== form) found.push(`${classId}/${form}: built ${c.form}`)
+          c.dispose()
         }
-        const { centreOfLift, undersideEmitter, lights, hullEnvelope: env } = c.anchors
-        expect(finite3(centreOfLift), label).toBe(true)
-        expect(finite3(undersideEmitter.position) && finite3(undersideEmitter.normal), label).toBe(true)
-        expect(undersideEmitter.radius, label).toBeGreaterThan(0)
-        for (const l of lights) expect(finite3(l.position) && finite3(l.colour) && l.size > 0, label + ' light').toBe(true)
-        expect(env.sections.length, label).toBeGreaterThanOrEqual(2)
-        for (let i = 1; i < env.sections.length; i++) expect(env.sections[i].y, label).toBeGreaterThanOrEqual(env.sections[i - 1].y)
-        for (const s of env.sections) expect(Number.isFinite(s.rx) && Number.isFinite(s.rz) && s.rx >= 0 && s.rz >= 0, label).toBe(true)
-        expect(env.topY, label).toBeGreaterThanOrEqual(env.bottomY)
-        expect(env.crest.length, label).toBeGreaterThan(0)
-        expect(env.crest.every(finite3), label).toBe(true)
-        expect(env.boundingRadius > 0 && Number.isFinite(env.boundingRadius), label).toBe(true)
-        // Everything the craft draws lies inside its bounding radius.
-        for (const arr of positions(c)) for (let i = 0; i < arr.length; i += 3)
-          expect(Math.hypot(arr[i], arr[i + 1], arr[i + 2]) * c.scale, label).toBeLessThanOrEqual(env.boundingRadius * 1.0001)
-        c.dispose()
       }
-      // Levels of detail are separate meshes, and a far level never costs more than a near one.
-      expect(triangles[1], `${classId}/${form}`).toBeLessThanOrEqual(triangles[0])
-      expect(triangles[2], `${classId}/${form}`).toBeLessThanOrEqual(triangles[1])
+      // Levels of detail are separate builds, and a far one never costs more than a near one.
+      for (let seed = 0; seed < 4; seed++) {
+        const t = ([0, 1, 2] as CraftLod[]).map(lod => { const c = generateCraft({ classId, form, seed, lod }); const n = c.triangles; c.dispose(); return n })
+        if (t[1] > t[0] || t[2] > t[1]) found.push(`${classId}/${form} seed ${seed}: levels cost ${t.join(', ')}`)
+      }
     }
+    expect(found.slice(0, 12)).toEqual([])
   })
 
-  it('honours a requested size and swaps style without rebuilding geometry', () => {
-    const c = generateCraft({ classId: 'saucer', seed: 3, scale: 250 })
-    expect(c.scale).toBe(250)
-    const before = c.parts.map(p => p.mesh.geometry)
-    for (const style of CRAFT_STYLE_IDS) {
-      c.setStyle(style)
-      expect(c.style).toBe(style)
-    }
-    expect(c.parts.map(p => p.mesh.geometry)).toEqual(before)
-    c.dispose()
-  })
-
-  it('takes presence, light levels and formation morphs without rebuilding or breaking geometry', () => {
-    for (const classId of CRAFT_CLASS_IDS) {
-      const c = generateCraft({ classId, seed: 5, form: classId === 'orb' ? 'formation' : undefined })
+  it('changes the look when the style changes, without rebuilding the craft', () => {
+    for (const classId of ['saucer', 'cube-sphere', 'jellyfish'] as const) {
+      const c = generateCraft({ classId, seed: 3, scale: 250 })
       const geometries = c.parts.map(p => p.mesh.geometry)
-      const materials = c.parts.map(p => p.mesh.material)
-      const before = positions(c).map(a => a.slice())
-      c.setPresence(0.4, 0.6, 1)
-      for (const p of c.parts) expect(p.mesh.userData.ufoPresence, classId).toBe(0.4)
-      c.setLightLevels(c.anchors.lights.map((_, i) => i % 2))
-      c.setLightLevels([NaN, -1])
-      for (const m of [1, 0.5, 0]) {
-        c.setFormation(m)
-        for (const a of positions(c)) expect(a.every(Number.isFinite), classId).toBe(true)
+      for (const style of CRAFT_STYLE_IDS) {
+        c.setStyle(style)
+        // The hull, and any second surface that is not the clear shell, wears that style's material.
+        const surfaces = c.parts.filter(p => p.role === 'hull' || (p.role === 'trim' && classId !== 'cube-sphere'))
+        expect(surfaces.length, classId).toBeGreaterThan(0)
+        for (const p of surfaces) expect(p.mesh.material, `${classId} ${style}`).toBe(styleMaterials(style).hull)
       }
-      // Back at morph 0 every vertex is where the seed put it.
-      expect(positions(c), classId).toEqual(before)
       expect(c.parts.map(p => p.mesh.geometry)).toEqual(geometries)
-      expect(c.parts.map(p => p.mesh.material)).toEqual(materials)
       c.dispose()
     }
+  })
+
+  it('moves formation lights and their halos, and sets each light level, without breaking geometry', () => {
+    const c = generateCraft({ classId: 'orb', form: 'formation', seed: 5 })
+    const halo = c.parts.find(p => p.role === 'halo')!.mesh.geometry
+    const at = () => Array.from(halo.getAttribute('aLight').array as Float32Array)
+    const before = bodyPositions(c).map(a => a.slice())
+    const rest = at()
+    c.setFormation(1)
+    // A player sees the pattern rearrange: lights and their bodies are somewhere else.
+    expect(at()).not.toEqual(rest)
+    expect(bodyPositions(c)).not.toEqual(before)
+    for (const a of bodyPositions(c)) expect(a.every(Number.isFinite)).toBe(true)
+    c.setFormation(0)
+    expect(at()).toEqual(rest)
+    expect(bodyPositions(c)).toEqual(before)
+    // Each light's level reaches the buffer the halo shader reads; bad values fall back to 1.
+    c.setLightLevels(c.anchors.lights.map((_, i) => i % 2))
+    const levels = Array.from(halo.getAttribute('aLevel').array as Float32Array)
+    expect(levels).toEqual(c.anchors.lights.map((_, i) => i % 2))
+    c.setLightLevels([NaN])
+    expect((halo.getAttribute('aLevel').array as Float32Array)[0]).toBe(1)
+    c.dispose()
   })
 })

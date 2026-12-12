@@ -1,15 +1,16 @@
 /**
  * The craft classes (#630). Each builder draws its form, proportions and lights from the
- * seed and writes metres into a `CraftMeshes`. Pure TypeScript, no three.js.
+ * seed and writes metres into a `CraftMeshes`. Pure TypeScript: this module and everything it
+ * imports (the mesh core, the craft types and the architecture's seeded grammar) load without
+ * three.js or the physics engine.
  *
  * Conventions: +Y is up, +X is the nose for craft that have one, the origin sits roughly at
  * the hull's centre (the build step recentres on the bounding box).
  */
-import { onionDomeProfile } from '../../architecture/meshBuilder'
 import { range, rangeInt } from '../../architecture/grammar'
-import type { CraftClassId, CraftLight, Vec3 } from './types'
+import { CRAFT_TRIANGLE_BUDGET, type CraftClassId, type CraftLight, type Vec3 } from './types'
 import {
-  CraftMeshes, lathe, resampleProfile, splineProfile,
+  CraftMeshes, lathe, onionDomeProfile, resampleProfile, splineProfile, turnUpToNose,
   type ProfilePoint, type V3,
 } from './mesh'
 
@@ -61,15 +62,29 @@ function light(position: V3, colour: V3, size: number, kind: CraftLight['kind'],
 }
 
 /** A sphere as a lathe; used by orbs, domes and shells. */
-function sphere(m: CraftMeshes, role: 'hull' | 'trim' | 'glow', c: V3, r: number, d: Detail, rows = d.rows >> 1) {
+function sphere(m: CraftMeshes, role: 'hull' | 'trim' | 'glow', c: V3, r: number, d: Detail, rows = d.rows >> 1, seg = Math.max(10, d.seg >> 1)) {
   const prof: ProfilePoint[] = []
   for (let i = 0; i <= rows; i++) {
     const a = (i / rows) * Math.PI
     prof.push({ r: Math.sin(a) * r, y: Math.cos(a) * r })
   }
   const start = m.parts[role].positions.length
-  lathe(m, role, prof, Math.max(10, d.seg >> 1))
+  lathe(m, role, prof, seg)
   offset(m, role, start, c)
+}
+
+/** Triangles a `sphere` of these rings and segments draws (its pole triangles are dropped). */
+const sphereTriangles = (rows: number, seg: number) => 2 * seg * (rows - 1)
+
+/**
+ * Sphere detail for `count` orbs that together stay inside this level's triangle budget, by
+ * construction: the near detail, coarsened only as far as the budget needs.
+ */
+function orbDetail(count: number, d: Detail): { rows: number; seg: number } {
+  const share = (CRAFT_TRIANGLE_BUDGET[d.level] * 0.9) / Math.max(1, count)
+  let seg = Math.max(10, d.seg >> 1), rows = Math.max(6, d.rows >> 1)
+  while (sphereTriangles(rows, seg) > share && seg > 6) { seg -= 2; rows = Math.max(3, Math.round(seg * 0.6)) }
+  return { rows, seg }
 }
 
 /** Move the vertices a builder just wrote. */
@@ -94,17 +109,19 @@ const orb: ClassBuilder = (m, rng, form, S, d) => {
   const colour = lightColour(rng, pick(rng, ['white', 'amber', 'red', 'gold']))
   const lights: CraftLight[] = []
   const lightBodies: [number, number, number][] = []
+  let detail = orbDetail(1, d)
   const add = (c: V3, r: number, phase: number, col = colour) => {
     const start = m.parts.glow.positions.length / 3
-    sphere(m, 'glow', c, r, d, Math.max(6, d.rows >> 1))
+    sphere(m, 'glow', c, r, d, detail.rows, detail.seg)
     lightBodies.push([lights.length, start, m.parts.glow.positions.length / 3])
     lights.push(light(c, col, r, 'orb', phase))
   }
   let variant = 'Single orb'
   if (form === 'single') {
-    add([0, 0, 0], S / 2, rng())
     // Some orbs carry faint satellites close in.
     const sats = rng() < 0.4 ? rangeInt(rng, 1, 3) : 0
+    detail = orbDetail(1 + sats, d)
+    add([0, 0, 0], S / 2, rng())
     for (let i = 0; i < sats; i++) {
       const a = rng() * Math.PI * 2
       add([Math.cos(a) * S * 0.9, range(rng, -0.3, 0.3) * S, Math.sin(a) * S * 0.9], S * range(rng, 0.06, 0.12), rng())
@@ -112,6 +129,7 @@ const orb: ClassBuilder = (m, rng, form, S, d) => {
     if (sats) variant = 'Orb with satellites'
   } else if (form === 'pair') {
     variant = 'Paired orbs'
+    detail = orbDetail(2, d)
     const r = S * range(rng, 0.12, 0.2)
     const gap = S / 2 - r
     const tilt = range(rng, -0.25, 0.25)
@@ -121,6 +139,7 @@ const orb: ClassBuilder = (m, rng, form, S, d) => {
     const shape = pick(rng, ['line', 'V', 'arc', 'ring', 'irregular'] as const)
     variant = { line: 'Lights in a line', V: 'V of lights', arc: 'Arc of lights', ring: 'Ring of lights', irregular: 'Loose cluster of lights' }[shape]
     const n = rangeInt(rng, shape === 'ring' ? 5 : 3, shape === 'irregular' ? 7 : 9)
+    detail = orbDetail(n, d)
     const r = S * range(rng, 0.015, 0.035)
     const half = S / 2 - r
     for (let i = 0; i < n; i++) {
@@ -249,7 +268,8 @@ const pyramid: ClassBuilder = (m, rng, form, S, d) => {
       box(m, [w, y0, w], [-w, y1, -w], bevel * 0.5, inverted)
       if (k === tiers - 1) lights.push(light([0, inverted ? -y1 : y1, 0], glowColour, B * 0.05, 'core', 0))
     }
-    return { variant, lights, glowColour, veils: [], emitter: { position: [0, inverted ? H / 2 : -H / 2, 0], normal: [0, -1, 0], radius: B * 0.3 } }
+    // The stack spans -H/2 to H/2 either way up, so its underside is always at -H/2.
+    return { variant: inverted ? 'Inverted stepped pyramid' : variant, lights, glowColour, veils: [], emitter: { position: [0, -H / 2, 0], normal: [0, -1, 0], radius: inverted ? B * 0.15 : B * 0.3 } }
   }
   const sides = form === 'tetrahedron' ? 3 : 4
   const H = form === 'tetrahedron' ? S * range(rng, 0.7, 0.95) : S * range(rng, 0.45, 0.85)
@@ -299,8 +319,9 @@ function box(m: CraftMeshes, a: V3, b: V3, bevel: number, inverted = false) {
 }
 
 // ---------------------------------------------------------------------------------------
-// Monolith shells: our own family of vast smooth forms standing on end. A loft of
-// superellipse sections that can bend into a crescent, twist, lean and fold.
+// Monolith shells: our own family of vast smooth still forms. Lofts of superellipse sections
+// that can twist, lean, fold and lie down: a lantern along the horizon, a pair of blades
+// leaning together, a twisting column and a folded leaf with a lit seam.
 
 interface Section { a: number; b: number; e: number; bend: number; twist: number; lean: number; fold: number }
 
@@ -327,9 +348,11 @@ function loftSections(m: CraftMeshes, sections: { y: number; s: Section }[], seg
 }
 
 const monolith: ClassBuilder = (m, rng, form, S, d) => {
+  const glowColour = lightColour(rng, pick(rng, ['gold', 'teal', 'white']))
+  if (form === 'lantern') return lantern(m, rng, S, d, glowColour)
+  if (form === 'pair') return pair(m, rng, S, d, glowColour)
   const H = S
   const W = H * range(rng, 0.22, 0.38)
-  const glowColour = lightColour(rng, pick(rng, ['gold', 'teal', 'white']))
   const n = d.rows
   const sections: { y: number; s: Section }[] = []
   const lights: CraftLight[] = []
@@ -337,23 +360,13 @@ const monolith: ClassBuilder = (m, rng, form, S, d) => {
   let variant = ''
   const lean = range(rng, -0.06, 0.06) * H
   const twistTotal = form === 'tide-column' ? range(rng, 0.6, 2.4) * (rng() < 0.5 ? -1 : 1) : range(rng, -0.25, 0.25)
-  const bend = form === 'sail' ? range(rng, 0.35, 0.7) : form === 'folded-leaf' ? range(rng, 0.15, 0.3) : range(rng, 0, 0.2)
+  const bend = form === 'folded-leaf' ? range(rng, 0.15, 0.3) : range(rng, 0, 0.2)
   const e = form === 'tide-column' ? range(rng, 2, 3.2) : 2
   for (let i = 0; i <= n; i++) {
     const t = i / n
     const y = (t - 0.5) * H
     let w: number, thick: number
-    if (form === 'seed') {
-      variant = 'Seed'
-      // Point down, broadest high up, a round crown.
-      const peak = 0.7
-      w = t < peak ? Math.sin((t / peak) * Math.PI / 2) ** 0.8 : Math.sqrt(Math.max(0, 1 - ((t - peak) / (1 - peak)) ** 2))
-      thick = 0.62
-    } else if (form === 'sail') {
-      variant = 'Sail'
-      w = Math.sin(t * Math.PI) ** 0.7
-      thick = 0.16
-    } else if (form === 'tide-column') {
+    if (form === 'tide-column') {
       variant = 'Tide column'
       const waist = 1 - 0.18 * Math.sin(t * Math.PI) ** 2
       w = Math.min(1, Math.sin(t * Math.PI) ** 0.25 * 1.05) * waist
@@ -383,6 +396,81 @@ const monolith: ClassBuilder = (m, rng, form, S, d) => {
     lights.push(light([sections[n >> 1].s.lean, -H * 0.08, 0], glowColour, H * 0.02, 'core', rng()))
   }
   return { variant, lights, glowColour, veils, emitter: { position: [lean * -1, -H / 2, 0], normal: [0, -1, 0], radius: W * 0.2 } }
+}
+
+/**
+ * The lantern: a long low body lying along the horizon, wider than it is tall, fuller at one
+ * end than the other and arched a little along its keel. A slot runs the length of its face
+ * and the light inside shows through it, as if the hull were a shade over a lamp.
+ */
+function lantern(m: CraftMeshes, rng: Rng, S: number, d: Detail, glowColour: V3): ClassResult {
+  const L = S
+  const tall = L * range(rng, 0.14, 0.2), deep = L * range(rng, 0.12, 0.18)
+  const asym = range(rng, 0.35, 0.7) * (rng() < 0.5 ? -1 : 1)
+  const arch = L * range(rng, 0.02, 0.06)
+  const n = d.rows
+  const sections: { y: number; s: Section }[] = []
+  for (let i = 0; i <= n; i++) {
+    const t = i / n
+    // Lengthwise envelope: rounded ends, one end fuller, the waist never pinched.
+    const w = Math.sin(t * Math.PI) ** 0.55 * (1 + asym * (t - 0.5))
+    // Built standing up along Y, then turned so Y becomes the length along X:
+    // a section's X is the height (its lean lifts the keel into an arch), Z the depth.
+    sections.push({ y: (t - 0.5) * L, s: { a: tall * w, b: deep * w, e: 2.3, bend: 0, twist: 0, lean: -arch * Math.sin(t * Math.PI), fold: 0.7 } })
+  }
+  const start = m.parts.hull.positions.length
+  loftSections(m, sections, d.seg)
+  turnUpToNose(m, 'hull', start)
+  const lights: CraftLight[] = []
+  if (d.level < 2) {
+    // The lit thread at the back of the slot, and a row of lamps behind the shade.
+    const path: V3[] = [], rad: number[] = []
+    for (let i = 1; i < n; i += Math.max(1, n >> 4)) {
+      const { y, s } = sections[i]
+      path.push([y, arch * Math.sin((i / n) * Math.PI), s.b * 0.3 + L * 0.002])
+      rad.push(tall * 0.05 * Math.sin((i / n) * Math.PI) ** 0.5)
+    }
+    if (path.length > 1) m.tube('glow', path, rad, d.tube)
+  }
+  const lamps = rangeInt(rng, 3, 6)
+  for (let k = 0; k < lamps; k++) {
+    const t = (k + 0.5) / lamps * 0.8 + 0.1
+    const w = Math.sin(t * Math.PI) ** 0.55 * (1 + asym * (t - 0.5))
+    lights.push(light([(t - 0.5) * L, arch * Math.sin(t * Math.PI), deep * w * 0.32], glowColour, tall * 0.18, 'core', k / lamps))
+  }
+  return { variant: 'Lantern', lights, glowColour, veils: [], emitter: { position: [0, -tall + arch, 0], normal: [0, -1, 0], radius: deep * 0.6 } }
+}
+
+/**
+ * The pair: two tall thin blades of unequal height, standing apart and leaning together so
+ * their tips almost meet. A thread of light hangs in the gap between them.
+ */
+function pair(m: CraftMeshes, rng: Rng, S: number, d: Detail, glowColour: V3): ClassResult {
+  const H = S
+  const gap = H * range(rng, 0.12, 0.2)
+  const W = H * range(rng, 0.12, 0.18)
+  const shorter = range(rng, 0.72, 0.9)
+  const twist = range(rng, 0.2, 0.6)
+  const n = d.rows
+  const blades: { side: number; h: number }[] = [{ side: -1, h: H }, { side: 1, h: H * shorter }]
+  if (rng() < 0.5) blades.reverse()
+  for (const { side, h } of blades) {
+    const sections: { y: number; s: Section }[] = []
+    for (let i = 0; i <= n; i++) {
+      const t = i / n
+      const w = Math.sin(t * Math.PI) ** 0.5 * (1 - 0.35 * t)
+      // Apart at the foot, leaning in so the tips nearly touch.
+      const lean = side * (gap * (1 - 0.82 * t ** 1.4) + W * 0.14)
+      sections.push({ y: -H / 2 + t * h, s: { a: W * 0.14 * w, b: (W / 2) * w, e: 2, bend: 0, twist: side * twist * t, lean, fold: 0 } })
+    }
+    loftSections(m, sections, d.seg)
+  }
+  const lights: CraftLight[] = []
+  const top = -H / 2 + H * shorter * 0.92
+  if (d.level < 2) m.tube('glow', [[0, -H / 2 + H * 0.06, 0], [0, (top - H / 2) / 2, 0], [0, top, 0]], [H * 0.002, H * 0.004, H * 0.0015], d.tube)
+  lights.push(light([0, -H * 0.1, 0], glowColour, H * 0.025, 'core', 0))
+  lights.push(light([0, top * 0.8, 0], glowColour, H * 0.015, 'core', 0.5))
+  return { variant: 'Pair', lights, glowColour, veils: [], emitter: { position: [0, -H / 2, 0], normal: [0, -1, 0], radius: gap * 0.6 } }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -430,7 +518,8 @@ const cigar: ClassBuilder = (m, rng, form, S, d) => {
   const lights: CraftLight[] = []
   if (form === 'banded') {
     const bands = rangeInt(rng, 2, 5)
-    for (let k = 1; k <= bands; k++) {
+    // Far off, the bands would cost more than the hull; the window lights carry the look.
+    for (let k = 1; k <= (d.level === 2 ? 0 : bands); k++) {
       const x = -L + (2 * L * k) / (bands + 1)
       const start = m.parts.glow.positions.length
       glowBand(m, R, 0, R * 0.08, d)

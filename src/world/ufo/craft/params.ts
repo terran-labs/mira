@@ -18,6 +18,7 @@ export const ufoParams = {
   stoneRelief: live('ufo.stoneRelief', 'Weathered stone relief', 1, 0, 3, 0.05),
   liquidRipple: live('ufo.liquidRipple', 'Liquid metal ripple', 1, 0, 3, 0.05),
   cloudDensity: live('ufo.cloudDensity', 'Cloud ship cloud density', 1, 0, 2, 0.05),
+  mistLook: live('ufo.mistLook', 'Hull mist look: 1 pouring sheet, 2 cloud shelf, 3 faint breath', 1, 1, 3, 1),
   mistRate: live('ufo.mistRate', 'Hull mist amount', 1, 0, 2, 0.05),
   mistFall: live('ufo.mistFall', 'Hull mist fall speed', 1, 0.2, 3, 0.05),
   mistOpacity: live('ufo.mistOpacity', 'Hull mist opacity', 0.32, 0, 1, 0.01),
