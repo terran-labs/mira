@@ -30,6 +30,9 @@ export interface RouteOptions {
   minDepth: number
   kelpClear: number
   hullHalf: number
+  /** Route shapes searched: heading swing amplitudes (deg) and wavelengths (m). Longer waves, broader curves. */
+  amps?: number[]
+  waves?: number[]
 }
 
 /** A centreline as points 1 m apart, with the heading at each. */
@@ -47,7 +50,7 @@ function free(w: World, o: RouteOptions, x: number, z: number) {
 
 export function planRoute(w: World, o: RouteOptions): Route | null {
   let best: Route | null = null, bestScore = -Infinity
-  for (const off of [0, -10, 10, -20, 20, -30, 30, -40, 40]) for (const amp of [10, 15, 20, 25, 30]) for (const wave of [25, 35, 45, 60]) for (const drift of [-2.4, -1.6, -1.2, -0.8, -0.4, 0, 0.4, 0.8, 1.2, 1.6, 2.4]) for (const phase of [0, 0.5]) {
+  for (const off of [0, -10, 10, -20, 20, -30, 30, -40, 40]) for (const amp of (o.amps ?? [10, 15, 20, 25, 30])) for (const wave of (o.waves ?? [25, 35, 45, 60])) for (const drift of [-2.4, -1.6, -1.2, -0.8, -0.4, 0, 0.4, 0.8, 1.2, 1.6, 2.4]) for (const phase of [0, 0.5]) {
     const h0 = (o.bearingDeg + off) * D2R
     const pts: Route['pts'] = []
     let x = o.from.x, z = o.from.z, minK = Infinity, minD = Infinity, ok = true
@@ -85,6 +88,8 @@ export interface PilotOptions {
   minDepth?: number
   /** Depth controller stiffness (1 as for a level run). */
   gain?: number
+  /** Low-pass time constant (s) and rate cap (per s) on every control after the dive starts. */
+  smooth?: { tau: number; rate: number }
 }
 
 /** Depth target from eased keys at film time t. */
@@ -103,6 +108,7 @@ function fly(stage: Awaited<ReturnType<typeof makeStage>>, w: World, start: RunS
   const rec: { t: number; x: number; y: number; z: number }[] = []
   const spaceAt = p.approach
   let idx = 0, integ = 0
+  const sm = { x: 0, y: 0, z: 0 }
   const spec: RunSpec = { kind: 'hovercraft', start, axes: [], input: [{ at: spaceAt, code: 'Space', down: true }, { at: spaceAt + 0.1, code: 'Space', down: false }], duration: p.duration, settle: 0.5 }
   const samples = stage.run(spec, undefined, (t, v, st) => {
     const b = v.body.translation(), lv = v.body.linvel(), r = v.body.rotation()
@@ -147,6 +153,16 @@ function fly(stage: Awaited<ReturnType<typeof makeStage>>, w: World, start: RunS
       integ = Math.max(-0.5, Math.min(0.5, integ + errD * 0.12 * (1 / 50)))
       st.z = Math.max(-0.72, Math.min(0.72, errD * 0.35 * G - (lv.y + rate) * 0.45 * G - rate * 0.25 * G + integ - (u < 1 ? 0.2 * (1 - u) : 0)))
     } else st.z = 0
+    if (p.smooth && t >= spaceAt) {
+      // Purposeful inputs: each command low-passed (time constant tau) and its rate of change capped,
+      // so nothing alternates on a beat; the vehicle only ever feels the smoothed controls.
+      const dt = 1 / 50, a = Math.min(1, dt / p.smooth.tau), cap = p.smooth.rate * dt
+      for (const k of ['x', 'y', 'z'] as const) {
+        const want = sm[k] + (st[k] - sm[k]) * a
+        sm[k] += Math.max(-cap, Math.min(cap, want - sm[k]))
+        st[k] = sm[k]
+      }
+    } else { sm.x = st.x; sm.y = st.y; sm.z = st.z }
     rec.push({ t, x: st.x, y: st.y, z: st.z })
   })
   return { samples, rec, spaceAt }
@@ -206,7 +222,8 @@ async function main() {
   const approach = lead + surfaceFilm
   const routeFilm = Number(opt.routeFilm ?? film)
   const routeLen = Math.ceil(speed * (routeFilm - surfaceFilm - sink) + 15)
-  const route = planRoute(w, { from: { x: fx, z: fz }, bearingDeg, length: routeLen, minDepth: Number(opt.minDepth ?? depth + 1.1), kelpClear, hullHalf })
+  const route = planRoute(w, { from: { x: fx, z: fz }, bearingDeg, length: routeLen,
+    amps: opt.amps ? String(opt.amps).split(',').map(Number) : undefined, waves: opt.waves ? String(opt.waves).split(',').map(Number) : undefined, minDepth: Number(opt.minDepth ?? depth + 1.1), kelpClear, hullHalf })
   if (!route) { console.log(JSON.stringify({ error: `no free route of ${routeLen} m from (${fx}, ${fz}) at bearing ${bearingDeg}` })); process.exitCode = 1; return }
   console.error(`route ${route.pts.length} m, ${JSON.stringify(route.params)}, kelp clearance ${route.minKelp.toFixed(1)} m (centre), min depth ${route.minDepth.toFixed(1)} m`)
   // Start on the surface so that Space comes `sink` s before the route start: work back along the line.
@@ -218,7 +235,8 @@ async function main() {
   // Fly, then move the start along the line by how far past (or short of) the route start the dive
   // reached depth, and fly again, until it reaches depth within 1.5 m of the route start.
   const profile = opt.profile ? JSON.parse(String(opt.profile)) as [number, number][] : undefined
-  const pilotExtra = { profile, lead, bedMargin: Number(opt.bedMargin ?? 1.6), minDepth: Number(opt.minUnder ?? 1.4), gain: Number(opt.gain ?? 1) }
+  const pilotExtra = { profile, lead, bedMargin: Number(opt.bedMargin ?? 1.6), minDepth: Number(opt.minUnder ?? 1.4), gain: Number(opt.gain ?? 1),
+    smooth: opt.tau ? { tau: Number(opt.tau), rate: Number(opt.rate ?? 0.8) } : undefined }
   let flown = fly(stage, w, start, { route, surfaceSpeed, speed, depth, sink, approach, duration, ...pilotExtra })
   for (let i = 0; i < 4; i++) {
     const s = flown.samples.reduce((b, x) => (Math.abs(x.t - (approach + sink)) < Math.abs(b.t - (approach + sink)) ? x : b), flown.samples[0])

@@ -10,7 +10,7 @@
  * before the first recorded frame.
  */
 import * as THREE from 'three/webgpu'
-import { initPhysics, createWorld, FIXED_DT, RAPIER } from '../../src/core/physics'
+import { initPhysics, createWorld, FIXED_DT, RAPIER, groups, GROUP_TERRAIN, GROUP_ALL } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -32,9 +32,13 @@ import { seaLevel } from '../../src/world/seaLevel'
 import { axesAt } from '../lib/cinema-scene.mjs'
 import { activate, type World } from '../cinema-scout/world'
 import { archShape } from '../cinema-scout/structures'
+import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { scenery, type Mushroom } from '../cinema-scout/scenery'
+import { WeatherSystem } from '../../src/world/weather/WeatherSystem'
+import { setWeatherClock } from '../../src/world/weather/wind'
 
 let ready: Promise<void> | null = null
+const cavernVolumes = new Map<unknown, ReturnType<typeof buildCavernVolume>>()
 export function physicsReady(): Promise<void> { return (ready ??= initPhysics()) }
 
 export interface AxisKey { at: number; x?: number; y?: number; z?: number; w?: number; ease?: 'linear' | 'in' | 'out' | 'inOut' }
@@ -57,6 +61,9 @@ export interface RunSpec {
   place?: { at: [number, number, number]; headingDeg: number; speed: number }
   /** Absolute start height (the capture's start is ground plus clearance); used before a place. */
   startY?: number
+  /** Run the game's weather (WeatherSystem: wind, gusts, thermals) on the capture's clock: the scene
+   * epoch (Unix ms) plus the capture's elapsed time (the idle preroll, then the timeline). */
+  wind?: { epochMs: number }
 }
 
 export interface Sample {
@@ -104,7 +111,7 @@ function surfaceFn(w: World) {
 export interface Stage {
   world: World
   /** Run one take; returns the samples (one per fixed step on the timeline). */
-  run(spec: RunSpec, onStep?: (s: Sample, v: Vehicle) => void, pilot?: (t: number, v: Vehicle, input: { x: number; y: number; z: number; w: number }) => void): Sample[]
+  run(spec: RunSpec, onStep?: (s: Sample, v: Vehicle) => void, pilot?: (t: number, v: Vehicle, input: { x: number; y: number; z: number; w: number; brakes: boolean }) => void): Sample[]
   /** Mushrooms given colliders on this stage. */
   mushrooms: Mushroom[]
 }
@@ -139,6 +146,14 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
   const build = () => {
     const world = createWorld(Number(worldGravity.value))
     createTerrainCollider(world, w.data, cx, cz)
+    // Caverns: roof, walls and collar as one triangle mesh, placed as Caverns.ts places it (the floor is the heightfield).
+    for (const c of w.data.caverns ?? []) {
+      if (!near(c.centreX, c.centreZ)) continue
+      const vol = cavernVolumes.get(c) ?? buildCavernVolume(w.data, c, 1)
+      cavernVolumes.set(c, vol)
+      world.createCollider(RAPIER.ColliderDesc.trimesh(vol.collider.vertices, vol.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(1).setTranslation(c.centreX, 0, c.centreZ))
+    }
     for (const a of w.data.architectures ?? []) {
       if (!near(a.x, a.z)) continue
       const shape = archShape(w, a), yaw = Math.atan2(a.dirX, a.dirZ)
@@ -183,6 +198,9 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
       const keys = [...(spec.input ?? [])].sort((a, b) => a.at - b.at)
       const held = new Set<string>()
       let special = false
+      let simElapsed = 0
+      const weather = spec.wind ? new WeatherSystem(() => terrain, () => [v as never]) : null
+      if (spec.wind) { const e = spec.wind.epochMs / 1000; setWeatherClock(() => e + simElapsed) }
       const out: Sample[] = []
       const settleSteps = Math.round((spec.settle ?? 1) / FIXED_DT), steps = Math.round(spec.duration / FIXED_DT)
       const q = new THREE.Quaternion(), up = new THREE.Vector3(), fwd = new THREE.Vector3()
@@ -200,7 +218,6 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
             if (k.down) held.add(k.code); else held.delete(k.code)
           }
           st.x = a.x ?? 0; st.y = a.y ?? 0; st.z = a.z ?? 0; st.w = a.w ?? 0
-          if (pilot && t >= 0) pilot(t, v, st)
           // The place cue fires one step before timeline 0 (tools/cinema.mjs starts the timeline 20 ms early).
           if (spec.place && i === -1) {
             const h = spec.place.headingDeg * Math.PI / 180
@@ -209,7 +226,11 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
           }
           st.brakes = held.has('ShiftLeft') || held.has('ShiftRight')
           st.special = special
+          // The pilot last: what it sets (brakes included) is what the vehicle receives and what it records.
+          if (pilot && t >= 0) pilot(t, v, st)
           springs?.step(v.body, FIXED_DT)
+          simElapsed = (i + settleSteps) * FIXED_DT
+          weather?.fixedUpdate()
           v.fixedUpdate(FIXED_DT)
           world.step()
           v.postPhysics(FIXED_DT)

@@ -18,7 +18,9 @@ const w = loadWorld({ kind: sc.world.planet, seed: sc.world.seed, params, channe
 const pl = sc.bots?.cues?.find((c: { bot?: unknown; place?: unknown }) => c.bot === 'player' && c.place)?.place
 const start = pl ? { x: pl.at[0], z: pl.at[2], heading: (pl.heading ?? 0) * Math.PI / 180 } : sc.start
 const stage = await makeStage(w, start.x, start.z, pl ? 3000 : 500)
-const s = stage.run({ kind: sc.playerChoice?.vehicleKind ?? sc.world.vehicle, start, ...(pl ? { startY: pl.at[1], place: { at: pl.at, headingDeg: pl.heading ?? 0, speed: pl.speed } } : {}), axes: sc.axes ?? [], input: sc.input ?? [], duration: sc.duration + (sc.lead ?? 0), settle: (sc.preroll ?? 1) - (sc.lead ?? 0), fps })
+const DEFAULT_EPOCH = Date.UTC(2026, 11, 9)
+const windOpt = process.argv.includes('--wind') ? { wind: { epochMs: sc.epoch ? (typeof sc.epoch === 'number' ? sc.epoch : Date.parse(sc.epoch)) : DEFAULT_EPOCH } } : {}
+const s = stage.run({ ...windOpt, kind: sc.playerChoice?.vehicleKind ?? sc.world.vehicle, start, ...(pl ? { startY: pl.at[1], place: { at: pl.at, headingDeg: pl.heading ?? 0, speed: pl.speed } } : {}), axes: sc.axes ?? [], input: sc.input ?? [], duration: sc.duration + (sc.lead ?? 0), settle: (sc.preroll ?? 1) - (sc.lead ?? 0), fps })
 let worst = 0, worstT = 0
 const rows: string[] = []
 for (const [f, g] of [...game.entries()].sort((a, b) => a[0] - b[0])) {

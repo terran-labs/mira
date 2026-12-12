@@ -13,9 +13,13 @@ import { activate, type World } from './world'
 
 const SHORE_MARGIN = 1.8, ROAD_CLEAR = 7.5, PAD_CLEAR = 16.8
 
+export interface Flower { x: number; z: number; scale: number; r: number; g: number; b: number; shape: number }
+
 export interface MeadowDensity {
   /** Share (0..1) of flower cells within `r` metres of (x, z) that grow a flower. */
   at(x: number, z: number, r?: number): number
+  /** Every flower the game plants in the box, with its size and tint (the flora's own grow). */
+  flowers(x0: number, z0: number, x1: number, z1: number): Flower[]
   layers: number
 }
 
@@ -64,6 +68,19 @@ export function meadowDensity(w: World): MeadowDensity {
   }
   return {
     layers: specs.length,
+    flowers(x0, z0, x1, z1) {
+      const out: Flower[] = []
+      for (const { spec, seed } of specs) {
+        const sp = spec.spacing
+        for (let cx = Math.floor(x0 / sp); cx <= Math.floor(x1 / sp); cx++)
+          for (let cz = Math.floor(z0 / sp); cz <= Math.floor(z1 / sp); cz++) {
+            if (!grows(spec, seed, cx, cz)) continue
+            const cells = Math.round(size / spec.spacing), h = phash2(cx, cz, seed, cells)
+            out.push({ x: (cx + 0.1 + 0.8 * unit(h, 0)) * sp, z: (cz + 0.1 + 0.8 * unit(h, 10)) * sp, scale: p.scale, r: p.r, g: p.g, b: p.b, shape: p.shape })
+          }
+      }
+      return out
+    },
     at(x, z, r = 20) {
       let tried = 0, grown = 0
       for (const { spec, seed } of specs) {
