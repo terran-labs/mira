@@ -305,7 +305,8 @@ still running is let go before the player is set down (the shot's hooks then lis
 `materialize.cancel`), and the preroll refuses to film if anything moves the player off its start
 before the lead, or more than 5 m in one frame of the lead, naming the call that moved it.
 `CINEMA_DIAG_MINIMIZE_MS=40000` minimizes the window that long after loading, which reproduces
-the hidden window on demand.
+the hidden window on demand, and `CINEMA_DIAG_HOLD_ARRIVAL=1` starts an arrival hold on the player
+just before the shot (add `CINEMA_DIAG_NO_LETGO=1` to see the fault it causes refused).
 
 It also refuses to film when another server answers the port (on 127.0.0.1 or ::1) before its
 own starts, or when the page did not come from this run's server and `dist` (serve-stable's

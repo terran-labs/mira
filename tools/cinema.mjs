@@ -841,6 +841,16 @@ try {
     const was = replayTake.meta.build?.commit, now = record.build?.commit
     if (was && now && was !== now) log(`warning: the take was recorded at ${String(was).slice(0, 9)}, this build is ${String(now).slice(0, 9)}; vehicles follow the take, the rest is this build's`)
   }
+  // Diagnosis only (issue 619): an arrival still holding the player when the shot begins, as a hidden
+  // window leaves it; with CINEMA_DIAG_NO_LETGO the hold is not let go, to show the fault it causes.
+  if (process.env.CINEMA_DIAG_HOLD_ARRIVAL) {
+    await page.evaluate((noLetGo) => {
+      const s = window.mira
+      s.materialize.begin(s.player)
+      if (noLetGo) { const place = window.__cinemaPlaceAtStart; window.__cinemaPlaceAtStart = (m, at) => place({ ...m, player: m.player, materialize: null, game: m.game, terrain: m.terrain }, at) }
+    }, Boolean(process.env.CINEMA_DIAG_NO_LETGO))
+    log(`diagnosis: an arrival hold started on the player before the shot${process.env.CINEMA_DIAG_NO_LETGO ? ', and not let go' : ''}`)
+  }
   const shot = await within(page.evaluate(beginShot, { scene, steps, take, trace: options.trace !== undefined }), 600000, 'Beginning the shot')
   for (const line of shot.trace ?? []) log(`trace ${line}`)
   if (shot.moved) {
