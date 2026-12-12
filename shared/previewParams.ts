@@ -168,7 +168,7 @@ export const skyMilkyWay = defineParam<number>({
  */
 export const skyMilkyWayByDay = defineParam<number>({
   id: 'sky.milkyWayByDay', label: 'Milky Way by day (preview)', group: 'Sky', scope: 'client',
-  default: 1, betaDefault: 0.3, min: 0, max: 1, step: 0.05,
+  default: 1, betaDefault: 0.1, min: 0, max: 1, step: 0.05,
 })
 export const skyOrbitalStarBoost = defineParam<number>({
   id: 'sky.orbitalStarBoost', label: 'Orbital star brightness', group: 'Sky', scope: 'client',
