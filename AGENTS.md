@@ -307,6 +307,38 @@ against the staging Worker; uploading images to this repository or its README; e
 publishing the studio website; rewriting pushed history. An old go-ahead does not carry
 over to a new occasion.
 
+**Size the work to the machine.** Set by the owner on 11 December 2026, after a day in which
+the coordinator ran eight builders at once on the release Mac and everything got slower: "Are we
+learning here that you were running too many tasks in parallel and the overall delivery was
+massively slowed because of the contention on the machine?" Yes. The Mac has 12 cores (8
+performance, 4 efficiency). Its load average sat between 20 and 60 for six hours, mostly above 40. What that
+cost, measured that day: film captures ran at 1.4 to 4 frames a second against about 22 on a
+quiet machine; one build's frame cost measured 30 ms on one run and 312 ms on the next, so no
+performance number could be reported; tests timed out at their 60 second limit at load 47;
+full suites and browser probes were stopped and restarted from zero to clear the machine; and
+a beta sat staged for hours behind its own lane's jobs.
+
+More agents is not more throughput once the machine is full. The coordinator owns the load:
+
+- **Look before you add.** Read `uptime` and `tools/heavy.sh status` before starting a worker.
+  A one-minute load above the core count (12 on the M2) means the machine is already
+  oversubscribed: add no worker that will run suites, builds or browsers until it falls.
+- **At most three builders that need heavy jobs at once**, matching the queue's three heavy
+  slots. Further workers get work that needs none: reading, diagnosis from code, issue
+  records, reviews of diffs and posted frames. Say in each assignment which kind it is.
+- **One full suite at a time across the lane.** Builders run typecheck and the affected tests
+  while iterating and the full suite once, on the tip they hand over.
+- **The owner's deadline gets the machine first.** When he is waiting on something today, a
+  film cut or a release, clear the machine for it before he has to ask, and tell the other
+  workers to hold. Finishing one thing he is waiting for beats advancing eight.
+- **Releases and measurements run on a quiet machine.** Hold the lane's heavy jobs for a
+  release instead of letting its load gate wait behind them, and take frame cost only when the
+  load is below the core count; otherwise report it as unmeasured.
+- **Stopping a job throws its work away.** Before clearing the machine, let a job that is
+  nearly done finish, and count the restart cost when deciding who yields.
+- **Say what the queue is doing in estimates.** An estimate given to the owner at load 45 is a
+  guess; give the quiet-machine time and say the queue is the uncertainty.
+
 **The shared machine.** Heavy jobs (suites, builds, headless browsers) go through the trunk's
 `tools/heavy.sh`. Start the server, run the check and stop the server inside one job, with a
 time limit on every wait. Stop only processes you started, by the process id you recorded.
