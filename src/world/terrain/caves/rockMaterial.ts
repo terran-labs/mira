@@ -12,13 +12,13 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, diffuseColor, float, Fn, If, max, mix, normalGeometry, positionWorld, renderGroup, select, sin, uniform, vec3 } from 'three/tsl'
+import { attribute, diffuseColor, float, Fn, If, luminance, max, mix, normalGeometry, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { stoneLook } from '../BenthicReef'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { TerrainMaterial } from '../material'
-import { caveBounce, caveBounceGround } from './caveBounce'
+import { caveBounce, caveBounceGround, caveBounceKnee } from './caveBounce'
 
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
@@ -52,6 +52,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const groundShare = uniform(caveBounceGround.value).setGroup(renderGroup)
   groundShare.onRenderUpdate(() => caveBounceGround.value)
   const bounce = uniform(caveBounce.value).setGroup(renderGroup)
+  const kneeShare = uniform(caveBounceKnee.value).setGroup(renderGroup)
+  kneeShare.onRenderUpdate(() => caveBounceKnee.value)
   bounce.onRenderUpdate(() => caveBounce.value)
   const stoneU = uniform(new THREE.Vector4(
     isArch ? 0.6 : 0.45,
@@ -123,29 +125,46 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const tint = select(g.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
       out.assign(tint.mul(mag).mul(pulse))
     })
-    // Sunlight bounced in through a cavern's mouth (#602). The sunlit ground in front of the mouth
-    // and the first metres of rock throw light deeper in, where the sun can't reach directly. It
-    // is a multiple (light.caveBounce) of the sunlight on open ground, chosen in frames so the deep
-    // floor is readable but never brighter than the ground outside. The light has bounced off this same rock, so
-    // it takes the rock's own hue (warm in a red cave); it lands mostly on the up-facing floor,
-    // less on walls and least on the roof. It follows the sun, not the sky's ambient light, so it
-    // matters most at the hours the sun can't look in. Zero in front of the portal, outside the cave, on
-    // arches and spring caves (no fill baked), at night, and with the setting at 0.
-    If(fill.greaterThan(0.001), () => {
-      // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
-      // darkening stands for the direct light lost deep in, which this fill is giving back, so
-      // keeping it would darken the bounce twice (#602 tuning frames, 12 December 2026).
-      const rgb = diffuseColor.rgb.div(light.max(0.25))
-      const rockHue = rgb.div(max(max(rgb.r, rgb.g), max(rgb.b, float(0.001))))
-      const og = outsideGround
-      const groundHue = og.div(max(max(og.r, og.g), max(og.b, float(0.001))))
-      // First bounce off the sunlit ground outside, then off this rock (light.caveBounceGround).
-      const hue = mix(rockHue, groundHue, groundShare)
-      const floorWeight = normalGeometry.y.mul(0.7).add(0.3).clamp(0.15, 1)
-      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(1 / Math.PI)))
-    })
     return out
   })(), vec3(0))
+  // Sunlight bounced in through a cavern's mouth (#602). The sunlit ground in front of the mouth and
+  // the first metres of rock throw light deeper in. It fills a shortfall: added after this rock's own
+  // lighting (sun, shadow, sky, glow) so it can see how lit the rock already is, and fading out with
+  // a soft knee as that reaches a share (light.caveBounceKnee) of the sunlit ground outside. A dark
+  // cave gets the full lift; a cave the sun already lights gets little or none. Its size is a
+  // multiple (light.caveBounce) of the sunlight on open ground; its colour mixes the rock's and the
+  // outside ground's (light.caveBounceGround); it lands mostly on the up-facing floor. Zero in front
+  // of the portal, outside the cave, on arches and spring caves (no fill baked), at night, with the
+  // setting at 0, and in the normals-only prepass.
+  if (!isArch) {
+    const baseLighting = Object.getPrototypeOf(material).setupLighting as (this: THREE.MeshStandardNodeMaterial, builder: THREE.NodeBuilder) => THREE.Node
+    material.setupLighting = function (this: THREE.MeshStandardNodeMaterial, builder: THREE.NodeBuilder) {
+      const lit = baseLighting.call(this, builder)
+      if ((builder.context as { normalsOnly?: boolean } | undefined)?.normalsOnly) return lit
+      return Fn(() => {
+        const litV = vec3(lit as never).toVar()
+        const out = vec3(litV).toVar()
+        If(fill.greaterThan(0.001), () => {
+          // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38):
+          // that darkening stands for the direct light lost deep in, so keeping it would darken the
+          // bounce twice (#602 tuning frames, 12 December 2026).
+          const rgb = diffuseColor.rgb.div(light.max(0.25))
+          const rockHue = rgb.div(max(max(rgb.r, rgb.g), max(rgb.b, float(0.001))))
+          const og = outsideGround
+          const groundHue = og.div(max(max(og.r, og.g), max(og.b, float(0.001))))
+          const hue = mix(rockHue, groundHue, groundShare)
+          const floorWeight = normalGeometry.y.mul(0.7).add(0.3).clamp(0.15, 1)
+          const add = rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(1 / Math.PI))
+          // How lit sunlit open ground is (its colour in the sun), and how lit this rock already is.
+          const groundLit = luminance(og.mul(sunOnGround).mul(1 / Math.PI))
+          const knee = groundLit.mul(kneeShare)
+          const room = float(1).sub(smoothstep(knee.mul(0.5), knee, luminance(litV)))
+          out.addAssign(add.mul(room))
+        })
+        return out
+      })()
+    } as unknown as THREE.MeshStandardNodeMaterial['setupLighting']
+  }
   applyCurve(material)
   return { material, lavaGlow, clock, sunOnGround, outsideGround, dispose: () => material.dispose() }
 }

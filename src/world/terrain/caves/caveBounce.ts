@@ -19,6 +19,16 @@ export const caveBounce = defineParam({
  * planet) rather than the cave rock's own hue. The light reaching the deep rock has bounced off
  * both: the sunlit ground in front of the mouth first, then the rock. 0 is the rock's hue alone.
  */
+/**
+ * Where the bounce gives way (#602 review): it fills a shortfall, so it fades out as the rock's own
+ * light approaches this share of the sunlit open ground outside, with a soft knee from half of it.
+ * A dark cave gets the full fill; a cave the sun already lights gets little or none.
+ */
+export const caveBounceKnee = defineParam({
+  id: 'light.caveBounceKnee', label: 'Cave bounce light: fades out as rock reaches this share of sunlit ground', group: 'Light', scope: 'client',
+  default: 0.5, min: 0.05, max: 1, step: 0.01,
+})
+
 export const caveBounceGround = defineParam({
   id: 'light.caveBounceGround', label: 'Cave bounce light: share of outside ground colour', group: 'Light', scope: 'client',
   default: 1, min: 0, max: 1, step: 0.01,
