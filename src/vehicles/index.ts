@@ -69,15 +69,17 @@ export function createVehicle(
   heading = 0,
   /** The kind's configuration (configs.ts); one it does not offer builds the standard one. */
   config = 0,
+  /** Build the drawn skin. Defaults to a browser only; a headless test may ask for it (issue 592). */
+  skins = hasDom,
 ): Vehicle {
   const builtKind = kind === 'cyber' || kind === 'omega' || kind === 'rey' ? kind : canonicalVehicleKind(kind)
   const resolvedConfig = resolveVehicleConfig(builtKind, config, { includeLabOnly: true })
-  const vehicle = buildVehicle(game, terrain, kind, position, heading, resolvedConfig)
+  const vehicle = buildVehicle(game, terrain, kind, position, heading, resolvedConfig, skins)
   vehicle.config = resolveVehicleConfig(vehicle.kind, resolvedConfig, { includeLabOnly: true })
   return vehicle
 }
 
-function buildVehicle(game: Game, terrain: Terrain, kind: VehicleKind, position: THREE.Vector3, heading: number, config: number): Vehicle {
+function buildVehicle(game: Game, terrain: Terrain, kind: VehicleKind, position: THREE.Vector3, heading: number, config: number, skins: boolean): Vehicle {
   const spanStart = longFrames.start()
   try {
     longFrames.event('vehicle.create')
@@ -88,14 +90,14 @@ function buildVehicle(game: Game, terrain: Terrain, kind: VehicleKind, position:
       // is built as the buggy below, whoever asked for it.
       case 'tank':
         if (isVehicleAvailable(kind)) return new Tank(game, terrain, position, heading)
-        return new MiraBuggy(game, terrain, position, heading, 'buggy', hasDom ? () => new MiraBuggySkin() : undefined)
+        return new MiraBuggy(game, terrain, position, heading, 'buggy', skins ? () => new MiraBuggySkin() : undefined)
       case 'hovercraft':
         return new Hovercraft(game, terrain, position, heading)
       // Built whenever it is asked for by name. Whether a player or a remote announcement may
       // ask is decided before this (canonicalVehicleKind, the picker), from vehicles.newTrucks.
       case 'cyber': {
         const build = cyberBuildFor(config)
-        return new Cyber(game, terrain, position, heading, hasDom ? () => new CyberSkin(build.wheels, build.shape, build.config) : undefined, build.config)
+        return new Cyber(game, terrain, position, heading, skins ? () => new CyberSkin(build.wheels, build.shape, build.config) : undefined, build.config)
       }
       case 'omega':
         return new Omega(game, terrain, position, heading, config)
@@ -106,7 +108,7 @@ function buildVehicle(game: Game, terrain: Terrain, kind: VehicleKind, position:
       case 'buggy-syn3h':
       default:
         return new MiraBuggy(game, terrain, position, heading, kind === 'buggy-syn3h' ? kind : 'buggy',
-          hasDom ? () => new MiraBuggySkin() : undefined)
+          skins ? () => new MiraBuggySkin() : undefined)
     }
   } finally {
     longFrames.end('vehicle.create', spanStart)

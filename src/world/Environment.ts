@@ -37,13 +37,13 @@ import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAu
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, upperDaylightLift, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, upperDaylightLift, upperDaylightStars, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type CloudSky } from '../fx/post/cloudLook'
-import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
+import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
 import { cloudShade, cloudShadowNoiseReady, updateCloudShadow, type CloudShadowFrame } from './weather/cloudShadow'
@@ -672,7 +672,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       baseColorFn: (dir, dist) => evalFogBaseCol(dir, dist),
       sky: () => hemi.color,
       place: fogPlaceScale,
-      placeFn: () => fogScaleAt(positionWorld),
+      placeFn: (world) => fogScaleAt(world ?? positionWorld),
       fxColor: fogSide,
     },
     banks.input,
@@ -1059,9 +1059,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // its ground value 65 m up and left the stars and the galaxy at 40 percent over a daylit Mars (issue 493).
     marsStarsByDay = 1 - (1 - marsDayStars(marsSky, sun[1])) * marsInsideAir(atmoLive.altitude, atmoLive.height)
     // While the upper air's daylight hold keeps the sky blue (sky.upperDaylight, issue 556) the day's stars
-    // stay hidden: the gate above reads the thin air at the camera, not the sky the hold draws. They come
-    // back as the hold lets go toward space. Over the first scale height of lift, so no step.
-    daylightStarHold = planetary ? 1 - smoothstep(0, 1, atmoLive.daylightLift) : 1
+    // stay hidden: the gate above reads the thin air at the camera, not the sky the hold draws. They follow
+    // the light the hold adds to the zenith (issue 645), so near the top of the air, where the held sky is
+    // already black, they come back with it instead of leaving a black sky with no stars. No step.
+    daylightStarHold = planetary ? upperDaylightStars(camAirAtAltitude, atmoLive.daylightLift, skyUpperDaylightStarsFrom.value, skyUpperDaylightStarsTo.value) : 1
     sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * marsStarsByDay * daylightStarHold
     const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis

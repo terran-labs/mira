@@ -1,5 +1,5 @@
 import { Group, type Object3D } from 'three/webgpu'
-import { buildBehemothWheel } from './behemothWheel'
+import { omegaBehemothWheel } from './behemothWheel'
 import { omegaVariantSpec } from './omegaVariantSpec'
 import { buildShellPanels, buildStockBody } from './stockBody'
 import { buildOmegaDistant } from './stockMovingParts'
@@ -24,7 +24,7 @@ export function omegaVariant(build: Variant): Group {
   // Tracks and Behemoth use the same raised shell and both authored distance models.
   const shape = build === 3 ? chassis(spec) : (raisedChassis ??= chassis(spec))
   scene.add(buildStockBody(spec, shape.panels.map(sourceNode)), ...shape.distant.map(sourceNode))
-  if (build === 1) scene.add(buildBehemothWheel())
+  if (build === 1) scene.add(omegaBehemothWheel())
   sources.set(build, scene)
   return scene
 }

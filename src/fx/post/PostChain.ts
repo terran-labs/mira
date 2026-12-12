@@ -82,6 +82,7 @@ import { sunOpticsLive } from '../../world/sky/sunOptics'
 import { CLOUD_AIR_SHARE, SHADE_CORE_COS, SHADE_GONE_COS, type GodRayFrame, type GodRayTuning, createGodRayUniforms, godRayBlur, godRayCloudOpen, godRayEmitter, godRayFrame, godRayShade, godRayStyle, godRayTaps, shaftAir, writeGodRayFrame } from './godRays'
 import { cameraMediumFor, underwaterAmountForCamera } from '../../world/water/underwater'
 import { seaShieldDistanceNode, seaShieldOpen, seaShieldOpenSoft } from '../../world/water/seaShield'
+import { inlandAirStop } from '../../world/weather/waterLevelMap'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { cloudShade } from '../../world/weather/cloudShadow'
 import { FroxelFogNode } from './froxelFog'
@@ -2269,7 +2270,9 @@ export class PostChain {
           ctx.ensureRay()
           // The translucent sea leaves the seabed in the depth buffer. Stop the air path at the
           // sea as the ray-marched fog does, so distant bed silhouettes cannot modulate water.
-          const distance = min(ctx.dist, seaShieldDistanceNode(u.camPos.y, ctx.ray.y)).toVar()
+          // Inland water stops it the same way, by the water level behind the pixel (#631); a sea or dry
+          // cell never shortens the path, so the sea's stop is exactly #612's.
+          const distance = min(min(ctx.dist, seaShieldDistanceNode(u.camPos.y, ctx.ray.y)), inlandAirStop(u.camPos, ctx.ray, ctx.dist)).toVar()
           const dry = ctx.vis
           if (froxelSun) {
             // Material fog already accounts for the scene's base extinction.

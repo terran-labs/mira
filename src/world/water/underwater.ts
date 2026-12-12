@@ -41,6 +41,7 @@ import { paletteFor } from '../terrain/palettes'
 import { cameraInLava, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
 import { LENS_BAND, drawnSeaNearNow, lensBlend, lensNearSeaNow, mediumHere, setLensCamera, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
 import { underwaterShafts } from './shafts'
+import { waterSceneCopy } from './refraction'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { fogLayersOf, type FogLayerValues } from '../weather/fog'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
@@ -116,7 +117,7 @@ export const waterSurfaceMaterials = new WeakSet<T.Material>()
 const airUnder = new WeakMap<object, unknown>()
 /**
  * The air fog behind the scene fog node: the one an underwater fog node wraps, or the node
- * itself. For a surface that treats the air fog's layers apart (surface.ts hazeCurve).
+ * itself, so the shared atmosphere can use the weather beneath the underwater wrapper.
  */
 export function airFogOf(fogNode: unknown): unknown {
   return fogNode && typeof fogNode === 'object' ? airUnder.get(fogNode) ?? fogNode : fogNode
@@ -125,7 +126,7 @@ export function airFogOf(fogNode: unknown): unknown {
 /**
  * Single-scope water-surface fog composer registered per Underwater fogNode.
  * Evaluates air fog + fog banks once (via `evalAirLayers`) and shares them between the water's
- * above-water haze curve and its underwater Snell/shafts/Mire/lava overlay.
+ * underwater Snell window, shafts, Mire glow and lava.
  */
 export type WaterFogComposer = (
   plain: T.Node<'vec4'>,
@@ -694,11 +695,12 @@ export class Underwater {
       // channel loses light at its own rate (red fastest in a turquoise sea), so the bed of a
       // shallow lagoon reads clear and tinted, deeper water saturates to the planet's colour,
       // and a sunk vehicle darkens into it instead of floating pale on top. Under water the
-      // medium below does this along the sight line instead.
+      // medium below does this along the sight line instead. The copied scene stays unattenuated
+      // here because the water interface measures and applies that path after choosing its sample.
       // Guard column absorption so dry-land pixels above sea level skip inverseSqrt() and vec3 exp().
       // Reuse positionView distSq (identical to world-space camera-to-pixel distance squared).
       const seen = vec3(lit).toVar()
-      if (includeWater) If(below.greaterThan(0.001).and(here.lessThan(0.999)), () => {
+      if (includeWater) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)), () => {
         const absSightY = p.y.sub(cameraPosition.y).abs().mul(inverseSqrt(max(distSq, 1e-10)))
         const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
         const absorb = exp(column.mul(columnAbsorbRate))

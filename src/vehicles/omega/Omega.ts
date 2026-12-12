@@ -978,8 +978,8 @@ export class Omega extends Vehicle {
       const hub = this.wheelHub.set(wheel.side * hubX, bumpY - drop, wheelZ(wheel))
       const effect = this.wheelEffects[i]
       if (support && effect.grounded && this.load[i] > 0 && support.setPlane(effect.point, effect.normal)) {
-        const tread = this.gear.treadExtent(support.normal, wheel.side, steer, this.tyre, width)
-        hub.y = clamp(support.height(hub, tread), bumpY - this.build.travel * (1 + DROOP_EXTRA), bumpY)
+        const reach = this.gear.treadReach(support.normal, hub.x, steer, spin, this.tyre, width)
+        if (reach !== null) hub.y = clamp(support.height(hub, reach), bumpY - this.build.travel * (1 + DROOP_EXTRA), bumpY)
       }
       this.gear.set(i, hub.x, hub.y, hub.z, steer, spin, this.tyre, width, run)
       if (this.linkage) {
@@ -991,8 +991,12 @@ export class Omega extends Vehicle {
     this.linkage?.commit()
   }
 
+  override seatsDrawnTyres(): boolean { return this.gear.seatsTyres }
+
   prepareWorldDraw(): void {
-    if (this.build.gear !== 'road' || this.build.is6x6 || !this.object.visible || this.object.userData.materializing ||
+    // Every build whose running gear is tyres, its middle axle included (issue 592); track pods are
+    // not seated. Only at full detail: the farther levels hide the wheels (`gear.object`).
+    if (!this.gear.seatsTyres || this.level !== 0 || !this.object.visible || this.object.userData.materializing ||
         !this.load.some(load => load > 0)) return
     this.wheelRenderSupport.setFrame(this.object)
     this.placeWheels(this.wheelAlpha, this.wheelRenderSupport)

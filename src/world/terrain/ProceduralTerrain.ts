@@ -7,6 +7,7 @@ import { params, worldSeed } from '../../../shared/params'
 import { seaLevel, seaLevelSpeed, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { longFrames } from '../../core/longFrames'
+import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
 import { recordInitialTerrainGeneration } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
@@ -300,6 +301,14 @@ export class ProceduralTerrain implements Terrain {
       game.world,
     ), 'Lava and sea')
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
+    // The boot world is built in one synchronous pass with no yields; build its inland water level map
+    // (weather/waterLevelMap.ts, #631) in slices from the first frames, under the entry cover. Later
+    // worlds build it inside the staged rebuild (rebuildSteps).
+    if (!this.volcanics.flowsAreLava) {
+      const bootVersion = this.version
+      void runSliced(buildWaterLevelMapSteps(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z),
+        (x, z) => this.sampler.heightAt(x, z), this.inlandBounds(), undefined, undefined, () => this.version === bootVersion), 5).catch(error => { console.warn('Water level map failed', error) })
+    }
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
     this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera), 'Space bases')
@@ -784,6 +793,23 @@ export class ProceduralTerrain implements Terrain {
     yield
     if (superseded()) return
     mark = performance.now()
+    // Where the air ends over inland water (weather/waterLevelMap.ts, #631): from the liquid bodies
+    // just built, inside the covered rebuild. Lava worlds have no water to stop at.
+    const levelStart = longFrames.start()
+    try {
+      if (this.volcanics.flowsAreLava) clearWaterLevelMap()
+    } finally {
+      longFrames.end('terrain.rebuild.waterLevel', levelStart)
+    }
+    if (!this.volcanics.flowsAreLava) {
+      // Row bands between the rebuild's own yields: no slice carries the whole map.
+      for (const _ of buildWaterLevelMapSteps(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z),
+        (x, z) => this.sampler.heightAt(x, z), this.inlandBounds())) { yield; if (superseded()) return }
+    }
+    stage('waterLevel')
+    yield
+    if (superseded()) return
+    mark = performance.now()
     const treesStart = longFrames.start()
     try {
       this.trees.rebuild()
@@ -962,6 +988,12 @@ export class ProceduralTerrain implements Terrain {
   private readonly bodies = {
     sea: { kind: 'sea', liquid: 'water', frozen: false } as LiquidBody,
     inland: { kind: 'inland', liquid: 'water', frozen: false } as LiquidBody,
+  }
+
+  /** The inland water's bounding box (lake, pools, rivers, spring pools), for maps built over it. */
+  inlandBounds(): InlandBounds {
+    this.ensureInlandBounds()
+    return { any: this.hasInland, minX: this.inlandMinX, maxX: this.inlandMaxX, minZ: this.inlandMinZ, maxZ: this.inlandMaxZ }
   }
 
   private ensureInlandBounds(): void {

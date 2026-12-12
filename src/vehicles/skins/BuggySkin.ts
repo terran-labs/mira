@@ -8,6 +8,13 @@ export interface BuggySkin {
   /** True when the model's own faces are the lamps, so the effects lane skips its lamp blobs. */
   readonly ownLamps?: boolean
   setWheel(index: number, localPosition: THREE.Vector3, steerAngle: number, spinAngle: number): void
+  /**
+   * How far wheel `index`'s drawn tyre reaches from its hub along `-normal` (the support plane's
+   * normal in the vehicle's frame), at the steer, spin and size last given to setWheel. The vehicle
+   * seats its drawn wheels on the drawn ground with it (issue 592). Null when this wheel is not a
+   * tyre (a track pod) or is not drawn at full detail; absent when the skin seats nothing.
+   */
+  treadReach?(index: number, normal: THREE.Vector3): number | null
   /** Articulated track-pod pitch angle (radians about local +X) following the slope under wheel `index`. */
   setPodRock?(index: number, pitchAngle: number): void
   /**
