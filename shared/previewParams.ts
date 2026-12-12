@@ -215,16 +215,17 @@ export const skyUpperDaylightSunrise = defineParam<number>({
   default: 1, min: 0, max: 1, step: 0.01,
 })
 /**
- * The day's stars under the upper-air hold (issue 645) follow the light the hold adds to the zenith,
- * as a share of the ground's zenith light: all back at or below `From`, hidden at or above `To`.
+ * The day's stars follow the light the sky draws overhead (issues 645, 654), as a share of this planet's
+ * zenith seen from the ground at noon: all of them at or below `From`, none at or above `To`. In a real sky
+ * stars show once it is about a thousandth of noon or less, and not at a hundredth (a sun 1.5 degrees up).
  */
 export const skyUpperDaylightStarsFrom = defineParam<number>({
-  id: 'sky.upperDaylightStarsFrom', label: 'Blue day sky: stars all back below (zenith light share)', group: 'Sky', scope: 'client',
-  default: 0.02, min: 0, max: 0.5, step: 0.005,
+  id: 'sky.upperDaylightStarsFrom', label: 'Stars: all show below this share of noon sky light overhead', group: 'Sky', scope: 'client',
+  default: 0.0005, min: 0, max: 0.2, step: 0.0005,
 })
 export const skyUpperDaylightStarsTo = defineParam<number>({
-  id: 'sky.upperDaylightStarsTo', label: 'Blue day sky: stars hidden above (zenith light share)', group: 'Sky', scope: 'client',
-  default: 0.16, min: 0.01, max: 1, step: 0.005,
+  id: 'sky.upperDaylightStarsTo', label: 'Stars: none show above this share of noon sky light overhead', group: 'Sky', scope: 'client',
+  default: 0.005, min: 0.0005, max: 1, step: 0.0005,
 })
 
 /**
@@ -848,13 +849,6 @@ export const skyBodyNightLift = defineParam<number>({
   default: 0, betaDefault: 0.03, min: 0, max: 0.2, step: 0.005,
 })
 /**
- * Issue 654: how far the sky's air is lit by whether it can see the sun itself, rather than by the sun's
- * height over the ground beneath it. Air some way up on a small planet sees the sun well below its
- * ground's horizon (a 770 m planet's horizon dips 30 degrees one scale height up), so at sunset the sky
- * away from the sun came out night-dark over sunlit land. 0 is the ground's light (as shipped), 1 the
- * air's own. A slider read into one uniform.
- */
-/**
  * Issue 654, the owner's tuning control: lifts the sky's light on the side away from a low sun, at
  * dawn and dusk, where a small planet's sunset sky went near-black over sunlit land. Weighted by how
  * low the camera's sun is (nothing at midday or in deep night) and by the angle from the sun (nothing
@@ -862,12 +856,10 @@ export const skyBodyNightLift = defineParam<number>({
  * the range (10) reaches a clear twilight blue at a small planet's dusk, for the owner to tune by hand.
  */
 export const skyDuskSkyLift = defineParam<number>({
-  id: 'sky.duskSkyLift', label: 'Sky: dusk and dawn brightness away from the sun', group: 'Sky', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 10, step: 0.1,
-})
-export const skyAirTwilight = defineParam<number>({
-  id: 'sky.airTwilight', label: 'Sky: air lit by its own view of the sun', group: 'Sky', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+  // A look, not a shared rule, so client-scoped like sky.upperDaylight. Beta 4: at 1 the sky away from the sun
+  // still read as starless night (12 December 2026 frames, #654).
+  id: 'sky.duskSkyLift', label: 'Sky: dusk and dawn brightness away from the sun', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 4, min: 0, max: 10, step: 0.1,
 })
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({

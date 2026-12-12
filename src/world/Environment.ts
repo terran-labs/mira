@@ -34,11 +34,11 @@ import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver 
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
-import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyAirTwilight, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
+import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, upperDaylightLift, upperDaylightStars, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, daylightStarShare, upperDaylightLift, zenithSkyShare, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
@@ -706,7 +706,6 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   let marsSky = false
   let marsStarsByDay = 1
   let daylightStarHold = 1
-  let daylightStarSun = 1
   let terrainLookForSky = params.get('terrain.look')
   let atmoTable = 0
   const groundSky: typeof skyRadiance = (dir, sunDir, p, out) => planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
@@ -1066,14 +1065,14 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // stay hidden: the gate above reads the thin air at the camera, not the sky the hold draws. They follow
     // the light the hold adds to the zenith (issue 645), so near the top of the air, where the held sky is
     // already black, they come back with it instead of leaving a black sky with no stars. No step.
-    daylightStarHold = planetary ? upperDaylightStars(camAirAtAltitude, atmoLive.daylightLift, skyUpperDaylightStarsFrom.value, skyUpperDaylightStarsTo.value) : 1
-    // Issue 654: inside the air the day's stars wait for the camera's own sun to set. The gate above reads
-    // the air's thinness at the camera, which on a small planet is already low a hundred metres up, so stars
-    // showed through a dusk sky over sunlit land. They fade in as the sun goes from the horizon to about
-    // six degrees below it; above the air nothing changes.
-    // Only where there is air to be lit: the Moon's day sky is black and shows its stars from the ground.
-    daylightStarSun = planetary ? 1 - Math.min(1, Math.max(0, atmoLive.planetAir)) * (1 - smoothstep(0.8 * atmoLive.height, atmoLive.height, atmoLive.altitude)) * smoothstep(-0.1, 0, sun[1]) : 1
-    sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * marsStarsByDay * daylightStarHold * daylightStarSun
+    // Issue 654: the day's stars follow the light the sky draws overhead, with or without the hold (as
+    // #645 first did under it): shown where that sky is dark, hidden where it is lit, at any height and sun.
+    // The CPU sky straight up now, over this planet's noon zenith from the ground, through #645's sliders.
+    if (planetary) {
+      const sunPow = terminator ? 1 : (ATMO_POWER === 1.5 ? (s => s * Math.sqrt(s))(atmoSunlight(sun[1], atmo.shape, atmoLive.altitude)) : Math.pow(atmoSunlight(sun[1], atmo.shape, atmoLive.altitude), ATMO_POWER))
+      daylightStarHold = daylightStarShare(zenithSkyShare(sun, atmoLive.altitude, atmo, sp, sunPow), skyUpperDaylightStarsFrom.value, skyUpperDaylightStarsTo.value)
+    } else daylightStarHold = 1
+    sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * marsStarsByDay * daylightStarHold
     const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
@@ -1233,7 +1232,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
     // Day and night on the round planet: the light each sun height has, for places far round it.
     terminatorLive.on = terminator ? 1 : 0
-    if (!terminator) { terminatorLive.lightSpread = 1; terminatorLive.airTwilight = 0; terminatorLive.duskLift = 0 }
+    if (!terminator) { terminatorLive.lightSpread = 1; terminatorLive.duskLift = 0 }
     let termBx = 1, termBz = 0
     if (terminator) {
       const tl = terminatorLive
@@ -1241,7 +1240,6 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       // eased back to the drawn sphere's own by the top of the air (sky.terminatorScale).
       const spreadN = terminatorSpread(skyTerminatorScale.value, skyTerminatorScaleFrom.value, atmoLive.altitude, atmo.shape.height)
       tl.lightSpread = 1 / spreadN
-      tl.airTwilight = Math.max(0, Math.min(1, skyAirTwilight.value))
       tl.duskLift = duskLiftAtSun(skyDuskSkyLift.value, sun[1])
       tl.camX = camera.x; tl.camZ = camera.z; tl.invR = curveFactor() / spreadN
       tl.softness = skyTerminatorSoftness.value
@@ -1443,7 +1441,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       // Above the air the sky is dark by day and the stars are out, raised to what a night's
       // exposure shows of them: the exposure stays the sunlit ground's.
       const boost = Math.min(STAR_DAY_BOOST, Math.max(1, autoExposure(cachedNightSky, P.skyAutoExposure.value) / expAdapted))
-      atmoLive.starGain = P.skyStars.value * (1 - atmoLive.air) * boost * marsStarsByDay * daylightStarHold * daylightStarSun
+      atmoLive.starGain = P.skyStars.value * (1 - atmoLive.air) * boost * marsStarsByDay * daylightStarHold
       // The sun's look (sky.sunLook): its corona and rays hold their brightness on screen whatever
       // the exposure, and are fuller above the air, where the sky round them is black.
       const tl = terminatorLive

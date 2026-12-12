@@ -5,7 +5,7 @@ import { curveOffset, curveParam, curveRadius, updateCurve } from '../../src/wor
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import {
   ATMO_COLUMN_MAX, ATMO_LUT_SIZE, atmoLive, atmoMarch, atmoSunlight, atmoRadius, buildAtmoLut, createAtmoState, horizonDip, limbSine,
-  orbitFar, planetarySkyRadiance, sampleAtmoLut, updateAtmoState, upperDaylightGain, upperDaylightLift, upperDaylightStars, airAt, FLAT_WORLD_RADIUS,
+  orbitFar, planetarySkyRadiance, sampleAtmoLut, updateAtmoState, upperDaylightGain, upperDaylightLift, upperDaylightStars, airAt, daylightStarShare, zenithSkyShare, FLAT_WORLD_RADIUS,
 } from '../../src/world/sky/planetaryAtmo'
 import { horizonColors, luminance, skyRadiance, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
@@ -175,7 +175,8 @@ describe('the upper air\'s daylight hold (issue 556)', () => {
     // held sky is already black, the zenith showed neither day nor stars.
     const p = held(1), H = p.atmo.shape.height, TO = HOLD_TO
     const zenith: Vec3 = [0, 1, 0]
-    const from = skyUpperDaylightStarsFrom.def.default, to = skyUpperDaylightStarsTo.def.default
+    // upperDaylightStars' own math, at the thresholds it was written for (the live gate is daylightStarShare, issue 654).
+    const from = 0.02, to = 0.16
     const stars = (altitude: number) => upperDaylightStars(airAt(altitude, p.atmo.shape), upperDaylightLift(altitude, H, 1, FROM, TO), from, to)
     for (const c of [0, 0.01, 0.5, 1]) expect(upperDaylightStars(c, 0, from, to)).toBe(1)
     const zenithAtFrom = lum(p, zenith, FROM * H, sun)
@@ -210,6 +211,29 @@ describe('the upper air\'s daylight hold (issue 556)', () => {
     // Continuous where the release starts and at the top.
     expect(Math.abs(logHeld(start + 1e-6) - logHeld(start - 1e-6))).toBeLessThan(1e-5)
     expect(Math.abs(logHeld(H + 1e-6) - logHeld(H - 1e-6))).toBeLessThan(1e-5)
+  })
+
+  it('shows the day\'s stars under a dark drawn sky and hides them under a lit one (issue 654)', () => {
+    // Bugs caught: stars over sunlit land at sunset; and, the other way, a sun-height gate that hid the stars
+    // a dark sky shows a few hundred metres up on a small planet with the sun up and the hold off.
+    const from = skyUpperDaylightStarsFrom.def.default, to = skyUpperDaylightStarsTo.def.default
+    const p = atmoFor('desert'); p.atmo.local = 1; p.atmo.daylight = { strength: 0, from: 0.2, to: 0.8 }
+    const sunAt = (deg: number): Vec3 => [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180), 0]
+    const stars = (deg: number, h: number) => daylightStarShare(zenithSkyShare(sunAt(deg), h, p.atmo, p.sky), from, to)
+    expect(stars(90, 2)).toBe(0)
+    expect(stars(45, 2)).toBe(0)
+    // (Night stars are drawn by the night's own path, sky.starBrightness, which this gate does not touch.)
+    for (const h of [400, 480, 560]) expect(stars(10, h), `${h} m`).toBe(1)
+    expect(daylightStarShare(0, from, to)).toBe(1)
+    expect(daylightStarShare(1, from, to)).toBe(0)
+    // Continuous in the sun's height and in altitude.
+    let last = stars(-20, 2)
+    for (let deg = -19.5; deg <= 40; deg += 0.5) { const now = stars(deg, 2); expect(Math.abs(now - last), `${deg} deg`).toBeLessThan(0.2); last = now }
+    last = stars(20, 2)
+    for (let h = 4; h <= 900; h += 4) { const now = stars(20, h); expect(Math.abs(now - last), `${h} m`).toBeLessThan(0.2); last = now }
+    // The Moon: no air to light, so its day stars show from the ground.
+    const moon = atmoFor('moon'); moon.atmo.local = 1
+    expect(daylightStarShare(zenithSkyShare([0, 1, 0], 2, moon.atmo, moon.sky), from, to)).toBe(1)
   })
 
   it('leaves the limb the brightest air in view', () => {

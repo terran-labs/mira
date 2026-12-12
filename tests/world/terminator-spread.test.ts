@@ -5,7 +5,7 @@
  * not letting go above the air, which would wrap the lit half round more than half the globe from orbit.
  */
 import { describe, expect, it } from 'vitest'
-import { airSunHeight, blendLightDirection, duskLiftAtSun, duskLiftAway, localSunHeight, sphereUp, spreadSunHeight, terminatorSpread } from '../../src/world/sky/terminator'
+import { blendLightDirection, duskLiftAtSun, duskLiftAway, localSunHeight, sphereUp, spreadSunHeight, terminatorSpread } from '../../src/world/sky/terminator'
 import type { Vec3 } from '../../src/world/sky/skyMath'
 
 const R = 770, invR = 1 / R
@@ -66,25 +66,6 @@ describe('the round planet\'s spread day and night (issue 640)', () => {
     expect(blendLightDirection([1, 0, 0], [0, 1, 0], 1)).toEqual([0, 1, 0])
   })
 
-  it('lets air see the sun over its own horizon, no higher than straight up, and only when asked (issue 654)', () => {
-    // Bug caught: air over ground already in night, but high enough to see the sun over the planet's edge,
-    // was lit as the night ground below it, so a sunset sky away from the sun went night-dark over sunlit land.
-    for (const y of [-0.9, -0.3, -0.05, 0, 0.027, 0.5, 1]) {
-      expect(airSunHeight(y, 300, R, 0)).toBeCloseTo(y, 12)
-      expect(airSunHeight(y, 0, R, 1)).toBeCloseTo(y, 12)
-      let last = y
-      for (const h of [10, 50, 150, 400, 720, 2000]) {
-        const a = airSunHeight(y, h, R, 1)
-        expect(Number.isFinite(a)).toBe(true)
-        expect(a).toBeLessThanOrEqual(1 + 1e-12)
-        expect(a).toBeGreaterThanOrEqual(last - 1e-12)
-        last = a
-      }
-    }
-    // A sun 1.5 degrees up is well up for air 300 m above a 770 m planet, whose horizon dips about 44 degrees.
-    expect(airSunHeight(0.027, 300, R, 1)).toBeGreaterThan(0.6)
-  })
-
   it('lifts the dusk and dawn sky away from the sun only, and never at midday or in deep night (issue 654)', () => {
     // What it must not do: brighten a midday or night sky, or the sky toward the sun, where nothing was wrong.
     expect(duskLiftAtSun(1, 0.8)).toBe(0)
@@ -93,7 +74,8 @@ describe('the round planet\'s spread day and night (issue 640)', () => {
     expect(duskLiftAtSun(0, 0.02)).toBe(0)
     expect(duskLiftAtSun(1, 0.02)).toBeCloseTo(1, 9)
     expect(duskLiftAway(1)).toBe(0)
-    expect(duskLiftAway(0.5)).toBe(0)
+    expect(duskLiftAway(0.6)).toBe(0)
+    expect(duskLiftAway(-0.2)).toBe(1)
     expect(duskLiftAway(-1)).toBe(1)
     // No step anywhere in either weight.
     let last = duskLiftAtSun(1, -1)

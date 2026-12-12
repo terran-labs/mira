@@ -170,8 +170,6 @@ export const drawnSunHeight = (up: N): N => clamp(dot(spreadUp(up), terminatorU.
 
 /** Issue 640: terminatorLive.lightSpread, the share of a place's angle its light is worked out for. */
 export const lightSpreadU: N = live(1, () => terminatorLive.lightSpread)
-/** Issue 654: terminatorLive.airTwilight, how far the sky's air takes its own view of the sun. */
-export const airTwilightU: N = live(0, () => terminatorLive.airTwilight)
 /** Issue 654: terminatorLive.duskLift, the dusk and dawn sky lift for the camera's sun now. */
 export const duskLiftU: N = live(0, () => terminatorLive.duskLift)
 
