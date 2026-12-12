@@ -119,7 +119,7 @@ export function orbitGlowScale(glow: number, altitude: number, height: number): 
 }
 
 /** Linear sky radiance of the night-side glow at strength 1, where a sight line grazes deep air. */
-export const NIGHT_GLOW_BASE = 0.03
+export const NIGHT_GLOW_BASE = 0.15
 /** Oxygen's green airglow line, the colour the upper air of an Earth-like world gives off by itself. */
 const AIRGLOW_OXYGEN: RGB = [0.3, 1, 0.55]
 /** Starlight scattered by the air: faint and a neutral blue. Its share of the night glow. */
