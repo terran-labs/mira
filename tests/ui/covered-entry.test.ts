@@ -436,13 +436,23 @@ function slowManualChange(start = (game: Game, apply: () => void) => game.prepar
 }
 
 /** Queue edits as if an earlier change still held the veil, then drain the real shell queue. */
-function slowPostChange(...rollbacks: Array<(() => void) | undefined>) {
+function slowPostChange(...edits: Array<(() => void) | undefined | { quality: QualityController; queue: () => void }>) {
   const shell = Object.create(Shell.prototype)
   const remove = vi.fn(), abort = new AbortController(), order: number[] = []
   const run = slowManualChange((game) => {
     vi.stubGlobal('document', { createElement: () => ({ append() {}, setAttribute() {}, remove }), removeEventListener() {} })
     Object.assign(shell, { game, started: true, abort, qualityVeil: {}, element: { append() {} }, syncThrottleBlock() {} })
-    rollbacks.forEach((rollback, index) => shell.queuePostChange('Updating graphics', () => order.push(index), rollback))
+    let next = 0
+    const queue: QualityController['preparePostChange'] = (label, apply, rollback) => {
+      const index = next++
+      shell.queuePostChange(label, () => { order.push(index); apply() }, rollback)
+    }
+    for (const edit of edits) {
+      if (typeof edit !== 'object') { queue('Updating graphics', () => {}, edit); continue }
+      Object.assign(game, { quality: edit.quality })
+      edit.quality.preparePostChange = queue
+      edit.queue()
+    }
     return shell.applyQualityBehindVeil()
   })
   return { ...run, shell, remove, abort, order }
@@ -491,20 +501,51 @@ it('ends a stalled shading recovery at its own deadline without resetting the pr
 })
 
 it.each([false, true])('keeps the newest coalesced shading when preparation stalls (edited again in flight: %s)', async inFlight => {
-  let current = 2
-  const undo = (edit: number) => () => { if (current === edit) current-- }
-  const { shell, change, order, remove, setLevel } = slowPostChange(undo(1), undo(2))
-  await vi.advanceTimersByTimeAsync(10)
-  if (inFlight) {
-    current = 3
-    shell.queuePostChange('Updating graphics', () => order.push(2), undo(3))
+  const original = params.snapshot('client')
+  // Construct before installing the fake frame clock so only preparation requests frames.
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('document', new EventTarget())
+  vi.stubGlobal('location', { search: '' })
+  vi.stubGlobal('navigator', { userAgent: 'test', maxTouchPoints: 0 })
+  const quality = new QualityController()
+  try {
+    quality.setAuto(!inFlight)
+    if (inFlight) quality.setLevel(quality.getQualityState().level)
+    const setLevel = vi.spyOn(quality, 'setLevel')
+    const post = !params.get('post.on')!.value
+    params.set('post.on', post)
+    const { id, min, max } = vehicleShading.def
+    const preset = vehicleShading.value, choice = preset === min ? max! : min!
+    const { game, change, order, remove } = slowPostChange({ quality, queue() {
+      params.set(id, choice)
+      quality.clearOverride(id)
+      expect(vehicleShading.value).toBe(preset)
+      // Same value as the first edit, but a new choice after the reset.
+      if (!inFlight) params.set(id, choice)
+    } })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(game.applyingQuality).toBe(true)
+    expect(order).toEqual(inFlight ? [0, 1] : [0, 1, 2])
+    if (inFlight) params.set(id, choice)
+    const expected = quality.getQualityState()
+    expect(expected).toMatchObject({ auto: !inFlight, pinned: inFlight, overrides: { [id]: choice, 'post.on': post } })
+    await vi.advanceTimersByTimeAsync(MANUAL_PREPARE_HARD_MS)
+    expect(remove).not.toHaveBeenCalled()
+    expect(game.manualQualityFallbacks).toBe(1)
+    expect(order).toEqual([0, 1, 2])
+    expect(quality.getQualityState()).toEqual(expected)
+    await vi.advanceTimersByTimeAsync(MANUAL_PREPARE_HARD_MS)
+    expect(remove).toHaveBeenCalledOnce()
+    await change
+    expect(game.manualQualityFallbacks).toBe(2)
+    expect(setLevel).not.toHaveBeenCalled()
+    expect(vehicleShading.value).toBe(choice)
+    expect(params.get('post.on')!.value).toBe(post)
+    expect(quality.getQualityState()).toEqual(expected)
+  } finally {
+    quality.dispose()
+    for (const [id, value] of Object.entries(original)) if (params.get(id)?.value !== value) params.set(id, value, 'preset')
   }
-  await vi.advanceTimersByTimeAsync(2 * MANUAL_PREPARE_HARD_MS)
-  expect(remove).toHaveBeenCalledOnce()
-  await change
-  expect(order).toEqual(inFlight ? [0, 1, 2] : [0, 1])
-  expect(current).toBe(inFlight ? 3 : 2)
-  expect(setLevel).not.toHaveBeenCalled()
 })
 
 it('does not roll shading back or draw after cancellation', async () => {
