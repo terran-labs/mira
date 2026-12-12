@@ -54,6 +54,8 @@ export const REFRACT_FROM_LEVEL = 2
 export const REFRACT_DEPTH = 3
 /** Screen offset for a unit slope at one metre, before the strength. */
 const REFRACT_SCALE = 0.25
+/** Preserve visible surface detail without giving shallow ripples the full steep-wave offset. */
+const ABOVE_SLOPE_GAIN = 2
 /** A sample point counts as under the water only this far (m) below the surface pixel. */
 const LEAK_MARGIN = 0.05
 const CLEAR_DEPTH = 1
@@ -156,14 +158,14 @@ export function refractThrough(
               // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
               const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
               const invDistance = inverseSqrt(max(positionView.dot(positionView), 4))
-              // Preserve the actual wave slope below: normalizing a tiny ripple displaces the hull
-              // as far as a steep wave, and flips the sampled silhouette at each change of slope.
+              // Keep the actual wave slope so gentle ripples barely move the sample. From above,
+              // amplify that slope up to the old steep-wave limit to keep shallow tyres visibly bent.
               // cameraViewMatrix is orthonormal, so ||viewSlope|| == ||slopeXZ|| = sqrt(slopeSq), letting
               // WGSL dead-code eliminate viewSlope.z completely.
               const viewSlopeXY = cameraViewMatrix.mul(vec4(slopeXZ, 0)).xy.toVar()
               const tilt = vec2(viewSlopeXY).toVar()
               If(fromAbove, () => {
-                tilt.assign(viewSlopeXY.mul(inverseSqrt(max(slopeSq, 1e-12))))
+                tilt.assign(viewSlopeXY.mul(inverseSqrt(max(slopeSq, 1e-12)).min(ABOVE_SLOPE_GAIN)))
               })
               const scale = select(fromAbove, aboveScale, underScale.mul(inWater)) as THREE.Node<'float'>
               const offset = tilt.mul(scale.mul(bendDepth).mul(invDistance)).toVar()
