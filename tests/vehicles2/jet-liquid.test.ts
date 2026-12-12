@@ -11,7 +11,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
-import { jetLiquidDepth, jetLiquidFloat, jetLiquidTumble, jetLiquidWobble } from '../../shared/jetLiquidParams'
+import { jetLiquidAttitude, jetLiquidDepth, jetLiquidFloat, jetLiquidTumble, jetLiquidWobble } from '../../shared/jetLiquidParams'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Jet } from '../../src/vehicles/Jet'
 import { lavaSinkDepth } from '../../src/vehicles/lava'
@@ -35,12 +35,12 @@ function rig(liquid: 'water' | 'lava', wings: boolean) {
   h.step(jet, 2)
   return {
     jet,
-    /** Place it this deep, at rest and level, then step with these keys held. */
-    sink(depth: number) {
+    /** Place it this deep, at rest and level, facing `heading`, then step with these keys held. */
+    sink(depth: number, heading = 0) {
       jet.body.setTranslation({ x: 0, y: SURFACE - depth, z: 0 }, true)
       jet.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
       jet.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
-      jet.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true)
+      jet.body.setRotation({ x: 0, y: Math.sin(heading / 2), z: 0, w: Math.cos(heading / 2) }, true)
     },
     step(keys: Keys, n = 1) {
       for (let i = 0; i < n; i++) { Object.assign(state, { x: 0, y: 0, z: 0, w: 0 }, keys); h.step(jet) }
@@ -109,6 +109,40 @@ describe('the Jet under a liquid', () => {
     expect(turned({ x: 1 }), `${label(liquid, wings)} roll`).toBeGreaterThan(drift + 0.3)
     expect(turned({ y: 1 }), `${label(liquid, wings)} pitch`).toBeGreaterThan(drift + 0.3)
   })
+
+  // The owner's design: "throttle and steering inputs should let the player attempt to fix the
+  // tumble while it rose so they emerged vertically". With the tumble on at the registry's
+  // defaults, the player's authority must out-turn the wander, and a player steering the nose up
+  // must surface nose first, whatever phase the wander starts in (it follows the heading at entry).
+  it('lets the player out-turn the tumble: authority beats the wander on every axis', () => {
+    const r = rig('water', false)
+    const inertia = (r.jet as unknown as { cachedInertia: { x: number; y: number; z: number } }).cachedInertia
+    r.dispose()
+    const weakest = jetLiquidAttitude.value * Math.min(inertia.x, inertia.y, inertia.z)
+    const wander = jetLiquidWobble.value * (inertia.x + inertia.z) / 2
+    expect(weakest).toBeGreaterThan(wander)
+  })
+
+  it.each([[false, 0], [false, 1.6], [false, 3.1], [false, 4.7], [true, 0], [true, 1.6], [true, 3.1], [true, 4.7]] as const)(
+    'a player steering the nose up surfaces nose first despite the tumble (wings %s, heading %s)', (wings, heading) => {
+      // A player: while the nose is below 0.85 of straight up, pitch and yaw toward the sky in
+      // proportion to how far off it is; once it is up, let go. The tumble runs at its defaults.
+      const r = rig('water', wings)
+      r.sink(15, heading)
+      let noseY = -1, surfaced = false
+      for (let i = 0; i < 15 / FIXED_DT && !surfaced; i++) {
+        const q = r.jet.body.rotation()
+        // World up in the Jet's frame is row 1 of R; its forward is -z, so the nose's height is -R12.
+        const upX = 2 * (q.x * q.y + q.w * q.z), upY = 1 - 2 * (q.x * q.x + q.z * q.z)
+        noseY = -(2 * (q.y * q.z - q.w * q.x))
+        const clampUnit = (v: number) => Math.max(-1, Math.min(1, v))
+        r.step(noseY < 0.85 ? { y: clampUnit(-3 * upY), w: clampUnit(3 * upX) } : {})
+        surfaced = r.jet.body.translation().y > SURFACE - jetLiquidDepth.value
+      }
+      r.dispose()
+      expect(surfaced).toBe(true)
+      expect(noseY, `wings ${wings}, heading ${heading}`).toBeGreaterThan(0.5)
+    })
 
   it.each(['water', 'lava'] as const)('flies off from its surface in hover mode (%s)', (liquid) => {
     const r = rig(liquid, false)

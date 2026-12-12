@@ -24,8 +24,10 @@ export const jetLiquidDepth = liquid('depth', 'Engines stop this deep (m)', .5, 
  * high, so it surfaces fast and rests with its engines clear ("aggressively float").
  */
 export const jetLiquidBuoyancy = liquid('buoyancy', 'Buoyancy in water / weight', 1.6, 1, 4, .05)
-/** The player's roll, pitch and yaw under a liquid, as angular acceleration at full input. */
-export const jetLiquidAttitude = liquid('attitude', 'Attitude under liquid (rad/s²)', 5, 0, 20, .25)
+/** The most angular acceleration the player's roll, pitch and yaw can apply under a liquid. */
+export const jetLiquidAttitude = liquid('attitude', 'Attitude authority under liquid (rad/s²)', 5, 0, 20, .25)
+/** The turn rate a held roll, pitch or yaw input asks for under a liquid. */
+export const jetLiquidTurnRate = liquid('turnRate', 'Turn rate under liquid (rad/s)', 2.5, .5, 6, .1)
 /** How quickly a liquid damps the Jet's spin. */
 export const jetLiquidSpinDrag = liquid('spinDrag', 'Spin damping under liquid (per s)', 1.2, 0, 6, .1)
 /** Spin given on entry for each metre per second the Jet hits the surface at. */

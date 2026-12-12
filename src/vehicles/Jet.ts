@@ -1,7 +1,9 @@
 import type { VehicleSurfaceResponse } from './wetBounce'
 import { waterSinking } from './buoyancy'
 import { ballast, jetSubMode } from '../../shared/jetSubParams'
-import { jetLiquidAttitude, jetLiquidDepth, jetLiquidFloat, jetLiquidSpinDrag, jetLiquidTumble, jetLiquidWobble } from '../../shared/jetLiquidParams'
+import { jetLiquidAttitude, jetLiquidDepth, jetLiquidFloat, jetLiquidSpinDrag, jetLiquidTumble, jetLiquidTurnRate, jetLiquidWobble } from '../../shared/jetLiquidParams'
+/** How firmly a held attitude input pulls the Jet's spin toward its asked rate under a liquid, per second. */
+const TURN_GAIN=6
 import { JET_WATERLINE, jetSubConfig, SubPhysics } from './hover/subPhysics'
 import { jetHoverBrakeTurn } from '../../shared/previewParams'
 import * as THREE from 'three/webgpu'
@@ -237,8 +239,15 @@ export class Jet extends Vehicle {
   private readonly subPhysics = new SubPhysics(jetSubConfig)
   /** Under a liquid with its engines dead (issue 632, jet.liquidFloat), this step and the last. */
   private immersed = false
-  /** A per-jet phase for the wandering tumble while it rises, so two jets do not tumble alike. */
-  private tumbleClock = Math.random() * 100
+  /**
+   * The wandering tumble's clock and phase: seconds since this dive began, and the heading the Jet
+   * had as it went under. Both come from the Jet's own state, so the owner, every viewer's copy and
+   * a replay of the same dive tumble alike (a vehicle's id is set only on remote copies).
+   */
+  private tumbleClock = 0
+  private tumblePhase = 0
+  /** Under a liquid its engines are dead: no thrust to hear (audio/index.ts reads this). */
+  override get thrustMuted(): boolean { return this.immersed }
   private readonly cachedInertia = new THREE.Vector3()
   private readonly nozzlePosition: THREE.Vector3
   readonly ridePosition = new THREE.Object3D()
@@ -703,6 +712,8 @@ export class Jet extends Vehicle {
     const s=Math.max(0,1-jetLiquidSpinDrag.value*dt)
     let wx=rawW.x*s,wy=rawW.y*s,wz=rawW.z*s
     if(entering){
+      this.tumbleClock=0
+      this.tumblePhase=Math.atan2(-r02,-r22)
       const speed=Math.sqrt(velNow.x*velNow.x+velNow.y*velNow.y+velNow.z*velNow.z)
       const spin=Math.min(8,jetLiquidTumble.value*speed)
       if(spin>0){
@@ -716,15 +727,23 @@ export class Jet extends Vehicle {
     }
     this.writer.setAngvel(this.vBuf5.set(wx,wy,wz))
     // The player's attitude, in the jet's own axes (x right, y up, z back), as in flight: pitch
-    // on the stick, with throttle lifting the nose; roll on A and D (and yaw in hover); yaw on the twist.
+    // on the stick (W noses down, S up), with throttle (E) lifting the nose toward vertical, so
+    // the player can surface nose first; roll on A and D (and yaw in hover); yaw on the twist.
     const a=jetLiquidAttitude.value
-    const pitch=clamp(this.smoothed.y+this.smoothed.z,-1,1)
+    const pitch=clamp(this.smoothed.y-this.smoothed.z,-1,1)
     const roll=clamp(this.smoothed.x,-1,1)
     const yaw=clamp(this.smoothed.w+(this.hoverMode?this.smoothed.x:0),-1,1)
-    const lx=-pitch*a*inertia.x,ly=-yaw*a*inertia.y,lz=-roll*a*inertia.z
+    // Each held axis asks for a turn rate (jet.liquid.turnRate at full input) and gets torque toward
+    // it, up to the attitude authority; a released axis is left to the tumble. So a held key turns
+    // the Jet steadily and letting go stops the push: the player can set the nose where they want
+    // it against the wander, and nothing rights it for them.
+    const rate=jetLiquidTurnRate.value
+    const wbx=r00*wx+r10*wy+r20*wz,wby=r01*wx+r11*wy+r21*wz,wbz=r02*wx+r12*wy+r22*wz
+    const toward=(cmd:number,spin:number,inertiaAxis:number)=>cmd===0?0:clamp((cmd*rate-spin)*TURN_GAIN,-a,a)*inertiaAxis
+    const lx=toward(-pitch,wbx,inertia.x),ly=toward(-yaw,wby,inertia.y),lz=toward(-roll,wbz,inertia.z)
     // The wandering tumble: a slow torque about a horizontal axis that turns with time.
     this.tumbleClock+=dt
-    const t=this.tumbleClock*.6
+    const t=this.tumbleClock*.6+this.tumblePhase
     const wob=jetLiquidWobble.value*(inertia.x+inertia.z)*.5
     this.writer.addTorque(this.torqueScratch.set(
       r00*lx+r01*ly+r02*lz+Math.sin(t)*wob,
@@ -860,7 +879,7 @@ export class Jet extends Vehicle {
         if (this.immersed) {
           // The float rule (issue 632): no lift and no self-righting under water, so the pads
           // puff only for the player's own attitude input (decision 2 on the issue).
-          wash.pitch = clamp(i.y + i.z, -1, 1)
+          wash.pitch = clamp(i.y - i.z, -1, 1)
           wash.rollYaw = clamp(i.x + .5 * i.w, -1, 1)
           wash.lift = 0
         } else if (jetSubMode.value > 0 && !jetLiquidFloat.value && waterSinking.value && surface > posNow.y + JET_WATERLINE) {
