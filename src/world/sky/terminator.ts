@@ -91,6 +91,22 @@ export function terminatorSpread(scale: number, from: number, altitude: number, 
   return 1 + (n - 1) * (1 - smoothstep(start, Math.max(shellTop, start + 1e-3), altitude))
 }
 
+/**
+ * The sun light's direction at a place (issue 647), mirrored by TerminatorSunLightNode: its own
+ * direction `own` moving to the camera's `cam` (both unit) by the near weight `w`. Where the two nearly
+ * oppose their mix shrinks toward zero length, so below a squared length of 0.01 it takes whichever
+ * holds the larger weight. Always finite and unit length.
+ */
+export function blendLightDirection(own: Vec3, cam: Vec3, w: number, out: Vec3 = [0, 1, 0]): Vec3 {
+  const t = clamp(Number.isFinite(w) ? w : 1, 0, 1)
+  const x = own[0] + (cam[0] - own[0]) * t, y = own[1] + (cam[1] - own[1]) * t, z = own[2] + (cam[2] - own[2]) * t
+  const len2 = x * x + y * y + z * z
+  if (len2 > 0.01) { const k = 1 / Math.sqrt(len2); out[0] = x * k; out[1] = y * k; out[2] = z * k; return out }
+  const pick = t >= 0.5 ? cam : own
+  out[0] = pick[0]; out[1] = pick[1]; out[2] = pick[2]
+  return out
+}
+
 /** Which way is up at the point (dx, dz) metres from the camera's ground point, in the drawn picture. */
 export function sphereUp(dx: number, dz: number, invR: number, out: Vec3 = [0, 1, 0]): Vec3 {
   if (!(invR > 0)) { out[0] = 0; out[1] = 1; out[2] = 0; return out }

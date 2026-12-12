@@ -5,7 +5,7 @@
  * not letting go above the air, which would wrap the lit half round more than half the globe from orbit.
  */
 import { describe, expect, it } from 'vitest'
-import { localSunHeight, sphereUp, spreadSunHeight, terminatorSpread } from '../../src/world/sky/terminator'
+import { blendLightDirection, localSunHeight, sphereUp, spreadSunHeight, terminatorSpread } from '../../src/world/sky/terminator'
 import type { Vec3 } from '../../src/world/sky/skyMath'
 
 const R = 770, invR = 1 / R
@@ -46,5 +46,23 @@ describe('the round planet\'s spread day and night (issue 640)', () => {
       expect(last - now).toBeLessThan(0.25)
       last = now
     }
+  })
+
+  it('blends the sun light\'s direction without passing through zero length (issue 647)', () => {
+    // Bug caught: normalize(mix(own, cam, w)) has no length where the place's light opposes the camera's
+    // (a dusk place under a full moon), which gave a non-finite light direction.
+    const unit = (v: number[]) => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l] as [number, number, number] }
+    const pairs: [number, number, number][][] = [
+      [[0, 1, 0], [0, -1, 0]], [[1, 0, 0], [-1, 0, 0]], [unit([0.3, 0.2, -0.9]), unit([-0.3, -0.2, 0.9])],
+      [unit([0.3, 0.2, -0.9]), unit([-0.31, -0.19, 0.9])], [[0, 1, 0], unit([0.2, 0.98, 0])],
+    ]
+    for (const [own, cam] of pairs) for (let w = 0; w <= 1.0001; w += 0.01) {
+      const d = blendLightDirection(own, cam, w)
+      expect(d.every(Number.isFinite), `${own} ${cam} ${w}`).toBe(true)
+      expect(Math.hypot(d[0], d[1], d[2])).toBeCloseTo(1, 9)
+    }
+    // The ends are the two directions themselves.
+    expect(blendLightDirection([1, 0, 0], [0, 1, 0], 0)).toEqual([1, 0, 0])
+    expect(blendLightDirection([1, 0, 0], [0, 1, 0], 1)).toEqual([0, 1, 0])
   })
 })

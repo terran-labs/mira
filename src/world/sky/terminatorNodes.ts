@@ -404,8 +404,12 @@ class TerminatorSunLightNode extends DirectionalLightNode {
         If(terms.y.lessThan(0.9995), () => {
           const toward = select(terms.z.greaterThan(SUN_SET_HEIGHT), terminatorU.sun, terminatorU.night)
           // directionIn rotates a unit vector and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
-          const own = (cameraViewMatrix as N).mul(vec4(directionIn(termFrame, toward), 0)).xyz
-          out.assign(normalize(mix(own, out, terms.y)))
+          const own = (cameraViewMatrix as N).mul(vec4(directionIn(termFrame, toward), 0)).xyz.toVar()
+          // terminator.blendLightDirection on the CPU, the same math: where the two nearly oppose (a dusk
+          // place under a full moon) their mix shrinks toward zero, so it takes the weightier unit direction.
+          const m = mix(own, out, terms.y).toVar()
+          const len2 = dot(m, m)
+          out.assign(select(len2.greaterThan(0.01), m.mul(inverseSqrt(max(len2, 1e-8))), select(terms.y.greaterThanEqual(0.5), out, own)))
         })
       })
       return out

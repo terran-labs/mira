@@ -807,11 +807,11 @@ export const skyTerminatorSoftness = defineParam<number>({
  * 770 m planet the drawn sphere put night a few hundred metres from a 5 PM camera. Eased back to 1
  * between sky.terminatorScaleFrom of the air's height and its top, so from orbit the line between
  * day and night lies on the drawn globe. The owner chose 8 on 12 December 2026 ("8 times gentler
- * looks wonderful").
+ * looks wonderful"): a beta preview until he signs it off; production keeps the drawn sphere's own (1).
  */
 export const skyTerminatorScale = defineParam<number>({
   id: 'sky.terminatorScale', label: 'Terminator: day and night spread near the ground', group: 'Sky', scope: 'world',
-  default: 8, min: 1, max: 16, step: 0.1,
+  default: 1, betaDefault: 8, min: 1, max: 16, step: 0.1,
 })
 /**
  * The other worlds and moons drawn in the sky (issue 640, owner 12 December 2026: "let's make the gradient
