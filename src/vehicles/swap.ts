@@ -163,6 +163,7 @@ export function createVehicleSwapper(
   terrain: Terrain,
   slot: PlayerSlot,
   attach?: (vehicle: Vehicle) => () => void,
+  drawParkedRide?: (root: THREE.Object3D, draw: () => void) => void,
 ): VehicleSwapper {
   const lights = [0,1].map(() => new HeadlightSpot(new THREE.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2))
   const attachEffects = attach ?? ((vehicle: Vehicle) => attachVehicleEffects(game, terrain, vehicle, { local: true, spots: lights }))
@@ -226,7 +227,10 @@ export function createVehicleSwapper(
       for (const { kind, config } of entries) {
         if (disposed) return
         const key = cacheKey(kind, config)
-        const look = 'player:' + key
+        // The lobby slices a pose once per mesh. Keep its ordinary receipt separate
+        // from the staged Jet draw that also covers the parked local Ride materials.
+        const ride = warm.stage && key === 'jet' && cache.get(key) !== slot.current ? drawParkedRide : undefined
+        const look = 'player:' + key + (ride ? ':ride' : '')
         if (cache.has(key) && warm.prepared?.(look)) continue
         warmStats.current = key
         const vehicle = ensureParkedVehicle(kind, config)
@@ -244,7 +248,12 @@ export function createVehicleSwapper(
         try {
           const model = vehicle
           coverPose(warm, look, model, draw => {
-            if (!disposed) drawPlayerVehicleWarm(game, slot.current, model, { draw: (kind, root) => draw(kind, root, look) })
+            if (disposed) return
+            // Inside drawCoveredGear, before the grouped traversal, while the gear and plume are visible.
+            drawPlayerVehicleWarm(game, slot.current, model, { draw: (kind, root) => {
+              if (ride && model !== slot.current && model.isLocal) ride(model.object, () => draw(kind, root, look))
+              else draw(kind, root, look)
+            } })
           })
         } catch (error) {
           recordEntryWarmIssue('Player vehicle warm-up failed')

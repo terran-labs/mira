@@ -519,6 +519,51 @@ export class RideVehicleLook {
     for (const line of this.wireLines) yield line
   }
 
+  /** Join a parked pose's existing draw. Keep the real source and its ancestors
+   * untouched. Only the fade copy needs the source's shadow passes. */
+  drawParked(draw: () => void): void {
+    this.refresh()
+    const restore: (() => void)[] = []
+    try {
+      for (const { source, warm, depth } of this.parts.values()) {
+        // drawLobbyLook temporarily includes the far water half of a split plume.
+        if (!source.layers.mask || (!source.visible && !source.userData.waterFarHalf)) continue
+        const mask = warm.layers.mask
+        const { castShadow, receiveShadow, visible, renderOrder } = warm
+        const depthVisible = depth?.visible
+        restore.push(() => {
+          warm.layers.mask = mask
+          warm.castShadow = castShadow
+          warm.receiveShadow = receiveShadow
+          warm.renderOrder = renderOrder
+          warm.visible = visible
+          if (depth) depth.visible = depthVisible!
+        })
+        warm.layers.mask = source.layers.mask
+        warm.castShadow = source.castShadow
+        warm.receiveShadow = source.receiveShadow
+        warm.renderOrder = source.renderOrder
+        warm.visible = true
+        if (depth) depth.visible = true
+        if (source instanceof T.InstancedMesh) for (const copy of [warm, depth]) {
+          if (!(copy instanceof T.InstancedMesh) || copy.count === source.count) continue
+          const count = copy.count
+          restore.push(() => { copy.count = count })
+          copy.count = source.count
+        }
+      }
+      // Allocate both line passes under cover. Only live Ride writes endpoints and rideSolid.
+      for (const line of this.wireLines) {
+        const visible = line.visible
+        restore.push(() => { line.visible = visible })
+        line.visible = true
+      }
+      draw()
+    } finally {
+      for (let i = restore.length - 1; i >= 0; i--) restore[i]()
+    }
+  }
+
   apply(percent: number): void {
     const centre = rideCentreClear.value / 100, edge = rideEdgeClear.value / 100
     if (!this.target || (percent >= 100 && centre <= 0 && edge <= 0)) { this.restore(); return }
