@@ -7,6 +7,7 @@ import { params, worldSeed } from '../../../shared/params'
 import { seaLevel, seaLevelSpeed, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { longFrames } from '../../core/longFrames'
+import { buildWaterLevelMap, clearWaterLevelMap } from '../weather/waterLevelMap'
 import { recordInitialTerrainGeneration } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
@@ -760,6 +761,19 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.rebuild.volcanics', volcanicsStart)
     }
     stage('volcanics')
+    yield
+    if (superseded()) return
+    mark = performance.now()
+    // Where the air ends over inland water (weather/waterLevelMap.ts, #631): from the liquid bodies
+    // just built, inside the covered rebuild. Lava worlds have no water to stop at.
+    const levelStart = longFrames.start()
+    try {
+      if (this.volcanics.flowsAreLava) clearWaterLevelMap()
+      else buildWaterLevelMap(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z), (x, z) => this.sampler.heightAt(x, z))
+    } finally {
+      longFrames.end('terrain.rebuild.waterLevel', levelStart)
+    }
+    stage('waterLevel')
     yield
     if (superseded()) return
     mark = performance.now()
