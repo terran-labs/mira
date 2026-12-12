@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   cancelStartupPlayRequest, formatStartup, recordEntryStep, recordStartupGameDraw, recordStartupPhase,
-  recordStartupPlayRequest, recordStartupReveal, startupTiming, timeStartup,
+  recordStartupPlayRequest, recordStartupPrecompile, recordStartupReveal, startupTiming, timeStartup,
 } from '../../src/core/diagnostics'
 
 describe('startup phase timing', () => {
@@ -35,18 +35,22 @@ it('accounts for first Play once, excluding a cancelled attempt and later frames
   const saved = { ...startupTiming }
   try {
     recordStartupPlayRequest()
-    recordEntryStep('before world wait')
+    recordEntryStep('join timed out')
+    recordStartupPrecompile(8000)
     cancelStartupPlayRequest()
+    expect(startupTiming.playRequestMs).toBeUndefined()
+    expect(startupTiming.entryPrecompileMs).toBeUndefined()
     recordStartupPlayRequest()
-    recordEntryStep('world wait')
+    recordEntryStep('join connected')
     recordEntryStep('nearStaging')
     recordStartupReveal()
     recordStartupGameDraw(false)
     recordStartupGameDraw(true)
     recordStartupGameDraw(true)
-    recordEntryStep('world wait')
+    recordEntryStep('join connected')
     const steps = startupTiming.entrySteps!
-    expect(steps.map(step => step.name)).toEqual(['world wait', 'nearStaging', 'to reveal', 'reveal to playable'])
+    expect(steps[0].startMs).toBe(startupTiming.playRequestMs)
+    expect(steps.map(step => step.name)).toEqual(['join connected', 'nearStaging', 'to reveal', 'reveal to playable'])
     expect(steps.reduce((sum, step) => sum + step.ms, 0))
       .toBeCloseTo(startupTiming.firstPlayableFrameMs! - startupTiming.playRequestMs!)
   } finally {

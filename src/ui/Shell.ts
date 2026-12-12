@@ -1667,10 +1667,17 @@ export class Shell implements System {
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const joinBy = performance.now() + 8000
     const net = () => (window as { miraNet?: { connected?: boolean; joinStatus?: string } }).miraNet
-    while (net() && !net()!.connected && !net()!.joinStatus && performance.now() < joinBy) await frame()
+    let room = net()
+    while (room && !room.connected && !room.joinStatus && performance.now() < joinBy) {
+      await frame()
+      room = net()
+    }
+    // Match the loop's exit order even if the last frame crossed the deadline.
+    recordEntryStep(!room ? 'join skipped' : room.connected ? 'join connected' : room.joinStatus ? 'join failed' : 'join timed out')
     await frame()
+    recordEntryStep('required frame')
     while (this.ground?.ready === false) await this.ground.whenReady?.()
-    recordEntryStep('world wait')
+    recordEntryStep('ground wait')
   }
 
   private async warmEntryGraphics() {
