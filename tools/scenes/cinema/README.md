@@ -276,6 +276,42 @@ that is about the start says so: `"allowStart": "the shot is the launch"`, `true
 fault is a longer `lead` or preroll, so the vehicle is placed and under way before frame 0. The
 thresholds are first values (11 December 2026), to be tuned from real takes.
 
+## The scene's settings are the world filmed (every take)
+
+The capture page is a player in a room of its own, and the room can hand it the room's world: a
+`welcome` or a world `reset` puts every world setting the room does not hold back to its default
+(on beta that is space bases on, four bots and the sun on the wall clock). On 12 December 2026
+the 22j Omega master came out in that world, night sky, space base and all, while its record
+said `world.spaceBases 0` and `sun.timeOfDay 18.25`. So every take now:
+
+- waits for the room's welcome before setting the scene's settings (`params`, the hour, the level);
+- from then on refuses every change the room makes to the page's world settings (a reconnect's
+  welcome, a reset for idleness, a join), and logs each one as `the room tried to change this
+  page's world ..., refused`. The page films alone in its own room, so the world it was set up
+  with is the one drawn, however long the take runs;
+- reads them back just before the preroll, sets them once more and settles if any were lost
+  (`warning: the page lost the scene's settings`), and refuses to film if they are lost again;
+- logs the room's drops, rejoins and events before and after the shot;
+- after the last frame, checks nothing else changed them during the shot. If something did, it prints
+  `LOOK FAULT` with what changed and who changed it, writes the film and record, and exits 3.
+
+**The player is where the scene sets it down.** The 22j master's actual fault (12 December
+2026): a hidden or slow window delays the player's arrival, and an arrival still materializing
+puts the vehicle back at its hold point, the arrival pad, on every physics step. The tool set the
+Omega down at the scene's start and the hold pinned it back to the pad, so it drove its whole lead
+from there: the same world, 700 m from its start, past the lit arrival court with the low sun
+behind the camera. Now settling waits for the player's own arrival as well as the bots', any hold
+still running is let go before the player is set down (the shot's hooks then list
+`materialize.cancel`), and the preroll refuses to film if anything moves the player off its start
+before the lead, or more than 5 m in one frame of the lead, naming the call that moved it.
+`CINEMA_DIAG_MINIMIZE_MS=40000` minimizes the window that long after loading, which reproduces
+the hidden window on demand, and `CINEMA_DIAG_HOLD_ARRIVAL=1` starts an arrival hold on the player
+just before the shot (add `CINEMA_DIAG_NO_LETGO=1` to see the fault it causes refused).
+
+It also refuses to film when another server answers the port (on 127.0.0.1 or ::1) before its
+own starts, or when the page did not come from this run's server and `dist` (serve-stable's
+`/__served`). Give concurrent captures their own `--port`.
+
 ## Bot timeline (`bots`)
 
 ```json

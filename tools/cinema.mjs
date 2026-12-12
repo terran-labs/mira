@@ -72,7 +72,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { homedir, loadavg } from 'node:os'
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -84,6 +84,7 @@ import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
 import { drawnDifference, readTake, replayScene, writeTake } from './lib/cinema-take.mjs'
 import { judgeStart, sampleStart, startLines } from './lib/cinema-start.mjs'
 import { worldKey } from './lib/cinema-takes.mjs'
+import { driftText, lookDrift, pageHoldLook, pageLookState, placeAtStart, portTaken, servedMismatch } from './lib/cinema-look.mjs' // issue 619: the scene's settings are the world filmed
 import { REALTIME_CODECS, REALTIME_KEY_SECONDS, REALTIME_QUEUE, pageRealtimeEncoder, realtimeBitrate, realtimeMuxArgs, realtimeRefusals } from './lib/cinema-realtime.mjs'
 import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, cameraKeyWarnings, clockRateAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 import { LENS_MIN_SUBFRAMES, apertureSamples, blendFocus, lensAt, lensCleanliness, subjectBoxes } from './lib/cinema-lens.mjs'
@@ -98,6 +99,8 @@ const root = resolve(here, '..')
 // --- cleanup on every way out, set before anything is started ------------------------------
 let stampLabel = null
 let server = null, ffmpeg = null, browser = null, sink = null, served = null
+/** Issue 619: the dist this run serves, which the page's own server must name (serve-stable /__served). */
+let servedRoot = null
 /** The game's address: --url, or the server this tool started. */
 const base = () => typeof options.url === 'string' ? options.url : served
 const stopServer = () => { if (server && server.exitCode === null) server.kill('SIGTERM') }
@@ -356,7 +359,7 @@ async function settle({ quiet, max }) {
     await new Promise((ok) => setTimeout(ok, 100))
     const busy = (g.performance.pipelinesFresh ?? 0) > 0 || g.quality.isLoading || s.terrain.ready === false ||
       (s.terrain.preparing?.size ?? 0) > 0 || s.bots.arriving || (s.bots.leaving?.size ?? 0) > 0 ||
-      s.bots.vehicles.some((b) => b.object?.userData?.materializing)
+      s.bots.vehicles.some((b) => b.object?.userData?.materializing) || s.player?.object?.userData?.materializing === true
     calm = busy ? 0 : calm + 1
     if (calm >= quiet) return Math.round(wall() - start)
   }
@@ -368,8 +371,10 @@ async function settle({ quiet, max }) {
  * then take the loop, put the player where the scene says, and run the fixed preroll. The camera
  * path and the bot timeline start together at the first recorded frame.
  */
-async function beginShot({ scene, steps, take }) {
+async function beginShot({ scene, steps, take, trace = false }) {
   const s = window.mira, c = s.capture
+  let placed = null, last = null
+  const hooks = []
   const count = typeof scene.bots?.bots === 'number' ? scene.bots.bots : Number(s.params.get('bots.count')?.value ?? 0)
   if (typeof s.bots.setCapture === 'function' && !s.bots.capturing) s.bots.setCapture({ count, kinds: scene.bots?.kinds })
   await c.begin({ epochMs: scene.epochMs, seed: scene.random, openGate: scene.openGate })
@@ -378,12 +383,28 @@ async function beginShot({ scene, steps, take }) {
   // The player is set down where the scene says, or else again where it stands, to the decimetre
   // and the hundredth of a radian: how entry left it settling differs from run to run.
   {
-    const V = s.game.camera.position.constructor, t = s.terrain, body = s.player.body
+    const body = s.player.body
     const here = body.translation(), q = body.rotation()
     const heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
     const at = scene.start ?? { x: Math.round(here.x * 10) / 10, z: Math.round(here.z * 10) / 10, heading: Math.round(heading * 100) / 100 }
-    const ground = Math.max(t.heightAt(at.x, at.z), t.liquidHeightAt?.(at.x, at.z) ?? -Infinity)
-    s.player.teleport(new V(at.x, ground + (at.clearance ?? 1.2), at.z), at.heading ?? 0)
+    // Issue 619: an arrival hold still running is let go first, or it pins the player back to the pad.
+    if (window.__cinemaPlaceAtStart(s, at).held) hooks.push('materialize.cancel (the arrival was still holding the player)')
+    placed = { x: at.x, z: at.z, vehicle: s.player }
+  }
+  // Issue 619: the 22j master drove its lead from the arrival pad, 700 m from its start, because
+  // something put the player back after this teleport. Every later move of this vehicle is noted
+  // with who made it, and the preroll refuses to go on if the player is not where it was set down.
+  const movers = []
+  {
+    const v = placed.vehicle, body = v.body
+    const note = (how) => movers.push({ how, tick: s.game.tick, materializing: v.object?.userData?.materializing === true, stack: String(new Error().stack ?? '').split('\n').slice(2, 9).map((l) => l.trim()).join(' < ') })
+    const wrap = (obj, name) => { const f = obj?.[name]; if (typeof f !== 'function') return; obj[name] = function (...args) { note(name); return f.apply(this, args) } }
+    wrap(v, 'teleport'); wrap(body, 'setTranslation')
+  }
+  const offStart = () => {
+    const v = s.player, p = v.body.translation()
+    const d = Math.hypot(p.x - placed.x, p.z - placed.z)
+    return v !== placed.vehicle || d > 10 ? { swapped: v !== placed.vehicle, metres: Math.round(d), at: [p.x, p.z].map((n) => Math.round(n)), materializing: v.object?.userData?.materializing === true, transitioning: s.shell?.transitioning ?? null, movers: movers.slice(-3) } : null
   }
   const frameMs = steps.reduce((sum, st) => sum + st.dtMs, 0)
   // The camera path and the bot timeline are started now but timed from the first recorded frame,
@@ -394,7 +415,7 @@ async function beginShot({ scene, steps, take }) {
   // first recorded frame, inside the preroll, so vehicles are already moving on frame 0; scene times
   // stay timeline times and the film shows the timeline from `lead` on.
   const leadFrames = scene.leadFrames ?? 0
-  const hooks = [], at = s.game.time + (scene.prerollFrames - leadFrames) * frameMs / 1000
+  const at = s.game.time + (scene.prerollFrames - leadFrames) * frameMs / 1000
   // With scene clocks (issue 619), the path runs on its own camera clock, set by recordShot for each
   // sub-frame; until the first recorded frame (the preroll) it runs on world time as before.
   const clock = scene.clocks?.camera ? () => window.__cinema?.camClock ?? Number.NaN : undefined
@@ -412,7 +433,17 @@ async function beginShot({ scene, steps, take }) {
   const busy = () => (s.game.performance.pipelinesFresh ?? 0) > 0 || s.terrain.ready === false || (s.terrain.preparing?.size ?? 0) > 0
   let drawn = 0, fresh = 0, waitedMs = 0
   const cin = window.__cinema = { inputs: scene.input.slice(), axes: scene.axes, shotMs: 0 }
+  // --trace (issue 619): where the player and the camera are through the preroll, every 10 frames.
+  const lines = []
+  const note = (what) => {
+    if (!trace) return
+    const r = (v) => [v.x, v.y, v.z].map((n) => n.toFixed(3)).join(' ')
+    const cq = s.game.camera.quaternion, yaw = Math.atan2(2 * (cq.w * cq.y + cq.x * cq.z), 1 - 2 * (cq.y * cq.y + cq.x * cq.x)) * 180 / Math.PI
+    lines.push(`preroll ${what}: time ${s.game.time.toFixed(4)} tick ${s.game.tick} frameMs ${frameMs} player body ${r(s.player.body.translation())} speed ${Math.hypot(...Object.values(s.player.body.linvel())).toFixed(3)} camera ${r(s.game.camera.position)} yaw ${yaw.toFixed(3)}`)
+  }
+  note('start')
   for (let i = 0; i < scene.prerollFrames; i++) {
+    if (i % 10 === 0 || i === scene.prerollFrames - leadFrames) note(`frame ${i}${i === scene.prerollFrames - leadFrames ? ' (lead starts)' : ''}`)
     const running = i >= scene.prerollFrames - leadFrames
     if (running) {
       while (cin.inputs.length && cin.inputs[0].at * 1000 <= cin.shotMs) {
@@ -422,13 +453,22 @@ async function beginShot({ scene, steps, take }) {
       if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, window.__cinemaAxesAt(cin.axes, cin.shotMs / 1000))
     }
     if (c.step(frameMs)) drawn++
+    // Before the lead the player only settles where it was set down.
+    if (!running) { const off = offStart(); if (off) return { moved: { frame: i, ...off }, hooks, trace: lines } }
+    else {
+      // In the lead it drives, but never 5 m in one frame (150 m/s): a jump is a move.
+      const p = s.player.body.translation(), jump = last ? Math.hypot(p.x - last.x, p.z - last.z) : 0
+      if (s.player !== placed.vehicle || jump > 5) return { moved: { frame: i, swapped: s.player !== placed.vehicle, metres: Math.round(jump), at: [p.x, p.z].map((n) => Math.round(n)), materializing: s.player.object?.userData?.materializing === true, transitioning: s.shell?.transitioning ?? null, movers: movers.slice(-3), inLead: true }, hooks, trace: lines }
+    }
+    { const p = s.player.body.translation(); last = { x: p.x, z: p.z } }
     if (running) cin.shotMs += frameMs
     fresh += s.game.performance.pipelinesFresh ?? 0
     const start = wall()
     while (busy() && wall() - start < 10000) await new Promise((ok) => setTimeout(ok, 20))
     waitedMs += wall() - start
   }
-  return { drawn, fresh, waitedMs: Math.round(waitedMs), hooks, takeStart, canvas: [s.game.canvas.width, s.game.canvas.height] }
+  note('end')
+  return { drawn, fresh, waitedMs: Math.round(waitedMs), hooks, takeStart, canvas: [s.game.canvas.width, s.game.canvas.height], trace: lines }
 }
 
 /**
@@ -642,8 +682,12 @@ try {
     record.build = await servedBuild(dir)
     const port = Number(options.port ?? 5349)
     if (!(port > 1024 && port < 65536)) throw new Error('Bad --port')
+    servedRoot = await realpath(join(dir, 'dist'))
     if (options.served) log(`serving ${dir} on port ${port} already (cinema-takes)`)
     else {
+      // Issue 619: another server on this port (on either loopback) could serve the page instead.
+      const taken = await portTaken(port)
+      if (taken.length) throw new Error(`Refusing to film: port ${port} already answers on ${taken.join(' and ')} (another capture's or worktree's server); give this run its own --port`)
       server = spawn(process.execPath, [join(here, 'serve-stable.mjs'), '--dir', dir, '--port', String(port)], { stdio: ['ignore', 'pipe', 'inherit'] })
       log(`server pid ${server.pid} on port ${port}: ${dir}`)
       await new Promise((ok, fail) => {
@@ -696,6 +740,13 @@ try {
   page.on('pageerror', (e) => errors.page.push(e.message))
   page.on('console', (m) => { const t = m.text(); if (/GPUValidationError|pipeline creation failed|device (was )?lost/i.test(t)) errors.gpu.push(t.slice(0, 300)) })
   if (typeof options.browser !== 'string') await page.goto(address, { waitUntil: 'load', timeout: 120000 })
+  // Diagnosis only (issue 619): hide the real window (minimized) for a while after load, as another window covering it would.
+  if (process.env.CINEMA_DIAG_MINIMIZE_MS) {
+    const cdp = await page.context().newCDPSession(page), { windowId } = await cdp.send('Browser.getWindowForTarget')
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } })
+    log(`diagnosis: window minimized for ${process.env.CINEMA_DIAG_MINIMIZE_MS} ms`)
+    setTimeout(() => { cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }).then(() => log('diagnosis: window restored')).catch((e) => log(`diagnosis: restore failed ${e.message}`)) }, Number(process.env.CINEMA_DIAG_MINIMIZE_MS))
+  }
   // A warm take starts from a clean shot: no path, no bot capture, no capture left running.
   if (warm) await page.evaluate(() => { const s = window.mira; s.camera?.stopPath?.(0); if (s.bots?.capturing) s.bots.setCapture(null); if (s.capture?.ended === null && s.game?.capturing) s.capture.end() })
   const adapter = await within(page.evaluate(adapterInfo), 30000, 'Asking for the GPU adapter')
@@ -708,6 +759,12 @@ try {
     const live = await within(page.evaluate(() => fetch('build.json').then((r) => r.ok ? r.json() : null).catch(() => null)), 30000, 'Reading build.json')
     if (!live?.version || !live?.commit) throw new Error(`Refusing to film: ${options.url} does not state its version and commit in build.json`)
     record.build = { version: live.version, versionCommit: live.commit, commit: live.commit, overlay: false, ledger: 'build.json' }
+  }
+  else {
+    // Issue 619: the page must come from this run's server and dist, not another on the same port.
+    const answer = await within(page.evaluate(() => fetch('/__served', { cache: 'no-store' }).then((r) => r.ok ? r.json() : null).catch(() => null)), 30000, 'Asking the page who served it')
+    const wrong = servedMismatch(answer, { root: servedRoot, pid: options.served ? null : server?.pid ?? null })
+    if (wrong) throw new Error(`Refusing to film: ${wrong}`)
   }
   // The channel the page is in, by the game's own rule on the page's own hostname.
   const { channelOf } = await tsImport(new URL('../shared/channel.ts', import.meta.url).href, import.meta.url)
@@ -728,8 +785,12 @@ try {
     ...scene.params,
   }
   for (const w of lensWarnings) log(`warning: ${w}`)
-  const missing = await page.evaluate(setParams, look)
-  if (missing.length) log(`not in this build, skipped: ${missing.join(', ')}`)
+  // Issue 619: only after the room's welcome, which hands the page the room's whole world and would
+  // put back to default any world setting set before it (tools/lib/cinema-look.mjs).
+  const held = await within(page.evaluate(pageHoldLook, { look }), 150000, 'Waiting for the room and setting the look')
+  if (held.waitedMs < 0) log('warning: the room never welcomed the page in 120 s; the look was set without it')
+  else log(`room welcomed the page${held.waitedMs ? ` after ${(held.waitedMs / 1000).toFixed(1)} s` : ''}; look set`)
+  if (held.missing.length) log(`not in this build, skipped: ${held.missing.join(', ')}`)
   record.params = look
 
   log('entering the world')
@@ -752,7 +813,25 @@ try {
 
   // The analogue controls' functions, by their source, so the page runs exactly what cinema-scene.mjs tests.
   // Installed before the shot begins: a scene lead applies them inside the preroll.
-  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}; window.__cinemaClockRateAt = ${clockRateAt}; window.__cinemaSampleStart = ${sampleStart}; window.__cinemaRealtimeEncoder = ${pageRealtimeEncoder}`), 30000, 'Installing the analogue controls, the lens and the clocks')
+  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}; window.__cinemaClockRateAt = ${clockRateAt}; window.__cinemaSampleStart = ${sampleStart}; window.__cinemaRealtimeEncoder = ${pageRealtimeEncoder}; window.__cinemaPlaceAtStart = ${placeAtStart}`), 30000, 'Installing the analogue controls, the lens and the clocks')
+  // Issue 619: the look must still hold now, or the shot would film another world.
+  let lookSeen = 0, blockedSeen = 0
+  const blockedText = (list) => list.map((b) => `${b.id} ${JSON.stringify(b.was)} -> ${JSON.stringify(b.value)}`).join(', ')
+  for (let attempt = 0; ; attempt++) {
+    const st = await within(page.evaluate(pageLookState, { look }), 30000, 'Reading the look back')
+    const drift = lookDrift(look, st.have)
+    lookSeen = st.seen
+    blockedSeen = st.blocked.length
+    if (st.blocked.length) log(`the room tried to change this page's world before the shot, refused: ${blockedText(st.blocked)}`)
+    if (st.net) log(`room before the shot: ${st.net.state}, drops ${st.net.drops}, rejoins ${st.net.rejoins}${st.net.events.length ? `; events: ${st.net.events.join(' | ')}` : ''}`)
+    if (!drift.length) break
+    const text = driftText(drift, st.changes.filter((c) => c.source !== 'local'))
+    if (attempt > 0) throw new Error(`Refusing to film: the page will not keep the scene's settings: ${text}`)
+    log(`warning: the page lost the scene's settings before the shot: ${text}; setting them again`)
+    record.lookRestored = drift
+    await page.evaluate(setParams, look)
+    if (await within(page.evaluate(settle, { quiet: 30, max: 180000 }), 200000, 'Settling again') < 0) log('warning: still building after 180 s')
+  }
   const prerollStart = Date.now()
   // Take (issue 619): what a recorded take keeps to be replayed later, or the take to replay.
   const take = replayTake ? { replay: replayTake, meta: null }
@@ -762,7 +841,23 @@ try {
     const was = replayTake.meta.build?.commit, now = record.build?.commit
     if (was && now && was !== now) log(`warning: the take was recorded at ${String(was).slice(0, 9)}, this build is ${String(now).slice(0, 9)}; vehicles follow the take, the rest is this build's`)
   }
-  const shot = await within(page.evaluate(beginShot, { scene, steps, take }), 600000, 'Beginning the shot')
+  // Diagnosis only (issue 619): an arrival still holding the player when the shot begins, as a hidden
+  // window leaves it; with CINEMA_DIAG_NO_LETGO the hold is not let go, to show the fault it causes.
+  if (process.env.CINEMA_DIAG_HOLD_ARRIVAL) {
+    await page.evaluate((noLetGo) => {
+      const s = window.mira
+      s.materialize.begin(s.player)
+      if (noLetGo) { const place = window.__cinemaPlaceAtStart; window.__cinemaPlaceAtStart = (m, at) => place({ ...m, player: m.player, materialize: null, game: m.game, terrain: m.terrain }, at) }
+    }, Boolean(process.env.CINEMA_DIAG_NO_LETGO))
+    log(`diagnosis: an arrival hold started on the player before the shot${process.env.CINEMA_DIAG_NO_LETGO ? ', and not let go' : ''}`)
+  }
+  const shot = await within(page.evaluate(beginShot, { scene, steps, take, trace: options.trace !== undefined }), 600000, 'Beginning the shot')
+  for (const line of shot.trace ?? []) log(`trace ${line}`)
+  if (shot.moved) {
+    const m = shot.moved
+    record.playerMoved = m
+    throw new Error(`Refusing to film: the game moved the player off the scene's start in preroll frame ${m.frame} (${m.swapped ? 'another vehicle is the player now' : m.inLead ? `a ${m.metres} m jump in one frame of the lead, to ${m.at.join(', ')}` : `${m.metres} m away, at ${m.at.join(', ')}`}; materializing ${m.materializing}, shell transitioning ${m.transitioning}; moves after the tool's: ${m.movers.length ? m.movers.map((x) => `${x.how} at tick ${x.tick}${x.materializing ? ' (materializing)' : ''} from ${x.stack}`).join(' | ') : 'none seen'})`)
+  }
   record.hooks = shot.hooks
   record.prerollPipelines = shot.fresh
   if (shot.takeStart) log(replayTake ? `replaying ${replayFile}: ${shot.takeStart.steps} steps of ${shot.takeStart.keys.join(', ')}, offset ${shot.takeStart.offset} steps` : `recording a take of ${shot.takeStart.keys.join(', ')}`)
@@ -848,6 +943,15 @@ try {
   record.startState = startState
   for (const line of startLines(startState)) log(line)
   if (!startState.ok) log(options['allow-start-fault'] ? 'START-STATE FAULT allowed by --allow-start-fault' : 'START-STATE FAULT: the film and its record are written; the run exits 2 (--allow-start-fault to keep 0)')
+  // Issue 619: did anything (a room reset, a reconnect's welcome) change the scene's settings while recording?
+  const lookAfter = await within(page.evaluate(pageLookState, { look, from: lookSeen }), 30000, 'Reading the look back')
+  const shotDrift = lookDrift(look, lookAfter.have), shotChanges = lookAfter.changes.filter((c) => c.source !== 'local' && lookDrift(look, { ...look, [c.id]: c.value }).length > 0)
+  const blockedInShot = lookAfter.blocked.slice(blockedSeen)
+  record.look = { changesInShot: lookAfter.changes, drift: shotDrift, net: lookAfter.net, blocked: lookAfter.blocked, blockedInShot: blockedInShot.length }
+  if (blockedInShot.length) log(`the room tried to change this page's world during the shot, refused (the film is unaffected): ${blockedText(blockedInShot)}`)
+  if (lookAfter.net) log(`room after the shot: ${lookAfter.net.state}, drops ${lookAfter.net.drops}, rejoins ${lookAfter.net.rejoins}${lookAfter.net.events.length ? `; events: ${lookAfter.net.events.join(' | ')}` : ''}`)
+  const lookFault = shotDrift.length > 0 || shotChanges.length > 0
+  if (lookFault) log(`LOOK FAULT: the scene's settings changed while recording (${shotDrift.length ? driftText(shotDrift, shotChanges) : shotChanges.map((c) => `${c.id} ${JSON.stringify(c.value)} by ${c.source}`).join(', ')}); the film shows another world for part of the shot. The film and record are written; the run exits 3`)
   record.captureEnded = await page.evaluate(() => { window.mira.capture.end(); return window.mira.capture.ended ?? null })
   record.bytes = (await stat(output)).size
   if (!options['no-stills']) record.stills = await reviewStills(output, baseName, scene.frames / scene.fps)
@@ -870,6 +974,7 @@ try {
     if (moved) log(`drawn vehicles against ${options.compare}: largest difference ${moved.max.toFixed(6)} m (${moved.key}, frame ${moved.frame}) over ${moved.frames} frames of ${moved.keys.join(', ')}`)
   }
   if (!startState.ok && !options['allow-start-fault']) process.exitCode = 2
+  if (lookFault) process.exitCode = 3
 } catch (error) {
   // No half-written film is left behind: ffmpeg stopped and waited for, then its file removed.
   if (ffmpeg) {
