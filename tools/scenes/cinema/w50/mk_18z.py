@@ -93,7 +93,8 @@ if Z2:
     # wider to the side so the jet shows its planform, never farther than the friends cut at the same moment.
     BACK = [[0, 15.0], [6, 14.0], [THROTTLE, 13.0], [13, 12.5], [ROLL, 14.0], [PULL, 15.0], [PULL + 2.5, 13.0], [END, 12.0]]
     UP = [[0, 3.0], [6, 4.0], [THROTTLE, 8.0], [13, 11.0], [ROLL, 11.0], [PULL, 10.0], [PULL + 2.5, 4.0], [END, 2.0]]
-    SIDE = [[0, 6.6], [6, 7.0], [THROTTLE, 8.0], [ROLL, 8.0], [PULL, 6.0], [PULL + 2.5, SD], [END, SD]]
+    BUMP = float(__import__('os').environ.get('BUMP', '0'))   # 18Z3: extra side through 26.5 to 27.0 so the nose clears the deck's edge
+    SIDE = [[0, 6.6], [6, 7.0], [THROTTLE, 8.0], [ROLL, 8.0], [PULL, 6.0], [PULL + 2.5, SD], [26.55, SD + BUMP], [27.0, SD + BUMP], [27.8, SD], [END, SD]]
 else:
     BACK = [[0, 16.0], [THROTTLE, 18.0], [BANK + 0.5, 21.0], [ROLL, 21.0], [PULL, 19.0], [PULL + 2.5, 17.0], [END, 16.0]]
     UP = [[0, 3.0], [THROTTLE, 3.0], [BANK + 0.5, 3.2], [ROLL, 6.0], [PULL, 9.0], [PULL + 2.5, 3.0], [END, 0.0]]
