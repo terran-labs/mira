@@ -83,7 +83,8 @@ function acquireDaylight(renderer: THREE.WebGPURenderer): THREE.Texture {
   const dome = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide })
   dome.fog = false
   const up = positionLocal.normalize().y
-  dome.colorNode = up.greaterThan(0).select(mix(color(SKY_HORIZON), color(SKY_ZENITH), smoothstep(0, 0.6, up)), color(GROUND_TONE))
+  // Ground below the horizon, the sky's gradient above, with a soft seam between them.
+  dome.colorNode = mix(color(GROUND_TONE), mix(color(SKY_HORIZON), color(SKY_ZENITH), smoothstep(0, 0.6, up)), smoothstep(-0.02, 0, up))
   room.add(new THREE.Mesh(new THREE.SphereGeometry(10, 48, 24), dome))
   // The sun, for one bright soft highlight on mirror and pearl hulls.
   const sun = new THREE.Mesh(new THREE.SphereGeometry(0.9, 16, 8), new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(0xfff1dc).multiplyScalar(6) }))
