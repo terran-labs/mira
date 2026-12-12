@@ -67,7 +67,7 @@ import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
-import { createTerrain } from './world'
+import { createTerrain, createPreparedTerrain, prepareFirstTerrain } from './world'
 import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
@@ -229,7 +229,9 @@ async function main(): Promise<void> {
   let bots!: BotManager
   let camera!: ChaseCamera
   try {
-    await game.init(() => physics.ready)
+    const firstTerrain = query.get('firstWorker') === '1' ? prepareFirstTerrain(worldSeed.value) : null
+    if (firstTerrain) performance.mark('mira:first worker start')
+    try { await game.init(() => physics.ready) } catch (error) { firstTerrain?.worker?.terminate(); throw error }
     {
       const onLost = game.renderer.onDeviceLost
       game.renderer.onDeviceLost = (info) => {
@@ -238,7 +240,9 @@ async function main(): Promise<void> {
       }
     }
 
-    terrain = createTerrain(game, worldSeed.value)
+    performance.mark('mira:first terrain begin')
+    terrain = firstTerrain ? await createPreparedTerrain(game, () => worldSeed.value, firstTerrain) : createTerrain(game, worldSeed.value)
+    performance.mark('mira:first terrain end')
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
     environment = game.add(createEnvironment(game, terrain), 'Environment and sky')

@@ -48,7 +48,7 @@ import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { type TerrainData, generateTerrain } from './generate'
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
-import { requestTerrain } from './terrainWorkerClient'
+import { requestTerrain, type TerrainResult } from './terrainWorkerClient'
 import { type TerrainMaterial, createTerrainMaterial } from './material'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
@@ -88,6 +88,19 @@ export interface SeamFollowers {
 export function configureWorldWater(size: number, seed: number): void {
   seaWaves.configure(size, seed)
   configureLiquidWaves(size)
+}
+
+function createTerrainWorker(): Worker | null {
+  try { return new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) }
+  catch { return null }
+}
+
+export function prepareFirstTerrain(seed: number) {
+  const settings = currentTerrainSettings()
+  const key = JSON.stringify([seed, settings])
+  const worker = createTerrainWorker()
+  const result = worker ? requestTerrain(worker, key, seed, settings) : Promise.resolve(null)
+  return { key, worker, result }
 }
 
 export class ProceduralTerrain implements Terrain {
@@ -196,10 +209,11 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleArchs = false
   private staticObstacleMarsRocks = false
 
-  constructor(private readonly game: Game, private seed: number) {
+  constructor(private readonly game: Game, private seed: number, ready?: TerrainResult, worker?: Worker) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
     setWaterClock(() => game.time)
-    this.data = this.generate()
+    this.worker = worker
+    this.data = ready ? this.adopt(ready) : this.generate()
     recordInitialTerrainGeneration(this.lastGenerateMs)
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()
@@ -345,6 +359,14 @@ export class ProceduralTerrain implements Terrain {
       this.lastCurveNodesVisited = syncCurveObject(this.game.scene, round, ProceduralTerrain.isSkyMesh)
       this.wasRound = round
     }
+  }
+
+  private adopt(ready: TerrainResult): TerrainData {
+    configureWorldWater(ready.data.size, this.seed)
+    this.syncSurfBreaks(ready.data)
+    this.lastSeamCorrection = ready.seam
+    this.lastGenerateMs = ready.ms
+    return ready.data
   }
 
   private generate(): TerrainData {
@@ -621,7 +643,7 @@ export class ProceduralTerrain implements Terrain {
     const spanStart = longFrames.start()
     try {
       if (this.worker === undefined) {
-        try { this.worker = typeof Worker === 'undefined' ? null : new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { this.worker = null }
+        this.worker = createTerrainWorker()
       }
       const worker = this.worker
       if (!worker) return Promise.resolve()
@@ -699,11 +721,7 @@ export class ProceduralTerrain implements Terrain {
       try {
         longFrames.event('terrain.worker.adopt')
         this.prepared.delete(key)
-        this.data = ready.data
-        configureWorldWater(ready.data.size, this.seed)
-        this.syncSurfBreaks(ready.data)
-        this.lastSeamCorrection = ready.seam
-        this.lastGenerateMs = ready.ms
+        this.data = this.adopt(ready)
       } finally {
         longFrames.end('terrain.worker.adopt', spanStart)
       }
