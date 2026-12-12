@@ -280,6 +280,14 @@ export class ProceduralTerrain implements Terrain {
       game.world,
     ), 'Lava and sea')
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
+    // The boot world is built in one synchronous pass with no yields; build its inland water level map
+    // (weather/waterLevelMap.ts, #631) in slices from the first frames, under the entry cover. Later
+    // worlds build it inside the staged rebuild (rebuildSteps).
+    if (!this.volcanics.flowsAreLava) {
+      const bootVersion = this.version
+      void runSliced(buildWaterLevelMapSteps(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z),
+        (x, z) => this.sampler.heightAt(x, z), this.inlandBounds(), undefined, undefined, () => this.version === bootVersion), 5).catch(error => { console.warn('Water level map failed', error) })
+    }
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
     this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera), 'Space bases')

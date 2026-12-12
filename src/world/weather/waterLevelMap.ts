@@ -62,7 +62,7 @@ export const WATER_LEVEL_ROWS_PER_SLICE = 8
  */
 export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x: number, z: number) => number,
   groundAt: (x: number, z: number) => number, bounds: InlandBounds | null = null, res = WATER_LEVEL_RES,
-  stats?: { totalMs: number; longestSliceMs: number; slices: number }): Generator<void, number> {
+  stats?: { totalMs: number; longestSliceMs: number; slices: number }, isCurrent: () => boolean = () => true): Generator<void, number> {
   const data = new Uint16Array(res * res)
   const cell = size / res, half = size / 2
   const seaHalf = THREE.DataUtils.toHalfFloat(WATER_LEVEL_SEA), dryHalf = THREE.DataUtils.toHalfFloat(WATER_LEVEL_DRY)
@@ -89,6 +89,8 @@ export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x:
       if (j < res - 1) { yield; sliceStart = performance.now() }
     }
   }
+  // A newer world's build may have started meanwhile: a stale map never goes live.
+  if (!isCurrent()) return work
   const map = new THREE.DataTexture(data, res, res, THREE.RedFormat, THREE.HalfFloatType)
   // Codes must never blend into heights: nearest cells only.
   map.magFilter = map.minFilter = THREE.NearestFilter
