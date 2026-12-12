@@ -13,7 +13,7 @@ import { VEHICLE_ACCESS_EVENT } from '../vehicles/available'
 import { PORTAL_OPENED } from './creatorKeyRow'
 import { bindPortalHeading, openPortal } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
-import { cancelStartupPlayRequest, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
+import { cancelStartupPlayRequest, recordEntryStep, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
 import { markShaderReveal } from '../core/diagnosticShaders'
 import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
@@ -1663,12 +1663,14 @@ export class Shell implements System {
   }
   /** A room welcome may replace the selected planet. Compile against the settled world. */
   private async waitForEntryWorld() {
+    recordEntryStep('before world wait')
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const joinBy = performance.now() + 8000
     const net = () => (window as { miraNet?: { connected?: boolean; joinStatus?: string } }).miraNet
     while (net() && !net()!.connected && !net()!.joinStatus && performance.now() < joinBy) await frame()
     await frame()
     while (this.ground?.ready === false) await this.ground.whenReady?.()
+    recordEntryStep('world wait')
   }
 
   private async warmEntryGraphics() {

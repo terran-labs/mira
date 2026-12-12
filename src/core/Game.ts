@@ -31,7 +31,7 @@ import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
  */
 import * as THREE from 'three/webgpu'
 import { canCreateWebGL2, NoGraphicsError, webgpuUsable } from './graphicsSupport'
-import { installRenderDiagnostics, recordCoveredVehicleDraw, recordEntryWarmIssue, recordStartupGameDraw, recordStartupPhase, recordStartupPrecompile, showRendererLost, startupTiming, timeStartup } from './diagnostics'
+import { type EntryStep, installRenderDiagnostics, recordCoveredVehicleDraw, recordEntryStep, recordEntryWarmIssue, recordStartupGameDraw, recordStartupPhase, recordStartupPrecompile, showRendererLost, startupTiming, timeStartup } from './diagnostics'
 import { shaderWorkCount } from './diagnosticShaders'
 import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
@@ -1427,6 +1427,7 @@ export class Game {
     this.incompleteEntryLevel = this.entryQualityLevel
     this.quality?.beginEntryLoad?.()
     const start = performance.now()
+    recordEntryStep('before precompile', start)
     const stop = new AbortController()
     const limit = 15_000
     // A finite set of required vehicle poses can take longer than the scenery budget.
@@ -1458,6 +1459,7 @@ export class Game {
       stop.abort()
       if (!(this.renderer as unknown as GuardedRenderer)._isDeviceLost) this.quality?.finishEntryLoad?.()
       const end = performance.now()
+      recordEntryStep('precompile exit', end)
       recordStartupPrecompile(end - start)
       try { performance.measure('mira:precompile', { start, end }) } catch { /* Older engines. */ }
     }
@@ -1618,7 +1620,7 @@ export class Game {
           const nextPose = (roots: readonly THREE.Object3D[]) => {
             check()
             let submitted = false
-            const pose = () => { submitted = this.drawVehicleLook(16, undefined, undefined, roots) }
+            const pose = () => { submitted = this.drawVehicleLook(16, 'fleet', undefined, roots) }
             if (batch) batch.run(discover, pose)
             else pose()
             if (!submitted) { fullDraw(); return }
@@ -1712,11 +1714,15 @@ export class Game {
         drawOnly(root, 'hovercraft')
       })
     }
-    const markPhase = (name: string, from: number) => {
+    // Retain the inclusive browser measures for existing probes. In the first
+    // Play timeline only their component steps count, never the parent too.
+    const markPhase = (name: EntryStep, from: number, inclusive = false) => {
+      if (!inclusive) recordEntryStep(name)
       try { performance.measure(`mira:precompile:${name}`, { start: from, end: performance.now() }) } catch { /* Older engines. */ }
       return performance.now()
     }
     let phaseAt = performance.now()
+    recordEntryStep('precompile setup', phaseAt)
     drawPriority()
     const fleet = this.systems.filter(system => system.warmInLobby)
     // A cold autoplay can arrive before there has been a live scene target. One
@@ -1757,7 +1763,7 @@ export class Game {
       (label, discovery) => { fleetDiscovery = discovery; return yieldFrame(label, discovery) },
       wait, roots => {
         check()
-        this.drawVehicleLook(16, undefined, undefined, roots)
+        this.drawVehicleLook(16, 'fleet', undefined, roots)
         if (!fleetDiscovery) confirmationDraws++
         progress?.()
       })
@@ -1783,7 +1789,7 @@ export class Game {
       (label, discovery) => { fleetDiscovery = discovery; return yieldFrame(label, discovery) },
       wait, roots => {
         check()
-        this.drawVehicleLook(16, undefined, undefined, roots)
+        this.drawVehicleLook(16, 'fleet', undefined, roots)
         if (!fleetDiscovery) confirmationDraws++
         progress?.()
       }, () => this.startupWarm)
@@ -1806,26 +1812,34 @@ export class Game {
       discover = true
       for (const system of this.systems) system.prefetchEntryFleet?.()
       const worldStart = performance.now()
+      recordEntryStep('fleet prefetch', worldStart)
       await warmCurrentWorld()
       const nearStart = markPhase('worldDiscovery', worldStart)
       const nearStaged = await stageFleet(true, batch)
       markPhase('nearStaging', nearStart)
-      phaseAt = markPhase('fleetNear', phaseAt)
+      phaseAt = markPhase('fleetNear', phaseAt, true)
       beginScenery?.()
       const farStaged = await stageFleet(false, batch)
       phaseAt = markPhase('fleetFar', phaseAt)
       discover = true
       await warmAlternates()
+      recordEntryStep('alternate discovery')
       if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
+      recordEntryStep('pipeline wait')
       check()
       const startup = this.startupWarm
       if (startup) await wait(startup)
+      recordEntryStep('startup wait')
       discover = false
       if (drewPriority) drawPriority()
+      recordEntryStep('priority confirmation')
       if (nearStaged && !await nearStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
+      recordEntryStep('near confirmation')
       if (farStaged && !await farStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
+      recordEntryStep('far confirmation')
       if (batch.needsConfirmation) await warmCurrentWorld()
-      phaseAt = markPhase('world', phaseAt)
+      recordEntryStep('world confirmation')
+      phaseAt = markPhase('world', phaseAt, true)
       if (batch.needsConfirmation) await warmAlternates()
       phaseAt = markPhase('alternates', phaseAt)
     } else if (batch && deviceClassSync() === 'desktop') {
@@ -1892,6 +1906,7 @@ export class Game {
     await yieldFrame('Finishing graphics')
     markPhase('final', phaseAt)
     await this.finishWorldFrame(signal, check, true)
+    recordEntryStep('queue drain')
     for (const level of preparedLevels) this.rememberVehicleLevel(level)
   }
 

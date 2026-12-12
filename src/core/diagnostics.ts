@@ -19,6 +19,7 @@ export interface StartupTiming {
   firstRevealMs?: number
   firstPlayableFrameMs?: number
   entryPrecompileMs?: number
+  entrySteps?: StartupPhase[]
   /** Navigation milestones read from the browser, filled in when the overlay or automation asks. */
   navigation?: { responseEndMs: number; domContentLoadedMs: number; loadEventMs: number; scripts: number; scriptBytes: number; lastScriptEndMs: number }
   backend?: string
@@ -63,21 +64,42 @@ export function cancelStartupPlayRequest(): void {
   if (startupTiming.firstRevealMs !== undefined) return
   startupTiming.playRequestMs = undefined
   startupTiming.entryPrecompileMs = undefined
+  startupTiming.entrySteps = undefined
   coveredVehicleDraws.clear()
+}
+
+export type EntryStep = 'before world wait' | 'world wait' | 'before precompile' | 'precompile setup' | 'priority' | 'fleet prefetch'
+  | 'worldDiscovery' | 'nearStaging' | 'fleetNear' | 'fleetFar' | 'alternate discovery' | 'pipeline wait'
+  | 'startup wait' | 'priority confirmation' | 'near confirmation' | 'far confirmation' | 'world confirmation'
+  | 'world' | 'alternates' | 'final' | 'queue drain' | 'precompile exit' | 'to reveal' | 'reveal to playable'
+
+/** Partition the first Play by elapsed wall time. Async compilation can overlap
+ * several steps. Only its remaining wait belongs to the pipeline wait step. */
+export function recordEntryStep(name: EntryStep, endMs = performance.now()): void {
+  const t = startupTiming
+  if (t.playRequestMs === undefined || t.firstPlayableFrameMs !== undefined) return
+  if (t.firstRevealMs !== undefined && name !== 'reveal to playable') return
+  const steps = t.entrySteps ??= []
+  const startMs = steps.at(-1)?.endMs ?? t.playRequestMs
+  steps.push({ name, startMs, endMs, ms: endMs - startMs })
 }
 
 /** Returns true only at the first actual fade or immediate menu close into play. */
 export function recordStartupReveal(): boolean {
   if (startupTiming.firstRevealMs !== undefined) return false
-  startupTiming.firstRevealMs = performance.now()
+  const now = performance.now()
+  recordEntryStep('to reveal', now)
+  startupTiming.firstRevealMs = now
   return true
 }
 
 export function recordStartupGameDraw(playing: boolean): void {
   const now = performance.now()
   startupTiming.firstWorldFrameMs ??= now
-  if (playing && startupTiming.playRequestMs !== undefined && startupTiming.firstRevealMs !== undefined) {
-    startupTiming.firstPlayableFrameMs ??= now
+  if (playing && startupTiming.playRequestMs !== undefined && startupTiming.firstRevealMs !== undefined
+    && startupTiming.firstPlayableFrameMs === undefined) {
+    recordEntryStep('reveal to playable', now)
+    startupTiming.firstPlayableFrameMs = now
   }
 }
 
@@ -94,7 +116,8 @@ export function recordEntryWarmIssue(reason: WarmIssue, system?: number): void {
   warmIssues.set(reason, { count: (warmIssues.get(reason)?.count ?? 0) + 1, lastSystem: system })
 }
 
-const coveredVehicleKinds = ['buggy', 'jet', 'hovercraft', 'tank'] as const
+// A staged batch can contain several kinds. Count its submission once, under fleet.
+const coveredVehicleKinds = ['buggy', 'jet', 'hovercraft', 'tank', 'fleet'] as const
 type CoveredVehicleKind = typeof coveredVehicleKinds[number]
 const coveredVehicleDraws = new Map<CoveredVehicleKind, { count: number; ms: number }>()
 
@@ -142,6 +165,10 @@ export function startupReportLines(): string[] {
     `Play to first reveal ${ms(since(t.firstRevealMs, t.playRequestMs))}`,
     `Play to first playable frame submitted ${ms(since(t.firstPlayableFrameMs, t.playRequestMs))}`,
   )
+  if (t.entrySteps?.length) {
+    lines.push('First Play steps in order (vehicle draws included)')
+    for (const step of t.entrySteps) lines.push(`${step.name} ${ms(step.ms)}`)
+  }
   const fixedPhases = new Map([
     ['fetch and run modules up to Game.ts', 'Load modules through Game'],
     ['run remaining modules to main()', 'Remaining modules'],
