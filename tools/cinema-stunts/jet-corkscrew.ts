@@ -26,7 +26,7 @@ const headingDeg = Number(opt.heading ?? -130), h = headingDeg * D2R, u = dirOf(
 const beatsFromG = (G: number) => {
   const T0 = 2.33, a = 10.76, b = 23.55, Tr = b - a, ramp = (u: number) => Tr * (G * u + (1 - G) * (u ** 3 - u ** 4 / 2))
   const g = (f: number) => (f <= a ? T0 + G * f : f <= b ? T0 + G * a + ramp((f - a) / Tr) : T0 + G * a + ramp(1) + (f - b))
-  return { throttle: g(10.76), roll: g(19.29), pull: g(23.55), end: g(28.19) }
+  return { throttle: g(10.76), roll: g(19.29), pull: g(23.55), end: g(28.19), g }
 }
 const GB = opt.G !== undefined ? beatsFromG(Number(opt.G)) : null
 const T = { throttle: GB?.throttle ?? Number(opt.throttleAt ?? 7.167), roll: GB?.roll ?? Number(opt.rollAt ?? 12.393), rollTime: Number(opt.rollTime ?? 2.2), pull: GB?.pull ?? Number(opt.pullAt ?? 16.436), pullTime: Number(opt.pullTime ?? 1.4), end: GB?.end ?? Number(opt.end ?? 21.076) }
@@ -47,7 +47,17 @@ const rollAlt = Number(opt.rollAlt ?? NaN), descend = Number.isFinite(rollAlt), 
 // deck so the dive is clear; --diveZ: the throttle in the dive (default full), to end the dive higher.
 const pullAlt = Number(opt.pullAlt ?? rollAlt), diveZ = opt.diveZ !== undefined ? Number(opt.diveZ) : null
 let descentStart = { y: 0 }
-const altAt = (t: number) => descentStart.y - (descentStart.y - rollAlt) * smooth((t - descentFrom) / (T.roll - descentFrom))
+// --altKeys "film:alt,...": the wanted height before the roll, through these keys (film times under
+// --G, eased between them) in place of the single ease from the start height to rollAlt.
+const altKeys = opt.altKeys && GB ? String(opt.altKeys).split(',').map(k => { const [f, a] = k.split(':').map(Number); return [GB.g(f), a] as [number, number] }) : null
+const altAt = (t: number) => {
+  if (altKeys) {
+    if (t <= altKeys[0][0]) return altKeys[0][1]
+    for (let i = 1; i < altKeys.length; i++) if (t <= altKeys[i][0]) { const [t0, a0] = altKeys[i - 1], [t1, a1] = altKeys[i]; return a0 + (a1 - a0) * smooth((t - t0) / (t1 - t0)) }
+    return altKeys[altKeys.length - 1][1]
+  }
+  return descentStart.y - (descentStart.y - rollAlt) * smooth((t - descentFrom) / (T.roll - descentFrom))
+}
 function fly(start: { x: number; y: number; z: number }, speed: number) {
   descentStart = { y: start.y }
   const q = new THREE.Quaternion(), F = new THREE.Vector3(), R = new THREE.Vector3(), U = new THREE.Vector3(), Dv = new THREE.Vector3(), E = new THREE.Vector3(), W = new THREE.Vector3()
@@ -80,10 +90,10 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
     // flown as a small, steady flight-path angle; after it, level (inverted) until the pull.
     let gamma = 0
     if (descend) {
-      const altT = descentStart.y - (descentStart.y - rollAlt) * smooth((t - descentFrom) / (T.roll - descentFrom))
+      const altT = altAt(t)
       const vNow = Math.max(30, Math.hypot(v.body.linvel().x, v.body.linvel().z))
       const slope = (altAt(t + 0.1) - altAt(t - 0.1)) / 0.2
-      gamma = Math.max(-0.35, Math.min(0.15, (slope + (altT - pos.y) * 0.4) / vNow))
+      gamma = Math.max(-Number(opt.maxSink ?? 0.35), Math.min(0.15, (slope + (altT - pos.y) * 0.4) / vNow))
       if (t >= T.roll) {
         // The wanted height eases from rollAlt to pullAlt between the roll's end and the pull.
         const e = smooth((t - T.roll - T.rollTime) / Math.max(0.1, T.pull - T.roll - T.rollTime))
