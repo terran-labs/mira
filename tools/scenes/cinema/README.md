@@ -220,8 +220,14 @@ A shot runs on two clocks (issue 619), each a rate per second of film: a number,
 - `camera`: the camera path's own clock (default 1 when `clocks` is given). It keeps its pace
   whatever the world does, so a rig can orbit a frozen moment; ramp it too for a camera that
   slows with the action.
-- Key times are recorded seconds from the first frame; before it (the preroll and any `lead`)
+- Clock key times are recorded seconds from the first frame; before it (the preroll and any `lead`)
   both run at real time.
+- **Camera keys run on the camera clock, not in recorded seconds.** Rig curves and path keys are
+  sampled at camera time = `lead` + the camera rate integrated over the film so far. With a camera
+  rate of 0.5, a 10 s shot with lead 2 ends at camera time 7, so a key at 12 is never reached.
+  Key the move at camera times (`cameraTimeAt` in `tools/lib/cinema-scene.mjs` converts). The
+  capture tool warns `CAMERA KEYS NEVER REACHED` for keys past the camera clock's last frame, and
+  warns when the keys end well before it.
 - The older `timeScale` keys still work, linear as before, with the camera on world time. Give one
   or the other, not both.
 

@@ -31,6 +31,9 @@
  *     "random": "ridge-run",               // Math.random seed during the capture
  *     "motionBlur": { "subframes": 16, "shutter": 180 },   // or false for one draw a frame; 2 to MAX_SUBFRAMES
  *     "clocks": { "world": [[0, 1], [2, 0.05], [3.5, 0.05], [4.5, 1]], "camera": 1 },
+ *              // camera path and rig keys are read on the CAMERA clock, not in recorded seconds:
+ *              // key time = lead + the camera rate integrated over the film so far (cameraTimeAt);
+ *              // with a ramped camera clock, key the move at those times (cameraKeyWarnings checks)
  *              // optional (issue 619): two clocks, each a rate per recorded second, a number or
  *              // keys [[t, rate], ...] eased between keys (clockRateAt). The world (physics,
  *              // vehicles, cues, effects) runs at `world`, 0 frozen to 8; the camera path runs on
@@ -267,6 +270,63 @@ export function clockRateAt(clock, t) {
   const s2 = s * s, s3 = s2 * s
   const r = (2 * s3 - 3 * s2 + 1) * v[i] + (s3 - 2 * s2 + s) * h * m[i] + (-2 * s3 + 3 * s2) * v[i + 1] + (s3 - s2) * h * m[i + 1]
   return Math.max(0, r)
+}
+
+/**
+ * The camera path's time at recorded second `t`: where tools/cinema.mjs samples camera path and rig
+ * keys. The lead, plus the camera clock's rate (or, with no camera clock, the world clock's: the
+ * camera then runs on world time) integrated over the film so far, a frame at a time at each
+ * frame's middle, as recordShot advances it.
+ */
+export function cameraTimeAt(scene, t) {
+  const clock = scene.clocks?.camera ?? scene.clocks?.world
+  const dt = 1 / scene.fps
+  let at = scene.lead ?? 0
+  for (let f = 0; (f + 1) * dt <= t + 1e-9; f++) at += dt * (clock ? clockRateAt(clock, (f + 0.5) * dt) : 1)
+  return at
+}
+
+/** Rig fields whose values are curves keyed in camera seconds (src/core/cameraRig.ts). */
+const RIG_CURVES = ['along', 'crane', 'dolly', 'fov', 'focal', 'roll', 'orbit.radius', 'orbit.height', 'orbit.angle', 'follow.offset', 'look.aim', 'look.along']
+
+/** Every key time a camera spec gives, in camera seconds from the path's start: [{ t, where }]. */
+export function cameraKeyTimes(camera) {
+  if (!camera || typeof camera !== 'object') return []
+  const out = []
+  const shots = Array.isArray(camera.shots) ? camera.shots : [camera]
+  shots.forEach((shot, i) => {
+    const at = Number(shot?.at ?? 0) || 0, name = Array.isArray(camera.shots) ? `shots[${i}]` : 'camera'
+    if (Array.isArray(shot?.keys)) for (const k of shot.keys) if (Number.isFinite(k?.t)) out.push({ t: at + k.t, where: `${name}.keys` })
+    for (const field of RIG_CURVES) {
+      let v = shot
+      for (const part of field.split('.')) v = v?.[part]
+      const keys = Array.isArray(v) ? v : Array.isArray(v?.keys) ? v.keys : null
+      if (keys) for (const k of keys) if (Array.isArray(k) && Number.isFinite(k[0])) out.push({ t: at + k[0], where: `${name}.${field}` })
+    }
+  })
+  return out
+}
+
+/**
+ * Camera keys the shot can never reach, or a camera that runs out of keys early: warnings for
+ * tools/cinema.mjs to print. Keys lie on the camera clock (cameraTimeAt), so a ramped or slowed
+ * camera clock ends short of lead + duration; keys keyed in recorded seconds past that end are
+ * never played (12 December 2026, cold-open scenes 18U, 18X and 18Y lost their dives this way).
+ */
+export function cameraKeyWarnings(scene) {
+  const keys = cameraKeyTimes(scene.camera)
+  if (!keys.length) return []
+  const end = cameraTimeAt(scene, scene.frames / scene.fps), lead = scene.lead ?? 0
+  const r = (n) => Math.round(n * 1000) / 1000
+  const warnings = []
+  const past = keys.filter((k) => k.t > end + 1e-6).sort((a, b) => a.t - b.t)
+  if (past.length) {
+    warnings.push(`CAMERA KEYS NEVER REACHED: ${past.length} camera key${past.length === 1 ? '' : 's'} lie past the camera clock's last frame at ${r(end)} s, from ${r(past[0].t)} s (${past[0].where}) to ${r(past.at(-1).t)} s. `
+      + `Camera keys run on the camera clock: the lead (${r(lead)} s) plus the camera rate over the film, not recorded seconds`)
+  }
+  const last = Math.max(...keys.map((k) => k.t))
+  if (!past.length && last < end - Math.max(1, 0.15 * (end - lead))) warnings.push(`camera keys end at ${r(last)} s, ${r(end - last)} s before the camera clock's last frame at ${r(end)} s: the camera holds its last pose for the rest of the shot`)
+  return warnings
 }
 
 /** The analogue controls a scene may drive: the same four as a gamepad or the touch sticks (src/core/Input.ts). */
