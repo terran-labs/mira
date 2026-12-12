@@ -195,7 +195,18 @@ export const skyUpperDaylightFrom = defineParam<number>({
 })
 export const skyUpperDaylightTo = defineParam<number>({
   id: 'sky.upperDaylightTo', label: 'Blue day sky: space begins (share of air height)', group: 'Sky', scope: 'client',
-  default: 0.8, min: 0.3, max: 0.99, step: 0.01,
+  // Beta 0.6 (issue 649, 12 December 2026): on a 720 m air the 0.8 release let the sky go from day blue to
+  // black over 144 m, 42 percent of its light in one 7.5 m climb step; 0.6 halves that and keeps about
+  // 80 percent of the held light at 470 m. The owner's standard: "extremely smooth and gradual".
+  default: 0.8, betaDefault: 0.6, min: 0.3, max: 0.99, step: 0.01,
+})
+/**
+ * How much of the sun's own colour grade, warm at sunrise and sunset, the sky keeps under the upper
+ * air's daylight hold (issue 649). 1 is the sun's own; 0 the above-the-air grade the sky had before.
+ */
+export const skyUpperDaylightSunrise = defineParam<number>({
+  id: 'sky.upperDaylightSunrise', label: 'Blue day sky: keeps the sunrise colour', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.01,
 })
 /**
  * The day's stars under the upper-air hold (issue 645) follow the light the hold adds to the zenith,

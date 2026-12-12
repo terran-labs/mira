@@ -71,12 +71,34 @@ export const terminatorLive = {
   sunClearance: 1,
   /** The sun height the sky's low-sun grade is worked out for: the camera's on the ground, the brightest ground in view above the air. */
   gradeHeight: 1,
+  /**
+   * The sun height the sky's own colour grade is worked out for (issue 649): the sun's own height while the
+   * upper air's daylight hold draws a daylit sky, moving to gradeHeight as the hold lets go toward space.
+   */
+  skyGradeHeight: 1,
   /** Rows of the turn from the camera's frame to the sky's own, so the stars turn with the day. */
   starFrame: [1, 0, 0, 0, 1, 0, 0, 0, 1],
   /** The sun's look (sky.sunLook) and its strengths, already scaled for the exposure. */
   sunLook: 0, sunGlow: 0, sunRays: 0, sunSize: 1,
   /** Two unit vectors square to the sun's direction, for the pattern of its rays. */
   sunRight: [1, 0, 0] as Vec3, sunUp: [0, 0, 1] as Vec3,
+}
+
+/**
+ * The sun height the sky's colour grade follows (issue 649). gradeHeight leans toward the brightest
+ * ground over the planet's edge as the air at the camera thins, which is right above the air; but on a
+ * small planet the air is a few percent of the ground's by 400 m, so a sunrise climb through the air
+ * was graded for a sun about 24 degrees up and lost its warm light. While the hold
+ * (sky.upperDaylight, `strength`) draws a daylit sky, below `to` of the air's height `top`, the sky's
+ * grade keeps the sun's own height `sunY`, by `keep` (sky.upperDaylightSunrise); it lets go over the
+ * hold's own release, to the top of the air. With the hold off it is gradeHeight.
+ */
+export function skyGradeHeight(sunY: number, gradeHeight: number, strength: number, keep: number, to: number, altitude: number, top: number): number {
+  const held = clamp(strength, 0, 1) * clamp(keep, 0, 1)
+  if (!(held > 0) || !(top > 0)) return gradeHeight
+  const start = clamp(to, 0, 0.999) * top
+  const share = held * (1 - smoothstep(start, top, altitude))
+  return gradeHeight + (sunY - gradeHeight) * share
 }
 
 /**
