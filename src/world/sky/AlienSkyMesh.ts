@@ -67,9 +67,13 @@ const SNELL_EDGE_HI = 0.7
 const UNDER_WOBBLE = 0.008
 const UNDER_WOBBLE_DEPTH = 0.0003
 /** The sun's patch from under water: its angular width just under the surface (radians), how much wider per metre down, and its peak as a multiple of the sun's disc light. */
-const UNDER_SUN_WIDTH = 0.045
-const UNDER_SUN_SPREAD = 0.0025
+const UNDER_SUN_WIDTH = 0.02
+const UNDER_SUN_SPREAD = 0.0012
 const UNDER_SUN_GAIN = 6.0
+/** The faint forward-scatter skirt round the patch, as a share of its core's peak. */
+const UNDER_SUN_SKIRT = 0.06
+/** How far the waves' caustics swing the patch's brightness either way. */
+const UNDER_SUN_SHIMMER = 0.15
 
 const hermite = (x: N, e0: number | N, invSpan: number | N): Node<'float'> => {
   if (typeof e0 === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(e0, e0 + 1 / invSpan, x)
@@ -1977,11 +1981,16 @@ export class AlienSkyMesh extends Mesh {
           // Measured in the air (where `direction` now points, wobble and all) and brought back
           // into the water's angles, so the patch moves with the window's sky.
           const a = acos(clamp(dot(direction, sunDir), -1, 1)).div(WATER_INDEX).div(width)
-          const lobe = exp(a.mul(a).negate())
+          // A small soft core, and a faint skirt three times as wide: the light the water scatters
+          // forward round the sun. Together still well inside the window (#648 review).
+          const lobe = exp(a.mul(a).negate()).add(exp(a.mul(a).mul(-1 / 9)).mul(UNDER_SUN_SKIRT))
+          // Gentle caustic shimmer: the waves above focus and spread the light a little, slowly.
+          const tt = seaNoiseTime as N
+          const shimmer = sin(tt.mul(2.3).add(direction.x.mul(14.0))).mul(sin(tt.mul(1.7).add(direction.z.mul(17.0)))).mul(UNDER_SUN_SHIMMER).add(1)
           const sunPath = depthCam.div(max(cosSw, 0.05))
           const keep = exp(sunPath.mul(this.waterLoss).negate())
           const peak = float(UNDER_SUN_WIDTH).div(width).pow(2).mul(UNDER_SUN_GAIN).mul(this.underwaterSun)
-          sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(lobe).mul(keep).mul(peak))
+          sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(lobe).mul(shimmer).mul(keep).mul(peak))
         })
         const water = scatteredWater(this.underwaterTint, shafts)
         outColor.assign(mix(baseOut, water, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
