@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { ACT_IDS, IDLE_IDS } from '../../src/world/ufo/encounter/behaviours'
-import { PHASE_ORDER, encounterAt, encounterAtTime, encounterForSlot, planEncounter, phasesOf, sampleEncounter } from '../../src/world/ufo/encounter/machine'
+import { PHASE_ORDER, encounterAt, encounterAtTime, encounterForSlot, planEncounter, sampleEncounter } from '../../src/world/ufo/encounter/machine'
 import { makeBody, stepBody, type Beam } from '../../src/world/ufo/encounter/tractor'
 import { ARRIVAL_KINDS, DEPARTURE_KINDS, emptySample } from '../../src/world/ufo/motion/trajectories'
 import { defaultPlanetRadius } from '../../src/world/ufo/motion/planet'
@@ -14,17 +14,54 @@ const R = defaultPlanetRadius()
 const ctx = { observer: { x: 0, y: 2, z: 0 }, trail: { dt: 0.1, x: [0, 1, 2, 1], y: [0, 0, 1, 0], z: [0, -1, -2, -3] }, coverDrop: 12 }
 
 describe('ufo encounter machine', () => {
-  it('always passes through its phases in order and reaches depart, then gone', () => {
-    for (let seed = 1; seed <= 400; seed++) {
+  it('sampled through time, a visit moves forward through its phases, reaches depart and ends gone', () => {
+    for (let seed = 1; seed <= 200; seed++) {
       const plan = planEncounter({ seed, start: 10, hover: { x: 20, y: 50, z: -140, yaw: 0 }, R, eye: 2, halfSize: 1 + (seed % 9) * 20 }, ctx)
       expect(Number.isFinite(plan.end)).toBe(true)
-      const seen = phasesOf(plan)
-      expect(seen).toContain('depart')
-      expect(seen[seen.length - 1]).toBe('gone')
-      const order = seen.map(p => PHASE_ORDER.indexOf(p))
-      expect([...order].sort((a, b) => a - b)).toEqual(order)
+      let last = -1
+      let departed = false
+      for (let t = 0; t <= plan.end + 2; t += 0.25) {
+        const phase = encounterAt(plan, t).phase
+        const i = PHASE_ORDER.indexOf(phase)
+        expect(i, `seed ${seed} t ${t}`).toBeGreaterThanOrEqual(last)
+        last = i
+        departed ||= phase === 'depart'
+        const s = sampleEncounter(plan, t, ctx, emptySample())
+        if (phase === 'waiting' || phase === 'gone') expect(s.presence).toBe(0)
+      }
+      expect(departed || plan.departure.duration < 0.25).toBe(true)
       expect(encounterAt(plan, plan.end + 1).phase).toBe('gone')
-      expect(sampleEncounter(plan, plan.end + 1, ctx, emptySample()).presence).toBe(0)
+    }
+  })
+
+  it('before a visit begins nothing of it is present, however it arrives', () => {
+    for (const arrival of ARRIVAL_KINDS) {
+      const plan = planEncounter({ seed: 9, start: 30, hover: { x: 0, y: 40, z: -120, yaw: 0 }, R, eye: 2, halfSize: 4, arrival }, ctx)
+      for (const t of [-1e3, 0, 29.9]) expect(sampleEncounter(plan, t, ctx, emptySample()).presence, arrival).toBe(0)
+    }
+  })
+
+  it('players watching from different places see the same craft do the same thing', () => {
+    for (const idle of IDLE_IDS) for (const act of [...ACT_IDS, 'none' as const]) {
+      const plan = planEncounter({ seed: 77, start: 0, hover: { x: 10, y: 40, z: -120, yaw: 0.3 }, R, eye: 2, halfSize: 4, arrival: 'fold', idle, act, idleSeconds: 20 }, ctx)
+      const here = { ...ctx, observer: { x: 0, y: 2, z: 0 } }
+      const there = { ...ctx, observer: { x: -300, y: 2, z: 250 } }
+      for (let t = 0; t < plan.end; t += 0.7) {
+        expect(sampleEncounter(plan, t, there, emptySample()), `${idle}/${act} t ${t}`).toEqual(sampleEncounter(plan, t, here, emptySample()))
+      }
+    }
+  })
+
+  it('a visit longer than its slot is not cut off when the next slot begins', () => {
+    const o = { slotSeconds: 60, chance: 1, R, eye: 2, idleSeconds: 200 }
+    for (let slot = 0; slot < 10; slot++) {
+      const plan = encounterForSlot(99, slot, o)!
+      expect(plan.end - plan.start).toBeGreaterThan(o.slotSeconds)
+      for (let t = plan.start; t < plan.end; t += 13) {
+        const live = encounterAtTime(99, t, o)
+        expect(live, `slot ${slot} t ${t}`).not.toBeNull()
+        expect(live!.start).toBeLessThanOrEqual(plan.start)
+      }
     }
   })
 

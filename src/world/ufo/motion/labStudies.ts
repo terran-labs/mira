@@ -14,7 +14,7 @@ import * as THREE from 'three/webgpu'
 import type { UfoLabContext, UfoLabStudy } from './contract'
 import { Theatre, labGround } from './theatre'
 import { BeamLight, Motes, Seam, Streak, Wisps } from './fx'
-import { STAND_IN_IDS, STAND_IN_LABELS, halfSizeOf, makeCraft, type StandIn, type StandInId } from './standins'
+import { CRAFT_CHOICE_IDS, CRAFT_CHOICE_LABELS, halfSizeOf, makeCraft, type StudyCraft, type CraftChoiceId } from './craftChoices'
 import { ARRIVAL_KINDS, ARRIVAL_LABELS, DEPARTURE_KINDS, DEPARTURE_LABELS, emptySample, type ArrivalKind, type DepartureKind, type Hover, type MaterialiseLook, type MotionSample } from './trajectories'
 import { planEncounter, sampleEncounter, encounterAt, formationAt, type EncounterPlan, type Phase } from '../encounter/machine'
 import { ACT_IDS, ACT_INFO, IDLE_IDS, IDLE_INFO, lightPattern, type ActId, type IdleId, type Trail } from '../encounter/behaviours'
@@ -48,7 +48,7 @@ class CraftFx {
   constructor(scene: THREE.Scene) {
     scene.add(this.seam.sprite, this.motes.mesh, this.ring.mesh, this.spill.mesh, this.streak.mesh)
   }
-  update(th: Theatre, craft: StandIn, s: MotionSample, now: number): void {
+  update(th: Theatre, craft: StudyCraft, s: MotionSample, now: number): void {
     const half = halfSizeOf(craft)
     const p = th.bend(s.x, s.y, s.z, this.head)
     this.seam.place(p.x, p.y, p.z, half * 2.2, Math.max(0, s.glow) * (s.fold < 0.999 ? 1 : 0.35) * (s.presence < 1 || s.fold < 1 ? 1 : 0))
@@ -56,13 +56,19 @@ class CraftFx {
     const ground = labGround(s.x, s.z)
     const g = th.bend(s.x, Math.min(s.y, ground + Math.max(2, half * 0.6)), s.z)
     this.ring.set(p.x, (p.y + g.y) / 2, p.z, Math.max(2.5, half * 0.9), half, s.ring, s.mist)
-    // A huge hull trails mist over its crest while it is here (the owner's Arrival memory).
+    // A huge hull trails mist over its crest while it is here.
     const env = craft.anchors.hullEnvelope
     const spill = craft.id === 'monolith' ? s.presence * (1 - s.dissolve) : 0
     this.spill.set(p.x, p.y + env.topY * 0.92, p.z, Math.max(...env.sections.map(x => x.rx)) * 0.55, (env.topY - env.bottomY) * 1.05, 0, spill * 0.9)
     // The streak: from where it was a breath ago to where it is.
-    this.history.push({ t: now, p: p.clone() })
-    while (this.history.length > 2 && now - this.history[0].t > 0.14) this.history.shift()
+    // The study clock can jump back (a loop, Replay, a new plan) or stand still (paused, or
+    // frozen by a link switch): drop anything not from the last breath of this clock, and
+    // keep one entry per moment, so the history never grows and never reaches across a reset.
+    const h = this.history
+    while (h.length && (h[0].t > now || now - h[0].t > 0.14)) h.shift()
+    const last = h[h.length - 1]
+    if (last && last.t === now) last.p.copy(p)
+    else h.push({ t: now, p: p.clone() })
     const speed = Math.hypot(s.vx, s.vy, s.vz)
     const lvl = s.stretch > 1.05 && speed > 40 ? Math.min(1, (s.stretch - 1) / 6) : 0
     // At least a few pixels wide however far it is: a streak exists to be seen.
@@ -77,21 +83,21 @@ class CraftFx {
  * holds one craft at a time however many the picker offers.
  */
 class Hangar {
-  current: StandIn
+  current: StudyCraft
   private key: string
-  constructor(private readonly th: Theatre, id: StandInId, seed: number) {
+  constructor(private readonly th: Theatre, id: CraftChoiceId, seed: number) {
     this.current = this.build(id, seed)
     this.th.scene.add(this.current.object)
     this.current.object.visible = true
     this.key = id + ':' + seed
   }
-  private build(id: StandInId, seed: number): StandIn {
+  private build(id: CraftChoiceId, seed: number): StudyCraft {
     const c = makeCraft(id, seed)
     c.object.visible = false
     return c
   }
   /** The craft for this choice and seed, built and compiled first if it is new. */
-  async show(id: StandInId, seed: number): Promise<StandIn> {
+  async show(id: CraftChoiceId, seed: number): Promise<StudyCraft> {
     const key = id + ':' + seed
     if (key === this.key) return this.current
     this.key = key
@@ -112,7 +118,7 @@ class Hangar {
   dispose(): void { this.current.dispose() }
 }
 
-function hoverFor(craft: StandIn, seed: number, bearingJitter = 0.25): Hover {
+function hoverFor(craft: StudyCraft, seed: number, bearingJitter = 0.25): Hover {
   const half = halfSizeOf(craft)
   // A huge hull hovers close enough to stay above the horizon for a driver (see the notes).
   const dist = Math.max(ufoHoverDistance.value, half * 2.2)
@@ -136,11 +142,14 @@ function pathOf(plan: EncounterPlan, points = 90): number[] {
 
 /** Sound for a study: follows the craft, marks phase changes with events and silence. */
 class StudySound {
-  readonly sound = new UfoSound()
+  readonly sound: UfoSound
+  private departTimer = 0
+  constructor(portal: boolean) { this.sound = new UfoSound(portal) }
+  dispose(): void { clearTimeout(this.departTimer); this.sound.dispose() }
   private lastPhase: Phase | null = null
   private readonly v = new THREE.Vector3()
   private readonly r = new THREE.Vector3()
-  follow(th: Theatre, craft: StandIn, plan: EncounterPlan, s: MotionSample, t: number): void {
+  follow(th: Theatre, craft: StudyCraft, plan: EncounterPlan, s: MotionSample, t: number): void {
     if (!this.sound.enabled) return
     this.sound.setCraft(familyFor(craft.classId, craft.scale, craft.form), craft.seed, craft.scale)
     const eye = th.eyePosition(this.v)
@@ -158,7 +167,7 @@ class StudySound {
       }
       if (phase === 'idle' && plan.arrival.kind === 'present') this.sound.hush(1, 2)
       if (phase === 'depart') {
-        if (plan.departure.kind === 'streak') { setTimeout(() => { this.sound.event('depart', d); this.sound.release() }, 340) }
+        if (plan.departure.kind === 'streak') { clearTimeout(this.departTimer); this.departTimer = window.setTimeout(() => { this.sound.event('depart', d); this.sound.release() }, 340) }
         else this.sound.hush(0, plan.departure.duration)
       }
       this.lastPhase = phase
@@ -182,7 +191,7 @@ function mountArrivals(container: HTMLElement, ctx: UfoLabContext): () => void {
   const state = {
     arrival: readChoice(q, 'u.arrival', ARRIVAL_KINDS, 'horizon'),
     departure: readChoice(q, 'u.depart', DEPARTURE_KINDS, 'streak'),
-    craft: readChoice(q, 'u.craft', STAND_IN_IDS, 'saucer'),
+    craft: readChoice(q, 'u.craft', CRAFT_CHOICE_IDS, 'saucer'),
     seed: readSeed(q, 'u.seed', 630),
     playing: true,
   }
@@ -195,7 +204,7 @@ function mountArrivals(container: HTMLElement, ctx: UfoLabContext): () => void {
   })
   const hangar = new Hangar(th, state.craft, state.seed)
   const fx = new CraftFx(th.scene)
-  const audio = new StudySound()
+  const audio = new StudySound(ctx.portal)
   let craft = hangar.current
   let plan!: EncounterPlan
   let clock = 0
@@ -241,14 +250,15 @@ function mountArrivals(container: HTMLElement, ctx: UfoLabContext): () => void {
   const f2 = fieldset(b, 'Departure')
   choices(f2, DEPARTURE_KINDS, k => DEPARTURE_LABELS[k], state.departure, k => { state.departure = k; ctx.save('depart', k); applyPlan() }, signal)
   const f3 = fieldset(b, 'Craft')
-  select(f3, STAND_IN_IDS, id => STAND_IN_LABELS[id], state.craft, id => { state.craft = id; ctx.save('craft', id); void replan() }, signal)
+  select(f3, CRAFT_CHOICE_IDS, id => CRAFT_CHOICE_LABELS[id], state.craft, id => { state.craft = id; ctx.save('craft', id); void replan() }, signal)
   seedField(f3, state.seed, v => { state.seed = v; ctx.save('seed', String(v)); void replan() }, signal)
   const f4 = fieldset(b, 'Playback')
-  const row = document.createElement('div'); row.className = 'ufo-choices'; f4.append(row)
+  const row = document.createElement('div'); row.className = 'ufs-choices'; f4.append(row)
   const playBtn = button(row, 'Pause', () => { state.playing = !state.playing; playBtn.textContent = state.playing ? 'Pause' : 'Play' }, signal)
   button(row, 'Replay', () => { clock = 0; audio.reset() }, signal)
   button(row, 'Skip to departure', () => { clock = plan.spans.find(x => x.phase === 'depart')!.start - 0.3 }, signal)
   soundToggle(f4, audio.sound, signal)
+  audio.sound.watch(th.stage, signal)
   const f5 = fieldset(b, 'Tuning (parameter registry)')
   for (const p of [ufoHoverDistance, ufoHoverAltitude, ufoMaterialiseSeconds, ufoDepartSeconds, ufoCruiseSpeed, ufoPlungeHeight, ufoPlungeSpeed]) dial(f5, p, signal, applyPlan)
   renderNotes(b, ['arrivals', 'entry', 'cost'], 'Notes: horizons, entry, cost')
@@ -276,7 +286,7 @@ function mountArrivals(container: HTMLElement, ctx: UfoLabContext): () => void {
     if (clock > plan.end + 2) { clock = 0; audio.reset(); audio.sound.release() }
   })
   void th.prepare()
-  return () => { ac.abort(); audio.sound.dispose(); fx.dispose(); hangar.dispose(); th.dispose() }
+  return () => { ac.abort(); audio.dispose(); fx.dispose(); hangar.dispose(); th.dispose() }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -329,7 +339,7 @@ function mountBehaviour(container: HTMLElement, ctx: UfoLabContext): () => void 
   const state = {
     idle: readChoice(q, 'u.idle', IDLE_IDS, 'face'),
     act: readChoice(q, 'u.act', [...ACT_IDS, 'none'] as const, 'think') as ActId | 'none',
-    craft: readChoice(q, 'u.bcraft', STAND_IN_IDS, 'saucer'),
+    craft: readChoice(q, 'u.bcraft', CRAFT_CHOICE_IDS, 'saucer'),
     seed: readSeed(q, 'u.bseed', 1947),
   }
   const at = Number(q.get('u.bat'))
@@ -343,7 +353,7 @@ function mountBehaviour(container: HTMLElement, ctx: UfoLabContext): () => void 
   if (state.act === 'mimic') state.craft = 'orb'
   const hangar = new Hangar(th, state.craft, state.seed)
   const fx = new CraftFx(th.scene)
-  const audio = new StudySound()
+  const audio = new StudySound(ctx.portal)
   // The stand-in vehicle the orb mimics: a small rounded box, nothing more.
   const rover = new THREE.Mesh(new THREE.BoxGeometry(2, 1.1, 3.6), new THREE.MeshStandardNodeMaterial({ color: 0xc9572f, roughness: 0.5, metalness: 0.2 }))
   th.scene.add(rover)
@@ -392,14 +402,15 @@ function mountBehaviour(container: HTMLElement, ctx: UfoLabContext): () => void 
   const f2 = fieldset(b, 'Once, before it leaves (act)')
   choices(f2, [...ACT_IDS, 'none'] as const, k => k === 'none' ? 'Nothing' : ACT_INFO[k].label, state.act, k => { state.act = k; ctx.save('act', k); void replan() }, signal)
   const f3 = fieldset(b, 'Craft and seed')
-  const craftSelect = select(f3, STAND_IN_IDS, id => STAND_IN_LABELS[id], state.craft, id => { state.craft = id; ctx.save('bcraft', id); void replan() }, signal)
+  const craftSelect = select(f3, CRAFT_CHOICE_IDS, id => CRAFT_CHOICE_LABELS[id], state.craft, id => { state.craft = id; ctx.save('bcraft', id); void replan() }, signal)
   seedField(f3, state.seed, v => { state.seed = v; ctx.save('bseed', String(v)); void replan() }, signal)
   const f4 = fieldset(b, 'Playback')
-  const row = document.createElement('div'); row.className = 'ufo-choices'; f4.append(row)
+  const row = document.createElement('div'); row.className = 'ufs-choices'; f4.append(row)
   button(row, 'Replay', () => { clock = 0; audio.reset() }, signal)
   button(row, 'Skip to the act', () => { const s = plan.spans.find(x => x.phase === 'act' || x.phase === 'depart')!; clock = s.start - 1.5 }, signal)
   soundToggle(f4, audio.sound, signal)
-  const phaseLine = document.createElement('p'); phaseLine.className = 'ufo-note'; f4.append(phaseLine)
+  audio.sound.watch(th.stage, signal)
+  const phaseLine = document.createElement('p'); phaseLine.className = 'ufs-note'; f4.append(phaseLine)
   const f5 = fieldset(b, 'Tuning (parameter registry)')
   dial(f5, ufoIdleSeconds, signal, applyPlan)
   renderNotes(b, ['behaviour'], 'Notes: the timeline, sharing it in a room')
@@ -431,7 +442,7 @@ function mountBehaviour(container: HTMLElement, ctx: UfoLabContext): () => void 
     if (t > plan.end + 2.5) { clock = 0; audio.reset(); audio.sound.release() }
   })
   void th.prepare()
-  return () => { ac.abort(); audio.sound.dispose(); fx.dispose(); hangar.dispose(); rover.geometry.dispose(); (rover.material as THREE.Material).dispose(); th.dispose() }
+  return () => { ac.abort(); audio.dispose(); fx.dispose(); hangar.dispose(); rover.geometry.dispose(); (rover.material as THREE.Material).dispose(); th.dispose() }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -471,17 +482,17 @@ function mountTractor(container: HTMLElement, ctx: UfoLabContext): () => void {
   })
   const Z = -22
   th.chase.target.copy(th.bend(0, labGround(0, Z) + 7, Z)); th.chase.distance = 38; th.chase.yaw = 0; th.chase.pitch = 0.1
-  const lanes: { variant: BeamVariant; x: number; body: Body; rover: THREE.Group; craft: StandIn; beam: BeamLight; dust: Wisps; beamDef: Beam; label: HTMLElement }[] = []
+  const lanes: { variant: BeamVariant; x: number; body: Body; rover: THREE.Group; craft: StudyCraft; beam: BeamLight; dust: Wisps; beamDef: Beam; label: HTMLElement }[] = []
   const water = new THREE.Mesh(new THREE.CircleGeometry(30, 64), new THREE.MeshStandardNodeMaterial({ color: 0x3d6a78, roughness: 0.08, metalness: 0.1 }))
   water.rotation.x = -Math.PI / 2
   water.position.copy(th.bend(0, labGround(0, Z) + 0.08, Z))
   th.scene.add(water)
-  const audio = new UfoSound()
+  const audio = new UfoSound(ctx.portal)
   let clock = 0
   let beamOn = 0
   const sample = emptySample()
   const labelBox = document.createElement('div')
-  labelBox.className = 'ufo-choices'
+  labelBox.className = 'ufs-choices'
   for (const [variant, x, tint] of [['force', -7, 0xc9572f], ['hold', 7, 0x4f7fb3]] as const) {
     const rover = makeRover(tint)
     th.scene.add(rover)
@@ -493,7 +504,7 @@ function mountTractor(container: HTMLElement, ctx: UfoLabContext): () => void {
     th.scene.add(dust.mesh)
     const body = makeBody(x, Z)
     const label = document.createElement('p')
-    label.className = 'ufo-note'
+    label.className = 'ufs-note'
     lanes.push({ variant, x, body, rover, craft, beam, dust, label, beamDef: { x, z: Z, radius: 4.5, lift: 1.2, strength: 1.25, start: -100, seconds: 4 } })
   }
   const resetBodies = () => {
@@ -513,17 +524,18 @@ function mountTractor(container: HTMLElement, ctx: UfoLabContext): () => void {
   }
 
   const b = th.bench
-  const intro = document.createElement('p'); intro.className = 'ufo-note'
+  const intro = document.createElement('p'); intro.className = 'ufs-note'
   intro.textContent = 'Left (orange): (a) a real force you can fight or wait out. Right (blue): (b) a full hold that suspends control. Lab only: nothing here touches the game\'s vehicles or physics.'
   b.append(intro)
   const f1 = fieldset(b, 'Play')
-  const row = document.createElement('div'); row.className = 'ufo-choices'; f1.append(row)
+  const row = document.createElement('div'); row.className = 'ufs-choices'; f1.append(row)
   button(row, 'Beam now', fire, signal)
   check(f1, 'The driver tries to steer out', state.fight, v => { state.fight = v; ctx.save('fight', v ? '1' : '0') }, signal)
   check(f1, 'Heavy vehicle (3.4 t instead of 1.2 t)', state.heavy, v => { state.heavy = v; ctx.save('heavy', v ? '1' : '0'); fire() }, signal)
   const fs = fieldset(b, 'Surface')
   choices(fs, ['dust', 'water'] as const, k => k === 'dust' ? 'Dust' : 'Shallow water', state.surface, k => { state.surface = k; ctx.save('surface', k) }, signal)
   soundToggle(f1, audio, signal)
+  audio.watch(th.stage, signal)
   for (const l of lanes) f1.append(l.label)
   const f2 = fieldset(b, 'Tuning (parameter registry)')
   for (const p of [ufoBeamLift, ufoBeamSeconds, ufoBeamStrength, ufoBeamRadius]) dial(f2, p, signal)

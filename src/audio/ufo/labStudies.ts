@@ -7,7 +7,6 @@
  * small drawing shows where the craft is relative to the listener and the bus's spectrum.
  */
 import type { UfoLabContext, UfoLabStudy } from '../../world/ufo/motion/contract'
-import { injectStudyStyles } from '../../world/ufo/motion/styles'
 import { button, check, choices, dial, fieldset, readChoice, readSeed, seedField } from '../../world/ufo/motion/controls'
 import { renderNotes } from '../../world/ufo/encounter/notes'
 import { FAMILY_LABELS, VOICE_FAMILIES, spatial, type VoiceFamily } from './voices'
@@ -21,7 +20,7 @@ const SIZES: Record<VoiceFamily, number> = { hull: 320, craft: 18, orb: 3, silen
 
 function range(parent: HTMLElement, label: string, min: number, max: number, step: number, value: number, unit: string, signal: AbortSignal, onInput: (v: number) => void): HTMLInputElement {
   const l = document.createElement('label')
-  l.className = 'ufo-dial'
+  l.className = 'ufs-dial'
   const name = document.createElement('span'); name.textContent = label
   const out = document.createElement('output')
   const input = document.createElement('input')
@@ -35,7 +34,6 @@ function range(parent: HTMLElement, label: string, min: number, max: number, ste
 }
 
 function mountSound(container: HTMLElement, ctx: UfoLabContext): () => void {
-  injectStudyStyles()
   const ac = new AbortController()
   const signal = AbortSignal.any([ac.signal, ctx.signal])
   const q = ctx.query
@@ -45,33 +43,34 @@ function mountSound(container: HTMLElement, ctx: UfoLabContext): () => void {
     distance: 120, speed: 0, flyby: true, beam: false, lift: 0.5, size: 0,
   }
   state.size = SIZES[state.family]
-  const sound = new UfoSound()
+  const sound = new UfoSound(ctx.portal)
   container.replaceChildren()
-  container.classList.add('ufo-study-host')
+  container.classList.add('ufs-study-host')
   const root = document.createElement('div')
-  root.className = 'ufo-study ready'
+  root.className = 'ufs-study ready'
   // The card carries the title. The readout sits under the drawing, where it can wrap.
   root.innerHTML = `
-    <div class="ufo-left">
-      <div class="ufo-stage" style="background:#1d1c1a;height:min(44svh,380px)">
+    <div class="ufs-left">
+      <div class="ufs-stage" style="background:#1d1c1a;height:min(44svh,380px)">
         <canvas aria-label="Where the craft is relative to the listener, and what the voices sound like"></canvas>
       </div>
-      <p class="ufo-readout" aria-live="off"></p>
-      <p class="ufo-caption"></p>
+      <p class="ufs-readout" aria-live="off"></p>
+      <p class="ufs-caption"></p>
     </div>
-    <div class="ufo-bench"></div>`
+    <div class="ufs-bench"></div>`
   container.append(root)
   const canvas = root.querySelector('canvas')!
   canvas.style.opacity = '1'
-  const readout = root.querySelector<HTMLElement>('.ufo-readout')!
-  const caption = root.querySelector('.ufo-caption')!
+  const readout = root.querySelector<HTMLElement>('.ufs-readout')!
+  const caption = root.querySelector('.ufs-caption')!
   caption.textContent = 'Every sound here is synthesised as it plays. The record has almost none to go on, so silence carries as much as any voice.'
-  const b = root.querySelector<HTMLElement>('.ufo-bench')!
+  const b = root.querySelector<HTMLElement>('.ufs-bench')!
 
   const f0 = fieldset(b, 'Listen')
   const start = button(f0, 'Start sound', () => {
     if (sound.enabled) { sound.disable(); start.textContent = 'Start sound'; start.setAttribute('aria-pressed', 'false'); return }
-    void sound.enable().then(() => { sound.setCraft(state.family, state.seed, state.size); analyser = sound.analyser() })
+    sound.setCraft(state.family, state.seed, state.size)
+    void sound.enable().then(() => { analyser = sound.analyser(); wake() })
     start.textContent = 'Stop sound'; start.setAttribute('aria-pressed', 'true')
   }, signal)
   check(f0, 'Wind in the world (so silence has something to take)', true, v => sound.setBed(v), signal)
@@ -91,12 +90,12 @@ function mountSound(container: HTMLElement, ctx: UfoLabContext): () => void {
   state.speed = 60
 
   const f3 = fieldset(b, 'Events')
-  const looks = document.createElement('div'); looks.className = 'ufo-choices'; f3.append(looks)
+  const looks = document.createElement('div'); looks.className = 'ufs-choices'; f3.append(looks)
   for (const look of LOOKS) button(looks, 'Materialise: ' + LOOK_LABELS[look], () => { sound.event('materialise', currentDistance, look); sound.hush(1, look === 'pop' ? 0.6 : 4) }, signal)
-  const ev = document.createElement('div'); ev.className = 'ufo-choices'; f3.append(ev)
+  const ev = document.createElement('div'); ev.className = 'ufs-choices'; f3.append(ev)
   button(ev, 'Instant departure', () => { sound.event('depart', currentDistance); sound.release() }, signal)
   button(ev, 'The squeal (Rendlesham)', () => { sound.event('squeal', currentDistance) }, signal)
-  const sil = document.createElement('div'); sil.className = 'ufo-choices'; f3.append(sil)
+  const sil = document.createElement('div'); sil.className = 'ufs-choices'; f3.append(sil)
   button(sil, 'Silence: the world holds its breath', () => sound.hush(1, 4), signal)
   button(sil, 'The world comes back', () => sound.hush(0, 3), signal)
   const beamBtn = button(sil, 'Tractor beam', () => { state.beam = !state.beam; beamBtn.setAttribute('aria-pressed', String(state.beam)) }, signal)
@@ -113,9 +112,27 @@ function mountSound(container: HTMLElement, ctx: UfoLabContext): () => void {
   let pathT = 0
   const spec = new Uint8Array(512)
   const sp = { gain: 0, cutoff: 0, doppler: 1 }
+  // The drawing runs only while the card is on screen and the tab is visible. With the sound
+  // off it is idle: one still frame is drawn after each change, then the loop stops.
+  let onScreen = false
+  let stale = true
+  const io = new IntersectionObserver(entries => { for (const e of entries) onScreen = e.isIntersecting; wake() })
+  io.observe(root)
+  signal.addEventListener('abort', () => io.disconnect(), { once: true })
+  document.addEventListener('visibilitychange', () => wake(), { signal })
+  b.addEventListener('input', () => { stale = true; wake() }, { signal })
+  b.addEventListener('click', () => { stale = true; wake() }, { signal })
+  function wake(): void {
+    if (!raf && !signal.aborted) raf = requestAnimationFrame(frame)
+  }
+  sound.watch(root, signal)
   const frame = (now: number) => {
+    raf = 0
+    if (!onScreen || document.hidden || (!sound.enabled && !stale)) { last = 0; return }
+    stale = false
     raf = requestAnimationFrame(frame)
-    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0
+    if (!sound.enabled) { cancelAnimationFrame(raf); raf = 0 }
+    const dt = last && sound.enabled ? Math.min(0.1, (now - last) / 1000) : 0
     last = now
     // A straight pass: along-track position x, closest distance d.
     let x = 0, radial = 0, pan = 0
@@ -173,7 +190,7 @@ function mountSound(container: HTMLElement, ctx: UfoLabContext): () => void {
       }
     }
   }
-  raf = requestAnimationFrame(frame)
+  wake()
   return () => { ac.abort(); cancelAnimationFrame(raf); sound.dispose(); root.remove() }
 }
 

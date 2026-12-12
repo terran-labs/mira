@@ -5,7 +5,11 @@
  */
 import { describe, expect, it } from 'vitest'
 import { ARRIVAL_KINDS, DEPARTURE_KINDS, arrivalPlan, departurePlan, emptySample, horizonStart, type MotionSample, type PlanOptions } from '../../src/world/ufo/motion/trajectories'
-import { bendPoint, clearanceOverSightline, defaultPlanetRadius, hiddenBeyond, isHidden } from '../../src/world/ufo/motion/planet'
+import { bendPoint, clearanceOverSightline, defaultPlanetRadius, hiddenBeyond, horizonDistance, isHidden } from '../../src/world/ufo/motion/planet'
+import { noseForward } from '../../src/world/ufo/motion/forward'
+import { wrapAngle } from '../../src/world/ufo/motion/rng'
+import { generateCraft } from '../../src/world/ufo/craft'
+import * as THREE from 'three/webgpu'
 
 const R = defaultPlanetRadius()
 const SEEDS = [1, 7, 630, 1947, 99991]
@@ -90,5 +94,49 @@ describe('planet geometry', () => {
       const p = bendPoint(R, x, y, z, { x: 0, y: 0, z: 0 })
       expect(Math.hypot(p.x, p.y + R, p.z)).toBeCloseTo(R + y, 6)
     }
+  })
+})
+
+describe('ufo facing', () => {
+  it('a craft with a nose flies nose first on an over-the-horizon arrival', () => {
+    // The generator builds noses on +X; motion takes yaw 0 as facing -Z. The carrier joins them.
+    for (const classId of ['cigar', 'triangle'] as const) for (const seed of [3, 630]) {
+      const craft = noseForward(generateCraft({ classId, seed, lod: 2 }))
+      const inner = craft.object.children[0]
+      const plan = arrivalPlan('horizon', { ...opts(seed, craft.scale / 2), hover: { x: 40, y: 60, z: -150, yaw: 2.5 } })
+      const s = plan.sample(plan.duration * 0.3, emptySample())
+      craft.object.rotation.set(0, s.yaw, 0)
+      craft.object.updateMatrixWorld(true)
+      const nose = new THREE.Vector3(1, 0, 0).transformDirection(inner.matrixWorld)
+      const travel = new THREE.Vector3(s.vx, 0, s.vz).normalize()
+      expect(nose.dot(travel), `${classId} seed ${seed}`).toBeGreaterThan(0.99)
+      craft.dispose()
+    }
+  })
+
+  it('an over-the-horizon arrival turns to its hover heading the short way, without a spin', () => {
+    for (const seed of SEEDS) for (const yaw of [-3, -1.5, 0, 1.5, 3, 9]) {
+      const plan = arrivalPlan('horizon', { ...opts(seed, 9), hover: { x: 30, y: 54, z: -150, yaw } })
+      let prev = plan.sample(0, emptySample()).yaw
+      let turned = 0
+      for (let t = 1 / 30; t <= plan.duration; t += 1 / 30) {
+        const y = plan.sample(t, emptySample()).yaw
+        const step = Math.abs(wrapAngle(y - prev))
+        expect(step, `seed ${seed} yaw ${yaw}`).toBeLessThan(0.2)
+        turned += step
+        prev = y
+      }
+      expect(turned).toBeLessThanOrEqual(Math.PI + 1e-6)
+    }
+  })
+})
+
+describe('flat worlds', () => {
+  it('horizon arithmetic stays defined with no curvature', () => {
+    expect(Number.isFinite(defaultPlanetRadius(2048, 0))).toBe(true)
+    expect(hiddenBeyond(Infinity, 2, 60)).toBe(Infinity)
+    expect(horizonDistance(Infinity, 2)).toBe(Infinity)
+    expect(isHidden(Infinity, 2, 1e6, 10)).toBe(false)
+    expect(clearanceOverSightline(Infinity, 2, 500, 10)).toBeGreaterThan(0)
   })
 })

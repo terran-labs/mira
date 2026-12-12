@@ -4,7 +4,7 @@
  * past its limits for any input. No tuning numbers.
  */
 import { describe, expect, it } from 'vitest'
-import { VOICE_FAMILIES, spatial, voicing } from '../../src/audio/ufo/voices'
+import { VOICE_FAMILIES, playEvent, spatial, voicing } from '../../src/audio/ufo/voices'
 
 describe('ufo voices', () => {
   it('each family has a finite voicing for any seed; only silent is silent', () => {
@@ -25,6 +25,13 @@ describe('ufo voices', () => {
       expect(Number.isFinite(s.cutoff) && s.cutoff > 0).toBe(true)
       expect(s.doppler).toBeGreaterThanOrEqual(0.5)
       expect(s.doppler).toBeLessThanOrEqual(2)
+    }
+  })
+
+  it('a silent family makes no sound for any event: not one node is built', () => {
+    // No Web Audio here: building any node would throw, so returning 0 is the whole proof.
+    for (const kind of ['materialise', 'depart', 'squeal'] as const) for (const look of ['fold', 'shimmer', 'condense', 'pop'] as const) {
+      expect(playEvent({} as BaseAudioContext, {} as AudioNode, kind, { seed: 5, family: 'silent', look, distance: 50, size: 40, level: 1 })).toBe(0)
     }
   })
 })

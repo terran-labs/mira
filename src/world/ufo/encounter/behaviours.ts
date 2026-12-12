@@ -10,7 +10,7 @@
  * ("maybe do something funny or mysterious"), kept tasteful: nothing slapstick, nothing that
  * breaks the stillness for long.
  */
-import { clamp01, smoothRange, stream, unitHash, wrapAngle } from '../motion/rng'
+import { smoothRange, unitHash, wrapAngle } from '../motion/rng'
 
 export type IdleId = 'still' | 'turn' | 'bob' | 'pulse' | 'face' | 'drift'
 export type ActId = 'formation' | 'mimic' | 'peek' | 'think' | 'signal'
@@ -94,37 +94,6 @@ export function lightPattern(seed: number, light: number, t: number, phrase = fa
   const within = (local - n * beat) / beat
   const on = long ? within < 0.85 : within < 0.35
   return on ? 1 : 0.12
-}
-
-/** Positions of `count` formation lights, metres in craft space, morphing from pattern A to B. */
-export function formationSlots(seed: number, count: number, morph: number, spacing: number, out: Float32Array): Float32Array {
-  const rnd = stream(seed ^ 0x5a17)
-  const shapes = ['line', 'vee', 'arc', 'ring'] as const
-  const a = shapes[Math.floor(rnd() * shapes.length)]
-  let b = shapes[Math.floor(rnd() * shapes.length)]
-  if (b === a) b = shapes[(shapes.indexOf(a) + 1) % shapes.length]
-  const m = clamp01(morph)
-  const place = (shape: typeof shapes[number], i: number, o: number[]) => {
-    const c = (count - 1) / 2
-    const k = i - c
-    switch (shape) {
-      case 'line': o[0] = k * spacing; o[1] = 0; o[2] = 0; break
-      case 'vee': o[0] = k * spacing; o[1] = 0; o[2] = Math.abs(k) * spacing * 0.8; break
-      case 'arc': { const ang = (k / Math.max(1, c)) * 1.1; o[0] = Math.sin(ang) * spacing * c; o[1] = 0; o[2] = (1 - Math.cos(ang)) * spacing * c; break }
-      case 'ring': { const ang = (i / count) * Math.PI * 2; o[0] = Math.cos(ang) * spacing * count / 6.283 * 1.2; o[1] = 0; o[2] = Math.sin(ang) * spacing * count / 6.283 * 1.2; break }
-    }
-  }
-  const pa = [0, 0, 0], pb = [0, 0, 0]
-  for (let i = 0; i < count; i++) {
-    place(a, i, pa); place(b, i, pb)
-    // Each member moves on its own beat: rigid patterns, members not in step.
-    const lag = (i / Math.max(1, count - 1)) * 0.35
-    const mi = smoothRange(lag, lag + 0.65, m)
-    out[i * 3] = pa[0] + (pb[0] - pa[0]) * mi
-    out[i * 3 + 1] = pa[1] + (pb[1] - pa[1]) * mi + Math.sin(mi * Math.PI) * spacing * 0.25
-    out[i * 3 + 2] = pa[2] + (pb[2] - pa[2]) * mi
-  }
-  return out
 }
 
 /** Idle offset at time t into an idle window of `duration`. */

@@ -19,7 +19,7 @@
  * Departures: streak (instant), fade (slow), fold (folds away), ascend (straight up).
  */
 import { hiddenBeyond } from './planet'
-import { clamp01, lerp, smooth, smoother, smoothRange, unitHash } from './rng'
+import { clamp01, lerp, smooth, smoother, smoothRange, unitHash, wrapAngle } from './rng'
 
 export type MaterialiseLook = 'fold' | 'shimmer' | 'condense' | 'pop'
 export type ArrivalKind = MaterialiseLook | 'plunge' | 'horizon' | 'present'
@@ -258,7 +258,8 @@ export function arrivalPlan(kind: ArrivalKind, o: PlanOptions): MotionPlan {
           out.vx = L > 0 ? (dx / L) * speed : 0; out.vz = L > 0 ? (dz / L) * speed : 0
           // Faces its way of travel, turning to the hover yaw only as it stops.
           const turn = smoothRange(cruiseT, T, tt)
-          out.yaw = lerp(heading, h.yaw, turn)
+          // The short way round, never a spin: at most half a turn to the hover heading.
+          out.yaw = heading + wrapAngle(h.yaw - heading) * turn
           out.pitch = -0.04 * (1 - turn)
           return out
         },

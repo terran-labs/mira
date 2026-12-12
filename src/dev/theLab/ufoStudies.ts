@@ -52,7 +52,11 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   state.textContent = 'Preparing craft…'
   const gpuTiming = query.get('u.gpu') === '1'
   const views = new UfoViews(query.has('webgl'), signal, gpuTiming)
+  // Released in reverse order of creation when the page closes: the studies, then craft and
+  // their materials, and the renderer they were drawn with last.
+  const releases: (() => void)[] = []
   signal.addEventListener('abort', () => {
+    for (const release of releases.splice(0).reverse()) { try { release() } catch (e) { console.error(e) } }
     waitForLabRelease(signal, views.dispose())
   }, { once: true })
   await views.ready
@@ -60,12 +64,12 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   panel.dataset.backend = views.renderer.backend.constructor.name
 
   const crafts = new Set<Craft>()
-  signal.addEventListener('abort', () => {
+  releases.push(() => {
     for (const c of crafts) c.dispose()
     crafts.clear()
     disposeCraftMaterials()
     disposeMistMaterial()
-  }, { once: true })
+  })
   const make = (o: Parameters<typeof generateCraft>[0]) => { const c = generateCraft(o); crafts.add(c); return c }
   const drop = (c: Craft | undefined) => { if (c) { c.dispose(); crafts.delete(c) } }
 
@@ -254,8 +258,12 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   naturalInput.addEventListener('change', () => { if (naturalInput.checked) { bench.scale = 0; void rebuild() } }, { signal })
   styleSelect.addEventListener('change', () => {
     bench.style = styleSelect.value as CraftStyleId
-    benchCraft?.setStyle(bench.style)
-    syncBench()
+    const craft = benchCraft
+    if (!craft) { syncBench(); return }
+    // Hold the bench's last frame while the new style's pipelines are built, then show it.
+    benchView.paused = true
+    craft.setStyle(bench.style)
+    void views.prepare(craft.object, benchView).finally(() => { benchView.paused = false; syncBench() })
   }, { signal })
   lodSelect.addEventListener('change', () => { bench.lod = Number(lodSelect.value) as CraftLod; void rebuild() }, { signal })
 
@@ -388,7 +396,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   }
   const ctx: UfoLabContext = { signal, query, portal, views, save: (k, v) => save('u.' + k, v) }
   const disposers: (() => void)[] = []
-  signal.addEventListener('abort', () => { for (const d of disposers.splice(0)) { try { d() } catch (e) { console.error(e) } } }, { once: true })
+  releases.push(() => { for (const d of disposers.splice(0).reverse()) { try { d() } catch (e) { console.error(e) } } })
   void (async () => {
     // The motion studies draw real generated craft, not their stand-ins.
     try { await (await import('./ufoStudiesCraft')).useRealCraftInStudies() } catch (error) { console.error('Real craft for the studies', error) }

@@ -87,3 +87,47 @@
   .ufo-split .bench fieldset { grid-template-columns:minmax(0,1fr) }
   .ufo-scale-note { font-size:.72rem; left:10px; right:10px; bottom:10px }
 }
+
+/* --------------------------------------------------------------------------------------
+   The motion, behaviour, tractor beam and sound studies (src/world/ufo/motion, src/audio/ufo).
+   Every class here starts with ufs- so nothing in a study can restyle the page, and nothing
+   on the page restyles a study. A study lays out by its card's width (container queries). */
+
+.ufs-study-host { container-type:inline-size }
+.ufs-study { display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,300px);gap:12px;align-items:start }
+.ufs-left { display:grid;gap:8px;min-width:0;align-content:start }
+.ufs-stage { position:relative;overflow:hidden;border-radius:16px;background:#d9cdb8;height:min(62svh,560px);min-height:300px }
+.ufs-stage > canvas:first-child { position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;opacity:0;transition:opacity .4s ease-out }
+.ufs-study.ready .ufs-stage > canvas:first-child { opacity:1 }
+.ufs-caption { margin:0;font-size:.86rem;line-height:1.4;min-height:2.8em;overflow-wrap:anywhere }
+.ufs-views { position:absolute;left:10px;bottom:10px;right:10px;display:flex;flex-wrap:wrap;gap:6px;width:max-content;max-width:calc(100% - 20px);padding:7px 9px;color:#fff7e9;background:var(--lab-glass,rgb(30 29 27 / .88));backdrop-filter:var(--glass-frost);border-radius:var(--halo-r,16px) }
+.ufs-views button,.ufs-bench button { min-height:32px;border:1px solid #85776388;color:inherit;background:#ffffff18;border-radius:7px;padding:4px 10px;font:inherit;font-size:.78rem;cursor:pointer }
+.ufs-views button[aria-pressed=true],.ufs-bench button[aria-pressed=true] { background:#f1dfbd;color:#241f19;border-color:#f1dfbd;font-weight:600 }
+.ufs-diagram { display:block;width:100%;max-width:560px;aspect-ratio:320/150;border-radius:10px }
+.ufs-status { position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#3c3329;font-size:.9rem }
+.ufs-bench { display:grid;gap:11px;padding:14px;color:#fff7e9;background:rgb(0 0 0 / .18);border-radius:12px;font-size:.84rem;min-width:0 }
+.ufs-bench fieldset { padding:10px 0 0;margin:0;border:0;border-top:1px solid #847864;display:grid;gap:7px;min-width:0 }
+.ufs-bench legend { font-size:.78rem;padding-right:8px;opacity:.85 }
+.ufs-bench .ufs-choices { display:flex;flex-wrap:wrap;gap:6px }
+.ufs-bench label.ufs-dial { display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 8px }
+.ufs-bench label.ufs-dial input { grid-column:1/-1;width:100%;margin:0 }
+.ufs-bench select,.ufs-bench input[type=number] { width:100%;min-width:0;min-height:32px;border:1px solid #85776388;color:inherit;background:#ffffff14;border-radius:7px;padding:4px 8px }
+.ufs-bench option { color:#29251e;background:#faf5e9 }
+.ufs-bench .ufs-check { display:flex;align-items:center;gap:6px;min-height:28px }
+.ufs-bench .ufs-note { margin:0;font-size:.78rem;line-height:1.4;opacity:.85 }
+.ufs-bench details summary { cursor:pointer;font-size:.8rem;min-height:28px }
+.ufs-notes { font-size:.8rem;line-height:1.45 }
+.ufs-notes h5 { margin:12px 0 4px;font-size:.84rem }
+.ufs-notes p,.ufs-notes ul { margin:4px 0 }
+.ufs-notes ul { padding-left:18px }
+.ufs-notes table { border-collapse:collapse;width:100%;font-size:.74rem;display:block;overflow-x:auto }
+.ufs-notes th,.ufs-notes td { border-bottom:1px solid #84786466;padding:3px 4px;text-align:left;vertical-align:top }
+.ufs-notes em.ufs-proposal { font-style:normal;font-size:.7rem;letter-spacing:.04em;text-transform:uppercase;color:#f1dfbd }
+.ufs-readout { margin:0;font-size:.8rem;line-height:1.4;font-variant-numeric:tabular-nums;overflow-wrap:anywhere }
+/* By the width of the card the study sits in, not the window: a half-width card on a wide
+   screen stacks just like a phone. */
+@container (max-width: 760px) {
+  .ufs-study { grid-template-columns:minmax(0,1fr) }
+  .ufs-stage { height:min(56svh,440px) }
+}
+@media (prefers-reduced-motion: reduce) { .ufs-stage > canvas:first-child { transition:none } }

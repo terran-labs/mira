@@ -20,6 +20,8 @@ export interface View {
   /** Draw every frame while visible (workbench, mist); otherwise drawn in turn. */
   live: boolean
   visible: boolean
+  /** Hold the last drawn frame (while something in the scene is being compiled). */
+  paused?: boolean
   /** Called before a draw with the seconds since this view last drew. */
   update?(dt: number): void
   last: number
@@ -38,6 +40,9 @@ function skyMaterial(): THREE.MeshBasicNodeMaterial {
   m.colorNode = up.greaterThan(0).select(above, below)
   return m
 }
+
+/** How long the shared compile queue waits for one compile before letting the next go. */
+const COMPILE_WAIT_MS = 20000
 
 export class UfoViews {
   readonly renderer: THREE.WebGPURenderer
@@ -140,14 +145,20 @@ export class UfoViews {
       if (this.disposed) return
       await this.renderer.compileAsync(object, camera, scene)
     })
-    this.compiling = run.catch(() => {})
+    // The queue waits for a compile at most COMPILE_WAIT_MS: one that never settles (a lost
+    // device, a driver stall) must not hold every later compile on the page.
+    let timer = 0
+    const bounded = Promise.race([run, new Promise<void>(resolve => { timer = window.setTimeout(resolve, COMPILE_WAIT_MS) })])
+      .finally(() => clearTimeout(timer))
+    this.compiling = bounded.catch(() => {})
     return run
   }
 
   private draw() {
     if (this.disposed) return
     const t0 = performance.now()
-    const visible = [...this.views].filter(v => v.visible && v.canvas.clientWidth > 0)
+    // A view with no area is skipped: its aspect would not be finite.
+    const visible = [...this.views].filter(v => v.visible && !v.paused && v.canvas.clientWidth > 0 && v.canvas.clientHeight > 0)
     const live = visible.filter(v => v.live)
     const rest = visible.filter(v => !v.live)
     const chosen = [...live]
@@ -167,7 +178,7 @@ export class UfoViews {
     const W = backing.width, H = backing.height
     const now = performance.now()
     for (const v of chosen) {
-      const w = Math.min(W, Math.round(v.canvas.clientWidth * scale)), h = Math.min(H, Math.round(v.canvas.clientHeight * scale))
+      const w = Math.max(1, Math.min(W, Math.round(v.canvas.clientWidth * scale))), h = Math.max(1, Math.min(H, Math.round(v.canvas.clientHeight * scale)))
       if (v.canvas.width !== w || v.canvas.height !== h) { v.canvas.width = w; v.canvas.height = h }
       v.camera.aspect = w / h
       v.camera.updateProjectionMatrix()

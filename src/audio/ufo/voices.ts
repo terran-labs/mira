@@ -132,7 +132,7 @@ export class CraftVoice {
   private readonly sp: SpatialOut = { gain: 0, cutoff: 0, doppler: 1 }
   readonly voicing: Voicing
 
-  constructor(private readonly ctx: BaseAudioContext, out: AudioNode, readonly family: VoiceFamily, seed: number, private readonly size: number) {
+  constructor(private readonly ctx: BaseAudioContext, out: AudioNode, readonly family: VoiceFamily, seed: number, private size: number) {
     const v = this.voicing = voicing(family, seed)
     this.pan = new StereoPannerNode(ctx)
     this.amp = new GainNode(ctx, { gain: 0 })
@@ -157,6 +157,9 @@ export class CraftVoice {
     for (const o of this.oscs) o.start(t)
     this.noise.start(t); this.swell.start(t)
   }
+
+  /** A new size only changes how level and air follow distance: nothing is rebuilt. */
+  setSize(size: number): void { if (Number.isFinite(size) && size > 0) this.size = size }
 
   /**
    * `presence` 0..1 (a materialising craft fades its voice in with it), `pan` -1..1,
@@ -250,12 +253,14 @@ export interface EventOptions {
 
 /** Play a one-shot event. Returns its length in seconds. Every node stops itself. */
 export function playEvent(ctx: BaseAudioContext, out: AudioNode, kind: UfoEvent, o: EventOptions): number {
+  // A formation of lights is silent on purpose: no event builds a single node for it.
+  if (o.family === 'silent') return 0
   const sp = spatial(o.distance, 0, o.size)
   const t0 = ctx.currentTime + 0.01
   const amp = new GainNode(ctx, { gain: Math.max(0, o.level) * sp.gain })
   const air = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: sp.cutoff, Q: 0.3 })
   amp.connect(air).connect(out)
-  const v = voicing(o.family === 'silent' ? 'orb' : o.family, o.seed)
+  const v = voicing(o.family, o.seed)
   const u = (k: number) => unitHash(o.seed, 1500, k)
   const stops: AudioScheduledSourceNode[] = []
   const tone = (f0: number, f1: number, start: number, len: number, peak: number, type: OscillatorType = 'sine', attack = 0.02) => {

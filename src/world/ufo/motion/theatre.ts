@@ -16,7 +16,6 @@ import { color, exp, mix, positionLocal, positionWorldDirection, smoothstep, uv 
 import { bendPoint, clearanceOverSightline, defaultPlanetRadius, hiddenBeyond, horizonDistance } from './planet'
 import type { CraftLike, UfoLabViews } from './contract'
 import type { MotionSample } from './trajectories'
-import { injectStudyStyles } from './styles'
 
 export interface Hill { x: number; z: number; h: number; rx: number; rz: number }
 
@@ -67,6 +66,9 @@ function makeMarker(tint: number): THREE.Sprite {
   return s
 }
 const UP = new THREE.Vector3(0, 1, 0)
+
+/** One ground (about 90 000 triangles) for every theatre on the page, released with the last. */
+let sharedGround: { R: number; geometry: THREE.BufferGeometry; material: THREE.MeshStandardNodeMaterial; users: number } | undefined
 
 const SKY_HORIZON = 0xd9cdb8, SKY_ZENITH = 0x5d7f9e, GROUND_TONE = 0x9a8a68
 
@@ -132,33 +134,32 @@ export class Theatre {
   diagramState = { x: 0, y: 0, z: 0, half: 1, path: [] as number[], label: '' }
 
   constructor(container: HTMLElement, private readonly opts: TheatreOptions) {
-    injectStudyStyles()
     this.view = opts.views[0].id
     container.replaceChildren()
-    container.classList.add('ufo-study-host')
+    container.classList.add('ufs-study-host')
     this.root = document.createElement('div')
-    this.root.className = 'ufo-study'
+    this.root.className = 'ufs-study'
     // The card around the study carries its title; the stage, its caption and the section
     // diagram stack in one column, the bench beside them (below them when the card is narrow).
     this.root.innerHTML = `
-      <div class="ufo-left">
-        <div class="ufo-stage">
+      <div class="ufs-left">
+        <div class="ufs-stage">
           <canvas aria-label="${opts.title}"></canvas>
-          <div class="ufo-views" role="group" aria-label="Viewpoint"></div>
-          <span class="ufo-status">Preparing the planet…</span>
+          <div class="ufs-views" role="group" aria-label="Viewpoint"></div>
+          <span class="ufs-status">Preparing the planet…</span>
         </div>
-        <p class="ufo-caption"></p>
-        ${opts.diagram ? '<canvas class="ufo-diagram" aria-label="Section through the planet along the craft\'s bearing"></canvas>' : ''}
+        <p class="ufs-caption"></p>
+        ${opts.diagram ? '<canvas class="ufs-diagram" aria-label="Section through the planet along the craft\'s bearing"></canvas>' : ''}
       </div>
-      <div class="ufo-bench"></div>`
+      <div class="ufs-bench"></div>`
     container.append(this.root)
-    this.stage = this.root.querySelector('.ufo-stage')!
-    this.bench = this.root.querySelector('.ufo-bench')!
-    this.status = this.root.querySelector('.ufo-status')!
-    this.captionEl = this.root.querySelector('.ufo-caption')!
-    this.canvas = this.root.querySelector('.ufo-stage > canvas')!
-    this.diagram = this.root.querySelector<HTMLCanvasElement>('.ufo-diagram') ?? undefined
-    const views = this.root.querySelector('.ufo-views')!
+    this.stage = this.root.querySelector('.ufs-stage')!
+    this.bench = this.root.querySelector('.ufs-bench')!
+    this.status = this.root.querySelector('.ufs-status')!
+    this.captionEl = this.root.querySelector('.ufs-caption')!
+    this.canvas = this.root.querySelector('.ufs-stage > canvas')!
+    this.diagram = this.root.querySelector<HTMLCanvasElement>('.ufs-diagram') ?? undefined
+    const views = this.root.querySelector('.ufs-views')!
     for (const v of opts.views) {
       const b = document.createElement('button')
       b.type = 'button'; b.textContent = v.label; b.dataset.view = v.id
@@ -187,7 +188,14 @@ export class Theatre {
     this.scene.add(this.sun)
   }
 
+  /** The lab planet's ground, built once and shared by every theatre on the page. */
   private buildGround(): THREE.Mesh {
+    if (sharedGround && sharedGround.R === this.R) {
+      sharedGround.users++
+      const mesh = new THREE.Mesh(sharedGround.geometry, sharedGround.material)
+      mesh.frustumCulled = false
+      return mesh
+    }
     const R = this.R
     const rings = 150, sectors = 300
     const maxR = Math.PI * R * 0.985
@@ -221,6 +229,7 @@ export class Theatre {
     g.setIndex(idx)
     g.computeVertexNormals()
     const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 })
+    sharedGround = { R, geometry: g, material: m, users: 1 }
     const mesh = new THREE.Mesh(g, m)
     mesh.frustumCulled = false
     return mesh
@@ -264,7 +273,7 @@ export class Theatre {
 
   setView(v: ViewMode): void {
     this.view = v
-    for (const b of this.root.querySelectorAll<HTMLButtonElement>('.ufo-views button')) b.setAttribute('aria-pressed', String(b.dataset.view === v))
+    for (const b of this.root.querySelectorAll<HTMLButtonElement>('.ufs-views button')) b.setAttribute('aria-pressed', String(b.dataset.view === v))
   }
 
   setCaption(text: string): void { this.captionEl.textContent = text }
@@ -458,7 +467,7 @@ export class Theatre {
     this.ro.disconnect()
     if (this.slot) this.opts.shared.remove(this.slot)
     if (this.scene.environment) releaseDaylight(this.opts.shared.renderer)
-    this.ground.geometry.dispose(); (this.ground.material as THREE.Material).dispose()
+    if (sharedGround && --sharedGround.users <= 0) { sharedGround.geometry.dispose(); sharedGround.material.dispose(); sharedGround = undefined }
     for (const m of this.markers) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
     this.sun.dispose()
     this.scene.clear()

@@ -14,7 +14,7 @@ export function fieldset(parent: HTMLElement, legend: string): HTMLFieldSetEleme
 /** A row of toggle buttons; returns a setter for the pressed one. */
 export function choices<T extends string>(parent: HTMLElement, items: readonly T[], label: (id: T) => string, current: T, onPick: (id: T) => void, signal: AbortSignal): (id: T) => void {
   const box = document.createElement('div')
-  box.className = 'ufo-choices'
+  box.className = 'ufs-choices'
   box.setAttribute('role', 'group')
   const buttons = new Map<T, HTMLButtonElement>()
   for (const id of items) {
@@ -34,7 +34,7 @@ export function choices<T extends string>(parent: HTMLElement, items: readonly T
 /** A slider bound to a registry parameter (so the owner can tune it live, as everywhere else). */
 export function dial(parent: HTMLElement, p: Param<number>, signal: AbortSignal, onChange?: (v: number) => void): HTMLInputElement {
   const label = document.createElement('label')
-  label.className = 'ufo-dial'
+  label.className = 'ufs-dial'
   const name = document.createElement('span')
   name.textContent = p.def.label
   const out = document.createElement('output')
@@ -56,7 +56,7 @@ export function dial(parent: HTMLElement, p: Param<number>, signal: AbortSignal,
 
 export function check(parent: HTMLElement, text: string, value: boolean, onChange: (v: boolean) => void, signal: AbortSignal): HTMLInputElement {
   const label = document.createElement('label')
-  label.className = 'ufo-check'
+  label.className = 'ufs-check'
   const input = document.createElement('input')
   input.type = 'checkbox'
   input.checked = value
@@ -87,7 +87,7 @@ export function select<T extends string>(parent: HTMLElement, items: readonly T[
 /** A seed field with a button that rolls a new one. */
 export function seedField(parent: HTMLElement, value: number, onChange: (v: number) => void, signal: AbortSignal): (v: number) => void {
   const row = document.createElement('div')
-  row.className = 'ufo-choices'
+  row.className = 'ufs-choices'
   const input = document.createElement('input')
   input.type = 'number'; input.min = '1'; input.max = '999999'; input.value = String(value)
   input.style.flex = '1'

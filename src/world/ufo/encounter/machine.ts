@@ -25,8 +25,9 @@ import { ACT_IDS, IDLE_IDS, actOffset, idleOffset, zeroOffset, type ActId, type 
 import { pick, smoothRange, unitHash } from '../motion/rng'
 import { hiddenBeyond } from '../motion/planet'
 
-export type Phase = 'arrive' | 'settle' | 'idle' | 'act' | 'depart' | 'gone'
-export const PHASE_ORDER: readonly Phase[] = ['arrive', 'settle', 'idle', 'act', 'depart', 'gone']
+/** 'waiting' is before the visit begins: nothing of the craft is here yet. */
+export type Phase = 'waiting' | 'arrive' | 'settle' | 'idle' | 'act' | 'depart' | 'gone'
+export const PHASE_ORDER: readonly Phase[] = ['waiting', 'arrive', 'settle', 'idle', 'act', 'depart', 'gone']
 
 export interface PhaseSpan { phase: Phase; start: number; end: number }
 
@@ -61,6 +62,11 @@ export interface EncounterPlan {
   readonly halfSize: number
   /** Yaw the idle ends on (a slow turn keeps its heading); act and departure start from it. */
   readonly idleEndYaw: number
+  /**
+   * What 'turns to face you' faces: the observer as the visit was planned, fixed for the whole
+   * visit, so every player sampling the same plan sees the same heading.
+   */
+  readonly faceTarget: { readonly x: number; readonly y: number; readonly z: number }
 }
 
 export interface EncounterState { phase: Phase; local: number; duration: number }
@@ -92,7 +98,8 @@ export function planEncounter(o: EncounterOptions, ctx?: Omit<BehaviourContext, 
   push('idle', idleT)
   push('act', actT)
   push('depart', departure.duration)
-  return { seed: o.seed, start: o.start, end: t, hover: o.hover, arrival, departure, idle, act, spans, halfSize: o.halfSize, idleEndYaw }
+  const faceTarget = { ...behaviourCtx.observer }
+  return { seed: o.seed, start: o.start, end: t, hover: o.hover, arrival, departure, idle, act, spans, halfSize: o.halfSize, idleEndYaw, faceTarget }
 }
 
 /** Seconds an act lasts. */
@@ -100,9 +107,9 @@ export function actLength(act: ActId): number {
   return act === 'formation' ? 16 : act === 'mimic' ? 9 : act === 'peek' ? 14 : act === 'think' ? 7 : 11
 }
 
-/** Where in its timeline the encounter is at time t. Before the start it reports 'arrive' at 0. */
+/** Where in its timeline the encounter is at time t: 'waiting' before it starts. */
 export function encounterAt(plan: EncounterPlan, t: number): EncounterState {
-  if (!(t >= plan.start)) return { phase: 'arrive', local: 0, duration: plan.spans[0].end - plan.spans[0].start }
+  if (!(t >= plan.start)) return { phase: 'waiting', local: t - plan.start, duration: 0 }
   for (const s of plan.spans) {
     if (t < s.end) return { phase: s.phase, local: t - s.start, duration: s.end - s.start }
   }
@@ -120,9 +127,16 @@ const scratchHover: Hover = { x: 0, y: 0, z: 0, yaw: 0 }
 /** The craft's pose and effects at time t. `ctx` supplies the observer and any trail. */
 export function sampleEncounter(plan: EncounterPlan, t: number, ctx: Omit<BehaviourContext, 'hover' | 'halfSize'>, out: MotionSample = emptySample()): MotionSample {
   const st = encounterAt(plan, t)
-  const bctx: BehaviourContext = { ...ctx, hover: plan.hover, halfSize: plan.halfSize }
+  // Everything a behaviour does is decided by the plan, not by a live observer, so players
+  // agree: 'face' turns to the plan's face target (the trail and cover are the caller's).
+  const bctx: BehaviourContext = { ...ctx, observer: plan.faceTarget, hover: plan.hover, halfSize: plan.halfSize }
   const h = plan.hover
   switch (st.phase) {
+    case 'waiting':
+      // Not here yet: wherever the arrival will begin, with no presence at all.
+      plan.arrival.sample(0, out)
+      out.presence = 0
+      break
     case 'arrive':
       plan.arrival.sample(st.local, out)
       break
@@ -217,11 +231,22 @@ export function encounterForSlot(worldSeed: number, slot: number, o: ScheduleOpt
     arrival: plan.arrival.kind as ArrivalKind, departure: plan.departure.kind as DepartureKind, idle: plan.idle, act: plan.act ?? 'none' })
 }
 
-/** The visit live (or due) at world time t, if any. */
+/** How many slots back a visit can still be running: a visit can outlast its own slot. */
+const LOOKBACK_SECONDS = 3600
+
+/**
+ * The visit live at world time t, if any. A visit longer than its slot runs on into the next
+ * ones, so earlier slots are checked too; if two overlap, the one that began first is returned.
+ */
 export function encounterAtTime(worldSeed: number, t: number, o: ScheduleOptions): EncounterPlan | null {
-  const slot = Math.floor(t / o.slotSeconds)
-  const plan = encounterForSlot(worldSeed, slot, o)
-  return plan && t < plan.end ? plan : null
+  const now = Math.floor(t / o.slotSeconds)
+  const back = Math.min(64, Math.ceil(LOOKBACK_SECONDS / Math.max(1, o.slotSeconds)))
+  let live: EncounterPlan | null = null
+  for (let slot = now; slot >= now - back; slot--) {
+    const plan = encounterForSlot(worldSeed, slot, o)
+    if (plan && plan.start <= t && t < plan.end && (!live || plan.start < live.start)) live = plan
+  }
+  return live
 }
 
 /** For the notes: how far out a craft of this size at this height must arrive to be unseen. */

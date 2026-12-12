@@ -156,13 +156,13 @@ export function renderNotes(parent: HTMLElement, topics: readonly NoteTopic[], s
   const s = document.createElement('summary')
   s.textContent = summary
   const body = document.createElement('div')
-  body.className = 'ufo-notes'
+  body.className = 'ufs-notes'
   for (const t of topics) for (const b of notesFor(t)) {
     const h = document.createElement('h5')
     h.textContent = b.heading
     if (b.kind !== 'fact') {
       const tag = document.createElement('em')
-      tag.className = 'ufo-proposal'
+      tag.className = 'ufs-proposal'
       tag.textContent = b.kind === 'proposal' ? ' proposal' : ' owner\'s choice'
       h.append(' ', tag)
     }

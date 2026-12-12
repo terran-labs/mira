@@ -26,16 +26,24 @@ import { DEFAULT_WORLD_SIZE } from '../../terrain/generate'
 
 /** The drawn planet radius for the default world at the shipped roundness. */
 export function defaultPlanetRadius(size = DEFAULT_WORLD_SIZE, curve = curveParam.def.default): number {
-  return curveRadius(size, curve)
+  // Roundness 0 is a flat world with no horizon to hide behind; the lab still needs a planet,
+  // so it falls back to the true one (roundness 1) rather than an infinite radius.
+  const R = curveRadius(size, curve)
+  return Number.isFinite(R) && R > 0 ? R : curveRadius(size, 1)
 }
 
-/** Angle round the planet (radians) from an eye `eye` metres up to its sea-level horizon. */
+/**
+ * Angle round the planet (radians) from an eye `eye` metres up to its sea-level horizon.
+ * 0 on a flat world (R not finite), where every distance is still in sight.
+ */
 export function horizonAngle(R: number, eye: number): number {
-  return Math.acos(R / (R + Math.max(0, eye)))
+  if (!(R > 0) || !Number.isFinite(R)) return 0
+  return Math.acos(R / (R + Math.max(0, Number.isFinite(eye) ? eye : 0)))
 }
 
 /** Ground distance (metres, along the surface) to the sea-level horizon from height `eye`. */
 export function horizonDistance(R: number, eye: number): number {
+  if (!(R > 0) || !Number.isFinite(R)) return Infinity
   return R * horizonAngle(R, eye)
 }
 
@@ -44,6 +52,7 @@ export function horizonDistance(R: number, eye: number): number {
  * eye `eye` metres up, by the sphere alone.
  */
 export function hiddenBeyond(R: number, eye: number, top: number): number {
+  if (!(R > 0) || !Number.isFinite(R)) return Infinity
   return R * (horizonAngle(R, eye) + horizonAngle(R, top))
 }
 
@@ -58,6 +67,7 @@ export function isHidden(R: number, eye: number, distance: number, top: number):
  * Exact for the sphere; used by the lab's section diagram and the tests.
  */
 export function clearanceOverSightline(R: number, eye: number, distance: number, height: number): number {
+  if (!(R > 0) || !Number.isFinite(R)) return Math.max(1e-9, height + 1) // flat: always in sight
   const a0 = horizonAngle(R, eye)
   const t = distance / R
   if (t <= a0) return height + 1e-9 + (a0 - t) * R // before the horizon: always visible over the sea
