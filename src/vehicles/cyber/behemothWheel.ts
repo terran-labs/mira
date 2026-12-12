@@ -1,4 +1,4 @@
-import { Euler, Quaternion, Vector3 } from 'three/webgpu'
+import { Euler, Group, Quaternion, Vector3 } from 'three/webgpu'
 import { buildCyberWheel } from './stockHardware'
 import type { Point } from '../omega/stockGeometry'
 
@@ -43,4 +43,13 @@ export function buildCyberBehemothWheel() {
     }
     lathe('CyberCladding', [[0, face + 0.006], [0.062, face + 0.002], [0.068, face - 0.024], [0, face - 0.024]], 6)
   })
+}
+
+let shared: Group | undefined
+/**
+ * The one Behemoth and Leviathan wheel scene, built once: the trucks mount it (cyberVariant), and
+ * the loading cover reads its tyre's contact points from it (treadWarm.ts) without building a body.
+ */
+export function cyberBajaWheel(): Group {
+  return shared ??= new Group().add(...buildCyberBehemothWheel())
 }

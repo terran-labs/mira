@@ -20,6 +20,7 @@
  */
 import * as T from 'three/webgpu'
 import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
+import { treadPoints, treadReach } from '../skins/treadReach'
 import { Batch, craftMaterial, disposeCraft } from './craftKit'
 import { OMEGA, OMEGA_COLOURS } from './omegaBody'
 import type { OmegaRunningGear } from './omegaChassis'
@@ -35,6 +36,14 @@ interface WheelSurface {
 }
 
 const wheelTemplates = new WeakMap<T.Object3D, Map<string, WheelSurface[]>>()
+
+/**
+ * Find the contact points of the wheel a build mounts from `node` at `width` (adoptGlb's own
+ * surfaces), so the first such truck in play finds them ready (issue 592, treadWarm.ts).
+ */
+export function warmOmegaTread(node: T.Object3D, width: number): void {
+  for (const surface of wheelSurfaces(node, width, false)) treadPoints(surface.geometry)
+}
 
 function wheelSurfaces(node: T.Object3D, width: number, fitWidth: boolean): WheelSurface[] {
   let variants = wheelTemplates.get(node)
@@ -137,7 +146,6 @@ export class OmegaWheels {
   private readonly beltPlace: BeltPlace = { y: 0, z: 0, turn: 0 }
   /** The sculpted wheel is a left-hand one (hub face toward -X): right-hand instances turn half round. */
   private mirrored = false
-  private treadProfile?: Map<number, number>
   /** Shared track pod handles when mounted in place of the headless fallback links. */
   private readonly glbPods: TrackPodHandle[] = []
   private readonly ownedPodGeos: T.BufferGeometry[] = []
@@ -147,28 +155,31 @@ export class OmegaWheels {
   /** True once the shared industrial track-pod GLB has replaced the headless fallback links. */
   get hasGlbPods(): boolean { return this.glbPods.length > 0 }
 
-  /** Support extent of the stock tire's drawn crown and shoulders. */
-  treadExtent(normal: T.Vector3, side: number, steer: number, size: number, width: number): number {
-    if (!this.treadProfile) {
-      const profile = this.treadProfile = new Map()
-      for (const mesh of this.meshes) {
-        const points = mesh.geometry.attributes.position
-        for (let i = 0; i < points.count; i++) {
-          const radius = Math.hypot(points.getY(i), points.getZ(i))
-          const axial = Math.round(points.getX(i) * 1000) / 1000
-          if (radius > (profile.get(axial) ?? 0)) profile.set(axial, radius)
-        }
-      }
-    }
-    const c = Math.cos(steer), s = Math.sin(steer)
-    const x = normal.x * c - normal.z * s
-    const y = Math.hypot(normal.y, normal.x * s + normal.z * c)
-    const axial = (this.mirrored && side > 0 ? x : -x) * width
-    let extent = 0
-    for (const [offset, radius] of this.treadProfile) {
-      extent = Math.max(extent, offset * axial + radius * y * size)
-    }
-    return extent
+  /**
+   * Find each wheel surface's contact points now, at mounting, not on the first seated frame. Only
+   * for the mounted stock wheel (shared, and found by the loading cover): the stand-in each truck
+   * builds is replaced in a browser before it is seated, so it is left to the first seat.
+   */
+  private warmTread(): void {
+    if (this.seatsTyres) for (const mesh of this.meshes) treadPoints(mesh.geometry)
+  }
+
+  /** True when this running gear is tyres, which the vehicle seats on the drawn ground (issue 592). Track pods are not. */
+  get seatsTyres(): boolean { return this.gear !== 'tracks' }
+
+  /**
+   * How far wheel's drawn assembly reaches from its hub along `-normal` (the support plane's
+   * normal in the body's frame) at this steer, spin, size and width, read from the drawn
+   * geometry itself, as `set` would place it (issue 592). Null for track pods.
+   */
+  treadReach(normal: T.Vector3, x: number, steer: number, spin: number, size: number, width: number): number | null {
+    if (!this.seatsTyres) return null
+    if (this.mirrored && x > 0) this.euler.set(-spin, steer + Math.PI, 0)
+    else this.euler.set(spin, steer, 0)
+    this.matrix.compose(this.place.set(0, 0, 0), this.turn.setFromEuler(this.euler), this.size.set(width, size, size))
+    let reach = -Infinity
+    for (const mesh of this.meshes) reach = Math.max(reach, treadReach(treadPoints(mesh.geometry), normal, this.matrix))
+    return reach
   }
 
   constructor(readonly gear: OmegaRunningGear, readonly count: number) {
@@ -336,7 +347,7 @@ export class OmegaWheels {
       this.object.add(mesh)
     }
     this.mirrored = true
-    this.treadProfile = undefined
+    this.warmTread()
     for (let i = 0; i < this.count; i++) this.set(i, 0, 0, 0, 0, 0, 1, 1)
     this.commit()
   }
