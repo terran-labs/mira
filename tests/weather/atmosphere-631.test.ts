@@ -114,3 +114,21 @@ describe('the horizon melt only adds air (#631)', () => {
     }
   })
 })
+
+describe('the horizon melt at night (#631)', () => {
+  it('never pulls what it melts darker than the haze, even when the sky horizon is darker', async () => {
+    const { composeAirCpu } = await import('../../src/world/weather/atmosphere')
+    // The owner's island at night: a dark sky horizon drew a dark band under the tangent and at the foot.
+    const night = { hazeFactor: [0.4, 0.4, 0.4] as [number, number, number], hazeColor: [0.3, 0.3, 0.33] as [number, number, number], lowDamp: 0.35,
+      veil: 0, skyHorizon: [0.12, 0.12, 0.15] as [number, number, number], bank: 0, bankColor: [0, 0, 0] as [number, number, number],
+      meltTarget: [0.12, 0.12, 0.15] as [number, number, number], skyBlend: 1 }
+    for (const surface of [0.05, 0.2, 0.5]) {
+      const off = composeAirCpu({ ...night, melt: 0 }), on = composeAirCpu({ ...night, melt: 1 })
+      for (let i = 0; i < 3; i++) {
+        const plainHaze = surface * (1 - night.hazeFactor[i]) + night.hazeColor[i] * night.hazeFactor[i]
+        expect(surface * on.transmit[i] + on.inscatter[i]).toBeCloseTo(plainHaze, 12)
+        expect(off.transmit[i]).toBeGreaterThan(0)
+      }
+    }
+  })
+})
