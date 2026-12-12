@@ -15,7 +15,9 @@ import { execFileSync } from 'node:child_process'
 const TRACKED_LABELS = ['ready-to-merge', 'built-unshipped', 'needs-owner', 'later']
 // Lanes that are never meant to merge to main as they stand: filming overlays, release pins and
 // ledgers, throwaway studies and experiments. Listed with --all.
-const NOT_FOR_MAIN = /^origin\/(cinema|film|release|study|exp|probe)\//
+// issue-media holds images that closed issues embed by raw URL: it never merges and must not be
+// deleted.
+const NOT_FOR_MAIN = /^origin\/(?:(?:cinema|film|release|study|exp|probe)\/|issue-media$)/
 
 const args = new Set(process.argv.slice(2))
 const run = (cmd, argv) => execFileSync(cmd, argv, { encoding: 'utf8', maxBuffer: 64 << 20 })
@@ -42,6 +44,8 @@ try {
 
 /** The issue a branch names: the first run of 2 to 4 digits standing alone in its path. */
 function issueOf(branch) {
+  // perf/wave-819 and perf/gpu-wave-52 carry performance wave numbers, not issue numbers.
+  if (/^origin\/perf\/(gpu-)?wave-/.test(branch)) return null
   const match = branch.replace(/^origin\//, '').match(/(?:^|[/\-_])(\d{2,4})(?=$|[/\-_])/)
   return match ? Number(match[1]) : null
 }
