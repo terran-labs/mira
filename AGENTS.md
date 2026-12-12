@@ -266,6 +266,10 @@ How that is kept true:
 - **Reviews have an owner and a day.** A revision offered for review is reviewed in the same
   session it arrives, or goes on the checklist with a name. Accepted work rides the next train;
   an accepted branch that has missed two trains is a fault to explain on its issue.
+- **A work branch carries its issue number in its name**, as `fix/586-polar-marker`, so the
+  report can tie it to its issue. A branch named without one shows as untracked however well
+  its issue is labelled; rename it or open the issue. Guessing the issue from commit text
+  mislabels branches that carry another issue's commits, so the tool does not.
 - **Local-only branches are pushed.** Work that exists on one machine is one disk failure from
   gone. Push every work branch the day it is made.
 - **When the owner asks where something is**, answer from git and the issue, say plainly
