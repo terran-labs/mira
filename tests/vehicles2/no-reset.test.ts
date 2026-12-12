@@ -21,7 +21,6 @@ import { BotBrain } from '../../src/bots/BotBrain'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { harness } from './harness'
 import { jetLiquidFloat } from '../../shared/jetLiquidParams'
-import { waterProfiles } from '../../src/vehicles/buoyancy'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -151,8 +150,7 @@ describe('the Jet under the float rule (beta, issue 632) is moved by nothing but
   // With jet.liquidFloat on, its engines are dead under water and lava: it floats up, then flies off.
   const floatRule = () => {
     params.set(jetLiquidFloat.def.id, 1)
-    params.set(waterProfiles.jet.buoyancy.def.id, waterProfiles.jet.buoyancy.def.betaDefault!)
-  }
+    }
   for (const liquid of ['lava', 'water'] as const) for (const start of ['floating', 'sunk'] as const) {
     it(`jet held ${start} in deep ${liquid} for a minute`, () => {
       floatRule()

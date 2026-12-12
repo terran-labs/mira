@@ -1,16 +1,16 @@
 /** Shared water forces. Native controllers and Rapier seabed contacts retain ownership of drive. */
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../shared/params'
+import { jetLiquidBuoyancy, jetLiquidFloat } from '../../shared/jetLiquidParams'
 import type { RAPIER } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 
 export const waterSinking = defineParam<boolean>({ id:'water.sinking', label:'Sinking physics', group:'Water', scope:'world', default:true })
 export const waterLinearDrag=defineParam({id:'water.linearDrag',label:'Linear drag (1/s)',group:'Water',scope:'world',default:.35,min:0,max:3,step:.05})
 export const waterQuadraticDrag=defineParam({id:'water.quadraticDrag',label:'Quadratic drag (1/m)',group:'Water',scope:'world',default:.06,min:0,max:.5,step:.01})
-function tuning(kind:string, buoyancy:number, friction=1, keep=1, betaBuoyancy?:number) {
+function tuning(kind:string, buoyancy:number, friction=1, keep=1) {
  return {
-  buoyancy:defineParam({id:`water.${kind}.buoyancy`,label:`${kind} buoyancy / weight`,group:'Water',scope:'world',default:buoyancy,
-   ...(betaBuoyancy===undefined?{}:{betaDefault:betaBuoyancy}),min:0,max:4,step:.05}),
+  buoyancy:defineParam({id:`water.${kind}.buoyancy`,label:`${kind} buoyancy / weight`,group:'Water',scope:'world',default:buoyancy,min:0,max:4,step:.05}),
   // A factor on the planing speed derived from the vehicle's weight and footprint (skip.ts), so
   // one vehicle can be made to skip more or less without touching the others. It replaced the
   // absolute water.<kind>.planingSpeed, whose old values are ignored wherever they still arrive.
@@ -21,10 +21,9 @@ function tuning(kind:string, buoyancy:number, friction=1, keep=1, betaBuoyancy?:
   skipKeep:defineParam({id:`water.${kind}.skipKeep`,label:`${kind} skip energy kept factor`,group:'Water',scope:'world',default:keep,min:.1,max:1.4,step:.01}),
  }
 }
-// Sealed craft displace more than their weight; the Jet floats hard on beta, so it surfaces fast
-// with its engines clear (issue 632, jet.liquidFloat); dense tracked armour has no reserve lift, and
+// Sealed craft displace more than their weight; dense tracked armour has no reserve lift, and
 // neither does the Omega, an open truck that floods and drives the bed (issue 451).
-export const waterProfiles = { buggy:tuning('buggy',1.6,2.5,.3), cyber:tuning('cyber',1.85,2,.35), tank:tuning('tank',0), omega:tuning('omega',0), hovercraft:tuning('hovercraft',1.1), jet:tuning('jet',1,.75,1.2,1.6), zorb:tuning('zorb',2,.2,.5/.7) }
+export const waterProfiles = { buggy:tuning('buggy',1.6,2.5,.3), cyber:tuning('cyber',1.85,2,.35), tank:tuning('tank',0), omega:tuning('omega',0), hovercraft:tuning('hovercraft',1.1), jet:tuning('jet',1,.75,1.2), zorb:tuning('zorb',2,.2,.5/.7) }
 export const waterJetSkipPitch = defineParam({ id:'water.jet.skipPitch', label:'Jet skip bow lift', group:'Water', scope:'world', default:0.45, min:0, max:2, step:0.05 })
 function lookupWaterProfile(kind: string) {
  switch (kind) {
@@ -47,6 +46,13 @@ export function skipFactors(kind:string):{friction:number;keep:number}{
  skipFactorsScratch.friction=p?p.skipFriction.value:1
  skipFactorsScratch.keep=p?p.skipKeep.value:1
  return skipFactorsScratch
+}
+/**
+ * A vehicle kind's buoyancy over weight in water. The Jet under the float rule (issue 632,
+ * jet.liquidFloat) floats on jet.liquid.buoyancy instead of its neutral water.jet.buoyancy.
+ */
+export function buoyancyOf(kind:string):number{
+ return kind==='jet'&&jetLiquidFloat.value>0?jetLiquidBuoyancy.value:waterProfileOf(kind).buoyancy.value
 }
 /** The planing speed factor for a vehicle kind: its own setting, or 1 for a kind with none. */
 export function planingFactor(kind:string):number{const p=lookupWaterProfile(kind);return p?p.planing.value:1}
@@ -121,7 +127,7 @@ export function applyWaterForces(body:RAPIER.RigidBody,world:RAPIER.World,terrai
    wetInit=true
    const profile=waterProfileOf(kind)
    const mass=known?.mass??body.mass(),g=-world.gravity.y,share=mass/n
-   buoyCoeff=profile.buoyancy.value;buoyScale=buoyCoeff*share*g;bulkShare=bulk*share
+   buoyCoeff=buoyancyOf(kind);buoyScale=buoyCoeff*share*g;bulkShare=bulk*share
    maxDrag=.8/Math.max(dt,.001);linDrag=waterLinearDrag.value;quadDrag=waterQuadraticDrag.value
   }
   flow.x=0;flow.z=0

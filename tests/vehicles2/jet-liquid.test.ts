@@ -14,7 +14,6 @@ import { params } from '../../shared/params'
 import { jetLiquidDepth, jetLiquidFloat } from '../../shared/jetLiquidParams'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Jet } from '../../src/vehicles/Jet'
-import { waterProfiles } from '../../src/vehicles/buoyancy'
 import { lavaSinkDepth } from '../../src/vehicles/lava'
 import { harness } from './harness'
 
@@ -27,7 +26,6 @@ type Keys = Partial<{ x: number; y: number; z: number; w: number }>
 /** A Jet in a deep pool, driven through the game's input state as a local player drives it. */
 function rig(liquid: 'water' | 'lava', wings: boolean) {
   params.set(jetLiquidFloat.def.id, 1)
-  params.set(waterProfiles.jet.buoyancy.def.id, waterProfiles.jet.buoyancy.def.betaDefault!)
   const h = harness()
   h.terrain.liquidKindAt = () => liquid
   h.terrain.liquidHeightAt = () => SURFACE

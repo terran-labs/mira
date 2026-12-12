@@ -19,6 +19,11 @@ const liquid = (id: string, label: string, initial: number, min: number, max: nu
 
 /** How far the Jet's centre must be under the surface before its engines stop; above it they work. */
 export const jetLiquidDepth = liquid('depth', 'Engines stop this deep (m)', .5, .2, 1.5, .05)
+/**
+ * Buoyancy over weight in water under the float rule, in place of water.jet.buoyancy (1, neutral):
+ * high, so it surfaces fast and rests with its engines clear ("aggressively float").
+ */
+export const jetLiquidBuoyancy = liquid('buoyancy', 'Buoyancy in water / weight', 1.6, 1, 4, .05)
 /** The player's roll, pitch and yaw under a liquid, as angular acceleration at full input. */
 export const jetLiquidAttitude = liquid('attitude', 'Attitude under liquid (rad/s²)', 5, 0, 20, .25)
 /** How quickly a liquid damps the Jet's spin. */
