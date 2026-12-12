@@ -14,6 +14,7 @@ import { writeFileSync } from 'node:fs'
 import * as THREE from 'three/webgpu'
 import { loadWorld, type World } from '../cinema-scout/world'
 import { parseArgs, worldParams } from '../cinema-scout/scout'
+import { bake } from './bake'
 import { makeStage, type AxisKey, type RunSpec, type Sample } from './sim'
 
 const D2R = Math.PI / 180
@@ -93,20 +94,6 @@ function fly(stage: Awaited<ReturnType<typeof makeStage>>, w: World, p: JetPlan,
     st.x = cmd.x; st.y = cmd.y; st.z = cmd.z; st.w = cmd.w
   })
   return { samples, rec, spec }
-}
-
-/** Frame-time keys, dropping those a straight line between their neighbours reproduces. */
-function bake(rec: { t: number; x: number; y: number; z: number; w: number }[], tol = 0.004): AxisKey[] {
-  const keys = rec.map(r => ({ at: +r.t.toFixed(4), x: +r.x.toFixed(3), y: +r.y.toFixed(3), z: +r.z.toFixed(3), w: +r.w.toFixed(3), ease: 'linear' as const }))
-  const out: AxisKey[] = [keys[0]]
-  for (let i = 1; i < keys.length - 1; i++) {
-    const a = out[out.length - 1], b = keys[i + 1], k = keys[i]
-    const u = (k.at - a.at) / (b.at - a.at)
-    const lin = (m: 'x' | 'y' | 'z' | 'w') => (a[m] as number) + ((b[m] as number) - (a[m] as number)) * u
-    if (Math.abs(lin('x') - k.x) > tol || Math.abs(lin('y') - k.y) > tol || Math.abs(lin('z') - k.z) > tol || Math.abs(lin('w') - k.w) > tol) out.push(k)
-  }
-  out.push(keys[keys.length - 1])
-  return out
 }
 
 function measure(w: World, s: Sample[], p: JetPlan) {

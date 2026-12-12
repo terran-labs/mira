@@ -218,7 +218,6 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
             if (k.down) held.add(k.code); else held.delete(k.code)
           }
           st.x = a.x ?? 0; st.y = a.y ?? 0; st.z = a.z ?? 0; st.w = a.w ?? 0
-          if (pilot && t >= 0) pilot(t, v, st)
           // The place cue fires one step before timeline 0 (tools/cinema.mjs starts the timeline 20 ms early).
           if (spec.place && i === -1) {
             const h = spec.place.headingDeg * Math.PI / 180
@@ -227,6 +226,8 @@ export async function makeStage(w: World, cx: number, cz: number, radius = 400):
           }
           st.brakes = held.has('ShiftLeft') || held.has('ShiftRight')
           st.special = special
+          // The pilot last: what it sets (brakes included) is what the vehicle receives and what it records.
+          if (pilot && t >= 0) pilot(t, v, st)
           springs?.step(v.body, FIXED_DT)
           simElapsed = (i + settleSteps) * FIXED_DT
           weather?.fixedUpdate()

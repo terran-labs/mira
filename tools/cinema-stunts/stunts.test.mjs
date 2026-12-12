@@ -41,3 +41,15 @@ test('perturbation keeps every key and the first at zero', () => {
     assert.ok(Math.hypot(p.start.x - spec.start.x, p.start.z - spec.start.z) <= 0.43)
   }
 })
+
+// Bug caught: a bake that tests each command only against its next neighbour collapses a slow curve
+// into one long ramp, so the scene replays different controls from the solve (18U: a 0.036 pitch
+// command replayed as 0 and the jet climbed 80 m instead of descending).
+test('baked keys reproduce every recorded command within tolerance', async () => {
+  const { bake } = await load('./bake.ts')
+  const { axesAt } = await load('../lib/cinema-scene.mjs')
+  const rec = Array.from({ length: 500 }, (_, i) => { const t = i / 50; return { t, x: Math.sin(t * 0.7) * 0.3, y: 0.04 * Math.sin(t * 0.2) ** 2, z: t < 5 ? 0.5 : 1, w: 0 } })
+  const keys = bake(rec, 0.004)
+  assert.ok(keys.length < rec.length / 2, 'the bake drops commands a line reproduces')
+  for (const r of rec) for (const k of ['x', 'y', 'z', 'w']) assert.ok(Math.abs((axesAt(keys, r.t)[k] ?? 0) - r[k]) <= 0.0051, `${k} at ${r.t}`)
+})
