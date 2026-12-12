@@ -295,6 +295,18 @@ said `world.spaceBases 0` and `sun.timeOfDay 18.25`. So every take now:
 - after the last frame, checks nothing else changed them during the shot. If something did, it prints
   `LOOK FAULT` with what changed and who changed it, writes the film and record, and exits 3.
 
+**The player is where the scene sets it down.** The 22j master's actual fault (12 December
+2026): a hidden or slow window delays the player's arrival, and an arrival still materializing
+puts the vehicle back at its hold point, the arrival pad, on every physics step. The tool set the
+Omega down at the scene's start and the hold pinned it back to the pad, so it drove its whole lead
+from there: the same world, 700 m from its start, past the lit arrival court with the low sun
+behind the camera. Now settling waits for the player's own arrival as well as the bots', any hold
+still running is let go before the player is set down (the shot's hooks then list
+`materialize.cancel`), and the preroll refuses to film if anything moves the player off its start
+before the lead, or more than 5 m in one frame of the lead, naming the call that moved it.
+`CINEMA_DIAG_MINIMIZE_MS=40000` minimizes the window that long after loading, which reproduces
+the hidden window on demand.
+
 It also refuses to film when another server answers the port (on 127.0.0.1 or ::1) before its
 own starts, or when the page did not come from this run's server and `dist` (serve-stable's
 `/__served`). Give concurrent captures their own `--port`.

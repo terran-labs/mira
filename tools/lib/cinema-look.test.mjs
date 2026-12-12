@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
-import { lookDrift, pageHoldLook, pageLookState, portTaken, servedMismatch } from './cinema-look.mjs'
+import { lookDrift, pageHoldLook, pageLookState, placeAtStart, portTaken, servedMismatch } from './cinema-look.mjs'
 
 // The 22j look (issue 619): the beta defaults it overrides are space bases on, the sun on the wall clock.
 const LOOK = { 'sun.dayLength': 0, 'sun.timeOfDay': 18.25, 'world.spaceBases': 0, 'bots.count': 0, 'gfx.quality': 5 }
@@ -96,4 +96,42 @@ test('portTaken sees a server on ::1 that a 127.0.0.1 bind would not collide wit
     const port = server.address().port
     assert.deepEqual(await portTaken(port), ['::1'])
   } finally { await new Promise((ok) => server.close(ok)) }
+})
+
+
+/**
+ * The game as the capture's preroll meets it (issue 619): a player whose arrival is still being
+ * materialized, held at the pad. Each physics step the hold puts it back at its hold point, as
+ * src/vehicles/effects/Materialize.ts pin does; letting go (cancel) lands it there once and ends.
+ */
+function arrivingPlayer() {
+  class V { constructor(x, y, z) { Object.assign(this, { x, y, z }) } }
+  const pad = { x: 480, y: 10, z: 6 }
+  const player = { at: { ...pad }, object: { userData: { materializing: true } },
+    teleport(p) { this.at = { x: p.x, y: p.y, z: p.z } } }
+  let hold = { at: pad }
+  const materialize = {
+    cancel(v) { if (v === player && hold) { player.at = { ...hold.at }; hold = null; delete player.object.userData.materializing } },
+    step() { if (hold) player.at = { ...hold.at } },
+  }
+  const s = { player, materialize, game: { camera: { position: { constructor: V } } }, terrain: { heightAt: () => 5 } }
+  return { s, step: () => materialize.step() }
+}
+
+test('the player stays where the shot sets it down when its arrival is still holding it', () => {
+  const { s, step } = arrivingPlayer()
+  const placed = placeAtStart(s, { x: -206.5, z: 207.88, heading: 0.5236, clearance: 1.2 })
+  for (let i = 0; i < 15; i++) step() // the preroll's steps before the lead
+  assert.equal(placed.held, true)
+  assert.deepEqual([s.player.at.x, s.player.at.z], [-206.5, 207.88], 'not pinned back to the pad at 480, 6')
+  assert.equal(s.player.at.y, 6.2)
+})
+
+test('a player already arrived is only set down', () => {
+  const { s, step } = arrivingPlayer()
+  s.materialize.cancel(s.player)
+  const placed = placeAtStart(s, { x: 1, z: 2 })
+  step()
+  assert.equal(placed.held, false)
+  assert.deepEqual([s.player.at.x, s.player.at.z], [1, 2])
 })

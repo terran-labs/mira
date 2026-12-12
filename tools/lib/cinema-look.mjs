@@ -127,3 +127,23 @@ export function servedMismatch(answer, { root, pid = null }) {
   if (pid !== null && answer.pid !== pid) return `the page was served by process ${answer.pid}, not ${pid} (this run's server): another server answered the port`
   return null
 }
+
+/**
+ * In the page: set the player down at `at` ({ x, z, heading?, clearance? }) for the shot (issue 619).
+ *
+ * An arrival still materializing holds the vehicle: every physics step puts it back at the hold
+ * point, the arrival pad (src/vehicles/effects/Materialize.ts pin). A hidden or slow window delays
+ * the arrival, and on 12 December 2026 the 22j Omega master was set down at its start and pinned
+ * back to the pad on the next step, then drove its whole lead from there. So a hold still running
+ * is let go first (releasing lands the vehicle on its hold point), and only then is the vehicle
+ * teleported. Runs in the page by its source: `s` is window.mira.
+ */
+export function placeAtStart(s, at) {
+  const v = s.player
+  const held = v?.object?.userData?.materializing === true
+  if (held) s.materialize?.cancel?.(v)
+  const V = s.game.camera.position.constructor, t = s.terrain
+  const ground = Math.max(t.heightAt(at.x, at.z), t.liquidHeightAt?.(at.x, at.z) ?? -Infinity)
+  v.teleport(new V(at.x, ground + (at.clearance ?? 1.2), at.z), at.heading ?? 0)
+  return { held }
+}
