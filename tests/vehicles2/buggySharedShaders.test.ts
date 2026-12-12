@@ -148,6 +148,36 @@ it('shares distance graphs without mixing buggy paint, wing geometry or wheel ma
   }
 })
 
+it('keeps a live motor spark visible when a halo changes before the next draw', () => {
+  const sparks = new MotorSparks(1, 1)
+  try {
+    const { data } = sparks.mesh.geometry.getAttribute('sparkInfo') as THREE.InterleavedBufferAttribute
+    // The covered draw already allocated the buffer with no live sparks.
+    const gpu = data.array.slice()
+    const version = data.version
+    sparks.commit(4, true)
+    sparks.emit(1, 2, 3, 0, 1, 0, 1, .1, 1, 0, 0)
+    sparks.commit(4.1, true)
+    const slot = sparks.halos * data.stride
+    const emitted = data.array.slice(slot, slot + data.stride)
+    expect(emitted).not.toEqual(gpu.slice(slot, slot + data.stride))
+
+    sparks.setHalo(0, 1, 2, 3, .2, 1, 1, 1)
+    sparks.commit(4.2, true)
+    expect(sparks.mesh.geometry.instanceCount).toBeGreaterThan(sparks.halos)
+    // Three copies the whole buffer when an update has no explicit ranges.
+    if (sparks.mesh.visible && data.version !== version) {
+      if (!data.updateRanges.length) gpu.set(data.array)
+      for (const { start, count } of data.updateRanges) {
+        gpu.set(data.array.subarray(start, start + count), start)
+      }
+    }
+    expect(gpu.slice(slot, slot + data.stride)).toEqual(emitted)
+  } finally {
+    sparks.dispose()
+  }
+})
+
 it('reads the spark clock of each drawn mesh and disposes the shared graph only at last release', () => {
   const a = new MotorSparks(1, 2)
   const b = new MotorSparks(1, 2)
