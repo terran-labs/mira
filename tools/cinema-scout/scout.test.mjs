@@ -78,3 +78,23 @@ test('a sunrise dive has a low rising sun ahead of its camera, on the line to th
     assert.ok(Math.abs(((toL - s.azimuthDeg) % 360 + 540) % 360 - 180) < 13)
   }
 })
+
+// Bug caught: the scout's sun disagreed with the game's (18W, 12 December 2026). The scout laid the
+// planets' orbits out from every recipe, Mars too, where the game lands in the lobby galaxy's system
+// (Mars is in the Central Sun portal, not the ring), so archipelago's season was wrong; and it gave
+// the true elevation where the sky draws the sun lifted above the small drawn planet's dipped edge.
+// Pinned to the sun's disc measured in two frames of the 1104 beta, each camera aimed at the
+// predicted sun with a 40 degree lens (tools/cinema-scout/sun-probe.ts and sun-measure.mjs).
+test('the scout draws the sun where the game draws it', async () => {
+  const { skyAt } = await load('./sky.ts')
+  const volcanic = loadWorld({ kind: 'volcanic', seed: 7 })
+  const cases = [
+    { w: archipelago, x: 0, z: 0, tod: 10, alt: 43.9, el: 64.0, az: 76.5 },
+    { w: volcanic, x: 299, z: -881, tod: 6.5, alt: 113.8, el: 54.1, az: 136.8 },
+  ]
+  for (const c of cases) {
+    const s = skyAt(c.w, c.x, c.z, c.tod, undefined, c.alt).sun
+    assert.ok(Math.abs(s.drawnElevationDeg - c.el) < 1.5, `${c.w.spec.kind} drawn elevation ${s.drawnElevationDeg.toFixed(1)} against ${c.el} in the frame`)
+    assert.ok(Math.abs(((s.azimuthDeg - c.az + 540) % 360) - 180) < 1.5, `${c.w.spec.kind} azimuth ${s.azimuthDeg.toFixed(1)} against ${c.az} in the frame`)
+  }
+})
