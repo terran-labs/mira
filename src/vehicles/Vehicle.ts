@@ -175,6 +175,11 @@ export abstract class Vehicle implements System {
    */
   getWaterWheels(): readonly WaterWheel[] { return NO_WATER_WHEELS }
   /**
+   * True when this build seats its drawn tyres on the drawn ground before each draw (issue 592,
+   * prepareWorldDraw): wheels drawn as tyres, once its drawing is ready. Track pods are not seated yet.
+   */
+  seatsDrawnTyres(): boolean { return false }
+  /**
    * Air the vehicle presses on a liquid without touching it, for the liquid effects: a cushion
    * (a hovercraft's) or a downwash (a jet's). Null for a vehicle that only touches it.
    */

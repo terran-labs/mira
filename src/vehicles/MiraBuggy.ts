@@ -30,7 +30,6 @@ import {
 import { applyLava, floatPoints, lavaThickness } from './lava'
 import { gripAt } from './surfaceGrip'
 import type { BuggySkin } from './skins/BuggySkin'
-import { buggyTreadExtent } from './skins/buggyTread'
 import { WheelRenderSupport } from './skins/wheelRenderSupport'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
 import { DEG, UnityBody, lerp, signedAngle, unityEulerAngles } from './unityBody'
@@ -2111,22 +2110,33 @@ export class MiraBuggy extends Vehicle {
     return true
   }
 
+  /**
+   * Seat each grounded drawn wheel on the drawn ground just before the world draws (issue 592):
+   * render only, along the wheel's own suspension axis, with the reach of the tyre the skin draws
+   * (BuggySkin.treadReach). A skin that seats nothing, or a wheel it says is not a tyre (a track
+   * pod), keeps the suspension's placement from update().
+   */
+  private static readonly UP = new THREE.Vector3(0, 1, 0)
+  override seatsDrawnTyres(): boolean {
+    return this.skinReady && (this.skin?.treadReach?.(0, MiraBuggy.UP) ?? null) !== null
+  }
+
   prepareWorldDraw(): void {
     const skin = this.skin
-    if (this.kind === 'cyber' || !this.skinReady || !skin || !this.object.visible ||
+    if (!this.skinReady || !skin?.treadReach || !this.object.visible ||
         this.object.userData.materializing || !this.hitDistance.some(d => d >= 0)) return
     const support = this.wheelRenderSupport
     support.setFrame(this.object)
     const base = this.chassis.wheel.y
-    const tyreScale = this.tyreSize
-    const visualRadius = TYRE_VISUAL_RADIUS * tyreScale
-    const widthScale = 1 + (tyreScale - 1) * TYRE_WIDTH_RATE
+    // The same drawn radius update() hangs the wheels by.
+    const visualRadius = TYRE_VISUAL_RADIUS * (this.chassis.wheelRadius / WHEEL_RADIUS) * this.tyreSize
     for (let i = 0; i < this.wheelCount; i++) {
       const hit = this.hitDistance[i], wheel = this.wheels[i], effect = this.wheelEffects[i]
       if (hit < 0 || !effect.grounded || !support.setPlane(effect.point, effect.normal)) continue
+      const reach = skin.treadReach(i, support.normal)
+      if (reach === null || !Number.isFinite(reach)) continue
       this.wheelPos.set(this.hubX * wheel.side, base + visualRadius - hit, -this.hubZ * wheel.axle)
-      const extent = buggyTreadExtent(support.normal, this.steer[i], this.spin, tyreScale, widthScale)
-      const height = support.height(this.wheelPos, extent)
+      const height = support.height(this.wheelPos, reach)
       this.wheelPos.y = THREE.MathUtils.clamp(height, base - this.suspensionRange, base + visualRadius)
       skin.setWheel(i, this.wheelPos, this.steer[i], this.spin)
     }
