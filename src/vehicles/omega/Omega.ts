@@ -255,7 +255,7 @@ export class Omega extends Vehicle {
   private accel = 0
   private bump = 0
   private sentRoof = NaN
-  private detachShowroom: (() => void) | undefined
+  private detachShowroom: ((reason?: 'remount') => void) | undefined
   private detachDetail: () => void = () => {}
   /** The other builds' running gear: never shown in play, there so every look is compiled before it can be needed. */
   private readonly spares: OmegaWheels[] = []
@@ -343,7 +343,7 @@ export class Omega extends Vehicle {
     this.object.userData.ownLamps = true
     // Neptune Blue until whoever spawns it gives it its player's paint.
     this.setColors(OMEGA_COLOURS.paint, this.colors.accent)
-    if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object, { metallicPaint: true })
+    if (typeof window !== 'undefined') this.detachShowroom = this.attachFallbackShowroom()
     // Other players' trucks step down with distance; a player's own is always the close build.
     this.detachDetail = registerVehicleDetail(this.craft.object, (distance, remote) => {
       const next = detailLevel(distance, remote, this.level)
@@ -375,6 +375,36 @@ export class Omega extends Vehicle {
       })
   }
 
+  private attachFallbackShowroom(): (reason?: 'remount') => void {
+    // The spare wheels and linkage survive the body mount. Remember their stock
+    // sources before a plain draw can give them a generated emission node.
+    const stock = new Map<THREE.InstancedMesh, THREE.MeshStandardMaterial>()
+    const nonEmissive = (m: THREE.MeshStandardMaterial) =>
+      !('emissiveNode' in m) && !m.emissiveMap && m.emissive.r === 0 && m.emissive.g === 0 && m.emissive.b === 0
+    if (this.linkage) {
+      const parts = [this.linkage.steel, this.linkage.shocks]
+      for (const spare of this.spares) if (spare.gear !== 'tracks') parts.push(...spare.meshes)
+      for (const mesh of parts) {
+        const source = mesh.material
+        if (source instanceof THREE.MeshStandardMaterial && source.userData.noScales
+          && !source.userData.sharedShowroom && !source.userData.lavaGlow && nonEmissive(source)) stock.set(mesh, source)
+      }
+    }
+    const detach = applySharedPlainShowroom(this.object, { metallicPaint: true })
+    if (!stock.size) return detach
+    return reason => {
+      // Plain conversion shares userData with its source. Restore before detach counts
+      // live materials so the next showroom won't mistake generated glow for authored
+      // lighting. Leave any live emission (including night fill) alone.
+      if (reason === 'remount') for (const [mesh, source] of stock) {
+        if (!source.userData.lavaGlow || !nonEmissive(source)) continue
+        if (!Array.isArray(mesh.material) && mesh.material.userData.sharedShowroom) mesh.material = source
+      }
+      stock.clear()
+      detach()
+    }
+  }
+
   /**
    * Mount the procedural base and optional configuration delta over the box build: the
    * body's close and distant builds, road/offroad wheels, and (for Tracks) the shared industrial
@@ -384,7 +414,7 @@ export class Omega extends Vehicle {
   mountSculpted(baseScene: THREE.Object3D, trackPodScene?: THREE.Object3D, deltaScene?: THREE.Object3D | null): void {
     const mountPodOnly = this.craft.sculpted && this.build.gear === 'tracks' && Boolean(trackPodScene) && !this.gear.hasGlbPods
     if (this.craft.sculpted && !mountPodOnly) return
-    this.detachShowroom?.()
+    this.detachShowroom?.('remount')
     this.detachShowroom = undefined
     try {
       if (!this.craft.sculpted) this.craft.attachGlb(baseScene, deltaScene)
