@@ -691,12 +691,7 @@ export class Shell implements System {
         if (!this.qualityVeil) void this.applyQualityBehindVeil()
       }
       game.quality.needsPostWarm = (shedOverride?: number) => game.postGraphNeedsBuild(shedOverride)
-      game.quality.preparePostChange = (label, apply) => {
-        if (!this.started || this.transitioning) { apply(); return }
-        const prev = this.queuedPost?.apply
-        this.queuedPost = { label, apply: () => { prev?.(); apply() } }
-        if (!this.qualityVeil) void this.applyQualityBehindVeil()
-      }
+      game.quality.preparePostChange = (label, apply, rollback) => this.queuePostChange(label, apply, rollback)
     }
     // The bottom-centre strip has one owner (bottom-stack.css): a column that lays out everything
     // that wants that place, so two can never overlap. The pause bar, the driving notices (the
@@ -1971,7 +1966,25 @@ export class Shell implements System {
     this.game.input.throttleBlocked = !!this.qualityVeil || !!this.vehicleSwitcher?.open || !!this.colorPalette?.isOpen || !!this.playerPanel?.dialog.open
   }
   private queuedQuality?: { level: QualityLevel; apply: () => void }
-  private queuedPost?: { label: string; apply: () => void }
+  private queuedPost?: { label: string; apply: () => void; onShadingTimeout?: () => void }
+  private queuePostChange(label: string, apply: () => void, rollbackShading?: () => void): void {
+    if (!this.started || this.transitioning) { apply(); return }
+    const prev = this.queuedPost?.apply
+    // Mixed batches keep the normal level fallback. For successive shading edits
+    // only the first snapshot could be warm. Its revision guard protects newer intent.
+    const onShadingTimeout = !rollbackShading ? undefined : prev ? this.queuedPost?.onShadingTimeout : () => {
+      rollbackShading()
+      // A pending post change already covers the latest materials. Otherwise run
+      // one full preparation under this veil, with no further rollback on timeout.
+      if (!this.queuedPost) this.queuedPost = { label, apply: () => {}, onShadingTimeout: () => {} }
+      else if (this.queuedPost.onShadingTimeout) {
+        // The in-flight edit failed. Never restore that unprepared intermediate look.
+        this.queuedPost.onShadingTimeout = () => {}
+      }
+    }
+    this.queuedPost = { label, apply: () => { prev?.(); apply() }, onShadingTimeout }
+    if (!this.qualityVeil) void this.applyQualityBehindVeil()
+  }
   /** A level climb the game takes behind this veil (Game.takeCoveredClimb): shown until it is done. */
   private queuedClimb?: { level: QualityLevel; job: Promise<void> }
   private showCoveredClimb(level: QualityLevel, job: Promise<void>): void {
@@ -2019,12 +2032,12 @@ export class Shell implements System {
           continue
         }
         if (this.queuedPost) {
-          const { label, apply } = this.queuedPost
+          const { label, apply, onShadingTimeout } = this.queuedPost
           this.queuedPost = undefined
           title.textContent = label
           status.textContent = 'Preparing post effects'
           await this.game.prepareManualQuality(apply, this.qualityCheckSignal ?? this.abort.signal,
-            phase => { status.textContent = phase })
+            phase => { status.textContent = phase }, false, onShadingTimeout)
           continue
         }
         if (!this.queuedQuality) break

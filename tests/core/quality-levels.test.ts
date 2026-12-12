@@ -362,6 +362,41 @@ describe('levels, fine-tuning and the governor', () => {
       expect(pending).toHaveLength(0)
     } finally { c.dispose() }
   })
+  it('undoes only the timed-out shading choice, including a reset, without pinning the level (#151)', async () => {
+    const { c, local } = await boot({ adapter: 'available' })
+    try {
+      const id = 'gfx.vehicleShading', shade = params.get(id)!
+      const initial = shade.value, other = initial === shade.def.min ? shade.def.max! : shade.def.min!
+      const pending: (() => void)[] = []
+      c.preparePostChange = (_label, apply, rollback) => { apply(); if (rollback) pending.push(rollback) }
+      params.set('post.on', !params.get('post.on')!.value)
+      const before = c.getQualityState()
+      params.set(id, other)
+      pending.shift()!()
+      expect(shade.value).toBe(initial)
+      expect(c.getQualityState()).toEqual(before)
+      expect(loadSavedQuality([local])?.overrides).toEqual(before.overrides)
+
+      params.set(id, other)
+      const superseded = pending.shift()!
+      const tuned = c.getQualityState()
+      c.clearOverride(id)
+      pending.shift()!()
+      expect(shade.value).toBe(other)
+      expect(c.getQualityState()).toEqual(tuned)
+      superseded() // Same value as the first request, but a different operation.
+      expect(shade.value).toBe(other)
+      expect(loadSavedQuality([local])?.overrides).toEqual(tuned.overrides)
+
+      c.clearOverrides() // A mixed reset must keep the general fallback.
+      expect(pending).toHaveLength(0)
+      params.set(id, other)
+      pending.shift()
+      c.clearOverrides()
+      pending.shift()!()
+      expect(c.getQualityState().overrides).toEqual({ [id]: other })
+    } finally { c.dispose() }
+  })
   it('returns the same state object until something changes, and announces each change once', async () => {
     const { c } = await boot({ adapter: 'available' })
     const seen: QualityState[] = []

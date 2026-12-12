@@ -1268,7 +1268,8 @@ export class Game {
   }
 
   /** The caller installs the opaque veil before starting this operation. */
-  async prepareManualQuality(apply: () => void, signal: AbortSignal, progress: (phase: string) => void = () => {}, prepareGlass = false): Promise<void> {
+  async prepareManualQuality(apply: () => void, signal: AbortSignal, progress: (phase: string) => void = () => {},
+    prepareGlass = false, onShadingTimeout?: () => void): Promise<void> {
     if (signal.aborted) return
     const stop = new AbortController()
     let release!: () => void
@@ -1309,11 +1310,13 @@ export class Game {
         result = await withDeadline(work, MANUAL_PREPARE_HARD_MS - MANUAL_PREPARE_SOFT_MS)
       }
       if (!result.ok && !signal.aborted) {
-        console.warn('Manual graphics preparation', result.reason, applied ? '- returning to the previous level' : '')
-        if (applied && result.reason === 'timeout') {
+        console.warn('Manual graphics preparation', result.reason, onShadingTimeout ? '- vehicle shading' : applied ? '- returning to the previous level' : '')
+        // Shading was written synchronously, even if the first two frames stalled.
+        if ((applied || onShadingTimeout) && result.reason === 'timeout') {
           stop.abort()
-          progress('Could not prepare this level: staying at the previous one')
           this.manualQualityFallbacks++
+          if (onShadingTimeout) { onShadingTimeout(); return }
+          progress('Could not prepare this level: staying at the previous one')
           // The shell queues this behind its veil (Shell.ts manualChange), where the previous level,
           // live a moment ago, prepares at once.
           this.quality.setLevel(previous)
