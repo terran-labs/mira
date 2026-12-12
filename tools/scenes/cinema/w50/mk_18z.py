@@ -109,8 +109,8 @@ elif Z4:
         # about 14 m, so the cloud tops stay in the bottom of the frame and fall away as the jet climbs; in the dive it
         # holds about 18 m so the jet keeps its 24 s size to the cut.
         CUP = float(__import__('os').environ.get('CUP', '-1.5'))
-        BACK = [[0, 17.0], [T, 16.0], [T + 1.25, 9.0], [T + 2.25, 9.0], [T + 4.75, 14.0], [18.5, 14.0], [ROLL, 15.0], [PULL, 16.0], [CORK, float(__import__('os').environ.get('DB', '18'))], [END, float(__import__('os').environ.get('DB', '18'))]]
-        UP = [[0, 3.5], [T, 3.5], [T + 1.25, 2.5], [T + 2.25, 2.0], [14.0, CUP], [18.5, CUP], [ROLL, 2.0], [PULL, 4.0], [CORK, 2.0], [END, 2.0]]
+        BACK = [[0, 17.0], [T, 16.0], [T + 1.25, 9.0], [T + 2.25, 9.0], [T + 4.75, 14.0], [17.0, 14.0], [PULL, 16.0], [CORK, float(__import__('os').environ.get('DB', '18'))], [END, float(__import__('os').environ.get('DB', '18'))]]
+        UP = [[0, 3.5], [T, 3.5], [T + 1.25, 2.5], [T + 2.25, 2.0], [14.0, CUP], [17.0, CUP], [PULL, 3.5], [CORK, 2.0], [END, 2.0]]   # eased from 17 s to the pull, never a jump at the roll
     FARB, FARS = float(__import__('os').environ.get('FARB', '0')), float(__import__('os').environ.get('FARS', '0'))   # placement B: ease out over the last 3 s to FARB back, FARS off axis
     if FARB > 0:
         BACK = [k for k in BACK if k[0] < END - 3.0] + [[END - 3.0, 16.0], [END, FARB]]
@@ -138,7 +138,7 @@ if Z4:
     DOWN = [[0, -1.5], [3.0, -1.5], [4.0, 1.5], [12.0, 1.5], [15.5, 4.5], [17.5, 3.0], [ROLL, 0.0], [END, 0.0]]   # climb-out: aim lower so the jet rises in frame
     if __import__('os').environ.get('Z5', '0') == '1':
         CDOWN = float(__import__('os').environ.get('CDOWN', '6'))   # aim this far below the climb path: the look tips toward the cloud tops
-        DOWN = [[0, -1.5], [3.0, -1.5], [4.0, 1.5], [12.0, 1.5], [14.0, CDOWN], [18.5, CDOWN], [ROLL, 0.0], [END, 0.0]]
+        DOWN = [[0, -1.5], [3.0, -1.5], [4.0, 1.5], [12.0, 1.5], [14.0, CDOWN], [17.0, CDOWN], [PULL, 0.0], [END, 0.0]]
         HBD = float(__import__('os').environ.get('HBD', '4'))   # dive: set back horizontally, so the jet sits above the base and the base ends below and ahead
         HBACK = [[0, 0.0], [CORK, 0.0], [CORK + 1.5, HBD], [END, HBD]]
 STEP = 0.25
