@@ -399,7 +399,10 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   destination's actual rendering layout. Since 9 December 2026 (`src/vehicles/swap.ts`),
   covered entry warms only default shader-covering config 0 per vehicle kind (plus the
   player's active non-zero config), because
-  alternate in-game builds reuse config 0's exact shaders and materials. Independent player
+  alternate in-game builds reuse config 0's exact shaders and materials. For wheel seating
+  (#592), covered entry also prepares the alternate tyres' contact hulls from the wheel
+  meshes alone. Full-detail seating uses those hulls in place of a whole-tyre vertex scan.
+  Independent player
   vehicles, bot models, gear
   registrations and shield materials share a covered draw. A change of gear or detail on
   the same model gets a separate draw. Each look's own material must submit before its
