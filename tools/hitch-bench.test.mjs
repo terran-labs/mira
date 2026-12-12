@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { compare, driveWindow, entryWarmth, identifyBuild, installPipelineTrace, missingReadiness, options, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
+import { compare, driveWindow, entryWarmth, identifyBuild, installPipelineTrace, missingReadiness, options, ordinaryDrops, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
 
 test('default fixture and explicit single-renderer controls', () => {
   const defaults = options([])
@@ -144,6 +144,8 @@ test('readiness separates the selected preset, veil, host and materialized drive
     playing: true, host: true, readyBots: 0, brains: 4, vehicles: 4 }
   const fixed = { gfx: 4, auto: false, playing: true }
   assert.deepEqual(missingReadiness(playing, fixed), [])
+  assert.deepEqual(missingReadiness({ ...playing, auto: true, pinned: true }, { ...fixed, auto: true }), ['unpinned level'])
+  assert.deepEqual(missingReadiness({ ...playing, auto: true, pinned: false }, { ...fixed, auto: true }), [])
   assert.deepEqual(missingReadiness(playing, { ...fixed, bots: true }), ['materialized bot with its own brain'])
   assert.deepEqual(missingReadiness({ ...playing, readyBots: 1 }, { ...fixed, bots: true }), [])
   assert.deepEqual(missingReadiness({ ...playing, readyBots: 1, remoteBots: true }, { ...fixed, bots: true }), ['materialized bot with its own brain'])
@@ -234,4 +236,23 @@ test('coverage uses the union without filling hidden gaps or inventing a final g
   const none = driveWindow([], [], 100, 190)
   assert.equal(none.intervals.length, 0)
   assert.equal(none.coverage.uncoveredMs, 90)
+})
+
+test('only an uncovered Auto drop links the decision to subsequent draws and delayed waits', () => {
+  const drop = { frame: 20, from: 4, level: 3, reason: 'level-drop', auto: true, pinned: false,
+    playing: true, by: 'governor', covered: false }
+  const intervals = Array.from({ length: 13 }, (_, i) => ({ frame: 14 + i, intervalMs: i === 9 ? 280 : 16 }))
+  const requests = { omitted: 0, entries: [{ frame: 21, sequence: 1, syncMs: 7 }, { frame: 21, sequence: 2, syncMs: 3 }] }
+  const excluded = [{ reason: 'thermal' }, { reason: 'shed' }, { by: 'player' }, { covered: true },
+    { auto: false }, { pinned: true }, { playing: false }, { from: 3 }].map(change => ({ ...drop, ...change }))
+  assert.deepEqual(ordinaryDrops(excluded, intervals, requests), [])
+  const [event] = ordinaryDrops([drop], intervals, requests)
+  assert.equal(event.completeWindow, true)
+  assert.deepEqual(event.frames[6], { offset: 1, frame: 21, intervalMs: 16, sequences: [1, 2], syncMs: 10 })
+  assert.equal(event.frames[8].intervalMs, 280)
+  assert.equal(ordinaryDrops([drop], intervals.slice(2), requests)[0].completeWindow, false)
+  intervals[1].edge = { beforeMs: 4 }
+  assert.equal(ordinaryDrops([drop], intervals, requests)[0].completeWindow, false)
+  delete intervals[1].edge
+  assert.equal(ordinaryDrops([drop], intervals, { ...requests, omitted: 1 })[0].completeWindow, false)
 })
