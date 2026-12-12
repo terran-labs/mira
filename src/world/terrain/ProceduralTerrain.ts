@@ -262,8 +262,12 @@ export class ProceduralTerrain implements Terrain {
           this.look.setSun(this.sunDirScratch, daylight)
           this.clip?.look.setSun(this.sunDirScratch, daylight)
           this.spaceBases?.setDaylight(daylight)
-          // The cave mouth bounce (#602) is daylight only.
-          if (this.caveRock) this.caveRock.daylight.value = daylight
+          // The cave mouth bounce (#602): the sun's light on open level ground, none once it has set.
+          if (this.caveRock) {
+            const onGround = this.caveRock.sunOnGround.value
+            if (this.sunLight && this.sunDirScratch.y > 0) onGround.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity * this.sunDirScratch.y)
+            else onGround.setRGB(0, 0, 0)
+          }
         }
       }
     }

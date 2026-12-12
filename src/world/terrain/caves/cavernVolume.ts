@@ -47,7 +47,7 @@ export interface CavernRockMesh {
    * Interreflected daylight (#602), 0 to 1: how far the light let in through the mouth has to
    * bounce round the cavity to reach this rock. 0 in the open, round the portal and on the hill's
    * skin, which the sky and sun reach directly; rising inward as `occlusion` falls. rockMaterial.ts
-   * turns it into daylight indirect light, so the deep floor keeps the cavity's even bounce.
+   * turns it into sunlight bounced in through the mouth, so the deep floor stays readable when the sun cannot reach it.
    */
   fill: Float32Array
   indices: Uint32Array

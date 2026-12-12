@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, Fn, If, mix, normalGeometry, positionWorld, renderGroup, select, sin, uniform, vec3 } from 'three/tsl'
+import { attribute, diffuseColor, float, Fn, If, max, mix, normalGeometry, positionWorld, renderGroup, select, sin, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { stoneLook } from '../BenthicReef'
@@ -22,8 +22,11 @@ import { caveBounce } from './caveBounce'
 
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
-  /** 0 at night to 1 by day, from the sun's height (ProceduralTerrain, as the ground's). */
-  daylight: { value: number }
+  /**
+   * Sunlight falling on open level ground right now: the sun's colour times its intensity times its
+   * height (ProceduralTerrain sets it once a frame). The cave fill (#602) is a share of it.
+   */
+  sunOnGround: { value: THREE.Color }
   /** Strength of a lava spring's inner glow (`world.springCaveGlow`). */
   lavaGlow: { value: number }
   /** Seconds, for the glow's slow flicker. */
@@ -41,8 +44,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Set once a frame for every cave (SpringCaves.update) and read by every rock mesh: one write a
   // pass in the render group, not one for each mesh sharing the material.
   const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
-  // Interreflected daylight (#602, light.caveBounce): its strength by day, set once a frame for every cave.
-  const daylight = uniform(1).setGroup(renderGroup)
+  // Sunlight on the ground outside (#602, light.caveBounce), set once a frame for every cave.
+  const sunOnGround = uniform(new THREE.Color(0, 0, 0)).setGroup(renderGroup)
   const bounce = uniform(caveBounce.value).setGroup(renderGroup)
   bounce.onRenderUpdate(() => caveBounce.value)
   const stoneU = uniform(new THREE.Vector4(
@@ -115,17 +118,24 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const tint = select(g.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
       out.assign(tint.mul(mag).mul(pulse))
     })
+    // Sunlight bounced in through a cavern's mouth (#602). The sunlit ground in front of the mouth
+    // and the first metres of rock throw light deeper in, where the sun can't reach directly. It
+    // is a share (light.caveBounce) of the sunlight on open ground, so at 1 or less the deep rock
+    // is never lit brighter than the ground outside. The light has bounced off this same rock, so
+    // it takes the rock's own hue (warm in a red cave); it lands mostly on the up-facing floor,
+    // less on walls and least on the roof. It follows the sun, not the sky's ambient light, so it
+    // matters most at the hours the sun can't look in. Zero round the portal, outside the cave, on
+    // arches and spring caves (no fill baked), at night, and with the setting at 0.
+    If(fill.greaterThan(0.001), () => {
+      const rgb = diffuseColor.rgb
+      const hue = rgb.div(max(max(rgb.r, rgb.g), max(rgb.b, float(0.001))))
+      const floorWeight = normalGeometry.y.mul(0.7).add(0.3).clamp(0.15, 1)
+      out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(1 / Math.PI)))
+    })
     return out
   })(), vec3(0))
-  // Daylight let in through a cavern's mouth bounces round the cavity until it lights the deep rock
-  // about evenly (an integrating sphere). The baked `light` above darkens rock with depth as if
-  // nothing bounced; this gives the deep rock back that bounce as daylight indirect light, rising
-  // with the same depth (cavernVolume.ts, fill) and none round the portal, which the sky reaches.
-  // Nothing at night, nothing where no cavern baked a fill, and 1 (no change) with
-  // light.caveBounce at 0. One multiply-add per fragment on the indirect term: no pass.
-  material.aoNode = skipInNormalsPrePass(float(1).add(fill.mul(bounce).mul(daylight)), float(1))
   applyCurve(material)
-  return { material, lavaGlow, clock, daylight, dispose: () => material.dispose() }
+  return { material, lavaGlow, clock, sunOnGround, dispose: () => material.dispose() }
 }
 
 /** A geometry for the cave rock material from plain arrays. `fill` is the cavity fill, 0 where absent. */
