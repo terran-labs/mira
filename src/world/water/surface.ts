@@ -727,8 +727,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
 
   const shallowColour = uniform(new THREE.Color(SHALLOW))
   const deepColour = uniform(new THREE.Color(DEEP))
-  // Pack mode flags into one per-material uniform so Ocean ('sea') and Inland water ('river'/'still')
-  // compile identical fragment WGSL and share a single ~150 KB shader module and pipeline.
+  // Pack the per-material mode flags so Ocean and Inland water can use the same shader code.
   const waterModeU = uniform(new THREE.Vector4(mode === 'sea' ? 1 : 0, mode === 'river' ? 1 : 0, mode !== 'river' ? 1 : 0, mode === 'sea' ? 1 : 0.45))
   const uIsSea = waterModeU.x.greaterThan(0.5)
   const uIsRiver = waterModeU.y.greaterThan(0.5)
@@ -1595,7 +1594,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   let landInGraph = Number(landShadow.value) > 0
   let cloudsInGraph = Number(weatherCloudShadows.value) > 0
   let refractInGraph = midPassCopyAllowed()
-  material.customProgramCacheKey = () => `water:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}`
+  // The builder cache retains the mode and wave bindings from the first material it builds.
+  // The apron and inland meshes can have identical layouts, so include the surface mode in
+  // their builder keys. Otherwise the river can render with the apron’s sea mode and waves.
+  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}`
   const landLit = Fn((_: unknown[], _builder: unknown) => {
     if (!landInGraph) return float(1)
     const out = float(1).toVar()
