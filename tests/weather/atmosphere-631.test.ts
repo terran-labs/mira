@@ -90,3 +90,27 @@ describe('the open-water horizon melt, read from the sight line (#631)', () => {
     expect(seaMeltGrazingCpu(-0.2, 10, 0)).toBeCloseTo(0.2, 12)
   })
 })
+
+describe('the horizon melt only adds air (#631)', () => {
+  it('never thins the Balanced veil: whatever stands at the waterline is at least as hazed as without the melt', async () => {
+    const { composeAirCpu } = await import('../../src/world/weather/atmosphere')
+    // The island's foot read as a dark strip when the melt replaced the composed air, veil included.
+    let seed = 11
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    for (let n = 0; n < 500; n++) {
+      const base = {
+        hazeFactor: [rnd(), rnd(), rnd()] as [number, number, number], hazeColor: [0.6, 0.6, 0.65] as [number, number, number], lowDamp: 0.35,
+        veil: rnd() * 0.72, skyHorizon: [0.8, 0.8, 0.85] as [number, number, number], bank: rnd() * 0.5, bankColor: [0.7, 0.7, 0.7] as [number, number, number],
+        meltTarget: [0.8, 0.8, 0.85] as [number, number, number], skyBlend: 1,
+      }
+      const without = composeAirCpu({ ...base, melt: 0 })
+      const melted = composeAirCpu({ ...base, melt: rnd(), bank: 0 })
+      const plain = composeAirCpu({ ...base, melt: 0, bank: 0 })
+      for (let i = 0; i < 3; i++) {
+        // The melt only raises the haze share (hF >= hF * (1 - lowDamp)), so less of the surface comes through.
+        expect(melted.transmit[i]).toBeLessThanOrEqual(plain.transmit[i] + 1e-12)
+      }
+      expect(without.transmit.every((v) => v >= 0 && v <= 1)).toBe(true)
+    }
+  })
+})
