@@ -801,6 +801,40 @@ export const skyTerminatorSoftness = defineParam<number>({
   id: 'sky.terminatorSoftness', label: 'Terminator: twilight belt width', group: 'Sky', scope: 'world',
   default: 1, min: 0.4, max: 3, step: 0.05,
 })
+/**
+ * How many times wider than the drawn sphere the round planet's day and night fall off near the
+ * ground (issue 640): surfaces, sea and lakes, fog, clouds, the sky and its stars alike. On a
+ * 770 m planet the drawn sphere put night a few hundred metres from a 5 PM camera. Eased back to 1
+ * between sky.terminatorScaleFrom of the air's height and its top, so from orbit the line between
+ * day and night lies on the drawn globe. The owner chose 8 on 12 December 2026 ("8 times gentler
+ * looks wonderful"): a beta preview until he signs it off; production keeps the drawn sphere's own (1).
+ */
+export const skyTerminatorScale = defineParam<number>({
+  id: 'sky.terminatorScale', label: 'Terminator: day and night spread near the ground', group: 'Sky', scope: 'world',
+  default: 1, betaDefault: 8, min: 1, max: 16, step: 0.1,
+})
+/**
+ * The other worlds and moons drawn in the sky (issue 640, owner 12 December 2026: "let's make the gradient
+ * transition from day to night of the other planets in the sky, 8 times smoother as well ... make it
+ * adjustable, and have their night side be slightly lighter"): how many times softer the day-to-night band
+ * across their faces is than plain Lambert light. 1 is the shipped look. A slider read into one uniform.
+ */
+export const skyBodyTerminatorSoftness = defineParam<number>({
+  id: 'sky.bodyTerminatorSoftness', label: 'Other worlds: day to night softness (times)', group: 'Sky', scope: 'client',
+  // Beta 4 (12 December 2026): his "8 times smoother as well ... or at least 4 times smoother, make it adjustable";
+  // at 8 a mostly lit moon's night side all but disappears, losing the shape he asked to keep. The slider reaches 8.
+  default: 1, betaDefault: 4, min: 1, max: 8, step: 0.1,
+})
+/** The other worlds' night side, lifted by this share of their day light (issue 640). 0 is the shipped look. */
+export const skyBodyNightLift = defineParam<number>({
+  id: 'sky.bodyNightLift', label: 'Other worlds: night side lift', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 0.03, min: 0, max: 0.2, step: 0.005,
+})
+/** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
+export const skyTerminatorScaleFrom = defineParam<number>({
+  id: 'sky.terminatorScaleFrom', label: 'Terminator: spread eases out from (share of the air)', group: 'Sky', scope: 'world',
+  default: 0.5, min: 0, max: 1, step: 0.05,
+})
 /** How far the twilight belt's light leans to the planet's sunset colour. 1 is the ground's own low sun. */
 export const skyTerminatorWarmth = defineParam<number>({
   id: 'sky.terminatorWarmth', label: 'Terminator: twilight warmth', group: 'Sky', scope: 'world',
