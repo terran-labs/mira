@@ -482,3 +482,31 @@ Set by the owner on 3 December 2026:
 - Follow `docs/ART-STYLE.md` and `.claude/skills/mira-art-style/SKILL.md` across all architectural, mineral, vegetation, creature, sky, cockpit, particle FX, and underwater visual work. Sharp angles belong to sci-fi monoliths and structures; natural rocks, cobbles, arches, and marine life must never use flat-faceted low-poly geometry.
 - Fire, lava surface, heat shimmer, smoke, cockpit geometry, and major visual FX reworks must follow the volumetric soft-wisp rules and cutout bans in `docs/ART-STYLE.md` Section 7 and ship 3 visual previews (`publish_preview` with `variantSet`) for owner sign-off before merging.
 
+
+## Filming principle: vehicles are already living in the scene
+
+Set by the owner on 11 December 2026, after telling the weekly video's agents several times: "when
+you're taking shots of vehicles, the vehicles look like they're organically present in the scene and
+not like they were dropped in, throttle ramped up, etc. on the starting frame." Earlier the same
+week: vehicles must be "driving naturally at the first frame of each shot."
+
+This applies to every captured shot of the game: weekly videos, trailers, share cards, release
+stills and review frames.
+
+- **Nothing starts on frame one.** Place every vehicle and run the simulation before the first
+  recorded frame (the scene's lead or preroll) until it has reached the state the shot shows. No
+  vehicle may spawn, drop onto its suspension, light its lamps, open its throttle or begin to
+  accelerate inside the recorded frames, unless the shot is about that action.
+- **Parked vehicles are at rest.** Suspension settled, no bounce, lamps already in their final
+  state, for at least a second before the first frame.
+- **Moving vehicles are already under way.** Steady speed, with throttle, flame, wake, spray, dust
+  and trails established before the first frame. A hovering or stationary start that then moves off
+  reads as staged; a shot that needs a standing start shows the vehicle arriving first.
+- **Check it from the trace, not by eye.** Before a take is sent for review, read each vehicle's
+  speed, vertical speed, suspension travel and throttle over the first second of recorded frames.
+  A take that shows a settle or a start-up there is filmed again; it is not sent on.
+- **A camera locked rigidly to a vehicle can make real motion look parked.** That is a framing
+  choice for the director, not a breach of this rule, but say so when you send the take.
+
+The capture tool should refuse or flag a take that breaks the first three points once it carries
+that check; until then the check is the person filming's job.
