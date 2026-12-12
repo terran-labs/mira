@@ -17,7 +17,7 @@
   "resolution": "1920x1080",
   "fps": 24,
   "duration": 11.5,
-  "preroll": 2,
+  "preroll": 3.5,
   "quality": 5,
   "motionBlur": false,
   "random": "w50-20d-orbit-beach-pullout",
