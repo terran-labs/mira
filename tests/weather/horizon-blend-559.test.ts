@@ -12,7 +12,6 @@ import { applyChannelDefaults, params } from '../../shared/params'
 import { weatherHorizonBlend } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { aerialLive, aerialPerspective } from '../../src/world/sky/aerialPerspective'
-import { skyAtmoHeight } from '../../src/world/sky/skyParams'
 import { WATER_HAZE, hazeCurve } from '../../src/world/water/surface'
 import { hazeDepth, hazeNow, heightFog, weatherFog } from '../../src/world/weather/fog'
 import {
@@ -85,32 +84,18 @@ describe('Balanced horizon blending (#559)', () => {
     expect(balancedT[1]).toBeGreaterThan(balancedT[2])
   })
 
-  it('hands the orbital view to physical scattering without thinning the surface veil', () => {
-    applyChannelDefaults('beta')
-    const top = skyAtmoHeight.value
-    const atHeight = (altitude: number) => evalHorizonAerialVeil(2200, 10, 0, 1, altitude)
-    const surface = atHeight(0)
-    expect(surface.veil).toBeGreaterThan(0)
-    expect(atHeight(top)).toEqual(surface)
-    const departing = atHeight(top * 1.5)
-    expect(departing.veil).toBeGreaterThan(0)
-    expect(departing.veil).toBeLessThan(surface.veil)
-    expect(atHeight(top * 2)).toEqual({ veil: 0, transmittance: 1, tau: 0 })
-    expect(atHeight(top * 10)).toEqual(atHeight(top * 2))
-  })
-
   it('keeps the veil on near-level sight lines and off land seen steeply from above (#607)', () => {
     // From 700 m inside the air shell the island lay at the veil cap and read milk white.
-    const level = evalHorizonAerialVeil(1200, 0, 0, 1, 2, 0)
-    expect(level.veil).toBeCloseTo(evalHorizonAerialVeil(1200, 0, 0, 1, 2).veil, 12)
+    const level = evalHorizonAerialVeil(1200, 0, 0, 1, 0)
+    expect(level.veil).toBeCloseTo(evalHorizonAerialVeil(1200, 0, 0, 1).veil, 12)
     expect(level.veil).toBeGreaterThan(0.5)
-    expect(evalHorizonAerialVeil(1200, 0, 0, 1, 700, 700).veil).toBe(0)
+    expect(evalHorizonAerialVeil(1200, 0, 0, 1, 700).veil).toBe(0)
     // Rising sight lines (a peak above the eye) keep all of it.
-    expect(evalHorizonAerialVeil(1200, 300, 0, 1, 2, -298).veil).toBe(evalHorizonAerialVeil(1200, 300, 0, 1, 2, 0).veil)
+    expect(evalHorizonAerialVeil(1200, 300, 0, 1, -298).veil).toBe(evalHorizonAerialVeil(1200, 300, 0, 1, 0).veil)
     // The veil never grows as the sight line steepens.
     let last = Infinity
     for (const drop of [0, 100, 200, 300, 400, 500, 600]) {
-      const v = evalHorizonAerialVeil(1200, 0, 0, 1, 2, drop).veil
+      const v = evalHorizonAerialVeil(1200, 0, 0, 1, drop).veil
       expect(v).toBeLessThanOrEqual(last)
       last = v
     }
