@@ -51,7 +51,48 @@ export function capture(game, limits, maxEvents = 12000) {
   // Three can fulfill a failed resolve with its previous timestamps.
   // Check the pool generation and every allocated render query. This says
   // nothing about commands outside that pool (compute, present, etc.).
-  let pool, generation, priorPairs
+  let pool, generation, priorPairs, passes
+  const backend = game.renderer?.backend
+  // One-based order of Three render contexts in this profiled draw. Snapshot
+  // before the context or its attachments are reused. Names are labels only.
+  if (backend?.beginRender && backend.getTimestampUID) wrap(backend, 'beginRender', (run, [ctx]) => {
+    if (!passes) return run()
+    const uid = backend.getTimestampUID(ctx) ?? null
+    const offset = backend.timestampQueryPool.render?.currentQueryIndex ?? 0
+    const tag = {
+      ordinal: passes.length + 1, uid, offset,
+      target: ctx.textures === null ? 'canvas' : ctx.textures?.[0]?.name || ctx.renderTarget?.name || null,
+      width: ctx.width > 0 ? ctx.width : null, height: ctx.height > 0 ? ctx.height : null,
+      status: 'pending', ms: null,
+    }
+    passes.push(tag)
+    const result = run()
+    const render = backend.timestampQueryPool.render
+    if (uid === null || render?.queryOffsets?.get(uid) !== offset || render.currentQueryIndex !== offset + 2)
+      tag.status = 'unverified'
+    return result
+  })
+
+  // Never match by ordinal, duration or target. An untagged allocation stays
+  // visible even if the pool itself resolved successfully.
+  function joinPasses(draw, times) {
+    const counts = new Map()
+    for (const pass of draw.passes) counts.set(pass.uid, (counts.get(pass.uid) ?? 0) + 1)
+    for (const pass of draw.passes) {
+      if (pass.uid !== null && counts.get(pass.uid) > 1) pass.status = 'ambiguous'
+      else if (pass.status !== 'pending') continue
+      else if (draw.status === 'partial' && !times?.has(pass.uid)) pass.status = 'missing'
+      else if (draw.status !== 'fresh') pass.status = draw.status
+      else {
+        pass.status = 'fresh'
+        pass.ms = times.get(pass.uid)
+      }
+    }
+    for (const uid of draw.ids ?? []) if (!counts.has(uid)) {
+      draw.passes.push({ ordinal: null, uid, target: null, width: null, height: null,
+        status: 'untagged', ms: draw.status === 'fresh' ? times.get(uid) : null })
+    }
+  }
   function collect() {
     if (!pending || p.pending) return
     pending.observedFrame = game.frames
@@ -73,20 +114,28 @@ export function capture(game, limits, maxEvents = 12000) {
       pending.ms = pending.reportedMs
       pending.passMs = pending.ids.map(id => times.get(id))
     }
+    joinPasses(pending, times)
     pending = undefined
   }
   if (p?.startGpu) wrap(p, 'startGpu', (run, [renderer]) => {
     collect()
     const started = run()
-    if (started) priorPairs = (renderer.backend.timestampQueryPool.render?.currentQueryIndex ?? 0) / 2
+    if (started) {
+      priorPairs = (renderer.backend.timestampQueryPool.render?.currentQueryIndex ?? 0) / 2
+      passes = []
+    }
     return started
   })
   if (p?.finishGpu) wrap(p, 'finishGpu', (run, [renderer]) => {
     collect()
     pool = renderer?.backend?.timestampQueryPool?.render
     generation = pool?.frames
-    pending = { frame: game.frames, submittedAt: performance.now(), status: 'pending', ms: null,
+    // The frame and final graph key belong to this submission, never the
+    // later frame that happens to observe completion.
+    pending = { frame: game.frames, graphKey: game.postChain?.activeGraphKey ?? null, passes: passes ?? [],
+      submittedAt: performance.now(), status: 'pending', ms: null,
       priorPairs, pairs: pool?.currentQueryIndex / 2, ids: pool?.queryOffsets && [...pool.queryOffsets.keys()] }
+    passes = undefined
     priorPairs = undefined
     gpu.push(pending)
     return run()
