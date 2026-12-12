@@ -7,6 +7,9 @@ import { localBox, MAX_WATER_WHEELS } from './vehicleWaterFx'
 
 const PROXY_REACH = 24
 const PROXY_COUNT = MAX_WATER_WHEELS + 4
+// Collision boxes include empty space around tapered hulls. Expose only their inner region
+// through the depth-free path so rays beside a hull still use the full depth to the bed.
+const HULL_INTERIOR = 0.55
 const centres = Array.from({ length: PROXY_COUNT }, () => new Vector4())
 const axes = Array.from({ length: PROXY_COUNT }, () => new Vector4())
 const inverse = new Matrix4()
@@ -77,7 +80,10 @@ export function updateDirectWaterSubject(
     const rx = Math.abs(e[0]) * h.x + Math.abs(e[4]) * h.y + Math.abs(e[8]) * h.z
     const ry = Math.abs(e[1]) * h.x + Math.abs(e[5]) * h.y + Math.abs(e[9]) * h.z
     const rz = Math.abs(e[2]) * h.x + Math.abs(e[6]) * h.y + Math.abs(e[10]) * h.z
-    add(centre.x + centreOffset.x, centre.y + centreOffset.y, centre.z + centreOffset.z, rx, ry, rz)
+    add(
+      centre.x + centreOffset.x, centre.y + centreOffset.y, centre.z + centreOffset.z,
+      rx * HULL_INTERIOR, ry * HULL_INTERIOR, rz * HULL_INTERIOR,
+    )
   }
   entity.set(x, p.y, z, radius * radius)
 }

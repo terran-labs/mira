@@ -11,7 +11,7 @@ import { cameraInWaterNode } from './daylight'
 import { mediumHere } from './drawnSurface'
 import { waterUnderDistortion } from './params'
 import { airTo, airUndo, applyAir } from '../weather/atmosphere'
-import { copyCurveState } from '../curve'
+import { flatFromDrawn } from '../weather/waterLevelMap'
 
 /**
  * Refraction: what lies under the water, seen from above, wobbles with the surface.
@@ -91,28 +91,6 @@ type N = any
 export const waterSceneCopy = uniform(0).setGroup(renderGroup).onRenderUpdate(frame =>
   refractionOn(frame.renderer as never) ? 1 : 0,
 )
-
-const curveSampleValue = new THREE.Vector3()
-const curveSample = uniform(curveSampleValue).setGroup(renderGroup).onRenderUpdate(() => copyCurveState(curveSampleValue))
-
-// The depth copy contains the curved draw positions. Weather uses logical world positions.
-// Invert the spherical mapping before looking up the object's air.
-const logicalSamplePoint = Fn(([drawn]: [N]) => {
-  const point = vec3(drawn).toVar()
-  If(curveSample.z.greaterThan(0), () => {
-    const radius = float(1).div(curveSample.z).toVar()
-    const delta = point.xz.sub(curveSample.xy).toVar()
-    const distance = delta.length().toVar()
-    const relativeY = point.y.add(radius)
-    const radial = vec2(distance, relativeY).length().toVar()
-    // This quotient gives radial - radius without losing small scene heights to cancellation.
-    const logicalY = point.y.mul(point.y.add(radius.mul(2))).add(distance.mul(distance)).div(radial.add(radius))
-    const scale = distance.atan(relativeY).mul(radius).div(distance.max(1e-6))
-    const xz = curveSample.xy.add(delta.mul(scale))
-    point.assign(vec3(xz.x, logicalY, xz.y))
-  })
-  return point
-})
 
 interface SurfaceOptics {
   opacity: (distance: N) => N
@@ -239,7 +217,7 @@ export function refractThrough(
                   const sampleDist = sampleView.length().toVar()
                   const point = cameraWorldMatrix.mul(vec4(sampleView, 1)).xyz
                   const ray = cameraWorldMatrix.mul(vec4(sampleView.div(sampleDist.max(1e-6)), 0)).xyz
-                  const airAtObject = airTo(fogNode, logicalSamplePoint(point), sampleDist, ray)
+                  const airAtObject = airTo(fogNode, flatFromDrawn(point), sampleDist, ray)
                   const incoming = airUndo(seen, airAtObject).mul(optics.absorb(distance))
                   res.rgb.assign(mix(incoming, res.rgb, opacity))
                 })
