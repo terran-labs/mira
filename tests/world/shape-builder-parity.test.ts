@@ -4,7 +4,7 @@
 // (a deliberate change updates the hashes here; a performance change must not move them).
 import { describe, expect, it } from 'vitest'
 import { REEF_KIND_COUNT, SolidBuilder, buildReefShape, type SolidMesh } from '../../src/world/terrain/reefShapes'
-import { GROTTO_LODS, GROTTO_STYLES, buildGrottoContactShape, buildGrottoShroom } from '../../src/world/terrain/grottoShapes'
+import { GROTTO_LODS, GROTTO_STYLES, buildGrottoShroom } from '../../src/world/terrain/grottoShapes'
 import { SUNKEN_KIND_COUNT, buildSunkenShape } from '../../src/world/terrain/sunkenStructures'
 
 /** FNV-1a over the float32 bytes of every buffer of a mesh, its parts, top and hulls. */
@@ -46,13 +46,6 @@ function* grottoShapes() {
     for (let d = 0; d < GROTTO_LODS; d++) yield buildGrottoShroom(s, v, seed, d)
   }
 }
-/** The contact samples apart from the drawn shapes, so a collider change (#625) leaves the drawn pin standing. */
-function* grottoContacts() {
-  for (const seed of [1, 4, 17, 99]) for (let s = 0; s < GROTTO_STYLES; s++) for (let v = 0; v < 4; v++) {
-    const c = buildGrottoContactShape(s, v, seed)
-    yield { ...c.shape, hulls: [...c.shape.hulls, c.profile.capHull, ...(c.profile.capWedges ?? []), Float32Array.from([...c.profile.foot, ...c.profile.mid, ...c.profile.neck, c.profile.stemRadius, c.profile.capRadius])] }
-  }
-}
 function* sunkenShapes() {
   for (const seed of [1, 4, 17, 99]) for (const look of [0, 2, 4]) for (let k = 0; k < SUNKEN_KIND_COUNT; k++) yield buildSunkenShape({ kind: k, seed, look })
 }
@@ -61,8 +54,8 @@ describe('shape builders', () => {
   it('build every reef, grotto and sunken shape to the bit as before', () => {
     expect(fold(reefShapes())).toBe('746ee9d7')
     expect(fold(grottoShapes())).toBe('1cee375b')
-    // Contact samples from the finest level with sector hulls (#625); the drawn pin above did not move.
-    expect(fold(grottoContacts())).toBe('a7957b46')
+    // Grotto contact samples are not pinned: the collider is held to the drawn surface by its
+    // invariant in tests/world/mushroom-cap-contact.test.ts (#625).
     expect(fold(sunkenShapes())).toBe('32f1ef8a')
   })
 

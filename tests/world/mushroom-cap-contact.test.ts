@@ -12,7 +12,7 @@ import { params } from '../../shared/params'
 import { mushroomSpringUpgrade, mushroomWheelGive } from '../../shared/previewParams'
 import { FIXED_DT, RAPIER, initPhysics } from '../../src/core/physics'
 import { GROTTO_HEIGHT, GROTTO_LODS, buildGrottoContactShape, buildGrottoShroom } from '../../src/world/terrain/grottoShapes'
-import { MUSHROOM_CAP_COLLIDER, bendMushroomColliders, mushroomCapColliders, mushroomColliders, type MushroomContact } from '../../src/world/terrain/mushroomContact'
+import { MUSHROOM_CAP_COLLIDER, bendMushroomColliders, mushroomCapBounds, mushroomCapColliders, mushroomColliders, type MushroomContact } from '../../src/world/terrain/mushroomContact'
 import { SpringFlora, capUnderWheel } from '../../src/world/terrain/springFlora'
 import { spawn } from '../vehicles/miraScenarios'
 
@@ -79,6 +79,35 @@ it('a wheel standing anywhere on a giant cap stands on its drawn surface, at res
         const hub = new THREE.Vector3(x, 30 - drop!.time_of_impact, z)
         ray.set(hub, new THREE.Vector3(0, -1, 0))
         expect(ray.intersectObject(mesh)[0]?.distance ?? Infinity, label).toBeGreaterThan(.4 - .01)
+      }
+    } finally { world.free() }
+  }
+})
+
+// Bug: the cheap reject before a chassis is tested against each cap piece (springFlora) skipping a
+// piece it touches, so a vehicle passes through the cap. Every piece must lie inside the sphere.
+it('every piece of a cap lies inside the sphere its contact checks skip outside of, at rest and bent', async () => {
+  await initPhysics()
+  for (const style of [0, 1, 2]) for (const scale of [1.5, 2]) for (const lean of [0, .35]) {
+    const m = contact(style, scale)
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    try {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(3, 1, -2))
+      for (const desc of mushroomColliders(m)) world.createCollider(desc, body)
+      if (lean) bendMushroomColliders(body, m, lean, 0, lean)
+      world.step()
+      const b = mushroomCapBounds(m), first = body.collider(MUSHROOM_CAP_COLLIDER)
+      const t = first.translation(), r = first.rotation(), q = new THREE.Quaternion(r.x, r.y, r.z, r.w)
+      const centre = new THREE.Vector3(b.x, b.y, b.z).applyQuaternion(q).add(new THREE.Vector3(t.x, t.y, t.z))
+      for (let i = 0; i < mushroomCapColliders(body, m); i++) {
+        const col = body.collider(MUSHROOM_CAP_COLLIDER + i), label = `style ${style} scale ${scale} bend ${lean} piece ${i}`
+        const ct = col.translation(), cr = col.rotation(), cq = new THREE.Quaternion(cr.x, cr.y, cr.z, cr.w)
+        const v = (col.shape as RAPIER.ConvexPolyhedron).vertices
+        expect(v?.length, label).toBeGreaterThan(0)
+        for (let k = 0; k < v.length; k += 3) {
+          const p = new THREE.Vector3(v[k], v[k + 1], v[k + 2]).applyQuaternion(cq).add(new THREE.Vector3(ct.x, ct.y, ct.z))
+          expect(p.distanceTo(centre), label).toBeLessThanOrEqual(b.r + 1e-4)
+        }
       }
     } finally { world.free() }
   }

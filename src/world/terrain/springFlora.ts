@@ -7,7 +7,7 @@ import {
 } from '../../../shared/previewParams'
 import {
   MUSHROOM_CAP_COLLIDER, bendMushroomColliders, mushroomBentPoint, mushroomCapColliders, mushroomColliders, mushroomResistance,
-  mushroomRestPoint, smallMushroom, type MushroomContact,
+  mushroomCapBounds, mushroomRestPoint, smallMushroom, type CapBounds, type MushroomContact,
 } from './mushroomContact'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { newLean, recover, type Lean } from './sceneryContact'
@@ -29,15 +29,50 @@ interface Active {
   plant: FloraPlant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
   x: number; z: number; yawSin: number; yawCos: number; touchingBodies: Set<number>
   mushroom?: MushroomContact; popArmed: boolean
+  /** A mushroom's cap: its pieces' bounding sphere and the index after its last piece. */
+  cap?: { bounds: CapBounds; end: number }
 }
 const MAX_LEAN_VEL = 18
 /** A wheel counts as on a cap within this much of its tread: a suspension ray's hit lands within it. */
 const WHEEL_SLACK = 0.08
-const GRAVITY = 9.81
 const hub = new THREE.Vector3(), bodyPose = new THREE.Quaternion(), capCentre = new THREE.Vector3(), wheelPoint = new THREE.Vector3(), down = new THREE.Vector3(), capPoint = new THREE.Vector3()
 
 /** The cone, about the vehicle's down axis and about gravity, inside which the cap must lie from a hub (cos 45°). */
 const UNDER_WHEEL_COS = Math.SQRT1_2
+const capWorld = new THREE.Vector3(), capPose = new THREE.Quaternion()
+
+/**
+ * A chassis collider's bounding radius about its origin. Sizes are read live from the collider, as
+ * a Zorb grows its ball in place (`setRadius`); a hull's radius is kept per shape object, which
+ * `setShape` replaces. Infinity, never skipping, for a shape it does not know.
+ */
+const hullRadii = new WeakMap<RAPIER.Shape, number>()
+function chassisRadius(col: RAPIER.Collider): number {
+  switch (col.shapeType()) {
+    case RAPIER.ShapeType.Ball: return col.radius()
+    case RAPIER.ShapeType.Cuboid: case RAPIER.ShapeType.RoundCuboid: {
+      const he = col.halfExtents()
+      return he ? Math.hypot(he.x, he.y, he.z) + (col.shapeType() === RAPIER.ShapeType.RoundCuboid ? col.roundRadius() : 0) : Infinity
+    }
+    case RAPIER.ShapeType.Capsule: return col.halfHeight() + col.radius()
+    case RAPIER.ShapeType.Cylinder: case RAPIER.ShapeType.Cone: return Math.hypot(col.halfHeight(), col.radius())
+    case RAPIER.ShapeType.RoundCylinder: case RAPIER.ShapeType.RoundCone: return Math.hypot(col.halfHeight(), col.radius()) + col.roundRadius()
+    case RAPIER.ShapeType.ConvexPolyhedron: case RAPIER.ShapeType.RoundConvexPolyhedron: {
+      const shape = col.shape
+      let r = hullRadii.get(shape)
+      if (r === undefined) {
+        const v = (shape as RAPIER.ConvexPolyhedron).vertices
+        r = 0
+        if (v) for (let i = 0; i < v.length; i += 3) r = Math.max(r, Math.hypot(v[i], v[i + 1], v[i + 2]))
+        else r = Infinity
+        r += (shape as RAPIER.RoundConvexPolyhedron).borderRadius ?? 0
+        hullRadii.set(shape, r)
+      }
+      return r
+    }
+    default: return Infinity
+  }
+}
 
 /**
  * Whether one cap piece lies under a wheel the way its suspension ray meets the ground: the
@@ -406,6 +441,7 @@ export class SpringFlora {
       const entry: Active = {
         plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(),
         touchingBodies: new Set(), mushroom, popArmed: true,
+        cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
       }
       this.active.set(plant, entry)
       this.byHandle.set(hinge.handle, entry)
@@ -465,9 +501,30 @@ export class SpringFlora {
           }
           const plantColliders = entry.colliders
           const pcLen = plantColliders.length
+          // A cap is many pieces (issue 625). Query them only for a chassis collider whose bounding
+          // sphere reaches the cap's; the stem's capsules are always queried, as before.
+          const cap = entry.cap
+          let capStart = pcLen, capEnd = pcLen, capReachR = 0
+          if (cap) {
+            const first = plantColliders[MUSHROOM_CAP_COLLIDER]
+            if (first && first.isValid()) {
+              capStart = MUSHROOM_CAP_COLLIDER; capEnd = Math.min(pcLen, cap.end)
+              const ct = first.translation(), cr = first.rotation()
+              capWorld.set(cap.bounds.x, cap.bounds.y, cap.bounds.z).applyQuaternion(capPose.set(cr.x, cr.y, cr.z, cr.w))
+              capWorld.x += ct.x; capWorld.y += ct.y; capWorld.z += ct.z
+              capReachR = cap.bounds.r + Math.max(0.12, sweep) + 0.05
+            }
+          }
           for (let i = 0; i < chassisScratch.length && !touching; i++) {
             const chassis = chassisScratch[i]
+            let skipCap = false
+            if (capEnd > capStart) {
+              const t = chassis.translation(), reachR = capReachR + chassisRadius(chassis)
+              const ex = t.x - capWorld.x, ey = t.y - capWorld.y, ez = t.z - capWorld.z
+              skipCap = ex * ex + ey * ey + ez * ez > reachR * reachR
+            }
             for (let j = 0; j < pcLen; j++) {
+              if (skipCap && j >= capStart && j < capEnd) continue
               const col = plantColliders[j]
               if (!chassis.contactCollider(col, Math.max(0.12, sweep), hit)) continue
               if (hit.distance > 0.12) {
@@ -508,7 +565,8 @@ export class SpringFlora {
             const massScale = Math.pow(Math.max(10, bodyMass) / 30, 0.3)
             const k = give * massScale * lever / (this.inertiaOf(entry) * reach)
             // Each wheel carries its share of the vehicle's weight, every step it rests here.
-            let dv = GRAVITY * (wheelCount / wheels!.length) * dt
+            // The world's own gravity (world.gravity, set from the planet's), so a low-gravity cap tips less.
+            let dv = Math.max(0, -this.world.gravity.y) * (wheelCount / wheels!.length) * dt
             // A landing (the first contact of this body, by wheel or chassis) adds its fall once.
             if (!wasTouching) dv += Math.min(16, Math.max(0, -v.y))
             this.addLeanVel(lean, ox * k * dv, oz * k * dv)

@@ -95,6 +95,12 @@ export interface GrottoContactProfile {
    * Each holds only its hull's own vertices, so a collider built from it computes little.
    */
   capWedges: Float32Array[]
+  /**
+   * Each wedge's hull as triangles over its `capWedges` vertices, worked out with the world under
+   * the loading cover, so a cap waking in play hands Rapier a finished convex mesh instead of 16
+   * hulls to compute (issue 625: about a third of the time).
+   */
+  capWedgeIndices: Uint32Array[]
   stemRadius: number
   capRadius: number
 }
@@ -109,18 +115,23 @@ export function buildGrottoContactShape(style: number, variant: number, seed: nu
   return { shape, profile }
 }
 
-/** The points of a convex hull's own vertices, a few dozen of the hundreds it was made from. */
-function hullVertices(points: readonly V3[]): Float32Array {
+/** A convex hull's own vertices, a few dozen of the hundreds it was made from, and its faces as triangles over them. */
+function hullMesh(points: readonly V3[]): { vertices: Float32Array, indices: Uint32Array } {
   const hull = new ConvexHull().setFromPoints(points.map(p => new Vector3(p[0], p[1], p[2])))
-  const seen = new Set<Vector3>()
-  for (const face of hull.faces) {
-    let edge = face.edge
-    do { seen.add(edge.head().point); edge = edge.next } while (edge !== face.edge)
+  const index = new Map<Vector3, number>(), vertices: number[] = [], indices: number[] = []
+  const id = (p: Vector3) => {
+    let k = index.get(p)
+    if (k === undefined) { k = vertices.length / 3; index.set(p, k); vertices.push(p.x, p.y, p.z) }
+    return k
   }
-  const out = new Float32Array(seen.size * 3)
-  let i = 0
-  for (const p of seen) { out[i++] = p.x; out[i++] = p.y; out[i++] = p.z }
-  return out
+  for (const face of hull.faces) {
+    const ring: number[] = []
+    let edge = face.edge
+    do { ring.push(id(edge.head().point)); edge = edge.next } while (edge !== face.edge)
+    // A face is a convex polygon: a fan from its first corner covers it.
+    for (let k = 1; k + 1 < ring.length; k++) indices.push(ring[0], ring[k], ring[k + 1])
+  }
+  return { vertices: Float32Array.from(vertices), indices: Uint32Array.from(indices) }
 }
 
 /**
@@ -228,16 +239,17 @@ function generateShroom(style: number, variant: number, seed: number, detail: nu
     for (let ring = 0; ring < rings.length; ring++) skin.push(b.skinPoints(ring, seg))
     const centre = (row: V3[]): V3 => mul(row.reduce((acc, q) => add(acc, q), [0, 0, 0] as V3), 1 / row.length)
     const axisPoints = [centre(skin[0]), centre(skin[skin.length - 1])]
-    const capWedges: Float32Array[] = []
+    const capWedges: Float32Array[] = [], capWedgeIndices: Uint32Array[] = []
     for (let w = 0; w < GROTTO_CAP_WEDGES; w++) {
       const from = Math.floor(w * seg / GROTTO_CAP_WEDGES), to = Math.ceil((w + 1) * seg / GROTTO_CAP_WEDGES)
       const pts: V3[] = [...axisPoints]
       for (let k = from - 1; k <= to; k++) for (const row of skin) pts.push(row[(k % seg + seg) % seg])
-      capWedges.push(hullVertices(pts))
+      const mesh = hullMesh(pts)
+      capWedges.push(mesh.vertices); capWedgeIndices.push(mesh.indices)
     }
     const span = neckHeight + GROTTO_SUNK
     saveProfile({ foot: centreAt(GROTTO_SUNK / span), mid: centreAt((GROTTO_SUNK + neckHeight * .5) / span),
-      neck, capHull: Float32Array.from(capPoints), capWedges, stemRadius: stemR, capRadius: capR })
+      neck, capHull: Float32Array.from(capPoints), capWedges, capWedgeIndices, stemRadius: stemR, capRadius: capR })
   }
   return b.build()
 }
