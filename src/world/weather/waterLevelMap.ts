@@ -100,6 +100,7 @@ export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x:
   frameValue.set(1 / size, wet > 0 ? 1 : 0, 0, 0)
   if (stats) { stats.totalMs = work; stats.longestSliceMs = longest; stats.slices = slices }
   lastBuild.totalMs = work; lastBuild.longestSliceMs = longest; lastBuild.slices = slices
+  try { performance.mark('mira:water-level-map', { detail: { ...lastBuild, res, wet } }) } catch { /* Older engines. */ }
   return work
 }
 
