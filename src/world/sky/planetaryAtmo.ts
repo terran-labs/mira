@@ -28,7 +28,7 @@
  *    bright as it was. Both are grading, as Preetham's own were.
  */
 import { createDustOptics, type DustOptics } from './marsSky'
-import { spreadSunHeight, terminatorLive } from './terminator'
+import { duskLiftAway, spreadSunHeight, terminatorLive } from './terminator'
 import {
   BETA_EPSILON, CUTOFF_ANGLE, MIE_ZENITH_LENGTH, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, TWILIGHT_LEVEL, type RGB, type SkyParams, type Vec3,
   betaM, betaR, clamp, smoothstep, diffuseSkyLevel, glowTint, gradeGlow, lowSunGrade, luminance, nightTint, skyRadianceBase, sunE, twilightAmount, twilightTint,
@@ -487,7 +487,9 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM)) * lit
     colR += dR; colM += dM
   }
-  out.light[0] = light0; out.light[1] = light1; out.light[2] = light2
+  // Issue 654 (sky.duskSkyLift): the dusk and dawn lift away from the sun, as the shader's march takes it.
+  const lift = 1 + terminatorLive.duskLift * duskLiftAway(cosTheta)
+  out.light[0] = light0 * lift; out.light[1] = light1 * lift; out.light[2] = light2 * lift
   out.through[0] = Math.exp(-(tauR0 * colR + tauM0 * colM))
   out.through[1] = Math.exp(-(tauR1 * colR + tauM1 * colM))
   out.through[2] = Math.exp(-(tauR2 * colR + tauM2 * colM))
@@ -690,5 +692,32 @@ export function planetarySkyRadiance(dir: Vec3, sun: Vec3, altitude: number, a: 
   return out
 }
 const _ray2 = createAtmoRay()
+const _zenith: RGB = [0, 0, 0]
+const UP: Vec3 = [0, 1, 0]
+
+/**
+ * How lit the sky drawn straight overhead is now (issue 654), as a share of this planet's zenith seen
+ * from the ground at noon: the CPU sky at the camera's `altitude` with the sun at `sun`, times `sunPow`
+ * (the sun's strength to ATMO_POWER where the shader applies it outside the march, sky.orbitalTerminator
+ * off), over the same sky from the ground with the sun overhead. It carries the upper-air hold, the
+ * round-planet light and the dusk lift as the shaders draw them. 0 for an airless sky.
+ */
+export function zenithSkyShare(sun: Vec3, altitude: number, a: AtmoState, p: SkyParams, sunPow = 1): number {
+  const now = luminance(planetarySkyRadiance(UP, sun, altitude, a, p, _zenith)) * sunPow
+  const ref = luminance(planetarySkyRadiance(UP, UP, 2, a, p, _zenith))
+  const share = ref > 0 ? now / ref : 0
+  return Number.isFinite(share) ? Math.max(0, share) : 0
+}
+
+/**
+ * The share of the day's stars that shows (issue 654): all of them while the sky drawn overhead is darker
+ * than `from` of the ground's noon zenith (zenithSkyShare), none once it is lit past `to`, smooth between.
+ * `from` and `to` are sky.upperDaylightStarsFrom and sky.upperDaylightStarsTo (issue 645), so the one
+ * pair of sliders sets where stars come and go, with or without the hold.
+ */
+export function daylightStarShare(skyShare: number, from: number, to: number): number {
+  const s = 1 - smoothstep(from, Math.max(to, from + 1e-6), skyShare)
+  return Number.isFinite(s) ? s : 1
+}
 const _tint: RGB = [0, 0, 0]
 const _twTint: RGB = [0, 0, 0]

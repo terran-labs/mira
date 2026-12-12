@@ -67,6 +67,8 @@ export const terminatorLive = {
    * invR above is already divided by N; the clouds' and sky's own sun heights read this.
    */
   lightSpread: 1,
+  /** sky.duskSkyLift times how low the camera's sun is (terminator.duskLiftAtSun); 0 at midday and in deep night (issue 654). */
+  duskLift: 0,
   /** The sun's angle above the planet's edge as the camera sees it, radians; negative behind the planet. */
   sunClearance: 1,
   /** The sun height the sky's low-sun grade is worked out for: the camera's on the ground, the brightest ground in view above the air. */
@@ -129,6 +131,25 @@ export function blendLightDirection(own: Vec3, cam: Vec3, w: number, out: Vec3 =
   const pick = t >= 0.5 ? cam : own
   out[0] = pick[0]; out[1] = pick[1]; out[2] = pick[2]
   return out
+}
+
+/**
+ * Issue 654: how much of sky.duskSkyLift (`lift`) applies for a camera sun height `sunY`: all of it while
+ * the sun is within about 6 degrees either side of the horizon, none by 20 degrees up or 11 below, so
+ * midday and deep night are untouched.
+ */
+export function duskLiftAtSun(lift: number, sunY: number): number {
+  if (!(lift > 0) || !Number.isFinite(sunY)) return 0
+  return lift * smoothstep(-0.2, -0.1, sunY) * (1 - smoothstep(0.1, 0.35, sunY))
+}
+
+/**
+ * Issue 654: the dusk lift's share in a sight line whose cosine to the sun is `cosToSun`: 0 within about
+ * 53 degrees of the sun, all of it from about 100 degrees away, so the whole dome away from a low sun,
+ * the zenith with it, takes the lift and the sun side does not.
+ */
+export function duskLiftAway(cosToSun: number): number {
+  return smoothstep(0.6, -0.2, clamp(cosToSun, -1, 1))
 }
 
 /** Which way is up at the point (dx, dz) metres from the camera's ground point, in the drawn picture. */

@@ -172,6 +172,8 @@ export const drawnSunHeight = (up: N): N => clamp(dot(spreadUp(up), terminatorU.
 export const lightSpreadU: N = live(1, () => terminatorLive.lightSpread)
 /** Issue 649: terminatorLive.holdWarmth, how far the held sky's dawn warmth takes the held column. */
 export const holdWarmthU: N = live(0, () => terminatorLive.holdWarmth)
+/** Issue 654: terminatorLive.duskLift, the dusk and dawn sky lift for the camera's sun now. */
+export const duskLiftU: N = live(0, () => terminatorLive.duskLift)
 
 /**
  * Issue 640. `up` (unit, the camera's up being +y) turned back toward the
