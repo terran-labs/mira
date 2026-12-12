@@ -138,3 +138,6 @@ export function currentSkyParams(): SkyParams {
   }
   return _sky
 }
+
+/** The sun seen from under water (#648): a soft patch in Snell's window, as a multiple of its shipped strength. 0 hides it. */
+export const skyUnderwaterSun = defineParam({ id: 'sky.underwaterSun', label: 'Sun from under water', group: 'Sky', scope: 'client', default: 1, min: 0, max: 3, step: 0.05 })
