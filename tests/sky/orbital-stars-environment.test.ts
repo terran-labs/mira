@@ -9,11 +9,15 @@ import { applyPlanet } from '../../src/world/planets'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 
 it('defaults orbital stars and Milky Way on in both production and beta', () => {
-  for (const setting of [skyOrbitalStars, skyMilkyWay, skyOrbitalStarBoost]) {
+  for (const setting of [skyOrbitalStars, skyOrbitalStarBoost]) {
     const expected = setting === skyOrbitalStarBoost ? 2.2 : 1
     expect(defaultForChannel(setting.def, 'production')).toBe(expected)
     expect(defaultForChannel(setting.def, 'beta')).toBe(expected)
   }
+  // The Milky Way's brightness is tuned by feel (issue 613): production keeps the look as shipped
+  // until the owner signs off; beta may be dimmer, but the galaxy is never switched off by default.
+  expect(defaultForChannel(skyMilkyWay.def, 'production')).toBe(1)
+  expect(defaultForChannel(skyMilkyWay.def, 'beta')).toBeGreaterThan(0)
 })
 
 it('follows the camera out of the air, respects darkness and restores the original field in place', () => {
