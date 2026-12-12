@@ -8,10 +8,10 @@
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
-import { Break, Fn, If, Loop, abs, acos, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, acos, asin, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, sin, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, LOCAL_SUN, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
-import { lightSpreadU, spreadUp } from './terminatorNodes'
+import { airTwilightU, lightSpreadU, spreadUp } from './terminatorNodes'
 import { CUTOFF_ANGLE } from './skyMath'
 import { terrainShadeCeiling } from '../weather/terrainShade'
 
@@ -376,10 +376,19 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
           // Issue 640: with the light spread (sky.terminatorScale) the step's own
           // ground light comes from the spread geometry, as the surfaces' and clouds' do.
           const stepLocal = toSun.z.toVar() as N
-          If(lightSpreadU.lessThan(0.9999), () => {
+          If(lightSpreadU.lessThan(0.9999).or(airTwilightU.greaterThan(0.001)), () => {
             const stepUp = vec3(direction.x.mul(t), rc.add(direction.y.mul(t)), direction.z.mul(t)).mul(invPr)
-            const hStep = clamp(dot(spreadUp(stepUp), sunDir), -1.0, 1.0)
-            stepLocal.assign(max(0.0, float(1.0).sub(exp(float(CUTOFF_ANGLE).sub(acos(hStep)).mul(-LOCAL_SUN.invSteepness)))).mul(LOCAL_SUN.invZenith))
+            const hGround = clamp(dot(spreadUp(stepUp), sunDir), -1.0, 1.0)
+            const sunAt = (y: N) => max(0.0, float(1.0).sub(exp(float(CUTOFF_ANGLE).sub(acos(y)).mul(-LOCAL_SUN.invSteepness)))).mul(LOCAL_SUN.invZenith)
+            const groundLit = sunAt(hGround).toVar()
+            stepLocal.assign(groundLit)
+            // Issue 654 (sky.airTwilight): air that still sees the sun over its own horizon (which dips
+            // acos(R / (R + h))) is lit up to the camera's own dusk, never past it. terminator.airSunHeight on the CPU.
+            If(airTwilightU.greaterThan(0.001), () => {
+              const dip = acos(clamp(R.div(R.add(h)), -1.0, 1.0))
+              const airLit = sunAt(sin(min(asin(hGround).add(dip), Math.PI / 2)))
+              stepLocal.assign(mix(groundLit, max(groundLit, min(airLit, sunAt(clamp(sunDir.y, -1.0, 1.0)))), airTwilightU))
+            })
           })
           const stepSun = mix(float(1.0), stepLocal, localU).toVar() as N
           // Shafts (sky.limbShafts): the land's shadow and the clouds take their share of this step's sun.

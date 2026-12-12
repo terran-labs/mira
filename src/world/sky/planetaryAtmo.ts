@@ -28,7 +28,7 @@
  *    bright as it was. Both are grading, as Preetham's own were.
  */
 import { createDustOptics, type DustOptics } from './marsSky'
-import { spreadSunHeight, terminatorLive } from './terminator'
+import { airSunHeight, spreadSunHeight, terminatorLive } from './terminator'
 import {
   BETA_EPSILON, CUTOFF_ANGLE, MIE_ZENITH_LENGTH, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, TWILIGHT_LEVEL, type RGB, type SkyParams, type Vec3,
   betaM, betaR, clamp, smoothstep, diffuseSkyLevel, glowTint, gradeGlow, lowSunGrade, luminance, nightTint, skyRadianceBase, sunE, twilightAmount, twilightTint,
@@ -473,7 +473,15 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     const midR = colR + 0.5 * dR + toSun[0], midM = colM + 0.5 * dM + toSun[1]
     // Issue 640: the step's light from the spread geometry (terminatorLive.lightSpread).
     const spread = terminatorLive.lightSpread
-    const lit = local ? localSunlight(spread < 0.9999 ? spreadSunHeight(dir[0] * t / pr, (rc + dir[1] * t) / pr, dir[2] * t / pr, sun, spread) : sunCos) : 1
+    let lit = 1
+    if (local) {
+      const ground = spread < 0.9999 ? spreadSunHeight(dir[0] * t / pr, (rc + dir[1] * t) / pr, dir[2] * t / pr, sun, spread) : sunCos
+      lit = localSunlight(ground)
+      // Issue 654 (sky.airTwilight): air that still sees the sun over its own horizon is lit up to the
+      // camera's own dusk, never past it, so the sky away from a low sun is not night over sunlit land.
+      const tw = terminatorLive.airTwilight
+      if (tw > 0) lit += (Math.max(lit, Math.min(localSunlight(airSunHeight(ground, h, R, 1)), localSunlight(sun[1]))) - lit) * tw
+    }
     light0 += (tauRP0 * dR + tauMP0 * dM) * Math.exp(-(tauR0 * midR + tauM0 * midM)) * lit
     light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM)) * lit
     light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM)) * lit

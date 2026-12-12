@@ -830,6 +830,17 @@ export const skyBodyNightLift = defineParam<number>({
   id: 'sky.bodyNightLift', label: 'Other worlds: night side lift', group: 'Sky', scope: 'client',
   default: 0, betaDefault: 0.03, min: 0, max: 0.2, step: 0.005,
 })
+/**
+ * Issue 654: how far the sky's air is lit by whether it can see the sun itself, rather than by the sun's
+ * height over the ground beneath it. Air some way up on a small planet sees the sun well below its
+ * ground's horizon (a 770 m planet's horizon dips 30 degrees one scale height up), so at sunset the sky
+ * away from the sun came out night-dark over sunlit land. 0 is the ground's light (as shipped), 1 the
+ * air's own. A slider read into one uniform.
+ */
+export const skyAirTwilight = defineParam<number>({
+  id: 'sky.airTwilight', label: 'Sky: air lit by its own view of the sun', group: 'Sky', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({
   id: 'sky.terminatorScaleFrom', label: 'Terminator: spread eases out from (share of the air)', group: 'Sky', scope: 'world',

@@ -67,6 +67,8 @@ export const terminatorLive = {
    * invR above is already divided by N; the clouds' and sky's own sun heights read this.
    */
   lightSpread: 1,
+  /** sky.airTwilight (issue 654): how far the sky's air takes its own view of the sun, 0 to 1. */
+  airTwilight: 0,
   /** The sun's angle above the planet's edge as the camera sees it, radians; negative behind the planet. */
   sunClearance: 1,
   /** The sun height the sky's low-sun grade is worked out for: the camera's on the ground, the brightest ground in view above the air. */
@@ -105,6 +107,18 @@ export function blendLightDirection(own: Vec3, cam: Vec3, w: number, out: Vec3 =
   const pick = t >= 0.5 ? cam : own
   out[0] = pick[0]; out[1] = pick[1]; out[2] = pick[2]
   return out
+}
+
+/**
+ * Issue 654: the sun's height as air `h` above a ground of radius `R` (same units) sees it: the ground's
+ * height `sunY` raised by `share` of that air's horizon dip, so air that can still see the sun over the
+ * planet's edge is lit by it. share 0 is the ground's own.
+ */
+export function airSunHeight(sunY: number, h: number, R: number, share: number): number {
+  const y = clamp(sunY, -1, 1)
+  if (!(share > 0) || !(h > 0) || !(R > 0)) return y
+  const dip = Math.acos(clamp(R / (R + h), -1, 1))
+  return Math.sin(Math.min(Math.PI / 2, Math.asin(y) + clamp(share, 0, 1) * dip))
 }
 
 /** Which way is up at the point (dx, dz) metres from the camera's ground point, in the drawn picture. */
