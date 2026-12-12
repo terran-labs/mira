@@ -47,7 +47,7 @@ import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/s
 import { TouchControls } from './TouchControls'
 import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
-import { configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type TintKey, type VehicleChoice } from './VehicleChoice'
+import { VEHICLE_GLYPHS, configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type TintKey, type VehicleChoice } from './VehicleChoice'
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
@@ -276,6 +276,11 @@ const SAVED_ICON = 'M6 12.5l4 4 8-9'
  */
 const DESCENT_AUDIO_FIRST = 1.65, DESCENT_AUDIO_QUICK = 1.35
 const pauseIcon = (path: string) => `<svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`
+/** The Buggy's side view from the vehicle picker's own glyphs (VehicleChoice.ts), filled as there (#560). */
+const pauseVehicleIcon = () => {
+  const glyph = (VEHICLE_GLYPHS.find(v => v.id === 'buggy-syn3h') ?? VEHICLE_GLYPHS[0])?.glyph ?? ''
+  return `<svg class="pause-icon pause-vehicle-icon" viewBox="0 0 24 14" aria-hidden="true" focusable="false"><path d="${glyph}"/></svg>`
+}
 const railIcon = (path: string) => `<svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${path}"/></svg>`
 const switchHtml = (className: string, text: string, inputAttributes = '') => `<label class="s3-switch-field ${className}"><span class="s3-switch-text">${text}</span><input type="checkbox"${inputAttributes}><span class="s3-switch-word" aria-hidden="true">off</span></label>`
 const presentationHtml = switchHtml('presentation-toggle', 'Presentation mode · P')
@@ -474,7 +479,7 @@ export class Shell implements System {
       <div class="pause-utility">
         <button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
         <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span>Welcome</span></button>
-        <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">Switch Vehicles</button>
+        <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
         <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
         <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
       </div>

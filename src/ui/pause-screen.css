@@ -110,6 +110,8 @@ html .mira-shell .pause-actions button {
 }
 html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
 .mira-shell .pause-actions .pause-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* The vehicle is a filled silhouette, as in the vehicle picker, on its own 24 x 14 grid. */
+.mira-shell .pause-actions .pause-icon.pause-vehicle-icon { width: 24px; height: 14px; fill: currentColor; stroke: none; }
 /* No keyboard to press S on a touch screen. */
 .mira-shell.has-touch .pause-actions kbd { display: none; }
 .mira-shell .pause-actions kbd { margin-left: 6px; }
