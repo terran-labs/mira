@@ -70,7 +70,8 @@ export function cancelStartupPlayRequest(): void {
   coveredVehicleDraws.clear()
 }
 
-export type EntryStep = 'before world wait' | 'world wait' | 'before precompile' | 'precompile setup' | 'priority' | 'fleet prefetch'
+export type EntryStep = 'before world wait' | 'join skipped' | 'join connected' | 'join failed' | 'join timed out'
+  | 'required frame' | 'ground wait' | 'before precompile' | 'precompile setup' | 'priority' | 'fleet prefetch'
   | 'worldPrimaryDiscovery' | 'worldDiscovery' | 'nearStaging' | 'fleetNear' | 'fleetFar' | 'alternatesDiscovery' | 'alternate discovery' | 'pipeline wait'
   | 'startup wait' | 'priority confirmation' | 'near confirmation' | 'far confirmation' | 'world confirmation'
   | 'world' | 'alternates' | 'final' | 'queue drain' | 'precompile exit' | 'to reveal' | 'reveal to playable'

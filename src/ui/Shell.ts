@@ -2011,9 +2011,12 @@ export class Shell implements System {
     const net = this.sessionNet()
     if (this.leftWorld && !rejoined) net?.returnToWorld(true)
     while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && performance.now() < joinBy) await frame()
+    // Match the loop's exit order even if the last frame crossed the deadline.
+    recordEntryStep(!net ? 'join skipped' : (net.connected && !net.arrivalPlacementPending) ? 'join connected' : net.joinStatus ? 'join failed' : 'join timed out')
     await frame()
+    recordEntryStep('required frame')
     while (this.ground?.ready === false) await this.ground.whenReady?.()
-    recordEntryStep('world wait')
+    recordEntryStep('ground wait')
   }
 
   private async warmEntryGraphics() {
