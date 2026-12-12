@@ -821,7 +821,9 @@ export const skyTerminatorScale = defineParam<number>({
  */
 export const skyBodyTerminatorSoftness = defineParam<number>({
   id: 'sky.bodyTerminatorSoftness', label: 'Other worlds: day to night softness (times)', group: 'Sky', scope: 'client',
-  default: 1, betaDefault: 8, min: 1, max: 8, step: 0.1,
+  // Beta 4 (12 December 2026): his "8 times smoother as well ... or at least 4 times smoother, make it adjustable";
+  // at 8 a mostly lit moon's night side all but disappears, losing the shape he asked to keep. The slider reaches 8.
+  default: 1, betaDefault: 4, min: 1, max: 8, step: 0.1,
 })
 /** The other worlds' night side, lifted by this share of their day light (issue 640). 0 is the shipped look. */
 export const skyBodyNightLift = defineParam<number>({
