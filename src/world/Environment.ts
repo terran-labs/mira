@@ -672,7 +672,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       baseColorFn: (dir, dist) => evalFogBaseCol(dir, dist),
       sky: () => hemi.color,
       place: fogPlaceScale,
-      placeFn: () => fogScaleAt(positionWorld),
+      placeFn: (world) => fogScaleAt(world ?? positionWorld),
       fxColor: fogSide,
     },
     banks.input,
