@@ -13,7 +13,7 @@ import { mushroomSpringUpgrade, mushroomWheelGive } from '../../shared/previewPa
 import { FIXED_DT, RAPIER, initPhysics } from '../../src/core/physics'
 import { GROTTO_HEIGHT, GROTTO_LODS, buildGrottoContactShape, buildGrottoShroom } from '../../src/world/terrain/grottoShapes'
 import { MUSHROOM_CAP_COLLIDER, bendMushroomColliders, mushroomCapColliders, mushroomColliders, type MushroomContact } from '../../src/world/terrain/mushroomContact'
-import { SpringFlora } from '../../src/world/terrain/springFlora'
+import { SpringFlora, capUnderWheel } from '../../src/world/terrain/springFlora'
 import { spawn } from '../vehicles/miraScenarios'
 
 const SEED = 27
@@ -79,6 +79,53 @@ it('a wheel standing anywhere on a giant cap stands on its drawn surface, at res
         const hub = new THREE.Vector3(x, 30 - drop!.time_of_impact, z)
         ray.set(hub, new THREE.Vector3(0, -1, 0))
         expect(ray.intersectObject(mesh)[0]?.distance ?? Infinity, label).toBeGreaterThan(.4 - .01)
+      }
+    } finally { world.free() }
+  }
+})
+
+// Bug: a wheel pressed against a cap's rim from the side, or caught under its lip, was counted as
+// weight on the cap and held it tipped toward the vehicle (an Omega nosed against a rim, round 3).
+it('only a wheel with the cap below it, along the vehicle\'s down axis, stands on the cap', async () => {
+  await initPhysics()
+  for (const style of [0, 1, 2]) {
+    const m = contact(style, 1.5)
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    try {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased())
+      for (const desc of mushroomColliders(m)) world.createCollider(desc, body)
+      world.step()
+      const pieces: RAPIER.Collider[] = []
+      for (let i = 0; i < mushroomCapColliders(body, m); i++) pieces.push(body.collider(MUSHROOM_CAP_COLLIDER + i))
+      const r = .4, out = new THREE.Vector3(), level = new THREE.Vector3(0, -1, 0)
+      const stands = (hub: THREE.Vector3, down = level) => pieces.some(c => capUnderWheel(c, hub, down, r, out))
+      const isCap = (c: RAPIER.Collider) => pieces.includes(c)
+      for (let k = 0; k < 8; k++) {
+        const a = k / 8 * Math.PI * 2, ux = Math.cos(a), uz = Math.sin(a), label = `style ${style} bearing ${k}`
+        // On the dome halfway out, resting level and tilted 20° with the slope (its down axis leans in toward the cap's axis).
+        const top = world.castShape({ x: ux * m.cap * .5, y: 30, z: uz * m.cap * .5 }, { x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: -1, z: 0 },
+          new RAPIER.Ball(r), 0, 60, true, undefined, undefined, undefined, undefined, isCap)
+        expect(top, label).not.toBeNull()
+        const resting = new THREE.Vector3(ux * m.cap * .5, 30 - top!.time_of_impact, uz * m.cap * .5)
+        expect(stands(resting), `${label}: resting on the dome`).toBe(true)
+        expect(stands(resting, new THREE.Vector3(-ux * Math.sin(.35), -Math.cos(.35), -uz * Math.sin(.35))), `${label}: tilted with the slope`).toBe(true)
+        // The rim: the outermost point of the cap on this bearing, found by casting a ball inward at each height
+        // from the ground up (a bell cap's lip hangs below its neck).
+        let rim: { p: THREE.Vector3, y: number, toi: number } | null = null
+        for (let y = 0; y <= m.height; y += .05) {
+          const hit = world.castShape({ x: ux * (m.cap + 3), y, z: uz * (m.cap + 3) }, { x: 0, y: 0, z: 0, w: 1 }, { x: -ux, y: 0, z: -uz },
+            new RAPIER.Ball(r), 0, 10, true, undefined, undefined, undefined, undefined, isCap)
+          if (hit && (!rim || hit.time_of_impact < rim.toi)) {
+            const d = m.cap + 3 - hit.time_of_impact
+            rim = { p: new THREE.Vector3(ux * d, y, uz * d), y, toi: hit.time_of_impact }
+          }
+        }
+        expect(rim, label).not.toBeNull()
+        // Pressed against the rim from the side: the cap is beside the wheel, not under it.
+        expect(stands(rim!.p), `${label}: against the rim`).toBe(false)
+        // Caught under the lip, a wheel's radius below the rim and a little inward.
+        const under = new THREE.Vector3(ux * (rim!.p.length() - .3), rim!.y - r - .1, uz * (rim!.p.length() - .3))
+        expect(stands(under), `${label}: under the lip`).toBe(false)
       }
     } finally { world.free() }
   }

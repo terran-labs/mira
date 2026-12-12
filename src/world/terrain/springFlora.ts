@@ -34,7 +34,33 @@ const MAX_LEAN_VEL = 18
 /** A wheel counts as on a cap within this much of its tread: a suspension ray's hit lands within it. */
 const WHEEL_SLACK = 0.08
 const GRAVITY = 9.81
-const hub = new THREE.Vector3(), bodyPose = new THREE.Quaternion(), capCentre = new THREE.Vector3(), wheelPoint = new THREE.Vector3()
+const hub = new THREE.Vector3(), bodyPose = new THREE.Quaternion(), capCentre = new THREE.Vector3(), wheelPoint = new THREE.Vector3(), down = new THREE.Vector3(), capPoint = new THREE.Vector3()
+
+/** The cone, about the vehicle's down axis, inside which the cap must lie from a hub (cos 45°). */
+const UNDER_WHEEL_COS = Math.SQRT1_2
+
+/**
+ * Whether one cap piece lies under a wheel the way its suspension ray meets the ground: the
+ * nearest point of the piece is within the wheel's reach and below the hub along the vehicle's
+ * `down` axis (unit, world frame). A wheel pressed against the rim's side or caught under the lip
+ * is beside or below the cap, carries none of the vehicle's weight onto it, and must not tip it
+ * (issue 625: an Omega nosed against a rim held the cap tilted toward it). Writes the point to `out`.
+ */
+export function capUnderWheel(col: RAPIER.Collider, hub: THREE.Vector3, down: THREE.Vector3, radius: number, out: THREE.Vector3): boolean {
+  const proj = col.projectPoint(hub, false)
+  if (!proj) return false
+  const p = proj.point
+  const dx = p.x - hub.x, dy = p.y - hub.y, dz = p.z - hub.z
+  const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
+  const touch = radius + WHEEL_SLACK
+  if (!proj.isInside && dist > touch) return false
+  out.set(p.x, p.y, p.z)
+  if (dist < 1e-3) return true
+  // Outside, the cap's surface is below the hub. Inside, the hub has sunk into the cap from above,
+  // so the nearest way out is up.
+  const along = (dx * down.x + dy * down.y + dz * down.z) / dist
+  return proj.isInside ? -along >= UNDER_WHEEL_COS : along >= UNDER_WHEEL_COS
+}
 const tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion(), invTilt = new THREE.Quaternion()
 const pos = new THREE.Vector3(), velocity = new THREE.Vector3(), impulse = new THREE.Vector3(), point = new THREE.Vector3()
 const tiltMat = new THREE.Matrix4(), tiltQuat = new THREE.Quaternion()
@@ -331,15 +357,10 @@ export class SpringFlora {
       hub.x += t.x; hub.y += t.y; hub.z += t.z
       const reach = capReach + wheel.radius
       if (hub.distanceToSquared(capCentre) > reach * reach) continue
-      const touch = wheel.radius + WHEEL_SLACK
+      down.set(0, -1, 0).applyQuaternion(bodyPose)
       for (let j = 0; j < pieces; j++) {
-        const col = entry.colliders[MUSHROOM_CAP_COLLIDER + j]
-        const proj = col.projectPoint(hub, true)
-        if (!proj) continue
-        const p = proj.point
-        const dSq = proj.isInside ? 0 : (p.x - hub.x) ** 2 + (p.y - hub.y) ** 2 + (p.z - hub.z) ** 2
-        if (dSq > touch * touch) continue
-        out.x += p.x; out.y += p.y; out.z += p.z
+        if (!capUnderWheel(entry.colliders[MUSHROOM_CAP_COLLIDER + j], hub, down, wheel.radius, capPoint)) continue
+        out.x += capPoint.x; out.y += capPoint.y; out.z += capPoint.z
         count++
         break
       }
