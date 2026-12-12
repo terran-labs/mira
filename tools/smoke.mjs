@@ -56,9 +56,10 @@ try {
 
   await page.goto(url, { waitUntil: 'load' })
   try {
-    await page.waitForFunction(() => !!window.mira?.shell, null, { timeout: 30000 })
-    // Autoplay normally starts entry before the shell is exposed.
-    if (await page.evaluate(() => !window.mira.shell.playing && !window.mira.shell.transitioning)) {
+    // main.ts exposes the lobby shell early. The player appears only after autoplay
+    // has had its turn, so the fallback cannot race it for the Play button.
+    await page.waitForFunction(() => !!window.mira?.shell && !!window.mira.player, null, { timeout: 30000 })
+    if (await page.evaluate(() => window.mira.shell.playing === false && window.mira.shell.transitioning === false)) {
       await page.locator('.shell-play').click({ timeout: 3000 })
     }
     const start = await page.waitForFunction(read, 'before', { timeout: 60000 })
