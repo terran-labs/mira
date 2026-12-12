@@ -2,7 +2,8 @@
 import * as THREE from 'three/webgpu'
 import { defineParam, params } from '../../shared/params'
 import type { Terrain } from '../world/Terrain'
-import type { Vehicle } from '../vehicles/Vehicle'
+import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
+import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from '../vehicles/effects/rideVisibility'
 import type { Game, System } from './Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from './physics'
 import { CameraDirector } from './CameraDirector'
@@ -479,6 +480,10 @@ export class ChaseCamera implements System {
   private readonly hidden: { object: THREE.Object3D; wasVisible: boolean }[] = []
   private hidWhole = false
   private hideCheck = 0
+  private rideLook?: RideVehicleLook
+  private readonly rideLooks = new Map<THREE.Object3D, RideVehicleLook>()
+  private readonly ridePreference = new RideVisibilityPreference()
+  private rideHiddenVehicle?: CameraVehicle
 
   private readonly armTilt = new THREE.Quaternion()
   constructor(private readonly game: Game, private readonly terrain: Terrain) {
@@ -793,7 +798,30 @@ export class ChaseCamera implements System {
     }
   }
 
-  setVehicle(vehicle: CameraVehicle | null): void { this.restoreVisibility(); this.vehicle = vehicle; this.target = vehicle?.object ?? null }
+  setVehicle(vehicle: CameraVehicle | null): void {
+    this.restoreVisibility()
+    this.vehicle = vehicle
+    this.target = vehicle?.object ?? null
+    this.rideLook = vehicle ? this.rideLookFor(vehicle.object) : undefined
+    if (vehicle) this.rideLook?.select(vehicle)
+    this.ridePreference.select(vehicle?.kind)
+  }
+
+  private rideLookFor(root: THREE.Object3D): RideVehicleLook {
+    let look = this.rideLooks.get(root)
+    if (!look) {
+      look = new RideVehicleLook()
+      look.select({ object: root, colors: { accent: 0xffffff, body: 0xffffff } })
+      this.rideLooks.set(root, look)
+    }
+    return look
+  }
+
+  precompileVehicleMeshes(root?: THREE.Object3D): Iterable<THREE.Mesh> {
+    return root ? this.rideLookFor(root).precompileMeshes() : []
+  }
+  precompileMeshes(): Iterable<THREE.Mesh> { return this.rideLook?.precompileMeshes() ?? [] }
+  precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
   /**
    * External pose override for cinematic shots (attract mode). While set, the camera eases
@@ -1248,6 +1276,14 @@ export class ChaseCamera implements System {
     // target is already hidden: look again now and then until some are found.
     if (first && (this.hiddenTarget !== target || (this.hidWhole && ++this.hideCheck >= 30))) this.hideForRide(target)
     else if (!first && (this.hiddenTarget !== null || this.hidden.length > 0)) this.restoreVisibility()
+    if (mode === 1 && !this.scopeHeld && vehicle && !vehicle.object.userData.materializing) {
+      const visibility = rideVehicleVisibility.value
+      this.setRideHidden(visibility === 0 ? vehicle : undefined)
+      this.rideLook?.apply(visibility)
+    } else {
+      this.setRideHidden(undefined)
+      this.rideLook?.restore()
+    }
   }
   private hideForRide(target: THREE.Object3D): void {
     this.restoreVisibility()
@@ -1262,8 +1298,24 @@ export class ChaseCamera implements System {
     for (const h of this.hidden) h.object.visible = false
   }
   private restoreVisibility() {
+    this.rideLook?.restore()
     for (const h of this.hidden) h.object.visible = h.wasVisible
     this.hidden.length = 0; this.hiddenTarget = null; this.hidWhole = false
+    this.setRideHidden(undefined)
   }
-  dispose() { this.restoreVisibility(); for (const off of this.unbind) off(); this.unbind.length = 0 }
+  private setRideHidden(vehicle: CameraVehicle | undefined): void {
+    if (this.rideHiddenVehicle === vehicle) return
+    this.rideHiddenVehicle?.setHidden(VehicleHidden.ride, false)
+    this.rideHiddenVehicle = vehicle
+    vehicle?.setHidden(VehicleHidden.ride, true)
+  }
+  dispose() {
+    this.restoreVisibility()
+    for (const look of this.rideLooks.values()) look.dispose()
+    this.rideLooks.clear()
+    this.rideLook = undefined
+    this.ridePreference.dispose()
+    for (const off of this.unbind) off()
+    this.unbind.length = 0
+  }
 }

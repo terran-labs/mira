@@ -150,6 +150,8 @@ export const VehicleHidden = {
   conceal: 1,
   /** Behind the camera or over the horizon of a round world (RoundCull). */
   cull: 2,
+  /** The local driver's ride visibility is set to zero. */
+  ride: 4,
 } as const
 export type VehicleHidden = typeof VehicleHidden[keyof typeof VehicleHidden]
 

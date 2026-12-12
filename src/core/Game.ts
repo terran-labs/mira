@@ -164,7 +164,7 @@ export interface System {
   /** Dormant local effects needed on both the initial and reduced entry targets. */
   precompileFirstMeshes?(): Iterable<THREE.Mesh>
   /** World-space fixtures that depend on the vehicle currently being prepared. */
-  precompileVehicleMeshes?(): Iterable<THREE.Mesh>
+  precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
   precompileQualityMeshes?(): Iterable<THREE.Mesh>
   /** The governor has just climbed a level outside play: adopt the new level's looks now, before its preparation draw. */
@@ -1524,7 +1524,7 @@ export class Game {
         for (const system of systemsWithHiddenMeshes) {
           // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
           // the arrival silhouette registered when the buggy skin attaches) change with a pose.
-          expose(vehicleRoot ? system.precompileVehicleMeshes?.()
+          expose(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
             : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.())
           if (view === 'entry') expose(system.precompileFirstMeshes?.())
         }
