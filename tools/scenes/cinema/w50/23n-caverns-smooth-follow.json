@@ -7,13 +7,12 @@
     "sun.spatialScale": 0,
     "sun.azimuth": 330
   },
-  "resolution": "1920x1440",
+  "resolution": "1920x1080",
   "fps": 30,
   "duration": 9.26,
   "preroll": 11.2,
   "quality": 5,
   "motionBlur": false,
-  "matte": true,
   "lead": 2.2,
   "camera": {
     "type": "rig",

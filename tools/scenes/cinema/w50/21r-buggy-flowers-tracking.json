@@ -17,7 +17,7 @@
     }
   },
   "timeOfDay": 11.88,
-  "resolution": "1920x1440",
+  "resolution": "1920x1080",
   "fps": 30,
   "duration": 10.0,
   "preroll": 4,
@@ -126,6 +126,5 @@
       ]
     },
     "focal": 22
-  },
-  "matte": true
+  }
 }
