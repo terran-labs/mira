@@ -18,7 +18,7 @@ import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { stoneLook } from '../BenthicReef'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { TerrainMaterial } from '../material'
-import { caveBounce } from './caveBounce'
+import { caveBounce, caveBounceGround } from './caveBounce'
 
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
@@ -27,6 +27,8 @@ export interface CaveRock {
    * height (ProceduralTerrain sets it once a frame). The cave fill (#602) is a share of it.
    */
   sunOnGround: { value: THREE.Color }
+  /** Linear colour of the planet's open ground (groundTone.ts, the terrain's palette), for the fill's tint. */
+  outsideGround: { value: THREE.Vector3 }
   /** Strength of a lava spring's inner glow (`world.springCaveGlow`). */
   lavaGlow: { value: number }
   /** Seconds, for the glow's slow flicker. */
@@ -46,6 +48,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
   // Sunlight on the ground outside (#602, light.caveBounce), set once a frame for every cave.
   const sunOnGround = uniform(new THREE.Color(0, 0, 0)).setGroup(renderGroup)
+  const outsideGround = uniform(new THREE.Vector3(1, 1, 1)).setGroup(renderGroup)
+  const groundShare = uniform(caveBounceGround.value).setGroup(renderGroup)
+  groundShare.onRenderUpdate(() => caveBounceGround.value)
   const bounce = uniform(caveBounce.value).setGroup(renderGroup)
   bounce.onRenderUpdate(() => caveBounce.value)
   const stoneU = uniform(new THREE.Vector4(
@@ -131,14 +136,18 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // darkening stands for the direct light lost deep in, which this fill is giving back, so
       // keeping it would darken the bounce twice (#602 tuning frames, 12 December 2026).
       const rgb = diffuseColor.rgb.div(light.max(0.25))
-      const hue = rgb.div(max(max(rgb.r, rgb.g), max(rgb.b, float(0.001))))
+      const rockHue = rgb.div(max(max(rgb.r, rgb.g), max(rgb.b, float(0.001))))
+      const og = outsideGround
+      const groundHue = og.div(max(max(og.r, og.g), max(og.b, float(0.001))))
+      // First bounce off the sunlit ground outside, then off this rock (light.caveBounceGround).
+      const hue = mix(rockHue, groundHue, groundShare)
       const floorWeight = normalGeometry.y.mul(0.7).add(0.3).clamp(0.15, 1)
       out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(1 / Math.PI)))
     })
     return out
   })(), vec3(0))
   applyCurve(material)
-  return { material, lavaGlow, clock, sunOnGround, dispose: () => material.dispose() }
+  return { material, lavaGlow, clock, sunOnGround, outsideGround, dispose: () => material.dispose() }
 }
 
 /** A geometry for the cave rock material from plain arrays. `fill` is the cavity fill, 0 where absent. */

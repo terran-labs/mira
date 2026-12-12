@@ -64,6 +64,7 @@ import { MarsRocks } from './MarsRocks'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { Volcanics } from './volcanics'
+import { groundColour } from '../../vehicles/effects/groundTone'
 
 /** A vehicle the seam can move: the game's Vehicle satisfies this. */
 export interface SeamVehicle {
@@ -267,6 +268,8 @@ export class ProceduralTerrain implements Terrain {
             const onGround = this.caveRock.sunOnGround.value
             if (this.sunLight && this.sunDirScratch.y > 0) onGround.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity * this.sunDirScratch.y)
             else onGround.setRGB(0, 0, 0)
+            const g = groundColour(this.data.settings.look, 'dust')
+            this.caveRock.outsideGround.value.set(g[0], g[1], g[2])
           }
         }
       }
