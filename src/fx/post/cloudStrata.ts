@@ -30,11 +30,12 @@
 import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
-  int, inverseSqrt, max, min, mix, renderGroup, rtt,
+  int, inverseSqrt, length, max, min, mix, renderGroup, rtt,
   screenCoordinate, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { shellDetail, thinShellIntersection } from './cloudHighLayers'
 import { cloudMarchJitter } from './cloudTemporal'
+import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from './cloudOrbit'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
 import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/terminatorNodes'
@@ -1179,6 +1180,10 @@ export function cloudVolumeStrata(
       const direction = camera.camWorld.mul(vec4(view.mul(invViewLen), 0)).xyz.toVar()
       const stop0 = min(viewLen, 10000).toVar()
       const stop = stop0.toVar()
+      const deckTop = deckLow.add(deckSpan).toVar()
+      const orbitBlend = cloudOrbitBlend(origin.y, deckTop, invR).toVar()
+      const deckStop = cloudDeckRayLimit(viewLen, origin.y, deckTop, invR).toVar()
+      const deckVisibility = float(1).toVar()
       const relSq = float(1).toVar(), b = float(0).toVar()
       If(invR.greaterThan(0), () => {
         const relY = origin.y.add(radius).toVar()
@@ -1188,7 +1193,13 @@ export function cloudVolumeStrata(
         // Compute planet body occlusion once (only downward rays can hit the planet) and reuse across shells.
         If(direction.y.lessThan(0), () => {
           const planet = sphereHitsFrom(bVal, rSq, radius).toVar()
-          If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { stop.assign(min(stop0, planet.x)) })
+          If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => {
+            stop.assign(min(stop0, planet.x))
+            deckStop.assign(min(deckStop, planet.x))
+          })
+          If(orbitBlend.greaterThan(0), () => {
+            deckVisibility.assign(cloudLimbVisibility(orbitBlend, relY.mul(invR), length(direction.xz)))
+          })
         })
       })
       const start = float(0).toVar(), end = float(0).toVar()
@@ -1198,11 +1209,11 @@ export function cloudVolumeStrata(
       const maxReachY = origin.y.add(stop).toVar()
       // A stretch of clear air inside the march's range that the steps skip: where it starts, how long it is.
       const gapStart = float(1e9).toVar(), gap = float(0).toVar()
-      if (!inlineDeck) If(cover.greaterThan(0.001).and(maxReachY.greaterThan(deckLow)), () => {
+      if (!inlineDeck) If(cover.greaterThan(0.001).and(deckVisibility.greaterThan(0)).and(origin.y.add(deckStop).greaterThan(deckLow)), () => {
         If(invR.greaterThan(0), () => {
-          const outer = sphereHitsFrom(b, relSq, radius.add(deckLow).add(deckSpan)).toVar()
+          const outer = sphereHitsFrom(b, relSq, radius.add(deckTop)).toVar()
           const s0 = max(0, outer.x).toVar()
-          const e0 = min(stop, outer.y).toVar()
+          const e0 = min(deckStop, outer.y).toVar()
           start.assign(s0); end.assign(e0)
           // Starting below the layer: skip the empty distance to its inner boundary.
           If(origin.y.lessThan(deckLow), () => {
@@ -1223,9 +1234,9 @@ export function cloudVolumeStrata(
             const invDirY = float(1).div(direction.y).toVar()
             const a = deckLow.sub(origin.y).mul(invDirY).toVar()
             const bHit = deckLow.add(deckSpan).sub(origin.y).mul(invDirY).toVar()
-            start.assign(max(0, min(a, bHit))); end.assign(min(stop, max(a, bHit)))
+            start.assign(max(0, min(a, bHit))); end.assign(min(deckStop, max(a, bHit)))
           }).Else(() => {
-            If(origin.y.greaterThanEqual(deckLow).and(origin.y.lessThanEqual(deckLow.add(deckSpan))), () => { end.assign(stop) })
+            If(origin.y.greaterThanEqual(deckLow).and(origin.y.lessThanEqual(deckLow.add(deckSpan))), () => { end.assign(deckStop) })
           })
         })
       })
@@ -1282,6 +1293,8 @@ export function cloudVolumeStrata(
         const runDeck = () => {
         if (inlineDeck) behind(inlineDeck)
         else If(deckHits, () => {
+          const frontRadiance = radiance.toVar()
+          const frontTransmission = transmission.toVar()
           const step = end.sub(start).sub(gap).mul(invMarchStepsU).toVar()
           const jitter = select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset())
           // The light of the place the ray enters the deck (sky.orbitalTerminator); off, the camera's as it was.
@@ -1444,6 +1457,12 @@ export function cloudVolumeStrata(
               radiance.addAssign(shaded.mul(alpha).mul(transmission))
               transmission.mulAssign(float(1).sub(alpha))
             })
+          })
+          // Apply the limb weight to the deck's premultiplied contribution, including transmission.
+          // The thin layers already composited in front of it keep their own opacity and light.
+          If(deckVisibility.lessThan(1), () => {
+            radiance.assign(mix(frontRadiance, radiance, deckVisibility))
+            transmission.assign(mix(frontTransmission, transmission, deckVisibility))
           })
         })
         }
