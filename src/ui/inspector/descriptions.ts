@@ -6,6 +6,9 @@
 export const DESCRIPTIONS: Record<string, string> = {
   'net.shareLocation': 'Other players see your state or region and country, never closer. Off, they see only your kind of device.',
   'help.tips': 'Short tips right of the minimap for the vehicle you are in. Each goes once you have used its keys, and this device remembers. Show tips again brings them all back.',
+  'camera.rideCentreClear': 'In ride view, how see-through your own vehicle is where it sits in the middle of the picture, so you can see the road ahead through it. It eases to the edge setting toward the sides.',
+  'camera.rideEdgeClear': 'In ride view, how see-through your own vehicle is at the edges of the picture. Keep it low to see the vehicle around you while the middle stays clear.',
+  'camera.rideVehicleVisibility': 'How much of your own vehicle shows in ride view. Lower it and the body fades evenly; below 50% a thin outline of its edges takes over; at 0 it is gone. Each vehicle remembers its own value.',
   'world.seed': 'The number the whole planet grows from. The same seed and settings always make the same world, on every device.',
   'world.gravity': 'How hard the planet pulls. Lower it and vehicles float over jumps; raise it and they hug the ground.',
   'world.lavaAltitude': 'How high the sea stands. Raise it and the coast floods; lower it and more land appears.',
