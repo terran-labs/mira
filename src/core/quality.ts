@@ -1577,7 +1577,7 @@ export class QualityController implements QualitySource {
   manualChange: (level: QualityLevel, apply: () => void) => void = (_level, apply) => apply()
   /** Checks whether applying current post settings (or the level's start rung when shedOverride=0) requires building cold shaders. */
   needsPostWarm: (shedOverride?: number) => boolean = () => false
-  /** Covers cold post/auto changes behind the transition veil; defaults to immediate execution. */
+  /** Covers cold graphics settings behind the transition veil; defaults to immediate execution. */
   preparePostChange: (label: string, apply: () => void) => void = (_label, apply) => apply()
 
   /** The player chooses a level: its whole preset applies and every override is cleared. */
@@ -1650,6 +1650,12 @@ export class QualityController implements QualitySource {
     for (const id of ids) { const value = id in this.overrides ? this.overrides[id] : preset[id]; if (value !== undefined) this.write(id, value) }
     this.publishQuality()
   }
+  private coverShadingChange(previous: number) {
+    if (Math.round(previous) === Math.round(vehicleShading.value)) return
+    // Showroom already follows the registry synchronously. Cover the next draw now.
+    // Queued preparation must use the latest materials, never replay an earlier edit.
+    this.preparePostChange('Updating vehicle shading', () => {})
+  }
   /** Hand one parameter back to the level. */
   clearOverride(id: string) {
     if (!(id in this.overrides)) return
@@ -1663,13 +1669,17 @@ export class QualityController implements QualitySource {
     }
     delete this.overrides[id]
     const value = presetFor(this.governor.level)[id]
+    const previous = vehicleShading.value
     if (value !== undefined) this.write(id, value)
+    if (id === vehicleShading.def.id) this.coverShadingChange(previous)
     this.publishQuality()
   }
   clearOverrides() {
+    const previous = vehicleShading.value
     for (const id of Object.keys(this.overrides)) this.appliedIds.delete(id)
     this.overrides = {}
     this.apply()
+    this.coverShadingChange(previous)
   }
   /** A covered moment outside the lobby and menus, such as a respawn: a pending level climb may build its shaders now. */
   noteCovered() { const change = this.governor.applyPendingClimb(); if (change) { this.lastReason = change.reason; this.apply('governor', true) } }
@@ -1764,8 +1774,16 @@ export class QualityController implements QualitySource {
     window.addEventListener('keydown', this.onKey)
     document.addEventListener('visibilitychange', this.onVisibility)
     window.addEventListener('mira:gamemode', this.onGameMode)
+    // The registry reports only the new value. Track preset and pin writes too,
+    // but leave their preparation to the path that made the change.
+    let lastShading = vehicleShading.value
     this.unsubscribe = params.onChange((id, value, source) => {
       if(params.get(id)?.def.scope==='world'){this.history.resetEvidence();this.publishPerformance()}
+      if (id === vehicleShading.def.id) {
+        const previous = lastShading
+        lastShading = vehicleShading.value
+        if (!this.writing && source === 'local') this.coverShadingChange(previous)
+      }
       if (this.writing) return
       if (legacyTerrainPreset(id)) {
         this.write(id, params.get(id)!.def.default)
