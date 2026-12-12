@@ -84,15 +84,17 @@ export const microDisplacementScale = defineParam<number>({
  * it (src/world/terrain/limbEase.ts), and everything standing on the land with it (curve.ts). Drawn only:
  * physics is untouched. Exactly 0 below an altitude
  * derived from the tile, the radius and the highest relief, so nothing changes on or near the ground.
- * In beta for the owner's look; production keeps the shipped outline.
+ * The owner, 12 December 2026, on 1: "rounding it too much ... split the difference between on and off
+ * or make this adjustable". Beta starts at 0.5; production keeps the shipped outline (0). The shadow
+ * lowering in the sky's shafts and the fog follows the same strength (curve.ts limbEasedHeight).
  */
 export const terrainLimbEase = defineParam<number>({
-  id: 'terrain.limbEase', label: 'Planet outline: ease land at the limb', group: 'Terrain', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+  id: 'terrain.limbEase', label: 'Planet outline from above: rounding (0 off, 1 full)', group: 'Terrain', scope: 'client',
+  default: 0, betaDefault: 0.5, min: 0, max: 1, step: 0.05,
 })
 /** How far before the limb (degrees round the planet) the ease begins. 60 cleared Desert 2's crag ring in the #607 sweep (25, 45 and a grazing band did not). */
 export const terrainLimbEaseStart = defineParam<number>({
-  id: 'terrain.limbEaseStart', label: 'Planet outline: ease starts this far before the limb (degrees)', group: 'Terrain', scope: 'client',
+  id: 'terrain.limbEaseStart', label: 'Planet outline from above: how far in from the edge rounding begins (degrees)', group: 'Terrain', scope: 'client',
   default: 60, min: 2, max: 80, step: 1,
 })
 

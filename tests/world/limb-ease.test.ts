@@ -57,6 +57,13 @@ describe('limb ease (#607)', () => {
     expect(limbWeight(e, (e.from + e.to) / 2)).toBeCloseTo(0.5, 6)
   })
 
+  it('scales with the strength setting, so 0.5 is half of 1 everywhere (the owner, 12 December 2026)', () => {
+    for (const h of [700, 2000, 4000]) {
+      const full = at(h, { strength: 1 }), half = at(h, { strength: 0.5 })
+      for (const d of [500, 752, 900, 1024]) expect(limbWeight(half, d / R)).toBeCloseTo(limbWeight(full, d / R) / 2, 9)
+    }
+  })
+
   it('eases only what stands above the sphere, and meets it at 0', () => {
     expect(easedHeight(100, 0)).toBe(100)
     expect(easedHeight(100, 1)).toBe(0)
