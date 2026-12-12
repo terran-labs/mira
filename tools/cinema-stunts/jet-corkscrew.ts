@@ -58,12 +58,38 @@ const altAt = (t: number) => {
   }
   return descentStart.y - (descentStart.y - rollAlt) * smooth((t - descentFrom) / (T.roll - descentFrom))
 }
+// --rollKeys "film:deg,...": the bank angle through these keys (film times under --G), joined by a
+// monotone cubic so the rate never stops between keys: a slow bank that grows into the half roll. From
+// the first key the roll follows it in place of the coordinated bank and the eased half roll.
+const pchip = (ks: [number, number][]) => {
+  const n = ks.length, h = ks.slice(1).map((k, i) => k[0] - ks[i][0]), dl = ks.slice(1).map((k, i) => (k[1] - ks[i][1]) / h[i])
+  const m = ks.map((_, i) => (i === 0 || i === n - 1 ? 0 : dl[i - 1] * dl[i] <= 0 ? 0 : (3 * (h[i - 1] + h[i])) / ((2 * h[i] + h[i - 1]) / dl[i - 1] + (h[i] + 2 * h[i - 1]) / dl[i])))
+  return (t: number) => {
+    if (t <= ks[0][0]) return ks[0][1]
+    if (t >= ks[n - 1][0]) return ks[n - 1][1]
+    let i = 0; while (t > ks[i + 1][0]) i++
+    const u = (t - ks[i][0]) / h[i], u2 = u * u, u3 = u2 * u
+    return (2 * u3 - 3 * u2 + 1) * ks[i][1] + (u3 - 2 * u2 + u) * h[i] * m[i] + (-2 * u3 + 3 * u2) * ks[i + 1][1] + (u3 - u2) * h[i] * m[i + 1]
+  }
+}
+const rollKeys = opt.rollKeys && GB ? String(opt.rollKeys).split(',').map(k => { const [f, a] = k.split(':').map(Number); return [GB.g(f), a] as [number, number] }) : null
+const rollAt = rollKeys ? pchip(rollKeys) : null
+// --altToPull: with --altKeys, the wanted height follows them until the pull (no rollAlt to pullAlt ease).
+const altToPull = Boolean(opt.altToPull) && !!altKeys
+// --endY y: score the dive's end height against y (world metres), in place of the lowest start height.
+const endY = opt.endY !== undefined ? Number(opt.endY) : null
+// --bankTurn: from the pull, steer onto the target by banking (see fly), in place of the corkscrew.
+const bankTurn = Boolean(opt.bankTurn)
+const lineOff = Number(opt.lineOffset ?? 0)
+// --afterZ z: after the throttle step (full for --flame s), ease to this steady throttle and hold it to
+// the pull, in place of the distance tracking (whose corrections show as the flame swelling and dying).
+const afterZ = opt.afterZ !== undefined ? Number(opt.afterZ) : null
 function fly(start: { x: number; y: number; z: number }, speed: number) {
   descentStart = { y: start.y }
   const q = new THREE.Quaternion(), F = new THREE.Vector3(), R = new THREE.Vector3(), U = new THREE.Vector3(), Dv = new THREE.Vector3(), E = new THREE.Vector3(), W = new THREE.Vector3()
-  let prevPhi = 0, phiU = 0, prevPitchErr = 0, prevYawErr = 0, corkFrom = -1
+  let zAtPull = 1, prevPhi = 0, phiU = 0, prevPitchErr = 0, prevYawErr = 0, corkFrom = -1
   const rec: { t: number; x: number; y: number; z: number; w: number; brakes: boolean }[] = []
-  const att: { t: number; pitch: number; rollRate: number; alt: number; agl: number; aim: number }[] = []
+  const att: { t: number; pitch: number; roll: number; rollRate: number; alt: number; agl: number; aim: number; x: number; z: number; speed: number; z_: number }[] = []
   const spec: RunSpec = {
     kind: 'jet', start: { x: start.x, z: start.z, heading: h }, startY: start.y, settle: 1, fps: 50,
     place: { at: [start.x, start.y, start.z], headingDeg, speed }, axes: [], input: [{ at: 0.05, code: 'Space', down: true }, { at: 0.15, code: 'Space', down: false }],
@@ -84,7 +110,9 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
     const phi = Math.atan2(-R.y, U.y); let dphi = phi - prevPhi; dphi -= Math.round(dphi / (2 * Math.PI)) * 2 * Math.PI; phiU += dphi; prevPhi = phi
     const toT = Dv.set(target[0] - pos.x, target[1] - pos.y, target[2] - pos.z).normalize().clone()
     // Where the nose should point: on course and level, then from the pull, eased onto the target.
-    const lat = (pos.x - target[0]) * -u.z + (pos.z - target[2]) * u.x
+    // --lineOffset m: before the pull the course is this far to the left of the line through the target
+    // (+ is left of the heading), so a known drift in the slow roll ends near the line.
+    const lat = (pos.x - target[0]) * -u.z + (pos.z - target[2]) * u.x - (t < T.pull ? lineOff : 0)
     const corr = Math.max(-0.25, Math.min(0.25, lat * 0.004))
     // Before the roll: a gentle descent along an eased altitude profile (y0 down to --rollAlt by the roll),
     // flown as a small, steady flight-path angle; after it, level (inverted) until the pull.
@@ -94,7 +122,7 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
       const vNow = Math.max(30, Math.hypot(v.body.linvel().x, v.body.linvel().z))
       const slope = (altAt(t + 0.1) - altAt(t - 0.1)) / 0.2
       gamma = Math.max(-Number(opt.maxSink ?? 0.35), Math.min(0.15, (slope + (altT - pos.y) * 0.4) / vNow))
-      if (t >= T.roll) {
+      if (t >= T.roll && !altToPull) {
         // The wanted height eases from rollAlt to pullAlt between the roll's end and the pull.
         const e = smooth((t - T.roll - T.rollTime) / Math.max(0.1, T.pull - T.roll - T.rollTime))
         const wantY = rollAlt + (pullAlt - rollAlt) * e, wantY2 = rollAlt + (pullAlt - rollAlt) * smooth((t + 0.2 - T.roll - T.rollTime) / Math.max(0.1, T.pull - T.roll - T.rollTime))
@@ -110,13 +138,25 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
     const pitchErr = E.dot(R), yawErr = E.dot(U)
     const qd = (pitchErr - prevPitchErr) * 50; prevPitchErr = pitchErr
     st.y = Math.max(-1, Math.min(1, -(pitchErr * 3 + qd * 0.25)))
+    // In the keyed roll, near knife edge a pull only turns the jet; the stick eases off there (by the
+    // cosine of the bank, --kneeFloor at least) and the nose drops by itself: the slow bank down.
+    if (rollKeys && t >= rollKeys[0][0] && t < T.pull) st.y *= Math.max(Number(opt.kneeFloor ?? 0.15), Math.abs(Math.cos(phiU)))
     // Roll: a small coordinated bank to hold the course before the roll; the half roll eased to inverted;
     // in the dive, a slow constant rate eased in (once the nose is near the target).
     let x = 0
-    if (t < T.roll) x = Math.max(-1, Math.min(1, (Math.max(-0.3, Math.min(0.3, -yawErr * 3)) - phiU) * 1.6 - dphi * 50 * 0.12))
-    else if (t < T.pull + T.pullTime * 0.7) {
+    if (rollAt && rollKeys && t >= rollKeys[0][0] && t < (bankTurn ? T.pull : T.pull + T.pullTime * 0.7)) {
+      const phiT = rollAt(t) * D2R, rateT = (rollAt(t + 0.05) - rollAt(t - 0.05)) / 0.1 * D2R
+      x = Math.max(-1, Math.min(1, (phiT - phiU) * 1.6 - (dphi * 50 - rateT) * 0.12 + rateT * 0.15))
+    } else if (t < T.roll || (rollKeys && t < rollKeys[0][0])) x = Math.max(-1, Math.min(1, (Math.max(-0.3, Math.min(0.3, -yawErr * 3)) - phiU) * 1.6 - dphi * 50 * 0.12))
+    else if (t < (bankTurn ? T.pull : T.pull + T.pullTime * 0.7)) {
       const phiT = Math.PI * smooth((t - T.roll) / T.rollTime)
       x = Math.max(-1, Math.min(1, (phiT - phiU) * 1.6 - (dphi * 50 - Math.PI / T.rollTime * (t < T.roll + T.rollTime ? 1.5 : 0)) * 0.12))
+    } else if (bankTurn && t >= T.pull) {
+      // Bank to turn: roll the target into the plane the stick pulls in (toward the canopy), eased in
+      // by how far off the nose it is, so a lateral miss is flown out rather than left to the rudder.
+      const tr = toT.dot(R), tu = toT.dot(U), off = Math.acos(Math.max(-1, Math.min(1, F.dot(toT))))
+      const want = Math.atan2(tr, Math.max(1e-3, tu)) * smooth((off / D2R - 1.5) / 6) * smooth((t - T.pull) / 0.8)
+      x = Math.max(-1, Math.min(1, want * Number(opt.bankGain ?? 1.2) - rollRate * D2R * 0.25))
     } else {
       if (corkFrom < 0) corkFrom = t
       const rate = rateDeg * smooth((t - corkFrom) / 0.8)
@@ -125,10 +165,13 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
     st.x = x
     // Rudder on the yaw error in the dive (keeps the nose on the target as it rolls).
     const yd = (yawErr - prevYawErr) * 50; prevYawErr = yawErr
-    st.w = t >= T.pull ? Math.max(-1, Math.min(1, -(yawErr * 3 + yd * 0.2))) : 0
+    // With --rollKeys the rudder also holds the course through the slow roll, where the bank would turn it.
+    const keyedRoll = !!rollKeys && t >= rollKeys[0][0] && t < T.pull, yg = keyedRoll ? Number(opt.rollRudder ?? 10) : 3
+    // In the keyed roll the roll input's own coordinated-turn yaw (jet.turnYaw) is fed forward against.
+    st.w = t >= T.pull || keyedRoll ? Math.max(-1, Math.min(1, -(yawErr * yg + yd * 0.2 * yg / 3) + (keyedRoll ? x * Number(opt.rollFeed ?? 0) : 0))) : 0
     st.z = t < T.throttle ? cruise : cruise + (1 - cruise) * smooth((t - T.throttle) / 0.6)
-    if (diveZ !== null && t >= T.pull) st.z = 1 + (diveZ - 1) * smooth((t - T.pull) / 0.6)
-    if (remain && t >= T.throttle + flame && t < T.pull) {
+    if (afterZ !== null && t >= T.throttle + flame && t < T.pull) st.z = 1 + (afterZ - 1) * smooth((t - T.throttle - flame) / 1.0)
+    if (remain && afterZ === null && t >= T.throttle + flame && t < T.pull) {
       const kt = remainTimes(), tt = Math.min(T.end, t + 0.5)
       let i = 0; while (i < kt.length - 2 && tt > kt[i + 1]) i++
       const want = remain[i] + (remain[i + 1] - remain[i]) * Math.max(0, Math.min(1, (tt - kt[i]) / (kt[i + 1] - kt[i])))
@@ -145,11 +188,15 @@ function fly(start: { x: number; y: number; z: number }, speed: number) {
       const blend = smooth((t - T.throttle - flame) / 1.0)
       st.z = st.z * (1 - blend) + Math.max(0.15, Math.min(1, 0.55 + (want - along) * 0.04)) * blend
     }
+    // The dive throttle eases from whatever the throttle was at the pull (after the distance tracking).
+    if (diveZ !== null && t < T.pull) zAtPull = st.z
+    if (diveZ !== null && t >= T.pull) st.z = zAtPull + (diveZ - zAtPull) * smooth((t - T.pull) / Number(opt.diveZTime ?? 0.6))
     st.brakes = brakeDive && t >= T.pull + T.pullTime
     hold = { x: st.x, y: st.y, z: st.z, w: st.w, brakes: st.brakes }
     rec.push({ t: frame / 50, x: st.x, y: st.y, z: st.z, w: st.w, brakes: st.brakes })
     const ground = w.ground(pos.x, pos.z)
-    att.push({ t, pitch: Math.asin(Math.max(-1, Math.min(1, F.y))) / D2R, rollRate, alt: pos.y, agl: pos.y - ground, aim: Math.acos(Math.max(-1, Math.min(1, F.dot(toT)))) / D2R })
+    const lvv = v.body.linvel()
+    att.push({ t, pitch: Math.asin(Math.max(-1, Math.min(1, F.y))) / D2R, roll: phiU / D2R, rollRate, alt: pos.y, agl: pos.y - ground, aim: Math.acos(Math.max(-1, Math.min(1, F.dot(toT)))) / D2R, x: pos.x, z: pos.z, speed: Math.hypot(lvv.x, lvv.y, lvv.z), z_: st.z })
   })
   return { samples, rec, att, spec }
 }
@@ -173,7 +220,7 @@ function judge(f: ReturnType<typeof fly>) {
   const at = (tt: number) => f.att.reduce((b, a) => (Math.abs(a.t - tt) < Math.abs(b.t - tt) ? a : b), f.att[0])
   return {
     altAtRoll: +at(T.roll).alt.toFixed(0), altAtPull: +at(T.pull).alt.toFixed(0), maxAlt: +Math.max(...f.att.map(a => a.alt)).toFixed(0),
-    endAgl: +endA.agl.toFixed(0), minAgl: +Math.min(...f.att.filter(a => a.t > 1).map(a => a.agl)).toFixed(0), endPitch: +endA.pitch.toFixed(0), endAim: +endA.aim.toFixed(1),
+    endAgl: +endA.agl.toFixed(0), endY: +endA.alt.toFixed(0), minAgl: +Math.min(...f.att.filter(a => a.t > 1).map(a => a.agl)).toFixed(0), endPitch: +endA.pitch.toFixed(0), endAim: +endA.aim.toFixed(1),
     diveMeanPitch: +(dive.reduce((s, a) => s + a.pitch, 0) / Math.max(1, dive.length)).toFixed(0), diveMaxAim: +Math.max(...dive.map(a => a.aim)).toFixed(1),
     rollRate: rates.length ? [+Math.min(...rates).toFixed(0), +Math.max(...rates).toFixed(0)] : null, reversals: rates.filter(r => r < 0).length,
     endSpeed: +Math.hypot(f.samples[f.samples.length - 1].vx, f.samples[f.samples.length - 1].vy, f.samples[f.samples.length - 1].vz).toFixed(0),
@@ -188,20 +235,22 @@ let best = null as Found | null
 for (let y0 = Number(opt.y ?? opt.yFrom ?? 380); y0 <= Number(opt.y ?? opt.yTo ?? 800); y0 += 20) {
   let bestD = null as Found | null
   for (const sp of speeds) for (let dist = Number(opt.distFrom ?? 700); dist <= Number(opt.distTo ?? 2200); dist += Number(opt.distStep ?? 25)) {
-    const s = { x: target[0] - u.x * dist, y: y0, z: target[2] - u.z * dist }
+    const s = { x: target[0] - u.x * dist - u.z * lineOff, y: y0, z: target[2] - u.z * dist + u.x * lineOff }
     const f = fly(s, sp), j = judge(f)
     if (j.minAgl < 20) continue
     const te = trackErr(f, s)
-    const sc = (jj: typeof j, e: number) => jj.endAim + jj.diveMaxAim * 0.3 + Math.max(0, jj.endPitch + 70) * 2 + Math.max(0, aglEnd - jj.endAgl) * 0.5 + e * 0.5
+    const sc = (jj: typeof j, e: number) => jj.endAim + jj.diveMaxAim * 0.3 + Math.max(0, jj.endPitch + 70) * 2 + (endY !== null ? Math.abs(jj.endY - endY) * 0.5 : Math.max(0, aglEnd - jj.endAgl) * 0.5) + e * 0.5
     if (!bestD || sc(j, te) < sc(bestD.j, trackErr(bestD.f, { x: target[0] - u.x * bestD.dist, z: target[2] - u.z * bestD.dist }))) bestD = { y0, dist, speed: sp, f, j }
   }
   if (bestD) console.error(`start ${y0} m: best distance ${bestD.dist} m, end ${bestD.j.endAgl} m over ground, aim ${bestD.j.endAim} deg, pitch ${bestD.j.endPitch}, roll rate ${JSON.stringify(bestD.j.rollRate)}`)
-  if (bestD && bestD.j.endAgl >= aglEnd && bestD.j.endAim < 12 && bestD.j.endPitch <= -65) { best = bestD; break }
+  if (bestD && endY === null && bestD.j.endAgl >= aglEnd && bestD.j.endAim < 12 && bestD.j.endPitch <= -65) { best = bestD; break }
   if (opt.y !== undefined && bestD) { best = bestD; console.error('  (fixed start height: reporting the best even if it misses a criterion)'); break }
 }
 if (!best) { console.log(JSON.stringify({ error: 'no start height in range clears with the margin' })); process.exit(1) }
 speed = best.speed
-const axes = bake(best.f.rec)
+// --bakeTol: the bake's tolerance on a command (default 0.004); smaller keeps more keys and an
+// open-loop replay that strays less from the flight it was baked from.
+const axes = bake(best.f.rec, Number(opt.bakeTol ?? 0.004))
 {
   // Check the bake: the eased keys against the recorded commands at every step.
   // @ts-expect-error: untyped .mjs
@@ -217,9 +266,10 @@ const trace = best.f.att.filter(a => a.t >= T.roll - 0.01 && Math.abs(a.t * 4 - 
 const last = replay[replay.length - 1]
 const out = {
   fragment: { channel: w.spec.channel, world: { planet: w.spec.kind, seed: w.spec.seed, vehicle: 'jet', params: { 'bots.count': 0, ...w.spec.params } }, lead: Number(opt.lead ?? 2.33),
-    input, axes, bots: { bots: 0, player: true, end: 0.5, cues: [{ t: 0, bot: 'player', place: { at: [+(target[0] - u.x * best.dist).toFixed(1), best.y0, +(target[2] - u.z * best.dist).toFixed(1)], heading: headingDeg, speed } }] } },
+    input, axes, bots: { bots: 0, player: true, end: 0.5, cues: [{ t: 0, bot: 'player', place: { at: [+(target[0] - u.x * best.dist - u.z * lineOff).toFixed(1), best.y0, +(target[2] - u.z * best.dist + u.x * lineOff).toFixed(1)], heading: headingDeg, speed } }] } },
   report: { startHeight: best.y0, startDistance: best.dist, placeSpeed: best.speed, remainAt: remain ? (() => { const at = (tt: number) => replay.reduce((b, x) => (Math.abs(x.t - tt) < Math.abs(b.t - tt) ? x : b), replay[0]); return remainTimes().map((tt, i) => ({ game: +tt.toFixed(3), remain: +((target[0] - at(tt).x) * u.x + (target[2] - at(tt).z) * u.z).toFixed(1), want: remain[i], speed: +Math.hypot(at(tt).vx, at(tt).vy, at(tt).vz).toFixed(1), alt: +at(tt).y.toFixed(0) })) })() : null,
-    trackAt: trackD ? (() => { const st0 = { x: target[0] - u.x * best!.dist, z: target[2] - u.z * best!.dist }, at = (tt: number) => replay.reduce((b, x) => (Math.abs(x.t - tt) < Math.abs(b.t - tt) ? x : b), replay[0]); return [T.throttle, T.roll, T.pull, T.end].map((tt, i) => ({ game: +tt.toFixed(3), along: +((at(tt).x - st0.x) * u.x + (at(tt).z - st0.z) * u.z).toFixed(1), want: trackD[i], speed: +Math.hypot(at(tt).vx, at(tt).vy, at(tt).vz).toFixed(1) })) })() : null, judged: best.j, bakedEnd: { x: +last.x.toFixed(0), y: +last.y.toFixed(0), z: +last.z.toFixed(0), agl: +(last.y - w.ground(last.x, last.z)).toFixed(0) }, trace,
+    trackAt: trackD ? (() => { const st0 = { x: target[0] - u.x * best!.dist, z: target[2] - u.z * best!.dist }, at = (tt: number) => replay.reduce((b, x) => (Math.abs(x.t - tt) < Math.abs(b.t - tt) ? x : b), replay[0]); return [T.throttle, T.roll, T.pull, T.end].map((tt, i) => ({ game: +tt.toFixed(3), along: +((at(tt).x - st0.x) * u.x + (at(tt).z - st0.z) * u.z).toFixed(1), want: trackD[i], speed: +Math.hypot(at(tt).vx, at(tt).vy, at(tt).vz).toFixed(1) })) })() : null, judged: best.j, bakedEnd: { x: +last.x.toFixed(0), y: +last.y.toFixed(0), z: +last.z.toFixed(0), agl: +(last.y - w.ground(last.x, last.z)).toFixed(0), keys: axes.length, pathAimDeg: +(Math.acos(Math.max(-1, Math.min(1, ((target[0] - last.x) * last.vx + (target[1] - last.y) * last.vy + (target[2] - last.z) * last.vz) / (Math.hypot(target[0] - last.x, target[1] - last.y, target[2] - last.z) * Math.hypot(last.vx, last.vy, last.vz))))) / D2R).toFixed(1) }, trace,
+    path: best.f.att.filter(a => Math.abs(a.t * 2 - Math.round(a.t * 2)) < 0.011).map(a => ({ t: +a.t.toFixed(1), x: +a.x.toFixed(0), y: +a.alt.toFixed(0), z: +a.z.toFixed(0), speed: +a.speed.toFixed(1), pitch: +a.pitch.toFixed(0), roll: +a.roll.toFixed(0), throttle: +a.z_.toFixed(2), aim: +a.aim.toFixed(1) })),
     notes: `times in game seconds; roll clockwise from behind = +x (D key); corkscrew ${rateDeg} deg/s eased in` },
 }
 console.log(JSON.stringify(out.report, null, 1))

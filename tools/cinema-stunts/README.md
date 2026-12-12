@@ -75,3 +75,24 @@ Helpers:
   compare with a capture's `--trace 0` line.
 - `seedscan.ts <kinds> <from> <to>` lists the seeds where the scout's `mushroom` query finds a
   launch.
+
+## The cold-open jet (`jet-corkscrew.ts`)
+
+A closed-loop pilot flies the cold open on the song's beats under a clock ramp (`--G`), and the
+result is baked to axis keys. Options for a slow, long manoeuvre (added for the 18Z re-solve, issue 589):
+
+- `--rollKeys "film:deg,..."`: the bank through keyed angles, joined by a monotone cubic, so a slow
+  bank grows into the half roll without the rate stopping at a key. Near knife edge the stick eases
+  off (`--kneeFloor`, default 0.15) so the nose drops instead of the lift turning the jet.
+- `--altToPull`: with `--altKeys`, the wanted height follows the keys right up to the pull.
+- `--afterZ z`: after the throttle step (full for `--flame` s), a steady throttle to the pull, in place
+  of the distance tracking, whose corrections show as the flame swelling and dying.
+- `--lineOffset m`: fly the approach this far left of the line through the target, so a known drift
+  in the roll ends near the line.
+- `--bankTurn`: from the pull, bank the target into the pull plane instead of the corkscrew roll.
+- `--endY y`: score the end height against `y`; `--diveZTime` eases the dive throttle from the pull's.
+- `--bakeTol`: the bake's tolerance; 0.001 keeps an open-loop replay within a metre of a long flight.
+
+The report's `path` lists the flight every half second, and `bakedEnd` gives the replay's end and its
+flight-path aim. `sun-beats.ts` prints the sun at the beats for a range of hours, and
+`tools/cinema-scout/approach-cover.ts` lists the local cloud cover along straight approaches to a target.
