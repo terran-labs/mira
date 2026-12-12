@@ -84,6 +84,23 @@ export class Input {
   readonly external: Partial<Omit<InputState, 'special' | 'zorb'>> = {}
   /** E/Q also drive vertical trim for the hovercraft's submarine mode. */
   hoverSubTrim = false
+  private strafeEnabled = false
+  /** The hovercraft uses these physical keys separately from gamepad yaw and throttle. */
+  get hoverStrafeEnabled(): boolean { return this.strafeEnabled }
+  set hoverStrafeEnabled(enabled: boolean) {
+    if (enabled === this.strafeEnabled) return
+    this.strafeEnabled = enabled
+    if (!enabled) return
+    this.throttleButtons.delete('KeyQ')
+    this.throttleButtons.delete('KeyE')
+    for (let i = this.throttlePresses.length - 1; i >= 0; i--) {
+      const { source } = this.throttlePresses[i]
+      if (source === 'KeyQ' || source === 'KeyE') this.throttlePresses.splice(i, 1)
+    }
+  }
+  get hoverStrafeAxis(): number {
+    return this.strafeEnabled && !this.hoverSubTrim ? Number(this.held('KeyE')) - Number(this.held('KeyQ')) : 0
+  }
   private readonly keys = new Set<string>()
   /** Set true by UI code (chat, text fields) to stop driving while typing. */
   private paused = false
@@ -191,8 +208,8 @@ export class Input {
         this.throttleEdge('driveKeys', 0, 'cancel', e.timeStamp)
       }
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.cancelThrottle()
-      if (e.code === 'KeyE' || e.code === 'KeyR') this.throttleDown(e.code, 1, e.timeStamp)
-      if (e.code === 'KeyQ' || e.code === 'KeyF') this.throttleDown(e.code, -1, e.timeStamp)
+      if (e.code === 'KeyR' || (e.code === 'KeyE' && !this.strafeEnabled)) this.throttleDown(e.code, 1, e.timeStamp)
+      if (e.code === 'KeyF' || (e.code === 'KeyQ' && !this.strafeEnabled)) this.throttleDown(e.code, -1, e.timeStamp)
       if (e.code === 'Space') {
         this.pressSpecial()
         e.preventDefault()

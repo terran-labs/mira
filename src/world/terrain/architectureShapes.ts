@@ -39,6 +39,15 @@ const UNIT_X: V3 = [1, 0, 0]
 const UNIT_Y: V3 = [0, 1, 0]
 const UNIT_Z: V3 = [0, 0, 1]
 
+// Caps are three adjacent pieces: right guard, the deck between the guard roots,
+// and left guard. A fan from the deck centre would cross the concave guard roots.
+const LAUNCH_CAP = [
+  [1, 2, 6], [2, 3, 4], [2, 4, 5], [2, 5, 6],
+  [0, 1, 6], [0, 6, 7], [0, 7, 8], [0, 8, 9], [0, 9, 10], [0, 10, 11],
+  [0, 11, 12], [0, 12, 13], [0, 13, 14],
+  [0, 14, 18], [18, 14, 15], [18, 15, 16], [18, 16, 17],
+] as const
+
 function rampHullProfile(halfW: number, thick: number): Profile {
   const ht = thick * 0.5
   const botW = Math.max(1.2, halfW - 0.65)
@@ -58,9 +67,30 @@ function rampHullProfile(halfW: number, thick: number): Profile {
   ]
 }
 
+/** Keep the guard crown within a tyre-climbable bank on either side of the deck. */
+function launchGuardSection(ground: GroundFn, sample: RampSample, halfW: number, ht: number, blend: number): Profile {
+  const shoulder = (x: number, rise: number): [number, number] => {
+    // Bury the leading section just beneath the sampled terrain to avoid a coplanar toe.
+    const toe = ground(x, sample.z) - 0.05
+    return [x, ht + (toe - sample.y) * (1 - blend) + rise * blend]
+  }
+  const right = shoulder(halfW + 1.6, 0)
+  const left = shoulder(-halfW - 1.6, 0)
+  const lane = halfW - 0.94
+  return [
+    [-halfW + 0.65, -ht], [halfW - 0.65, -ht],
+    [right[0], right[1] - ht], right,
+    shoulder(halfW + 0.92, 0.42), shoulder(halfW + 0.68, 0.42), [halfW, ht],
+    [halfW - 0.62, ht], [lane, ht], [lane / 2, ht], [0, ht], [-lane / 2, ht],
+    [-lane, ht], [-halfW + 0.62, ht], [-halfW, ht],
+    shoulder(-halfW - 0.68, 0.42), shoulder(-halfW - 0.92, 0.42), left,
+    [left[0], left[1] - ht],
+  ]
+}
+
 /**
  * Emit a chamfered, inlaid drivable ramp/bridge deck along `samples` (in local +Z order)
- * with exact flush cuboid colliders aligned to each segment's top surface and optional
+ * with fitted colliders aligned to each segment's top surface and optional
  * solid under-skirts / beveled curb rails.
  */
 function addRampDeck(
@@ -78,6 +108,7 @@ function addRampDeck(
     curbEndIdx?: number
     curbHeight?: number
     inlayGlow?: number
+    primaryLaunch?: boolean
   } = {},
 ): void {
   const profile = rampHullProfile(halfW, deckThick)
@@ -100,9 +131,38 @@ function addRampDeck(
     if (e === 5) return deckPaint
     return bodyPaint
   }
-  b.sweep(frames, profile, paint, { capStart: true, capEnd: true })
-  // Fitted hulls of the exact chamfered ramp hull profile share cross-section faces cleanly (#491).
-  b.hulls(frames, profile, -Infinity, 1)
+  if (opts.primaryLaunch) {
+    // Short segments follow the planet bend in the renderer. Preserve each original
+    // slope break, with closer samples on the buried approach where the guards meet soil.
+    const toe = samples[0], join = samples[1]
+    const deck = samples.flatMap((s, i) => {
+      const end = samples[i + 1]
+      if (!end) return [s]
+      const segments = Math.ceil((end.z - s.z) / (i === 0 ? 1 : 2.5))
+      return Array.from({ length: segments }, (_, j) => {
+        const t = j / segments
+        return { z: s.z + (end.z - s.z) * t, y: s.y + (end.y - s.y) * t }
+      })
+    })
+    const sections = deck.map(s => {
+      const t = Math.min(1, (s.z - toe.z) / (join.z - toe.z))
+      return launchGuardSection(ground, s, halfW, ht, t * t * (3 - 2 * t))
+    })
+    const deckFrames: Frame[] = deck.map(s => ({ o: [centerX, s.y - ht, s.z], u: UNIT_X, v: UNIT_Y }))
+    const first = b.idx.length
+    b.sweep(deckFrames, sections[0], e => {
+      if (e === 4 || e === 7 || e === 12 || e === 15) return inlayPaint
+      if (e >= 8 && e <= 11) return deckPaint
+      if (e === 6 || e === 13) return edgePaint
+      return e <= 0 ? bodyPaint : obsidianPaint
+    }, { capStart: true, capEnd: true, sectionAt: i => sections[i], capTriangles: LAUNCH_CAP })
+    // Weld the driving surface through the slope breaks and transverse banks. The wheels
+    // see the same triangles as the renderer, including the sloped edges and launch lip.
+    b.solidMesh(first)
+  } else {
+    b.sweep(frames, profile, paint, { capStart: true, capEnd: true })
+    b.hulls(frames, profile, -Infinity, 1)
+  }
 
   // Solid tapered structural foundation skirt rooted deeply underneath elevated segments.
   if (!opts.openUnder && samples.length >= 3) {
@@ -122,20 +182,22 @@ function addRampDeck(
       const midY = (topY + botY) * 0.5
       const hy = Math.max(0.4, (topY - botY) * 0.5)
       skirtFrames.push({
-        o: [centerX, midY, s.z],
+        // Keep the foundation cap behind the lip. Both caps previously occupied the
+        // same plane and overlapped through the lower part of the deck.
+        o: [centerX, midY, opts.primaryLaunch && i === hiIdx ? s.z - 0.8 : s.z],
         u: [Math.max(1.2, halfW - 1.1), 0, 0],
         v: [0, hy, 0],
       })
     }
     // A matte footing follows the cross slope and disappears into the soil at both edges.
-    const width = halfW + 0.8
-    const collar: Frame[] = []
-    for (let i = loIdx; i <= hiIdx; i++) {
-      const z = samples[i].z
-      const left = ground(centerX - width, z), right = ground(centerX + width, z)
-      collar.push({ o: [centerX, (left + right) / 2 - 0.2, z], u: [width, (right - left) / 2, 0], v: [0, 0.45, 0] })
-    }
-    if (collar.length >= 2) {
+    if (!opts.primaryLaunch) {
+      const width = halfW + 0.8
+      const collar: Frame[] = []
+      for (let i = loIdx; i <= hiIdx; i++) {
+        const z = samples[i].z
+        const left = ground(centerX - width, z), right = ground(centerX + width, z)
+        collar.push({ o: [centerX, (left + right) / 2 - 0.2, z], u: [width, (right - left) / 2, 0], v: [0, 0.45, 0] })
+      }
       const collarPaint: Paint = { c: mixc(C.rim, C.body, 0.45), gloss: 0.04 }
       b.sweep(collar, COLLAR_PROFILE, () => collarPaint, { smoothAlong: true, capStart: true, capEnd: true })
       // It stands up to half a metre proud beside the deck: solid where it is drawn (#484).
@@ -150,7 +212,7 @@ function addRampDeck(
   }
 
   // Low outward-beveled edge curbs keeping high-speed vehicles centered without narrowing the lane.
-  if (opts.curbs !== false) {
+  if (!opts.primaryLaunch && opts.curbs !== false) {
     const i0 = opts.curbStartIdx ?? 1
     const i1 = opts.curbEndIdx ?? samples.length - 1
     const ch = opts.curbHeight ?? 0.42
@@ -220,9 +282,7 @@ function buildLaunchRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: nu
   const { halfW, endZ, samples } = launchRampProfile(ground, next)
 
   addRampDeck(b, C, ground, samples, 0, halfW, 1.7, {
-    curbStartIdx: 1,
-    curbEndIdx: samples.length - 1,
-    curbHeight: 0.42,
+    primaryLaunch: true,
     inlayGlow: 0.78,
   })
 
@@ -230,12 +290,13 @@ function buildLaunchRamp(b: ShapeBuilder, C: Colours, ground: GroundFn, seed: nu
   const ribH = samples[samples.length - 1].y + (7.5 + (11.0 - 7.5) * next())
   const finBodyPaint: Paint = { c: C.body, gloss: 0.2, course: 1 }
   for (const side of [-1, 1]) {
-    addBeaconPylon(b, C, ground, side * (halfW + 2.05), endZ - 2.6, ribH, 1.35, 2.35, side < 0 ? 'right' : 'left')
+    addBeaconPylon(b, C, ground, side * (halfW + 3.6), endZ - 2.6, ribH, 1.35, 2.35, side < 0 ? 'right' : 'left')
     // Raked diagonal side fin bracing the high prow into the terrain
-    const finBot = anchorY(ground, side * (halfW + 1.4), endZ - 11, 2, 5)
+    const finX = side * (halfW + 2.65)
+    const finBot = anchorY(ground, finX, endZ - 11, 2, 5)
     const finPts: V3[] = [
-      [side * (halfW + 1.5), finBot, endZ - 11.5],
-      [side * (halfW + 1.5), samples[samples.length - 1].y - 1.2, endZ - 2.5],
+      [finX, finBot, endZ - 11.5],
+      [finX, samples[samples.length - 1].y - 1.2, endZ - 2.5],
     ]
     const finFrames = mitred(finPts, UNIT_X)
     b.sweep(finFrames, BAR_LAUNCH_FIN, (e, t) => (

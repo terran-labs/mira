@@ -103,7 +103,7 @@ interface Uniforms {
   flashStrength: N
 }
 
-interface ArrivalState {
+export interface ArrivalState {
   progress: number
   release: number
   strength: number
@@ -186,6 +186,19 @@ export class ArrivalMaterials {
     this.ghost.dispose()
   }
 }
+
+/** Copy a silhouette layout without owning the vehicle's geometry or instance buffers. */
+export function arrivalSilhouette(mesh: T.Mesh, material: T.Material): T.Mesh {
+  if (mesh instanceof T.InstancedMesh) {
+    const copy = new T.InstancedMesh(mesh.geometry, material, mesh.count)
+    copy.instanceMatrix = mesh.instanceMatrix
+    return copy
+  }
+  return new T.Mesh(mesh.geometry, material)
+}
+
+/** The local ride look can swap the draw material; scans still use the authored surface. */
+export const rideAuthoredMaterials = new WeakMap<T.Mesh, T.Material | T.Material[]>()
 
 function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false})
@@ -763,15 +776,11 @@ export class ArrivalLook {
           if (!part.visible) return
         }
       }
-      const material = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as T.Material | undefined
+      const authored = rideAuthoredMaterials.get(mesh) ?? mesh.material
+      const material = (Array.isArray(authored) ? authored[0] : authored) as T.Material | undefined
       if (!material || material.transparent) return
-      let ghost: T.Mesh
       const instanced = mesh as T.InstancedMesh
-      if (instanced.isInstancedMesh) {
-        const copy = new T.InstancedMesh(mesh.geometry, this.ghostMat, instanced.count)
-        copy.instanceMatrix = instanced.instanceMatrix
-        ghost = copy
-      } else ghost = new T.Mesh(mesh.geometry, this.ghostMat)
+      const ghost = arrivalSilhouette(mesh, this.ghostMat)
       ghost.userData.arrivalGhost = true
       ghost.userData.arrival = this.state
       ghost.renderOrder = 6

@@ -1,6 +1,8 @@
 import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { distantBuggyArm, distantBuggyBody, smoothBuggyWheel } from '../../src/vehicles/skins/buggyGeometry'
+import { buggyTreadExtent } from '../../src/vehicles/skins/buggyTread'
+import { WheelRenderSupport } from '../../src/vehicles/skins/wheelRenderSupport'
 
 function triangles(root: THREE.Object3D): number {
   let count = 0
@@ -9,6 +11,34 @@ function triangles(root: THREE.Object3D): number {
 }
 
 describe('generated buggy geometry', () => {
+  it('seats the scaled, steered tread on the support plane through its suspension joint', () => {
+    const root = new THREE.Object3D()
+    root.position.set(30, 8, -15)
+    root.rotation.set(.13, .48, -.1)
+    const normal = new THREE.Vector3(.32, .86, -.39).normalize()
+    const point = new THREE.Vector3(29.3, 7.3, -16.1)
+    const hub = new THREE.Vector3(-1.36, 0, -1.3)
+    const steer = .27, spin = .22, wide = 1.2, tall = 1.4
+    const support = new WheelRenderSupport()
+    support.setFrame(root)
+    expect(support.setPlane(point, normal)).toBe(true)
+    hub.y = support.height(hub, buggyTreadExtent(support.normal, steer, spin, tall, wide))
+
+    const wheel = smoothBuggyWheel().children[0] as THREE.Mesh
+    const vertices = wheel.geometry.attributes.position
+    const vertex = new THREE.Vector3()
+    const spinAxis = new THREE.Vector3(1, 0, 0)
+    const steerAxis = new THREE.Vector3(0, 1, 0)
+    let clearance = Infinity
+    for (let i = 0; i < vertices.count; i++) {
+      vertex.fromBufferAttribute(vertices, i).multiply(new THREE.Vector3(wide, tall, tall))
+        .applyAxisAngle(spinAxis, spin).applyAxisAngle(steerAxis, steer)
+        .add(hub).applyMatrix4(root.matrixWorld)
+      clearance = Math.min(clearance, vertex.sub(point).dot(normal))
+    }
+    expect(clearance).toBeCloseTo(0, 6)
+  })
+
   it('matches the approved tyre dimensions and budget, with outward tread normals', () => {
     const wheel = smoothBuggyWheel(), box = new THREE.Box3().setFromObject(wheel)
     expect(triangles(wheel)).toBe(320)

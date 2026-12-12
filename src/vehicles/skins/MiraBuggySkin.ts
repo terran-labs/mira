@@ -2,6 +2,7 @@ import { wingScan } from '../../../shared/previewParams'
 import { Fn, If, vec3 } from 'three/tsl'
 import { WingTipAnchors } from './wingTips'
 import { smoothBuggyWheel, distantBuggyBody, distantBuggyArm } from './buggyGeometry'
+import { BUGGY_TYRE_SEGMENTS } from './buggyTread'
 import {hotExposureNode} from './hotExposure'
 
 import {addStatorGlow,applyShowroom,markReducedShowroomDetail,setRole} from './showroom'
@@ -726,7 +727,7 @@ export class MiraBuggySkin implements BuggySkin {
     // Transparent canopy glass never casts opaque shadows (matches HoverBody and Tank).
     canopy.name = 'Canopy'
     this.object.add(canopy)
-    this.tyreBatch = new THREE.InstancedMesh(getSharedWheelGeometry(16), createWheelMaterial(), 4)
+    this.tyreBatch = new THREE.InstancedMesh(getSharedWheelGeometry(BUGGY_TYRE_SEGMENTS), createWheelMaterial(), 4)
     this.tyreBatch.name = 'Smooth tyres and chrome rings'
     this.tyreBatch.castShadow = this.tyreBatch.receiveShadow = true
     this.tyreBatch.frustumCulled = false
