@@ -391,17 +391,23 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
               const ang = atan(dirFlat.mul(t).div(py)).toVar() as N
               const xz = vec2(shadeU.z.add(shaftDirR.x.mul(ang)), shadeU.w.add(shaftDirR.y.mul(ang))).toVar() as N
               const lit = float(1.0).toVar() as N
-              If(h.lessThan(shaftLandLimit), () => {
+              // Past the land's edge (E = half the tile over R round the planet) the tile's maps only repeat:
+              // a limb sight line from high up sampled them periodically and drew concentric swirls in the
+              // day halo (#607). The shaft terms let go there, as the thin cloud layers do on the far side.
+              const tileEdge = float(0.5).div(shadeU.y.mul(R).max(1e-6)).toVar() as N
+              const beyondTile = smoothstep(tileEdge, tileEdge.add(0.4), ang).toVar() as N
+              If(beyondTile.lessThan(0.999).and(h.lessThan(shaftLandLimit)), () => {
                 // The shadow's top is the flat land's; this step's height is drawn, so lower the top as the
                 // outline ease draws that land (#607, curve.ts). Unchanged while the ease is off.
                 const ceiling = limbEasedHeight(terrainShadeCeiling(shadeNode, xz.mul(shadeU.y).add(0.5)), ang)
                 lit.assign(smoothstep(ceiling.sub(shaftSoft), ceiling.add(shaftSoft), h))
               })
-              If(shaftCloudOn.and(h.lessThan(shade2U.z)).and(lit.greaterThan(0.001)), () => {
+              If(beyondTile.lessThan(0.999).and(shaftCloudOn).and(h.lessThan(shade2U.z)).and(lit.greaterThan(0.001)), () => {
                 const reach = min(shade2U.z.sub(h).mul(shaftInvSunY), float(SHAFT_CLOUD_REACH))
                 const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
                 lit.mulAssign(float(1.0).sub(shade2U.y.mul(SHAFT_CLOUD_MOST).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
               })
+              lit.assign(mix(lit, float(1.0), beyondTile))
               stepSun.mulAssign(mix(float(1.0), lit, shadeU.x))
             })
           })
