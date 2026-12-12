@@ -1260,7 +1260,11 @@ export class AlienSkyMesh extends Mesh {
         const c2 = ray.column.mul(ray.column)
         const shape = c2.div(c2.add(16))
         const lean = viewDir ? smoothstep(-0.3, 0.9, dot(viewDir, planetshineDirU)).mul(1.5).add(0.25) : float(1)
-        const glow = nightGlowU.add(planetshineU.mul(lean)).toVar()
+        // The air's own glow is strongest beside the terminator, where it joins the day arc, and falls away
+        // smoothly to a quarter of that opposite the sun, so the sunlit side stays plainly the brighter arc
+        // (the coordinator's review of the #607 frames: a ring the same all round read as a copy of the day halo).
+        const towardDusk = viewDir ? smoothstep(-0.7, 0.5, dot(viewDir, this.sunDirection as N)).mul(0.75).add(0.25) : float(1)
+        const glow = nightGlowU.mul(towardDusk).add(planetshineU.mul(lean)).toVar()
         const litLum = dot(lit, vec3(0.2126, 0.7152, 0.0722))
         const glowLum = dot(glow, vec3(0.2126, 0.7152, 0.0722)).max(1e-6)
         lit.addAssign(glow.mul(shape).mul(float(1).sub(smoothstep(0, glowLum.mul(3), litLum))))

@@ -134,7 +134,7 @@ export const NIGHT_GLOW_BASE = 0.008
 /** Oxygen's green airglow line, the colour the upper air of an Earth-like world gives off by itself. */
 const AIRGLOW_OXYGEN: RGB = [0.3, 1, 0.55]
 /** Starlight scattered by the air: faint and a neutral blue. Its share of the night glow. */
-const STARLIGHT: RGB = [0.62, 0.75, 1], STARLIGHT_SHARE = 0.3
+const STARLIGHT: RGB = [0.62, 0.75, 1], STARLIGHT_SHARE = 0.2
 /** A neighbour this size (6 degrees across), fully lit and of middling brightness, gives planetshine 1. */
 export const PLANETSHINE_REF = Math.sin(3 * Math.PI / 180) ** 2 * 0.6
 
@@ -149,13 +149,14 @@ const toLum1 = (c: RGB, out: RGB): RGB => { const l = Math.max(1e-6, lumOf(c)); 
 export function airglowTint(betaR: ArrayLike<number>, out: RGB = [0, 0, 0]): RGB {
   const top = Math.max(1e-12, betaR[0], betaR[1], betaR[2])
   const sky: RGB = [betaR[0] / top, betaR[1] / top, betaR[2] / top]
-  const mixed: RGB = [AIRGLOW_OXYGEN[0] * 0.6 + sky[0] * 0.4, AIRGLOW_OXYGEN[1] * 0.6 + sky[1] * 0.4, AIRGLOW_OXYGEN[2] * 0.6 + sky[2] * 0.4]
+  // Mostly oxygen's own green, so the night glow reads as its own colour and not a dim copy of the day halo.
+  const mixed: RGB = [AIRGLOW_OXYGEN[0] * 0.75 + sky[0] * 0.25, AIRGLOW_OXYGEN[1] * 0.75 + sky[1] * 0.25, AIRGLOW_OXYGEN[2] * 0.75 + sky[2] * 0.25]
   return toLum1(mixed, out)
 }
 
 /** A hue in degrees at a gentle saturation, luminance 1: the owner's override of the airglow's colour. */
 function hueColour(hueDegrees: number, out: RGB): RGB {
-  const h = (((hueDegrees % 360) + 360) % 360) / 60, c = 0.55, x = c * (1 - Math.abs((h % 2) - 1)), m = 0.45 * (1 - c)
+  const h = (((hueDegrees % 360) + 360) % 360) / 60, c = 0.75, x = c * (1 - Math.abs((h % 2) - 1)), m = 0.45 * (1 - c)
   const [r, g, b] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x]
   return toLum1([r + m, g + m, b + m], out)
 }
