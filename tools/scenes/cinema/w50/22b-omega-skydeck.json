@@ -1,0 +1,116 @@
+{
+  "name": "w50-22b-omega-skydeck",
+  "channel": "beta",
+  "about": "Set 1 vehicles couplet: one public Omega build at a time (bots cannot drive Omegas on v26.12.1012), charging uphill away from alpine 7's spiral skydeck toward a low camera, then an orbit to its front three-quarter at rest with the base behind. Build and colour come from the player's saved choice, as a player sets them. Beta v26.12.1012.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "omega",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0,
+      "bots.tagBeams": false,
+      "bots.freeSpirit": 0
+    }
+  },
+  "playerChoice": {
+    "vehicleKind": "omega",
+    "bodyColor": "#c0392b",
+    "accentColor": "#1b1b1b",
+    "vehicleConfigs": {
+      "omega": 3
+    }
+  },
+  "timeOfDay": 7.5,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 10.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "input": [
+    {
+      "at": 5.2,
+      "code": "ShiftLeft",
+      "down": true
+    },
+    {
+      "at": 7.5,
+      "code": "ShiftLeft",
+      "down": false
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            540,
+            -205
+          ],
+          "face": [
+            440,
+            -205
+          ],
+          "speed": 10
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "track",
+    "subject": "player",
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 468,
+          "z": -196,
+          "up": 0.9
+        },
+        "aim": [
+          0,
+          1.4,
+          0
+        ],
+        "fov": 34,
+        "ease": "inOut"
+      },
+      {
+        "t": 5,
+        "position": {
+          "x": 472,
+          "z": -195,
+          "up": 0.9
+        },
+        "aim": [
+          0,
+          1.4,
+          0
+        ],
+        "fov": 40
+      }
+    ]
+  },
+  "axes": [
+    {
+      "at": 0,
+      "y": 0.6
+    },
+    {
+      "at": 4.6,
+      "y": 0.6
+    },
+    {
+      "at": 5.2,
+      "y": 0.0
+    }
+  ]
+}

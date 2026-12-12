@@ -1,0 +1,191 @@
+{
+  "name": "w50-22h-omega-hot-slide",
+  "channel": "beta",
+  "about": "Vehicles couplet, Omega hot arrival (owner, cut 12): the Stock Omega comes in hot over the 3.6 m rise at (336, -24) on alpine 7, gets airborne for 0.4 s, lands upright and handbrakes into a broadside slide to a stop near (333, -88); a smooth time ramp to 0.3x through the landing; the camera is one continuous rig orbit, wide ahead-left on the approach, tightening round to its side through the slide and settling close as it stops; the Sky Panels start back as it settles. Inputs solved by the #619 stunt solver (20/20 trials) on the scout's corrected rise; 08:24 local, bases off.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "omega",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0,
+      "world.spaceBases": 0
+    }
+  },
+  "playerChoice": {
+    "vehicleKind": "omega",
+    "bodyColor": "#e67e22",
+    "accentColor": "#1b1b1b"
+  },
+  "timeOfDay": 4.46,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "quality": 5,
+  "motionBlur": false,
+  "preroll": 3.6,
+  "lead": 2.6,
+  "duration": 6.2,
+  "start": {
+    "x": 336,
+    "z": 28,
+    "heading": 0,
+    "clearance": 1.2
+  },
+  "axes": [
+    {
+      "at": 0,
+      "x": -0.025,
+      "y": 1,
+      "w": 0,
+      "ease": "linear"
+    },
+    {
+      "at": 4.53,
+      "x": -0.025,
+      "y": 1,
+      "w": 0,
+      "ease": "out"
+    },
+    {
+      "at": 4.68,
+      "x": 0.786,
+      "w": 0.533,
+      "ease": "linear"
+    },
+    {
+      "at": 5.41,
+      "x": 0.786,
+      "y": 1,
+      "w": 0.533,
+      "ease": "out"
+    },
+    {
+      "at": 5.61,
+      "x": -0.041,
+      "y": 0,
+      "w": 0,
+      "ease": "linear"
+    }
+  ],
+  "input": [
+    {
+      "at": 4.53,
+      "code": "ShiftLeft",
+      "down": true
+    },
+    {
+      "at": 6.9,
+      "code": "Space",
+      "down": true
+    },
+    {
+      "at": 7.0,
+      "code": "Space",
+      "down": false
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": []
+  },
+  "timeScale": [
+    {
+      "at": 0,
+      "scale": 1
+    },
+    {
+      "at": 1.0,
+      "scale": 1
+    },
+    {
+      "at": 1.45,
+      "scale": 0.3
+    },
+    {
+      "at": 2.6,
+      "scale": 0.3
+    },
+    {
+      "at": 3.6,
+      "scale": 1
+    },
+    {
+      "at": 7.6,
+      "scale": 1
+    }
+  ],
+  "camera": {
+    "type": "rig",
+    "subject": "player",
+    "orbit": {
+      "frame": "world",
+      "radius": [
+        [
+          0,
+          30
+        ],
+        [
+          4.0,
+          19
+        ],
+        [
+          6.8,
+          11
+        ],
+        [
+          7.6,
+          10
+        ]
+      ],
+      "height": [
+        [
+          0,
+          7
+        ],
+        [
+          4.0,
+          4
+        ],
+        [
+          7.6,
+          2.4
+        ]
+      ],
+      "angle": [
+        [
+          0,
+          14
+        ],
+        [
+          4.0,
+          8
+        ],
+        [
+          7.6,
+          -6
+        ]
+      ]
+    },
+    "look": {
+      "smooth": 0.35
+    },
+    "focal": [
+      [
+        0,
+        26
+      ],
+      [
+        4.0,
+        30
+      ],
+      [
+        7.6,
+        40
+      ]
+    ]
+  }
+}

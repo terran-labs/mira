@@ -1,0 +1,72 @@
+{
+  "name": "scout-surf-f",
+  "channel": "beta",
+  "about": "Sample for the owner (he lifted the no-surf rule for this one preview): a bright sunny archipelago 7 beach by the new surf break, the Stock Omega charging off the dune into the breaking waves as a cheerful experiment gone wet; low sun-side camera along the shore. Beta v26.12.1012.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "vehicle": "omega",
+    "params": {
+      "bots.count": 0
+    },
+    "query": {
+      "weather": "0"
+    }
+  },
+  "playerChoice": {
+    "vehicleKind": "omega",
+    "bodyColor": "#f1c40f",
+    "accentColor": "#1b1b1b"
+  },
+  "timeOfDay": 3.0,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 3.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "bots": {
+    "bots": 0,
+    "player": false,
+    "end": 0.5,
+    "cues": []
+  },
+  "camera": {
+    "type": "free",
+    "safety": {
+      "ground": true,
+      "liquid": true,
+      "clearance": 0.6
+    },
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 600,
+          "z": 30,
+          "up": 2.5
+        },
+        "target": {
+          "x": 600,
+          "z": -40,
+          "up": 0
+        },
+        "fov": 55
+      },
+      {
+        "t": 3,
+        "position": {
+          "x": 600,
+          "z": 30,
+          "up": 2.5
+        },
+        "target": {
+          "x": 600,
+          "z": -40,
+          "up": 0
+        },
+        "fov": 55
+      }
+    ]
+  }
+}

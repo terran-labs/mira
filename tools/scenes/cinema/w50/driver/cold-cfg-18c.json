@@ -1,0 +1,38 @@
+{
+ "planet": "alpine",
+ "seed": 7,
+ "timeOfDay": 23.8,
+ "roll": 19.29,
+ "dive": 24.65,
+ "end": 28.19,
+ "start": [
+  614,
+  520,
+  -420
+ ],
+ "heading": 180,
+ "speed": 65,
+ "target": [
+  614,
+  60,
+  -219
+ ],
+ "trace": null,
+ "landmark": "the spiral skydeck seen from far",
+ "out": "/private/tmp/mira-535-film-sky/tools/scenes/cinema/w50/18c-cold-open-majestic.json",
+ "traceShift": [
+  0,
+  0,
+  0
+ ],
+ "glideThrottle": 0.3,
+ "throttleLead": 8.53,
+ "pullLead": 0.9,
+ "slant": true,
+ "slantHold": -0.4,
+ "slantTrim": 0.25,
+ "pull": 0.8,
+ "diveThrottle": 0.5,
+ "endFov": 40,
+ "throttleWord": 10.76
+}

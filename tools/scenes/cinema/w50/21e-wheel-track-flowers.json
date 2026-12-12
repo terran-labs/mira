@@ -1,0 +1,108 @@
+{
+  "name": "w50-21e-wheel-track-flowers",
+  "channel": "beta",
+  "about": "Set 1 plants couplet, second beat: wildflowers on alpine 7 beside the giant mushroom ring lie flat under the player's buggy's right-hand tyres (about 80 degrees, cover.wheelPrints on the beta) and rise back over about four seconds. Camera 0.25 m up beside the wheel line, looking along it. Crawl on an eased analogue throttle; slow motion through the pass.",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "vehicle": "buggy",
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 0
+    }
+  },
+  "timeOfDay": 11.5,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 9.0,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "axes": [
+    {
+      "at": 0,
+      "y": 0.35
+    },
+    {
+      "at": 9,
+      "y": 0.35
+    }
+  ],
+  "timeScale": [
+    {
+      "at": 0,
+      "scale": 1
+    },
+    {
+      "at": 2.2,
+      "scale": 1
+    },
+    {
+      "at": 2.8,
+      "scale": 0.45
+    },
+    {
+      "at": 9.0,
+      "scale": 0.45
+    }
+  ],
+  "bots": {
+    "bots": 0,
+    "player": true,
+    "end": 0.5,
+    "cues": [
+      {
+        "t": 0,
+        "bot": "player",
+        "place": {
+          "at": [
+            108,
+            193
+          ],
+          "face": [
+            30,
+            193
+          ],
+          "speed": 4.5
+        }
+      }
+    ]
+  },
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 86,
+          "z": 191.0,
+          "up": 0.25
+        },
+        "target": {
+          "x": 104,
+          "z": 192.1,
+          "up": 0.2
+        },
+        "fov": 34,
+        "ease": "inOut"
+      },
+      {
+        "t": 9,
+        "position": {
+          "x": 86,
+          "z": 191.0,
+          "up": 0.22
+        },
+        "target": {
+          "x": 94,
+          "z": 192.1,
+          "up": 0.1
+        },
+        "fov": 40
+      }
+    ]
+  }
+}

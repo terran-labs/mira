@@ -1,0 +1,107 @@
+{
+  "resolution": "3840x2160",
+  "fps": 30,
+  "preroll": 1,
+  "quality": 5,
+  "motionBlur": false,
+  "name": "w50-14-mushrooms",
+  "about": "Bouncy mushrooms (8 December): a buggy ploughs through a stand of giant mushrooms on Alpine, which bounce it and sway back as it passes. 9:16 crop centre: frame centre (the buggy, followed).",
+  "world": {
+    "planet": "alpine",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.tagBeams": false
+    }
+  },
+  "timeOfDay": 16.07,
+  "duration": 8,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 120,
+          "z": 230,
+          "up": 2.2
+        },
+        "aim": [
+          0,
+          1,
+          0
+        ],
+        "fov": 38
+      },
+      {
+        "t": 8,
+        "position": {
+          "x": 118,
+          "z": 222,
+          "up": 2.6
+        },
+        "aim": [
+          0,
+          1,
+          0
+        ],
+        "fov": 34
+      }
+    ]
+  },
+  "bots": {
+    "bots": 1,
+    "kinds": [
+      "buggy"
+    ],
+    "end": 8,
+    "cues": [
+      {
+        "t": 0,
+        "bot": 0,
+        "place": {
+          "at": [
+            60,
+            190
+          ],
+          "face": [
+            96,
+            213
+          ],
+          "speed": 8
+        }
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 11,
+        "points": [
+          [
+            80,
+            203
+          ],
+          [
+            96,
+            213
+          ],
+          [
+            112,
+            223
+          ],
+          [
+            135,
+            238
+          ],
+          [
+            160,
+            250
+          ]
+        ]
+      }
+    ]
+  }
+}

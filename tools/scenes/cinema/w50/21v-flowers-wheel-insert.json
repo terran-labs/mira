@@ -1,0 +1,56 @@
+{
+  "name": "w50-21v-flowers-wheel-insert",
+  "about": "Flowers 21v (the close insert, two angles with 21u): the same recorded drive as 21u replayed; the lens 2.75 m beside the wheel line, low, looking across the track at the purple bellflowers the front wheel crosses at 21u's 6.8 to 7.6 s, drifting 2 m with the buggy; from 21u's 5.0 s (flowers standing) to 9.5 s (2 s after the wheel passes) so the spring-back shows. cover.swishRise 9 as recorded.",
+  "replay": "/Users/vtn/dev/Mira-media/weeks/2026-W50/drafts/w50-21u-buggy-flowers-slow-20261212-033442-draft.take.json.gz",
+  "resolution": "1920x1080",
+  "fps": 24,
+  "openGate": false,
+  "duration": 4.5,
+  "preroll": 8.5,
+  "lead": 8.0,
+  "quality": 5,
+  "motionBlur": false,
+  "camera": {
+    "type": "rig",
+    "path": [
+      [
+        -420.78,
+        16.35,
+        -517.13
+      ],
+      [
+        -422.68,
+        16.35,
+        -516.51
+      ]
+    ],
+    "along": {
+      "keys": [
+        [
+          8.0,
+          0.0
+        ],
+        [
+          12.5,
+          1.0
+        ]
+      ],
+      "start": "moving",
+      "end": "moving"
+    },
+    "look": {
+      "at": [
+        -420.9,
+        16.25,
+        -514.2
+      ],
+      "smooth": 0.0
+    },
+    "focal": 28,
+    "safety": {
+      "ground": true,
+      "liquid": true,
+      "clearance": 0.2
+    }
+  }
+}

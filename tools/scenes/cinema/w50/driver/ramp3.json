@@ -1,0 +1,42 @@
+{
+ "pace": 11.0,
+ "side": 3.0,
+ "lead": 7.0,
+ "lip": 4.3,
+ "timeOfDay": 12.3,
+ "axes": [
+  {
+   "at": 0,
+   "y": 0.32
+  },
+  {
+   "at": 3.9,
+   "y": 0.32
+  },
+  {
+   "at": 4.2,
+   "y": 1.0
+  },
+  {
+   "at": 4.6,
+   "y": 1.0
+  },
+  {
+   "at": 5.0,
+   "y": 0.0
+  },
+  {
+   "at": 6.4,
+   "y": 0.0
+  },
+  {
+   "at": 6.8,
+   "y": 0.35
+  },
+  {
+   "at": 9.5,
+   "y": 0.6
+  }
+ ],
+ "out": "/private/tmp/mira-535-scenes/tools/scenes/cinema/w50/17d-ramp-pair-desert.json"
+}

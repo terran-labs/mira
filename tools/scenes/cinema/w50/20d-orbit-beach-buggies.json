@@ -1,0 +1,178 @@
+{
+  "name": "w50-20d-orbit-beach-buggies",
+  "about": "Orbit couplet (owner, cut 12): from a sunny archipelago beach with four buggies hanging out, the camera climbs straight up (fixed longitude, about 15:00 local) until the planet sits small among the stars. Late-shot heading to be set after scouting so the sun and a neighbouring planet are in frame.",
+  "channel": "beta",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "query": {
+      "weather": "0"
+    },
+    "params": {
+      "bots.count": 4
+    }
+  },
+  "timeOfDay": 8.1,
+  "weather": 0.1,
+  "resolution": "3840x2160",
+  "fps": 30,
+  "duration": 8.36,
+  "preroll": 2,
+  "quality": 5,
+  "motionBlur": false,
+  "camera": {
+    "type": "free",
+    "safety": false,
+    "keys": [
+      {
+        "t": 0.0,
+        "position": [
+          590,
+          22,
+          30
+        ],
+        "target": [
+          607,
+          6,
+          22
+        ],
+        "fov": 50,
+        "ease": "in"
+      },
+      {
+        "t": 2.0,
+        "position": [
+          590,
+          700,
+          30
+        ],
+        "target": [
+          610,
+          0,
+          10
+        ],
+        "fov": 50
+      },
+      {
+        "t": 4.0,
+        "position": [
+          590,
+          2200,
+          30
+        ],
+        "target": [
+          620,
+          0,
+          -40
+        ],
+        "fov": 48
+      },
+      {
+        "t": 6.2,
+        "position": [
+          590,
+          5000,
+          30
+        ],
+        "target": [
+          640,
+          0,
+          -120
+        ],
+        "fov": 46
+      },
+      {
+        "t": 8.36,
+        "position": [
+          590,
+          8000,
+          30
+        ],
+        "target": [
+          660,
+          0,
+          -200
+        ],
+        "fov": 44,
+        "ease": "out"
+      }
+    ]
+  },
+  "bots": {
+    "bots": 4,
+    "kinds": [
+      "buggy",
+      "buggy",
+      "buggy",
+      "buggy"
+    ],
+    "end": 8.36,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "place": [
+          {
+            "at": [
+              604,
+              26
+            ],
+            "face": [
+              620,
+              10
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              611,
+              19
+            ],
+            "face": [
+              596,
+              30
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              598,
+              18
+            ],
+            "face": [
+              612,
+              8
+            ],
+            "speed": 0
+          },
+          {
+            "at": [
+              616,
+              29
+            ],
+            "face": [
+              604,
+              40
+            ],
+            "speed": 0
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "do": "stay"
+      }
+    ]
+  }
+}
