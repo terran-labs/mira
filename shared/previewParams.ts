@@ -852,11 +852,12 @@ export const skyBodyNightLift = defineParam<number>({
  * Issue 654, the owner's tuning control: lifts the sky's light on the side away from a low sun, at
  * dawn and dusk, where a small planet's sunset sky went near-black over sunlit land. Weighted by how
  * low the camera's sun is (nothing at midday or in deep night) and by the angle from the sun (nothing
- * toward it). 0 is the shipped sky; 1 doubles the light straight away from a setting sun.
+ * toward it). 0 is the shipped sky; 1 doubles the light straight away from a setting sun; the top of
+ * the range (10) reaches a clear twilight blue at a small planet's dusk, for the owner to tune by hand.
  */
 export const skyDuskSkyLift = defineParam<number>({
   id: 'sky.duskSkyLift', label: 'Sky: dusk and dawn brightness away from the sun', group: 'Sky', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 3, step: 0.05,
+  default: 0, betaDefault: 1, min: 0, max: 10, step: 0.1,
 })
 export const skyAirTwilight = defineParam<number>({
   id: 'sky.airTwilight', label: 'Sky: air lit by its own view of the sun', group: 'Sky', scope: 'world',
