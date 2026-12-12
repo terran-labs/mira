@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BoxGeometry, Group, InstancedMesh, LineSegments, Matrix4, Mesh, MeshBasicNodeMaterial, SphereGeometry } from 'three/webgpu'
+import { BoxGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshBasicNodeMaterial, SphereGeometry } from 'three/webgpu'
+import { vec4 } from 'three/tsl'
+import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { params } from '../../shared/params'
-import { RideVehicleLook, RideVisibilityPreference, featureEdges, rideCentreClear, rideEdgeClear, rideVehicleVisibility, rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
+import { RideVehicleLook, RideVisibilityPreference, featureEdges, markRideInterior, rideCentreClear, rideEdgeClear, rideVehicleVisibility, rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
 import { rideAuthoredMaterials } from '../../src/vehicles/effects/arrivalLook'
 
 const id = rideVehicleVisibility.def.id
@@ -73,8 +75,9 @@ describe('ride vehicle visibility (issue 653)', () => {
     const look = new RideVehicleLook()
     const colors = { accent: 0x9bcaff, body: 0x112231 }
     look.select({ object, colors })
-    const wires = () => source.children.filter((o): o is LineSegments => o instanceof LineSegments)
+    const wires = () => source.children.filter((o): o is LineSegments2 => o instanceof LineSegments2)
     const scans = () => source.children.filter(o => o.userData.arrival)
+    const depth = () => source.children.find(o => (o as Mesh).material && ((o as Mesh).material as MeshBasicNodeMaterial).colorWrite === false) as Mesh | undefined
 
     look.apply(75)
     expect(source.material).not.toBe(material)
@@ -84,8 +87,12 @@ describe('ride vehicle visibility (issue 653)', () => {
     expect(hidden.visible).toBe(false)
     expect(rideAuthoredMaterials.get(source)).toBe(material)
     expect(scans()).toHaveLength(0)
-    expect(wires()).toHaveLength(2)
+    // A dark halo and a bright line for each instance.
+    expect(wires()).toHaveLength(4)
     expect(wires().every(w => !w.visible)).toBe(true)
+    // Bug: the far side showing through. A depth-only copy draws just before the faded surface.
+    expect(depth()?.visible).toBe(true)
+    expect((depth()!.material as MeshBasicNodeMaterial).depthWrite).toBe(true)
 
     look.apply(50)
     expect(source.layers.mask).not.toBe(0)
@@ -93,12 +100,14 @@ describe('ride vehicle visibility (issue 653)', () => {
 
     look.apply(25)
     expect(wires().every(w => w.visible)).toBe(true)
-    expect(wires()[1].matrix.elements[12]).toBe(3)
+    expect(wires()[2].matrix.elements[12]).toBe(3)
+    expect(wires()[3].matrix.elements[12]).toBe(3)
     expect(scans()).toHaveLength(0)
 
     look.apply(0)
     expect(source.layers.mask).toBe(0)
     expect(wires().every(w => !w.visible)).toBe(true)
+    expect(depth()?.visible).toBe(false)
 
     look.restore()
     expect(source.material).toBe(material)
@@ -123,5 +132,42 @@ describe('ride vehicle visibility (issue 653)', () => {
     look.dispose()
     geometry.dispose()
     material.dispose()
+  })
+
+  // Bug: the cabin's seats and dash drawn as wire ("ultra clean" is the owner's phrase).
+  it('draws no wire on the cabin, a separate part or a merged surface', () => {
+    const shell = new MeshBasicNodeMaterial(), seat = new MeshBasicNodeMaterial()
+    const body = new Mesh(new BoxGeometry(), shell), cabin = new Mesh(new BoxGeometry(), seat)
+    const object = new Group().add(body, cabin)
+    markRideInterior(object, m => m === seat)
+    expect(cabin.userData.rideInterior).toBe(true)
+    const look = new RideVehicleLook()
+    look.select({ object, colors: { accent: 0xffffff, body: 0 } })
+    look.apply(25)
+    expect(body.children.some(o => o instanceof LineSegments2)).toBe(true)
+    expect(cabin.children.some(o => o instanceof LineSegments2)).toBe(false)
+    look.dispose()
+    // A merged body: its cabin surface (surfaceId 1) draws no edges.
+    const merged = new BoxGeometry().toNonIndexed()
+    const ids = new Float32Array(merged.attributes.position.count)
+    for (let i = 0; i < ids.length; i++) ids[i] = i < ids.length / 2 ? 0 : 1
+    merged.setAttribute('surfaceId', new (merged.attributes.position.constructor as typeof import('three/webgpu').BufferAttribute)(ids, 1))
+    const full = featureEdges(merged.clone())!.count
+    merged.userData.rideInteriorSurfaces = new Set([1])
+    expect(featureEdges(merged)!.count).toBeLessThan(full)
+  })
+
+  // Bug: a part that writes its own output (the jet's thruster plumes) staying solid.
+  it('fades a material that writes its own output', () => {
+    const plume = new MeshBasicNodeMaterial({ transparent: true })
+    plume.outputNode = vec4(1, 1, 1, 1)
+    const mesh = new Mesh(new BoxGeometry(), plume)
+    const look = new RideVehicleLook()
+    look.select({ object: new Group().add(mesh), colors: { accent: 0xffffff, body: 0 } })
+    look.apply(50)
+    const fade = mesh.material as MeshBasicNodeMaterial
+    expect(fade).not.toBe(plume)
+    expect(fade.outputNode).not.toBe(plume.outputNode)
+    look.dispose()
   })
 })

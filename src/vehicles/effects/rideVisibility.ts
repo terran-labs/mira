@@ -1,5 +1,8 @@
 import * as T from 'three/webgpu'
-import { float, length, materialOpacity, mix, screenUV, smoothstep, uniform, vec2 } from 'three/tsl'
+import { float, length, materialOpacity, mix, screenUV, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
+import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
+import { mergedSurfaces } from '../skins/mergeStatic'
 import { defineParam, params } from '../../../shared/params'
 import { retire } from '../../core/retire'
 import { applyCurve } from '../../world/curve'
@@ -70,6 +73,28 @@ export function rideVisibilityMix(percent: number): { solid: number; wire: numbe
   return { solid: p / 100, wire: (1 - smooth(10, 50, p)) * smooth(0, 5, p) }
 }
 
+/**
+ * Mark a vehicle's cabin (issue 653): its parts fade in ride view like the rest but draw no wire,
+ * so what remains near 0 is the outer shell's clean outline. `isInterior` names the source
+ * materials of the cabin. A separate part is tagged on the mesh; a merged body records which of its
+ * surfaces (the `surfaceId` mergeStatic writes per vertex) are cabin, on the geometry, so the
+ * marks survive the showroom swapping the materials later.
+ */
+export function markRideInterior(root: T.Object3D, isInterior: (material: T.Material) => boolean): void {
+  root.traverse(object => {
+    const mesh = object as T.Mesh
+    if (!mesh.isMesh) return
+    const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
+    if (!material) return
+    if (isInterior(material)) { mesh.userData.rideInterior = true; return }
+    const sources = mergedSurfaces.get(material)
+    if (!sources) return
+    const ids = new Set<number>()
+    sources.forEach((source, i) => { if (isInterior(source)) ids.add(i) })
+    if (ids.size) mesh.geometry.userData.rideInteriorSurfaces = ids
+  })
+}
+
 /** Faces meeting at more than this angle draw an edge; so do open boundaries. Seams of one smooth surface do not. */
 const FEATURE_ANGLE = 35
 /** Instanced parts with more instances than this (a track's belt links) get no wire. */
@@ -89,6 +114,9 @@ export function featureEdges(geometry: T.BufferGeometry, angle = FEATURE_ANGLE):
   if (position && position.count >= 3) {
     const index = geometry.index
     const triangles = (index ? index.count : position.count) / 3
+    // Cabin surfaces of a merged body draw no wire (markRideInterior).
+    const interior = geometry.userData.rideInteriorSurfaces as Set<number> | undefined
+    const surface = interior ? geometry.attributes.surfaceId as T.BufferAttribute | undefined : undefined
     const at = (k: number) => index ? index.getX(k) : k
     // One id per distinct position.
     const ids = new Int32Array(position.count)
@@ -106,6 +134,7 @@ export function featureEdges(geometry: T.BufferGeometry, angle = FEATURE_ANGLE):
     const edges = new Map<number, { f0: number; f1: number; i: number; j: number }>()
     for (let t = 0; t < triangles; t++) {
       const v = [at(3 * t), at(3 * t + 1), at(3 * t + 2)]
+      if (surface && interior!.has(Math.round(surface.getX(v[0])))) continue
       a.fromBufferAttribute(position, v[0]); b.fromBufferAttribute(position, v[1]); c.fromBufferAttribute(position, v[2])
       n.subVectors(c, b).cross(a.sub(b))
       const area = n.length()
@@ -139,26 +168,42 @@ export function featureEdges(geometry: T.BufferGeometry, angle = FEATURE_ANGLE):
 
 type MaterialSet = T.Material | T.Material[]
 type RideTarget = { object: T.Object3D; colors: { accent: T.ColorRepresentation; body: T.ColorRepresentation } }
+interface Wire {
+  /** Segment ends, six floats an edge, written from the mesh's own positions. */
+  geometry: LineSegmentsGeometry
+  edges: T.BufferAttribute
+  /** The mesh positions' version last written, so a deforming part (the buggy's wings) is rewritten only when it moves. */
+  version: number
+  /** A dark halo under each bright line, one pair per instance. */
+  lines: LineSegments2[]
+}
 interface Part {
   source: T.Mesh
   original: MaterialSet
   fade: MaterialSet
   /** A hidden copy wearing the faded material, so the warm-up compiles it under cover. */
   warm: T.Mesh
-  /** The feature-edge wire: one per instance of an instanced mesh. */
-  wires: T.LineSegments[]
+  /** Depth only, drawn just before the faded surfaces so only the nearest of them shows. */
+  depth?: T.Mesh
+  wire?: Wire
   solidLayers?: number
 }
 
+/** Wire widths in CSS pixels: the bright line and the dark halo under it. */
+const WIRE_WIDTH = 1.4, HALO_WIDTH = 3.6
+/** After the water (WATER_RENDER_ORDER -2), before the faded surfaces (0) and their wires. */
+const DEPTH_ORDER = -1.5, HALO_ORDER = 6, WIRE_ORDER = 7
+
 export class RideVehicleLook {
   private readonly alpha = uniform(1)
-  private readonly wireAlpha = uniform(0)
   private readonly centreClear = uniform(0)
   private readonly edgeClear = uniform(0)
   private readonly fades = new Map<T.Material, T.Material>()
+  private readonly depths = new Map<T.Material, T.Material>()
   private readonly parts = new Map<T.Mesh, Part>()
   private readonly retireQueue: T.Object3D[] = []
-  private wireMaterial?: T.LineBasicNodeMaterial
+  private wireMaterial?: T.Line2NodeMaterial
+  private haloMaterial?: T.Line2NodeMaterial
   private target?: RideTarget
   private applied = false
   private readonly instance = new T.Matrix4()
@@ -174,6 +219,8 @@ export class RideVehicleLook {
     }
     for (const fade of this.fades.values()) fade.dispose()
     this.fades.clear()
+    for (const depth of this.depths.values()) depth.dispose()
+    this.depths.clear()
     this.target = target
   }
 
@@ -188,6 +235,10 @@ export class RideVehicleLook {
     return this.alpha.mul(float(1).sub(clear))
   }
 
+  private static curveOf(original: T.Material) {
+    return original as T.Material & { curved?: boolean; curveBatch?: Parameters<typeof applyCurve>[1] }
+  }
+
   private fadeMaterial(original: T.Material): T.Material {
     let fade = this.fades.get(original)
     if (fade) return fade
@@ -196,26 +247,63 @@ export class RideVehicleLook {
     fade.depthWrite = false
     fade.forceSinglePass = true
     // Curve hooks are own properties and Material.clone copies only Three's declared fields.
-    const curve = original as T.Material & { curved?: boolean; curveBatch?: Parameters<typeof applyCurve>[1] }
+    const curve = RideVehicleLook.curveOf(original)
     if (curve.curved) applyCurve(fade, curve.curveBatch)
     if (fade instanceof T.NodeMaterial) {
+      const visible = this.visibleNode()
       const opacity = fade.opacityNode as T.Node<'float'> | null
-      fade.opacityNode = float(opacity ?? materialOpacity).mul(this.visibleNode())
+      fade.opacityNode = float(opacity ?? materialOpacity).mul(visible)
+      // A material that writes its own output (the jet's thruster plumes) ignores opacityNode: fade its alpha.
+      const output = fade.outputNode as T.Node<'vec4'> | null
+      if (output) fade.outputNode = vec4(output.xyz, output.w.mul(visible))
     }
     this.fades.set(original, fade)
     return fade
   }
 
-  /** The thin wire every vehicle shares in ride view: its accent colour, see-through, one pixel wide. */
-  private wire(): T.LineBasicNodeMaterial {
-    if (!this.wireMaterial) {
-      const m = new T.LineBasicNodeMaterial({ transparent: true, depthWrite: false })
-      m.opacityNode = this.wireAlpha
-      m.forceSinglePass = true
-      applyCurve(m)
-      this.wireMaterial = m
+  /** The same surface writing depth only, with the same vertex transform, so its depth matches exactly. */
+  private depthMaterial(original: T.Material): T.Material {
+    let depth = this.depths.get(original)
+    if (depth) return depth
+    depth = original.clone()
+    depth.colorWrite = false
+    depth.depthWrite = true
+    // In the transparent queue, so it is drawn after the world it must not hide.
+    depth.transparent = true
+    depth.forceSinglePass = true
+    const curve = RideVehicleLook.curveOf(original)
+    if (curve.curved) applyCurve(depth, curve.curveBatch)
+    this.depths.set(original, depth)
+    return depth
+  }
+
+  /** The two line materials every part shares: a bright accent line over a thin dark halo, a fixed width on screen. */
+  private lineMaterials(): [T.Line2NodeMaterial, T.Line2NodeMaterial] {
+    if (!this.wireMaterial || !this.haloMaterial) {
+      const make = (color: number) => {
+        const m = new T.Line2NodeMaterial({ color, linewidth: 1, transparent: true, depthWrite: false })
+        m.forceSinglePass = true
+        return m
+      }
+      this.wireMaterial = make(0xffffff)
+      this.haloMaterial = make(0x06080c)
     }
-    return this.wireMaterial
+    return [this.wireMaterial, this.haloMaterial]
+  }
+
+  /** Write a wire's segment ends from the mesh's positions, in place. */
+  private static writeWire(wire: Wire, position: T.BufferAttribute): void {
+    const pairs = wire.edges, n = pairs.count / 2
+    const start = wire.geometry.attributes.instanceStart as T.InterleavedBufferAttribute | undefined
+    const array = start ? start.data.array as Float32Array : new Float32Array(n * 6)
+    for (let e = 0; e < n; e++) {
+      const a = pairs.getX(2 * e), b = pairs.getX(2 * e + 1), o = 6 * e
+      array[o] = position.getX(a); array[o + 1] = position.getY(a); array[o + 2] = position.getZ(a)
+      array[o + 3] = position.getX(b); array[o + 4] = position.getY(b); array[o + 5] = position.getZ(b)
+    }
+    if (start) start.data.needsUpdate = true
+    else wire.geometry.setPositions(array)
+    wire.version = position.version
   }
 
   private addPart(source: T.Mesh): Part {
@@ -227,39 +315,53 @@ export class RideVehicleLook {
     warm.visible = false
     warm.frustumCulled = false
     source.add(warm)
-    const wires: T.LineSegments[] = []
+    const part: Part = { source, original, fade, warm }
     const entries = Array.isArray(original) ? original : [original]
-    // Opaque surfaces get a wire; glass, lamps and flames only fade.
+    // Opaque surfaces get a depth pass and a wire; glass, lamps and flames only fade.
+    if (!entries.some(m => m.visible && !m.transparent)) return part
+    const depth = arrivalSilhouette(source, this.depthMaterial(entries[0]))
+    depth.material = Array.isArray(original) ? original.map(m => this.depthMaterial(m)) : this.depthMaterial(original)
+    depth.userData = { arrivalGhost: true }
+    depth.visible = false
+    depth.frustumCulled = false
+    depth.renderOrder = DEPTH_ORDER
+    depth.castShadow = depth.receiveShadow = false
+    source.add(depth)
+    part.depth = depth
     const instanced = source as T.InstancedMesh
     const count = instanced.isInstancedMesh ? instanced.instanceMatrix.count : 1
-    // A batch of many small parts (a track's belt links) would be noise, not an outline: it only fades.
-    const edges = count <= MAX_WIRED_INSTANCES && entries.some(m => m.visible && !m.transparent) ? featureEdges(source.geometry) : null
+    // A batch of many small parts (a track's belt links) would be noise, not an outline; the cabin is left out.
+    const edges = count <= MAX_WIRED_INSTANCES && !source.userData.rideInterior ? featureEdges(source.geometry) : null
     if (edges) {
-      const geometry = new T.BufferGeometry()
-      geometry.setAttribute('position', source.geometry.attributes.position)
-      geometry.setIndex(edges)
+      const wire: Wire = { geometry: new LineSegmentsGeometry(), edges, version: -1, lines: [] }
+      RideVehicleLook.writeWire(wire, source.geometry.attributes.position as T.BufferAttribute)
+      const [line, halo] = this.lineMaterials()
       for (let k = 0; k < count; k++) {
-        const line = new T.LineSegments(geometry, this.wire())
-        line.userData = { arrivalGhost: true }
-        line.visible = false
-        line.frustumCulled = false
-        line.renderOrder = 6
-        line.castShadow = line.receiveShadow = false
-        if (instanced.isInstancedMesh) line.matrixAutoUpdate = false
-        source.add(line)
-        wires.push(line)
+        for (const [material, order] of [[halo, HALO_ORDER], [line, WIRE_ORDER]] as const) {
+          const mesh = new LineSegments2(wire.geometry, material)
+          mesh.userData = { arrivalGhost: true }
+          mesh.visible = false
+          mesh.frustumCulled = false
+          mesh.renderOrder = order
+          mesh.castShadow = mesh.receiveShadow = false
+          if (instanced.isInstancedMesh) mesh.matrixAutoUpdate = false
+          source.add(mesh)
+          wire.lines.push(mesh)
+        }
       }
+      part.wire = wire
     }
-    return { source, original, fade, warm, wires }
+    return part
   }
 
   private removePart(part: Part): void {
     part.warm.removeFromParent()
     this.retireQueue.push(part.warm)
-    for (const wire of part.wires) {
-      unregisterAcrossWater(wire)
-      wire.removeFromParent()
-      this.retireQueue.push(wire)
+    if (part.depth) { part.depth.removeFromParent(); this.retireQueue.push(part.depth) }
+    for (const line of part.wire?.lines ?? []) {
+      unregisterAcrossWater(line)
+      line.removeFromParent()
+      this.retireQueue.push(line)
     }
   }
 
@@ -293,14 +395,15 @@ export class RideVehicleLook {
   }
 
   /**
-   * Every faded surface and wire, for the covered warm-up and the settings veil: nothing is built
-   * in view. The wires are lines, which the warm-up exposes like any other object.
+   * Every faded surface, depth pass and wire, for the covered warm-up and the settings veil:
+   * nothing is built in view.
    */
   *precompileMeshes(): Iterable<T.Mesh> {
     this.refresh()
     for (const part of this.parts.values()) {
       yield part.warm
-      for (const wire of part.wires) yield wire as unknown as T.Mesh
+      if (part.depth) yield part.depth
+      for (const line of part.wire?.lines ?? []) yield line
     }
   }
 
@@ -311,12 +414,19 @@ export class RideVehicleLook {
     this.applied = true
     const { solid, wire } = rideVisibilityMix(percent)
     this.alpha.value = solid
-    this.wireAlpha.value = wire * .85
     this.centreClear.value = centre
     this.edgeClear.value = edge
-    if (this.wireMaterial) this.wireMaterial.color.set(this.target.colors.accent).lerp(WHITE, .35)
+    if (this.wireMaterial && this.haloMaterial) {
+      // A fixed width on screen, in CSS pixels whatever the display's density.
+      const dpr = typeof window === 'undefined' ? 1 : Math.min(3, window.devicePixelRatio || 1)
+      this.wireMaterial.color.set(this.target.colors.accent).lerp(WHITE, .3)
+      this.wireMaterial.opacity = wire
+      this.wireMaterial.linewidth = WIRE_WIDTH * dpr
+      this.haloMaterial.opacity = wire * .55
+      this.haloMaterial.linewidth = HALO_WIDTH * dpr
+    }
     for (const part of this.parts.values()) {
-      const { source, original, fade, wires } = part
+      const { source, original, fade, depth } = part
       if (solid > 0) {
         const originals = Array.isArray(original) ? original : [original]
         const copies = Array.isArray(fade) ? fade : [fade]
@@ -330,15 +440,24 @@ export class RideVehicleLook {
       } else {
         source.material = original
         rideAuthoredMaterials.delete(source)
-        // A layer mask hides this draw while keeping its wire child and transforms live.
+        // A layer mask hides this draw while keeping its depth, wire children and transforms live.
         if (part.solidLayers === undefined || source.layers.mask !== 0) part.solidLayers = source.layers.mask
         source.layers.disableAll()
       }
       const instanced = source as T.InstancedMesh
-      for (let k = 0; k < wires.length; k++) {
-        const line = wires[k]
-        const show = wire > 0 && (!instanced.isInstancedMesh || k < instanced.count)
-        if (show && instanced.isInstancedMesh) { instanced.getMatrixAt(k, this.instance); line.matrix.copy(this.instance) }
+      if (depth) {
+        // The nearest surface's depth, while there is a surface to see: the far side stays hidden behind it.
+        depth.visible = solid > 0
+        if (instanced.isInstancedMesh) (depth as T.InstancedMesh).count = instanced.count
+      }
+      const w = part.wire
+      if (!w) continue
+      const position = source.geometry.attributes.position as T.BufferAttribute
+      if (wire > 0 && position.version !== w.version) RideVehicleLook.writeWire(w, position)
+      for (let k = 0; k < w.lines.length; k++) {
+        const line = w.lines[k], instance = k >> 1
+        const show = wire > 0 && (!instanced.isInstancedMesh || instance < instanced.count)
+        if (show && instanced.isInstancedMesh) { instanced.getMatrixAt(instance, this.instance); line.matrix.copy(this.instance) }
         if (line.visible !== show) {
           line.visible = show
           if (show) registerAcrossWater(line, 'auto')
@@ -352,9 +471,10 @@ export class RideVehicleLook {
     this.restoreLayers(part)
     if (part.source.material === part.fade) part.source.material = part.original
     rideAuthoredMaterials.delete(part.source)
-    for (const wire of part.wires) {
-      wire.visible = false
-      unregisterAcrossWater(wire)
+    if (part.depth) part.depth.visible = false
+    for (const line of part.wire?.lines ?? []) {
+      line.visible = false
+      unregisterAcrossWater(line)
     }
   }
 
@@ -373,6 +493,7 @@ export class RideVehicleLook {
   dispose(): void {
     this.select(undefined)
     this.wireMaterial?.dispose()
+    this.haloMaterial?.dispose()
   }
 }
 
