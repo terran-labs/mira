@@ -10,6 +10,11 @@
  *
  *   npx tsx tools/cinema-scout/cave-sun.ts --world volcanic --seed 7 --take 22.5 [--param sun.spatialScale=0]
  *
+ * Not yet trusted against frames: on 23m (volcanic 7, 12 December 2026) it predicted floor light to
+ * 64 m, and the render lit only the last 10 to 15 m inside the mouth. The geometric march ignores the
+ * renderer's shadow map (cascade reach, what the cavern mesh casts); see the week's
+ * cave-light-23m-vs-prediction.md notes. Confirm any result from a frame.
+ *
  * Settings that change the result: the epoch (season), sun.timeOfDay, sun.spatialScale, sun.tilt,
  * sun.azimuth, sky.lobbyCelestial, and the world (the cavern's placement and the hill).
  */
