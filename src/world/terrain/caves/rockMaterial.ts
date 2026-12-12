@@ -120,14 +120,17 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     })
     // Sunlight bounced in through a cavern's mouth (#602). The sunlit ground in front of the mouth
     // and the first metres of rock throw light deeper in, where the sun can't reach directly. It
-    // is a share (light.caveBounce) of the sunlight on open ground, so at 1 or less the deep rock
-    // is never lit brighter than the ground outside. The light has bounced off this same rock, so
+    // is a multiple (light.caveBounce) of the sunlight on open ground, chosen in frames so the deep
+    // floor is readable but never brighter than the ground outside. The light has bounced off this same rock, so
     // it takes the rock's own hue (warm in a red cave); it lands mostly on the up-facing floor,
     // less on walls and least on the roof. It follows the sun, not the sky's ambient light, so it
     // matters most at the hours the sun can't look in. Zero round the portal, outside the cave, on
     // arches and spring caves (no fill baked), at night, and with the setting at 0.
     If(fill.greaterThan(0.001), () => {
-      const rgb = diffuseColor.rgb
+      // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
+      // darkening stands for the direct light lost deep in, which this fill is giving back, so
+      // keeping it would darken the bounce twice (#602 tuning frames, 12 December 2026).
+      const rgb = diffuseColor.rgb.div(light.max(0.25))
       const hue = rgb.div(max(max(rgb.r, rgb.g), max(rgb.b, float(0.001))))
       const floorWeight = normalGeometry.y.mul(0.7).add(0.3).clamp(0.15, 1)
       out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(1 / Math.PI)))
