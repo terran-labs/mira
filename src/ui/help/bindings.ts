@@ -19,6 +19,8 @@ export const KEYS = {
   /** The jet's lift in hover and thrust in flight (Jet.ts liftKeys; JET_LIFT_KEYS 1 is E up). */
   jetUp: ['KeyE'],
   jetDown: ['KeyQ'],
+  hoverStrafeLeft: ['KeyQ'],
+  hoverStrafeRight: ['KeyE'],
   help: ['KeyH'],
 } as const satisfies Record<string, readonly string[]>
 export type KeyAction = keyof typeof KEYS

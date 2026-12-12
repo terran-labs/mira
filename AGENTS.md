@@ -193,6 +193,85 @@ factory picking this project up starts from the same rules.
 An issue names its branch, what is left and what done means. When the owner gives feedback
 on shipped work, record it on the matching issue, or open one, before building anything.
 
+**The issue is the record.** Set by the owner on 10 December 2026 and restated on
+11 December, after he opened `#612` to find a fix three hours old with no comments, no
+screenshots and none of the frames he had sent with his feedback: "Agents are supposed to
+post all their progress to issues."
+
+Someone who reads only the issue must be able to see what was reported, what was found, what
+changed and how it looks now. A folder on the build machine, a chat thread or a journal entry
+is not the record.
+
+- **Owner feedback goes on the issue first, with his media.** Quote his words exactly, name
+  the take, build and scene, and attach every screenshot or clip he sent, in the same comment,
+  before any building starts. A description of his image is not a substitute for the image.
+- **Post at each milestone, when it happens.** One comment each for: the fault reproduced, the
+  cause found, the fix committed, each matched before and after frame set, each suite or
+  browser result, the acceptance, and the beta that carries it. Never one summary at the end.
+- **Show it.** Any change a player can see carries matched before and after frames from the
+  same pose, scene, time and quality, at desktop and phone size where both apply, each with a
+  one-line caption saying what to look at. Include a short clip when the fault is in motion.
+- **Attach media to the comment.** Use GitHub's comment attachments through the installed
+  CLI: `gh issue comment <n> --body-file <file> --attach './frame.png#Alt text'` (images and
+  video; a `![alt](./frame.png)` reference in the body is rewritten to the uploaded asset;
+  see `gh issue comment --help`). Never commit evidence
+  images to the repository (that needs the owner's say-so each time) and never link a path on
+  the build machine as if a reader could open it.
+- **Say exactly what is true.** Each comment names the commit (read back from git), the
+  branch, and whether the thing is proposed, built, tested, accepted, on beta or live. Quote
+  result lines. State what was not checked, such as a scene or device the fix has not been
+  seen on.
+- **Read it back.** After posting, open the comment and confirm the text and every image
+  render.
+- **Acceptance checks the issue.** Whoever accepts a branch opens the issue and confirms the
+  owner's media, the matched frames and the result lines are there. A branch whose issue lacks
+  them is not accepted, whatever the tests say.
+- **Workers are told this in their first prompt.** A coordinator handing out work restates
+  this standard in the assignment and names the issue number.
+
+**Nothing built is left unshipped in silence.** Set by the owner on 11 December 2026, after
+he asked about the minimap's North Pole marker (`#586`) and learned it had sat built and tested
+on a branch for a day, reviewed by nobody and tracked by nobody, because its worker stopped and
+the coordinator's checklist never listed it: "Have other items been lost and never shipped?
+Who's keeping track of those?"
+
+The coordinator keeps track. Chat history, a worker's memory and a session checklist are not
+the record of what exists; git and the issues are. A branch with commits that are not on `main`
+is work somebody paid for, and it is in exactly one of these states, visible on its issue:
+
+- **On the next beta train**, labelled `ready-to-merge`, its tip named as accepted.
+- **Being worked or reviewed**, with a live worker named on the coordinator's checklist.
+- **Waiting on the owner**, labelled `needs-owner`, with an open Question Card that says what
+  he must decide.
+- **Unfinished and parked**, labelled `built-unshipped`, with a comment saying what is left.
+- **Dropped or superseded**, said so in a comment on the issue, and the branch deleted.
+
+How that is kept true:
+
+- **A builder who pushes a tested revision** labels the issue `built-unshipped` in the same
+  step, removes `factory:ready`, and messages the coordinator with the tip. "Available for
+  review" in a comment that nobody was told about is how work gets lost.
+- **The coordinator sweeps** at the start of every session, at every handoff between agents or
+  accounts, and before every beta train: run `node tools/unshipped-report.mjs` (until it is in
+  your checkout: `git for-each-ref --no-merged=origin/main refs/remotes/origin` beside
+  `gh issue list --state open`). Every branch it lists must be in one of the five states above.
+  Anything that is not gets reviewed, assigned, asked about or dropped before new backlog is
+  pulled. The sweep's result goes in the journal with the count.
+- **A handoff rebuilds from the record.** A coordinator taking over does not trust the
+  inherited checklist to be complete. It lists every unmerged branch and every open issue with
+  a branch, and reconciles the checklist to them, before reporting status to the owner.
+- **A worker that stops leaves a trail.** When a worker ends, errors or loses its account, the
+  coordinator records on each of its issues what was pushed, what was not, and where the
+  uncommitted work is, the same day.
+- **Reviews have an owner and a day.** A revision offered for review is reviewed in the same
+  session it arrives, or goes on the checklist with a name. Accepted work rides the next train;
+  an accepted branch that has missed two trains is a fault to explain on its issue.
+- **Local-only branches are pushed.** Work that exists on one machine is one disk failure from
+  gone. Push every work branch the day it is made.
+- **When the owner asks where something is**, answer from git and the issue, say plainly
+  whether it is built, tested, accepted, on beta or live, and say who dropped it if it was
+  dropped.
+
 **Closing issues and queueing Factory work.**
 - Every PR body or merge commit onto `main` that resolves issues must list `Closes #<n>` for
   each resolved issue (repeat `Closes` per issue, for example `Closes #190, Closes #209`; bare

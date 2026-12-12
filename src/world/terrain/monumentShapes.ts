@@ -48,6 +48,10 @@ export interface SweepOptions {
   smoothAround?: boolean
   capStart?: boolean
   capEnd?: boolean
+  /** A varying section with the same edge order and vertex count as the base profile. */
+  sectionAt?: (frame: number) => Profile
+  /** Section triangles for caps that cannot use a fan around the frame origin. */
+  capTriangles?: readonly (readonly [number, number, number])[]
 }
 
 /**
@@ -258,12 +262,13 @@ export class ShapeBuilder {
     const pts: V3[][] = new Array(F)
     for (let fIdx = 0; fIdx < F; fIdx++) {
       const f = frames[fIdx]
+      const section = o.sectionAt?.(fIdx) ?? profile
       const ox = f.o[0], oy = f.o[1], oz = f.o[2]
       const ux = f.u[0], uy = f.u[1], uz = f.u[2]
       const vx = f.v[0], vy = f.v[1], vz = f.v[2]
       const row: V3[] = new Array(P)
       for (let pIdx = 0; pIdx < P; pIdx++) {
-        const a = profile[pIdx][0], b = profile[pIdx][1]
+        const a = section[pIdx][0], b = section[pIdx][1]
         row[pIdx] = [ox + ux * a + vx * b, oy + uy * a + vy * b, oz + uz * a + vz * b]
       }
       pts[fIdx] = row
@@ -387,6 +392,10 @@ export class ShapeBuilder {
       const facing = sub(frames[f].o, frames[away].o)
       const capPaint = paint(-1, t, -1)
       const row = pts[f]
+      if (o.capTriangles) {
+        for (const [a, b, c] of o.capTriangles) this.flatTri(row[a], row[b], row[c], facing, capPaint)
+        return
+      }
       for (let e = 0; e < P; e++) this.flatTri(frames[f].o, row[e], row[e + 1 === P ? 0 : e + 1], facing, capPaint)
     }
     if (o.capStart) cap(0, 1, 0)
