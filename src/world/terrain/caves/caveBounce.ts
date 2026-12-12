@@ -21,5 +21,5 @@ export const caveBounce = defineParam({
  */
 export const caveBounceGround = defineParam({
   id: 'light.caveBounceGround', label: 'Cave bounce light: share of outside ground colour', group: 'Light', scope: 'client',
-  default: 0.5, min: 0, max: 1, step: 0.01,
+  default: 1, min: 0, max: 1, step: 0.01,
 })
