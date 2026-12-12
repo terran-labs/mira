@@ -2,7 +2,7 @@
 // view snapping round behind the new vehicle (the owner, 25 November 2026: "The camera should
 // instead just continue to smoothly orbit. There should be no hitch.").
 import { beforeEach, describe, expect, it } from 'vitest'
-import { Euler, Object3D, PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { BoxGeometry, Euler, Mesh, MeshBasicNodeMaterial, Object3D, PerspectiveCamera, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { ChaseCamera, HANDOVER_METRES, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
@@ -87,4 +87,43 @@ describe('switching vehicles keeps the camera where it was looking', () => {
     chase.update(DT)
     expect(camera.position.z).toBeGreaterThan(far.object.position.z + 5)
   })
+})
+
+it('reuses the covered ride silhouette and shadowed fade on the first vehicle switch', () => {
+  const { chase } = harness()
+  const active = vehicle('buggy', 3, 0, new Vector3())
+  const next = vehicle('jet', 3, 0, new Vector3())
+  Object.assign(next, { colors: { body: 0xffffff, accent: 0xffffff } })
+  next.object.userData.cockpit = true
+  const material = new MeshBasicNodeMaterial()
+  const source = new Mesh(new BoxGeometry(), material)
+  source.castShadow = source.receiveShadow = true
+  next.object.add(source)
+  chase.setVehicle(active)
+  try {
+    let ghost!: Mesh, fade!: Mesh
+    chase.drawParkedRide(next.object, () => {
+      expect(chase.target).toBe(active.object)
+      ghost = source.children.find(o => o.userData.arrival) as Mesh
+      fade = source.children.find(o => !o.userData.arrival) as Mesh
+      expect(ghost.visible && fade.visible).toBe(true)
+      expect(ghost.castShadow || ghost.receiveShadow).toBe(false)
+      expect(fade.castShadow && fade.receiveShadow).toBe(true)
+    })
+    expect(ghost.visible || fade.visible || fade.castShadow || fade.receiveShadow).toBe(false)
+    chase.setVehicle(next)
+    params.set('camera.mode', 1)
+    params.set('camera.rideVehicleVisibility', 50)
+    chase.update(DT)
+    expect(ghost.visible).toBe(true)
+    expect(source.layers.mask).toBe(0)
+    params.set('camera.rideVehicleVisibility', 75)
+    chase.update(DT)
+    expect(source.material).toBe(fade.material)
+    expect(source.layers.mask).not.toBe(0)
+  } finally {
+    chase.dispose()
+    source.geometry.dispose()
+    material.dispose()
+  }
 })

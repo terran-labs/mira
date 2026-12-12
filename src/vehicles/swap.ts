@@ -162,6 +162,7 @@ export function createVehicleSwapper(
   terrain: Terrain,
   slot: PlayerSlot,
   attach?: (vehicle: Vehicle) => () => void,
+  drawParkedRide?: (root: THREE.Object3D, draw: () => void) => void,
 ): VehicleSwapper {
   const lights = [0,1].map(() => new HeadlightSpot(new THREE.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2))
   const attachEffects = attach ?? ((vehicle: Vehicle) => attachVehicleEffects(game, terrain, vehicle, { local: true, spots: lights }))
@@ -210,6 +211,15 @@ export function createVehicleSwapper(
     }
   }
 
+  // Join the existing local pose before idle slicing or fleet discovery inspects its
+  // meshes. The active vehicle already warms through the camera in the world draw.
+  function drawLocalPose(vehicle: Vehicle, draw: () => void): void {
+    drawPlayerVehicleWarm(game, slot.current, vehicle, { draw: () => {
+      if (vehicle !== slot.current && drawParkedRide) drawParkedRide(vehicle.object, draw)
+      else draw()
+    } })
+  }
+
   async function warmVehicles(warm: CoveredWarm): Promise<void> {
     warmStats.pending = true
     try {
@@ -243,7 +253,7 @@ export function createVehicleSwapper(
         try {
           const model = vehicle
           coverPose(warm, look, model, draw => {
-            if (!disposed) drawPlayerVehicleWarm(game, slot.current, model, { draw: (kind, root) => draw(kind, root, look) })
+            if (!disposed) drawLocalPose(model, () => draw(model.kind, model.object, look))
           })
         } catch (error) {
           recordEntryWarmIssue('Player vehicle warm-up failed')
@@ -356,7 +366,7 @@ export function createVehicleSwapper(
       for (const vehicle of cache.values()) {
         if (vehicle === slot.current && !(vehicle instanceof Hovercraft)) continue
         const next = submit
-        submit = () => drawPlayerVehicleWarm(game, slot.current, vehicle, { draw: next })
+        submit = () => drawLocalPose(vehicle, next)
       }
       submit()
     },
