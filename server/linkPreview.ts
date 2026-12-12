@@ -36,6 +36,10 @@ export async function invitePreview(response: Response, url: URL, world: Preview
   const tags = new Map<string, string>([['og:url', address.href]])
   const shotId = world ? scene[world.recipe] : 'jet-formation-clean'
   const shot = WELCOME_SHOTS.find(item => item.id === shotId)
+  const source = await response.text()
+  const generated = world?.recipe === 'archipelago'
+    ? /<meta name="mira:archipelago-image" content="(\/assets\/archipelago-invite-[0-9a-f]{8}\.webp)"/.exec(source)?.[1]
+    : undefined
   const image = shot?.files.find(file => file.width === 1280)
   for (const prefix of ['og:', 'twitter:']) {
     if (world) {
@@ -46,13 +50,13 @@ export async function invitePreview(response: Response, url: URL, world: Preview
       tags.set(prefix + 'title', 'Join a room in Mira')
     }
     if (shot && image) {
-      tags.set(prefix + 'image', new URL(image.url, url.origin).href)
-      tags.set(prefix + 'image:alt', shot.alt)
+      tags.set(prefix + 'image', new URL(generated ?? image.url, url.origin).href)
+      tags.set(prefix + 'image:alt', generated ? 'An orange buggy at the edge of an Archipelago lagoon, with a hovercraft offshore' : shot.alt)
       tags.set('og:image:width', String(image.width))
       tags.set('og:image:height', String(Math.round(image.width * shot.height / shot.width)))
     }
   }
-  const html = (await response.text()).replace(/(<meta (?:property|name)="([^"]+)" content=")([^"]*)(")/g,
+  const html = source.replace(/(<meta (?:property|name)="([^"]+)" content=")([^"]*)(")/g,
     (original, start, key, _prior, end) => tags.has(key) ? start + escape(tags.get(key)!) + end : original)
   const headers = new Headers(response.headers)
   headers.delete('content-length')

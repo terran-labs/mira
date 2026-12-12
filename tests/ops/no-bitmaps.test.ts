@@ -40,10 +40,11 @@ const CEILING = 6
 const ABOUT_STILLS = ['canyon-convoy-v2', 'lobby-galaxy', 'lagoon-splash', 'jet-formation-clean']
 const ABOUT_CLIPS = ['jet-formation-anim', 'grapple-zorb-anim', 'water-splash-anim', 'lava-splash-anim']
 const ACTIVE_WELCOME_WEBP = [
-  'canyon-convoy-v2', 'lagoon-splash', 'jet-formation-clean',
+  'canyon-convoy-v2', 'jet-formation-clean',
   'jet-formation-anim', 'grapple-zorb-anim', 'water-splash-anim', 'lava-splash-anim',
 ]
 const aboutPicture = (f: string) =>
+  f === 'art/welcome/lagoon-splash-1280.webp' ||
   ABOUT_STILLS.some((id) => f === `art/welcome/${id}.jpg`) ||
   ACTIVE_WELCOME_WEBP.some((id) => f === `public/welcome/${id}-1280.webp`)
 
