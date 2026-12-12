@@ -52,7 +52,8 @@ it('submits independent actors, gear and shields together and retries only uncon
     expect(frames[0]).toContain(player)
     expect(frames[0]).toContain(bot)
     expect(frames[0].some(root => root instanceof Group)).toBe(true)
-    expect(frames[0].filter(root => root.userData.zorbShield).length).toBeGreaterThan(1)
+    const shieldMaterials = new Set([...objects.values()].filter(o => o.object.userData.zorbShield).map(o => o.material))
+    expect(shieldMaterials.size).toBeGreaterThan(1)
     expect(frames[1]).toEqual([bot])
     expect(scene.children).toEqual([])
     expect(held.has('player')).toBe(true)
@@ -66,6 +67,10 @@ it('submits independent actors, gear and shields together and retries only uncon
     frames.length = 0
     expect(await run()).toBe(true)
     expect(frames).toEqual([])
+    // Quality changes must cover every shield variant even with ride cleanup pending.
+    const quality = [...shields.precompileQualityMeshes!([() => {}])]
+    const prepared = new Set(quality.map(mesh => mesh.material))
+    for (const material of shieldMaterials) expect(prepared.has(material)).toBe(true)
   } finally { shields.dispose?.(); release() }
 })
 
