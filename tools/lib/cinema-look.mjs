@@ -147,3 +147,61 @@ export function placeAtStart(s, at) {
   v.teleport(new V(at.x, ground + (at.clearance ?? 1.2), at.z), at.heading ?? 0)
   return { held }
 }
+
+/**
+ * In the page: watch the player from where the shot set it down to the first recorded frame
+ * (issue 619). `s` is window.mira, `vehicle` the player as set down, `at` its { x, z }.
+ *
+ * The scene may place its subject itself: a choreography cue with `player: true` and a `place`
+ * (src/bots/choreo.ts place: it lets go of any arrival and teleports, perhaps at speed). Moves
+ * made inside the timeline's own `place` are the scene's: the place becomes the new reference.
+ * Every other move is foreign (an arrival's pin back to the pad, a hold, a swapped vehicle) and
+ * `check` reports it. Until the lead runs or the scene places the player, it rests where it was
+ * set down (within 10 m); after either, it moves, but never more than 5 m in one frame.
+ * `attach` hooks the timeline once it is loaded (bots.choreo.play loads it on first use).
+ */
+export function startGuard(s, vehicle, at) {
+  const ref = { x: at.x, z: at.z }, movers = [], placements = []
+  let last = null, inScene = 0, hooked = false
+  const tick = () => s.game?.tick ?? null
+  const note = (how) => movers.push({ how, tick: tick(), scene: inScene > 0, materializing: vehicle.object?.userData?.materializing === true,
+    stack: String(new Error().stack ?? '').split('\n').slice(3, 10).map((l) => l.trim()).join(' < ') })
+  const wrap = (obj, name, after) => {
+    const f = obj?.[name]
+    if (typeof f !== 'function') return false
+    obj[name] = function (...args) { note(name); const r = f.apply(this, args); after?.(...args); return r }
+    return true
+  }
+  wrap(vehicle, 'teleport')
+  wrap(vehicle.body, 'setTranslation')
+  const attach = () => {
+    const timeline = s.bots?.choreo?.impl
+    if (hooked || typeof timeline?.place !== 'function') return hooked
+    const place = timeline.place
+    timeline.place = function (v, ...rest) {
+      inScene++
+      try { return place.call(this, v, ...rest) } finally {
+        inScene--
+        if (v === vehicle) { const p = vehicle.body.translation(); ref.x = p.x; ref.z = p.z; last = { x: p.x, z: p.z }; placements.push({ tick: tick(), at: [p.x, p.z] }) }
+      }
+    }
+    return (hooked = true)
+  }
+  const check = (running) => {
+    attach()
+    const v = s.player, p = v.body.translation()
+    const why = (extra) => ({ at: [p.x, p.z].map((n) => Math.round(n)), materializing: v.object?.userData?.materializing === true,
+      transitioning: s.shell?.transitioning ?? null, placements: placements.length, movers: movers.filter((m) => !m.scene).slice(-3), ...extra })
+    if (v !== vehicle) return why({ swapped: true, metres: 0 })
+    if (!running && placements.length === 0) {
+      const d = Math.hypot(p.x - ref.x, p.z - ref.z)
+      if (d > 10) return why({ swapped: false, metres: Math.round(d) })
+    } else {
+      const jump = last ? Math.hypot(p.x - last.x, p.z - last.z) : 0
+      if (jump > 5) return why({ swapped: false, metres: Math.round(jump), jumped: true })
+    }
+    last = { x: p.x, z: p.z }
+    return null
+  }
+  return { attach, check, placements, movers }
+}

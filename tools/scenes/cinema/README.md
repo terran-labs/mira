@@ -303,7 +303,10 @@ from there: the same world, 700 m from its start, past the lit arrival court wit
 behind the camera. Now settling waits for the player's own arrival as well as the bots', any hold
 still running is let go before the player is set down (the shot's hooks then list
 `materialize.cancel`), and the preroll refuses to film if anything moves the player off its start
-before the lead, or more than 5 m in one frame of the lead, naming the call that moved it.
+before the lead, or more than 5 m in one frame of the lead, naming the call that moved it. The scene's own placements are not foreign: a choreography cue that
+places the player (`player: true` with a `place`, as the Mars scene does with no `start`) becomes
+the new reference, and from then on the player may move at speed but never jump more than 5 m in a
+frame, so an arrival pinning it back after the cue is still refused.
 `CINEMA_DIAG_MINIMIZE_MS=40000` minimizes the window that long after loading, which reproduces
 the hidden window on demand, and `CINEMA_DIAG_HOLD_ARRIVAL=1` starts an arrival hold on the player
 just before the shot (add `CINEMA_DIAG_NO_LETGO=1` to see the fault it causes refused).

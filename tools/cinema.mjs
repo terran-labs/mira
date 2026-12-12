@@ -84,7 +84,7 @@ import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
 import { drawnDifference, readTake, replayScene, writeTake } from './lib/cinema-take.mjs'
 import { judgeStart, sampleStart, startLines } from './lib/cinema-start.mjs'
 import { worldKey } from './lib/cinema-takes.mjs'
-import { driftText, lookDrift, pageHoldLook, pageLookState, placeAtStart, portTaken, servedMismatch } from './lib/cinema-look.mjs' // issue 619: the scene's settings are the world filmed
+import { driftText, lookDrift, pageHoldLook, pageLookState, placeAtStart, portTaken, servedMismatch, startGuard } from './lib/cinema-look.mjs' // issue 619: the scene's settings are the world filmed
 import { REALTIME_CODECS, REALTIME_KEY_SECONDS, REALTIME_QUEUE, pageRealtimeEncoder, realtimeBitrate, realtimeMuxArgs, realtimeRefusals } from './lib/cinema-realtime.mjs'
 import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, cameraKeyWarnings, clockRateAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 import { LENS_MIN_SUBFRAMES, apertureSamples, blendFocus, lensAt, lensCleanliness, subjectBoxes } from './lib/cinema-lens.mjs'
@@ -373,7 +373,7 @@ async function settle({ quiet, max }) {
  */
 async function beginShot({ scene, steps, take, trace = false }) {
   const s = window.mira, c = s.capture
-  let placed = null, last = null
+  let placed = null
   const hooks = []
   const count = typeof scene.bots?.bots === 'number' ? scene.bots.bots : Number(s.params.get('bots.count')?.value ?? 0)
   if (typeof s.bots.setCapture === 'function' && !s.bots.capturing) s.bots.setCapture({ count, kinds: scene.bots?.kinds })
@@ -391,21 +391,10 @@ async function beginShot({ scene, steps, take, trace = false }) {
     if (window.__cinemaPlaceAtStart(s, at).held) hooks.push('materialize.cancel (the arrival was still holding the player)')
     placed = { x: at.x, z: at.z, vehicle: s.player }
   }
-  // Issue 619: the 22j master drove its lead from the arrival pad, 700 m from its start, because
-  // something put the player back after this teleport. Every later move of this vehicle is noted
-  // with who made it, and the preroll refuses to go on if the player is not where it was set down.
-  const movers = []
-  {
-    const v = placed.vehicle, body = v.body
-    const note = (how) => movers.push({ how, tick: s.game.tick, materializing: v.object?.userData?.materializing === true, stack: String(new Error().stack ?? '').split('\n').slice(2, 9).map((l) => l.trim()).join(' < ') })
-    const wrap = (obj, name) => { const f = obj?.[name]; if (typeof f !== 'function') return; obj[name] = function (...args) { note(name); return f.apply(this, args) } }
-    wrap(v, 'teleport'); wrap(body, 'setTranslation')
-  }
-  const offStart = () => {
-    const v = s.player, p = v.body.translation()
-    const d = Math.hypot(p.x - placed.x, p.z - placed.z)
-    return v !== placed.vehicle || d > 10 ? { swapped: v !== placed.vehicle, metres: Math.round(d), at: [p.x, p.z].map((n) => Math.round(n)), materializing: v.object?.userData?.materializing === true, transitioning: s.shell?.transitioning ?? null, movers: movers.slice(-3) } : null
-  }
+  // Issue 619: the 22j master drove its lead from the arrival pad, 700 m from its start, because an
+  // arrival pinned the player back after this teleport. The guard notes every later move of this
+  // vehicle and who made it; the scene's own placements (a choreography place cue) are accepted.
+  const guard = window.__cinemaStartGuard(s, placed.vehicle, placed)
   const frameMs = steps.reduce((sum, st) => sum + st.dtMs, 0)
   // The camera path and the bot timeline are started now but timed from the first recorded frame,
   // both at the same simulation time: until then the camera holds its first pose (a path sampled
@@ -423,7 +412,7 @@ async function beginShot({ scene, steps, take, trace = false }) {
   // The timeline one physics step earlier: a cue fires in the first step at or after its time, so its
   // t 0 places are in the world when frame 0 is drawn (without this the camera of frame 0 aimed at
   // bots not yet placed). Every cue is 20 ms early, which no shot can show.
-  if (scene.bots && typeof s.bots?.choreo?.play === 'function') { await s.bots.choreo.play(scene.bots, { at: at - 0.02 }); hooks.push('bots.choreo.play') }
+  if (scene.bots && typeof s.bots?.choreo?.play === 'function') { await s.bots.choreo.play(scene.bots, { at: at - 0.02 }); hooks.push('bots.choreo.play'); guard.attach() }
   // Take (issue 619): record every vehicle from the first step, or replay a take, lined up on the timeline's start.
   let takeStart = null
   if (take && typeof c.take === 'function') { takeStart = await c.take({ replay: take.replay, timelineAt: at, meta: take.meta }); hooks.push(take.replay ? 'capture.take (replay)' : 'capture.take (record)') }
@@ -453,14 +442,8 @@ async function beginShot({ scene, steps, take, trace = false }) {
       if (cin.axes.length) window.__cinemaApplyAxes(s.game.input.external, window.__cinemaAxesAt(cin.axes, cin.shotMs / 1000))
     }
     if (c.step(frameMs)) drawn++
-    // Before the lead the player only settles where it was set down.
-    if (!running) { const off = offStart(); if (off) return { moved: { frame: i, ...off }, hooks, trace: lines } }
-    else {
-      // In the lead it drives, but never 5 m in one frame (150 m/s): a jump is a move.
-      const p = s.player.body.translation(), jump = last ? Math.hypot(p.x - last.x, p.z - last.z) : 0
-      if (s.player !== placed.vehicle || jump > 5) return { moved: { frame: i, swapped: s.player !== placed.vehicle, metres: Math.round(jump), at: [p.x, p.z].map((n) => Math.round(n)), materializing: s.player.object?.userData?.materializing === true, transitioning: s.shell?.transitioning ?? null, movers: movers.slice(-3), inLead: true }, hooks, trace: lines }
-    }
-    { const p = s.player.body.translation(); last = { x: p.x, z: p.z } }
+    // The player rests where it was set down until the lead or a scene placement; then it moves, never 5 m in a frame.
+    { const off = guard.check(running); if (off) return { moved: { frame: i, ...off }, hooks, trace: lines } }
     if (running) cin.shotMs += frameMs
     fresh += s.game.performance.pipelinesFresh ?? 0
     const start = wall()
@@ -814,7 +797,7 @@ try {
 
   // The analogue controls' functions, by their source, so the page runs exactly what cinema-scene.mjs tests.
   // Installed before the shot begins: a scene lead applies them inside the preroll.
-  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}; window.__cinemaClockRateAt = ${clockRateAt}; window.__cinemaSampleStart = ${sampleStart}; window.__cinemaRealtimeEncoder = ${pageRealtimeEncoder}; window.__cinemaPlaceAtStart = ${placeAtStart}`), 30000, 'Installing the analogue controls, the lens and the clocks')
+  await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}; window.__cinemaClockRateAt = ${clockRateAt}; window.__cinemaSampleStart = ${sampleStart}; window.__cinemaRealtimeEncoder = ${pageRealtimeEncoder}; window.__cinemaPlaceAtStart = ${placeAtStart}; window.__cinemaStartGuard = ${startGuard}`), 30000, 'Installing the analogue controls, the lens and the clocks')
   // Issue 619: the look must still hold now, or the shot would film another world.
   let lookSeen = 0, blockedSeen = 0
   const blockedText = (list) => list.map((b) => `${b.id} ${JSON.stringify(b.was)} -> ${JSON.stringify(b.value)}`).join(', ')
@@ -857,7 +840,7 @@ try {
   if (shot.moved) {
     const m = shot.moved
     record.playerMoved = m
-    throw new Error(`Refusing to film: the game moved the player off the scene's start in preroll frame ${m.frame} (${m.swapped ? 'another vehicle is the player now' : m.inLead ? `a ${m.metres} m jump in one frame of the lead, to ${m.at.join(', ')}` : `${m.metres} m away, at ${m.at.join(', ')}`}; materializing ${m.materializing}, shell transitioning ${m.transitioning}; moves after the tool's: ${m.movers.length ? m.movers.map((x) => `${x.how} at tick ${x.tick}${x.materializing ? ' (materializing)' : ''} from ${x.stack}`).join(' | ') : 'none seen'})`)
+    throw new Error(`Refusing to film: the game moved the player off the scene's start in preroll frame ${m.frame} (${m.swapped ? 'another vehicle is the player now' : m.jumped ? `a ${m.metres} m jump in one frame, to ${m.at.join(', ')}` : `${m.metres} m away, at ${m.at.join(', ')}`}; scene placements ${m.placements}; materializing ${m.materializing}, shell transitioning ${m.transitioning}; moves not made by the scene: ${m.movers.length ? m.movers.map((x) => `${x.how} at tick ${x.tick}${x.materializing ? ' (materializing)' : ''} from ${x.stack}`).join(' | ') : 'none seen'})`)
   }
   record.hooks = shot.hooks
   record.prerollPipelines = shot.fresh

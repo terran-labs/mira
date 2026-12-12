@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
-import { lookDrift, pageHoldLook, pageLookState, placeAtStart, portTaken, servedMismatch } from './cinema-look.mjs'
+import { lookDrift, pageHoldLook, pageLookState, placeAtStart, portTaken, servedMismatch, startGuard } from './cinema-look.mjs'
 
 // The 22j look (issue 619): the beta defaults it overrides are space bases on, the sun on the wall clock.
 const LOOK = { 'sun.dayLength': 0, 'sun.timeOfDay': 18.25, 'world.spaceBases': 0, 'bots.count': 0, 'gfx.quality': 5 }
@@ -134,4 +134,76 @@ test('a player already arrived is only set down', () => {
   step()
   assert.equal(placed.held, false)
   assert.deepEqual([s.player.at.x, s.player.at.z], [1, 2])
+})
+
+/**
+ * A page for the start guard (issue 619): a player with a physics body, a frame step that moves it
+ * by its velocity, an arrival hold that pins it to the pad (Materialize pin, by setTranslation),
+ * and a bot timeline whose `place` lets go of the arrival and teleports, at speed if asked, as
+ * src/bots/choreo.ts place does. The Mars master: no `start`, a player place cue in the preroll.
+ */
+function guardedPage() {
+  const pad = { x: 480, z: 6 }
+  const body = { p: { x: 0, y: 0, z: 0 }, v: { x: 0, y: 0, z: 0 },
+    translation() { return { ...this.p } }, setTranslation(p) { this.p = { ...p } }, setLinvel(v) { this.v = { ...v } } }
+  const player = { body, object: { userData: {} }, teleport(p) { body.setTranslation(p); body.v = { x: 0, y: 0, z: 0 } } }
+  let hold = null
+  const timeline = {
+    host: { cancelArrival: () => { hold = null; delete player.object.userData.materializing } },
+    place(vehicle, at, speed = 0) { this.host.cancelArrival(vehicle); vehicle.teleport({ x: at[0], y: 0, z: at[1] }); if (speed) vehicle.body.setLinvel({ x: speed, y: 0, z: 0 }) },
+  }
+  const s = { player, game: { tick: 0 }, bots: { choreo: { impl: timeline } } }
+  const step = (dt = 1 / 30) => {
+    s.game.tick++
+    if (hold) body.setTranslation({ x: hold.x, y: 0, z: hold.z }) // the arrival's pin
+    else body.p = { x: body.p.x + body.v.x * dt, y: 0, z: body.p.z + body.v.z * dt }
+  }
+  const arrive = () => { hold = { ...pad }; player.object.userData.materializing = true }
+  return { s, step, arrive, timeline }
+}
+
+test('a scene with no start that places its player by a cue films (the Mars master)', () => {
+  const { s, step, timeline } = guardedPage()
+  s.player.body.setTranslation({ x: -800, y: 0, z: 500 }) // where entry left it
+  const guard = startGuard(s, s.player, { x: -800, z: 500 })
+  guard.attach()
+  const results = []
+  for (let i = 0; i < 120; i++) {
+    if (i === 29) timeline.place(s.player, [117, 182], 13) // 939 m away, at 13 m/s, before the lead
+    step()
+    results.push(guard.check(i >= 105))
+  }
+  assert.deepEqual(results.filter(Boolean), [], 'the cue is the scene placing its subject')
+  assert.equal(guard.placements.length, 1)
+  assert.ok(Math.abs(s.player.body.p.x - (117 + 13 * 91 / 30)) < 1e-6, 'it drove on from the cue')
+})
+
+test('a pin back to the pad after the scene placed its player still refuses', () => {
+  const { s, step, arrive, timeline } = guardedPage()
+  s.player.body.setTranslation({ x: -800, y: 0, z: 500 })
+  const guard = startGuard(s, s.player, { x: -800, z: 500 })
+  guard.attach()
+  let refused = null
+  for (let i = 0; i < 120 && !refused; i++) {
+    if (i === 29) timeline.place(s.player, [117, 182], 13)
+    if (i === 60) arrive() // an arrival that starts late, as a hidden window leaves it
+    step()
+    const off = guard.check(i >= 105)
+    if (off) refused = { frame: i, ...off }
+  }
+  assert.ok(refused, 'refused')
+  assert.equal(refused.frame, 60)
+  assert.deepEqual(refused.at, [480, 6])
+  assert.equal(refused.materializing, true)
+  assert.ok(refused.movers.some((m) => m.how === 'setTranslation' && !m.scene), 'the pin is named, not the cue')
+})
+
+test('with a start and no cue, the 22j pin before the lead still refuses', () => {
+  const { s, step, arrive } = guardedPage()
+  s.player.teleport({ x: -206.5, y: 0, z: 207.88 })
+  const guard = startGuard(s, s.player, { x: -206.5, z: 207.88 })
+  arrive()
+  step()
+  const off = guard.check(false)
+  assert.ok(off && off.metres > 700 && !off.jumped)
 })
