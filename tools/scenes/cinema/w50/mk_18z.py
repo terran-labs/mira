@@ -19,7 +19,8 @@ import base64, gzip, json, math, struct, sys
 TAKE, OUT = sys.argv[1], sys.argv[2]
 SUFFIX = sys.argv[3] if len(sys.argv) > 3 else '18Z'
 BASE = [-478.7, 39.5, 810.4]                      # the skydeck's upper deck top (solver)
-THROTTLE, BANK, ROLL, PULL, END = 10.76, 15.5, 19.29, 23.55, 28.19
+THROTTLE, BANK, ROLL, PULL, END = (float(x) for x in __import__('os').environ.get('SYNC', '10.76,15.5,19.29,23.55,28.19').split(','))
+CORK = float(__import__('os').environ.get('CORK', str(PULL + 2.0)))   # corkscrew start (film s), from the solver's sync
 
 tk = json.load(gzip.open(TAKE))
 meta = tk['meta']['scene']
@@ -86,7 +87,7 @@ def unit(v):
 # Film-time profiles. back: metres back along the flight path; up: world metres up; side: metres to
 # the right of the horizontal heading; hback: extra metres back horizontally (puts the jet below the
 # base in the dive). Friends cut at 0/16/19.29: 16.8 m, 21.3 m, 18.2 m.
-Z2 = __import__('os').environ.get('MODE', 'z2') == 'z2'
+MODE = __import__('os').environ.get('MODE', 'z2'); Z2 = MODE == 'z2'; Z4 = MODE == 'z4'
 SD = float(__import__("os").environ.get("SD", "3"))
 if Z2:
     # 18Z2 (coordinator on 18Z1): higher through the glide and bank so the look tilts onto the cloud tops skimming below,
@@ -95,6 +96,18 @@ if Z2:
     UP = [[0, 3.0], [6, 4.0], [THROTTLE, 8.0], [13, 11.0], [ROLL, 11.0], [PULL, 10.0], [PULL + 2.5, 4.0], [END, 2.0]]
     BUMP = float(__import__('os').environ.get('BUMP', '0'))   # 18Z3: extra side through 26.5 to 27.0 so the nose clears the deck's edge
     SIDE = [[0, 6.6], [6, 7.0], [THROTTLE, 8.0], [ROLL, 8.0], [PULL, 6.0], [PULL + 2.5, SD], [26.55, SD + BUMP], [27.0, SD + BUMP], [27.8, SD], [END, SD]]
+elif Z4:
+    # 18Z4 (owner on 18Z3 in wide 9): almost directly behind at the start, a push-in on the throttle (16 to 9 m in
+    # 1.25 s, held 1 s, released over 2.5 s to 14 m), no camera roll through the fast roll-and-pull, then 6 m off
+    # the flight axis in the dive (outside the wingtip helix) with a clockwise roll at RATIO of the jet's rate.
+    T = THROTTLE
+    BACK = [[0, 17.0], [T, 16.0], [T + 1.25, 9.0], [T + 2.25, 9.0], [T + 4.75, 14.0], [ROLL, 15.0], [PULL, 16.0], [END, 16.0]]
+    UP = [[0, 3.5], [T, 3.5], [T + 1.25, 2.5], [T + 2.25, 2.5], [T + 4.75, 4.0], [ROLL, 5.0], [PULL, 5.0], [CORK, 2.0], [END, 2.0]]
+    SIDE = [[0, 2.0], [T, 2.0], [T + 1.25, 1.5], [T + 2.25, 1.5], [T + 4.75, 3.0], [ROLL, 3.0], [PULL, 3.0], [CORK, SD], [END, SD]]
+    FARB, FARS = float(__import__('os').environ.get('FARB', '0')), float(__import__('os').environ.get('FARS', '0'))   # placement B: ease out over the last 3 s to FARB back, FARS off axis
+    if FARB > 0:
+        BACK = [k for k in BACK if k[0] < END - 3.0] + [[END - 3.0, 16.0], [END, FARB]]
+        SIDE = [k for k in SIDE if k[0] < END - 3.0] + [[END - 3.0, SD], [END, FARS]]
 else:
     BACK = [[0, 16.0], [THROTTLE, 18.0], [BANK + 0.5, 21.0], [ROLL, 21.0], [PULL, 19.0], [PULL + 2.5, 17.0], [END, 16.0]]
     UP = [[0, 3.0], [THROTTLE, 3.0], [BANK + 0.5, 3.2], [ROLL, 6.0], [PULL, 9.0], [PULL + 2.5, 3.0], [END, 0.0]]
@@ -104,8 +117,18 @@ AHEAD = [[0, 14.0], [THROTTLE, 13.0], [BANK + 0.5, 10.0], [ROLL, 9.0], [PULL, 9.
 TB0 = float(__import__('os').environ.get('TB0', '24.6')); TBW = float(__import__('os').environ.get('TBW', '0.75'))
 TOBASE = [[0, 0.0], [TB0, 0.0], [TB0 + 2.2, TBW], [END, TBW]]   # blend of the look onto the base, begun with the pull's steepening   # blend of the look onto the base
 FOCAL = [[0, 33.0], [BANK, 33.0], [ROLL, 31.0], [PULL + 2.0, 30.0], [END, 30.0]]
+if Z4:
+    FPEAK = float(__import__('os').environ.get('FPEAK', '38'))   # 38 mm at the push's peak; 33 = no lens pull, push-in only
+    FOCAL = [[0, 33.0], [THROTTLE, 33.0], [THROTTLE + 1.25, FPEAK], [THROTTLE + 2.25, FPEAK], [THROTTLE + 4.75, 33.0], [END, 33.0]]
 
 DOWN = [[0, 0.0], [6, 0.5], [THROTTLE, 3.0], [13, 4.5], [ROLL, 4.0], [PULL, 2.0], [PULL + 1.0, 0.0]] if Z2 else [[0, 0.0], [END, 0.0]]
+if Z4:
+    HBACK = [[0, 0.0], [END, 0.0]]
+    # The solver's still look (coordinator): aim 14 m ahead, 1.5 m above the jet to film 3, 1.5 m below it from 4 to 13
+    # (about 6 deg below the jet's line, so the lit cloud, the sun and the jet share the frame), 1 m above by 15.
+    # DOWN is subtracted from the aim height, so negative DOWN aims above the jet.
+    AHEAD = [[0, 14.0], [15.0, 14.0], [ROLL, 9.0], [PULL, 9.0], [END, 9.0]]
+    DOWN = [[0, -1.5], [3.0, -1.5], [4.0, 1.5], [12.0, 1.5], [15.5, 4.5], [17.5, 3.0], [ROLL, 0.0], [END, 0.0]]   # climb-out: aim lower so the jet rises in frame
 STEP = 0.25
 FRIENDS = [[0, [-16, 3, 7]], [6, [-14, 2.5, 6]], [9.8, [-21, 3, 5]], [11, [-14, 6, 10]], [12.3, [-4, 18, 8]], [15, [8, 22, 4]]]
 
@@ -151,6 +174,31 @@ while t <= END + 1e-6:
     t = round(t + STEP, 6)
 focal = [[round(game(k), 3), f] for k, f in FOCAL]
 
+# 18Z4: camera roll from the jet's own roll. The take's body is [pos 3, quat xyzw 4, linvel 3, angvel 3] per step;
+# the nose is local -Z. Roll rate = angvel . nose; integrated over game time from the corkscrew's start, the camera
+# rolls RATIO of it (sign ROLL_SIGN: the rig's roll that turns the picture with a clockwise jet, as in 18U),
+# eased in over 0.8 s. Before the corkscrew the camera does not roll (the fast roll-and-pull is held level).
+ROLLK = []
+if Z4:
+    RATIO = float(__import__('os').environ.get('RATIO', '0.15')); ROLL_SIGN = float(__import__('os').environ.get('ROLL_SIGN', '-1'))
+    def body(i): return bod[(i*KK+kp)*13:(i*KK+kp)*13+13]
+    def nose(q):
+        x, y, z, w = q   # rotate (0, 0, -1) by q
+        return [-(2*(x*z + w*y)), -(2*(y*z - w*x)), -(1 - 2*(x*x + y*y))]
+    def cumroll(g0, g1):
+        i0, i1 = int(j0 + g0 / DT), int(j0 + g1 / DT); tot = 0.0
+        for i in range(max(i0, 1), min(i1, nS - 1)):
+            b_ = body(i); n_ = nose(b_[3:7]); tot += sum(b_[10 + c] * n_[c] for c in range(3)) * DT
+        return math.degrees(tot)
+    gC = game(CORK)
+    tt = CORK
+    while tt <= END + 1e-6:
+        g = game(tt); u = min(max((tt - CORK) / 0.8, 0), 1); w = u * u * (3 - 2 * u)
+        ROLLK.append([round(g, 3), round(ROLL_SIGN * RATIO * w * cumroll(gC, g), 2)])
+        tt = round(tt + 0.125, 6)
+    ROLLK.insert(0, [round(game(0), 3), 0.0]); ROLLK.insert(1, [round(gC, 3), 0.0])
+    print('jet roll from corkscrew start to cut (deg):', round(cumroll(gC, game(END)), 1), ' camera roll at cut:', ROLLK[-1][1])
+
 scene = {
     "name": f"w50-{SUFFIX}-cold-open-above-cloud",
     "about": ("Cold open redo (owner on wide 8, 12 Dec): above the cloud layer, throttle 10.76, a very slow bank from 15.5, "
@@ -176,6 +224,7 @@ scene = {
         "follow": {"frame": "world", "offset": {"keys": off}},
         "look": {"aim": {"keys": aim}, "smooth": float(__import__("os").environ.get("SML", "0.12"))},
         "focal": {"keys": focal},
+        **({"roll": {"keys": ROLLK, "end": "moving"}} if ROLLK else {}),
     },
 }
 for k in ('params', 'dayLength'):
