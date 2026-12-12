@@ -21,7 +21,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'terrain.volcanoRadius': 'How wide the mountain at the centre is, in metres on a medium planet, scaled with the planet\'s size.',
   'terrain.calderaSize': 'The radius of the crater at the summit, in metres on a medium planet, scaled with the planet\'s size.',
   'terrain.treeCover': 'How much of the land is wooded.',
-  'sun.timeOfDay': 'The hour on this world. The sun, shadows, sky colour and fog all follow it.',
+  'sun.timeOfDay': 'The planet\'s hour, as UTC; your local time below it is that hour where you stand on the round planet, which the sun, shadows, sky and fog around you follow.',
   'sun.dayLength': 'How long a full day and night lasts. By default it follows the planet\'s distance from the sun: inner worlds spin faster. Stop it to hold the light where it is.',
   'sun.yearDays': 'Seasons. 0 turns seasons off: the sun keeps the same path every day, so an hour always looks the same. Above 0, each planet\'s year lasts this many of its days and the noon sun climbs and sinks with the seasons. Try 360.',
   'sun.tilt': 'How far the noon sun leans from straight overhead, as latitude does on Earth.',

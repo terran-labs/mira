@@ -1,4 +1,5 @@
 import { postAAMode, postTaauPreset, postTemporal } from "../fx/post/params"
+import { localHourOr } from "../world/sky/localHour"
 import { cameraMediumFor } from "../world/water/underwater"
 import { onRescue } from "../core/rescueLog"
 import { composeBugshot, bugshotSections } from "./bugshot"
@@ -400,6 +401,7 @@ export class Shell implements System {
     seed: HTMLInputElement
     skyTime: HTMLInputElement
     skyTimeValue: HTMLElement
+    skyLocalValue: HTMLElement
     planetCurrent: HTMLElement
     worldControlInputs: NodeListOf<HTMLInputElement | HTMLButtonElement>
     worldLockNotes: NodeListOf<HTMLElement>
@@ -444,7 +446,7 @@ export class Shell implements System {
         </section>
         <section data-panel="worlds">${heading('Worlds to Explore')}
           <p class="planet-current"></p><fieldset class="world-controls"><legend>World</legend><label for="world-seed">Seed</label><div class="input-action"><input id="world-seed" type="number" min="1" max="999999" step="1"><button id="new-world" type="button">New world</button></div><label class="bots-control" hidden>Bots <output></output><input id="bots-count" type="range" step="1"></label><label class="bots-keep" hidden><input id="bots-keep" type="checkbox"> Keep this many bots whatever the frame rate<small>Off, bots leave a slow device to keep play smooth.</small></label><label class="bots-near" hidden><input id="bots-near" type="checkbox"> Materialize bots near player<small>Off, bots arrive at the planet’s materialization point and stack vertically.</small></label></fieldset>
-          <fieldset class="world-controls"><legend>Sky</legend><div class="sky-presets">${SKY_PRESET_NAMES.map(name => `<button type="button" data-sky="${name}">${name}</button>`).join('')}</div><label for="sky-time">Time of day <output id="sky-time-value"></output></label><input id="sky-time" type="range" min="0" max="24" step="0.05"></fieldset>
+          <fieldset class="world-controls"><legend>Sky</legend><div class="sky-presets">${SKY_PRESET_NAMES.map(name => `<button type="button" data-sky="${name}">${name}</button>`).join('')}</div><label for="sky-time">Planet time (UTC) <output id="sky-time-value"></output></label><input id="sky-time" type="range" min="0" max="24" step="0.05"><p class="sky-local">Your local time <output id="sky-local-value"></output></p></fieldset>
           <p class="world-lock-note" hidden>Sliders locked by host.</p><button data-goto="explore">Explore this world ›</button>${back}
         </section>
         <section data-panel="advanced">${heading('Advanced Settings')}<p class="world-lock-note" hidden>Sliders locked by host.</p><div class="advanced-host"></div>${back}</section>
@@ -995,6 +997,7 @@ export class Shell implements System {
       seed: this.element.querySelector<HTMLInputElement>('#world-seed')!,
       skyTime: this.element.querySelector<HTMLInputElement>('#sky-time')!,
       skyTimeValue: this.element.querySelector<HTMLElement>('#sky-time-value')!,
+      skyLocalValue: this.element.querySelector<HTMLElement>('#sky-local-value')!,
       planetCurrent: this.element.querySelector<HTMLElement>('.planet-current')!,
       worldControlInputs: this.element.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.world-controls input, .world-controls button'),
       worldLockNotes: this.element.querySelectorAll<HTMLElement>('.world-lock-note'),
@@ -4568,6 +4571,7 @@ export class Shell implements System {
   private lastLobbySeed: number | null = null
   private lastLobbyTime = NaN
   private lastLobbyClockMin = -1
+  private lastLobbyLocalMin = -1
 
   /** Lightweight pre-entry lobby tick while world physics/rendering are deferred (#505). */
   lobbyUpdate(): void {
@@ -4681,6 +4685,14 @@ export class Shell implements System {
         this.lastLobbyClockMin = clockMin
         setLiveText(dom.skyTimeValue, `${hh < 10 ? '0' : ''}${hh}:${mm < 10 ? '0' : ''}${mm}`)
       }
+    }
+    // The hour where the camera stands on the round planet (#651), the planet's hour before a
+    // world's sky has run; formatted like the slider's.
+    const local = localHourOr(time)
+    const lh = Math.floor(local) % 24, lm = Math.floor((local % 1) * 60), localMin = lh * 60 + lm
+    if (localMin !== this.lastLobbyLocalMin) {
+      this.lastLobbyLocalMin = localMin
+      setLiveText(dom.skyLocalValue, `${lh < 10 ? '0' : ''}${lh}:${lm < 10 ? '0' : ''}${lm}`)
     }
     const editable = canEditWorld(), connection = hostControls()
     const net = connection?.connected ? connection : undefined

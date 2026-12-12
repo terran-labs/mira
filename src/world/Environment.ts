@@ -8,6 +8,7 @@ import { daylightToHeadlights } from './headlightDaylight'
  * hemisphere ambient and the fog. Sliders write uniforms and plain fields only, so dragging
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
+import { localSolarHour } from './sky/localHour'
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
@@ -869,6 +870,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     const camera = game.camera.position
     solarCoordinates(camera.x, camera.z, _terrain.size, P.sunSpatialScale.value, P.sunTilt.value, surfaceObserver)
     hour = wrapHour(currentHour(now) + surfaceObserver.longitude * RAD_TO_HOURS)
+    // The time slider's "Your local time" (#651) reads this.
+    localSolarHour.value = hour
     const celestial = lobbyCelestial.value > 0
     sky.celestialEnabled.value = Number(celestial)
     let brightest = 0
@@ -1657,6 +1660,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.daylightLift = 0
       aerialLive.on = 0
       terminatorLive.on = 0
+      localSolarHour.value = Number.NaN
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()
