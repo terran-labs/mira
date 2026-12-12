@@ -11,5 +11,5 @@ import { defineParam } from '../../../../shared/params'
 
 export const caveBounce = defineParam({
   id: 'light.caveBounce', label: 'Cave bounce light (sunlight bounced in through the mouth)', group: 'Light', scope: 'client',
-  default: 0, betaDefault: 0.25, min: 0, max: 2, step: 0.01,
+  default: 0, betaDefault: 1.5, min: 0, max: 2, step: 0.01,
 })
