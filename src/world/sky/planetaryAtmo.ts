@@ -59,7 +59,8 @@ export const ATMO_POWER = 1.5
  *
  * Graded, not physical: a thin sight line (under one zenith column) is lit as if the camera were
  * no higher than `from` of the shell, by at most `strength` of the way, and the hold lets go
- * evenly between `to` of the shell and its top, where the sky is the black of space as before.
+ * between `to` of the shell and its top, evenly in log light (issue 649), where the sky is the black of
+ * space as before.
  * Below `from` and above the shell nothing changes. Returned as scale heights of air given back:
  * the ray's column is multiplied by up to e to this power, never past one zenith column, so the
  * limb, whose sight lines cross more than that, is untouched and stays the brightest air in view.
@@ -68,8 +69,15 @@ export function upperDaylightLift(altitude: number, shellHeight: number, strengt
   if (!(strength > 0) || !(shellHeight > 0)) return 0
   const held = Math.max(0, altitude - from * shellHeight)
   if (held === 0) return 0
-  const release = 1 - smoothstep(Math.min(to, 0.999) * shellHeight, shellHeight, altitude)
-  return Math.min(1, strength) * release * held / (shellHeight * RAYLEIGH_SCALE_SHARE)
+  const scale = shellHeight * RAYLEIGH_SCALE_SHARE, k = Math.min(1, strength)
+  const start = Math.max(from, Math.min(to, 0.999)) * shellHeight
+  if (altitude <= start) return k * held / scale
+  if (altitude >= shellHeight) return 0
+  // The release (issue 649): the lift held at its value where the release starts, let go linearly to
+  // the top. The air's log falls linearly with height, so the held sight line's log light falls at one
+  // even rate per metre climbed from start to top: no part of the climb darkens faster than another.
+  // A smoothstep on the growing lift had put most of the drop in a few tens of metres near the middle.
+  return k * (start - from * shellHeight) / scale * (shellHeight - altitude) / (shellHeight - start)
 }
 
 /**
