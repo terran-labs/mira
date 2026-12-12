@@ -585,7 +585,8 @@ async function recordShot({ frames, steps, sink, every, trace, clocks, lead, fps
           const r = (v) => [v.x, v.y, v.z].map((n) => n.toFixed(3)).join(' ')
           const all = [['player', s.player], ...s.bots.vehicles.map((b, i) => [`bot${i}`, b])]
           const cq = s.game.camera.quaternion, yaw = Math.atan2(2 * (cq.w * cq.y + cq.x * cq.z), 1 - 2 * (cq.y * cq.y + cq.x * cq.x)) * 180 / Math.PI
-          console.log(`cinema:trace frame ${index} sub ${k} tick ${s.game.tick} scale ${scale.toFixed(3)} camera yaw ${yaw.toFixed(4)} ` + all.map(([n, b]) => `${n} drawn ${r(b.object.position)} body ${r(b.body.translation())}`).join(' | '))
+          const cp = s.game.camera.position, cam = `camera at ${r(cp)} quat ${[cq.x, cq.y, cq.z, cq.w].map((n) => n.toFixed(5)).join(' ')} fov ${s.game.camera.fov.toFixed(3)} aspect ${s.game.camera.aspect.toFixed(4)} `
+          console.log(`cinema:trace frame ${index} sub ${k} tick ${s.game.tick} scale ${scale.toFixed(3)} camera yaw ${yaw.toFixed(4)} ` + cam + all.map(([n, b]) => `${n} drawn ${r(b.object.position)} body ${r(b.body.translation())}`).join(' | '))
         }
         cin.shotMs += dtMs
       }
