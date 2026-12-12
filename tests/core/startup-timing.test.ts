@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { formatStartup, recordStartupPhase, startupTiming, timeStartup } from '../../src/core/diagnostics'
+import {
+  cancelStartupPlayRequest, formatStartup, recordEntryStep, recordStartupGameDraw, recordStartupPhase,
+  recordStartupPlayRequest, recordStartupReveal, startupTiming, timeStartup,
+} from '../../src/core/diagnostics'
 
 describe('startup phase timing', () => {
   it('records phases in order with their durations', async () => {
@@ -26,4 +29,31 @@ describe('startup phase timing', () => {
       'fallback: stalled',
     ])
   })
+})
+
+it('accounts for first Play once, excluding a cancelled attempt and later frames', () => {
+  const saved = { ...startupTiming }
+  try {
+    recordStartupPlayRequest()
+    recordEntryStep('before world wait')
+    cancelStartupPlayRequest()
+    recordStartupPlayRequest()
+    recordEntryStep('world wait')
+    recordEntryStep('nearStaging')
+    recordStartupReveal()
+    recordStartupGameDraw(false)
+    recordStartupGameDraw(true)
+    recordStartupGameDraw(true)
+    recordEntryStep('world wait')
+    const steps = startupTiming.entrySteps!
+    expect(steps.map(step => step.name)).toEqual(['world wait', 'nearStaging', 'to reveal', 'reveal to playable'])
+    expect(steps.reduce((sum, step) => sum + step.ms, 0))
+      .toBeCloseTo(startupTiming.firstPlayableFrameMs! - startupTiming.playRequestMs!)
+  } finally {
+    delete startupTiming.firstRevealMs
+    delete startupTiming.firstWorldFrameMs
+    delete startupTiming.firstPlayableFrameMs
+    cancelStartupPlayRequest()
+    Object.assign(startupTiming, saved)
+  }
 })

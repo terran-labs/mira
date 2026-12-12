@@ -15,7 +15,7 @@ import { VEHICLE_ACCESS_EVENT } from '../vehicles/available'
 import { PORTAL_OPENED } from './creatorKeyRow'
 import { bindPortalHeading, openPortal } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
-import { cancelStartupPlayRequest, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
+import { cancelStartupPlayRequest, recordEntryStep, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
 import { clearShaderCoveredPredicate, markShaderReveal, setShaderCoveredPredicate } from '../core/diagnosticShaders'
 import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
@@ -2002,6 +2002,7 @@ export class Shell implements System {
   }
   /** A room welcome may replace the selected planet. Compile against the settled world. */
   private async waitForEntryWorld(rejoined = false) {
+    recordEntryStep('before world wait')
     // Kick off non-GPU entry fleet fetches (Cyber/Omega GLBs + tread modules) as soon as Play is
     // clicked so downloads overlap with room join and terrain readiness. Never runs in the lobby.
     this.game.prefetchEntryFleet?.()
@@ -2012,6 +2013,7 @@ export class Shell implements System {
     while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && performance.now() < joinBy) await frame()
     await frame()
     while (this.ground?.ready === false) await this.ground.whenReady?.()
+    recordEntryStep('world wait')
   }
 
   private async warmEntryGraphics() {
