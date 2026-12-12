@@ -134,11 +134,15 @@ describe('creator role', () => {
     // The room names a bot itself, from the host's state alone, and never with a role.
     const host = join('Host')
     room.receive(host.peer, encodeState({ id: BOT_ID_BASE, t: 0, p: [0, 1, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: emptyInput, bot: true }))
-    const watcher = join('Ann')
-    const bot = watcher.peer.last('welcome')!.players.find(p => p.id === BOT_ID_BASE)
-    expect(bot).toBeDefined()
-    expect(bot!.role).toBeUndefined()
-    expect(isReservedName(bot!.name, reserved)).toBe(false)
+    // Read the bot as each watcher sees it from any delivery: a plain hello whose welcome is over
+    // MAX_JSON_BYTES gets the other players as profile messages, a largeWelcome hello gets one welcome.
+    for (const extra of [{}, { largeWelcome: true }]) {
+      const watcher = join('Ann', extra)
+      const bot = seen(watcher.peer, BOT_ID_BASE)
+      expect(bot, JSON.stringify(extra)).toBeDefined()
+      expect(bot!.role).toBeUndefined()
+      expect(isReservedName(bot!.name, reserved)).toBe(false)
+    }
   })
 
   // Bug: with no key configured, the reserved list blocks names for no reason.
@@ -187,11 +191,11 @@ describe('creator role', () => {
     woke.restore(snap!)
     woke.adopt(c.peer, info, 'creator-resume-0123456789')
     const n = join('Ann', {}, woke)
-    expect(n.peer.last('welcome')!.players.find(p => p.id === c.id)).toMatchObject({ role: 'creator' })
+    expect(seen(n.peer, c.id)).toMatchObject({ role: 'creator' })
     // Storage is the room's own, but a role it does not know is still dropped.
     const forged = new Room('test', { now: () => clock })
     forged.adopt(new FakePeer(), { ...info, id: 77, role: 'admin' as never })
-    expect(join('Ann', {}, forged).peer.last('welcome')!.players.find(p => p.id === 77)!.role).toBeUndefined()
+    expect(seen(join('Ann', {}, forged).peer, 77)!.role).toBeUndefined()
   })
 
   // Bug: the key leaks into a message to any player or into a log line.
