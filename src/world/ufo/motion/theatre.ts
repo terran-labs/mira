@@ -1,0 +1,436 @@
+/**
+ * The small curved planet the UFO studies play on: one WebGPU renderer, a ground drawn exactly
+ * as the game bends its flat world (planet.ts), a sky with haze so big hulls wash out with
+ * distance, a camera that stands at a vehicle's eye, flies, or steps back to see the ball,
+ * and a section diagram that shows the horizon, the sightline and where the craft is.
+ *
+ * The planet's radius is the default world's drawn radius (770 m), so every distance on screen
+ * is the game's. The ground is a polar grid round the observer, fine near and coarse far,
+ * mapped flat-to-sphere with the curve's own formula.
+ *
+ * Built once per study before anything shows (`prepare` compiles every material against the
+ * scene); after that, only uniforms and transforms change.
+ */
+import * as THREE from 'three/webgpu'
+import { color, exp, mix, positionWorldDirection, smoothstep, uv } from 'three/tsl'
+import { bendPoint, clearanceOverSightline, defaultPlanetRadius, hiddenBeyond, horizonDistance } from './planet'
+import type { CraftLike } from './contract'
+import type { MotionSample } from './trajectories'
+import { injectStudyStyles } from './styles'
+
+export interface Hill { x: number; z: number; h: number; rx: number; rz: number }
+
+/** The lab planet's relief: a ridge behind the observer (for cresting), a hill ahead (for peeking). */
+export const LAB_HILLS: readonly Hill[] = [
+  { x: 0, z: 46, h: 12, rx: 120, rz: 11 },
+  { x: 34, z: -112, h: 18, rx: 24, rz: 18 },
+  { x: -260, z: -180, h: 40, rx: 70, rz: 60 },
+  { x: 300, z: -60, h: 28, rx: 60, rz: 80 },
+  { x: -120, z: 200, h: 22, rx: 90, rz: 50 },
+]
+
+export function labGround(x: number, z: number): number {
+  let h = 0
+  for (const k of LAB_HILLS) {
+    const dx = (x - k.x) / k.rx, dz = (z - k.z) / k.rz
+    h += k.h * Math.exp(-(dx * dx + dz * dz))
+  }
+  const r = Math.hypot(x, z)
+  const amp = 0.15 + Math.min(1, r / 260) * 2.5
+  h += amp * (Math.sin(x * 0.043 + Math.cos(z * 0.031) * 2) * Math.cos(z * 0.037 - x * 0.012) + 0.4 * Math.sin(x * 0.11 + z * 0.13))
+  return h
+}
+
+export type ViewMode = 'eye' | 'flight' | 'orbit' | 'chase'
+
+export interface TheatreOptions {
+  title: string
+  eyebrow: string
+  views: { id: ViewMode; label: string }[]
+  signal: AbortSignal
+  diagram?: boolean
+}
+
+const tmp = { x: 0, y: 0, z: 0 }
+
+/** A soft round beacon, drawn over everything, for the whole-planet view. */
+function makeMarker(tint: number): THREE.Sprite {
+  const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, depthTest: false })
+  const p = uv().sub(0.5).mul(2)
+  const r2 = p.dot(p)
+  m.colorNode = color(tint)
+  m.opacityNode = exp(r2.mul(-9)).add(exp(r2.mul(-2.2)).mul(0.35))
+  m.fog = false
+  const s = new THREE.Sprite(m)
+  s.renderOrder = 10
+  return s
+}
+const UP = new THREE.Vector3(0, 1, 0)
+
+export class Theatre {
+  readonly R = defaultPlanetRadius()
+  readonly root: HTMLElement
+  readonly stage: HTMLElement
+  readonly bench: HTMLElement
+  readonly status: HTMLElement
+  readonly titleEl: HTMLElement
+  readonly captionEl: HTMLElement
+  readonly scene = new THREE.Scene()
+  readonly camera = new THREE.PerspectiveCamera(52, 16 / 9, 0.1, 12000)
+  readonly renderer: THREE.WebGPURenderer
+  private readonly canvas: HTMLCanvasElement
+  private readonly diagram?: HTMLCanvasElement
+  private readonly ground: THREE.Mesh
+  private readonly sun = new THREE.DirectionalLight(0xfff1dc, 2.4)
+  private visible = true
+  private disposed = false
+  private ready = false
+  private last = 0
+  private frames = 0
+  private onFrameCbs: ((dt: number, now: number) => void)[] = []
+  private readonly ro: ResizeObserver
+  private readonly io: IntersectionObserver
+  view: ViewMode
+  /** Observer on the flat world (ground point) and eye height above the ground. */
+  observer = { x: 0, z: 0, eye: 2, yaw: 0, pitch: 0.1 }
+  /** Chase and orbit view: what the camera looks at (scene space) and from how far. */
+  chase = { target: new THREE.Vector3(0, 2, 0), distance: 24, yaw: 0.0, pitch: 0.22 }
+  /** For the section diagram: the current craft position (flat), its top above it, and a path. */
+  diagramState = { x: 0, y: 0, z: 0, half: 1, path: [] as number[], label: '' }
+
+  constructor(container: HTMLElement, private readonly opts: TheatreOptions) {
+    injectStudyStyles()
+    this.view = opts.views[0].id
+    container.replaceChildren()
+    this.root = document.createElement('div')
+    this.root.className = 'ufo-study'
+    this.root.innerHTML = `
+      <div class="ufo-stage">
+        <canvas aria-label="${opts.title}"></canvas>
+        <div class="ufo-title"><small>${opts.eyebrow}</small><h3></h3><p class="ufo-caption"></p></div>
+        <div class="ufo-views" role="group" aria-label="Viewpoint"></div>
+        ${opts.diagram ? '<canvas class="ufo-diagram" aria-label="Section through the planet along the craft\'s bearing"></canvas>' : ''}
+        <span class="ufo-status">Preparing the planet…</span>
+      </div>
+      <div class="ufo-bench"></div>`
+    container.append(this.root)
+    this.stage = this.root.querySelector('.ufo-stage')!
+    this.bench = this.root.querySelector('.ufo-bench')!
+    this.status = this.root.querySelector('.ufo-status')!
+    this.titleEl = this.root.querySelector('.ufo-title h3')!
+    this.captionEl = this.root.querySelector('.ufo-caption')!
+    this.titleEl.textContent = opts.title
+    this.canvas = this.root.querySelector('.ufo-stage > canvas')!
+    this.diagram = this.root.querySelector<HTMLCanvasElement>('.ufo-diagram') ?? undefined
+    const views = this.root.querySelector('.ufo-views')!
+    for (const v of opts.views) {
+      const b = document.createElement('button')
+      b.type = 'button'; b.textContent = v.label; b.dataset.view = v.id
+      b.setAttribute('aria-pressed', String(v.id === this.view))
+      b.addEventListener('click', () => this.setView(v.id), { signal: opts.signal })
+      views.append(b)
+    }
+    this.renderer = new THREE.WebGPURenderer({ canvas: this.canvas, antialias: true, forceWebGL: new URLSearchParams(location.search).has('webgl') })
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 0.95
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))
+    this.buildSky()
+    this.ground = this.buildGround()
+    this.scene.add(this.ground, ...this.markers)
+    for (const m of this.markers) m.visible = false
+    this.bindDrag(opts.signal)
+    this.ro = new ResizeObserver(() => this.resize())
+    this.ro.observe(this.stage)
+    this.io = new IntersectionObserver(entries => { this.visible = entries.some(e => e.isIntersecting) })
+    this.io.observe(this.stage)
+    opts.signal.addEventListener('abort', () => this.dispose(), { once: true })
+  }
+
+  private buildSky(): void {
+    const horizon = new THREE.Color(0xd9cdb8), zenith = new THREE.Color(0x5d7f9e)
+    this.scene.backgroundNode = mix(color(horizon), color(zenith), smoothstep(-0.02, 0.55, positionWorldDirection.y))
+    // Haze: a big hull a kilometre off is a fifth washed out, at two and a half most of the way.
+    this.fog = new THREE.FogExp2(horizon.getHex(), 0.00042)
+    this.scene.fog = this.fog
+    this.scene.add(new THREE.HemisphereLight(0xf4ead8, 0xa8987a, 1.6))
+    this.sun.position.set(-0.45, 0.62, 0.35).multiplyScalar(1000)
+    this.scene.add(this.sun)
+  }
+
+  private buildGround(): THREE.Mesh {
+    const R = this.R
+    const rings = 150, sectors = 300
+    const maxR = Math.PI * R * 0.985
+    const k = Math.log(maxR / 0.5 + 1) / rings
+    const pos = new Float32Array((rings + 1) * (sectors + 1) * 3)
+    const col = new Float32Array((rings + 1) * (sectors + 1) * 3)
+    const low = new THREE.Color(0x8a7a5c), high = new THREE.Color(0xb6a179), green = new THREE.Color(0x6f7b55), c = new THREE.Color()
+    let p = 0
+    for (let i = 0; i <= rings; i++) {
+      const r = 0.5 * (Math.exp(k * i) - 1)
+      for (let j = 0; j <= sectors; j++) {
+        const a = (j / sectors) * Math.PI * 2
+        const x = Math.cos(a) * r, z = Math.sin(a) * r
+        const h = labGround(x, z)
+        bendPoint(R, x, h, z, tmp)
+        pos[p] = tmp.x; pos[p + 1] = tmp.y; pos[p + 2] = tmp.z
+        const n = 0.5 + 0.5 * Math.sin(x * 0.07 + Math.sin(z * 0.05) * 3) * Math.cos(z * 0.06)
+        c.copy(low).lerp(high, Math.min(1, Math.max(0, h / 24))).lerp(green, n * 0.45)
+        col[p] = c.r; col[p + 1] = c.g; col[p + 2] = c.b
+        p += 3
+      }
+    }
+    const idx: number[] = []
+    for (let i = 0; i < rings; i++) for (let j = 0; j < sectors; j++) {
+      const a = i * (sectors + 1) + j, b = a + sectors + 1
+      idx.push(a, a + 1, b, a + 1, b + 1, b)
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+    g.setIndex(idx)
+    g.computeVertexNormals()
+    const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.94, metalness: 0 })
+    const mesh = new THREE.Mesh(g, m)
+    mesh.frustumCulled = false
+    return mesh
+  }
+
+  /** Scene position for a flat world point. */
+  bend(x: number, y: number, z: number, out = new THREE.Vector3()): THREE.Vector3 {
+    bendPoint(this.R, x, y, z, tmp)
+    return out.set(tmp.x, tmp.y, tmp.z)
+  }
+
+  /** Local up in the scene at a flat ground point. */
+  upAt(x: number, z: number, out = new THREE.Vector3()): THREE.Vector3 {
+    this.bend(x, 0, z, out)
+    out.y += this.R
+    return out.normalize()
+  }
+
+  private readonly qTilt = new THREE.Quaternion()
+  private readonly qLocal = new THREE.Quaternion()
+  private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ')
+  private readonly vUp = new THREE.Vector3()
+
+  /** Place an object at a flat world pose, turned to the planet's local up there. */
+  placeObject(o: THREE.Object3D, x: number, y: number, z: number, yaw: number, pitch: number, roll: number): void {
+    this.bend(x, y, z, o.position)
+    this.qTilt.setFromUnitVectors(UP, this.upAt(x, z, this.vUp))
+    this.euler.set(pitch, yaw, roll, 'YXZ')
+    this.qLocal.setFromEuler(this.euler)
+    o.quaternion.copy(this.qTilt).multiply(this.qLocal)
+  }
+
+  /** Pose a craft from a motion sample. */
+  poseCraft(craft: CraftLike, s: MotionSample): void {
+    const o = craft.object
+    this.placeObject(o, s.x, s.y, s.z, s.yaw, s.pitch, s.roll)
+    o.scale.set(s.scale * Math.max(0.002, s.fold), s.scale, s.scale)
+    o.visible = s.presence > 0.001
+    craft.setPresence?.(s.presence, s.dissolve, s.glow)
+  }
+
+  setView(v: ViewMode): void {
+    this.view = v
+    for (const b of this.root.querySelectorAll<HTMLButtonElement>('.ufo-views button')) b.setAttribute('aria-pressed', String(b.dataset.view === v))
+  }
+
+  setCaption(text: string): void { this.captionEl.textContent = text }
+
+  private bindDrag(signal: AbortSignal): void {
+    let drag: { x: number; y: number; id: number } | undefined
+    this.canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, id: e.pointerId }; this.canvas.setPointerCapture(e.pointerId) }, { signal })
+    this.canvas.addEventListener('pointermove', e => {
+      if (drag?.id !== e.pointerId) return
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y
+      drag = { x: e.clientX, y: e.clientY, id: e.pointerId }
+      if (this.view === 'eye' || this.view === 'flight') {
+        this.observer.yaw += dx * 0.005
+        this.observer.pitch = Math.max(-1.2, Math.min(1.4, this.observer.pitch + dy * 0.004))
+      } else {
+        this.chase.yaw -= dx * 0.006
+        this.chase.pitch = Math.max(-0.1, Math.min(1.45, this.chase.pitch + dy * 0.004))
+      }
+    }, { signal })
+    this.canvas.addEventListener('lostpointercapture', () => { drag = undefined }, { signal })
+    this.canvas.addEventListener('wheel', e => {
+      if (this.view !== 'chase' && this.view !== 'orbit') return
+      e.preventDefault()
+      this.chase.distance = Math.max(4, Math.min(6000, this.chase.distance * Math.exp(e.deltaY * 0.001)))
+    }, { passive: false, signal })
+  }
+
+  /** The observer's eye in scene space. */
+  eyePosition(out = new THREE.Vector3()): THREE.Vector3 {
+    const o = this.observer
+    const eye = this.view === 'flight' ? 120 : o.eye
+    return this.bend(o.x, labGround(o.x, o.z) + eye, o.z, out)
+  }
+
+  /** The observer's eye height above the sea, for horizon arithmetic. */
+  eyeHeight(): number {
+    const o = this.observer
+    return labGround(o.x, o.z) + (this.view === 'flight' ? 120 : o.eye)
+  }
+
+  /** Beacons for the whole-planet view, where an 18 m craft is far smaller than a pixel. */
+  private readonly markers = [makeMarker(0xfff7e9), makeMarker(0x9fe3a8)]
+  private fog?: THREE.FogExp2
+
+  private placeMarkers(): void {
+    const orbit = this.view === 'orbit'
+    // Haze off from orbit by density, not by removing the fog: that would rebuild every material.
+    if (this.fog) this.fog.density = orbit ? 0 : 0.00042
+    const [eye, craft] = this.markers
+    eye.visible = craft.visible = orbit
+    if (!orbit) return
+    this.eyePosition(eye.position)
+    const d = this.diagramState
+    this.bend(d.x, Math.max(0, d.y), d.z, craft.position)
+    const s = this.camera.position.distanceTo(eye.position) * 0.035
+    eye.scale.setScalar(s); craft.scale.setScalar(s * 1.2)
+  }
+
+  private placeCamera(): void {
+    const cam = this.camera
+    if (this.view === 'eye' || this.view === 'flight') {
+      this.eyePosition(cam.position)
+      this.qTilt.setFromUnitVectors(UP, this.upAt(this.observer.x, this.observer.z, this.vUp))
+      this.euler.set(this.observer.pitch, this.observer.yaw, 0, 'YXZ')
+      this.qLocal.setFromEuler(this.euler)
+      cam.quaternion.copy(this.qTilt).multiply(this.qLocal)
+      cam.up.copy(this.vUp)
+    } else {
+      const c = this.chase
+      const d = this.view === 'orbit' ? Math.max(c.distance, this.R * 2.2) : c.distance
+      const target = this.view === 'orbit' ? new THREE.Vector3(0, -this.R * 0.35, 0) : c.target
+      cam.position.set(Math.sin(c.yaw) * Math.cos(c.pitch), Math.sin(c.pitch), Math.cos(c.yaw) * Math.cos(c.pitch)).multiplyScalar(d).add(target)
+      cam.up.set(0, 1, 0)
+      cam.lookAt(target)
+    }
+  }
+
+  private resize(): void {
+    const w = this.stage.clientWidth, h = this.stage.clientHeight
+    if (!w || !h) return
+    this.renderer.setSize(w, h, false)
+    this.camera.aspect = w / h
+    this.camera.updateProjectionMatrix()
+    if (this.diagram) {
+      const dw = this.diagram.clientWidth, dh = this.diagram.clientHeight
+      const s = Math.min(devicePixelRatio, 2)
+      this.diagram.width = Math.round(dw * s); this.diagram.height = Math.round(dh * s)
+    }
+  }
+
+  onFrame(cb: (dt: number, now: number) => void): void { this.onFrameCbs.push(cb) }
+
+  /** Compile every material in the scene, then start drawing. Everything must be added first. */
+  async prepare(): Promise<void> {
+    await this.renderer.init()
+    if (this.disposed) return
+    this.resize()
+    this.placeCamera()
+    // Compile with everything visible, so nothing builds once the study is in view.
+    const hidden: THREE.Object3D[] = []
+    this.scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true } })
+    await this.renderer.compileAsync(this.scene, this.camera)
+    for (const o of hidden) o.visible = false
+    if (this.disposed) return
+    this.ready = true
+    this.status.textContent = ''
+    this.root.classList.add('ready')
+    void this.renderer.setAnimationLoop(now => this.frame(now))
+  }
+
+  private frame(now: number): void {
+    if (this.disposed || !this.ready) return
+    const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0
+    this.last = now
+    for (const cb of this.onFrameCbs) cb(dt, now / 1000)
+    if (!this.visible) return
+    this.placeCamera()
+    this.placeMarkers()
+    this.renderer.render(this.scene, this.camera)
+    if (this.diagram) this.drawDiagram()
+    // Frames drawn, for anything waiting on the study to have settled (captures, checks).
+    this.root.dataset.frames = String(++this.frames)
+  }
+
+  /**
+   * The section: the planet cut along the bearing from the observer to the craft. Shows the
+   * eye, its sightline grazing the horizon, the hidden zone beyond, the craft's path and the
+   * craft, green while above the sightline, red while the planet hides it.
+   */
+  private drawDiagram(): void {
+    const cv = this.diagram!
+    const g = cv.getContext('2d')
+    if (!g || !cv.width) return
+    const W = cv.width, H = cv.height, s = W / 320
+    g.clearRect(0, 0, W, H)
+    const R = this.R
+    const eye = Math.max(0.5, this.eyeHeight())
+    const d = this.diagramState
+    const ox = this.observer.x, oz = this.observer.z
+    const dist = Math.hypot(d.x - ox, d.z - oz)
+    const bx = dist > 1e-3 ? (d.x - ox) / dist : 0, bz = dist > 1e-3 ? (d.z - oz) / dist : -1
+    const top = Math.max(0, d.y) + d.half
+    const hide = hiddenBeyond(R, eye, top)
+    const span = Math.min(Math.PI * R * 0.9, Math.max(420, hide * 1.25, dist * 1.15))
+    const m = (W * 0.86) / span
+    const cx = W * 0.07, cy = H * 0.3
+    // Section coordinates: x along the ground at angle t = s / R, the planet centre below.
+    const P = (sAlong: number, h: number) => {
+      const t = sAlong / R
+      return [cx + (R + h) * Math.sin(t) * m, cy - ((R + h) * Math.cos(t) - R) * m] as const
+    }
+    g.fillStyle = 'rgba(20,18,15,.62)'
+    g.beginPath(); g.roundRect(0, 0, W, H, 10 * s); g.fill()
+    // Ground.
+    g.beginPath()
+    for (let i = 0; i <= 80; i++) { const [x, y] = P(-span * 0.06 + (span * 1.06 * i) / 80, 0); i ? g.lineTo(x, y) : g.moveTo(x, y) }
+    g.lineTo(W, H); g.lineTo(0, H); g.closePath()
+    g.fillStyle = 'rgba(160,140,104,.9)'; g.fill()
+    // Hidden zone: below the grazing sightline beyond the horizon.
+    const h0 = horizonDistance(R, eye)
+    const [ex, ey] = P(0, eye)
+    const [hx, hy] = P(h0, 0)
+    const k = (hy - ey) / (hx - ex)
+    g.beginPath(); g.moveTo(hx, hy); g.lineTo(W, hy + k * (W - hx)); g.lineTo(W, H)
+    for (let i = 80; i >= 0; i--) { const [x, y] = P(h0 + ((span - h0) * i) / 80, 0); g.lineTo(x, y) }
+    g.closePath(); g.fillStyle = 'rgba(40,36,60,.55)'; g.fill()
+    g.strokeStyle = 'rgba(255,240,210,.75)'; g.lineWidth = 1.2 * s; g.setLineDash([4 * s, 3 * s])
+    g.beginPath(); g.moveTo(ex, ey); g.lineTo(W, ey + k * (W - ex)); g.stroke(); g.setLineDash([])
+    // Path.
+    g.fillStyle = 'rgba(255,240,210,.45)'
+    for (let i = 0; i + 2 < d.path.length; i += 3) {
+      const ps = (d.path[i] - ox) * bx + (d.path[i + 2] - oz) * bz
+      const [x, y] = P(ps, d.path[i + 1])
+      if (x > 0 && x < W && y > 0 && y < H) g.fillRect(x - s, y - s, 2 * s, 2 * s)
+    }
+    // Eye and craft.
+    g.fillStyle = '#fff7e9'; g.beginPath(); g.arc(ex, ey, 3 * s, 0, Math.PI * 2); g.fill()
+    const clear = clearanceOverSightline(R, eye, dist, top)
+    const [qx, qy] = P(dist, Math.max(0, d.y))
+    g.fillStyle = clear > 0 ? '#9fe3a8' : '#ff8f7a'
+    g.beginPath(); g.arc(Math.min(W - 4 * s, qx), Math.max(4 * s, qy), 4 * s, 0, Math.PI * 2); g.fill()
+    g.fillStyle = '#fff7e9'; g.font = `${10.5 * s}px system-ui, sans-serif`
+    g.fillText(`eye ${eye.toFixed(0)} m · horizon ${h0.toFixed(0)} m · this craft hides beyond ${hide.toFixed(0)} m`, 8 * s, H - 22 * s)
+    g.fillText(`craft ${dist.toFixed(0)} m away, ${clear > 0 ? 'in sight' : 'below the horizon'}${d.label ? ' · ' + d.label : ''}`, 8 * s, H - 8 * s)
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.ro.disconnect(); this.io.disconnect()
+    void this.renderer.setAnimationLoop(null)
+    this.ground.geometry.dispose(); (this.ground.material as THREE.Material).dispose()
+    for (const m of this.markers) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
+    this.sun.dispose()
+    this.scene.clear()
+    this.renderer.dispose()
+    this.root.remove()
+  }
+}
