@@ -2,6 +2,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { initPhysics } from '../../src/core/physics'
+import { RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import {
@@ -84,6 +85,33 @@ describe('Omega procedural base and configuration geometry', () => {
 })
 
 describe('Omega sculpted meshes mounted', () => {
+  it('keeps the Ride fade alive when the sculpted wheels arrive mid-drive', async () => {
+    const [base] = await loadOmegaShape(0)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+    const ride = new RideVehicleLook()
+    const wheel = truck.gear.meshes[0]
+    const original = wheel.material as THREE.Material
+    let retired = 0, released = 0
+    original.addEventListener('dispose', () => { retired++ })
+    ride.select(truck)
+    ride.apply(75)
+    const fade = wheel.material as THREE.Material
+    fade.addEventListener('dispose', () => { released++ })
+    try {
+      truck.mountSculpted(base)
+      expect(retired).toBe(1)
+      expect(released).toBe(0)
+      ride.restore()
+      ride.apply(75)
+      expect(truck.gear.meshes[0].material).toMatchObject({ transparent: true })
+    } finally {
+      ride.dispose()
+      truck.dispose()
+    }
+    expect(released).toBe(1)
+  })
+
   it.each(BUILDS)('%s: keeps a second truck drawn and independently paintable when the first leaves', async (_name, id) => {
     const h = harness()
     const spawn = async () => {

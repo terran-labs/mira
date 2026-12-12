@@ -67,6 +67,7 @@ import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { setTyreBumpScale } from '../skins/showroom'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
+import { rideAuthoredMaterials } from '../effects/arrivalLook'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, wheelZ, type OmegaBuild } from './omegaChassis'
@@ -74,6 +75,38 @@ import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
 import { loadOmegaGlb } from './omegaGlb'
 import { loadTrackPod } from '../trackPod'
+
+/** Ride and arrival own their silhouettes. Keep them out of both disposal and the
+ * next showroom, which otherwise adopts the hidden Ride warm copies as paint. */
+function detachOverlays(root: THREE.Object3D): () => void {
+  const overlays: [THREE.Mesh, THREE.Mesh, THREE.Mesh['material'] | undefined][] = []
+  root.traverse(child => {
+    if (!child.userData.arrivalGhost || !(child instanceof THREE.Mesh) || !(child.parent instanceof THREE.Mesh)) return
+    const source = child.parent
+    // The warm copy wears the exact borrowed fade. A tier change may already
+    // have replaced it on the source, in which case the new tier must stay.
+    const original = source.material === child.material ? rideAuthoredMaterials.get(source) : undefined
+    if (original) source.material = original
+    overlays.push([source, child, original])
+  })
+  for (const [source, child] of overlays) {
+    rideAuthoredMaterials.delete(source)
+    child.removeFromParent()
+  }
+  return () => {
+    for (const [source, child, original] of overlays) {
+      let parent = source.parent
+      while (parent && parent !== root) parent = parent.parent
+      if (!parent) continue
+      source.add(child)
+      // Keep the fade on a surviving part. Ride refreshes any changed parts.
+      if (original && source.material === original) {
+        source.material = child.material
+        rideAuthoredMaterials.set(source, original)
+      }
+    }
+  }
+}
 
 /** The standard build's weight in the game's mass units (the buggy is 30, the tank 241), and in kilograms. */
 export const OMEGA_MASS = 118
@@ -405,6 +438,24 @@ export class Omega extends Vehicle {
     }
   }
 
+  private replaceModel(change: () => void, reason?: 'remount'): void {
+    const restoreOverlays = detachOverlays(this.object)
+    try {
+      this.detachShowroom?.(reason)
+      this.detachShowroom = undefined
+      try { change() } finally {
+        if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object, { metallicPaint: true })
+        this.applyColors()
+        if (reason === 'remount') {
+          this.craft.setLevel(this.level)
+          this.gear.object.visible = this.level === 0
+          if (this.linkage) this.linkage.object.visible = this.level === 0
+        }
+        this.placeWheels(1)
+      }
+    } finally { restoreOverlays() }
+  }
+
   /**
    * Mount the procedural base and optional configuration delta over the box build: the
    * body's close and distant builds, road/offroad wheels, and (for Tracks) the shared industrial
@@ -414,9 +465,7 @@ export class Omega extends Vehicle {
   mountSculpted(baseScene: THREE.Object3D, trackPodScene?: THREE.Object3D, deltaScene?: THREE.Object3D | null): void {
     const mountPodOnly = this.craft.sculpted && this.build.gear === 'tracks' && Boolean(trackPodScene) && !this.gear.hasGlbPods
     if (this.craft.sculpted && !mountPodOnly) return
-    this.detachShowroom?.('remount')
-    this.detachShowroom = undefined
-    try {
+    this.replaceModel(() => {
       if (!this.craft.sculpted) this.craft.attachGlb(baseScene, deltaScene)
       if (this.build.gear !== 'tracks') {
         const wheel = deltaScene?.getObjectByName('omega-wheel') ?? baseScene.getObjectByName('omega-wheel')
@@ -429,29 +478,16 @@ export class Omega extends Vehicle {
           mat => this.craft.isTrackBeltMaterial(mat),
         )
       }
-    } finally {
-      if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object, { metallicPaint: true })
-      this.applyColors()
-      this.craft.setLevel(this.level)
-      this.gear.object.visible = this.level === 0
-      if (this.linkage) this.linkage.object.visible = this.level === 0
-      this.placeWheels(1)
-    }
+    }, 'remount')
   }
 
   /** Swap only the wheel mesh (e.g. for in-engine tire preview comparisons) with showroom re-applied cleanly. */
   swapWheelGlb(wheelScene: THREE.Object3D): void {
     if (this.build.gear === 'tracks') return
     const wheel = wheelScene.getObjectByName('omega-wheel') ?? wheelScene
-    this.detachShowroom?.()
-    this.detachShowroom = undefined
-    try {
+    this.replaceModel(() => {
       this.gear.adoptGlb(wheel, this.build.width, name => this.craft.glbMaterial(name) ?? this.craft.glbMaterial('gloss')!, true)
-    } finally {
-      if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object, { metallicPaint: true })
-      this.applyColors()
-      this.placeWheels(1)
-    }
+    })
   }
 
   /** Load a wheel GLB URL and swap it onto this truck's hubs (used for in-engine tire comparison previews). */
@@ -1065,6 +1101,7 @@ export class Omega extends Vehicle {
   override dispose(): void {
     this.gone = true
     this.detachDetail()
+    detachOverlays(this.object)
     this.detachShowroom?.()
     for (const spare of this.spares) spare.dispose()
     this.gear.dispose()
