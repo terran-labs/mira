@@ -1296,13 +1296,23 @@ export class QualityGovernor {
     this.probe = null; this.changes++; this.calibrating = false
     if (this.rung + 1 < this.ladder.length) { this.rung++; return this.change('shed') }
     const from = this.settings
+    const terrainWasShed = (from.terrainRadius ?? 0) < (this.ladder[this.startRung()].terrainRadius ?? 0)
     this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level)
-    // The lower level is the relief, so it gives back some of what was shed to avoid it: up to
-    // LEVEL_DROP_RESTORE rungs toward its own start, never past it. If that is too much the rungs shed
-    // again in two seconds each; kept at the floor they took minutes to earn back, or never came.
-    // On a phone only, and only resolution: the post budget is never restored by a drop.
-    const kept = this.mapRung(from)
-    this.rung = this.mobile ? Math.max(this.ladder.findIndex(r => r.post <= from.post && r.pixelRatio <= this.ladder[this.startRung()].pixelRatio), kept - LEVEL_DROP_RESTORE) : kept
+    // A phone left at the floor can take minutes to recover. On a drop, keep the post
+    // budget shed and cap output at the lower level's starting pixel ratio.
+    this.rung = this.mapRung(from)
+    if (this.mobile) {
+      const base = this.ladder[this.startRung()]
+      const terrainAtNewBase = terrainWasShed && from.terrainRadius === base.terrainRadius
+      for (let step = 0; step < LEVEL_DROP_RESTORE && this.rung > 0; step++) {
+        const next = this.ladder[this.rung - 1]
+        if (next.post > from.post || next.pixelRatio > base.pixelRatio) break
+        // When the smaller radius is already the new default, reserve further recovery
+        // for the output canvas. A second internal scale increase can erase the relief.
+        if (terrainAtNewBase && step > 0 && next.pixelRatio === this.settings.pixelRatio) break
+        this.rung--
+      }
+    }
     return this.change('level-drop')
   }
   private climb(): GovernorChange {

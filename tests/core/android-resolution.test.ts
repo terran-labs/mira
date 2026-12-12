@@ -96,6 +96,20 @@ describe('what a phone\'s levels cost', () => {
 describe('a level drop on a phone', () => {
   beforeEach(mobile)
 
+  it('keeps the next internal resolution step in reserve when High inherits the reduced terrain radius', () => {
+    const g = new QualityGovernor({ level: 4, devicePixelRatio: 2, resolution: 0.75, terrainAuto: true, taauAuto: true })
+    g.setPostActive(true)
+    expect(pressure(g, 120, x => x.rung === x.ladder.length - 1)).toBe(true)
+    expect(g.level).toBe(4)
+    const floor = g.settings
+    expect(pressure(g, 120, x => x.level < 4)).toBe(true)
+    expect(g.level).toBe(3)
+    expect(g.settings.pixelRatio).toBe(floor.pixelRatio)
+    expect(g.settings.post).toBe(floor.post)
+    const higherScales = g.ladder.map(r => r.taauScale!).filter(scale => scale > floor.taauScale!)
+    expect(g.settings.taauScale).toBe(higherScales.at(-1) ?? floor.taauScale)
+  })
+
   it('gives resolution back instead of arriving at the floor', () => {
     const g = warmed(3)
     expect(pressure(g, 120, x => x.level < 3)).toBe(true)
