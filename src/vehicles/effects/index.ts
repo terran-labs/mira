@@ -57,12 +57,13 @@ const TRAIL_TIP_FADE=.06
  */
 export const trailLife=defineParam<number>({id:'fx.trailLife',label:'Wingtip trail length (s)',group:'Effects',scope:'client',default:.8,min:.2,max:4,step:.1})
 /**
- * Trails share one ring; enough for every vehicle in a crowded room to trail at once at the
- * longest life. A full ring refuses a new quad at the wingtip (keepLive), so the ring grows with
- * the slider's top end: 2,048 quads held 0.8 s of trail for about 50 vehicles, and this holds
- * trailLife's maximum for as many. Expired quads draw nothing, so a short life costs no more fill.
+ * Quads the trail ring needs for a life of `life` seconds: 2,048 held 0.8 s of trail for every
+ * vehicle in a crowded room (about 50), and a longer life needs proportionally more. A full ring
+ * refuses a new quad at the wingtip (keepLive), which would detach a trail from its jet.
  */
-const TRAIL_CAPACITY=Math.ceil(2048*(trailLife.def.max??4)/.8)
+export const trailQuads=(life:number)=>Math.ceil(2048*Math.max(.8,life)/.8)
+/** The ring as shipped. It grows only when the trail life is raised past it (issue 650). */
+const TRAIL_CAPACITY=trailQuads(.8)
 export const trailFadeIn=defineParam<number>({id:'fx.trailFadeIn',label:'Wingtip trail fade in (s)',group:'Effects',scope:'client',default:.3,min:0,max:2,step:.05})
 
 const greenPlasma=plasmaSprite(false),redPlasma=plasmaSprite(true)
@@ -133,7 +134,9 @@ class EffectWorld implements System {
   private serial=0
   private unwarm?:()=>void
   readonly marks:RibbonBatch
-  readonly trails:RibbonBatch
+  trails:RibbonBatch
+  /** A bigger trail ring is waiting behind the settings veil (issue 650). */
+  private trailGrowQueued=false
   dust!:ParticleBatch
   energy!:ParticleBatch
   sparks!:ParticleBatch
@@ -319,6 +322,16 @@ class EffectWorld implements System {
     }
   }
   precompileQualityMeshes() { return this.precompileMeshes() }
+  /** Replace the trail ring with one of `quads` (issue 650). The trails in flight are dropped. */
+  private growTrails(quads:number){
+    if(quads<=this.trails.capacity)return
+    const old=this.trails
+    const next=new RibbonBatch(quads,undefined,true,1,{facing:true,keepLive:true})
+    next.fadeIn.value=TRAIL_TIP_FADE;next.clock.value=old.clock.value
+    this.game.scene.add(next.mesh)
+    old.dispose()
+    this.trails=next
+  }
   retain(){this.references++}
   release(){if(--this.references===0){worlds.delete(this.game);this.game.remove(this)}}
   drawCoveredMinimal(draw: () => void) { ParticleBatch.drawCoveredMinimal(this.game.scene, draw) }
@@ -385,7 +398,17 @@ class EffectWorld implements System {
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
     this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value;this.marks.shoulder.value=tyreMarkShoulder.value;this.marks.wallShade.value=tyreMarkWallShade.value
     // The trail ring in use grows with the trail's life, so the shipped 0.8 s draws what it always did (issue 650).
-    this.trails.setSpan(2048*trailLife.value/.8)
+    // A life longer than the ring holds grows it, behind the settings veil so nothing is built
+    // in view; the shipped 0.8 s keeps the shipped allocation (issue 650). Growth only: a ring
+    // already grown keeps its size, and the span keeps its draw to what the current life needs.
+    const trailNeed=trailQuads(trailLife.value)
+    if(trailNeed>this.trails.capacity&&!this.trailGrowQueued){
+      this.trailGrowQueued=true
+      const grow=()=>{this.trailGrowQueued=false;this.growTrails(trailQuads(trailLife.value))}
+      const prepare=this.game.quality?.preparePostChange
+      if(prepare)prepare.call(this.game.quality,'Applying wingtip trail length',grow);else grow()
+    }
+    this.trails.setSpan(trailNeed)
     this.marks.expire();this.trails.expire()
     const drawDist = qualityBudget().drawDistance
     const drawDistSq = drawDist * drawDist
