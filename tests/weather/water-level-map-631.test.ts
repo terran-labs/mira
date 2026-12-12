@@ -62,17 +62,18 @@ describe('where the air ends over inland water (#631)', () => {
 })
 
 describe('building the inland level map without a long frame (#631)', () => {
-  it('yields every few rows, and limiting it to the inland box changes no cell', async () => {
+  it('yields on elapsed work, and limiting it to the inland box changes no cell', async () => {
     const THREE = await import('three/webgpu')
-    const { buildWaterLevelMapSteps, WATER_LEVEL_ROWS_PER_SLICE } = await import('../../src/world/weather/waterLevelMap')
+    const { buildWaterLevelMapSteps, WATER_LEVEL_CHECK_CELLS } = await import('../../src/world/weather/waterLevelMap')
     const size = 512, res = 64
     // A lake at 20 m round (50, -60), sea elsewhere below 0, land rising to the east.
     const ground = (x: number, z: number) => (Math.hypot(x - 50, z + 60) < 40 ? 12 : x * 0.05 - 5)
     const level = (x: number, z: number) => (Math.hypot(x - 50, z + 60) < 40 ? 20 : 0)
-    const whole = buildWaterLevelMapSteps(size, 0, level, ground, null, res)
+    // A zero budget yields at every check: the work is spread across many slices.
+    const whole = buildWaterLevelMapSteps(size, 0, level, ground, null, res, undefined, undefined, 0)
     let wholeYields = 0
     while (!whole.next().done) wholeYields++
-    expect(wholeYields).toBe(res / WATER_LEVEL_ROWS_PER_SLICE - 1)
+    expect(wholeYields).toBe(res * res / WATER_LEVEL_CHECK_CELLS - 1)
     // Compare cell by cell through the map's texture data.
     const { waterLevelMapData } = await import('../../src/world/weather/waterLevelMap')
     const all = Array.from(waterLevelMapData())
