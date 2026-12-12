@@ -12,7 +12,7 @@
  * scene); after that, only uniforms and transforms change.
  */
 import * as THREE from 'three/webgpu'
-import { color, mix, positionWorldDirection, smoothstep } from 'three/tsl'
+import { color, exp, mix, positionWorldDirection, smoothstep, uv } from 'three/tsl'
 import { bendPoint, clearanceOverSightline, defaultPlanetRadius, hiddenBeyond, horizonDistance } from './planet'
 import type { CraftLike } from './contract'
 import type { MotionSample } from './trajectories'
@@ -52,6 +52,19 @@ export interface TheatreOptions {
 }
 
 const tmp = { x: 0, y: 0, z: 0 }
+
+/** A soft round beacon, drawn over everything, for the whole-planet view. */
+function makeMarker(tint: number): THREE.Sprite {
+  const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, depthTest: false })
+  const p = uv().sub(0.5).mul(2)
+  const r2 = p.dot(p)
+  m.colorNode = color(tint)
+  m.opacityNode = exp(r2.mul(-9)).add(exp(r2.mul(-2.2)).mul(0.35))
+  m.fog = false
+  const s = new THREE.Sprite(m)
+  s.renderOrder = 10
+  return s
+}
 const UP = new THREE.Vector3(0, 1, 0)
 
 export class Theatre {
@@ -123,7 +136,8 @@ export class Theatre {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))
     this.buildSky()
     this.ground = this.buildGround()
-    this.scene.add(this.ground)
+    this.scene.add(this.ground, ...this.markers)
+    for (const m of this.markers) m.visible = false
     this.bindDrag(opts.signal)
     this.ro = new ResizeObserver(() => this.resize())
     this.ro.observe(this.stage)
@@ -136,8 +150,9 @@ export class Theatre {
     const horizon = new THREE.Color(0xd9cdb8), zenith = new THREE.Color(0x5d7f9e)
     this.scene.backgroundNode = mix(color(horizon), color(zenith), smoothstep(-0.02, 0.55, positionWorldDirection.y))
     // Haze: a big hull a kilometre off is a fifth washed out, at two and a half most of the way.
-    this.scene.fog = new THREE.FogExp2(horizon.getHex(), 0.00042)
-    this.scene.add(new THREE.HemisphereLight(0xf4ead8, 0x6b604f, 1.25))
+    this.fog = new THREE.FogExp2(horizon.getHex(), 0.00042)
+    this.scene.fog = this.fog
+    this.scene.add(new THREE.HemisphereLight(0xf4ead8, 0xa8987a, 1.6))
     this.sun.position.set(-0.45, 0.62, 0.35).multiplyScalar(1000)
     this.scene.add(this.sun)
   }
@@ -260,6 +275,24 @@ export class Theatre {
     return labGround(o.x, o.z) + (this.view === 'flight' ? 120 : o.eye)
   }
 
+  /** Beacons for the whole-planet view, where an 18 m craft is far smaller than a pixel. */
+  private readonly markers = [makeMarker(0xfff7e9), makeMarker(0x9fe3a8)]
+  private fog?: THREE.FogExp2
+
+  private placeMarkers(): void {
+    const orbit = this.view === 'orbit'
+    // Haze off from orbit by density, not by removing the fog: that would rebuild every material.
+    if (this.fog) this.fog.density = orbit ? 0 : 0.00042
+    const [eye, craft] = this.markers
+    eye.visible = craft.visible = orbit
+    if (!orbit) return
+    this.eyePosition(eye.position)
+    const d = this.diagramState
+    this.bend(d.x, Math.max(0, d.y), d.z, craft.position)
+    const s = this.camera.position.distanceTo(eye.position) * 0.035
+    eye.scale.setScalar(s); craft.scale.setScalar(s * 1.2)
+  }
+
   private placeCamera(): void {
     const cam = this.camera
     if (this.view === 'eye' || this.view === 'flight') {
@@ -319,6 +352,7 @@ export class Theatre {
     for (const cb of this.onFrameCbs) cb(dt, now / 1000)
     if (!this.visible) return
     this.placeCamera()
+    this.placeMarkers()
     this.renderer.render(this.scene, this.camera)
     if (this.diagram) this.drawDiagram()
     // Frames drawn, for anything waiting on the study to have settled (captures, checks).
@@ -393,6 +427,7 @@ export class Theatre {
     this.ro.disconnect(); this.io.disconnect()
     void this.renderer.setAnimationLoop(null)
     this.ground.geometry.dispose(); (this.ground.material as THREE.Material).dispose()
+    for (const m of this.markers) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
     this.sun.dispose()
     this.scene.clear()
     this.renderer.dispose()

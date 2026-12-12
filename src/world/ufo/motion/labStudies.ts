@@ -65,7 +65,8 @@ class CraftFx {
     while (this.history.length > 2 && now - this.history[0].t > 0.14) this.history.shift()
     const speed = Math.hypot(s.vx, s.vy, s.vz)
     const lvl = s.stretch > 1.05 && speed > 40 ? Math.min(1, (s.stretch - 1) / 6) : 0
-    this.streak.place(this.history[0].p, p, Math.max(0.6, half * 0.7), lvl * 1.6, th.camera)
+    // At least a few pixels wide however far it is: a streak exists to be seen.
+    this.streak.place(this.history[0].p, p, Math.max(0.6, half * 0.7, th.camera.position.distanceTo(p) * 0.004), lvl * 1.6, th.camera)
   }
   dispose(): void { this.seam.dispose(); this.motes.dispose(); this.ring.dispose(); this.spill.dispose(); this.streak.dispose() }
 }
@@ -90,7 +91,8 @@ class Hangar {
 
 function hoverFor(craft: StandIn, seed: number, bearingJitter = 0.25): Hover {
   const half = halfSizeOf(craft)
-  const dist = Math.max(ufoHoverDistance.value, half * 4.5)
+  // A huge hull hovers close enough to stay above the horizon for a driver (see the notes).
+  const dist = Math.max(ufoHoverDistance.value, half * 2.2)
   const alt = Math.max(ufoHoverAltitude.value, half * 1.25 + 6)
   const b = (unitHash(seed, 77) - 0.5) * bearingJitter
   const x = Math.sin(b) * dist, z = -Math.cos(b) * dist
@@ -309,7 +311,7 @@ function mountBehaviour(container: HTMLElement, ctx: UfoLabContext): () => void 
     title: 'Behaviour', eyebrow: 'UFO Studies · behaviour', signal,
     views: [{ id: 'eye', label: 'Driver\'s eye' }, { id: 'chase', label: 'Behind the vehicle' }],
   })
-  th.chase.target.set(0, 3, -10); th.chase.distance = 20; th.chase.yaw = 0; th.chase.pitch = 0.2
+  th.chase.target.set(-4, 4, -24); th.chase.distance = 26; th.chase.yaw = 0.25; th.chase.pitch = 0.18
   const hangar = new Hangar(th.scene, state.seed)
   const fx = new CraftFx(th.scene)
   const audio = new StudySound()
@@ -330,7 +332,9 @@ function mountBehaviour(container: HTMLElement, ctx: UfoLabContext): () => void 
     craftSelect.value = state.craft
     craft = hangar.show(state.craft)
     const half = halfSizeOf(craft)
+    // Behaviour is watched closer than an arrival: two thirds of the hover distance.
     let hover = hoverFor(craft, state.seed, 0)
+    hover = { ...hover, x: hover.x * 0.66, z: hover.z * 0.66, y: labGround(hover.x * 0.66, hover.z * 0.66) + (hover.y - labGround(hover.x, hover.z)) * 0.7 }
     if (state.act === 'mimic') hover = { x: 4, z: -38, y: labGround(4, -38) + 9, yaw: 0 }
     if (state.act === 'peek') {
       // Just behind the hill ahead, high enough to be seen until it sinks.
@@ -378,7 +382,9 @@ function mountBehaviour(container: HTMLElement, ctx: UfoLabContext): () => void 
     // The rover drives its manoeuvre in the seconds before a mimic act, then sits still.
     const roverT = plan.act === 'mimic' ? t - (actSpan.start - 7.4) : -1
     const rp = demoManoeuvre(roverT)
-    th.placeObject(rover, -3 + rp.x, labGround(-3 + rp.x, -8 + rp.z) + 0.55 + rp.y, -8 + rp.z, rp.yaw, 0, 0)
+    // Only the mimic act needs the stand-in vehicle; it drives off to the left, ahead of the eye.
+    rover.visible = plan.act === 'mimic'
+    th.placeObject(rover, -7 + rp.x, labGround(-7 + rp.x, -16 + rp.z) + 0.55 + rp.y, -16 + rp.z, rp.yaw, 0, 0)
     sampleEncounter(plan, t, { observer: { x: 0, y: 2, z: 0 }, trail, coverDrop }, sample)
     if (t < plan.start) sample.presence = 0
     if (plan.act === 'formation') craft.setFormation?.(formationAt(plan, t, { observer: { x: 0, y: 2, z: 0 } }))
@@ -432,7 +438,7 @@ function mountTractor(container: HTMLElement, ctx: UfoLabContext): () => void {
     views: [{ id: 'chase', label: 'Side by side' }, { id: 'eye', label: 'From the roadside' }],
   })
   const Z = -22
-  th.chase.target.copy(th.bend(0, labGround(0, Z) + 4, Z)); th.chase.distance = 30; th.chase.yaw = 0; th.chase.pitch = 0.18
+  th.chase.target.copy(th.bend(0, labGround(0, Z) + 7, Z)); th.chase.distance = 38; th.chase.yaw = 0; th.chase.pitch = 0.1
   const lanes: { variant: BeamVariant; x: number; body: Body; rover: THREE.Group; craft: StandIn; beam: BeamLight; dust: Wisps; beamDef: Beam; label: HTMLElement }[] = []
   const water = new THREE.Mesh(new THREE.CircleGeometry(30, 64), new THREE.MeshStandardNodeMaterial({ color: 0x3d6a78, roughness: 0.08, metalness: 0.1 }))
   water.rotation.x = -Math.PI / 2

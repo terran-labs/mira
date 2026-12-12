@@ -137,11 +137,11 @@ export function makeStandIn(id: StandInId, seed: number): StandIn {
         const y = -Math.cos(a) * (a < Math.PI / 2 ? 1.1 : 1.6)
         prof.push([Math.max(0.001, r), y])
       }
-      const hull = new THREE.Mesh(lathe(prof), hullMaterial(u, 0x8b9096, 0xbfe6ff))
+      const hull = new THREE.Mesh(lathe(prof), hullMaterial(u, 0xa9adb2, 0xbfe6ff, { metalness: 0.25, roughness: 0.38 }))
       hull.geometry.computeVertexNormals()
       const domeProf: [number, number][] = []
       for (let i = 0; i <= 12; i++) { const a = (i / 12) * (Math.PI / 2); domeProf.push([Math.max(0.001, Math.cos(a) * 3.2), 1.3 + Math.sin(a) * 1.7]) }
-      const dome = new THREE.Mesh(lathe(domeProf, 48), hullMaterial(u, 0x5f6c78, 0xbfe6ff, { metalness: 0.2, roughness: 0.1 }))
+      const dome = new THREE.Mesh(lathe(domeProf, 48), hullMaterial(u, 0x6f7f8c, 0xbfe6ff, { metalness: 0.1, roughness: 0.18 }))
       group.add(hull, dome)
       const lights: CraftLight[] = []
       for (let i = 0; i < 8; i++) {
@@ -173,7 +173,7 @@ export function makeStandIn(id: StandInId, seed: number): StandIn {
       // Faceted is the design for pyramids (art style: sharp angles belong to sci-fi solids).
       const geo = new THREE.ConeGeometry(30, 42, 4, 1)
       geo.rotateY(Math.PI / 4)
-      const hull = new THREE.Mesh(geo.toNonIndexed(), hullMaterial(u, 0x2e2b2a, 0xffc98a, { metalness: 0.7, roughness: 0.22, noiseScale: 0.12 }))
+      const hull = new THREE.Mesh(geo.toNonIndexed(), hullMaterial(u, 0x3a3634, 0xffc98a, { metalness: 0.3, roughness: 0.3, noiseScale: 0.12 }))
       hull.geometry.computeVertexNormals()
       geo.dispose()
       group.add(hull)
