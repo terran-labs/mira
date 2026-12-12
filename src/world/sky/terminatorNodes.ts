@@ -183,7 +183,7 @@ export function spreadUp(up: N): N {
       const a = acos(clamp(up.y, -1, 1)).mul(lightSpreadU).toVar()
       const flat = length(up.xz).toVar()
       const across = select(flat.greaterThan(1e-6), up.xz.div(max(flat, 1e-6)), vec2(0, 0)).mul(sin(a)).toVar()
-      out.assign(vec3(across.x, cos(a), across.y))
+      out.assign((vec3 as N)(across.x, cos(a), across.y))
     })
     return out
   })()
