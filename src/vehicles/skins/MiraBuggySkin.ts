@@ -2,6 +2,7 @@ import { wingScan } from '../../../shared/previewParams'
 import { Fn, If, vec3 } from 'three/tsl'
 import { WingTipAnchors } from './wingTips'
 import { smoothBuggyWheel, distantBuggyBody, distantBuggyArm } from './buggyGeometry'
+import { markRideInterior } from '../effects/rideVisibility'
 import { BUGGY_TYRE_SEGMENTS, buggyTreadExtent } from './buggyTread'
 import {hotExposureNode} from './hotExposure'
 
@@ -711,6 +712,8 @@ export class MiraBuggySkin implements BuggySkin {
       mesh.receiveShadow = entry.receiveShadow
       staticBody.add(mesh)
     }
+    // The cockpit tub fades in ride view without a wire: the outline is the shell's (issue 653).
+    markRideInterior(staticBody, m => m.name === 'trim')
     // The canopy is one mesh, both halves, already in place: the shared force field. It stays
     // out of the body merge (one draw of its own), so the showroom tiers can blend it.
     const glass = setRole(new THREE.MeshStandardMaterial({color: 0x192c44, metalness: .65, roughness: .18}), 'canopy'); glass.name = 'Cockpit'; glass.userData.separate = true

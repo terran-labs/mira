@@ -75,7 +75,8 @@ describe('ride vehicle visibility (issue 653)', () => {
     const look = new RideVehicleLook()
     const colors = { accent: 0x9bcaff, body: 0x112231 }
     look.select({ object, colors })
-    const wires = () => source.children.filter((o): o is LineSegments2 => o instanceof LineSegments2)
+    // The vehicle's whole wire: one geometry drawn twice (halo, line), on the vehicle itself.
+    const wires = () => object.children.filter((o): o is LineSegments2 => o instanceof LineSegments2)
     const scans = () => source.children.filter(o => o.userData.arrival)
     const depth = () => source.children.find(o => (o as Mesh).material && ((o as Mesh).material as MeshBasicNodeMaterial).colorWrite === false) as Mesh | undefined
 
@@ -87,8 +88,9 @@ describe('ride vehicle visibility (issue 653)', () => {
     expect(hidden.visible).toBe(false)
     expect(rideAuthoredMaterials.get(source)).toBe(material)
     expect(scans()).toHaveLength(0)
-    // A dark halo and a bright line for each instance.
-    expect(wires()).toHaveLength(4)
+    // Two draws for the whole vehicle, however many parts and instances it has.
+    expect(wires()).toHaveLength(2)
+    expect(wires()[0].geometry).toBe(wires()[1].geometry)
     expect(wires().every(w => !w.visible)).toBe(true)
     // Bug: the far side showing through. A depth-only copy draws just before the faded surface.
     expect(depth()?.visible).toBe(true)
@@ -100,8 +102,14 @@ describe('ride vehicle visibility (issue 653)', () => {
 
     look.apply(25)
     expect(wires().every(w => w.visible)).toBe(true)
-    expect(wires()[2].matrix.elements[12]).toBe(3)
-    expect(wires()[3].matrix.elements[12]).toBe(3)
+    // The second instance's edges are written where that instance is (3 m along x).
+    const ends = (wires()[0].geometry.attributes.instanceStart as unknown as { data: { array: Float32Array } }).data.array
+    // A box has 12 edges: instance 1 is segments 12 to 23, six floats each (start, end).
+    const meanX = () => { let xs = 0; for (let i = 12 * 6; i < 24 * 6; i += 3) xs += ends[i]; return xs / 24 }
+    expect(meanX()).toBeCloseTo(3, 5)
+    // A part that moves is rewritten where it now is.
+    source.setMatrixAt(1, new Matrix4().makeTranslation(5, 0, 0)); look.apply(25)
+    expect(meanX()).toBeCloseTo(5, 5)
     expect(scans()).toHaveLength(0)
 
     look.apply(0)
@@ -128,6 +136,7 @@ describe('ride vehicle visibility (issue 653)', () => {
     look.select({ object: new Group().add(remote), colors })
     expect(source.material).toBe(material)
     expect(source.children).toHaveLength(0)
+    expect(object.children.some(o => o instanceof LineSegments2)).toBe(false)
     expect(remote.material).toBe(material)
     look.dispose()
     geometry.dispose()
@@ -144,8 +153,9 @@ describe('ride vehicle visibility (issue 653)', () => {
     const look = new RideVehicleLook()
     look.select({ object, colors: { accent: 0xffffff, body: 0 } })
     look.apply(25)
-    expect(body.children.some(o => o instanceof LineSegments2)).toBe(true)
-    expect(cabin.children.some(o => o instanceof LineSegments2)).toBe(false)
+    const line = object.children.find((o): o is LineSegments2 => o instanceof LineSegments2)!
+    // Only the shell's 12 box edges: the cabin box adds none.
+    expect((line.geometry.attributes.instanceStart as unknown as { count: number }).count).toBe(12)
     look.dispose()
     // A merged body: its cabin surface (surfaceId 1) draws no edges.
     const merged = new BoxGeometry().toNonIndexed()

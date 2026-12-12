@@ -168,14 +168,17 @@ export function featureEdges(geometry: T.BufferGeometry, angle = FEATURE_ANGLE):
 
 type MaterialSet = T.Material | T.Material[]
 type RideTarget = { object: T.Object3D; colors: { accent: T.ColorRepresentation; body: T.ColorRepresentation } }
-interface Wire {
-  /** Segment ends, six floats an edge, written from the mesh's own positions. */
-  geometry: LineSegmentsGeometry
+/** A part's share of the vehicle's one wire: its feature edges, once per instance. */
+interface WireSlice {
   edges: T.BufferAttribute
-  /** The mesh positions' version last written, so a deforming part (the buggy's wings) is rewritten only when it moves. */
+  instances: number
+  /** First segment of this part in the vehicle's wire. */
+  first: number
+  /** Where each instance was last written from (its transform into the vehicle's frame), and the positions' version. */
+  written: Float32Array
   version: number
-  /** A dark halo under each bright line, one pair per instance. */
-  lines: LineSegments2[]
+  /** Written as nothing: the part is hidden. */
+  collapsed: boolean
 }
 interface Part {
   source: T.Mesh
@@ -185,7 +188,7 @@ interface Part {
   warm: T.Mesh
   /** Depth only, drawn just before the faded surfaces so only the nearest of them shows. */
   depth?: T.Mesh
-  wire?: Wire
+  wire?: WireSlice
   solidLayers?: number
 }
 
@@ -204,6 +207,15 @@ export class RideVehicleLook {
   private readonly retireQueue: T.Object3D[] = []
   private wireMaterial?: T.Line2NodeMaterial
   private haloMaterial?: T.Line2NodeMaterial
+  /** The whole vehicle's wire: one geometry, drawn twice (halo, then line), so it costs two draws whatever the vehicle. */
+  private wireGeometry?: LineSegmentsGeometry
+  private wireLines: LineSegments2[] = []
+  private wireShown = false
+  private partsChanged = false
+  private readonly rootInverse = new T.Matrix4()
+  private readonly relative = new T.Matrix4()
+  private readonly a = new T.Vector3()
+  private readonly b = new T.Vector3()
   private target?: RideTarget
   private applied = false
   private readonly instance = new T.Matrix4()
@@ -221,6 +233,7 @@ export class RideVehicleLook {
     this.fades.clear()
     for (const depth of this.depths.values()) depth.dispose()
     this.depths.clear()
+    this.dropWire()
     this.target = target
   }
 
@@ -268,6 +281,11 @@ export class RideVehicleLook {
     depth = original.clone()
     depth.colorWrite = false
     depth.depthWrite = true
+    // A hair behind the surface it stands for, so the faded surface and the wire on its edges pass
+    // the depth test against it reliably, while anything farther still fails.
+    depth.polygonOffset = true
+    depth.polygonOffsetFactor = 1
+    depth.polygonOffsetUnits = 1
     // In the transparent queue, so it is drawn after the world it must not hide.
     depth.transparent = true
     depth.forceSinglePass = true
@@ -291,19 +309,101 @@ export class RideVehicleLook {
     return [this.wireMaterial, this.haloMaterial]
   }
 
-  /** Write a wire's segment ends from the mesh's positions, in place. */
-  private static writeWire(wire: Wire, position: T.BufferAttribute): void {
-    const pairs = wire.edges, n = pairs.count / 2
-    const start = wire.geometry.attributes.instanceStart as T.InterleavedBufferAttribute | undefined
-    const array = start ? start.data.array as Float32Array : new Float32Array(n * 6)
-    for (let e = 0; e < n; e++) {
-      const a = pairs.getX(2 * e), b = pairs.getX(2 * e + 1), o = 6 * e
-      array[o] = position.getX(a); array[o + 1] = position.getY(a); array[o + 2] = position.getZ(a)
-      array[o + 3] = position.getX(b); array[o + 4] = position.getY(b); array[o + 5] = position.getZ(b)
+  private dropWire(): void {
+    for (const line of this.wireLines) { unregisterAcrossWater(line); line.removeFromParent(); this.retireQueue.push(line) }
+    this.wireLines = []
+    this.wireGeometry?.dispose()
+    this.wireGeometry = undefined
+    this.wireShown = false
+  }
+
+  /**
+   * One geometry for every wired part's edges, in the vehicle's frame, laid out part by part. Built
+   * when the set of parts changes (under cover at the warm-up), never per frame.
+   */
+  private buildWire(): void {
+    const root = this.target?.object
+    let total = 0
+    for (const part of this.parts.values()) if (part.wire) { part.wire.first = total; total += part.wire.edges.count / 2 * part.wire.instances; part.wire.written.fill(NaN); part.wire.version = -1; part.wire.collapsed = false }
+    const old = this.wireGeometry
+    if (!root || total === 0) { this.dropWire(); return }
+    const geometry = new LineSegmentsGeometry()
+    geometry.setPositions(new Float32Array(total * 6))
+    this.wireGeometry = geometry
+    if (!this.wireLines.length) {
+      const [line, halo] = this.lineMaterials()
+      for (const [material, order] of [[halo, HALO_ORDER], [line, WIRE_ORDER]] as const) {
+        const mesh = new LineSegments2(geometry, material)
+        mesh.userData = { arrivalGhost: true }
+        mesh.visible = false
+        mesh.frustumCulled = false
+        mesh.renderOrder = order
+        mesh.castShadow = mesh.receiveShadow = false
+        root.add(mesh)
+        this.wireLines.push(mesh)
+      }
+    } else for (const line of this.wireLines) line.geometry = geometry
+    old?.dispose()
+  }
+
+  /**
+   * Write the wire for this frame: each part's slice from its mesh's positions through its current
+   * transform into the vehicle's frame. A slice is rewritten only when its part moved, deformed or
+   * changed instances; a hidden part's slice collapses to nothing. Only the changed ranges upload.
+   */
+  private writeWire(root: T.Object3D): void {
+    const geometry = this.wireGeometry
+    if (!geometry) return
+    const start = geometry.attributes.instanceStart as T.InterleavedBufferAttribute
+    const buffer = start.data, array = buffer.array as Float32Array
+    root.updateMatrixWorld(true)
+    this.rootInverse.copy(root.matrixWorld).invert()
+    let changed = false
+    for (const part of this.parts.values()) {
+      const slice = part.wire
+      if (!slice) continue
+      const source = part.source, perInstance = slice.edges.count / 2
+      let shown = true
+      for (let o: T.Object3D | null = source; o && o !== root; o = o.parent) if (!o.visible) { shown = false; break }
+      if (!shown || source.layers.mask === 0 && part.solidLayers === undefined) {
+        if (!slice.collapsed) {
+          array.fill(0, slice.first * 6, (slice.first + perInstance * slice.instances) * 6)
+          buffer.addUpdateRange(slice.first * 6, perInstance * slice.instances * 6)
+          slice.collapsed = true; slice.written.fill(NaN); changed = true
+        }
+        continue
+      }
+      slice.collapsed = false
+      const position = source.geometry.attributes.position as T.BufferAttribute
+      const deformed = position.version !== slice.version
+      const instanced = source as T.InstancedMesh
+      for (let k = 0; k < slice.instances; k++) {
+        const first = slice.first + k * perInstance
+        const live = !instanced.isInstancedMesh || k < instanced.count
+        if (!live) {
+          if (!Number.isNaN(slice.written[k * 16])) { array.fill(0, first * 6, (first + perInstance) * 6); buffer.addUpdateRange(first * 6, perInstance * 6); slice.written.fill(NaN, k * 16, k * 16 + 16); changed = true }
+          continue
+        }
+        this.relative.multiplyMatrices(this.rootInverse, source.matrixWorld)
+        if (instanced.isInstancedMesh) { instanced.getMatrixAt(k, this.instance); this.relative.multiply(this.instance) }
+        const e = this.relative.elements, w = slice.written
+        let same = !deformed
+        for (let i = 0; same && i < 16; i++) same = Math.abs(w[k * 16 + i] - e[i]) < 1e-6
+        if (same) continue
+        for (let i = 0; i < 16; i++) w[k * 16 + i] = e[i]
+        for (let j = 0; j < perInstance; j++) {
+          this.a.fromBufferAttribute(position, slice.edges.getX(2 * j)).applyMatrix4(this.relative)
+          this.b.fromBufferAttribute(position, slice.edges.getX(2 * j + 1)).applyMatrix4(this.relative)
+          const o = (first + j) * 6
+          array[o] = this.a.x; array[o + 1] = this.a.y; array[o + 2] = this.a.z
+          array[o + 3] = this.b.x; array[o + 4] = this.b.y; array[o + 5] = this.b.z
+        }
+        buffer.addUpdateRange(first * 6, perInstance * 6)
+        changed = true
+      }
+      slice.version = position.version
     }
-    if (start) start.data.needsUpdate = true
-    else wire.geometry.setPositions(array)
-    wire.version = position.version
+    if (changed) buffer.needsUpdate = true
   }
 
   private addPart(source: T.Mesh): Part {
@@ -332,25 +432,7 @@ export class RideVehicleLook {
     const count = instanced.isInstancedMesh ? instanced.instanceMatrix.count : 1
     // A batch of many small parts (a track's belt links) would be noise, not an outline; the cabin is left out.
     const edges = count <= MAX_WIRED_INSTANCES && !source.userData.rideInterior ? featureEdges(source.geometry) : null
-    if (edges) {
-      const wire: Wire = { geometry: new LineSegmentsGeometry(), edges, version: -1, lines: [] }
-      RideVehicleLook.writeWire(wire, source.geometry.attributes.position as T.BufferAttribute)
-      const [line, halo] = this.lineMaterials()
-      for (let k = 0; k < count; k++) {
-        for (const [material, order] of [[halo, HALO_ORDER], [line, WIRE_ORDER]] as const) {
-          const mesh = new LineSegments2(wire.geometry, material)
-          mesh.userData = { arrivalGhost: true }
-          mesh.visible = false
-          mesh.frustumCulled = false
-          mesh.renderOrder = order
-          mesh.castShadow = mesh.receiveShadow = false
-          if (instanced.isInstancedMesh) mesh.matrixAutoUpdate = false
-          source.add(mesh)
-          wire.lines.push(mesh)
-        }
-      }
-      part.wire = wire
-    }
+    if (edges) part.wire = { edges, instances: count, first: 0, written: new Float32Array(16 * count).fill(NaN), version: -1, collapsed: false }
     return part
   }
 
@@ -358,11 +440,7 @@ export class RideVehicleLook {
     part.warm.removeFromParent()
     this.retireQueue.push(part.warm)
     if (part.depth) { part.depth.removeFromParent(); this.retireQueue.push(part.depth) }
-    for (const line of part.wire?.lines ?? []) {
-      unregisterAcrossWater(line)
-      line.removeFromParent()
-      this.retireQueue.push(line)
-    }
+    if (part.wire) this.partsChanged = true
   }
 
   private refresh(): void {
@@ -380,7 +458,9 @@ export class RideVehicleLook {
         this.restorePart(part)
         this.removePart(part)
       }
-      this.parts.set(mesh, this.addPart(mesh))
+      const added = this.addPart(mesh)
+      if (added.wire) this.partsChanged = true
+      this.parts.set(mesh, added)
     })
     for (const [mesh, part] of this.parts) {
       if (live.has(mesh)) continue
@@ -388,6 +468,7 @@ export class RideVehicleLook {
       this.removePart(part)
       this.parts.delete(mesh)
     }
+    if (this.partsChanged) { this.partsChanged = false; this.buildWire() }
     if (this.retireQueue.length) {
       retire(...this.retireQueue)
       this.retireQueue.length = 0
@@ -403,8 +484,8 @@ export class RideVehicleLook {
     for (const part of this.parts.values()) {
       yield part.warm
       if (part.depth) yield part.depth
-      for (const line of part.wire?.lines ?? []) yield line
     }
+    for (const line of this.wireLines) yield line
   }
 
   apply(percent: number): void {
@@ -450,19 +531,15 @@ export class RideVehicleLook {
         depth.visible = solid > 0
         if (instanced.isInstancedMesh) (depth as T.InstancedMesh).count = instanced.count
       }
-      const w = part.wire
-      if (!w) continue
-      const position = source.geometry.attributes.position as T.BufferAttribute
-      if (wire > 0 && position.version !== w.version) RideVehicleLook.writeWire(w, position)
-      for (let k = 0; k < w.lines.length; k++) {
-        const line = w.lines[k], instance = k >> 1
-        const show = wire > 0 && (!instanced.isInstancedMesh || instance < instanced.count)
-        if (show && instanced.isInstancedMesh) { instanced.getMatrixAt(instance, this.instance); line.matrix.copy(this.instance) }
-        if (line.visible !== show) {
-          line.visible = show
-          if (show) registerAcrossWater(line, 'auto')
-          else unregisterAcrossWater(line)
-        }
+    }
+    const showWire = wire > 0 && this.wireLines.length > 0
+    if (showWire) this.writeWire(this.target.object)
+    if (showWire !== this.wireShown) {
+      this.wireShown = showWire
+      for (const line of this.wireLines) {
+        line.visible = showWire
+        if (showWire) registerAcrossWater(line, 'auto')
+        else unregisterAcrossWater(line)
       }
     }
   }
@@ -472,10 +549,6 @@ export class RideVehicleLook {
     if (part.source.material === part.fade) part.source.material = part.original
     rideAuthoredMaterials.delete(part.source)
     if (part.depth) part.depth.visible = false
-    for (const line of part.wire?.lines ?? []) {
-      line.visible = false
-      unregisterAcrossWater(line)
-    }
   }
 
   private restoreLayers(part: Part): void {
@@ -488,6 +561,10 @@ export class RideVehicleLook {
     if (!this.applied) return
     this.applied = false
     for (const part of this.parts.values()) this.restorePart(part)
+    if (this.wireShown) {
+      this.wireShown = false
+      for (const line of this.wireLines) { line.visible = false; unregisterAcrossWater(line) }
+    }
   }
 
   dispose(): void {
