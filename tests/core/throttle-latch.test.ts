@@ -72,6 +72,33 @@ function controls(jet = true) {
   return { target, input, latch, key, tap, frame, wait: (ms: number) => { time += ms } }
 }
 
+it('reserves hovercraft strafe keys without changing the throttle latch', () => {
+  const { input, latch, key, tap, frame, wait } = controls(false)
+  input.hoverStrafeEnabled = true
+  key('KeyQ', true)
+  tap('KeyR'); wait(50); tap('KeyR')
+  expect(frame().y).toBe(1)
+  expect(input.hoverStrafeAxis).toBe(-1)
+  key('KeyE', true)
+  frame()
+  expect(input.hoverStrafeAxis).toBe(0)
+  expect(latch.value).toBe(1)
+  key('KeyQ', false)
+  expect(input.hoverStrafeAxis).toBe(1)
+  input.hoverSubTrim = true
+  expect(frame().z).toBe(1)
+  expect(input.hoverStrafeAxis).toBe(0)
+  expect(latch.value).toBe(1)
+  key('KeyE', false)
+  input.hoverSubTrim = false
+  expect(input.hoverStrafeAxis).toBe(0)
+  tap('KeyQ'); wait(50); tap('KeyQ'); frame()
+  expect(latch.value).toBe(1)
+  input.hoverStrafeEnabled = false
+  tap('KeyQ'); wait(50); tap('KeyQ'); frame()
+  expect(latch.value).toBe(0)
+})
+
 it('requires two separate short presses of the same control', () => {
   const { input, latch, key, tap, frame, wait } = controls()
   key('KeyE', true); wait(600); key('KeyE', false); tap('KeyE'); frame()
