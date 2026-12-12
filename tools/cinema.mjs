@@ -771,11 +771,14 @@ try {
   // Installed before the shot begins: a scene lead applies them inside the preroll.
   await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}; window.__cinemaClockRateAt = ${clockRateAt}; window.__cinemaSampleStart = ${sampleStart}; window.__cinemaRealtimeEncoder = ${pageRealtimeEncoder}`), 30000, 'Installing the analogue controls, the lens and the clocks')
   // Issue 619: the look must still hold now, or the shot would film another world.
-  let lookSeen = 0
+  let lookSeen = 0, blockedSeen = 0
+  const blockedText = (list) => list.map((b) => `${b.id} ${JSON.stringify(b.was)} -> ${JSON.stringify(b.value)}`).join(', ')
   for (let attempt = 0; ; attempt++) {
     const st = await within(page.evaluate(pageLookState, { look }), 30000, 'Reading the look back')
     const drift = lookDrift(look, st.have)
     lookSeen = st.seen
+    blockedSeen = st.blocked.length
+    if (st.blocked.length) log(`the room tried to change this page's world before the shot, refused: ${blockedText(st.blocked)}`)
     if (st.net) log(`room before the shot: ${st.net.state}, drops ${st.net.drops}, rejoins ${st.net.rejoins}${st.net.events.length ? `; events: ${st.net.events.join(' | ')}` : ''}`)
     if (!drift.length) break
     const text = driftText(drift, st.changes.filter((c) => c.source !== 'local'))
@@ -883,7 +886,9 @@ try {
   // Issue 619: did anything (a room reset, a reconnect's welcome) change the scene's settings while recording?
   const lookAfter = await within(page.evaluate(pageLookState, { look, from: lookSeen }), 30000, 'Reading the look back')
   const shotDrift = lookDrift(look, lookAfter.have), shotChanges = lookAfter.changes.filter((c) => c.source !== 'local' && lookDrift(look, { ...look, [c.id]: c.value }).length > 0)
-  record.look = { changesInShot: lookAfter.changes, drift: shotDrift, net: lookAfter.net }
+  const blockedInShot = lookAfter.blocked.slice(blockedSeen)
+  record.look = { changesInShot: lookAfter.changes, drift: shotDrift, net: lookAfter.net, blocked: lookAfter.blocked, blockedInShot: blockedInShot.length }
+  if (blockedInShot.length) log(`the room tried to change this page's world during the shot, refused (the film is unaffected): ${blockedText(blockedInShot)}`)
   if (lookAfter.net) log(`room after the shot: ${lookAfter.net.state}, drops ${lookAfter.net.drops}, rejoins ${lookAfter.net.rejoins}${lookAfter.net.events.length ? `; events: ${lookAfter.net.events.join(' | ')}` : ''}`)
   const lookFault = shotDrift.length > 0 || shotChanges.length > 0
   if (lookFault) log(`LOOK FAULT: the scene's settings changed while recording (${shotDrift.length ? driftText(shotDrift, shotChanges) : shotChanges.map((c) => `${c.id} ${JSON.stringify(c.value)} by ${c.source}`).join(', ')}); the film shows another world for part of the shot. The film and record are written; the run exits 3`)

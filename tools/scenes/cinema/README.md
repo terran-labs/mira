@@ -285,10 +285,14 @@ the 22j Omega master came out in that world, night sky, space base and all, whil
 said `world.spaceBases 0` and `sun.timeOfDay 18.25`. So every take now:
 
 - waits for the room's welcome before setting the scene's settings (`params`, the hour, the level);
+- from then on refuses every change the room makes to the page's world settings (a reconnect's
+  welcome, a reset for idleness, a join), and logs each one as `the room tried to change this
+  page's world ..., refused`. The page films alone in its own room, so the world it was set up
+  with is the one drawn, however long the take runs;
 - reads them back just before the preroll, sets them once more and settles if any were lost
   (`warning: the page lost the scene's settings`), and refuses to film if they are lost again;
 - logs the room's drops, rejoins and events before and after the shot;
-- after the last frame, checks nothing changed them during the shot. If something did, it prints
+- after the last frame, checks nothing else changed them during the shot. If something did, it prints
   `LOOK FAULT` with what changed and who changed it, writes the film and record, and exits 3.
 
 It also refuses to film when another server answers the port (on 127.0.0.1 or ::1) before its

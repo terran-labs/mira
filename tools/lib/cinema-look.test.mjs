@@ -17,7 +17,7 @@ const WORLD = new Set(['sun.dayLength', 'sun.timeOfDay', 'world.spaceBases', 'bo
 function fakePage({ welcomeMs }) {
   const values = { ...DEFAULTS }, listeners = []
   const params = {
-    get: (id) => id in values ? { value: values[id] } : undefined,
+    get: (id) => id in values ? { value: values[id], def: { scope: WORLD.has(id) ? 'world' : 'client' } } : undefined,
     set: (id, v, source = 'local') => { values[id] = v; for (const l of listeners) l(id, v, source); return true },
     onChange: (l) => { listeners.push(l); return () => listeners.splice(listeners.indexOf(l), 1) },
   }
@@ -53,15 +53,23 @@ test('setting the look before the welcome loses it to the room (the fault, repro
   } finally { page.done(); delete globalThis.window }
 })
 
-test('a room reset after the look is set is seen, with who made it', async () => {
+test('a room reset during the shot cannot change the world filmed, and is reported', async () => {
   const page = fakePage({ welcomeMs: 0 })
   try {
     await pageHoldLook({ look: LOOK, maxMs: 2000 })
-    const before = pageLookState({ look: LOOK }).seen
+    page.reset() // the room's idle reset: every world setting back to the beta defaults
+    const after = pageLookState({ look: LOOK })
+    assert.deepEqual(lookDrift(LOOK, after.have), [], 'the page keeps the scene\'s world')
+    assert.deepEqual(after.blocked.map((b) => b.id).sort(), ['bots.count', 'sun.dayLength', 'sun.timeOfDay', 'world.spaceBases'])
+    assert.ok(after.blocked.every((b) => b.value === DEFAULTS[b.id] && b.was === LOOK[b.id]))
+    // The page's own changes still land: the guard refuses only the room's.
+    page.params.set('sun.timeOfDay', 18.5)
+    assert.equal(page.values['sun.timeOfDay'], 18.5)
+    // A warm session's next take wraps nothing twice and starts a fresh list.
+    await pageHoldLook({ look: LOOK, maxMs: 2000 })
+    assert.deepEqual(pageLookState({ look: LOOK }).blocked, [])
     page.reset()
-    const after = pageLookState({ look: LOOK, from: before })
-    assert.ok(after.changes.some((c) => c.id === 'world.spaceBases' && c.value === 1 && c.source === 'remote'))
-    assert.deepEqual(lookDrift(LOOK, after.have).map((d) => d.id).sort(), ['bots.count', 'sun.dayLength', 'sun.timeOfDay', 'world.spaceBases'])
+    assert.equal(pageLookState({ look: LOOK }).blocked.length, 4)
   } finally { page.done(); delete globalThis.window }
 })
 

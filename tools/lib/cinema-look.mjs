@@ -17,9 +17,16 @@
  */
 
 /**
- * In the page: wait until the room has welcomed this page (or there is no room), then set the
- * look and start watching it. Returns how long the wait took (-1 if it never came) and the ids the
- * page does not have. Every later change to a watched id is kept in window.__cinemaLook.changes.
+ * In the page: wait until the room has welcomed this page (or there is no room), set the look,
+ * and from then on keep the room's hands off this page's world. Returns how long the wait took
+ * (-1 if it never came) and the ids the page does not have.
+ *
+ * Every world-scope setting the room tries to change (`source` 'remote': a welcome after a
+ * reconnect, a `reset` for idleness or a join, a slider from elsewhere) is refused and kept in
+ * window.__cinemaLook.blocked. The page films alone in its own room, so the world it was set up
+ * with is the only one that should be drawn; the room disagreeing with it changes nothing a
+ * capture shows. Every change to a look id that does land is kept in window.__cinemaLook.changes.
+ * The guard wraps the registry's `set` once per page and stays for a warm session's later takes.
  */
 export async function pageHoldLook({ look, maxMs = 120000 }) {
   const s = window.mira, wall = window.__cinemaWall ?? (() => performance.now())
@@ -37,6 +44,19 @@ export async function pageHoldLook({ look, maxMs = 120000 }) {
     if (ids.has(id)) state.changes.push({ id, value, source: source ?? null, atMs: Math.round(wall() - start) })
   })
   state.off = typeof stop === 'function' ? stop : null
+  state.blocked = []
+  if (!state.guarded) {
+    const reg = s.params, set = reg.set
+    reg.set = function (id, raw, source) {
+      const p = reg.get(id)
+      if (source === 'remote' && p?.def?.scope === 'world' && raw !== p.value) {
+        window.__cinemaLook.blocked.push({ id, value: raw, was: p.value, wallMs: Math.round((window.__cinemaWall ?? (() => performance.now()))()) })
+        return false
+      }
+      return set.call(this, id, raw, source)
+    }
+    state.guarded = true
+  }
   return { waitedMs, missing }
 }
 
@@ -47,7 +67,8 @@ export function pageLookState({ look, from = 0 }) {
   // What the room did: drops, rejoins and the room's own event lines (world resets among them).
   const n = window.miraNet
   const net = n ? { state: n.conn?.state ?? null, welcomed: n.welcomed ?? null, drops: n.sessionDrops ?? null, rejoins: n.sessionRejoins ?? null, events: (n.events ?? []).map((e) => e.text) } : null
-  return { have, changes: (window.__cinemaLook?.changes ?? []).slice(from), seen: window.__cinemaLook?.changes.length ?? 0, net }
+  const L = window.__cinemaLook
+  return { have, changes: (L?.changes ?? []).slice(from), seen: L?.changes.length ?? 0, blocked: L?.blocked ?? [], net }
 }
 
 /** Equal as a setting: numbers to a part in a million (a slider's step rounding), else strictly. */
