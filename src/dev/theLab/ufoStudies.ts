@@ -226,7 +226,8 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     benchExtras.add(...extras.children)
     benchCraft = next
     benchScene.scene.add(next.object)
-    const R = Math.max(env.boundingRadius, (side + next.scale * 0.1) * 0.8)
+    // Frame everything from the ground to the craft's top, and the bar beside it.
+    const R = Math.max(env.boundingRadius, (hover + env.topY - env.bottomY) * 0.55, (side + next.scale * 0.1) * 0.8)
     benchScene.fit(R)
     benchCam.o.radius = R * 1.15
     benchCam.o.target.set(-side * 0.25, (hover + env.topY - env.bottomY) * 0.5, 0)
