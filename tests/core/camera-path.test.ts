@@ -15,6 +15,7 @@ import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { FIXED_DT } from '../../src/core/physics'
 import type { Terrain } from '../../src/world/Terrain'
+import { updateCurve } from '../../src/world/curve'
 
 /** Rolling hills from -6 to 14 m and a lake at 2 m wherever the ground is lower. */
 const hillHeight = (x: number, z: number) => 4 + 10 * Math.sin(x * 0.05) * Math.cos(z * 0.04)
@@ -115,5 +116,21 @@ describe('camera path in the chase camera', () => {
     expect(chase.pathActive).toBe(true)
     game.time = 11; chase.update(1 / 60, 1)
     expect(chase.pathActive).toBe(false)
+  })
+
+  // Bug caught (issue 619, cold open 18Y5 at 13.67 s): on the frame a wrapping world moves
+  // everything a tile, the curve's state still held the last frame's camera, a tile away, and the
+  // path's look was bent about it: the camera swung to the far side of the planet for one frame.
+  it('aims a path round the curve about this frame\'s camera, not the last frame\'s', async () => {
+    const aim = async (curveAt: THREE.Vector3) => {
+      const { game, camera, chase } = rig()
+      updateCurve(curveAt, hills.size)
+      await chase.playPath({ type: 'free', keys: [{ t: 0, position: [-1030, 340, 808], target: [-1005, 344, 809] }] })
+      game.time = 1; chase.update(1 / 60, 1)
+      return camera.quaternion.clone()
+    }
+    const here = await aim(new THREE.Vector3(-1030, 340, 808))
+    const lastFrame = await aim(new THREE.Vector3(-1030 + hills.size, 340, 808))
+    expect(here.angleTo(lastFrame)).toBeLessThan(1e-9)
   })
 })

@@ -8,7 +8,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from './physics'
 import { CameraDirector } from './CameraDirector'
 import type { CameraPathPlayer, CameraPathSpec, CameraPose } from './CameraPath'
 import { FIXED_DT } from './physics'
-import { curveOffset, curveRadius, curveParam } from '../world/curve'
+import { copyCurveState, curveOffset, curveOffsetAt, curveRadius, curveParam } from '../world/curve'
 import { rigidCurve } from '../../shared/previewParams'
 
 /** Express a camera arm in the target tangent frame as a ground arc and radial altitude. */
@@ -861,6 +861,8 @@ export class ChaseCamera implements System {
   pathTime = Number.NaN
   private path: CameraPathPlayer | null = null
   private readonly pathPose: CameraPose = { position: new THREE.Vector3(), target: new THREE.Vector3(), fov: 50, roll: 0 }
+  /** The curve's state about this frame's camera, for the path's bend (centre x, z; inverse radius). */
+  private readonly pathBend = new THREE.Vector3()
   /** Apply the scripted path's pose for this frame. False when the path has ended and handed back. */
   private applyPath(alpha: number): boolean {
     const path = this.path!
@@ -880,8 +882,14 @@ export class ChaseCamera implements System {
     this.restoreVisibility()
     camera.userData.firstPerson = false
     camera.position.copy(pose.position)
-    // A far subject is drawn round the curve of the planet (as the cinematic pose aims).
-    curveOffset(pose.target.x, pose.target.y, pose.target.z, this.bend)
+    // A far subject is drawn round the curve of the planet (as the cinematic pose aims), bent about
+    // this frame's camera: the world is bent about it once the camera has moved (terrain.afterCamera),
+    // and the curve's state still holds the last frame's camera now. They differ by a whole tile on
+    // the frame a wrapping world's seam moves everything (issue 619, cold open 18Y5): bent about the
+    // old copy, 2 km away, the look swung off to the far side of a small planet for that frame.
+    copyCurveState(this.pathBend)
+    this.pathBend.x = pose.position.x; this.pathBend.y = pose.position.z
+    curveOffsetAt(this.pathBend, pose.target.x, pose.target.y, pose.target.z, this.bend)
     camera.up.set(0, 1, 0)
     camera.lookAt(this.lookAt.set(pose.target.x + this.bend.x, pose.target.y + this.bend.y, pose.target.z + this.bend.z))
     if (pose.roll) camera.rotateZ(pose.roll * Math.PI / 180)
