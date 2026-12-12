@@ -93,3 +93,18 @@ export function composeAirCpu(t: AirTerms): { transmit: [number, number, number]
   }
   return { transmit, inscatter }
 }
+
+/**
+ * The sea horizon melt's grazing sine for a sight line dropping `drop` (minus the unit ray's y) from a
+ * camera `above` metres over the sea on a globe of 1 / `invR` (0 flat): the sea's own grazing sine
+ * where the ray meets it, mirrored about the horizon line for rays above it. Exact on the sphere: the
+ * sine rule at the planet's centre gives (R + h) cos(drop angle) = R cos(grazing). As fog.ts airAt.
+ */
+export function seaMeltGrazingCpu(drop: number, above: number, invR: number): number {
+  const k = 1 + Math.max(above, 0.05) * invR
+  const dip = Math.acos(Math.min(1, 1 / k))
+  const angle = Math.asin(Math.max(-1, Math.min(1, drop)))
+  const below = Math.max(angle, 2 * dip - angle)
+  const c = k * Math.cos(Math.min(below, Math.PI / 2))
+  return Math.sqrt(Math.max(1 - c * c, 0))
+}
