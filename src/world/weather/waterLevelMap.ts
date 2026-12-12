@@ -52,24 +52,27 @@ function texelOf(level: number, ground: number, sea: number): number {
 /** The inland water's bounding box (flat world): outside it every cell is the sea or dry by the ground alone. */
 export interface InlandBounds { any: boolean; minX: number; maxX: number; minZ: number; maxZ: number }
 
-/** Rows built between yields: about 2 ms of work on the slowest world measured, inside the rebuild's 5 ms slice. */
-export const WATER_LEVEL_ROWS_PER_SLICE = 8
+/** Work per slice before the build yields, ms, checked every WATER_LEVEL_CHECK_CELLS cells: a Swamp world's rivers made 8-row bands take up to 60 ms. */
+export const WATER_LEVEL_SLICE_MS = 3
+export const WATER_LEVEL_CHECK_CELLS = 32
 
 /**
  * Build the map for a tile `size` metres across from `levelAt` (the liquid surface at rest, -Infinity
- * under ice) and `groundAt`, yielding every WATER_LEVEL_ROWS_PER_SLICE rows so the terrain's sliced
+ * under ice) and `groundAt`, yielding once about `sliceMs` of work has elapsed so the terrain's sliced
  * rebuild never carries it in one long frame. Only cells inside `bounds` ask `levelAt`; the rest are
  * the sea or dry from one ground sample. The map goes live when the last row is built. Returns the
  * total milliseconds of work, not counting the time between slices.
  */
 export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x: number, z: number) => number,
   groundAt: (x: number, z: number) => number, bounds: InlandBounds | null = null, res = WATER_LEVEL_RES,
-  stats?: { totalMs: number; longestSliceMs: number; slices: number }, isCurrent: () => boolean = () => true): Generator<void, number> {
+  stats?: { totalMs: number; longestSliceMs: number; slices: number }, isCurrent: () => boolean = () => true,
+  sliceMs = WATER_LEVEL_SLICE_MS): Generator<void, number> {
   const data = new Uint16Array(res * res)
   const cell = size / res, half = size / 2
   const seaHalf = THREE.DataUtils.toHalfFloat(WATER_LEVEL_SEA), dryHalf = THREE.DataUtils.toHalfFloat(WATER_LEVEL_DRY)
   let wet = 0, work = 0, longest = 0, slices = 0
   let sliceStart = performance.now()
+  let sinceCheck = 0
   for (let j = 0; j < res; j++) {
     const z = -half + (j + 0.5) * cell
     // No bounds: every cell asks the level. Bounds with nothing inland: none does.
@@ -84,13 +87,19 @@ export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x:
       } else {
         data[j * res + i] = sea > ground ? seaHalf : dryHalf
       }
-    }
-    if ((j + 1) % WATER_LEVEL_ROWS_PER_SLICE === 0 || j === res - 1) {
-      const ms = performance.now() - sliceStart
-      work += ms; longest = Math.max(longest, ms); slices++
-      if (j < res - 1) { yield; sliceStart = performance.now() }
+      // Yield on elapsed work, not on a row count: inland rows can cost ten times dry ones.
+      if (++sinceCheck >= WATER_LEVEL_CHECK_CELLS) {
+        sinceCheck = 0
+        const ms = performance.now() - sliceStart
+        if (ms >= sliceMs && !(j === res - 1 && i === res - 1)) {
+          work += ms; longest = Math.max(longest, ms); slices++
+          yield
+          sliceStart = performance.now()
+        }
+      }
     }
   }
+  { const ms = performance.now() - sliceStart; work += ms; longest = Math.max(longest, ms); slices++ }
   // A newer world's build may have started meanwhile: a stale map never goes live.
   if (!isCurrent()) return work
   const map = new THREE.DataTexture(data, res, res, THREE.RedFormat, THREE.HalfFloatType)
