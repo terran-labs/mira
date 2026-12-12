@@ -86,6 +86,9 @@ const state = new Vector3(0, 0, 0)
 const curveState = uniform(new Vector3(0, 0, 0)).setGroup(renderGroup).onRenderUpdate(() => state)
 /** Precomputed planet radius R (1 / invR when curved, 1e9 when flat) so vertex/water shaders skip 1/invR. */
 const curveRadiusU = uniform(1e9).setGroup(renderGroup).onRenderUpdate(() => (curveR > 0 ? curveR : 1e9))
+/** The bend as shader nodes: (the camera's ground point x, z, 1 / R) and R (1e9 when flat). */
+export const curveStateNode = curveState
+export const curveRadiusNode = curveRadiusU
 
 let lastSeaR = -1
 let cachedSeaTopAngle = 0
