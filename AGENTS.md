@@ -229,6 +229,49 @@ is not the record.
 - **Workers are told this in their first prompt.** A coordinator handing out work restates
   this standard in the assignment and names the issue number.
 
+**Nothing built is left unshipped in silence.** Set by the owner on 11 December 2026, after
+he asked about the minimap's North Pole marker (`#586`) and learned it had sat built and tested
+on a branch for a day, reviewed by nobody and tracked by nobody, because its worker stopped and
+the coordinator's checklist never listed it: "Have other items been lost and never shipped?
+Who's keeping track of those?"
+
+The coordinator keeps track. Chat history, a worker's memory and a session checklist are not
+the record of what exists; git and the issues are. A branch with commits that are not on `main`
+is work somebody paid for, and it is in exactly one of these states, visible on its issue:
+
+- **On the next beta train**, labelled `ready-to-merge`, its tip named as accepted.
+- **Being worked or reviewed**, with a live worker named on the coordinator's checklist.
+- **Waiting on the owner**, labelled `needs-owner`, with an open Question Card that says what
+  he must decide.
+- **Unfinished and parked**, labelled `built-unshipped`, with a comment saying what is left.
+- **Dropped or superseded**, said so in a comment on the issue, and the branch deleted.
+
+How that is kept true:
+
+- **A builder who pushes a tested revision** labels the issue `built-unshipped` in the same
+  step, removes `factory:ready`, and messages the coordinator with the tip. "Available for
+  review" in a comment that nobody was told about is how work gets lost.
+- **The coordinator sweeps** at the start of every session, at every handoff between agents or
+  accounts, and before every beta train: run `node tools/unshipped-report.mjs` (until it is in
+  your checkout: `git for-each-ref --no-merged=origin/main refs/remotes/origin` beside
+  `gh issue list --state open`). Every branch it lists must be in one of the five states above.
+  Anything that is not gets reviewed, assigned, asked about or dropped before new backlog is
+  pulled. The sweep's result goes in the journal with the count.
+- **A handoff rebuilds from the record.** A coordinator taking over does not trust the
+  inherited checklist to be complete. It lists every unmerged branch and every open issue with
+  a branch, and reconciles the checklist to them, before reporting status to the owner.
+- **A worker that stops leaves a trail.** When a worker ends, errors or loses its account, the
+  coordinator records on each of its issues what was pushed, what was not, and where the
+  uncommitted work is, the same day.
+- **Reviews have an owner and a day.** A revision offered for review is reviewed in the same
+  session it arrives, or goes on the checklist with a name. Accepted work rides the next train;
+  an accepted branch that has missed two trains is a fault to explain on its issue.
+- **Local-only branches are pushed.** Work that exists on one machine is one disk failure from
+  gone. Push every work branch the day it is made.
+- **When the owner asks where something is**, answer from git and the issue, say plainly
+  whether it is built, tested, accepted, on beta or live, and say who dropped it if it was
+  dropped.
+
 **Closing issues and queueing Factory work.**
 - Every PR body or merge commit onto `main` that resolves issues must list `Closes #<n>` for
   each resolved issue (repeat `Closes` per issue, for example `Closes #190, Closes #209`; bare
