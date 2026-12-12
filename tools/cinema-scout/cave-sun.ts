@@ -74,6 +74,9 @@ function judgeAt(epoch: number, tod: number) {
     sun: { azimuthDeg: +sky.sun.azimuthDeg.toFixed(1), elevationDeg: +sky.sun.elevationDeg.toFixed(1) },
     sunMovesOverTake: { azimuthDeg: +(later.azimuthDeg - sky.sun.azimuthDeg).toFixed(2), elevationDeg: +(later.elevationDeg - sky.sun.elevationDeg).toFixed(2) },
     deepestLitFloorM: deepest, floorLitFraction: +(lit / Math.max(1, total)).toFixed(2), litBeyond20m: +deepLit.toFixed(2),
+    // Direct light on a level floor goes as the sine of the sun's height: a grazing sun lights it dimly
+    // (23 at 5 degrees: lit, yet dark in the frames). The share of full overhead sun the floor gets, beyond 20 m.
+    floorLightBeyond20m: +(deepLit * Math.max(0, d[1])).toFixed(3),
     headlightAtLeast: +(d[1] <= 0.025 ? 1 : 1 - smooth((d[1] - 0.025) / 0.1)).toFixed(2),
     litBy4m: bySpan.filter((_, i) => i % 2 === 0).map(v => +v.toFixed(1)),
   }
@@ -82,8 +85,8 @@ function judgeAt(epoch: number, tod: number) {
 /** A sky judged at the start, middle and end of the take (the room clock runs from the preroll's first frame): the worst. */
 function judge(epoch: number, tod: number) {
   const at = [0, 0.5, 1].map(f => judgeAt(epoch + (from + f * (take - from)) * 1000, tod))
-  const worst = at.reduce((a, b) => (b.litBeyond20m < a.litBeyond20m ? b : a))
-  return { ...at[0], litBeyond20m: worst.litBeyond20m, deepestLitFloorM: Math.min(...at.map(a => a.deepestLitFloorM)), floorLitFraction: Math.min(...at.map(a => a.floorLitFraction)),
+  const worst = at.reduce((a, b) => (b.floorLightBeyond20m < a.floorLightBeyond20m ? b : a))
+  return { ...at[0], litBeyond20m: worst.litBeyond20m, floorLightBeyond20m: worst.floorLightBeyond20m, deepestLitFloorM: Math.min(...at.map(a => a.deepestLitFloorM)), floorLitFraction: Math.min(...at.map(a => a.floorLitFraction)),
     headlightRange: [Math.min(...at.map(a => a.headlightAtLeast)), Math.max(...at.map(a => a.headlightAtLeast))], sunAtEnd: at[2].sun, litBy4mAtEnd: at[2].litBy4m }
 }
 
@@ -102,11 +105,11 @@ for (let e = 0; e < period; e += estep) {
   for (let tod = 0; tod < 24; tod += 0.05) {
     const s = skyAt(w, c.x, c.z, tod, epoch).sun
     let daz = s.azimuthDeg - outAz; daz -= Math.round(daz / 360) * 360
-    if (s.elevationDeg > 0.5 && s.elevationDeg < 14 && Math.abs(daz) < 25) cands.push({ epoch, tod: +tod.toFixed(2), az: s.azimuthDeg, el: s.elevationDeg })
+    if (s.elevationDeg > 0.5 && s.elevationDeg < Number(opt.maxEl ?? 30) && Math.abs(daz) < 25) cands.push({ epoch, tod: +tod.toFixed(2), az: s.azimuthDeg, el: s.elevationDeg })
   }
 }
 console.error(`${cands.length} skies with the sun 0.5 to 14 deg up within 25 deg of the tunnel axis`)
 const rows = cands.map(k => judge(k.epoch, k.tod))
-rows.sort((a, b) => b.litBeyond20m - a.litBeyond20m || b.deepestLitFloorM - a.deepestLitFloorM)
+rows.sort((a, b) => b.floorLightBeyond20m - a.floorLightBeyond20m || b.litBeyond20m - a.litBeyond20m)
 for (const r of rows.slice(0, Number(opt.top ?? 8))) console.log(JSON.stringify(r))
 if (opt.json) writeFileSync(String(opt.json), JSON.stringify(rows, null, 2))
