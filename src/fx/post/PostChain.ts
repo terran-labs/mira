@@ -5,6 +5,7 @@ import { sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
 import { fwidth } from 'three/tsl'
 import { select } from 'three/tsl'
 import { FOCUS_WIDE_PREFILTER_PX, focusSpacingLimit, focusWidthNode } from './underwaterFocusWidth'
+import { mantaFocusPass } from '../../world/water/mantaFocusDepth'
 import { focusGuard } from './focusGuard'
 import { channel } from '../../core/channel'
 import { flatShaderSelected, glassShaderSelected } from '../../ui/glassMaterial'
@@ -491,6 +492,7 @@ interface Built {
   /** Both blur passes sleep when the lens is wholly in air. */
   focusHorizontal: N | null
   focusTex: N | null
+  mantaFocus?: ReturnType<typeof mantaFocusPass>
   /** Volumetric fog march and bilateral filters: sleep underwater, on airless worlds, or when faded out. */
   fogMarched: N | null
   fogAveraged: N | null
@@ -1103,6 +1105,7 @@ export class PostChain {
     const focusPassStrength = this.covered ? 1 : focusAmount
     updateFocusPass(built.focusHorizontal, focusPassStrength)
     updateFocusPass(built.focusTex, focusPassStrength)
+    built.mantaFocus?.setActive(focusAmount > 0.001, this.covered)
     const fogPassStrength = this.covered ? 1 : u.fog.value
     updateFocusPass(built.fogMarched, fogPassStrength)
     updateFocusPass(built.fogAveraged, fogPassStrength)
@@ -1358,6 +1361,7 @@ export class PostChain {
     const focusUpdate = graph.focusTex?.autoUpdate
     const focusStrength = this.u.focus.value
     if (graph.focusTex) { graph.focusTex.autoUpdate = true; this.u.focus.value = 1 }
+    graph.mantaFocus?.setActive(false, true)
     const fogMarchedUpdate = graph.fogMarched?.autoUpdate
     const fogAveragedUpdate = graph.fogAveraged?.autoUpdate
     const fogVolumeUpdate = graph.fogVolume?.autoUpdate
@@ -1396,6 +1400,7 @@ export class PostChain {
       if (graph.sunSeenTex) graph.sunSeenTex.autoUpdate = seenUpdate
       if (graph.focusHorizontal) graph.focusHorizontal.autoUpdate = horizontalUpdate
       if (graph.focusTex) { graph.focusTex.autoUpdate = focusUpdate; this.u.focus.value = focusStrength }
+      graph.mantaFocus?.setActive(false)
       if (graph.fogMarched) { graph.fogMarched.autoUpdate = fogMarchedUpdate; this.u.fog.value = fogStrength }
       if (graph.fogAveraged) graph.fogAveraged.autoUpdate = fogAveragedUpdate
       if (graph.fogVolume) graph.fogVolume.autoUpdate = fogVolumeUpdate
@@ -1700,6 +1705,8 @@ export class PostChain {
     let sunSeenRef: N = null
     let horizontalRef: N = null
     let focusRef: N = null
+    const mantaFocus = focusOn ? mantaFocusPass(scene, camera) : undefined
+    if (mantaFocus) disposables.push(mantaFocus.pass)
     let fogMarchedRef: N = null
     let fogAveragedRef: N = null
     let fogVolumeRef: N = null
@@ -2300,6 +2307,18 @@ export class PostChain {
           })
           If(path.greaterThan(u.focusParams.x), () => {
             const soft = hermite(path, u.focusParams.x, u.focusParams.y).toVar()
+            if (mantaFocus) If(mantaFocus.enabled.greaterThan(0.5), () => {
+              const hit = mantaFocus.texture.sample(p).level(float(0)).rg.toVar()
+              If(hit.y.greaterThan(0.005), () => {
+                const wingDistance = hit.x.div(hit.y).toVar()
+                // The closest opaque surface still occludes the wing. Only the covered share
+                // of this pixel takes the manta's focus, leaving transmitted background soft.
+                If(wingDistance.lessThan(distance), () => {
+                  const wingSoft = hermite(min(wingDistance, path), u.focusParams.x, u.focusParams.y)
+                  soft.assign(mix(soft, wingSoft, hit.y))
+                })
+              })
+            })
             // Skip vehicle-sphere sqrt and invHermite on ~95% of pixels outside the 3.6 m guard radius.
             const edge = u.focusSubject.w
             If(edge.greaterThan(0), () => {
@@ -3044,7 +3063,7 @@ export class PostChain {
     }
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
   }
 }
 
