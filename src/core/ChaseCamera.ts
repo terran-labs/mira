@@ -482,6 +482,7 @@ export class ChaseCamera implements System {
   private hideCheck = 0
   private rideLook?: RideVehicleLook
   private readonly rideLooks = new Map<THREE.Object3D, RideVehicleLook>()
+  private disposed = false
   private readonly ridePreference = new RideVisibilityPreference()
   private rideHiddenVehicle?: CameraVehicle
 
@@ -818,7 +819,7 @@ export class ChaseCamera implements System {
   }
 
   precompileVehicleMeshes(root?: THREE.Object3D, restore?: (() => void)[]): Iterable<THREE.Mesh> {
-    return root ? this.rideLookFor(root).precompileMeshes(restore) : []
+    return root && !this.disposed ? this.rideLookFor(root).precompileMeshes(restore) : []
   }
   precompileMeshes(restore?: (() => void)[]): Iterable<THREE.Mesh> { return this.rideLook?.precompileMeshes(restore) ?? [] }
   precompileQualityMeshes(restore?: (() => void)[]): Iterable<THREE.Mesh> { return this.precompileMeshes(restore) }
@@ -1326,6 +1327,7 @@ export class ChaseCamera implements System {
     vehicle?.setHidden(VehicleHidden.ride, true)
   }
   dispose() {
+    this.disposed = true
     this.restoreVisibility()
     for (const look of this.rideLooks.values()) look.dispose()
     this.rideLooks.clear()

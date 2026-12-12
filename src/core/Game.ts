@@ -1548,9 +1548,10 @@ export class Game {
         // progress, even when the browser could not paint a new status in between.
         progress?.()
       } finally {
+        // Omission masks were saved after the fixtures selected their draw layers.
+        if (omit) for (let i = layerMasks.length - 1; i >= 0; i--) omit[i].layers.mask = layerMasks[i]
         for (let i = restore.length - 1; i >= 0; i--) restore[i]()
         this.postChain?.setCovered?.(false)
-        if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
         for (let j = hidden.length - 1; j >= 0; j--) hidden[j].visible = false
         for (const o of culled) o.frustumCulled = true
         if (vehicleKind) recordCoveredVehicleDraw(vehicleKind, performance.now() - drawStart)

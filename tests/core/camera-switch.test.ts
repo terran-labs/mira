@@ -98,6 +98,8 @@ it('reuses the covered ride silhouette and shadowed fade on the first vehicle sw
   const material = new MeshBasicNodeMaterial()
   const source = new Mesh(new BoxGeometry(), material)
   source.castShadow = source.receiveShadow = true
+  source.layers.enable(1)
+  const solidLayers = source.layers.mask
   next.object.add(source)
   chase.setVehicle(active)
   try {
@@ -109,6 +111,7 @@ it('reuses the covered ride silhouette and shadowed fade on the first vehicle sw
       expect(ghost.visible && fade.visible).toBe(true)
       expect(ghost.castShadow || ghost.receiveShadow).toBe(false)
       expect(fade.castShadow && fade.receiveShadow).toBe(true)
+      expect(fade.layers.mask).toBe(solidLayers)
     })
     expect(ghost.visible || fade.visible || fade.castShadow || fade.receiveShadow).toBe(false)
     chase.setVehicle(next)
@@ -120,7 +123,7 @@ it('reuses the covered ride silhouette and shadowed fade on the first vehicle sw
     params.set('camera.rideVehicleVisibility', 75)
     chase.update(DT)
     expect(source.material).toBe(fade.material)
-    expect(source.layers.mask).not.toBe(0)
+    expect(source.layers.mask).toBe(solidLayers)
   } finally {
     chase.dispose()
     source.geometry.dispose()
