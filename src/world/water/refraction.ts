@@ -11,7 +11,7 @@ import { cameraInWaterNode } from './daylight'
 import { mediumHere } from './drawnSurface'
 import { waterUnderDistortion } from './params'
 import { copyCurveState } from '../curve'
-import { airTo, airUndo, applyAir, type AirSample } from '../weather/atmosphere'
+import { airTo, airUndo, applyAir } from '../weather/atmosphere'
 
 /**
  * Refraction: what lies under the water, seen from above, wobbles with the surface.
@@ -118,7 +118,6 @@ interface SurfaceOptics {
   opacity: (distance: N) => N
   absorb: (distance: N) => N
   coverage: N
-  airAtSurface: (fogNode: unknown) => AirSample
 }
 
 /** Composite over the existing scene copy, after the material's lighting and fog. */
@@ -239,7 +238,7 @@ export function refractThrough(
                   res.rgb.assign(mix(incoming, res.rgb, opacity))
                 })
               })
-              res.assign(vec4(applyAir(res.rgb, optics.airAtSurface(fogNode)), optics.coverage))
+              res.assign(vec4(applyAir(res.rgb, airTo(fogNode)), optics.coverage))
             }).Else(() => {
               const seen = colour.sample(sampleUv).level(float(0)).rgb
               res.assign(vec4(mix(seen, res.rgb, res.a), 1))

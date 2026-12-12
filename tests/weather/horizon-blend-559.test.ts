@@ -6,14 +6,12 @@
  *   mountain elevations (no Desert depth inversion), crisp foreground onset, and skyline cap <= 0.72.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { MeshStandardNodeMaterial, Vector3 } from 'three/webgpu'
-import { uniform, vec3, vec4 } from 'three/tsl'
+import { Vector3 } from 'three/webgpu'
 import { applyChannelDefaults, params } from '../../shared/params'
 import { weatherHorizonBlend } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { aerialLive, aerialPerspective } from '../../src/world/sky/aerialPerspective'
-import { WATER_HAZE, hazeCurve } from '../../src/world/water/surface'
-import { hazeDepth, hazeNow, heightFog, weatherFog } from '../../src/world/weather/fog'
+import { hazeDepth, hazeNow } from '../../src/world/weather/fog'
 import {
   HORIZON_BALANCED_A,
   WATER_HAZE_NEAR_SHIPPED,
@@ -34,7 +32,7 @@ describe('Balanced horizon blending (#559)', () => {
     expect(weatherHorizonBlend.value).toBe(0)
     expect(horizonBlendWeight()).toBe(0)
     expect(horizonBlendState()).toEqual({
-      waterNearHaze: WATER_HAZE.near,
+      waterNearHaze: WATER_HAZE_NEAR_SHIPPED,
       waterNearBankKeep: 0,
       waterHorizonSkyBlend: 0,
       waterMeltWidthScale: 1,
@@ -44,7 +42,6 @@ describe('Balanced horizon blending (#559)', () => {
       terrainAerialCap: 0,
       terrainLowHazeDamp: 0,
     })
-    expect(WATER_HAZE_NEAR_SHIPPED).toBe(WATER_HAZE.near)
 
     applyChannelDefaults('beta')
     expect(weatherHorizonBlend.value).toBe(1)
@@ -82,18 +79,5 @@ describe('Balanced horizon blending (#559)', () => {
     })
     expect(balancedT[0]).toBeGreaterThan(balancedT[1])
     expect(balancedT[1]).toBeGreaterThan(balancedT[2])
-  })
-
-  it('builds weatherFog and water hazeCurve graphs cleanly with Balanced A enabled', () => {
-    applyChannelDefaults('beta')
-    const layers = heightFog(vec3(0.55, 0.65, 0.78), uniform(0.0002))
-    const fogNode = weatherFog(layers)
-    expect(fogNode).toBeTruthy()
-    const material = new MeshStandardNodeMaterial() as MeshStandardNodeMaterial & {
-      setupFog(builder: { fogNode: unknown }, output: unknown): unknown
-    }
-    hazeCurve(material, true)
-    const out = material.setupFog({ fogNode }, vec4(0.1, 0.2, 0.3, 1))
-    expect(out).toBeTruthy()
   })
 })

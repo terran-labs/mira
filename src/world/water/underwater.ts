@@ -117,7 +117,7 @@ export const waterSurfaceMaterials = new WeakSet<T.Material>()
 const airUnder = new WeakMap<object, unknown>()
 /**
  * The air fog behind the scene fog node: the one an underwater fog node wraps, or the node
- * itself. For a surface that treats the air fog's layers apart (surface.ts hazeCurve).
+ * itself, so the shared atmosphere can use the weather beneath the underwater wrapper.
  */
 export function airFogOf(fogNode: unknown): unknown {
   return fogNode && typeof fogNode === 'object' ? airUnder.get(fogNode) ?? fogNode : fogNode
@@ -126,7 +126,7 @@ export function airFogOf(fogNode: unknown): unknown {
 /**
  * Single-scope water-surface fog composer registered per Underwater fogNode.
  * Evaluates air fog + fog banks once (via `evalAirLayers`) and shares them between the water's
- * above-water haze curve and its underwater Snell/shafts/Mire/lava overlay.
+ * underwater Snell window, shafts, Mire glow and lava.
  */
 export type WaterFogComposer = (
   plain: T.Node<'vec4'>,
