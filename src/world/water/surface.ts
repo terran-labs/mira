@@ -55,6 +55,7 @@ import { useWaterLighting } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
+import { airTo, applyAir, type AirSample } from '../weather/atmosphere'
 import { horizonWaterUniform } from '../weather/horizonBlend'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
@@ -1871,6 +1872,46 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   material.aoNode = select(faceDirection.greaterThan(0), float(1), float(0.1))
 
   hazeCurve(material, waterModeU.x, grazingHere, dist)
+  const airAtSurface = (fogNode: unknown): AirSample => {
+    const air = airTo(fogNode)
+    const layers = fogLayersOf(airFogOf(fogNode))
+    if (!layers?.evalInScope) return air
+
+    // Keep the established open-water horizon melt until the shared atmosphere handles it.
+    const transmit = vec3(air.transmit).toVar()
+    const inscatter = vec3(air.inscatter).toVar()
+    If(uIsSea, () => {
+      const width = horizonMeltWidth(positionWorld, cameraPosition).mul(horizonWaterUniform.w)
+      const melt = float(1).sub(smoothstep(0, width, abs(grazingHere))).mul(hermite(dist, 12, 1 / 68)).toVar()
+      If(melt.greaterThan(0.001), () => {
+        const l = layers.evalInScope!()
+        const skyBlend = horizonWaterUniform.z
+        const horizon = mix(l.hazeColor, l.skyHorizonColor, skyBlend)
+        const bank = l.hasBanks ? l.bankFactor.mul(float(1).sub(melt.mul(skyBlend))) : float(0)
+        transmit.assign(mix(transmit, vec3(1).sub(l.hazeFactor).mul(float(1).sub(bank)), melt))
+        inscatter.assign(mix(inscatter, mix(horizon.mul(l.hazeFactor), l.bankColor, bank), melt))
+      })
+    })
+    return { transmit, inscatter }
+  }
+
+  type WaterFogSetup = (this: unknown, builder: { fogNode: unknown }, output: THREE.Node) => THREE.Node
+  const fogMaterial = material as unknown as { setupFog: WaterFogSetup }
+  const fogBelow = fogMaterial.setupFog
+  fogMaterial.setupFog = function sharedWaterFog(builder, output) {
+    return Fn(() => {
+      const result = vec4(output as N).toVar()
+      If(faceDirection.greaterThan(0), () => {
+        // Refraction applies air after the water and the sampled scene have been combined.
+        If(waterSceneCopy.lessThan(0.5), () => {
+          result.rgb.assign(applyAir(result.rgb, airAtSurface(builder.fogNode)))
+        })
+      }).Else(() => {
+        result.assign(fogBelow.call(this, builder, output) as N)
+      })
+      return result
+    })()
+  }
   // From Medium up, what lies under the surface wobbles with it (refraction.ts).
   // Colour lost with depth (issue 442, opticalLook.ts): what each channel of the bed loses beyond the
   // shipped, even attenuation. The channel the deep water is strongest in loses nothing more.
@@ -1891,6 +1932,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     opacity: distance => callWaterOpacity(float(0), foamOpacity, distance, negInvClarity1, grazingHere),
     absorb: distance => absorbExtra(distance),
     coverage: max(shoreClear, foamOpacity).mul(riverFade),
+    airAtSurface,
   }, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
   // the near plane, the drawn edge of the water on the lens, as opaque green below bloom
