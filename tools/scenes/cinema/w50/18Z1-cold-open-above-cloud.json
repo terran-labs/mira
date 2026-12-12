@@ -150,7 +150,7 @@
     "type": "rig",
     "subject": "player",
     "safety": false,
-    "smooth": 0.5,
+    "smooth": 0.2,
     "follow": {
       "frame": "world",
       "offset": {
@@ -1971,7 +1971,7 @@
           ]
         ]
       },
-      "smooth": 0.35
+      "smooth": 0.12
     },
     "focal": {
       "keys": [
