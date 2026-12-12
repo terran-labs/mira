@@ -147,6 +147,12 @@ interface Cord {
   hook: Hook | null
   /** Vehicle at the far end, or null for a ground anchor. */
   to: number | null
+  /**
+   * Which end of that vehicle the cord holds (#579): its rear tow receiver, or its front grapple
+   * point when the puller was in front of it as the hook caught. Chosen once at the catch, so a
+   * puller circling round a held vehicle does not make the cord hop from end to end.
+   */
+  toEnd: 'hitch' | 'nose'
   /** Ground anchor, canonical, and its surface normal. */
   at: THREE.Vector3 | null
   /** Optional springy flora body handle and rest-frame attachment offset when grappled to a plant. */
@@ -177,6 +183,7 @@ interface Cord {
 
 /** A let-go cord fading in a slot of its own, and whose ends it reels back to. */
 interface Loose {
+  toEnd?: 'hitch' | 'nose'
   cord: LooseCord
   slot: number
   owner: number
@@ -513,7 +520,7 @@ export class Bungee implements System {
     if (slot < 0) return
     const n = c.drawn.length - 1
     const anchor = kind === 'severed' && c.to === null ? c.drawn[n].clone() : null
-    this.loose.push({ cord: new LooseCord(c.drawn, kind, life, c.drawnRgb.slice(), c.phase, c.hook?.vel), slot, owner: c.owner, to: kind === 'severed' ? c.to : null, anchor })
+    this.loose.push({ cord: new LooseCord(c.drawn, kind, life, c.drawnRgb.slice(), c.phase, c.hook?.vel), slot, owner: c.owner, to: kind === 'severed' ? c.to : null, toEnd: c.toEnd, anchor })
   }
 
   /** Let-go cords fading, and how each was let go, for automated checks. */
@@ -599,6 +606,7 @@ export class Bungee implements System {
     if (!c) c = this.makeCord(from)
     c.hook = null
     c.to = wire.to ?? null
+    c.toEnd = wire.e === 'nose' ? 'nose' : 'hitch'
     c.at = wire.at ? new THREE.Vector3(...wire.at) : null
     c.floraHandle = undefined
     c.floraLocal = undefined
@@ -790,7 +798,7 @@ export class Bungee implements System {
   private makeCord(owner: number): Cord {
     this.remove(owner)
     const c: Cord = {
-      owner, hook: null, to: null, at: null, normal: new THREE.Vector3(0, 1, 0), rest: 0, since: this.game.time,
+      owner, hook: null, to: null, toEnd: 'hitch', at: null, normal: new THREE.Vector3(0, 1, 0), rest: 0, since: this.game.time,
       pull: 0, mass: 1, twang: 0, flow: 1, phase: 0, paint: { body: '', accent: '', rgb: [...TAUT_RGB] }, slot: this.look.takeCord(),
       drawn: null, drawnRgb: [...SLACK_RGB],
       maglevA: createZorbMaglevState(),
@@ -841,6 +849,7 @@ export class Bungee implements System {
     if (victim !== null && !bungeeVehicles.value) { this.letGo('released'); return }
     c.hook = null
     c.to = victim
+    c.toEnd = victim !== null ? this.endFacing(victim, owner) : 'hitch'
     c.at = victim === null ? this.canonical3(h.pos) : null
     c.floraHandle = undefined
     c.floraLocal = undefined
@@ -967,7 +976,7 @@ export class Bungee implements System {
     const other = this.hooks.vehicleOf(c.to)
     if (!other) return null
     const lb = other.body.linvel()
-    const b = towHitchWorld(other, this.pullB)
+    const b = this.targetEnd(other, c.toEnd, this.pullB)
     const vb = this.pullVb
     pointVelocity(lb, other.body.angvel(), bodyCom(other.body, this.pullCom), b, vb)
     if (predicted) predictInto(b, vb, this.hooks.lagOf(c.to))
@@ -1032,7 +1041,7 @@ export class Bungee implements System {
     if (ownsB && other) {
       this.impulseScratch.x = -dir.x * j; this.impulseScratch.y = -dir.y * j; this.impulseScratch.z = -dir.z * j
       // The spring solves in a shared wrap image. Rapier needs the point on the actual body.
-      other.body.applyImpulseAtPoint(this.impulseScratch, towHitchWorld(other, this.pullNose), true)
+      other.body.applyImpulseAtPoint(this.impulseScratch, this.targetEnd(other, c.toEnd, this.pullNose), true)
     } else if (c.to === null && c.floraHandle !== undefined) {
       // Continuously bend a grappled mushroom or shrub along the cord's tension vector.
       const floraPush = Math.min(4.5, (j / Math.max(10, e.ma)) * 2.4)
@@ -1076,7 +1085,7 @@ export class Bungee implements System {
     if (c.to !== null) {
       const other = this.hooks.vehicleOf(c.to)
       if (!other) return null
-      towHitchWorld(other, out)
+      this.targetEnd(other, c.toEnd, out)
       if (size > 0) { out.x = ref.x + wrapDelta(ref.x, out.x, size); out.z = ref.z + wrapDelta(ref.z, out.z, size) }
       return out
     }
@@ -1115,7 +1124,7 @@ export class Bungee implements System {
     this.sentAt = now
     this.sentRest = c.rest
     const wire: CordWire = c.to !== null
-      ? { s: 'on', to: c.to, r: round(c.rest) }
+      ? (c.toEnd === 'nose' ? { s: 'on', to: c.to, e: 'nose', r: round(c.rest) } : { s: 'on', to: c.to, r: round(c.rest) })
       : { s: 'on', at: c.at ? [round(c.at.x), round(c.at.y), round(c.at.z)] : [0, 0, 0], n: [round(c.normal.x), round(c.normal.y), round(c.normal.z)], r: round(c.rest) }
     this.hooks.send(wire)
   }
@@ -1169,6 +1178,37 @@ export class Bungee implements System {
     if (vehicle.noseLocal) vehicle.noseLocal(out); else out.set(NOSE_FALLBACK[0], NOSE_FALLBACK[1], NOSE_FALLBACK[2])
     return out.applyQuaternion(object.quaternion).add(centre)
   }
+  /**
+   * The end of a vehicle a new cord should hold (#579): its front grapple point when the puller is
+   * ahead of it (in its own frame, forward is -Z), else its rear tow receiver. The cord then runs
+   * from the side the puller is on and never through the vehicle's body; towed from in front it
+   * comes along nose first, from behind by its hitch.
+   */
+  private endFacing(victim: number, owner: BungeeVehicle): 'hitch' | 'nose' {
+    const target = this.hooks.vehicleOf(victim)
+    if (!target) return 'hitch'
+    const tp = target.body.translation(), op = owner.body.translation(), q = target.body.rotation()
+    const size = this.hooks.wrapSize()
+    let dx = op.x - tp.x, dz = op.z - tp.z
+    if (size > 0) { dx = wrapDelta(tp.x, op.x, size); dz = wrapDelta(tp.z, op.z, size) }
+    const dy = op.y - tp.y
+    // The puller's offset in the target's frame: its z is the third row of the inverse rotation.
+    const z = 2 * (q.x * q.z + q.w * q.y) * dx + 2 * (q.y * q.z - q.w * q.x) * dy + (1 - 2 * (q.x * q.x + q.y * q.y)) * dz
+    return z < 0 ? 'nose' : 'hitch'
+  }
+  /** That end of a vehicle in the simulation, into `out`. */
+  private targetEnd(vehicle: BungeeVehicle, end: 'hitch' | 'nose', out: THREE.Vector3): THREE.Vector3 {
+    return end === 'nose' ? noseWorld(vehicle, out) : towHitchWorld(vehicle, out)
+  }
+  /** That end as drawn this frame, into `out`. */
+  private drawnTargetEnd(vehicle: BungeeVehicle, end: 'hitch' | 'nose', out: THREE.Vector3): THREE.Vector3 {
+    if (end === 'hitch') return this.drawnTowHitch(vehicle, out)
+    if (vehicle.drawnNose) return vehicle.drawnNose(this.alpha, out)
+    const object = vehicle.object
+    const centre = vehicle.drawnCentre ? vehicle.drawnCentre(this.alpha, this.drawC) : object.position
+    if (vehicle.noseLocal) vehicle.noseLocal(out); else out.set(NOSE_FALLBACK[0], NOSE_FALLBACK[1], NOSE_FALLBACK[2])
+    return out.applyQuaternion(object.quaternion).add(centre)
+  }
   private drawnTowHitch(vehicle: BungeeVehicle, out: THREE.Vector3): THREE.Vector3 {
     if (vehicle.drawnTowHitch) return vehicle.drawnTowHitch(this.alpha, out)
     const object = vehicle.object
@@ -1204,7 +1244,7 @@ export class Bungee implements System {
     else if (c.to !== null) {
       other = this.hooks.vehicleOf(c.to)
       if (!other) { look.hideCord(c.slot); return }
-      this.drawnTowHitch(other, b)
+      this.drawnTargetEnd(other, c.toEnd, b)
       if (size > 0) { b.x = refA.x + wrapDelta(refA.x, b.x, size); b.z = refA.z + wrapDelta(refA.z, b.z, size) }
     } else if (c.floraHandle !== undefined && c.floraLocal && this.hooks.terrain?.()?.floraAnchorWorld?.(c.floraHandle, c.floraLocal, b)) {
       if (size > 0) { b.x = nearestImage(b.x, refA.x, size); b.z = nearestImage(b.z, refA.z, size) }
@@ -1314,7 +1354,7 @@ export class Bungee implements System {
       if (rope.done || rope.pos.length !== look.segments + 1) { look.freeCord(l.slot); this.loose.splice(k, 1); continue }
       const owner = this.hooks.vehicleOf(l.owner)
       let b: THREE.Vector3 | null = null
-      if (l.to !== null) { const v = this.hooks.vehicleOf(l.to); if (v) b = this.drawnTowHitch(v, this.drawB) } else if (l.anchor) b = this.drawB.copy(l.anchor)
+      if (l.to !== null) { const v = this.hooks.vehicleOf(l.to); if (v) b = this.drawnTargetEnd(v, l.toEnd ?? 'hitch', this.drawB) } else if (l.anchor) b = this.drawB.copy(l.anchor)
       const a = owner ? this.hitchOwner(owner, this.drawA, l.to !== null, b ?? rope.pos[1]) : null
       // Both ends in the same image of the wrapping world as the rope itself.
       const ref = rope.pos[0]

@@ -4,12 +4,12 @@ import { params } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { Bungee, type BungeeVehicle } from '../../src/weapons/bungee/Bungee'
-import { towHitchWorld } from '../../src/weapons/nose'
+import { noseWorld, towHitchWorld } from '../../src/weapons/nose'
 
 beforeAll(initPhysics)
 afterEach(() => vi.unstubAllGlobals())
 
-function setup(ownerKind: string, targetKind: string) {
+function setup(ownerKind: string, targetKind: string, targetYaw = 0) {
   const world = createWorld(0)
   const make = (kind: string, position: THREE.Vector3, hitch: number): BungeeVehicle => {
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(position.x, position.y, position.z))
@@ -17,10 +17,14 @@ function setup(ownerKind: string, targetKind: string) {
     world.createCollider(RAPIER.ColliderDesc.cuboid(1, 1, 1).setTranslation(0.4, 0.3, 0.2), body)
     const object = new THREE.Group()
     object.position.copy(position)
-    return { body, kind, object, towHitchLocal: out => out.set(0, 0.25, hitch) }
+    return { body, kind, object, towHitchLocal: out => out.set(0, 0.25, hitch), noseLocal: out => out.set(0, 0.3, -2.4) }
   }
   const owner = make(ownerKind, new THREE.Vector3(0, 5, 0), 2)
   const target = make(targetKind, new THREE.Vector3(0, 5, -14), 3.5)
+  if (targetYaw) {
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), targetYaw)
+    target.body.setRotation(q, true); target.object.quaternion.copy(q)
+  }
   const camera = new THREE.PerspectiveCamera()
   camera.position.set(0, 8, 5)
   vi.stubGlobal('window', { performance })
@@ -98,6 +102,50 @@ describe('vehicle tow receivers', () => {
       expect(Math.hypot(w.x, w.y, w.z)).toBeLessThan(1e-7)
       const targetSpin = target.body.angvel()
       expect(Math.hypot(targetSpin.x, targetSpin.y, targetSpin.z)).toBeGreaterThan(0)
+    } finally { fixture.close() }
+  })
+
+  // Bug caught (#579, browser drive 12 December): hooked from in front, the cord ran through the
+  // target's body to its rear receiver, and towing flipped it over by its tail. The cord holds the
+  // end facing the puller, each vehicle's own noseLocal or towHitchLocal, and at the catch the line
+  // from the puller to that anchor never passes through the target's collider on its way.
+  for (const [label, yaw, end] of [['in front of', Math.PI, 'nose'], ['behind', 0, 'hitch']] as const) {
+    it(`hooked from ${label} the target, the cord holds its ${end === 'nose' ? 'front grapple point' : 'tow receiver'}, clear of its body`, ({ onTestFinished }) => {
+      for (const key of ['bungee.allowed', 'bungee.vehicles']) {
+        const before = params.get(key)!.value
+        onTestFinished(() => { params.set(key, before) })
+        params.set(key, true)
+      }
+      const fixture = setup('buggy', 'buggy', yaw)
+      const { owner, target, grapple, latch, world } = fixture
+      try {
+        latch()
+        world.propagateModifiedBodyPositionsToColliders()
+        const from = towHitchWorld(owner, new THREE.Vector3())
+        const anchor = end === 'nose' ? noseWorld(target, new THREE.Vector3()) : towHitchWorld(target, new THREE.Vector3())
+        expect(grapple.activeLength).toBeCloseTo(from.distanceTo(anchor), 5)
+        // The puller's end to the anchor, against the target's collider only: nothing before the anchor.
+        const span = anchor.clone().sub(from), length = span.length()
+        const hit = world.castRay(new RAPIER.Ray(from, span.normalize()), length, true, undefined, undefined, undefined, undefined, c => c.parent()?.handle === target.body.handle)
+        expect(hit === null || hit.timeOfImpact > length - 0.05, `cord passes through the target ${label} it`).toBe(true)
+      } finally { fixture.close() }
+    })
+  }
+
+  it('keeps the end it caught when the puller circles round: the anchor never hops', ({ onTestFinished }) => {
+    for (const key of ['bungee.allowed', 'bungee.vehicles']) {
+      const before = params.get(key)!.value
+      onTestFinished(() => { params.set(key, before) })
+      params.set(key, true)
+    }
+    const fixture = setup('buggy', 'buggy', Math.PI)
+    const { owner, target, grapple, latch, world } = fixture
+    try {
+      latch()
+      owner.body.setTranslation({ x: 0, y: 5, z: -28 }, true)
+      world.propagateModifiedBodyPositionsToColliders()
+      const from = towHitchWorld(owner, new THREE.Vector3())
+      expect(grapple.activeLength).toBeCloseTo(from.distanceTo(noseWorld(target, new THREE.Vector3())), 5)
     } finally { fixture.close() }
   })
 })
