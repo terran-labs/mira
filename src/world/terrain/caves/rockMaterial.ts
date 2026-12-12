@@ -18,7 +18,7 @@ import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { stoneLook } from '../BenthicReef'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { TerrainMaterial } from '../material'
-import { caveBounce, caveBounceGround, caveBounceKnee } from './caveBounce'
+import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
@@ -60,6 +60,17 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Share of this cavern's floor in direct sun (sunReach.ts), from the mesh being drawn: 0 on
   // anything that never set it, which has no fill baked anyway.
   const sunShare = uniform(0).onObjectUpdate(({ object }) => (object?.userData.caveSunShare as number | undefined) ?? 0)
+  // The sky seen through this cavern's mouth (#644): its horizon colour this frame, per mesh
+  // (Caverns.ts); black on anything that never set it, which has no fill baked anyway.
+  const mouthColour = new THREE.Vector3()
+  const mouthSky = uniform(mouthColour).onObjectUpdate(({ object }) => {
+    const c = object?.userData.caveMouthSky as [number, number, number] | undefined
+    return c ? mouthColour.set(c[0], c[1], c[2]) : mouthColour.set(0, 0, 0)
+  })
+  const mouthShare = uniform(caveMouthSky.value).setGroup(renderGroup)
+  mouthShare.onRenderUpdate(() => caveMouthSky.value)
+  const mouthGain = uniform(caveMouthSkyGain.value).setGroup(renderGroup)
+  mouthGain.onRenderUpdate(() => caveMouthSkyGain.value)
   bounce.onRenderUpdate(() => caveBounce.value)
   const stoneU = uniform(new THREE.Vector4(
     isArch ? 0.6 : 0.45,
@@ -161,8 +172,21 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const shortfall = float(1).sub(smoothstep(0.5, 1, received.div(target)))
       out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(shortfall).mul(1 / Math.PI)))
     })
+    // The sky a cavern's rock sees (#644): past the portal its sky light comes through the mouth,
+    // so it takes the colour of the horizon the mouth looks at (not the zenith's, violet on some
+    // worlds), at the open sky light's brightness. The rock's colour already carries the baked
+    // darkening with depth (`light`), so it falls off inward as before. aoNode below takes the
+    // same share of the shipped sky ambient away. Nothing outside the cave or on arches.
+    If(fill.greaterThan(0.001).and(mouthShare.greaterThan(0)), () => {
+      const m = vec3(mouthSky)
+      const mouthHue = m.div(max(max(m.x, m.y), max(m.z, float(1e-4))))
+      const skyLum = skyLight.x.mul(0.2126).add(skyLight.y.mul(0.7152)).add(skyLight.z.mul(0.0722))
+      out.addAssign(diffuseColor.rgb.mul(mouthHue).mul(skyLum.mul(mouthGain).mul(fill).mul(mouthShare).mul(1 / Math.PI)))
+    })
     return out
   })(), vec3(0))
+  // The share of the sky ambient (hemisphere light and sky reflections) the mouth's sky replaces.
+  if (!isArch) material.aoNode = skipInNormalsPrePass(float(1).sub(fill.mul(mouthShare)), float(1))
   applyCurve(material)
   return { material, lavaGlow, clock, sunOnGround, outsideGround, skyLight, dispose: () => material.dispose() }
 }

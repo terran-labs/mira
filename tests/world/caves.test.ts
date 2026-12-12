@@ -330,6 +330,29 @@ describe('the cavity fill', () => {
   // hill's own skin, which is the open ground), and the floor inside does get it.
   // Production keeps the fill off: then the sun share must cost nothing, and with it on the
   // cavern's meshes carry a share the material can read.
+  // #644: production keeps the mouth sky off, and then no cavern mesh carries a mouth colour.
+  it('puts the mouth sky on the meshes only while it is on', async () => {
+    const { caveMouthSky } = await import('../../src/world/terrain/caves/caveBounce')
+    const { horizonSky } = await import('../../src/world/sky/horizonSky')
+    const { ground } = world('volcanic', 3, 1)
+    const scene = new THREE.Scene(), physics = createWorld(9.81)
+    const look = createTerrainMaterial(), rock = createCaveRock(look)
+    const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
+    caverns.rebuild()
+    const meshes = [...caverns.precompileMeshes()]
+    const was = caveMouthSky.value
+    try {
+      horizonSky.valid = true; horizonSky.toward = [1, 0.6, 0.3]; horizonSky.away = [0.2, 0.3, 0.6]; horizonSky.side = [0.5, 0.5, 0.5]
+      params.set(caveMouthSky.def.id, 0)
+      for (const m of meshes) expect(m.userData.caveMouthSky).toBeUndefined()
+      params.set(caveMouthSky.def.id, 1)
+      caverns.setMouthSky()
+      for (const m of meshes) expect((m.userData.caveMouthSky as number[]).length).toBe(3)
+    } finally {
+      params.set(caveMouthSky.def.id, was); horizonSky.valid = false
+      caverns.dispose(); rock.dispose(); look.dispose(); physics.free()
+    }
+  })
   it('works out the sun share only while the fill is on', async () => {
     const { caveBounce } = await import('../../src/world/terrain/caves/caveBounce')
     const { ground } = world('volcanic', 3, 1)
