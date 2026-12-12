@@ -188,6 +188,9 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null, renderSi
     `Renderer: ${backend}; reason: ${rendererReason(environment)}`,
     `Adapter: ${safeAdapter(environment)}; max texture dimension: ${amount(environment?.maxTextureSize, 1, 131072)}`,
   ]
+  // Seasons (#602): off by default; named when on, since they move the sun at a fixed hour.
+  const yearDays = Number(params.get('sun.yearDays')?.value ?? 0)
+  if (yearDays > 0) lines.push(`Seasons: on, a year of ${Math.round(yearDays)} game days (sun.yearDays)`)
   const previews = betaPreviewSummary()
   if (previews !== undefined) lines.push(`In preview on beta: ${previews}`)
   if (environment?.deviceLost) lines.push('Graphics device or context loss recorded')

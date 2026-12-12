@@ -24,3 +24,13 @@ export const lunarLock = defineParam({ id: 'sun.lunarLock', label: 'Tidal lockin
 export const dayFloor = defineParam({ id: 'sun.dayFloor', label: 'Minimum automatic day (s)', group: 'Sun', scope: w, default: 240, min: 240, max: 900, step: 1 })
 export const dayCompression = defineParam({ id: 'sun.dayCompression', label: 'Seconds per doubling', group: 'Sun', scope: w, default: 90, min: 10, max: 300, step: 1 })
 export const spreadDays = defineParam({ id: 'sun.spreadDays', label: 'Wider planetary day range', group: 'Sun', scope: w, default: true })
+
+/**
+ * Seasons (#602). The owner, 11 December 2026: "Switch seasons back to an optional only feature
+ * disabled by default. They're more confusing than they are fun at the moment". 0, the default on
+ * every channel, is off: the sun stands at the equinox (declination 0) on every world, as it did
+ * before seasons arrived on 3 December 2026, so a given hour always gives the same sun. Above 0,
+ * a planet's year lasts this many of its game days (dayCycle.ts, seasonOrbitTime). World scope,
+ * and here for the room server, so every player in a room sees the same sun.
+ */
+export const sunYearDays = defineParam({ id: 'sun.yearDays', label: 'Seasons: year length (game days, 0 off)', group: 'Sun', scope: w, default: 0, min: 0, max: 1000, step: 1 })
