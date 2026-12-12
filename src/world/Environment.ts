@@ -8,6 +8,7 @@ import { daylightToHeadlights } from './headlightDaylight'
  * hemisphere ambient and the fog. Sliders write uniforms and plain fields only, so dragging
  * one never replaces a scene light. Higher cascade counts require a different shadow graph.
  */
+import { horizonSky } from './sky/horizonSky'
 import { localSolarHour } from './sky/localHour'
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
@@ -1497,6 +1498,11 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     fogState.towardDelta.set(t[0] - s[0], t[1] - s[1], t[2] - s[2])
     fogState.awayDelta.set(a[0] - s[0], a[1] - s[1], a[2] - s[2])
     fogState.sunXZ.set(cachedSunXzX, cachedSunXzZ)
+    // The cavern's mouth sky (#644) reads the same horizon colours.
+    horizonSky.toward[0] = t[0]; horizonSky.toward[1] = t[1]; horizonSky.toward[2] = t[2]
+    horizonSky.away[0] = a[0]; horizonSky.away[1] = a[1]; horizonSky.away[2] = a[2]
+    horizonSky.side[0] = s[0]; horizonSky.side[1] = s[1]; horizonSky.side[2] = s[2]
+    horizonSky.sunX = cachedSunXzX; horizonSky.sunZ = cachedSunXzZ; horizonSky.valid = true
 
     // The sky's horizon haze band (src/world/weather/haze.ts): the same haze and the same
     // colour the land fades into, so the planet's edge melts into the sky.
