@@ -13,13 +13,12 @@
     }
   },
   "timeOfDay": 6.5,
-  "resolution": "1920x1440",
+  "resolution": "1920x1080",
   "fps": 30,
   "duration": 28.19,
   "preroll": 3.33,
   "quality": 5,
   "motionBlur": false,
-  "matte": true,
   "lead": 2.33,
   "clocks": {
     "world": [
