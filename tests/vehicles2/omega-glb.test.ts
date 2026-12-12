@@ -1,8 +1,11 @@
 /** Authored Omega configurations as the game mounts, articulates and releases them. */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { camMode, ChaseCamera } from '../../src/core/ChaseCamera'
 import { initPhysics } from '../../src/core/physics'
-import { RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
+import { rideAuthoredMaterials } from '../../src/vehicles/effects/arrivalLook'
+import { RideVehicleLook, rideVehicleVisibility } from '../../src/vehicles/effects/rideVisibility'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import {
@@ -110,6 +113,41 @@ describe('Omega sculpted meshes mounted', () => {
       truck.dispose()
     }
     expect(released).toBe(1)
+  })
+
+  it('fades new Omega wheels on the first paused Ride redraw and restores them for photo orbit', async () => {
+    const [base, delta] = await loadOmegaShape(3)
+    const { game, terrain } = harness()
+    Object.assign(game, { camera: new THREE.PerspectiveCamera() })
+    const truck = new Omega(game, terrain, new THREE.Vector3(0, 2, 0), 0, 3)
+    const chase = new ChaseCamera(game, terrain)
+    const mode = camMode.value, visibility = rideVehicleVisibility.value
+    try {
+      chase.setVehicle(truck)
+      params.set(camMode.def.id, 1)
+      params.set(rideVehicleVisibility.def.id, 75)
+      chase.update(1 / 60)
+      const old = new Set(truck.gear.meshes)
+      truck.mountSculpted(base, undefined, delta)
+      const wheels = truck.gear.meshes.filter(mesh => !old.has(mesh))
+      expect(wheels.length).toBeGreaterThan(0)
+      const originals = wheels.map(mesh => rideAuthoredMaterials.get(mesh) ?? mesh.material)
+      Object.assign(game, { isPaused: true })
+      chase.prepareWorldCapture()
+      wheels.forEach((wheel, i) => {
+        expect(wheel.material).not.toBe(originals[i])
+        expect(wheel.material).toMatchObject({ transparent: true })
+      })
+
+      chase.orbitWhilePaused(10, 0)
+      chase.prepareWorldCapture()
+      wheels.forEach((wheel, i) => expect(wheel.material).toBe(originals[i]))
+    } finally {
+      chase.dispose()
+      truck.dispose()
+      params.set(camMode.def.id, mode)
+      params.set(rideVehicleVisibility.def.id, visibility)
+    }
   })
 
   it.each(BUILDS)('%s: keeps a second truck drawn and independently paintable when the first leaves', async (_name, id) => {

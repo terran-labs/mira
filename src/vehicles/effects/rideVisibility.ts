@@ -190,6 +190,18 @@ export class RideVehicleLook {
     this.state.strength = xray
     this.state.accent.set(this.target.colors.accent)
     this.state.body.set(this.target.colors.body)
+    this.applyParts(solid, xray)
+  }
+
+  /** Keep the last drawn mix. Orbiting a paused photo may already have restored the exterior. */
+  refreshForCapture(): boolean {
+    if (!this.applied) return false
+    this.refresh()
+    this.applyParts(this.alpha.value, this.state.strength)
+    return true
+  }
+
+  private applyParts(solid: number, xray: number): void {
     for (const part of this.parts.values()) {
       const { source, original, fade, ghost } = part
       if (solid > 0) {

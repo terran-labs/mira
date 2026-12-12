@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu'
 import { defineParam, params } from '../../shared/params'
 import type { Terrain } from '../world/Terrain'
+import { AcrossSurface } from '../world/water/acrossSurface'
 import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
 import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from '../vehicles/effects/rideVisibility'
 import type { Game, System } from './Game'
@@ -822,6 +823,23 @@ export class ChaseCamera implements System {
   }
   precompileMeshes(): Iterable<THREE.Mesh> { return this.rideLook?.precompileMeshes() ?? [] }
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
+
+  /** A body can finish loading while the camera is stopped between Ride updates. */
+  prepareWorldCapture(): void {
+    if (!this.game.isPaused || Math.round(camMode.value) !== 1 || this.scopeHeld) return
+    const root = this.target
+    if (!root || root !== this.vehicle?.object || root.userData.materializing || !this.rideLook?.refreshForCapture()) return
+
+    // A paused draw skips WaterEffects.update. Sort the newly transparent parts against the frozen view.
+    if (!this.terrain.liquidKindAt) return
+    const waterAt = (x: number, z: number) => this.terrain.liquidKindAt?.(x, z) === 'water'
+      ? this.terrain.liquidHeightAt?.(x, z) ?? -Infinity : -Infinity
+    const eye = this.game.camera.position, surface = waterAt(eye.x, eye.z)
+    const across = new AcrossSurface()
+    across.begin(eye.y < surface, waterAt, surface)
+    root.updateWorldMatrix(false, true)
+    across.tree(root)
+  }
 
   /**
    * External pose override for cinematic shots (attract mode). While set, the camera eases
