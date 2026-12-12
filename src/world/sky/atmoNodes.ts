@@ -11,7 +11,7 @@ import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilte
 import { Break, Fn, If, Loop, abs, acos, asin, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, sin, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, LOCAL_SUN, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
-import { airTwilightU, lightSpreadU, spreadUp } from './terminatorNodes'
+import { airTwilightU, duskLiftU, lightSpreadU, spreadUp } from './terminatorNodes'
 import { CUTOFF_ANGLE } from './skyMath'
 import { terrainShadeCeiling } from '../weather/terrainShade'
 
@@ -421,7 +421,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
         colM.addAssign(dM)
         t.addAssign(ds)
       })
-      out.light.assign(light)
+      // Issue 654 (sky.duskSkyLift): at dawn and dusk the sky away from the sun takes a lift; terminator.duskLiftAway on the CPU.
+      out.light.assign(light.mul(float(1.0).add(duskLiftU.mul(smoothstep(0.3, -0.5, clamp(cosTheta, -1.0, 1.0))))))
       out.through.assign(exp(negTauR.mul(colR).add(negTauM.mul(colM))))
       out.column.assign(colR)
     })

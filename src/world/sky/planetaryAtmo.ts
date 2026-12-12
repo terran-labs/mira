@@ -28,7 +28,7 @@
  *    bright as it was. Both are grading, as Preetham's own were.
  */
 import { createDustOptics, type DustOptics } from './marsSky'
-import { airSunHeight, spreadSunHeight, terminatorLive } from './terminator'
+import { airSunHeight, duskLiftAway, spreadSunHeight, terminatorLive } from './terminator'
 import {
   BETA_EPSILON, CUTOFF_ANGLE, MIE_ZENITH_LENGTH, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, TWILIGHT_LEVEL, type RGB, type SkyParams, type Vec3,
   betaM, betaR, clamp, smoothstep, diffuseSkyLevel, glowTint, gradeGlow, lowSunGrade, luminance, nightTint, skyRadianceBase, sunE, twilightAmount, twilightTint,
@@ -495,7 +495,9 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM)) * lit
     colR += dR; colM += dM
   }
-  out.light[0] = light0; out.light[1] = light1; out.light[2] = light2
+  // Issue 654 (sky.duskSkyLift): the dusk and dawn lift away from the sun, as the shader's march takes it.
+  const lift = 1 + terminatorLive.duskLift * duskLiftAway(cosTheta)
+  out.light[0] = light0 * lift; out.light[1] = light1 * lift; out.light[2] = light2 * lift
   out.through[0] = Math.exp(-(tauR0 * colR + tauM0 * colM))
   out.through[1] = Math.exp(-(tauR1 * colR + tauM1 * colM))
   out.through[2] = Math.exp(-(tauR2 * colR + tauM2 * colM))

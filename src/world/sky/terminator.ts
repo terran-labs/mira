@@ -69,6 +69,8 @@ export const terminatorLive = {
   lightSpread: 1,
   /** sky.airTwilight (issue 654): how far the sky's air takes its own view of the sun, 0 to 1. */
   airTwilight: 0,
+  /** sky.duskSkyLift times how low the camera's sun is (terminator.duskLiftAtSun); 0 at midday and in deep night (issue 654). */
+  duskLift: 0,
   /** The sun's angle above the planet's edge as the camera sees it, radians; negative behind the planet. */
   sunClearance: 1,
   /** The sun height the sky's low-sun grade is worked out for: the camera's on the ground, the brightest ground in view above the air. */
@@ -141,6 +143,21 @@ export function airSunHeight(sunY: number, h: number, R: number, share: number):
   if (!(share > 0) || !(h > 0) || !(R > 0)) return y
   const dip = Math.acos(clamp(R / (R + h), -1, 1))
   return Math.sin(Math.min(Math.PI / 2, Math.asin(y) + clamp(share, 0, 1) * dip))
+}
+
+/**
+ * Issue 654: how much of sky.duskSkyLift (`lift`) applies for a camera sun height `sunY`: all of it while
+ * the sun is within about 6 degrees either side of the horizon, none by 20 degrees up or 11 below, so
+ * midday and deep night are untouched.
+ */
+export function duskLiftAtSun(lift: number, sunY: number): number {
+  if (!(lift > 0) || !Number.isFinite(sunY)) return 0
+  return lift * smoothstep(-0.2, -0.1, sunY) * (1 - smoothstep(0.1, 0.35, sunY))
+}
+
+/** Issue 654: the dusk lift's share in a sight line whose cosine to the sun is `cosToSun`: 0 toward the sun, 1 away from it. */
+export function duskLiftAway(cosToSun: number): number {
+  return smoothstep(0.3, -0.5, clamp(cosToSun, -1, 1))
 }
 
 /** Which way is up at the point (dx, dz) metres from the camera's ground point, in the drawn picture. */
