@@ -48,19 +48,20 @@ function holds(axis: 'x' | 'y' | 'z', from: number, list: [number, number][]): A
 }
 
 const goal: Goal = {
-  name: 'hover-19s', dims: 14,
+  name: 'hover-19s', dims: 15,
   take(p) {
     const t0 = tKeep
     // Steering: curve 1 from t0+0.3, held; a coast (wheel straight); curve 2, held; then curve 3 to the end.
     const x1 = lerp(-0.6, 0.6, p[0]), h1 = lerp(1.0, 3.5, p[1]), gap = lerp(0.3, 1.5, p[3]), x2 = lerp(-0.6, 0.6, p[2]), h2 = lerp(0.5, 3.0, p[4]), x3 = lerp(-0.6, 0.6, p[5])
     const s1 = t0 + 0.3, e1 = s1 + ease + h1, s2 = e1 + ease + gap, e2 = s2 + ease + h2
     const steer = holds('x', last.x ?? 0, [[s1, x1], [e1, 0], [s2, x2], [e2, x3]])
-    // Depth: a dive trim held, then a rise trim held, then a gentle hold.
-    const zd = lerp(-0.8, -0.2, p[6]), sd = t0 + lerp(0, 0.3, p[7]), hd = lerp(0.4, 1.6, p[8])
-    const zr = lerp(-0.1, 0.4, p[9]), hr = lerp(1.0, 2.5, p[10]), zh = lerp(-0.15, 0.05, p[11])
-    const depth = holds('z', last.z ?? 0, [[sd, zd], [sd + ease + hd, zr], [sd + 2 * ease + hd + hr, zh]])
+    // Depth: a dive trim held; a pitch-up trim held (the craft settling, option (c) on 19s); a level
+    // trim held; then a gentle trim to the end as the water deepens.
+    const zd = lerp(-0.6, 0, p[6]), sd = t0 + lerp(0, 0.3, p[7]), hd = lerp(0, 1.2, p[8])
+    const zu = lerp(0.15, 1.0, p[9]), hu = lerp(0.3, 1.5, p[13]), zl = lerp(-0.15, 0.15, p[10]), hl = lerp(1.0, 3.0, p[14]), zh = lerp(-0.25, 0.05, p[11])
+    const tU = sd + ease + hd, tL = tU + ease + hu, tH = tL + ease + hl
+    const depth = holds('z', last.z ?? 0, [[sd, zd], [tU, zu], [tL, zl], [tH, zh]])
     const y = holds('y', last.y ?? 0.3, [[t0 + 0.2, lerp(0.12, 0.35, p[12])]])
-    void p[13]
     const axes = [...kept, ...steer, ...depth, ...y].filter(k => k.at > tKeep || kept.includes(k)).sort((a, b) => a.at - b.at)
     return { kind: 'hovercraft', start: base.start, axes, input: base.input, duration: r2(lead + film), settle: base.preroll - lead, wind: { epochMs: Date.UTC(2026, 11, 9) } }
   },
@@ -83,8 +84,8 @@ const goal: Goal = {
     const speeds = under.filter(x => x.t > tKeep + 1).map(x => Math.hypot(x.vx, x.vz))
     const vmin = Math.min(...speeds), vmax = Math.max(...speeds)
     const ok = minBed >= 3 && minFrond >= 3 && minDepth >= 1.0 && d5 >= d5Lo && d5 <= d5Hi && noseMax <= 40 && minX >= wallX && vmin >= 5 && vmax <= 9.5
-    const score = Math.max(0, 3 - minBed) * 40 + Math.max(0, 3 - minFrond) * 30 + Math.max(0, 1.0 - minDepth) * 40 + Math.max(0, d5Lo - d5) * 30 + Math.max(0, d5 - d5Hi) * 30
-      + Math.max(0, noseMax - 40) * 1.5 + noseMax * 0.05 + Math.max(0, wallX - minX) * 10 + Math.max(0, 5 - vmin) * 5 + Math.max(0, vmax - 9.5) * 5 - Math.min(kelpNear.size, 40) * 0.1
+    const score = Math.max(0, 3 - minBed) * 40 + Math.max(0, 3 - minFrond) * 30 + Math.max(0, 1.0 - minDepth) * 40 + Math.max(0, d5Lo - d5) * 80 + Math.max(0, d5 - d5Hi) * 30
+      + Math.max(0, noseMax - 40) * 1.5 + noseMax * 0.05 + Math.max(0, wallX - minX) * 10 + Math.max(0, 5 - vmin) * 5 + Math.max(0, vmax - 9.5) * 15 - Math.min(kelpNear.size, 40) * 0.1
     return { score, success: ok, notes: { minBed: +minBed.toFixed(2), minKelpFromHull: +minFrond.toFixed(2), minDepthBelowSurface: +minDepth.toFixed(2), depthAtFilm5: +d5.toFixed(2), depthAtFilm6: +depthAt(6).toFixed(2), noseToCameraMaxDeg11to12_5: +noseMax.toFixed(1), minX: +minX.toFixed(1), speed: `${vmin.toFixed(1)}-${vmax.toFixed(1)}`, kelpPassedNear: kelpNear.size } }
   },
 }
