@@ -126,8 +126,14 @@ const lutNode: N = texture(lutTexture)
 export const SHAFT_SOFT = 18, SHAFT_STEP_SOFT = 0.3
 /** Weather cover between which a cloud goes from letting the sun through to its full shade. */
 export const SHAFT_CLOUD_FROM = 0.5, SHAFT_CLOUD_TO = 0.85
-/** The most a cloud takes of a step's sun: its shade is never black, light comes round it. */
-export const SHAFT_CLOUD_MOST = 0.7
+/** The most a cloud takes of a step's sun: its shade is never black, light comes round it (#556). */
+export const SHAFT_CLOUD_MOST = 0.45
+/**
+ * The sky light scattered more than once that stays inside a shaft's shadow, a share of the step's sun
+ * (#556, ported from pico/sky-fog-556 d6344b780): without it the day's blue sky behind bright cloud was
+ * crushed to grey and near black (Alpine 373048, sun 10 degrees up; frames on #556).
+ */
+export const SHAFT_SKY_FLOOR = 0.38
 /** A cloud's shade is looked for no further than this toward a low sun, metres along the ground. */
 export const SHAFT_CLOUD_REACH = 2600
 
@@ -146,8 +152,9 @@ export function shaftCloud(cover: number, amount: number): number {
 /** A step's sun after the shade, at `strength` (sky.limbShafts): between the step's own sun and none of it. */
 export function shaftSun(stepSun: number, land: number, cloud: number, strength: number): number {
   const k = Math.min(1, Math.max(0, Number.isFinite(strength) ? strength : 0))
-  const lit = Math.min(1, Math.max(0, land)) * Math.min(1, Math.max(0, cloud))
-  const out = stepSun * (1 - k + k * (Number.isFinite(lit) ? lit : 1))
+  const rawLit = Math.min(1, Math.max(0, land)) * Math.min(1, Math.max(0, cloud))
+  const lit = SHAFT_SKY_FLOOR + (1 - SHAFT_SKY_FLOOR) * (Number.isFinite(rawLit) ? rawLit : 1)
+  const out = stepSun * (1 - k + k * lit)
   return Number.isFinite(out) ? Math.min(Math.max(0, stepSun), Math.max(0, out)) : 0
 }
 /**
@@ -399,7 +406,9 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
                 const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
                 lit.mulAssign(float(1.0).sub(shade2U.y.mul(SHAFT_CLOUD_MOST).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
               })
-              stepSun.mulAssign(mix(float(1.0), lit, shadeU.x))
+              // The sky light scattered more than once stays inside the shadow (SHAFT_SKY_FLOOR, #556).
+              const shadedLit = lit.mul(1 - SHAFT_SKY_FLOOR).add(SHAFT_SKY_FLOOR)
+              stepSun.mulAssign(mix(float(1.0), shadedLit, shadeU.x))
             })
           })
           If(stepSun.greaterThan(1e-4), () => {
