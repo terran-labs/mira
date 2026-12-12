@@ -33,7 +33,7 @@ import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver 
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
-import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
+import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
@@ -1227,10 +1227,17 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
 
     // Day and night on the round planet: the light each sun height has, for places far round it.
     terminatorLive.on = terminator ? 1 : 0
+    if (!terminator) terminatorLive.lightSpread = 1 // #640 PROTOTYPE, NOT FOR MERGE
     let termBx = 1, termBz = 0
     if (terminator) {
       const tl = terminatorLive
-      tl.camX = camera.x; tl.camZ = camera.z; tl.invR = curveFactor()
+      // #640 PROTOTYPE, NOT FOR MERGE: the light's falloff spread N times wider near the ground,
+      // eased back to the drawn sphere's own by the top of the air (sky.terminatorScale).
+      const shellTop = atmo.shape.height, easeFrom = skyTerminatorScaleFrom.value * shellTop
+      const climb = shellTop > 0 ? smoothstep(easeFrom, Math.max(shellTop, easeFrom + 1e-3), atmoLive.altitude) : 0
+      const spreadN = 1 + (Math.max(1, skyTerminatorScale.value) - 1) * (1 - climb)
+      tl.lightSpread = 1 / spreadN
+      tl.camX = camera.x; tl.camZ = camera.z; tl.invR = curveFactor() / spreadN
       tl.softness = skyTerminatorSoftness.value
       tl.sun[0] = sun[0]; tl.sun[1] = sun[1]; tl.sun[2] = sun[2]
       tl.camLight[0] = sunColor.r; tl.camLight[1] = sunColor.g; tl.camLight[2] = sunColor.b

@@ -16,8 +16,8 @@
  */
 import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
-  Fn, If, abs, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionWorld, renderGroup, select, sin,
-  smoothstep, sqrt, uniform, uniformArray, vec3, vec4,
+  Fn, If, abs, acos, cameraViewMatrix, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionWorld, renderGroup, select, sin,
+  smoothstep, sqrt, uniform, uniformArray, vec2, vec3, vec4, length,
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
@@ -166,7 +166,28 @@ export const sunLitNode = (h: N): N => softened(h).greaterThan(SUN_SET_HEIGHT)
  * The sun's height over a point of the drawn picture (the sky, a cloud shell): `up` is the unit
  * vector from the planet's centre to the point.
  */
-export const drawnSunHeight = (up: N): N => clamp(dot(up, terminatorU.sun), -1, 1)
+export const drawnSunHeight = (up: N): N => clamp(dot(spreadUp(up), terminatorU.sun), -1, 1)
+
+/** #640 PROTOTYPE, NOT FOR MERGE: terminatorLive.lightSpread, the share of a place's angle its light is worked out for. */
+export const lightSpreadU: N = live(1, () => terminatorLive.lightSpread)
+
+/**
+ * #640 PROTOTYPE, NOT FOR MERGE. `up` (unit, the camera's up being +y) turned back toward the
+ * camera by lightSpreadU of its angle, so the clouds and the sky take a place's light from the
+ * same spread geometry as the surfaces (terminatorLive.invR, already divided by N). terminator.spreadSunHeight on the CPU.
+ */
+export function spreadUp(up: N): N {
+  return Fn(() => {
+    const out = vec3(up).toVar()
+    If(lightSpreadU.lessThan(0.9999), () => {
+      const a = acos(clamp(up.y, -1, 1)).mul(lightSpreadU).toVar()
+      const flat = length(up.xz).toVar()
+      const across = select(flat.greaterThan(1e-6), up.xz.div(max(flat, 1e-6)), vec2(0, 0)).mul(sin(a)).toVar()
+      out.assign(vec3(across.x, cos(a), across.y))
+    })
+    return out
+  })()
+}
 
 /**
  * A cloud's light at a place in the drawn picture where the sun's height is `h`, given the
@@ -359,10 +380,15 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     // The plain colour, and the shadow three multiplied into it (or none).
     const plain = self.baseColorNode ?? self.colorNode
     const shadowed = self.colorNode !== plain
-    // A caller with its own shadow lookup (context.getShadow returning another node) keeps three's light as it stands.
-    if (!builder || (shadowed && (self.colorNode !== self.shadowColorNode || self.shadowNode === null))) {
+    if (!builder || (shadowed && self.shadowNode === null)) {
       return { lightDirection: this.viewDirNode, lightColor: base.lightColor }
     }
+    // #640: a render context with its own shadow lookup (the contact-shadow pass at Cinematic and
+    // Ultra) used to make this light fall back to three's single sun. Its lookup is composed with the
+    // per-place colour instead (below), as three composes it with the plain one.
+    const ctxShadow = shadowed && self.colorNode !== self.shadowColorNode
+      ? (builder.context as { getShadow?: (light: unknown, builder: NodeBuilder) => N }).getShadow
+      : undefined
     const world = litWorld(builder)
     const { frame: termFrame, terms } = getSharedTerminator(builder, world)
     const direction = Fn(() => {
@@ -416,11 +442,11 @@ class TerminatorSunLightNode extends DirectionalLightNode {
               : nl.greaterThan(0).or(sss.active.greaterThan(0.5)))
             : nl.greaterThan(0)
           If(needsLight, () => {
-            out.assign(colour.mul(self.shadowNode))
+            out.assign(ctxShadow ? ctxShadow({ light: (this as unknown as { light: unknown }).light, shadowColorNode: colour.mul(self.shadowNode) }, builder) : colour.mul(self.shadowNode))
           })
           return out
         })()
-      : (shadowed ? colour.mul(self.shadowNode) : colour)
+      : (shadowed ? (ctxShadow ? ctxShadow({ light: (this as unknown as { light: unknown }).light, shadowColorNode: colour.mul(self.shadowNode) }, builder) : colour.mul(self.shadowNode)) : colour)
     return { lightDirection: dirVar, lightColor }
   }
 }

@@ -779,6 +779,21 @@ export const skyTerminatorSoftness = defineParam<number>({
   id: 'sky.terminatorSoftness', label: 'Terminator: twilight belt width', group: 'Sky', scope: 'world',
   default: 1, min: 0.4, max: 3, step: 0.05,
 })
+/**
+ * #640 PROTOTYPE, NOT FOR MERGE (rendering the owner's options only). How many times wider than
+ * the drawn sphere the round planet's day and night fall off near the ground: surfaces, sea, fog,
+ * clouds and sky alike. Eased back to 1 between sky.terminatorScaleFrom and the top of the air,
+ * so from orbit the line between day and night lies on the drawn globe.
+ */
+export const skyTerminatorScale = defineParam<number>({
+  id: 'sky.terminatorScale', label: 'Terminator: light spread near the ground (prototype)', group: 'Sky', scope: 'world',
+  default: 1, min: 1, max: 16, step: 0.5,
+})
+/** #640 PROTOTYPE, NOT FOR MERGE: the share of the air's height at which the spread starts easing back to 1. */
+export const skyTerminatorScaleFrom = defineParam<number>({
+  id: 'sky.terminatorScaleFrom', label: 'Terminator: spread eases out from (share of the air)', group: 'Sky', scope: 'world',
+  default: 0.5, min: 0, max: 1, step: 0.05,
+})
 /** How far the twilight belt's light leans to the planet's sunset colour. 1 is the ground's own low sun. */
 export const skyTerminatorWarmth = defineParam<number>({
   id: 'sky.terminatorWarmth', label: 'Terminator: twilight warmth', group: 'Sky', scope: 'world',
