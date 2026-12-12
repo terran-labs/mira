@@ -1,0 +1,91 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:net'
+import { lookDrift, pageHoldLook, pageLookState, portTaken, servedMismatch } from './cinema-look.mjs'
+
+// The 22j look (issue 619): the beta defaults it overrides are space bases on, the sun on the wall clock.
+const LOOK = { 'sun.dayLength': 0, 'sun.timeOfDay': 18.25, 'world.spaceBases': 0, 'bots.count': 0, 'gfx.quality': 5 }
+const DEFAULTS = { 'sun.dayLength': -1, 'sun.timeOfDay': 1.5, 'world.spaceBases': 1, 'bots.count': 4, 'gfx.quality': 3 }
+const WORLD = new Set(['sun.dayLength', 'sun.timeOfDay', 'world.spaceBases', 'bots.count'])
+
+/**
+ * A page as the capture sees it: a parameter registry, and a room whose welcome arrives
+ * `welcomeMs` after the page loaded and hands the page the room's world as src/net/params.ts
+ * applyRoomWorld does: every world setting the room does not hold back to its default. The room
+ * holds nothing the page set before the welcome (the page was not host yet; resendUnsent drops it).
+ */
+function fakePage({ welcomeMs }) {
+  const values = { ...DEFAULTS }, listeners = []
+  const params = {
+    get: (id) => id in values ? { value: values[id] } : undefined,
+    set: (id, v, source = 'local') => { values[id] = v; for (const l of listeners) l(id, v, source); return true },
+    onChange: (l) => { listeners.push(l); return () => listeners.splice(listeners.indexOf(l), 1) },
+  }
+  const room = {}
+  const net = { welcomed: false, conn: { state: 'connecting' } }
+  const applyRoomWorld = () => { for (const id of WORLD) params.set(id, id in room ? room[id] : DEFAULTS[id], 'remote') }
+  const welcome = () => { net.conn.state = 'open'; applyRoomWorld(); net.welcomed = true }
+  // Once welcomed, the page's own changes reach the room (onParamChange sends them).
+  params.onChange((id, v, source) => { if (source === 'local' && net.welcomed && WORLD.has(id)) room[id] = v })
+  const timer = setTimeout(welcome, welcomeMs)
+  globalThis.window = { mira: { params }, miraNet: net, __cinemaWall: () => performance.now() }
+  return { values, params, reset: () => { for (const id of Object.keys(room)) delete room[id]; applyRoomWorld() }, done: () => clearTimeout(timer) }
+}
+
+test('the look holds when the room welcomes the page after the tool is ready to set it', async () => {
+  const page = fakePage({ welcomeMs: 40 })
+  try {
+    const held = await pageHoldLook({ look: LOOK, maxMs: 2000 })
+    await new Promise((ok) => setTimeout(ok, 80))
+    assert.deepEqual(lookDrift(LOOK, pageLookState({ look: LOOK }).have), [], 'every setting is the scene\'s, as filmed with one sub-frame')
+    assert.ok(held.waitedMs >= 0, 'the welcome was waited for')
+    assert.deepEqual(held.missing, [])
+  } finally { page.done(); delete globalThis.window }
+})
+
+test('setting the look before the welcome loses it to the room (the fault, reproduced without the wait)', async () => {
+  const page = fakePage({ welcomeMs: 20 })
+  try {
+    for (const [id, v] of Object.entries(LOOK)) page.params.set(id, v)
+    await new Promise((ok) => setTimeout(ok, 60))
+    const drift = lookDrift(LOOK, pageLookState({ look: LOOK }).have).map((d) => d.id)
+    assert.deepEqual(drift.sort(), ['bots.count', 'sun.dayLength', 'sun.timeOfDay', 'world.spaceBases'])
+  } finally { page.done(); delete globalThis.window }
+})
+
+test('a room reset after the look is set is seen, with who made it', async () => {
+  const page = fakePage({ welcomeMs: 0 })
+  try {
+    await pageHoldLook({ look: LOOK, maxMs: 2000 })
+    const before = pageLookState({ look: LOOK }).seen
+    page.reset()
+    const after = pageLookState({ look: LOOK, from: before })
+    assert.ok(after.changes.some((c) => c.id === 'world.spaceBases' && c.value === 1 && c.source === 'remote'))
+    assert.deepEqual(lookDrift(LOOK, after.have).map((d) => d.id).sort(), ['bots.count', 'sun.dayLength', 'sun.timeOfDay', 'world.spaceBases'])
+  } finally { page.done(); delete globalThis.window }
+})
+
+test('lookDrift compares the hour only with the sun held, and numbers to a part in a million', () => {
+  assert.deepEqual(lookDrift({ 'sun.timeOfDay': 18.25 }, { 'sun.timeOfDay': 3 }), [])
+  assert.deepEqual(lookDrift({ 'sun.dayLength': 0, 'sun.timeOfDay': 18.25 }, { 'sun.dayLength': 0, 'sun.timeOfDay': 18.2500001 }), [])
+  assert.deepEqual(lookDrift({ 'sun.dayLength': 0, 'sun.timeOfDay': 18.25 }, { 'sun.dayLength': 0, 'sun.timeOfDay': 1.5 }), [{ id: 'sun.timeOfDay', want: 18.25, have: 1.5 }])
+  assert.deepEqual(lookDrift({ 'post.temporal': false, 'not.here': 1 }, { 'post.temporal': true }), [{ id: 'post.temporal', want: false, have: true }])
+})
+
+test('servedMismatch refuses a page from another server', () => {
+  assert.equal(servedMismatch({ root: '/a/dist', pid: 7 }, { root: '/a/dist', pid: 7 }), null)
+  assert.equal(servedMismatch({ root: '/a/dist', pid: 9 }, { root: '/a/dist', pid: null }), null)
+  assert.match(servedMismatch(null, { root: '/a/dist' }), /does not say who it is/)
+  assert.match(servedMismatch({ root: '/b/dist', pid: 7 }, { root: '/a/dist', pid: 7 }), /served from \/b\/dist/)
+  assert.match(servedMismatch({ root: '/a/dist', pid: 8 }, { root: '/a/dist', pid: 7 }), /process 8, not 7/)
+})
+
+test('portTaken sees a server on ::1 that a 127.0.0.1 bind would not collide with', async (t) => {
+  const server = createServer()
+  const listening = await new Promise((ok) => { server.once('error', () => ok(false)); server.listen(0, '::1', () => ok(true)) })
+  if (!listening) { t.skip('no IPv6 loopback here'); return }
+  try {
+    const port = server.address().port
+    assert.deepEqual(await portTaken(port), ['::1'])
+  } finally { await new Promise((ok) => server.close(ok)) }
+})

@@ -276,6 +276,25 @@ that is about the start says so: `"allowStart": "the shot is the launch"`, `true
 fault is a longer `lead` or preroll, so the vehicle is placed and under way before frame 0. The
 thresholds are first values (11 December 2026), to be tuned from real takes.
 
+## The scene's settings are the world filmed (every take)
+
+The capture page is a player in a room of its own, and the room can hand it the room's world: a
+`welcome` or a world `reset` puts every world setting the room does not hold back to its default
+(on beta that is space bases on, four bots and the sun on the wall clock). On 12 December 2026
+the 22j Omega master came out in that world, night sky, space base and all, while its record
+said `world.spaceBases 0` and `sun.timeOfDay 18.25`. So every take now:
+
+- waits for the room's welcome before setting the scene's settings (`params`, the hour, the level);
+- reads them back just before the preroll, sets them once more and settles if any were lost
+  (`warning: the page lost the scene's settings`), and refuses to film if they are lost again;
+- logs the room's drops, rejoins and events before and after the shot;
+- after the last frame, checks nothing changed them during the shot. If something did, it prints
+  `LOOK FAULT` with what changed and who changed it, writes the film and record, and exits 3.
+
+It also refuses to film when another server answers the port (on 127.0.0.1 or ::1) before its
+own starts, or when the page did not come from this run's server and `dist` (serve-stable's
+`/__served`). Give concurrent captures their own `--port`.
+
 ## Bot timeline (`bots`)
 
 ```json

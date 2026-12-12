@@ -72,7 +72,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { homedir, loadavg } from 'node:os'
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -84,6 +84,7 @@ import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
 import { drawnDifference, readTake, replayScene, writeTake } from './lib/cinema-take.mjs'
 import { judgeStart, sampleStart, startLines } from './lib/cinema-start.mjs'
 import { worldKey } from './lib/cinema-takes.mjs'
+import { driftText, lookDrift, pageHoldLook, pageLookState, portTaken, servedMismatch } from './lib/cinema-look.mjs' // issue 619: the scene's settings are the world filmed
 import { REALTIME_CODECS, REALTIME_KEY_SECONDS, REALTIME_QUEUE, pageRealtimeEncoder, realtimeBitrate, realtimeMuxArgs, realtimeRefusals } from './lib/cinema-realtime.mjs'
 import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, cameraKeyWarnings, clockRateAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 import { LENS_MIN_SUBFRAMES, apertureSamples, blendFocus, lensAt, lensCleanliness, subjectBoxes } from './lib/cinema-lens.mjs'
@@ -98,6 +99,8 @@ const root = resolve(here, '..')
 // --- cleanup on every way out, set before anything is started ------------------------------
 let stampLabel = null
 let server = null, ffmpeg = null, browser = null, sink = null, served = null
+/** Issue 619: the dist this run serves, which the page's own server must name (serve-stable /__served). */
+let servedRoot = null
 /** The game's address: --url, or the server this tool started. */
 const base = () => typeof options.url === 'string' ? options.url : served
 const stopServer = () => { if (server && server.exitCode === null) server.kill('SIGTERM') }
@@ -642,8 +645,12 @@ try {
     record.build = await servedBuild(dir)
     const port = Number(options.port ?? 5349)
     if (!(port > 1024 && port < 65536)) throw new Error('Bad --port')
+    servedRoot = await realpath(join(dir, 'dist'))
     if (options.served) log(`serving ${dir} on port ${port} already (cinema-takes)`)
     else {
+      // Issue 619: another server on this port (on either loopback) could serve the page instead.
+      const taken = await portTaken(port)
+      if (taken.length) throw new Error(`Refusing to film: port ${port} already answers on ${taken.join(' and ')} (another capture's or worktree's server); give this run its own --port`)
       server = spawn(process.execPath, [join(here, 'serve-stable.mjs'), '--dir', dir, '--port', String(port)], { stdio: ['ignore', 'pipe', 'inherit'] })
       log(`server pid ${server.pid} on port ${port}: ${dir}`)
       await new Promise((ok, fail) => {
@@ -709,6 +716,12 @@ try {
     if (!live?.version || !live?.commit) throw new Error(`Refusing to film: ${options.url} does not state its version and commit in build.json`)
     record.build = { version: live.version, versionCommit: live.commit, commit: live.commit, overlay: false, ledger: 'build.json' }
   }
+  else {
+    // Issue 619: the page must come from this run's server and dist, not another on the same port.
+    const answer = await within(page.evaluate(() => fetch('/__served', { cache: 'no-store' }).then((r) => r.ok ? r.json() : null).catch(() => null)), 30000, 'Asking the page who served it')
+    const wrong = servedMismatch(answer, { root: servedRoot, pid: options.served ? null : server?.pid ?? null })
+    if (wrong) throw new Error(`Refusing to film: ${wrong}`)
+  }
   // The channel the page is in, by the game's own rule on the page's own hostname.
   const { channelOf } = await tsImport(new URL('../shared/channel.ts', import.meta.url).href, import.meta.url)
   record.build.channel = channelOf(await page.evaluate(() => location.hostname))
@@ -728,8 +741,12 @@ try {
     ...scene.params,
   }
   for (const w of lensWarnings) log(`warning: ${w}`)
-  const missing = await page.evaluate(setParams, look)
-  if (missing.length) log(`not in this build, skipped: ${missing.join(', ')}`)
+  // Issue 619: only after the room's welcome, which hands the page the room's whole world and would
+  // put back to default any world setting set before it (tools/lib/cinema-look.mjs).
+  const held = await within(page.evaluate(pageHoldLook, { look }), 150000, 'Waiting for the room and setting the look')
+  if (held.waitedMs < 0) log('warning: the room never welcomed the page in 120 s; the look was set without it')
+  else log(`room welcomed the page${held.waitedMs ? ` after ${(held.waitedMs / 1000).toFixed(1)} s` : ''}; look set`)
+  if (held.missing.length) log(`not in this build, skipped: ${held.missing.join(', ')}`)
   record.params = look
 
   log('entering the world')
@@ -753,6 +770,21 @@ try {
   // The analogue controls' functions, by their source, so the page runs exactly what cinema-scene.mjs tests.
   // Installed before the shot begins: a scene lead applies them inside the preroll.
   await within(page.evaluate(`window.__cinemaAxesAt = ${axesAt}; window.__cinemaApplyAxes = ${applyAxes}; window.__cinemaLensAt = ${lensAt}; window.__cinemaBlendFocus = ${blendFocus}; window.__cinemaClockRateAt = ${clockRateAt}; window.__cinemaSampleStart = ${sampleStart}; window.__cinemaRealtimeEncoder = ${pageRealtimeEncoder}`), 30000, 'Installing the analogue controls, the lens and the clocks')
+  // Issue 619: the look must still hold now, or the shot would film another world.
+  let lookSeen = 0
+  for (let attempt = 0; ; attempt++) {
+    const st = await within(page.evaluate(pageLookState, { look }), 30000, 'Reading the look back')
+    const drift = lookDrift(look, st.have)
+    lookSeen = st.seen
+    if (st.net) log(`room before the shot: ${st.net.state}, drops ${st.net.drops}, rejoins ${st.net.rejoins}${st.net.events.length ? `; events: ${st.net.events.join(' | ')}` : ''}`)
+    if (!drift.length) break
+    const text = driftText(drift, st.changes.filter((c) => c.source !== 'local'))
+    if (attempt > 0) throw new Error(`Refusing to film: the page will not keep the scene's settings: ${text}`)
+    log(`warning: the page lost the scene's settings before the shot: ${text}; setting them again`)
+    record.lookRestored = drift
+    await page.evaluate(setParams, look)
+    if (await within(page.evaluate(settle, { quiet: 30, max: 180000 }), 200000, 'Settling again') < 0) log('warning: still building after 180 s')
+  }
   const prerollStart = Date.now()
   // Take (issue 619): what a recorded take keeps to be replayed later, or the take to replay.
   const take = replayTake ? { replay: replayTake, meta: null }
@@ -848,6 +880,13 @@ try {
   record.startState = startState
   for (const line of startLines(startState)) log(line)
   if (!startState.ok) log(options['allow-start-fault'] ? 'START-STATE FAULT allowed by --allow-start-fault' : 'START-STATE FAULT: the film and its record are written; the run exits 2 (--allow-start-fault to keep 0)')
+  // Issue 619: did anything (a room reset, a reconnect's welcome) change the scene's settings while recording?
+  const lookAfter = await within(page.evaluate(pageLookState, { look, from: lookSeen }), 30000, 'Reading the look back')
+  const shotDrift = lookDrift(look, lookAfter.have), shotChanges = lookAfter.changes.filter((c) => c.source !== 'local' && lookDrift(look, { ...look, [c.id]: c.value }).length > 0)
+  record.look = { changesInShot: lookAfter.changes, drift: shotDrift, net: lookAfter.net }
+  if (lookAfter.net) log(`room after the shot: ${lookAfter.net.state}, drops ${lookAfter.net.drops}, rejoins ${lookAfter.net.rejoins}${lookAfter.net.events.length ? `; events: ${lookAfter.net.events.join(' | ')}` : ''}`)
+  const lookFault = shotDrift.length > 0 || shotChanges.length > 0
+  if (lookFault) log(`LOOK FAULT: the scene's settings changed while recording (${shotDrift.length ? driftText(shotDrift, shotChanges) : shotChanges.map((c) => `${c.id} ${JSON.stringify(c.value)} by ${c.source}`).join(', ')}); the film shows another world for part of the shot. The film and record are written; the run exits 3`)
   record.captureEnded = await page.evaluate(() => { window.mira.capture.end(); return window.mira.capture.ended ?? null })
   record.bytes = (await stat(output)).size
   if (!options['no-stills']) record.stills = await reviewStills(output, baseName, scene.frames / scene.fps)
@@ -870,6 +909,7 @@ try {
     if (moved) log(`drawn vehicles against ${options.compare}: largest difference ${moved.max.toFixed(6)} m (${moved.key}, frame ${moved.frame}) over ${moved.frames} frames of ${moved.keys.join(', ')}`)
   }
   if (!startState.ok && !options['allow-start-fault']) process.exitCode = 2
+  if (lookFault) process.exitCode = 3
 } catch (error) {
   // No half-written film is left behind: ffmpeg stopped and waited for, then its file removed.
   if (ffmpeg) {
