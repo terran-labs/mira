@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Quaternion, Vector3, Matrix4 } from 'three'
-import { ARROW, FORMS, MAP_LUMA, Minimap, RIM, RIM_AURA_STOPS, UNITS, ZORB_DOT, cameraHeading, followTurn, turnOffset, heightPixels, mapPoint, markColor, markShades, markLook, placeMark, rimArrowMetrics, rimFade, type MarkPlace } from '../../src/ui/Minimap'
+import { ARROW, FORMS, MAP_LUMA, Minimap, RIM, RIM_AURA_STOPS, UNITS, ZORB_DOT, cameraHeading, followTurn, turnOffset, heightPixels, mapPoint, markColor, markShades, markLook, placeMark, placePole, rimArrowMetrics, rimFade, type MarkPlace } from '../../src/ui/Minimap'
 import type { Terrain } from '../../src/world/Terrain'
 import { wrapDelta } from '../../shared/wrap'
 
@@ -20,6 +20,40 @@ describe('minimap projection and terrain cache', () => {
 
 const size = 600, perMetre = UNITS / size, rim = RIM * size / 2, far = size * Math.SQRT1_2
 const place = (): MarkPlace => ({ x: 0, y: 0, distance: 0, bearing: 0, blend: 0 })
+
+describe('polar minimap marker', () => {
+  it('arrives at the summit from either side and passes through on crossing', () => {
+    const pole = { x: 0, z: -110 }, marker = place()
+    for (const offset of [-40, -1, 0, 1, 40]) {
+      placePole(pole.x, pole.z + offset, size, pole, marker)
+      expect(marker.x).toBe(0)
+      expect(marker.y).toBeCloseTo(-offset * perMetre)
+      expect(marker.blend).toBe(0)
+    }
+  })
+
+  it('projects the nearest copy before turning the map', () => {
+    const pole = { x: -size / 2 + 20, z: -110 }, x = size / 2 - 10, z = pole.z + 15
+    const marker = place(), copy = place()
+    placePole(x, z, size, pole, marker)
+    placePole(x - size, z + size, size, pole, copy)
+    expect(copy).toEqual(marker)
+    const turned = turnOffset(marker.x, marker.y, Math.PI / 2, { x: 0, y: 0 })
+    expect(turned.x).toBeCloseTo(15 * perMetre)
+    expect(turned.y).toBeCloseTo(30 * perMetre)
+  })
+
+  it('keeps the rim compass at long range and without a summit', () => {
+    const marker = place()
+    placePole(size / 2, 0, size, { x: 0, z: 0 }, marker)
+    expect(marker.blend).toBe(1)
+    placePole(0, 0, size, { x: 0, z: 0 }, marker)
+    expect(marker.blend).toBe(0)
+    placePole(0, 0, size, null, marker)
+    expect(marker.blend).toBe(1)
+  })
+})
+
 const hue = (hex: string): number => {
   const v = parseInt(hex.slice(1), 16), r = (v >> 16 & 255) / 255, g = (v >> 8 & 255) / 255, b = (v & 255) / 255
   const max = Math.max(r, g, b), d = max - Math.min(r, g, b)
