@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { vehicleShading } from '../../src/core/quality'
+import { RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
 import { applyShowroom, setRole } from '../../src/vehicles/skins/showroom'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { AcrossSurface, BELOW_WATER_SHIFT } from '../../src/world/water/acrossSurface'
@@ -35,7 +36,7 @@ function vehicle() {
   const dome = new T.Mesh(new T.SphereGeometry(0.6), setRole(std('Dome', { transparent: true, opacity: 0.18, depthWrite: false, side: T.DoubleSide }), 'canopy'))
   dome.position.set(0, 0.9, 1.4)
   root.add(body, canopy, dome)
-  return { owner, root, canopy, dome }
+  return { owner, root, body, canopy, dome }
 }
 const beyondOf = (mesh: T.Mesh) => mesh.children.find(c => c.userData.waterFarHalf) as T.Mesh | undefined
 let meshCount = 0
@@ -73,6 +74,38 @@ describe('vehicle canopies split at the waterline per pixel', () => {
     // Disposed: the clones are gone and the parts are sorted as whole meshes again.
     expect(beyondOf(v.canopy)).toBeUndefined()
     expect(v.canopy.userData.splitAcrossWater).toBeUndefined()
+  })
+
+  it('keeps both halves of a faded ride canopy across shading changes without weighting it twice', () => {
+    setWaterSplitSurface(true, 0, false)
+    const v = vehicle(), ride = new RideVehicleLook()
+    const dispose = applyShowroom(v.root, () => {})
+    const canopy: T.Mesh = v.canopy, beyond = beyondOf(canopy)!
+    v.owner.position.y = 0.2 - canopy.position.y
+    v.owner.updateMatrixWorld(true)
+    ride.select({ object: v.owner, colors: { body: 0x336699, accent: 0x00ffcc } })
+    try {
+      for (const tier of [2, 0, 2]) {
+        params.set(vehicleShading.def.id, tier)
+        const original = canopy.material as T.NodeMaterial
+        ride.apply(75)
+        syncWaterHalves(1.5)
+        expect(beyond.visible).toBe(true)
+        expect(beyond.material).toBe(canopy.material)
+        expect(canopy.material).not.toBe(original)
+        expect((canopy.material as T.NodeMaterial).outputNode).toBe(original.outputNode)
+        expect(isWaterHalfMaterial(v.body.material)).toBe(false)
+        const across = new AcrossSurface()
+        across.begin(true, () => 0)
+        syncWaterHalves(-1.5)
+        v.owner.traverseVisible(across.visit)
+        expect(beyond.visible).toBe(true)
+        expect(beyond.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+        expect(canopy.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+        ride.restore()
+        expect(canopy.material).toBe(original)
+      }
+    } finally { ride.dispose(); dispose() }
   })
 
   it('costs one draw clear of the water and two only near it', () => {

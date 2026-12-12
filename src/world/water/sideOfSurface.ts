@@ -449,6 +449,13 @@ const weighedMaterials = new WeakSet<THREE.Material>()
 export const isWaterHalfMaterial = (material: THREE.Material | THREE.Material[] | null | undefined): boolean =>
   !!material && !Array.isArray(material) && weighedMaterials.has(material)
 
+/** Three copies the weighted output node. Carry its membership over without applying the weight again. */
+export function cloneWithWaterHalf<M extends THREE.Material>(original: M): M {
+  const clone = original.clone()
+  if (weighedMaterials.has(original)) weighedMaterials.add(clone)
+  return clone
+}
+
 type WaterHalfBlend = 'additive' | 'premultiplied' | 'alpha'
 /**
  * Shared weighed output nodes keyed by `(baseOutputNode, blendMode)` so per-vehicle materials
