@@ -421,6 +421,25 @@ export function entryWarmth(entryLevel, incompleteLevel, diagnostics) {
   return { warmComplete: true, warmReasons }
 }
 
+// Runs in the page. With world preload off, Game skips the covered tick before
+// finishLobbyLoad. Only the fully attached, live pre-entry lobby can skip that wait.
+export function webglLobby(mira = window.mira) {
+  const { game, shell, materialize, params } = mira ?? {}
+  if (!materialize || game?.backend !== 'webgl' || game.started !== true || game.isPaused !== false ||
+      shell?.hasEnteredWorld !== false || shell.playing !== false || shell.transitioning !== false || shell.deferEntry ||
+      game.holdDraws !== false || game.applyingQuality !== false || game.startupWarm) return false
+  const { renderer, quality, startupFrames } = game
+  const gl = renderer?.backend?.gl
+  if (renderer?.initialized !== true || renderer.backend?.isWebGLBackend !== true || renderer._isDeviceLost ||
+      !renderer.domElement || gl?.canvas !== renderer.domElement || gl.isContextLost?.() !== false ||
+      !quality?.governor || typeof quality.manualChange !== 'function' || typeof quality.isLoading !== 'boolean') return false
+  const preload = params?.get?.('gfx.lobbyWorldPreload')?.value
+  if (preload === true && startupFrames >= 3 && quality.isLoading === false) return 'preloaded'
+  if (preload === false && game.isPreEntry?.() === true && game.view?.() === 'covered' &&
+      game.worldDrawDue?.('covered') === false && startupFrames === 0) return 'deferred'
+  return false
+}
+
 // Snapshot the stock controls without changing the governor, materialization or bot pacer.
 function readReadiness() {
   const { game, shell, bots, materialize } = window.mira ?? {}
@@ -506,13 +525,17 @@ async function run(browser, port, backend, config) {
     await page.bringToFront()
     if (lobbySelection) {
       phase = 'WebGL lobby startup'
-      await page.waitForFunction(() => window.mira?.materialize && window.mira.game.startupFrames >= 3 &&
-        !window.mira.game.startupWarm && !window.mira.game.quality.isLoading, null, { timeout: 120000 })
+      const lobby = await page.waitForFunction(webglLobby, undefined, { timeout: 120000 })
+      report.lobbyStartup = await lobby.jsonValue()
       await page.evaluate(gfx => {
-        const { game } = window.mira
+        const { game, shell } = window.mira
         if (game.backend !== 'webgl') throw Error('WebGL renderer unavailable')
+        if (shell.hasEnteredWorld || shell.transitioning) throw Error('WebGL lobby already entering')
+        // Shell.manualChange applies synchronously before Play. Covered entry prepares the preset.
         game.quality.setAuto(false)
         game.quality.setLevel(gfx)
+        const g = game.quality.governor
+        if (g.auto !== false || g.levelPinned !== true || g.level !== gfx) throw Error('WebGL lobby preset did not apply')
       }, config.gfx)
       await waitReady('lobby quality selection', { gfx: config.gfx, auto: false, playing: false }, 30000)
       await page.evaluate(() => window.mira.shell.play(false, true))
@@ -537,8 +560,8 @@ async function run(browser, port, backend, config) {
     }, backend)
     const entered = await page.evaluate(readReadiness)
     report.entry.manualFallbacks = entered.manualFallbacks
-    if (lobbySelection && report.entry.preparedLevel !== config.gfx) {
-      throw Error('Covered entry targeted a different WebGL level')
+    if (lobbySelection && (report.entry.preparedLevel !== config.gfx || report.entry.level !== config.gfx)) {
+      throw Error('WebGL entry did not prepare and enter at the requested level')
     }
     const fixed = { gfx: config.gfx, auto: false, playing: true }
     await waitReady('disable automatic quality', { ...fixed, gfx: entered.level }, 90000)

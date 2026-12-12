@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { compare, drawnDecisions, driveWindow, entryWarmth, identifyBuild, installPipelineTrace, missingReadiness, options, ordinaryDrops, runExitCode, summarize, travel, validDisplay } from './hitch-bench.mjs'
+import { compare, drawnDecisions, driveWindow, entryWarmth, identifyBuild, installPipelineTrace, missingReadiness, options, ordinaryDrops, runExitCode, summarize, travel, validDisplay, webglLobby } from './hitch-bench.mjs'
 
 test('default fixture and explicit single-renderer controls', () => {
   const defaults = options([])
@@ -142,6 +142,35 @@ test('apparent sun travel normalizes each direction and stays separate from room
   assert.equal(travel(states).roomElapsedSeconds, 10)
   states[1].anchorSeconds++
   assert.equal(travel(states).clockRotationDegrees, null)
+})
+
+test('WebGL can select a preset before Play only when a deferred lobby is live or preload finished', () => {
+  const canvas = {}
+  const gl = { canvas, isContextLost: () => false }
+  const game = { backend: 'webgl', started: true, isPaused: false, holdDraws: false, applyingQuality: false,
+    renderer: { initialized: true, domElement: canvas, backend: { isWebGLBackend: true, gl } },
+    quality: { governor: {}, manualChange() {}, isLoading: true }, startupFrames: 0,
+    isPreEntry: () => true, view: () => 'covered', worldDrawDue: () => false }
+  const shell = { hasEnteredWorld: false, playing: false, transitioning: false }
+  const preload = { value: false }
+  const lobby = { game, shell, materialize: {}, params: { get: id => id === 'gfx.lobbyWorldPreload' && preload } }
+  assert.equal(webglLobby(lobby), 'deferred')
+  assert.equal(webglLobby({ ...lobby, materialize: undefined }), false)
+  assert.equal(webglLobby({ ...lobby, params: undefined }), false)
+  assert.equal(webglLobby({ ...lobby, shell: { ...shell, transitioning: true } }), false)
+  for (const change of [{ isPreEntry: () => false }, { view: () => 'playing' }, { worldDrawDue: () => true },
+    { holdDraws: true }, { startupWarm: {} }, { started: false }, { backend: 'webgpu' }, { renderer: undefined }]) {
+    assert.equal(webglLobby({ ...lobby, game: { ...game, ...change } }), false)
+  }
+  gl.isContextLost = () => true
+  assert.equal(webglLobby(lobby), false)
+  gl.isContextLost = () => false
+  preload.value = true
+  assert.equal(webglLobby(lobby), false)
+  game.startupFrames = 3
+  assert.equal(webglLobby(lobby), false)
+  game.quality.isLoading = false
+  assert.equal(webglLobby(lobby), 'preloaded')
 })
 
 test('readiness separates the selected preset, veil, host and materialized driven bot', () => {
