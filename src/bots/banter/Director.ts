@@ -227,8 +227,8 @@ export class BanterDirector {
   hear(from: number, text: string): void {
     const now = this.world.now()
     this.humanAt = now
-    const named: NamedBot[] = [...this.bots.values()].map((b) => ({ id: b.id, name: b.name, role: b.role }))
     if (!this.players.has(from)) this.syncRoster(now)
+    const named: NamedBot[] = [...this.bots.values()].map((b) => ({ id: b.id, name: b.name, role: b.role }))
     const intent = parseIntent(text, named)
     const player = this.players.get(from)
     if (!player) return
