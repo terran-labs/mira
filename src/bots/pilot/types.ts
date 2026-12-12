@@ -89,6 +89,15 @@ export interface DriveGoal {
   keepWings?: boolean
   /** Aircraft only: target world Y altitude for formation or flight matching (clamped above terrain floor). */
   targetAltitudeY?: number
+  /**
+   * Aircraft only, and only from a filmed timeline (bots/choreo.ts `clearance`, `floor`,
+   * `fixedAltitude`, issue 535): how high to fly in place of the pilot's own terrain margin.
+   * `ahead`: the pilot's scan of the ground ahead and to each side, `clearance` metres over it
+   * instead of its usual 14 m or more. `below`: `clearance` metres over the ground or water
+   * directly beneath only, with no scan ahead, no climb over a crest and no turn round a ridge.
+   * Never set for a bot in play; a goal without it flies exactly as before.
+   */
+  heightRule?: { floor: 'ahead' | 'below'; clearance: number }
   /** Aircraft only: target horizontal airspeed in winged flight, m/s. */
   matchSpeed?: number
   /**

@@ -5,6 +5,7 @@ import { orbitalPaths, solarDeclination } from '../../ui/galaxy/Galaxy'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from './skyParams'
 import { dayCompression, dayFloor, spreadDays } from './dayParams'
 import { wrapHour } from './skyMath'
+import { roomSeconds } from '../../core/clock'
 
 /** `sun.dayLength` value meaning "follow the planet's orbit". */
 export const ORBIT_DEFAULT = -1
@@ -155,7 +156,7 @@ export function hourAt(anchorHour: number, anchorTime: number, dayLength: number
 // ---------------------------------------------------------------------------------------
 
 /** Off line, the wall clock in Unix seconds: the same base as a room's server. */
-let clock: () => number = () => Date.now() / 1000
+let clock: () => number = roomSeconds
 /** Follow the room's clock once networking has synced it (src/net, onRoomClock). */
 export function setDayClock(now: () => number): void { clock = now }
 /** Room seconds now, as the day reads them. */

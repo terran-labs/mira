@@ -142,7 +142,8 @@ export class Mind {
   constructor(
     readonly vehicle: Vehicle,
     private readonly terrain: BotTerrain,
-    private readonly pilot: Pilot,
+    /** Public for choreography (src/bots/choreo.ts), which drives it directly for a scripted shot. */
+    readonly pilot: Pilot,
     private readonly options: MindOptions,
   ) {
     this.personality = options.personality ?? personalityFor(options.seed, vehicle.kind)
