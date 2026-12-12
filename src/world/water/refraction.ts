@@ -128,13 +128,28 @@ export function refractThrough(
         })
         If(fromAbove.or(inWater.greaterThan(0.001)), () => {
           If(fromAbove.or(res.a.lessThan(0.998)), () => {
-            // Skip cameraViewMatrix multiply, inverseSqrt, and depth fetch when calm or shore depth yields zero offset.
-            const slopeSq = slope.x.mul(slope.x).add(slope.z.mul(slope.z)).toVar()
-            const deep = select(fromAbove, clamp(depth.mul(1 / REFRACT_DEPTH), 0, 1), clamp(depth.mul(1 / 1.2), 0.3, 1)).toVar() as THREE.Node<'float'>
             const sampleUv = screenUV.toVar()
             const sampleView = vec3(0).toVar()
-            const acceptedBent = float(0).toVar()
-            If(slopeSq.greaterThan(1e-12).and(deep.greaterThan(1e-4)), () => {
+            const hasReceiver = float(0).toVar()
+            const straightTravel = float(0).toVar()
+            const bendDepth = clamp(depth.mul(1 / 1.2), 0.3, 1).toVar()
+            If(fromAbove, () => {
+              bendDepth.assign(0)
+              const straightDepth = sceneDepth.sample(screenUV).level(float(0)).r.toVar()
+              If(straightDepth.lessThan(CLEAR_DEPTH), () => {
+                const view = getViewPosition(screenUV, straightDepth, cameraProjectionMatrixInverse).toVar()
+                If(view.z.lessThan(positionView.z), () => {
+                  sampleView.assign(view)
+                  hasReceiver.assign(1)
+                  straightTravel.assign(view.sub(positionView).length())
+                  // Bend the light over the water above the object. A tyre just below the
+                  // interface cannot be displaced as far as the floor beneath it.
+                  bendDepth.assign(clamp(straightTravel.min(depth).mul(1 / REFRACT_DEPTH), 0, 1))
+                })
+              })
+            })
+            const slopeSq = slope.x.mul(slope.x).add(slope.z.mul(slope.z)).toVar()
+            If(slopeSq.greaterThan(1e-12).and(bendDepth.greaterThan(1e-4)), () => {
               // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
               const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
               const invDistance = inverseSqrt(max(positionView.dot(positionView), 4))
@@ -148,7 +163,7 @@ export function refractThrough(
                 tilt.assign(viewSlopeXY.mul(inverseSqrt(max(slopeSq, 1e-12))))
               })
               const scale = select(fromAbove, aboveScale, underScale.mul(inWater)) as THREE.Node<'float'>
-              const offset = tilt.mul(scale.mul(deep).mul(invDistance)).toVar()
+              const offset = tilt.mul(scale.mul(bendDepth).mul(invDistance)).toVar()
               // Skip full-res depth fetch and both 4x4 matrix multiplies on calm, shallow, or distant
               // water pixels whose screen-space refraction offset is sub-pixel (< 1e-4 UV).
               If(offset.dot(offset).greaterThan(1e-8), () => {
@@ -169,9 +184,12 @@ export function refractThrough(
                   // Check view-space depth before cameraWorldMatrix multiply to skip mat4 on foreground objects.
                   If(view.z.lessThan(positionView.z), () => {
                     const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y.toVar()
+                    // Do not drag a different depth layer across a silhouette. Keep the
+                    // straight sample when the offset jumps between the wheel and the bed.
+                    const similarDepth = view.z.sub(sampleView.z).abs().lessThan(max(0.25, straightTravel.mul(0.2)))
                     const ok = select(
                       fromAbove,
-                      sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)),
+                      sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(similarDepth),
                       sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)),
                     )
                     validBent.assign(select(ok, float(1), float(0)))
@@ -182,22 +200,10 @@ export function refractThrough(
                 })
                 If(validBent.greaterThan(0.5), () => {
                   sampleUv.assign(bent)
-                  acceptedBent.assign(1)
                 })
               })
             })
             If(fromAbove, () => {
-              const hasReceiver = float(acceptedBent).toVar()
-              If(acceptedBent.lessThan(0.5), () => {
-                const straightDepth = sceneDepth.sample(screenUV).level(float(0)).r.toVar()
-                If(straightDepth.lessThan(CLEAR_DEPTH), () => {
-                  const view = getViewPosition(screenUV, straightDepth, cameraProjectionMatrixInverse).toVar()
-                  If(view.z.lessThan(positionView.z), () => {
-                    sampleView.assign(view)
-                    hasReceiver.assign(1)
-                  })
-                })
-              })
               // Depth reconstructs an object position, regardless of how much deeper the bed is.
               // The beam through the water runs from the drawn interface to that receiver.
               If(hasReceiver.greaterThan(0.5), () => {
