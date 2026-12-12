@@ -279,7 +279,7 @@ async function main(): Promise<void> {
     game.vehicleKind = () => slot.current.kind
     // Tracks, dust, thrusters and lights, with the real headlight a local vehicle gets. The
     // swapper owns them from here on: it moves them when the vehicle changes.
-    swapper = createVehicleSwapper(game, terrain, slot)
+    swapper = createVehicleSwapper(game, terrain, slot, undefined, (root, draw) => camera.drawParkedRide(root, draw))
     // A new seed or terrain parameter rebuilds the ground in place: put the player back on it.
     // Entering a different world (another planet from the galaxy, or the room moving everyone
     // to one) gives the player a fresh vehicle on the spawn pad: modes off, nothing held,

@@ -159,14 +159,14 @@ export interface System {
   lobbyUpdate?(dt: number): void
   /** Once per drawn world frame (skipped while covered or between frame-cap draws). */
   renderUpdate?(dt: number, alpha: number): void
-  /** Existing hidden meshes that should participate in the covered precompile draw. */
-  precompileMeshes?(): Iterable<THREE.Mesh>
+  /** Hidden fixtures for one draw. The caller runs cleanup after submission. */
+  precompileMeshes?(restore?: (() => void)[]): Iterable<THREE.Mesh>
   /** Dormant local effects needed on both the initial and reduced entry targets. */
   precompileFirstMeshes?(): Iterable<THREE.Mesh>
   /** World-space fixtures that depend on the vehicle currently being prepared. */
-  precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
+  precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D, restore?: (() => void)[]): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
-  precompileQualityMeshes?(): Iterable<THREE.Mesh>
+  precompileQualityMeshes?(restore?: (() => void)[]): Iterable<THREE.Mesh>
   /** The governor has just climbed a level outside play: adopt the new level's looks now, before its preparation draw. */
   prepareClimb?(): void
   /** Select or expose the draws the direct Minimal renderer will need, restoring them synchronously. */
@@ -970,6 +970,7 @@ export class Game {
     const behind = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-1000).add(camera.position)
     const moved: { mesh: THREE.Object3D; position: THREE.Vector3; scale: THREE.Vector3; culled: boolean }[] = []
     const culled: THREE.Object3D[] = []
+    const restore: (() => void)[] = []
     // A share of the scene for this draw (see climbShares): the rest is hidden for its length.
     const unshared: THREE.Object3D[] = []
     if (parts.only) for (const unit of parts.units ?? this.scene.children) if (unit.visible && !parts.only.has(unit)) { unit.visible = false; unshared.push(unit) }
@@ -977,7 +978,7 @@ export class Game {
       // Systems whose look depends on the level (particle octaves) switch now, not next update.
       if (parts.systems) for (const system of this.systems) system.prepareClimb?.()
       for (const system of this.systems) {
-        for (const mesh of system.precompileQualityMeshes?.() ?? []) {
+        for (const mesh of system.precompileQualityMeshes?.(restore) ?? []) {
           if (mesh.visible) continue
           let shown = true
           for (let o = mesh.parent; o && o !== this.scene; o = o.parent) if (!o.visible) { shown = false; break }
@@ -1009,6 +1010,7 @@ export class Game {
       if (fleet) fleet.drawClimbFleet!(submit); else submit()
     } finally {
       for (const o of culled) o.frustumCulled = true
+      for (let i = restore.length - 1; i >= 0; i--) restore[i]()
       for (const m of moved) { m.mesh.visible = false; m.mesh.frustumCulled = m.culled; m.mesh.position.copy(m.position); m.mesh.scale.copy(m.scale) }
       for (const child of unshared) child.visible = true
       longFrames.end('Climbed level preparation', start)
@@ -1329,10 +1331,11 @@ export class Game {
     const submit = () => {
       signal.throwIfAborted()
       const hidden: THREE.Object3D[] = []
+      const restore: (() => void)[] = []
       try {
         for (const system of this.systems) {
           if (!system.precompileQualityMeshes) continue
-          for (const mesh of system.precompileQualityMeshes()) {
+          for (const mesh of system.precompileQualityMeshes(restore)) {
             for (let o: THREE.Object3D | null = mesh; o && o !== this.scene; o = o.parent) {
               if (!o.visible) { hidden.push(o); o.visible = true }
             }
@@ -1342,6 +1345,7 @@ export class Game {
         this.postChain?.setCovered?.(true)
         drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
       } finally {
+        for (let i = restore.length - 1; i >= 0; i--) restore[i]()
         this.postChain?.setCovered?.(false)
         for (let i = hidden.length - 1; i >= 0; i--) hidden[i].visible = false
       }
@@ -1510,6 +1514,7 @@ export class Game {
       const culled: THREE.Object3D[] = []
       if (view === 'all' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []
+      const restore: (() => void)[] = []
       const layerMasks: number[] = []
       try {
         const expose = (meshes?: Iterable<THREE.Object3D>) => {
@@ -1524,8 +1529,8 @@ export class Game {
         for (const system of systemsWithHiddenMeshes) {
           // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
           // the arrival silhouette registered when the buggy skin attaches) change with a pose.
-          expose(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
-            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.())
+          expose(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot, restore)
+            : view === 'quality' ? system.precompileQualityMeshes?.(restore) : system.precompileMeshes?.(restore))
           if (view === 'entry') expose(system.precompileFirstMeshes?.())
         }
         if (omit) for (const unit of omit) {
@@ -1543,6 +1548,7 @@ export class Game {
         // progress, even when the browser could not paint a new status in between.
         progress?.()
       } finally {
+        for (let i = restore.length - 1; i >= 0; i--) restore[i]()
         this.postChain?.setCovered?.(false)
         if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
         for (let j = hidden.length - 1; j >= 0; j--) hidden[j].visible = false

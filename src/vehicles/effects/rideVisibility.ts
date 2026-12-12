@@ -174,10 +174,26 @@ export class RideVehicleLook {
     }
   }
 
-  *precompileMeshes(): Iterable<T.Mesh> {
+  *precompileMeshes(restore?: (() => void)[]): Iterable<T.Mesh> {
     this.refresh()
     for (const part of this.parts.values()) {
-      yield part.warm
+      // At partial visibility the source draws the fade. Match its shadow passes on
+      // the covered stand-in only. The actual X-ray silhouette never casts a shadow.
+      const { source, warm } = part
+      if (restore) {
+        const instance = source as T.InstancedMesh
+        if (instance.isInstancedMesh) {
+          const standIn = warm as T.InstancedMesh
+          standIn.count = instance.count
+          if (part.ghost) (part.ghost as T.InstancedMesh).count = instance.count
+        }
+        const { receiveShadow, castShadow } = warm
+        restore.push(() => { warm.receiveShadow = receiveShadow; warm.castShadow = castShadow })
+        warm.receiveShadow = source.receiveShadow
+        // A masked source must not gain a caster through its visible child.
+        warm.castShadow = source.castShadow && source.layers.mask === warm.layers.mask
+      }
+      yield warm
       if (part.ghost) yield part.ghost
     }
   }

@@ -817,11 +817,27 @@ export class ChaseCamera implements System {
     return look
   }
 
-  precompileVehicleMeshes(root?: THREE.Object3D): Iterable<THREE.Mesh> {
-    return root ? this.rideLookFor(root).precompileMeshes() : []
+  precompileVehicleMeshes(root?: THREE.Object3D, restore?: (() => void)[]): Iterable<THREE.Mesh> {
+    return root ? this.rideLookFor(root).precompileMeshes(restore) : []
   }
-  precompileMeshes(): Iterable<THREE.Mesh> { return this.rideLook?.precompileMeshes() ?? [] }
-  precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
+  precompileMeshes(restore?: (() => void)[]): Iterable<THREE.Mesh> { return this.rideLook?.precompileMeshes(restore) ?? [] }
+  precompileQualityMeshes(restore?: (() => void)[]): Iterable<THREE.Mesh> { return this.precompileMeshes(restore) }
+
+  /** A parked local vehicle keeps this look when selected. Never retarget the camera to warm it. */
+  drawParkedRide(root: THREE.Object3D, draw: () => void): void {
+    const restore: (() => void)[] = []
+    const hidden: THREE.Mesh[] = []
+    try {
+      for (const mesh of this.precompileVehicleMeshes(root, restore)) {
+        // Keep the pose chosen by the vehicle, including its hidden detail levels.
+        if (!mesh.visible) { mesh.visible = true; hidden.push(mesh) }
+      }
+      draw()
+    } finally {
+      for (const mesh of hidden) mesh.visible = false
+      for (let i = restore.length - 1; i >= 0; i--) restore[i]()
+    }
+  }
 
   /**
    * External pose override for cinematic shots (attract mode). While set, the camera eases
