@@ -1424,7 +1424,15 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const windCap = hermite(seaWindStrength, 0.22, 1 / 0.66)
   const capCrest = hermite(crestN, capParams.x, capParams.y)
   const mayCap = windCap.mul(capCrest).greaterThan(0.001)
-  const stillShore = (lapping: THREE.Node<'float'>) => hermite(depth.add(lapping.mul(0.03).mul(hermite(depth, 0, 1 / 0.12))), 0, invShoreFade)
+  // A vertical shoreline fade can span a large screen region at grazing views, exposing the sky
+  // behind distant shallow water. Narrow the blend at those angles without changing the nearby
+  // bank or drawing dry fragments. Transmission through the water still uses optical path length.
+  const distantShore = hermite(dist, 20, 1 / 30)
+  const shoreProjection = mix(float(1), abs(grazingHere).max(0.025), distantShore)
+  const stillShore = (lapping: THREE.Node<'float'>) => {
+    const shoreDepth = depth.add(lapping.mul(0.03).mul(hermite(depth, 0, 1 / 0.12)))
+    return hermite(shoreDepth, 0, invShoreFade.div(shoreProjection))
+  }
   // Unified shoreline, foam, whitecap, and river-breaking evaluator: still/settled shoreline
   // runs once for sea, still, and settled river mouths (deduplicating 3x 3D noise and shore foam),
   // while ocean spill/caps and river breaking sit behind their own uniform mode guards.
