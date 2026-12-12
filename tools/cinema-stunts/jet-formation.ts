@@ -28,7 +28,10 @@ const Z = Number(opt.z ?? 256), Y = Number(opt.y ?? 12), V = Number(opt.speed ??
 const lead = Number(opt.lead ?? 2.5), film = Number(opt.film ?? 5.9), passAt = Number(opt.passAt ?? 1.06), breakAt = Number(opt.breakAt ?? 2.3)
 const passX = Number(opt.passX ?? 120), back = Number(opt.back ?? 5), side = Number(opt.side ?? 6), lensOff = Number(opt.lensOff ?? 5)
 const passWing = String(opt.passWing ?? 'left')
-const pullDeg = Number(opt.pull ?? 55), rollOut = Number(opt.rollOut ?? 70)
+const pullDeg = Number(opt.pull ?? 55), rollOut = Number(opt.rollOut ?? 70), wingTurn = Number(opt.wingTurn ?? 35)
+// The lens sits lensOff metres from the passing wing, lensUp of it above (so the vee reads as a V
+// from above, not a line from its own height) and the rest out to the wing's side.
+const lensUp = Number(opt.lensUp ?? 0)
 const out = String(opt.out ?? '.')
 mkdirSync(out, { recursive: true })
 // The line runs east (+x, heading -90). Facing +x the right side is +z.
@@ -72,7 +75,7 @@ function fly(slot: Slot) {
     // The break: the leader's nose up to pullDeg; each wing's nose up a little and away to its side.
     if (k > 0) {
       const pitchT = slot.breakRoll === 0 ? pullDeg * D2R * k : 18 * D2R * k
-      const yawT = slot.breakRoll * 35 * D2R * k
+      const yawT = slot.breakRoll * wingTurn * D2R * k
       const bw = new THREE.Vector3(Math.cos(pitchT) * Math.cos(yawT), Math.sin(pitchT), Math.cos(pitchT) * Math.sin(yawT))
       want.lerp(bw, k).normalize()
     }
@@ -101,7 +104,8 @@ const jets = slots.map(fly)
 const at = (s: Sample[], t: number) => s.reduce((b, x) => (Math.abs(x.t - t) < Math.abs(b.t - t) ? x : b), s[0])
 // Lens: the passing wing's replayed position at the pass, lensOff metres out to its side.
 const pw = jets.find(j => j.slot.name === passWing)!, pp = at(pw.replay, lead + passAt)
-const lens = { x: pp.x, y: pp.y, z: pp.z + (passWing === 'left' ? -lensOff : lensOff) }
+const lensOut = Math.sqrt(Math.max(0, lensOff * lensOff - lensUp * lensUp))
+const lens = { x: pp.x, y: pp.y + lensUp, z: pp.z + (passWing === 'left' ? -lensOut : lensOut) }
 // Formation check from the replays: slot errors and spacing at film 0 and through the pass.
 const r2 = (v: number) => Math.round(v * 100) / 100, r1 = (v: number) => Math.round(v * 10) / 10
 const check = [-lead, -1, 0, 0.5, passAt, 1.5, breakAt, breakAt + 0.75, breakAt + 1.5, breakAt + 2.5, film].map(f => {
