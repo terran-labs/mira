@@ -378,7 +378,7 @@ try {
         }
         await page.evaluate(() => mira.shell.requestPause())
         const pauseBar = '.mira-shell > .bottom-stack > .pause-actions'
-        const pauseExit = pauseBar + ' > .pause-exit'
+        const pauseExit = pauseBar + ' .pause-exit'
         const layers = await cleanInk(page, pauseBar, pauseExit)
         assert.ok(layers.svg && layers.path && layers.span && (touch || layers.kbd), 'pause covers SVG, path, labels and desktop shortcut')
         if (material === 'flat') {
