@@ -1271,7 +1271,10 @@ export class AlienSkyMesh extends Mesh {
         if (viewDir) {
           const across = vec3(0.0, 1.0, 0.0).sub(viewDir.mul(viewDir.y)).toVar() as N
           const limbUp = across.div(max(length(across), 1e-4))
-          towardDusk = smoothstep(-0.7, 0.5, dot(limbUp, this.sunDirection as N)).mul(0.75).add(0.25)
+          // Full just past the terminator, a quarter opposite the sun, and nothing on the sunlit limb, where
+          // the day halo is the light (at 8ff18947b the glow tinted the day halo green at the beta default).
+          const sunUp = dot(limbUp, this.sunDirection as N).toVar() as N
+          towardDusk = smoothstep(-0.7, 0.0, sunUp).mul(0.75).add(0.25).mul(smoothstep(0.35, 0.0, sunUp))
         }
         const glow = nightGlowU.mul(towardDusk).add(planetshineU.mul(lean)).toVar()
         const litLum = dot(lit, vec3(0.2126, 0.7152, 0.0722))

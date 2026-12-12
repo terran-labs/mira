@@ -128,9 +128,11 @@ export function orbitGlowScale(glow: number, altitude: number, height: number): 
 
 /**
  * The night-side glow at strength 1 where a sight line grazes deep air, as a share of the planet's own day
- * sky brightness (Environment multiplies by AtmoState.sunScale): 0.8 percent of the day limb.
+ * sky brightness (Environment multiplies by AtmoState.sunScale): 0.15 percent of the day limb. At 0.8 percent
+ * the beta default lifted the night limb from about 25 to 190 of 255 (12 December 2026 frames), which the
+ * tone curve turns cream whatever the colour.
  */
-export const NIGHT_GLOW_BASE = 0.008
+export const NIGHT_GLOW_BASE = 0.0015
 /** Oxygen's green airglow line, the colour the upper air of an Earth-like world gives off by itself. */
 const AIRGLOW_OXYGEN: RGB = [0.15, 1, 0.45]
 /** Starlight scattered by the air: faint and a neutral blue. Its share of the night glow. */
