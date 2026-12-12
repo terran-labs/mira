@@ -3,15 +3,20 @@ import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN } from '../../core/physics'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import {
   floraBend, floraLaunch, floraFlip, floraWakeStrength, floraWeaponForce,
-  mushroomSpringPop, mushroomSpringResistance, mushroomSpringUpgrade, sceneryStemStrength,
+  mushroomSpringPop, mushroomSpringResistance, mushroomSpringUpgrade, mushroomWheelGive, sceneryStemStrength,
 } from '../../../shared/previewParams'
 import {
-  bendMushroomColliders, mushroomBentPoint, mushroomColliders, mushroomResistance,
-  mushroomRestPoint, smallMushroom, type MushroomContact,
+  MUSHROOM_CAP_COLLIDER, bendMushroomColliders, mushroomBentPoint, mushroomCapColliders, mushroomColliders, mushroomResistance,
+  mushroomCapBounds, mushroomRestPoint, smallMushroom, type CapBounds, type MushroomContact,
 } from './mushroomContact'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { newLean, recover, type Lean } from './sceneryContact'
 import type { FloraPick } from '../Terrain'
+
+/** A wheel or track pod as a vehicle reports it (`Vehicle.getWaterWheels`): hub in the body's frame and radius. */
+export interface FloraWheel { x: number; y: number; z: number; radius: number }
+/** The wheels of the vehicle that owns `body`, or none: how a cap feels the wheels resting on it (issue 625). */
+export type FloraWheels = (body: RAPIER.RigidBody) => readonly FloraWheel[] | undefined
 
 export interface FloraPlant {
   x: number; y: number; z: number; yaw: number; radius: number
@@ -24,8 +29,79 @@ interface Active {
   plant: FloraPlant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
   x: number; z: number; yawSin: number; yawCos: number; touchingBodies: Set<number>
   mushroom?: MushroomContact; popArmed: boolean
+  /** A mushroom's cap: its pieces' bounding sphere and the index after its last piece. */
+  cap?: { bounds: CapBounds; end: number }
 }
 const MAX_LEAN_VEL = 18
+/** A wheel counts as on a cap within this much of its tread: a suspension ray's hit lands within it. */
+const WHEEL_SLACK = 0.08
+const hub = new THREE.Vector3(), bodyPose = new THREE.Quaternion(), capCentre = new THREE.Vector3(), wheelPoint = new THREE.Vector3(), down = new THREE.Vector3(), capPoint = new THREE.Vector3()
+
+/** The cone, about the vehicle's down axis and about gravity, inside which the cap must lie from a hub (cos 45°). */
+const UNDER_WHEEL_COS = Math.SQRT1_2
+const capWorld = new THREE.Vector3(), capPose = new THREE.Quaternion()
+
+/**
+ * A chassis collider's bounding radius about its origin. Sizes are read live from the collider, as
+ * a Zorb grows its ball in place (`setRadius`); a hull's radius is kept per shape object, which
+ * `setShape` replaces. Infinity, never skipping, for a shape it does not know.
+ */
+const hullRadii = new WeakMap<RAPIER.Shape, number>()
+function chassisRadius(col: RAPIER.Collider): number {
+  switch (col.shapeType()) {
+    case RAPIER.ShapeType.Ball: return col.radius()
+    case RAPIER.ShapeType.Cuboid: case RAPIER.ShapeType.RoundCuboid: {
+      const he = col.halfExtents()
+      return he ? Math.hypot(he.x, he.y, he.z) + (col.shapeType() === RAPIER.ShapeType.RoundCuboid ? col.roundRadius() : 0) : Infinity
+    }
+    case RAPIER.ShapeType.Capsule: return col.halfHeight() + col.radius()
+    case RAPIER.ShapeType.Cylinder: case RAPIER.ShapeType.Cone: return Math.hypot(col.halfHeight(), col.radius())
+    case RAPIER.ShapeType.RoundCylinder: case RAPIER.ShapeType.RoundCone: return Math.hypot(col.halfHeight(), col.radius()) + col.roundRadius()
+    case RAPIER.ShapeType.ConvexPolyhedron: case RAPIER.ShapeType.RoundConvexPolyhedron: {
+      const shape = col.shape
+      let r = hullRadii.get(shape)
+      if (r === undefined) {
+        const v = (shape as RAPIER.ConvexPolyhedron).vertices
+        r = 0
+        if (v) for (let i = 0; i < v.length; i += 3) r = Math.max(r, Math.hypot(v[i], v[i + 1], v[i + 2]))
+        else r = Infinity
+        r += (shape as RAPIER.RoundConvexPolyhedron).borderRadius ?? 0
+        hullRadii.set(shape, r)
+      }
+      return r
+    }
+    default: return Infinity
+  }
+}
+
+/**
+ * Whether one cap piece lies under a wheel the way its suspension ray meets the ground: the
+ * nearest point of the piece is within the wheel's reach and below the hub, within 45°, both along
+ * the vehicle's `down` axis (unit, world frame) and along gravity. A wheel pressed against the
+ * rim's side or caught under the lip is beside or below the cap, carries none of the vehicle's
+ * weight onto it, and must not tip it (issue 625: an Omega nosed against a rim held the cap tilted
+ * toward it). Writes the point to `out`.
+ */
+export function capUnderWheel(col: RAPIER.Collider, hub: THREE.Vector3, down: THREE.Vector3, radius: number, out: THREE.Vector3): boolean {
+  const proj = col.projectPoint(hub, false)
+  if (!proj) return false
+  const p = proj.point
+  const dx = p.x - hub.x, dy = p.y - hub.y, dz = p.z - hub.z
+  const dist = Math.sqrt(dx * dx + dy * dy + dz * dz)
+  const touch = radius + WHEEL_SLACK
+  if (!proj.isInside && dist > touch) return false
+  out.set(p.x, p.y, p.z)
+  if (dist < 1e-3) return true
+  // Outside, the cap's surface is below the hub. Inside, the hub has sunk into the cap from above,
+  // so the nearest way out is up.
+  const sign = proj.isInside ? -1 : 1
+  const along = sign * (dx * down.x + dy * down.y + dz * down.z) / dist
+  // The cap must also be below the hub in the world: a vehicle stood on its tail with its belly to
+  // the cap has the rim "under" its wheels by its own axis, yet puts no weight on it (round 4: an
+  // Omega nose-up against a rim held the cap tipped, and the tipped rim pinned its nose).
+  const fall = -sign * dy / dist
+  return along >= UNDER_WHEEL_COS && fall >= UNDER_WHEEL_COS
+}
 const tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion(), invTilt = new THREE.Quaternion()
 const pos = new THREE.Vector3(), velocity = new THREE.Vector3(), impulse = new THREE.Vector3(), point = new THREE.Vector3()
 const tiltMat = new THREE.Matrix4(), tiltQuat = new THREE.Quaternion()
@@ -298,7 +374,43 @@ export class SpringFlora {
     }
   }
 
-  step(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
+  /**
+   * How many of `wheels` (in `body`'s frame) touch the cap of `entry`, writing the mean contact
+   * point to `out`. Each hub is projected onto the cap's pieces; a hub within its radius of one
+   * (plus a little for the suspension ray) stands on it. A cheap distance check from the cap's
+   * centre comes first, so wheels nowhere near the cap cost one subtraction each.
+   */
+  private wheelsOnCap(entry: Active, body: RAPIER.RigidBody, wheels: readonly FloraWheel[], out: THREE.Vector3): number {
+    const m = entry.mushroom!
+    const first = entry.colliders[MUSHROOM_CAP_COLLIDER]
+    if (!first || !first.isValid()) return 0
+    const c = first.translation()
+    capCentre.set(c.x, c.y, c.z)
+    const capReach = m.cap * 1.25 + (m.height - m.neckHeight)
+    const t = body.translation(), r = body.rotation()
+    bodyPose.set(r.x, r.y, r.z, r.w)
+    let count = 0
+    out.set(0, 0, 0)
+    const pieces = mushroomCapColliders(entry.hinge, m)
+    for (let w = 0; w < wheels.length; w++) {
+      const wheel = wheels[w]
+      hub.set(wheel.x, wheel.y, wheel.z).applyQuaternion(bodyPose)
+      hub.x += t.x; hub.y += t.y; hub.z += t.z
+      const reach = capReach + wheel.radius
+      if (hub.distanceToSquared(capCentre) > reach * reach) continue
+      down.set(0, -1, 0).applyQuaternion(bodyPose)
+      for (let j = 0; j < pieces; j++) {
+        if (!capUnderWheel(entry.colliders[MUSHROOM_CAP_COLLIDER + j], hub, down, wheel.radius, capPoint)) continue
+        out.x += capPoint.x; out.y += capPoint.y; out.z += capPoint.z
+        count++
+        break
+      }
+    }
+    if (count) out.multiplyScalar(1 / count)
+    return count
+  }
+
+  step(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels) {
     if (!this.hasPlants && this.activeList.length === 0) return
     const p = body.translation(pos)
     const px = p.x, py = p.y, pz = p.z
@@ -329,6 +441,7 @@ export class SpringFlora {
       const entry: Active = {
         plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(),
         touchingBodies: new Set(), mushroom, popArmed: true,
+        cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
       }
       this.active.set(plant, entry)
       this.byHandle.set(hinge.handle, entry)
@@ -361,6 +474,8 @@ export class SpringFlora {
       let speed3 = -1
       let chassisReady = false
       let bodyMass = -1
+      const give = wheelsOf ? mushroomWheelGive.value : 0
+      const wheels = give > 0 ? wheelsOf!(b) : undefined
       for (let k = 0; k < list.length; k++) {
         const entry = list[k]
         const { plant, lean, mushroom } = entry
@@ -370,7 +485,7 @@ export class SpringFlora {
         let dz = bpz - entry.z
         if (size > 0 && (dz > half || dz < -half)) dz = wrapDelta(entry.z, bpz, size)
         const d2 = dx * dx + dz * dz
-        let touching = false
+        let touching = false, chassisTouch = false, wheelCount = 0
         if (speed3 < 0) speed3 = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
         const sweep = mushroom ? speed3 * dt : 0
         const reach = plant.radius + 8 + sweep
@@ -386,9 +501,30 @@ export class SpringFlora {
           }
           const plantColliders = entry.colliders
           const pcLen = plantColliders.length
+          // A cap is many pieces (issue 625). Query them only for a chassis collider whose bounding
+          // sphere reaches the cap's; the stem's capsules are always queried, as before.
+          const cap = entry.cap
+          let capStart = pcLen, capEnd = pcLen, capReachR = 0
+          if (cap) {
+            const first = plantColliders[MUSHROOM_CAP_COLLIDER]
+            if (first && first.isValid()) {
+              capStart = MUSHROOM_CAP_COLLIDER; capEnd = Math.min(pcLen, cap.end)
+              const ct = first.translation(), cr = first.rotation()
+              capWorld.set(cap.bounds.x, cap.bounds.y, cap.bounds.z).applyQuaternion(capPose.set(cr.x, cr.y, cr.z, cr.w))
+              capWorld.x += ct.x; capWorld.y += ct.y; capWorld.z += ct.z
+              capReachR = cap.bounds.r + Math.max(0.12, sweep) + 0.05
+            }
+          }
           for (let i = 0; i < chassisScratch.length && !touching; i++) {
             const chassis = chassisScratch[i]
+            let skipCap = false
+            if (capEnd > capStart) {
+              const t = chassis.translation(), reachR = capReachR + chassisRadius(chassis)
+              const ex = t.x - capWorld.x, ey = t.y - capWorld.y, ez = t.z - capWorld.z
+              skipCap = ex * ex + ey * ey + ez * ez > reachR * reachR
+            }
             for (let j = 0; j < pcLen; j++) {
+              if (skipCap && j >= capStart && j < capEnd) continue
               const col = plantColliders[j]
               if (!chassis.contactCollider(col, Math.max(0.12, sweep), hit)) continue
               if (hit.distance > 0.12) {
@@ -404,8 +540,38 @@ export class SpringFlora {
               break
             }
           }
+          chassisTouch = touching
+          // Wheels on the cap (issue 625): a wheel's suspension ray stands on a solid cap without
+          // the chassis touching it, so ask the vehicle's own wheels. Their contact is the same
+          // contact as the chassis's: whichever comes first starts it, and the other adds nothing.
+          // A young cap is a sensor: wheels pass through it and its pop answers the chassis alone.
+          if (wheels && wheels.length && mushroom && !soft) {
+            wheelCount = this.wheelsOnCap(entry, b, wheels, wheelPoint)
+            if (wheelCount && !touching) {
+              touching = true
+              hit.point1.x = wheelPoint.x; hit.point1.y = wheelPoint.y; hit.point1.z = wheelPoint.z
+            }
+          }
         }
         const wasTouching = entry.touchingBodies.has(handle)
+        if (wheelCount && !soft) {
+          // Weight and landing on the cap's off-centre side tip it that way. The lever is the
+          // contact's reach from the cap's axis as a share of the cap's radius.
+          const ox = wheelPoint.x - capCentre.x, oz = wheelPoint.z - capCentre.z
+          const reach = Math.sqrt(ox * ox + oz * oz)
+          if (reach > 0.05) {
+            if (bodyMass < 0) bodyMass = b.mass()
+            const lever = Math.min(1.2, reach / Math.max(0.5, mushroom!.cap))
+            const massScale = Math.pow(Math.max(10, bodyMass) / 30, 0.3)
+            const k = give * massScale * lever / (this.inertiaOf(entry) * reach)
+            // Each wheel carries its share of the vehicle's weight, every step it rests here.
+            // The world's own gravity (world.gravity, set from the planet's), so a low-gravity cap tips less.
+            let dv = Math.max(0, -this.world.gravity.y) * (wheelCount / wheels!.length) * dt
+            // A landing (the first contact of this body, by wheel or chassis) adds its fall once.
+            if (!wasTouching) dv += Math.min(16, Math.max(0, -v.y))
+            this.addLeanVel(lean, ox * k * dv, oz * k * dv)
+          }
+        }
         if (touching) {
           if (speed < 0) speed = Math.sqrt(v.x * v.x + v.z * v.z)
           if (speed > 0.1) {
@@ -456,7 +622,8 @@ export class SpringFlora {
             const resistance = mushroom ? mushroomResistance(mushroom, mushroomSpringResistance.value) : 1
             const approachPop = soft ? -(v.x * dx + v.z * dz) / Math.max(0.01, dist) : speed
             if (soft && smallPopUsed) entry.popArmed = false
-            if (!wasTouching && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
+            // The rebound lift answers the chassis striking the plant; wheels already stand on it.
+            if (!wasTouching && chassisTouch && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
               const desired = soft
                 ? Math.min(16, approachPop) * floraLaunch.value * mushroomSpringPop.value
                 : (impact * floraLaunch.value) / resistance

@@ -67,6 +67,7 @@ import { Trees } from './trees'
 import { Volcanics } from './volcanics'
 import { groundColour } from '../../vehicles/effects/groundTone'
 import { caveBounce } from './caves/caveBounce'
+import type { FloraWheel, FloraWheels } from './springFlora'
 
 /** A vehicle the seam can move: the game's Vehicle satisfies this. */
 export interface SeamVehicle {
@@ -74,6 +75,8 @@ export interface SeamVehicle {
   shiftBy(dx: number, dz: number): void
   /** The body's snapshot (Vehicle.state, bodyState.ts), read instead of the body where present. */
   state?: { translation(): { readonly x: number; readonly y: number; readonly z: number } }
+  /** Its wheels or track pods (Vehicle.getWaterWheels), for the scenery they stand on. */
+  getWaterWheels?(): readonly FloraWheel[]
 }
 
 export interface SeamFollowers {
@@ -424,6 +427,15 @@ export class ProceduralTerrain implements Terrain {
    *     rebuilt when the player has moved about 100 m, so those others have ground too.
    */
   private readonly otherBodiesScratch: RAPIER.RigidBody[] = []
+  /** The wheels of the vehicle that owns a body, by the vehicle's own wheel contract (issue 625). */
+  private readonly wheelsOf: FloraWheels = body => {
+    const f = this.seam
+    if (!f) return undefined
+    if (f.player.body === body) return f.player.getWaterWheels?.()
+    const others = f.others()
+    for (let i = 0; i < others.length; i++) if (others[i].body === body) return others[i].getWaterWheels?.()
+    return undefined
+  }
 
   private keepSeam(dt: number): void {
     const f = this.seam
@@ -475,7 +487,7 @@ export class ProceduralTerrain implements Terrain {
     this.marsRocks.syncColliders(px, pz)
     if (scenerySpringPhysics.value > 0) {
       this.trees.interact(f.player.body, dt, otherBodies)
-      this.grottos.interact(f.player.body, dt, otherBodies)
+      this.grottos.interact(f.player.body, dt, otherBodies, this.wheelsOf)
       this.seabed.interact(f.player.body, dt)
       this.benthic.interact(f.player.body, dt)
       for (let i = 0; i < otherBodies.length; i++) {

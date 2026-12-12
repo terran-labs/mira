@@ -1,4 +1,4 @@
-import { SpringFlora, mushroomShapes } from './springFlora'
+import { SpringFlora, mushroomShapes, type FloraWheels } from './springFlora'
 import { nearCavern } from './caves/cavernLayout'
 import { mushroomSpringUpgrade, scenerySpringPhysics } from '../../../shared/previewParams'
 import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
@@ -662,7 +662,9 @@ export class Grottos implements System {
       const contact = buildGrottoContactShape(style, plant.variant, seed)
       profile = contact.profile
       this.profiles.set(id, profile)
-      if (!this.geometries.has(id)) this.geometries.set(id, solidGeometry(contact.shape, true))
+      // The contact samples come from the finest level, so its mesh is the one made with them.
+      const finest = id + GROTTO_LODS - 1
+      if (!this.geometries.has(finest)) this.geometries.set(finest, solidGeometry(contact.shape, true))
     }
     const horizontalScale = plant.scale * girth, verticalScale = plant.scale * tall
     return {
@@ -832,8 +834,8 @@ export class Grottos implements System {
     }
   }
 
-  interact(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]): void {
-    this.springs?.step(body, dt, extraBodies)
+  interact(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels): void {
+    this.springs?.step(body, dt, extraBodies, wheelsOf)
     const part = SceneryCatalog.mushroom.parts.stem
     if (part.tier !== 'springy') return
     if (!this.contacts && this.lean.size === 0) return
