@@ -47,22 +47,46 @@ function texelOf(level: number, ground: number, sea: number): number {
   return level
 }
 
+/** The inland water's bounding box (flat world): outside it every cell is the sea or dry by the ground alone. */
+export interface InlandBounds { any: boolean; minX: number; maxX: number; minZ: number; maxZ: number }
+
+/** Rows built between yields: about 2 ms of work on the slowest world measured, inside the rebuild's 5 ms slice. */
+export const WATER_LEVEL_ROWS_PER_SLICE = 8
+
 /**
  * Build the map for a tile `size` metres across from `levelAt` (the liquid surface at rest, -Infinity
- * under ice) and `groundAt`. Returns the milliseconds it took. Call from the terrain's covered rebuild.
+ * under ice) and `groundAt`, yielding every WATER_LEVEL_ROWS_PER_SLICE rows so the terrain's sliced
+ * rebuild never carries it in one long frame. Only cells inside `bounds` ask `levelAt`; the rest are
+ * the sea or dry from one ground sample. The map goes live when the last row is built. Returns the
+ * total milliseconds of work, not counting the time between slices.
  */
-export function buildWaterLevelMap(size: number, sea: number, levelAt: (x: number, z: number) => number, groundAt: (x: number, z: number) => number, res = WATER_LEVEL_RES): number {
-  const start = performance.now()
+export function* buildWaterLevelMapSteps(size: number, sea: number, levelAt: (x: number, z: number) => number,
+  groundAt: (x: number, z: number) => number, bounds: InlandBounds | null = null, res = WATER_LEVEL_RES,
+  stats?: { totalMs: number; longestSliceMs: number; slices: number }): Generator<void, number> {
   const data = new Uint16Array(res * res)
   const cell = size / res, half = size / 2
-  let wet = 0
+  const seaHalf = THREE.DataUtils.toHalfFloat(WATER_LEVEL_SEA), dryHalf = THREE.DataUtils.toHalfFloat(WATER_LEVEL_DRY)
+  let wet = 0, work = 0, longest = 0, slices = 0
+  let sliceStart = performance.now()
   for (let j = 0; j < res; j++) {
     const z = -half + (j + 0.5) * cell
+    // No bounds: every cell asks the level. Bounds with nothing inland: none does.
+    const rowIn = bounds === null || (bounds.any && z >= bounds.minZ && z <= bounds.maxZ)
     for (let i = 0; i < res; i++) {
       const x = -half + (i + 0.5) * cell
-      const v = texelOf(levelAt(x, z), groundAt(x, z), sea)
-      if (v !== WATER_LEVEL_DRY && v !== WATER_LEVEL_SEA) wet++
-      data[j * res + i] = THREE.DataUtils.toHalfFloat(v)
+      const ground = groundAt(x, z)
+      if (rowIn && (bounds === null || (x >= bounds.minX && x <= bounds.maxX))) {
+        const v = texelOf(levelAt(x, z), ground, sea)
+        if (v !== WATER_LEVEL_DRY && v !== WATER_LEVEL_SEA) wet++
+        data[j * res + i] = THREE.DataUtils.toHalfFloat(v)
+      } else {
+        data[j * res + i] = sea > ground ? seaHalf : dryHalf
+      }
+    }
+    if ((j + 1) % WATER_LEVEL_ROWS_PER_SLICE === 0 || j === res - 1) {
+      const ms = performance.now() - sliceStart
+      work += ms; longest = Math.max(longest, ms); slices++
+      if (j < res - 1) { yield; sliceStart = performance.now() }
     }
   }
   const map = new THREE.DataTexture(data, res, res, THREE.RedFormat, THREE.HalfFloatType)
@@ -74,7 +98,22 @@ export function buildWaterLevelMap(size: number, sea: number, levelAt: (x: numbe
   current = map
   levelTex.value = map
   frameValue.set(1 / size, wet > 0 ? 1 : 0, 0, 0)
-  return performance.now() - start
+  if (stats) { stats.totalMs = work; stats.longestSliceMs = longest; stats.slices = slices }
+  lastBuild.totalMs = work; lastBuild.longestSliceMs = longest; lastBuild.slices = slices
+  return work
+}
+
+/** The live map's cells (half floats), for checks. */
+export function waterLevelMapData(): Uint16Array { return current.image.data as Uint16Array }
+
+/** The last build's cost, for Diagnostics and checks: total work, the longest slice and the slice count. */
+export const lastBuild = { totalMs: 0, longestSliceMs: 0, slices: 0 }
+
+/** Build the whole map at once (tests and tools). */
+export function buildWaterLevelMap(size: number, sea: number, levelAt: (x: number, z: number) => number,
+  groundAt: (x: number, z: number) => number, res = WATER_LEVEL_RES, bounds: InlandBounds | null = null): number {
+  const steps = buildWaterLevelMapSteps(size, sea, levelAt, groundAt, bounds, res)
+  for (let r = steps.next(); ; r = steps.next()) if (r.done) return r.value
 }
 
 /** Forget the map (a world torn down). */

@@ -7,7 +7,7 @@ import { params, worldSeed } from '../../../shared/params'
 import { seaLevel, seaLevelSpeed, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { longFrames } from '../../core/longFrames'
-import { buildWaterLevelMap, clearWaterLevelMap } from '../weather/waterLevelMap'
+import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
 import { recordInitialTerrainGeneration } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
@@ -769,9 +769,13 @@ export class ProceduralTerrain implements Terrain {
     const levelStart = longFrames.start()
     try {
       if (this.volcanics.flowsAreLava) clearWaterLevelMap()
-      else buildWaterLevelMap(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z), (x, z) => this.sampler.heightAt(x, z))
     } finally {
       longFrames.end('terrain.rebuild.waterLevel', levelStart)
+    }
+    if (!this.volcanics.flowsAreLava) {
+      // Row bands between the rebuild's own yields: no slice carries the whole map.
+      for (const _ of buildWaterLevelMapSteps(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z),
+        (x, z) => this.sampler.heightAt(x, z), this.inlandBounds())) { yield; if (superseded()) return }
     }
     stage('waterLevel')
     yield
@@ -955,6 +959,12 @@ export class ProceduralTerrain implements Terrain {
   private readonly bodies = {
     sea: { kind: 'sea', liquid: 'water', frozen: false } as LiquidBody,
     inland: { kind: 'inland', liquid: 'water', frozen: false } as LiquidBody,
+  }
+
+  /** The inland water's bounding box (lake, pools, rivers, spring pools), for maps built over it. */
+  inlandBounds(): InlandBounds {
+    this.ensureInlandBounds()
+    return { any: this.hasInland, minX: this.inlandMinX, maxX: this.inlandMaxX, minZ: this.inlandMinZ, maxZ: this.inlandMaxZ }
   }
 
   private ensureInlandBounds(): void {
