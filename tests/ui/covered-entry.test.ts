@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { Mesh, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
 import { guardDevice } from '../../src/core/deviceLoss'
+import { params } from '../../shared/params'
+import { QualityController, vehicleShading } from '../../src/core/quality'
 import { Game, MANUAL_PREPARE_HARD_MS, MANUAL_PREPARE_SOFT_MS, type CoveredWarm, type System } from '../../src/core/Game'
 import { startupReportLines } from '../../src/core/diagnostics'
 import { WaterfallMist } from '../../src/world/water/mist'
@@ -412,7 +414,7 @@ it.each(['dispose', 'deadline'])('releases a cold manual change on %s and preven
 })
 
 /** A Game with only what prepareManualQuality touches, its warm held until released. */
-function slowManualChange() {
+function slowManualChange(start = (game: Game, apply: () => void) => game.prepareManualQuality(apply, new AbortController().signal)) {
   vi.useFakeTimers()
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -429,9 +431,105 @@ function slowManualChange() {
     warmVisibleQuality: async (signal: AbortSignal) => { await held; signal.throwIfAborted(); draws.push(returned ? 1 : 0) },
   })
   const apply = vi.fn()
-  const change = (game.prepareManualQuality(apply, new AbortController().signal) as Promise<void>).then(() => { returned = true })
+  const change = start(game, apply).then(() => { returned = true })
   return { game, apply, setLevel, change, release, draws, late }
 }
+
+/** Queue edits as if an earlier change still held the veil, then drain the real shell queue. */
+function slowPostChange(...rollbacks: Array<(() => void) | undefined>) {
+  const shell = Object.create(Shell.prototype)
+  const remove = vi.fn(), abort = new AbortController(), order: number[] = []
+  const run = slowManualChange((game) => {
+    vi.stubGlobal('document', { createElement: () => ({ append() {}, setAttribute() {}, remove }), removeEventListener() {} })
+    Object.assign(shell, { game, started: true, abort, qualityVeil: {}, element: { append() {} }, syncThrottleBlock() {} })
+    rollbacks.forEach((rollback, index) => shell.queuePostChange('Updating graphics', () => order.push(index), rollback))
+    return shell.applyQualityBehindVeil()
+  })
+  return { ...run, shell, remove, abort, order }
+}
+
+it('keeps the previous vehicle look covered after a reset stalls and cancels the original draw', async () => {
+  const c = new QualityController()
+  const { id, min, max } = vehicleShading.def, original = vehicleShading.value
+  const preset = c.getQualityState().preset[id]
+  const tuned = preset === min ? max! : min!
+  try {
+    params.set(id, tuned)
+    Object.assign(c, { overrides: { [id]: tuned } })
+    let rollback: (() => void) | undefined
+    c.preparePostChange = (_label, apply, undo) => { apply(); rollback = undo }
+    c.clearOverride(id)
+    expect(vehicleShading.value).toBe(preset)
+    const { game, change, release, remove, draws, setLevel } = slowPostChange(rollback)
+    await vi.advanceTimersByTimeAsync(MANUAL_PREPARE_HARD_MS + 10)
+    expect(vehicleShading.value).toBe(tuned)
+    expect(c.getQualityState().overrides[id]).toBe(tuned)
+    expect(remove).not.toHaveBeenCalled()
+    expect(game.applyingQuality).toBe(true)
+    release()
+    await vi.advanceTimersByTimeAsync(10)
+    await change
+    expect(draws).toEqual([0])
+    expect(remove).toHaveBeenCalledOnce()
+    expect(setLevel).not.toHaveBeenCalled()
+    expect(game.manualQualityFallbacks).toBe(1)
+  } finally { c.dispose(); params.set(id, original) }
+})
+
+it('ends a stalled shading recovery at its own deadline without resetting the preset', async () => {
+  const rollback = vi.fn()
+  const { game, change, release, remove, draws, setLevel } = slowPostChange(rollback)
+  await vi.advanceTimersByTimeAsync(2 * MANUAL_PREPARE_HARD_MS + 10)
+  expect(remove).toHaveBeenCalledOnce()
+  await change
+  expect(rollback).toHaveBeenCalledOnce()
+  expect(setLevel).not.toHaveBeenCalled()
+  expect(game.manualQualityFallbacks).toBe(2)
+  release()
+  await vi.advanceTimersByTimeAsync(10)
+  expect(draws).toEqual([])
+})
+
+it.each([false, true])('keeps the newest coalesced shading when preparation stalls (edited again in flight: %s)', async inFlight => {
+  let current = 2
+  const undo = (edit: number) => () => { if (current === edit) current-- }
+  const { shell, change, order, remove, setLevel } = slowPostChange(undo(1), undo(2))
+  await vi.advanceTimersByTimeAsync(10)
+  if (inFlight) {
+    current = 3
+    shell.queuePostChange('Updating graphics', () => order.push(2), undo(3))
+  }
+  await vi.advanceTimersByTimeAsync(2 * MANUAL_PREPARE_HARD_MS)
+  expect(remove).toHaveBeenCalledOnce()
+  await change
+  expect(order).toEqual(inFlight ? [0, 1, 2] : [0, 1])
+  expect(current).toBe(inFlight ? 3 : 2)
+  expect(setLevel).not.toHaveBeenCalled()
+})
+
+it('does not roll shading back or draw after cancellation', async () => {
+  const rollback = vi.fn()
+  const { game, abort, change, release, draws, setLevel } = slowPostChange(rollback)
+  await vi.advanceTimersByTimeAsync(10)
+  abort.abort()
+  await change
+  release()
+  await vi.advanceTimersByTimeAsync(MANUAL_PREPARE_HARD_MS)
+  expect(draws).toEqual([])
+  expect(game.manualQualityFallbacks).toBe(0)
+  expect(rollback).not.toHaveBeenCalled()
+  expect(setLevel).not.toHaveBeenCalled()
+})
+
+it.each([0, 1])('keeps the normal level fallback when mixed edit %i changes shading', async index => {
+  const rollback = vi.fn()
+  const { change, order, setLevel } = slowPostChange(index === 0 ? rollback : undefined, index === 1 ? rollback : undefined)
+  await vi.advanceTimersByTimeAsync(MANUAL_PREPARE_HARD_MS + 10)
+  await change
+  expect(order).toEqual([0, 1])
+  expect(rollback).not.toHaveBeenCalled()
+  expect(setLevel).toHaveBeenCalledWith(3)
+})
 
 it('keeps the veil past the soft deadline until a slow preparation finishes, building nothing after', async () => {
   const { game, apply, setLevel, change, release, draws, late } = slowManualChange()
