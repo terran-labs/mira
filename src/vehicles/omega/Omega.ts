@@ -413,7 +413,7 @@ export class Omega extends Vehicle {
     // sources before a plain draw can give them a generated emission node.
     const stock = new Map<THREE.InstancedMesh, THREE.MeshStandardMaterial>()
     const nonEmissive = (m: THREE.MeshStandardMaterial) =>
-      !('emissiveNode' in m) && !m.emissiveMap && m.emissive.r === 0 && m.emissive.g === 0 && m.emissive.b === 0
+      !Reflect.has(m, 'emissiveNode') && !m.emissiveMap && m.emissive.r === 0 && m.emissive.g === 0 && m.emissive.b === 0
     if (this.linkage) {
       const parts = [this.linkage.steel, this.linkage.shocks]
       for (const spare of this.spares) if (spare.gear !== 'tracks') parts.push(...spare.meshes)
