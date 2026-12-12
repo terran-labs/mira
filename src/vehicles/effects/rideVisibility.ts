@@ -5,7 +5,7 @@ import { retire } from '../../core/retire'
 import { applyCurve } from '../../world/curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 import { cloneWithWaterHalf } from '../../world/water/sideOfSurface'
-import { ArrivalMaterials, arrivalSilhouette, rideAuthoredMaterials, type ArrivalState } from './arrivalLook'
+import { ArrivalMaterials, arrivalSilhouette, rideAuthoredMaterials, type ArrivalState, type RideGhostGraph } from './arrivalLook'
 
 export const rideVehicleVisibility = defineParam<number>({
   id: 'camera.rideVehicleVisibility', label: 'Ride vehicle visibility (%)', group: 'Camera',
@@ -75,6 +75,8 @@ export class RideVehicleLook {
   private target?: RideTarget
   private applied = false
 
+  constructor(private readonly ghostGraph?: RideGhostGraph) {}
+
   select(target: RideTarget | undefined): void {
     if (target?.object === this.target?.object) { this.target = target; return }
     this.restore()
@@ -120,7 +122,7 @@ export class RideVehicleLook {
     let ghost: T.Mesh | undefined
     if (entries.some(m => m.visible && !m.transparent)) {
       if (!this.materials) {
-        this.materials = new ArrivalMaterials()
+        this.materials = new ArrivalMaterials(this.ghostGraph)
         applyCurve(this.materials.ghost)
       }
       ghost = arrivalSilhouette(source, this.materials.ghost)

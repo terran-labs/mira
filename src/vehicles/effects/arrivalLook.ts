@@ -139,6 +139,11 @@ function flashMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   return m
 }
 
+/** One camera's Ride looks share just the graph. Its uniforms read the current mesh's arrival state. */
+export interface RideGhostGraph {
+  nodes?: Pick<T.MeshBasicNodeMaterial, 'colorNode' | 'opacityNode'>
+}
+
 /**
  * Shared shader materials for a pool of ArrivalLooks. Every mesh tags `userData.arrival` with its
  * own ArrivalState so all pooled looks compile one set of shaders instead of four identical copies.
@@ -150,7 +155,7 @@ export class ArrivalMaterials {
   readonly flash: T.MeshBasicNodeMaterial
   readonly beam: T.MeshBasicNodeMaterial
   readonly ghost: T.MeshBasicNodeMaterial
-  constructor() {
+  constructor(rideGhost?: RideGhostGraph) {
     const read = (object: T.Object3D | null | undefined) => object?.userData?.arrival as ArrivalState | undefined
     this.u = {
       progress: uniform(0).onObjectUpdate(({ object }) => read(object)?.progress ?? 0),
@@ -167,7 +172,7 @@ export class ArrivalMaterials {
     this.ground = groundMaterial(this.u)
     this.flash = flashMaterial(this.u)
     this.beam = beamMaterial(this.u)
-    this.ghost = ghostMaterial(this.u)
+    this.ghost = ghostMaterial(this.u, rideGhost)
   }
   volumeFor(octaves: number): T.MeshBasicNodeMaterial {
     let material = this.volumes.get(octaves)
@@ -388,10 +393,15 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   return m
 }
 
-function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
+function ghostMaterial(u: Uniforms, graph?: RideGhostGraph): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide})
   m.fog = false
   m.lights = false
+  if (graph?.nodes) {
+    m.colorNode = graph.nodes.colorNode
+    m.opacityNode = graph.nodes.opacityNode
+    return m
+  }
   const y = positionWorld.y
   // Above the scan line the vehicle is still light; below, it has resolved. Reduced motion
   // cross-fades the whole body instead of sweeping it.
@@ -479,6 +489,7 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   })().toVar()
   m.colorNode = ghostOut.xyz
   m.opacityNode = ghostOut.w
+  if (graph) graph.nodes = { colorNode: m.colorNode, opacityNode: m.opacityNode }
   return m
 }
 

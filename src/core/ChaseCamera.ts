@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { defineParam, params } from '../../shared/params'
 import type { Terrain } from '../world/Terrain'
 import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
+import type { RideGhostGraph } from '../vehicles/effects/arrivalLook'
 import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from '../vehicles/effects/rideVisibility'
 import type { Game, System } from './Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from './physics'
@@ -482,6 +483,7 @@ export class ChaseCamera implements System {
   private hideCheck = 0
   private rideLook?: RideVehicleLook
   private readonly rideLooks = new Map<THREE.Object3D, RideVehicleLook>()
+  private readonly rideGhostGraph: RideGhostGraph = {}
   private disposed = false
   private readonly ridePreference = new RideVisibilityPreference()
   private rideHiddenVehicle?: CameraVehicle
@@ -811,7 +813,7 @@ export class ChaseCamera implements System {
   private rideLookFor(root: THREE.Object3D): RideVehicleLook {
     let look = this.rideLooks.get(root)
     if (!look) {
-      look = new RideVehicleLook()
+      look = new RideVehicleLook(this.rideGhostGraph)
       look.select({ object: root, colors: { accent: 0xffffff, body: 0xffffff } })
       this.rideLooks.set(root, look)
     }
@@ -1331,6 +1333,7 @@ export class ChaseCamera implements System {
     this.restoreVisibility()
     for (const look of this.rideLooks.values()) look.dispose()
     this.rideLooks.clear()
+    this.rideGhostGraph.nodes = undefined
     this.rideLook = undefined
     this.ridePreference.dispose()
     for (const off of this.unbind) off()
