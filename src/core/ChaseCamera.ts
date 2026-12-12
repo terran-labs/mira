@@ -29,6 +29,7 @@ export function placeCurvedCamera(target: THREE.Vector3, eye: THREE.Vector3, rad
   eye.set(target.x + dx * scale, Math.sqrt(rSq + distSq) - radius, target.z + dz * scale)
 }
 import { waterUnderwater } from '../world/water/underwater'
+import { nearestImage } from '../../shared/wrap'
 const number = (id: string, label: string, value: number, min: number, max: number, step = 0.1) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value, min, max, step })
 const boolean = (id: string, label: string, value: boolean) => defineParam({ id: `camera.${id}`, label, group: 'Camera', scope: 'client', default: value })
 // _Runtime.prefab:8755-8795, terra.buggy.prefab:586, CoreCamera.cs:177.
@@ -833,10 +834,40 @@ export class ChaseCamera implements System {
     this.writeCinematicPose(position, target, fov)
   }
   private writeCinematicPose(position: THREE.Vector3, target: THREE.Vector3, fov?: number): void {
-    if (!this.cinematic) this.cinematic = { position: new THREE.Vector3(), target: new THREE.Vector3(), look: target.clone() }
-    this.cinematic.position.copy(position); this.cinematic.target.copy(target); this.cinematic.fov = fov
+    // On a wrapping world every other vehicle is kept at its image nearest the player
+    // (ProceduralTerrain.keepSeam), and the ground's colliders are centred on the player. A pose
+    // asked for more than half a tile from the player is moved by whole tiles to the player's
+    // copy, position, target and look together, so the framing is the same and whatever was placed
+    // beside it is on screen (issue 637: the film tool parked buggies by a beach 2048 m from the
+    // camera's copy). Limit: a moving pose whose path crosses half a tile from the player changes
+    // copy there; the camera goes with it at once (the ground is the same), but a vehicle beside
+    // that crossing can be on the other copy for the frames it takes. A shot that needs that
+    // stretch should place the player near the camera.
+    const size = this.terrain.wrapSize, body = this.vehicle?.body
+    let ox = 0, oz = 0
+    if (size && size > 0 && body?.isValid?.()) {
+      const here = body.translation()
+      ox = nearestImage(position.x, here.x, size) - position.x
+      oz = nearestImage(position.z, here.z, size) - position.z
+    }
+    if (!this.cinematic) {
+      this.cinematic = { position: new THREE.Vector3(), target: new THREE.Vector3(), look: target.clone() }
+      this.cinematic.look.x += ox; this.cinematic.look.z += oz
+    } else if (ox !== this.cinematicImage.x || oz !== this.cinematicImage.z) {
+      // The pose changed copy: move what eases toward it by the same tiles, so the view cuts to
+      // the identical ground instead of sweeping across the world.
+      const dx = ox - this.cinematicImage.x, dz = oz - this.cinematicImage.z
+      this.cinematic.look.x += dx; this.cinematic.look.z += dz
+      this.game.camera.position.x += dx; this.game.camera.position.z += dz
+    }
+    this.cinematicImage.x = ox; this.cinematicImage.z = oz
+    this.cinematic.position.set(position.x + ox, position.y, position.z + oz)
+    this.cinematic.target.set(target.x + ox, target.y, target.z + oz)
+    this.cinematic.fov = fov
     this.blend = null
   }
+  /** The whole-tile offset the current cinematic pose was moved by to the player's copy. */
+  private readonly cinematicImage = { x: 0, z: 0 }
   /**
    * Back to following the vehicle. With `blendSeconds` above 0 the view does not cut: it eases
    * from wherever the camera is (position, orientation and field of view) into the live chase
@@ -845,6 +876,7 @@ export class ChaseCamera implements System {
    */
   clearCinematicPose(blendSeconds = 0): void {
     this.cinematic = null; this.previousTarget = null
+    this.cinematicImage.x = this.cinematicImage.z = 0
     const camera = this.game.camera
     this.blend = blendSeconds > 0 ? { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length: blendSeconds, own: null } : null
   }
@@ -866,6 +898,8 @@ export class ChaseCamera implements System {
       this.cinematic.position.x += dx; this.cinematic.position.z += dz
       this.cinematic.target.x += dx; this.cinematic.target.z += dz
       this.cinematic.look.x += dx; this.cinematic.look.z += dz
+      // The pose is now that many tiles from where it was asked: the next one written lands there too.
+      this.cinematicImage.x += dx; this.cinematicImage.z += dz
     }
     if (this.blend) {
       this.blend.from.x += dx; this.blend.from.z += dz
