@@ -24,8 +24,6 @@ import {
   abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, max, min, mix, modelWorldMatrix,
   Fn, If, normalize, positionGeometry, positionView, positionLocal, positionWorld, sin, smoothstep, step, texture, time, uniform, uniformArray, uv, vec2, vec3, vec4, renderGroup, wgslFn,
 } from 'three/tsl'
-// The fragment's colour as the scene fog reads it (hazeCurve).
-import { output as fogInput } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
 import { worldGravity } from '../../../shared/params'
@@ -40,12 +38,12 @@ import {
   waterShoreFade, waterShoreFoam, waterShoreFoamOffset, waterShoreFoamWidth, waterSunPath, waterUnderTirAngle, waterUnderWindowOpacity, waterUnderWindowSoftness,
 } from './params'
 import { clipmapNodes } from './clipmap'
-import { bentGrazing, curveFactor, curveInverseRadius, horizonMeltWidth } from '../curve'
+import { bentGrazing, curveFactor, curveInverseRadius } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
-import { mediumHere, seaUnderAtLensVar, undersideHaze, waterlineProbe } from './drawnSurface'
+import { mediumHere, seaUnderAtLensVar, waterlineProbe } from './drawnSurface'
 import { refractThrough, refractionOn, waterSceneCopy } from './refraction'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
@@ -56,7 +54,7 @@ import { useWaterLighting } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 export { buildBedTexture, type WaterBed } from './bed'
 import { fogLayersOf } from '../weather/fog'
-import { horizonWaterUniform } from '../weather/horizonBlend'
+import { airTo, applyAir } from '../weather/atmosphere'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
 import { enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
@@ -379,104 +377,32 @@ function sightLineMeetsBed(surfaceY: THREE.Node<'float'>, depth: THREE.Node<'flo
   })(surfaceY, depth, baseOpacity, grazing)
 }
 
-/** Share of the scene's aerial haze the water takes at the camera, and the distances it eases over. */
-export const WATER_HAZE = { near: 0.15, from: 300, to: 1600 }
-
-/**
- * Haze over water on its own curve. The weather's sea-level haze is right for land but washes
- * a sea seen from a few tens of metres up into milk, hiding its colour and its swell. The
- * scene's air fog mixes a pixel toward the haze colour by a factor f; mixing that result back
- * toward the unfogged colour by `keep` is the same as applying the haze at f * (1 - keep). So
- * near the camera the water takes only WATER_HAZE.near of it, easing to all of it by
- * WATER_HAZE.to metres and at the horizon, where it takes the full air path. No change
- * while the camera is in the water (the medium there is the fog). Under the weather fog
- * (fogLayersOf), the curve eases only the height haze; fog banks apply in full. With no scene fog (a lab,
- * a test, a world built before Environment) this is exactly the default. It wraps whatever
- * fog node the material is compiled against, so a rebuilt Environment is picked up when its
- * new fog node recompiles the material.
- */
-export function hazeCurve(material: THREE.NodeMaterial, sea: boolean | THREE.Node<'float'> = false, precomputedGrazing?: THREE.Node<'float'>, precomputedViewDist?: THREE.Node<'float'>): void {
+/** Above the surface, use the same air as land. The refraction path applies it to the final
+ * composite. Below the surface, keep the underwater medium and the existing lens transition. */
+export function configureWaterFog(material: THREE.NodeMaterial): void {
   type FogSetup = (this: unknown, builder: { fogNode: unknown }, output: THREE.Node) => THREE.Node
-  const m = material as unknown as { setupFog: FogSetup }
+  const target = material as unknown as { setupFog: FogSetup }
   const base = Object.getPrototypeOf(material).setupFog as FogSetup
-  m.setupFog = function waterFog(builder, output) {
+  target.setupFog = function waterFog(builder, output) {
     if (!builder.fogNode) return base.call(this, builder, output)
-    const viewDist = precomputedViewDist ?? positionView.length()
-    const share = mix(horizonWaterUniform.x, float(1), hermite(viewDist, WATER_HAZE.from, 1 / (WATER_HAZE.to - WATER_HAZE.from)))
-    // The medium this pixel is seen from (drawnSurface.ts): per pixel at the sea's surface.
-    const inWater = mediumHere(cameraInWaterNode, 1)
-    const keep = float(1).sub(share).mul(float(1).sub(inWater))
     const layers = fogLayersOf(airFogOf(builder.fogNode))
-    if (!layers) {
-      const fogged = base.call(this, builder, output)
-      return mix(fogged as THREE.Node<'vec4'>, output as THREE.Node<'vec4'>, keep)
-    }
-    const plain = output as THREE.Node<'vec4'>
-    // At a low eye the tangent is close. Restore the full fog along that ray instead of painting the
-    // sky's horizon colour across the sea at full opacity (#612).
-    const meltWidth = () => horizonMeltWidth(positionWorld, cameraPosition).mul(horizonWaterUniform.w)
-    const evalTangent = () => (typeof sea === 'boolean'
-      ? (sea ? float(1).sub(smoothstep(0, meltWidth(), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
-        .mul(hermite(viewDist, 12, 1 / 68)) : float(0))
-      : Fn(() => {
-        const out = float(0).toVar()
-        If(sea.greaterThan(0.5), () => {
-          out.assign(float(1).sub(smoothstep(0, meltWidth(), abs(precomputedGrazing ?? bentGrazing(positionWorld, cameraPosition))))
-            .mul(hermite(viewDist, 12, 1 / 68)))
-        })
-        return out
-      })())
-    // Fast single-scope path: evaluates air fog + fog banks ONCE and shares them between the
-    // water's eased haze curve and the underwater overlay (saves ~35 KB WGSL and 2x fog work/px).
-    if (layers.evalInScope) {
-      const composeAbove = (seenRgb: N, L: { hazeColor: N; hazeFactor: N; skyHorizonColor: N; bankColor: N; bankFactor: N; hasBanks: boolean }) => {
-        const hazed = mix(seenRgb, L.hazeColor, L.hazeFactor)
-        const eased = mix(hazed, plain.rgb, keep)
-        const tang = evalTangent().toVar()
-        const skyBlend = horizonWaterUniform.z
-        const horizonTarget = mix(L.hazeColor, L.skyHorizonColor, skyBlend)
-        const horizon = mix(eased, mix(seenRgb, horizonTarget, L.hazeFactor), tang)
-        if (!L.hasBanks) return horizon
-        // Ease fog-bank washout on near water so nearby sea stays vivid while coastal/far banks stay natural (#559).
-        const bankScale = float(1).sub(keep.mul(horizonWaterUniform.y))
-        const bankEff = L.bankFactor.mul(bankScale).mul(float(1).sub(tang.mul(skyBlend)))
-        return mix(horizon, L.bankColor, bankEff)
-      }
-      const composer = waterFogComposerOf(builder.fogNode)
-      if (composer) {
-        return composer(plain, composeAbove, layers.evalInScope)
-      }
-      return Fn(() => {
-        const L = layers.evalInScope!()
-        const aboveV = vec4(composeAbove(plain.rgb, L), plain.a).toVar()
-        const res = vec4(aboveV).toVar()
-        const iw = inWater.toVar()
-        If(iw.greaterThan(0.001), () => {
-          const hz = mix(plain.rgb, L.hazeColor, L.hazeFactor)
-          const wholeRgb = L.hasBanks ? mix(hz, L.bankColor, L.bankFactor) : hz
-          res.assign(mix(aboveV, vec4(wholeRgb, plain.a), iw.mul(undersideHaze())))
-        })
-        return res
-      })()
-    }
-    const fogged = base.call(this, builder, output)
-    const whole = vec4(0).toVar()
-    whole.assign(fogged as THREE.Node<'vec4'>)
-    const hazed = mix(fogInput.rgb, layers.hazeColor as THREE.Node<'vec3'>, layers.hazeFactor as THREE.Node<'vec3'>)
-    const eased = mix(hazed, plain.rgb, keep)
-    const horizon = mix(eased, hazed, evalTangent())
-    const above = vec4(mix(horizon, layers.bankColor as THREE.Node<'vec3'>, layers.bankFactor as THREE.Node<'float'>), plain.a)
-    // Seen from under the water near its surface, the underside's haze grows with the water the
-    // sight line crosses (drawnSurface.ts undersideHaze), so it grades instead of reading as a stripe.
-    // Guard undersideHaze behind inWater > 0.001 so 100% of above-water ocean pixels skip it.
+    if (!layers?.airAt) return base.call(this, builder, output)
+    const underwater = waterFogComposerOf(builder.fogNode)
     return Fn(() => {
-      const aboveV = vec4(above).toVar()
-      const res = vec4(aboveV).toVar()
-      const iw = inWater.toVar()
-      If(iw.greaterThan(0.001), () => {
-        res.assign(mix(aboveV, whole, iw.mul(undersideHaze())))
+      const plain = output as THREE.Node<'vec4'>
+      const result = vec4(plain).toVar()
+      If(faceDirection.greaterThan(0), () => {
+        If(waterSceneCopy.lessThan(0.5), () => {
+          result.rgb.assign(applyAir(plain.rgb, airTo(builder.fogNode)))
+        })
+      }).Else(() => {
+        if (underwater && layers?.evalInScope) {
+          result.assign(underwater(plain, seen => applyAir(seen, airTo(builder.fogNode)), layers.evalInScope))
+        } else {
+          result.assign(base.call(this, builder, output) as THREE.Node<'vec4'>)
+        }
       })
-      return res
+      return result
     })()
   }
 }
@@ -717,7 +643,7 @@ fn waterCrestLightF16(
 const FOAM_LIN = new THREE.Color(FOAM)
 const waterBodyLiftedF16 = wgslFn(`
 fn waterBodyLiftedF16(
-  path : f32, isRiver : f32, settle : f32, opticalOn : f32,
+  path : f32, opticalOn : f32,
   shallowCol : vec3<f32>, deepCol : vec3<f32>, bodyRates : vec3<f32>,
   crestN : f32, visual : f32, scatter : f32, foam : f32
 ) -> vec3<f32> {
@@ -726,13 +652,7 @@ fn waterBodyLiftedF16(
   let h1 = t1 * t1 * (3.0h - t1 * 2.0h);
   let t2 = clamp((p - 9.0h) * ${(1 / 21).toFixed(6)}h, 0.0h, 1.0h);
   let h2 = t2 * t2 * (3.0h - t2 * 2.0h);
-  let lagoon = h1 * ${LAGOON_BAND.toFixed(4)}h + h2 * ${(1 - LAGOON_BAND).toFixed(4)}h;
-  var grade = lagoon;
-  if (isRiver > 0.5) {
-    let tr = clamp((p - 0.3h) * ${(1 / 8.7).toFixed(6)}h, 0.0h, 1.0h);
-    let hr = tr * tr * (3.0h - tr * 2.0h);
-    grade = mix(hr, lagoon, f16(settle));
-  }
+  let grade = h1 * ${LAGOON_BAND.toFixed(4)}h + h2 * ${(1 - LAGOON_BAND).toFixed(4)}h;
   let sh = vec3<f16>(shallowCol);
   let dp = vec3<f16>(deepCol);
   var body = dp;
@@ -1461,15 +1381,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const crestN = crest.mul(invAmpTotal).add(crestFar).mul(shoalHere).add(surfFrag.z.mul(1.15)).toVar()
   // What the water itself sends back: the shallow tint where little of it lies along the
   // sight line, the deep colour once the line has crossed about a clarity's worth.
-  // A river is a few metres deep at most: it darkens over its own depths, so its pools read deep.
-  // The sea grades as a lagoon does: the shallow colour holds over the first few metres (with the
-  // bed showing through, from the opacity), eases to a band between the planet's two colours, and
-  // drops to the deep colour past the shelf. Both colours are the planet's own, so a murky world
-  // stays murky. A river keeps its short ramp.
+  // The same shallow-to-deep palette applies wherever this water flows or collects.
   const grazingHere = bentGrazing(p, cameraPosition).toVar()
   const path = waterPath(depth, grazingHere).toVar()
-  const lagoon = hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))
-  const grade = select(uIsRiver, mix(hermite(path, 0.3, 1 / 8.7), lagoon, settle), lagoon)
+  const grade = hermite(path, 1.5, 1 / 7.5).mul(LAGOON_BAND).add(hermite(path, 9, 1 / 21).mul(1 - LAGOON_BAND))
   // Water's optics (issue 442, opticalLook.ts): one switch for the crest light, the body's colour
   // with depth and the bed's colour loss. 0 with water.opticalLook off.
   const opticalOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (waterOpticalLook.value > 0.5 ? 1 : 0))
@@ -1631,7 +1546,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     if (useShaderF16(builder)) {
       enableF16(builder)
       return waterBodyLiftedF16({
-        path, isRiver: waterModeU.y, settle, opticalOn,
+        path, opticalOn,
         shallowCol: shallowColour, deepCol: deepColour, bodyRates,
         crestN, visual, scatter, foam,
       })
@@ -1688,7 +1603,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   material.colorNode = Fn(() => {
     // Anchor shared wave/foam/grazing/lighting/lens-medium vars at top-level flow before any
     // faceDirection branch so colorNode, opacityNode, normalNode, roughnessNode, emissiveNode,
-    // hazeCurve, and refractThrough reuse ONE evaluation instead of re-emitting them in every If().
+    // water fog, and refractThrough reuse ONE evaluation instead of re-emitting them in every If().
     const anchor = near
       .add(toShore)
       .add(fpGone)
@@ -1854,7 +1769,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // all ambient and reflected light there and leave the top exactly as it is.
   material.aoNode = select(faceDirection.greaterThan(0), float(1), float(0.1))
 
-  hazeCurve(material, waterModeU.x, grazingHere, dist)
+  configureWaterFog(material)
   // From Medium up, what lies under the surface wobbles with it (refraction.ts).
   // Colour lost with depth (issue 442, opticalLook.ts): what each channel of the bed loses beyond the
   // shipped, even attenuation. The channel the deep water is strongest in loses nothing more.
