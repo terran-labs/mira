@@ -18,6 +18,7 @@
  */
 import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
+import { cameraInLavaNode } from '../water/daylight'
 import { scatteredWater } from '../water/underwater'
 import { BackSide, BoxGeometry, LessEqualDepth, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera, type Node, type WebGPURenderer } from 'three/webgpu'
 import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three/webgpu'
@@ -62,8 +63,9 @@ const WATER_INDEX = 1.333
 /** Snell's window, as the height of a sight line in the water: total internal reflection below the first, the full sky above the second (the sharp edge is cos 48.6 degrees, 0.661). */
 const SNELL_EDGE_LO = 0.62
 const SNELL_EDGE_HI = 0.7
-/** How far the waves tip a sight line through the window (radians, about). */
+/** How far the waves tip a sight line through the window (radians, about), and how much more per metre down (scattering). */
 const UNDER_WOBBLE = 0.008
+const UNDER_WOBBLE_DEPTH = 0.0006
 /** The sun's patch from under water: its angular width just under the surface (radians), how much wider per metre down, and its peak as a multiple of the sun's disc light. */
 const UNDER_SUN_WIDTH = 0.045
 const UNDER_SUN_SPREAD = 0.004
@@ -1296,20 +1298,26 @@ export class AlienSkyMesh extends Mesh {
       // Optics that exist only in air (the sun's disc and corona, ice halos and sundogs, a moon's
       // aureole): gone where this pixel looks out of water. 1 in air.
       const airOnly = skyLiquidMode > 0 ? float(1).sub(smoothstep(0.25, 0.75, medium)).toVar() as N : float(1)
-      if (skyLiquidMode > 0) If(medium.greaterThan(0.5).and(direction.y.greaterThan(SNELL_EDGE_LO)), () => {
+      // Under lava there is no window: molten rock is opaque to the sky (its 24 m of visibility is
+      // for what glows inside it), so nothing of the sky is drawn there at all.
+      const inLava = skyLiquidMode > 0 ? (cameraInLavaNode as N).greaterThan(0.5) : float(0).greaterThan(1)
+      if (skyLiquidMode > 0) If(medium.greaterThan(0.5).and(direction.y.greaterThan(SNELL_EDGE_LO)).and(inLava.not()), () => {
         const sinW = sqrt(max(float(1).sub(direction.y.mul(direction.y)), 0)).toVar() as N
         const sinA = min(sinW.mul(WATER_INDEX), 1).toVar() as N
         const across = direction.xz.div(max(sinW, 1e-4)).mul(sinA)
-        // The surface's slopes tip each sight line a little, on the water's own clock.
+        // The surface's slopes tip each sight line a little, on the water's own clock, and the deeper
+        // the camera the more the water's forward scattering smears it: a moon or a planet shimmers
+        // and loses its hard edge with depth.
         const t = seaNoiseTime as N
+        const depthHere = (this.underwaterShaftState.x as N).sub(cameraPosition.y).clamp(0, 60)
         const wob = vec2(
           sin(t.mul(1.7).add(direction.x.mul(23.0)).add(direction.z.mul(9.0))).add(sin(t.mul(2.9).add(direction.z.mul(31.0))).mul(0.5)),
           sin(t.mul(1.3).add(direction.z.mul(19.0)).sub(direction.x.mul(11.0))).add(sin(t.mul(2.3).add(direction.x.mul(29.0))).mul(0.5)),
-        ).mul(UNDER_WOBBLE)
+        ).mul(depthHere.mul(UNDER_WOBBLE_DEPTH).add(UNDER_WOBBLE))
         direction.assign(normalize(vec3(across.x.add(wob.x), sqrt(max(float(1).sub(sinA.mul(sinA)), 0)), across.y.add(wob.y))))
       })
       const skyNeed = skyLiquidMode > 0
-        ? medium.lessThan(0.999).or(viewDir.y.greaterThan(SNELL_EDGE_LO)).toVar()
+        ? medium.lessThan(0.999).or(viewDir.y.greaterThan(SNELL_EDGE_LO).and(inLava.not())).toVar()
         : float(1).greaterThan(0)
       const cosTheta = float(0.0).toVar() as N
       const grade = float(0.0).toVar() as N
@@ -1946,7 +1954,7 @@ export class AlienSkyMesh extends Mesh {
           // by the waves and by Fresnel loss near it. Outside it nothing of the sky comes through.
           If(viewDir.y.greaterThan(SNELL_EDGE_LO), () => {
             const snellH = hermite(viewDir.y, SNELL_EDGE_LO, 1 / (SNELL_EDGE_HI - SNELL_EDGE_LO))
-            transmission.assign(exp(distSurf.mul(this.waterLoss).negate()).mul(snellH))
+            transmission.assign(exp(distSurf.mul(this.waterLoss).negate()).mul(snellH).mul(select(inLava, float(0), float(1))))
           })
         })
         const shafts = float(0).toVar()
@@ -1958,7 +1966,7 @@ export class AlienSkyMesh extends Mesh {
         // deeper the camera (scattering in the water), wobbling with the waves, and losing light
         // along its whole path down. Only in water, only by day.
         const sunPatch = vec3(0).toVar() as N
-        if (skyLiquidMode === 2) If(sunDir.y.greaterThan(0).and(viewDir.y.greaterThan(SNELL_EDGE_LO)).and(this.underwaterSun.greaterThan(0)), () => {
+        if (skyLiquidMode === 2) If(sunDir.y.greaterThan(0).and(viewDir.y.greaterThan(SNELL_EDGE_LO)).and(this.underwaterSun.greaterThan(0)).and(inLava.not()), () => {
           const sinSa = sqrt(max(float(1).sub(sunDir.y.mul(sunDir.y)), 0)).toVar() as N
           // The sun's line in the water, bent toward the zenith: its height sets the light's path down.
           const sinSw = sinSa.div(WATER_INDEX).toVar() as N
