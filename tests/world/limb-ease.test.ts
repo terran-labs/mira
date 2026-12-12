@@ -1,8 +1,9 @@
 // #607: the planet's outline from above. The ease must never touch the ground a player is on or near,
 // must be exactly 0 below its derived floor, and must not pop as the camera climbs.
-import { describe, expect, it } from 'vitest'
-import { easedHeight, grazingSine, limbAngle, limbEase, limbEaseFloor, limbWeight, type LimbEaseInput } from '../../src/world/terrain/limbEase'
-import { planetRadius } from '../../src/world/curve'
+import { Vector3 } from 'three/webgpu'
+import { afterEach, describe, expect, it } from 'vitest'
+import { easedHeight, limbAngle, limbEase, limbEaseFloor, limbWeight, type LimbEaseInput } from '../../src/world/terrain/limbEase'
+import { curveOffsetAt, limbDrop, planetRadius, setLimbEase } from '../../src/world/curve'
 
 // A 2,048 m tile at the default roundness, with tall relief: the case the #607 desert rim showed.
 const R = planetRadius(2048) / 0.75
@@ -64,40 +65,41 @@ describe('limb ease (#607)', () => {
     expect(easedHeight(1e-6, 1)).toBeCloseTo(0, 9)
   })
 
-  describe('grazing band', () => {
-    const graze = (height: number, reachDegrees = 45) => at(height, { mode: 1, reachDegrees })
+  describe('the shared bend (curve.ts)', () => {
+    const bend = new Vector3(0, 0, 1 / R)
+    afterEach(() => setLimbEase(0, 0, 1))
 
-    it('measures the camera over the point\'s own horizon: 1 below it, 0 at the limb, negative past it', () => {
-      expect(grazingSine(R, 2000, 0)).toBeCloseTo(1, 9)
-      expect(grazingSine(R, 2000, limbAngle(R, 2000))).toBeCloseTo(0, 9)
-      expect(grazingSine(R, 2000, limbAngle(R, 2000) + 0.1)).toBeLessThan(0)
+    it('draws nothing differently while the ease is off', () => {
+      setLimbEase(0, 0, 1)
+      expect(limbDrop(bend, 900, 120, 0)).toBe(0)
+      const a = curveOffsetAt(bend, 900, 120, 0, { x: 0, y: 0, z: 0 })
+      setLimbEase(0, 0.5, 1.2)
+      const b = curveOffsetAt(bend, 900, 120, 0, { x: 0, y: 0, z: 0 })
+      expect(b).toEqual(a)
     })
 
-    it('is exactly 0 on the ground and below the derived floor, as the angle band is', () => {
-      const floor = limbEaseFloor(R, 1024, 230)
-      for (const h of [0, 10, 100, floor]) expect(graze(h).gain).toBe(0)
-    })
-
-    it('never touches land seen from straight above, at any height', () => {
-      for (const h of [300, 700, 2000, 4000, 8000]) {
-        const e = graze(h)
-        for (const d of [0, 50, 100]) expect(limbWeight(e, d / R)).toBe(0)
+    it('lowers a point by y * w at its own place, and nothing at or below the sphere', () => {
+      const e = at(4000)
+      setLimbEase(e.gain, e.from, e.to)
+      for (const d of [300, 700, 900]) {
+        const w = limbWeight(e, d / R)
+        expect(limbDrop(bend, d, 120, 0)).toBeCloseTo(120 * w, 9)
+        expect(limbDrop(bend, d, 0, 0)).toBe(0)
+        expect(limbDrop(bend, d, -30, 0)).toBe(0)
       }
     })
 
-    it('is full where the camera grazes the horizon and past the limb', () => {
-      const e = graze(8000)
-      expect(limbWeight(e, limbAngle(R, 8000))).toBeCloseTo(1, 6)
-      expect(limbWeight(e, limbAngle(R, 8000) + 0.2)).toBeCloseTo(1, 6)
-    })
-
-    it('is continuous in altitude for every vertex', () => {
-      let last = graze(0)
-      for (let h = 1; h <= 9000; h += 1) {
-        const e = graze(h)
-        for (const d of [300, 500, 752, 900, 1024]) expect(Math.abs(limbWeight(e, d / R) - limbWeight(last, d / R))).toBeLessThan(0.02)
-        last = e
-      }
+    it('keeps a structure on the land: ground and a point above it are scaled alike', () => {
+      const e = at(4000)
+      setLimbEase(e.gain, e.from, e.to)
+      const d = 900, ground = 200, top = 220
+      const g = curveOffsetAt(bend, d, ground, 0, { x: 0, y: 0, z: 0 })
+      const s = curveOffsetAt(bend, d, top, 0, { x: 0, y: 0, z: 0 })
+      // The drawn height above the drawn ground is the flat gap scaled by (1 - w): the structure sits on the land.
+      const w = limbWeight(e, d / R)
+      const drawnGround = { x: d + g.x, y: ground + g.y }, drawnTop = { x: d + s.x, y: top + s.y }
+      const gap = Math.hypot(drawnTop.x - drawnGround.x, drawnTop.y - drawnGround.y)
+      expect(gap).toBeCloseTo((top - ground) * (1 - w), 6)
     })
   })
 })

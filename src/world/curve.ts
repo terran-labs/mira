@@ -31,7 +31,7 @@
  */
 import { InstancedBufferAttribute, Matrix4, StreamDrawUsage, Vector3, Vector4, type BufferGeometry, type Material, type Object3D } from 'three/webgpu'
 import { rigidCurve } from '../../shared/previewParams'
-import { Fn, If, attribute, cameraViewMatrix, cos, float, inverseSqrt, max, modelWorldMatrix, positionLocal, referenceAttribute, renderGroup, select, sin, sqrt, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraViewMatrix, cos, float, inverseSqrt, max, modelWorldMatrix, positionLocal, referenceAttribute, renderGroup, select, sin, smoothstep, sqrt, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../shared/params'
 
 /**
@@ -145,6 +145,33 @@ export function viewFloor(cameraY: number, lowest = worldLowest): number {
 let cachedR = Infinity
 let cachedInvR = 0
 let cachedFinite = false
+
+/**
+ * The planet's outline from above (#607; the rule and its derived floor are in
+ * terrain/limbEase.ts). Near the limb, seen from high up, everything that stands above the sphere
+ * is drawn lowered toward it by the same share at the same place: a point at height y and angle t
+ * round the planet is drawn at y * (1 - w(t)). The land, a structure on it, rocks, plants and a
+ * lake's surface at that place are all scaled alike, so they keep meeting. A rigid object (a
+ * vehicle) is lowered as a whole by its pivot's share and keeps its shape. Drawn positions only:
+ * physics and every queried height are the flat world's. With gain 0 (any camera below the floor,
+ * and production) nothing is computed and the bend is exactly the shipped one.
+ * The clipmap's update sets it each frame (setLimbEase).
+ */
+const limbState = new Vector3(0, 0, 1)
+/** (gain, angle where the ease begins, angle where it is full), radians round the planet. */
+export const limbEaseUniform = uniform(new Vector3(0, 0, 1)).setGroup(renderGroup).onRenderUpdate(() => limbState)
+export function setLimbEase(gain: number, from: number, to: number): void {
+  limbState.set(gain > 0 ? gain : 0, from, to > from ? to : from + 1e-3)
+}
+/** How far below its height a flat point (x, y, z) is drawn by the outline ease, metres; 0 below the sphere. */
+export function limbDrop(bend: Vector3, x: number, y: number, z: number): number {
+  const gain = limbState.x
+  if (!(gain > 0) || !(y > 0) || !(bend.z > 0)) return 0
+  const dx = x - bend.x, dz = z - bend.y
+  const t = Math.sqrt(dx * dx + dz * dz) * bend.z
+  const s = Math.min(1, Math.max(0, (t - limbState.y) / (limbState.z - limbState.y)))
+  return y * gain * s * s * (3 - 2 * s)
+}
 
 /** Call once per frame before rendering, with the camera's world position. */
 export function updateCurve(cameraPosition: Vector3, size: number): void {
@@ -268,12 +295,13 @@ export function curveOffsetAt(bend: Vector3, x: number, y: number, z: number, ou
   const dz = z - bend.y
   const d = Math.sqrt(dx * dx + dz * dz)
   if (d < 1e-6) { out.x = 0; out.y = 0; out.z = 0; return out }
+  const drop = limbDrop(bend, x, y, z)
   const t = Math.min(d * invR, Math.PI)
-  const r = 1 / invR + y
+  const r = 1 / invR + y - drop
   const k = r * Math.sin(t) / d - 1
   out.x = dx * k
   out.z = dz * k
-  out.y = r * (Math.cos(t) - 1)
+  out.y = r * (Math.cos(t) - 1) - drop
   return out
 }
 
@@ -383,9 +411,11 @@ export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): M
   rotatedPivot.copy(pivot).applyMatrix4(out)
   // Reuse d, s, c, k instead of calling curveOffsetAt (which recomputed sqrt, sin, cos).
   if (d >= 1e-6) {
-    const r = 1 / invR + pivot.y
+    // The outline ease lowers a rigid object as a whole by its pivot's share.
+    const drop = limbDrop(bend, pivot.x, pivot.y, pivot.z)
+    const r = 1 / invR + pivot.y - drop
     const ok = r * s * invD - 1
-    offsetPivot.set(dx * ok, r * k, dz * ok)
+    offsetPivot.set(dx * ok, r * k - drop, dz * ok)
   } else {
     offsetPivot.set(0, 0, 0)
   }
@@ -396,7 +426,10 @@ const rotatedPivot = new Vector3(), offsetPivot = new Vector3()
 
 const attachmentMatrix = new Matrix4()
 
-/** Flat coordinates whose spherical projection meets a rigid attachment, for a world-space cord. */
+/**
+ * Flat coordinates whose spherical projection meets a rigid attachment, for a world-space cord.
+ * It does not undo the outline ease: cords join vehicles near the camera, where that ease is 0.
+ */
 export function curveAttachment(pivot: Vector3, point: Vector3): Vector3 {
   if (!rigidCurve.value || !state.z) return point
   point.applyMatrix4(rigidCurveMatrix(state, pivot, attachmentMatrix))
@@ -452,6 +485,14 @@ export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previ
       const center = vec3(wp).toVar()
       // Guard pivot evaluation so instanced meshes skip modelWorldMatrix * instanceCenter when rigidCurve is off.
       If(enabled, () => { center.assign(vec3(pivot ?? root.xyz)) })
+      // The outline ease (#607): lower the point and its anchor alike, bend, then report the drop.
+      const drop = float(0).toVar()
+      If(limbEaseUniform.x.greaterThan(0).and(center.y.greaterThan(0)), () => {
+        const angle = vec2(center.x, center.z).sub(bend.xy).length().mul(invR)
+        drop.assign(center.y.mul(smoothstep(limbEaseUniform.y, limbEaseUniform.z, angle)).mul(limbEaseUniform.x))
+        center.assign(center.sub(vec3(0, drop, 0)))
+        wp.assign(wp.sub(vec3(0, drop, 0)))
+      })
       const delta = vec2(center.x, center.z).sub(bend.xy).toVar()
       const d2 = delta.dot(delta).toVar()
       const t2 = d2.mul(invR.mul(invR)).toVar()
@@ -492,6 +533,7 @@ export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previ
           out.addAssign(vec3(axis.x.mul(radialChange), dy, axis.y.mul(radialChange)))
         })
       })
+      out.assign(out.sub(vec3(0, drop, 0)))
     })
     return out
   })()

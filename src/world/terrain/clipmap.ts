@@ -1,9 +1,9 @@
 import * as T from 'three/webgpu'
 import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxStep } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
-import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO, terrainLimbEase, terrainLimbEaseMode, terrainLimbEaseReach, terrainLimbEaseStart } from '../../../shared/previewParams'
-import { curveFactor } from '../curve'
-import { easedHeight, limbEase, limbWeight, type LimbEase } from './limbEase'
+import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO, terrainLimbEase, terrainLimbEaseStart } from '../../../shared/previewParams'
+import { curveFactor, setLimbEase } from '../curve'
+import { limbEase, type LimbEase } from './limbEase'
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
 import { bicubicElevation } from './bicubic'
@@ -63,7 +63,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     if (mesh.position.x !== x || mesh.position.z !== z) mesh.position.set(x, 0, z)
   }
   let lastCell = -1, lastSpacing = -1, finest = data.cell
-  const limb: LimbEase = { gain: 0, from: 0, to: 0, mode: 0, height: 0, radius: 0, sinReach: 1 }
+  const limb: LimbEase = { gain: 0, from: 0, to: 0 }
   const updateLod = (camera: T.Vector3) => {
     const cx = camera.x, cz = camera.z
     field.eye.value.set(cx, cz)
@@ -86,16 +86,14 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.finest.value = finest
     field.microGain.value = finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0
     // The planet's outline from above (#607): 0 below the derived floor, so the ground is untouched.
+    // This is the flat world's triangle (ground effects and cords query it); the bend draws the ease.
     const invR = curveFactor()
     limbEase({
       radius: invR > 0 ? 1 / invR : Infinity, height: camera.y, halfTile: data.size * 0.5,
       relief: field.relief, strength: Number(terrainLimbEase.value), startDegrees: Number(terrainLimbEaseStart.value),
-      mode: Number(terrainLimbEaseMode.value), reachDegrees: Number(terrainLimbEaseReach.value),
     }, limb)
-    field.limbGain.value = limb.gain
-    field.limbBand.value.set(limb.from, limb.to)
-    field.limbInvR.value = invR
-    field.limbGraze.value.set(limb.mode, limb.height, limb.sinReach)
+    // curve.ts draws everything standing on the land with it, and this clipmap's normals follow.
+    setLimbEase(limb.gain, limb.from, limb.to)
     field.sea.value = seaLevel()
     field.setCavity(terrainCavityAO.value > 0.5)
     group.userData.radius = radius
@@ -189,7 +187,6 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
         }
       }
     }
-    if (limb.gain > 0) y = easedHeight(y, limbWeight(limb, Math.hypot(out.x - eye.x, out.z - eye.y) * field.limbInvR.value))
     out.y = y
   }
   const triHeight = (

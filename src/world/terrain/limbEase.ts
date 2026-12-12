@@ -33,12 +33,9 @@
  *  - No pop. The gate is a smoothstep in L(h), the band follows L(h), and the vertex weight is a
  *    smoothstep in t: all continuous in the camera's height and independent of where it looks.
  *
- * Pure maths, no renderer imports; clipmapField.ts applies it per vertex and clipmap.ts sets it once a
- * frame. tests/world/limb-ease.test.ts holds the rules above.
- *
- * Two ways to set the band, under comparison on #607: a fixed angle before the limb
- * (terrain.limbEaseStart), or the grazing angle at the vertex (terrain.limbEaseMode 1,
- * terrain.limbEaseReach). One of them will be deleted once the frames decide.
+ * Pure maths, no renderer imports. clipmap.ts works it out once a frame and hands it to curve.ts,
+ * whose shared bend draws every world object with it (setLimbEase); clipmapField.ts eases the land's
+ * normal to match. Drawn positions only. tests/world/limb-ease.test.ts holds the rules above.
  */
 
 /** Hermite smoothstep, 0 at or below `lo`, 1 at or above `hi`. */
@@ -65,12 +62,8 @@ export interface LimbEaseInput {
   relief: number
   /** terrain.limbEase: 0 off, 1 the land lies on the sphere at the limb. */
   strength: number
-  /** terrain.limbEaseStart, degrees before the limb at which the ease begins (mode 0). */
+  /** terrain.limbEaseStart, degrees before the limb at which the ease begins. */
   startDegrees: number
-  /** terrain.limbEaseMode: 0 a fixed angle before the limb, 1 by grazing angle (see limbWeight). */
-  mode?: number
-  /** terrain.limbEaseReach, the grazing angle (degrees) at and above which nothing is eased (mode 1). */
-  reachDegrees?: number
 }
 
 export interface LimbEase {
@@ -79,13 +72,6 @@ export interface LimbEase {
   /** Angle round the planet (radians) at which a vertex's ease begins, and where it is full. */
   from: number
   to: number
-  /** 1 when the band is by grazing angle. */
-  mode: number
-  /** The camera's height over the sphere and the drawn radius, for the grazing angle (mode 1). */
-  height: number
-  radius: number
-  /** Sine of the reach: a vertex seen at this grazing angle or more is not eased (mode 1). */
-  sinReach: number
 }
 
 /** The altitude (metres over the sphere) below which the ease is exactly 0. */
@@ -100,15 +86,11 @@ export function limbEaseFloor(radius: number, halfTile: number, relief: number):
 }
 
 /** This frame's ease, from the camera's height. Allocation free when `out` is passed. */
-export function limbEase(input: LimbEaseInput, out: LimbEase = { gain: 0, from: 0, to: 0, mode: 0, height: 0, radius: 0, sinReach: 1 }): LimbEase {
+export function limbEase(input: LimbEaseInput, out: LimbEase = { gain: 0, from: 0, to: 0 }): LimbEase {
   const { radius, height, halfTile, relief, strength, startDegrees } = input
   out.gain = 0
   out.from = 0
   out.to = 0
-  out.mode = input.mode === 1 ? 1 : 0
-  out.height = Math.max(0, height)
-  out.radius = radius
-  out.sinReach = Math.sin((Math.min(89, Math.max(1, input.reachDegrees ?? 45)) * Math.PI) / 180)
   if (!(strength > 0) || !(radius > 0) || !Number.isFinite(radius) || !(halfTile > 0)) return out
   const edge = halfTile / radius
   const over = limbAngle(radius, Math.max(0, relief))
@@ -123,26 +105,9 @@ export function limbEase(input: LimbEaseInput, out: LimbEase = { gain: 0, from: 
   return out
 }
 
-/**
- * The sine of the grazing angle at a point on the sphere `t` radians round from the camera's ground
- * point, seen from `height` over the sphere: the camera's elevation over that point's own horizon.
- * 1 straight below the camera, 0 at the limb, negative beyond it.
- */
-export function grazingSine(radius: number, height: number, t: number): number {
-  const c = radius + height, cos = Math.cos(t)
-  const dist = Math.sqrt(Math.max(1e-6, radius * radius + c * c - 2 * radius * c * cos))
-  return (c * cos - radius) / dist
-}
-
-/**
- * A vertex's ease at the angle `t` round the planet: what the shader computes.
- * Mode 0: 0 at `from`, full at the limb. Mode 1: full where the camera grazes the point's horizon
- * (or the point is past the limb), 0 where it is seen at `reach` or steeper. A crag reads as part
- * of the outline because it is seen in profile, and that is the grazing angle at any height (#607).
- */
+/** A vertex's ease at the angle `t` round the planet: what curve.ts computes. */
 export function limbWeight(ease: LimbEase, t: number): number {
   if (!(ease.gain > 0)) return 0
-  if (ease.mode === 1) return ease.gain * (1 - smoothstep(0, ease.sinReach, grazingSine(ease.radius, ease.height, t)))
   return ease.gain * smoothstep(ease.from, ease.to, t)
 }
 

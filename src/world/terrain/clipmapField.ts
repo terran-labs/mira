@@ -5,6 +5,7 @@ import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
+import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 
@@ -110,14 +111,6 @@ export class ClipmapField {
   readonly sea = uniform(0)
   readonly profile = uniform(new T.Vector4())
   readonly harmonics = uniform(new T.Vector2())
-  /** The outline ease (#607, limbEase.ts), set once a frame by the clipmap update: 0 skips it. */
-  readonly limbGain = uniform(0).setGroup(renderGroup)
-  /** Angles round the planet (radians) where a vertex's ease begins and is full. */
-  readonly limbBand = uniform(new T.Vector2(0, 1)).setGroup(renderGroup)
-  /** 1 / the drawn sphere's radius (curve.ts), 0 when flat. */
-  readonly limbInvR = uniform(0).setGroup(renderGroup)
-  /** Grazing band: (mode, the camera's height over the sphere, sine of the reach). Mode 0 uses limbBand. */
-  readonly limbGraze = uniform(new T.Vector3(0, 0, 1)).setGroup(renderGroup)
   /** The world's highest relief over the sphere, metres, from the last update: the ease's floor needs it. */
   relief = 0
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
@@ -294,38 +287,20 @@ export class ClipmapField {
     const nB = unpackNormal(unpackBits(b)).toVar()
     const nC = unpackNormal(unpackBits(c)).toVar()
     const baseNormal = interpolateTri(nCorner, nB, nC).toVar()
-    // The planet's outline from above (#607, limbEase.ts): a vertex near the limb, seen from high up,
-    // is drawn eased toward the sphere (y 0). Uniform branch: at gain 0 (any camera below the derived
-    // floor, and production) the height and normal are exactly the shipped ones.
+    // The planet's outline from above (#607): curve.ts draws what stands above the sphere lowered
+    // near the limb by y * (1 - w). A height scaled by (1 - w) has its slope scaled the same, so the
+    // normal follows; eased in over the first 2 m above the sphere so the kink at y 0 does not light
+    // as a seam. Uniform branch: at gain 0 (below the derived floor, and production) the normal is the
+    // shipped one.
     const raw = elevation.add(micro.x).toVar()
-    const limb = Fn(() => {
-      const w = float(0).toVar()
-      If(this.limbGain.greaterThan(0), () => {
-        const t = clampedWorld.sub(this.eye).length().mul(this.limbInvR).toVar()
-        If(this.limbGraze.x.greaterThan(0.5), () => {
-          // The camera's elevation over this point's own horizon on the drawn sphere (limbEase.ts grazingSine).
-          const r = float(1).div(this.limbInvR).toVar()
-          const c = r.add(this.limbGraze.y).toVar()
-          const cosT = t.cos().toVar()
-          const dist = r.mul(r).add(c.mul(c)).sub(r.mul(c).mul(cosT).mul(2)).max(1e-6).sqrt()
-          const sinGraze = c.mul(cosT).sub(r).div(dist)
-          w.assign(float(1).sub(smoothstep(0, this.limbGraze.z, sinGraze)).mul(this.limbGain))
-        }).Else(() => {
-          w.assign(smoothstep(this.limbBand.x, this.limbBand.y, t).mul(this.limbGain))
-        })
-      })
-      return w
-    })().toVar()
-    // Only what stands above the sphere is eased; at 0 the two sides meet, so nothing jumps.
-    const height = raw.sub(raw.max(0).mul(limb))
     const shaded = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVar()
     const normal = Fn(() => {
       const n = shaded.toVar()
-      If(limb.greaterThan(0), () => {
-        // A height scaled by (1 - w) has its slope scaled the same; eased in over the first 2 m above
-        // the sphere so the kink at y 0 does not light as a seam.
-        const s = float(1).sub(limb.mul(smoothstep(0, 2, raw))).toVar()
-        n.assign(vec3(shaded.x.mul(s), shaded.y, shaded.z.mul(s)).normalize())
+      If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)), () => {
+        const t = clampedWorld.sub(this.eye).length().mul(curveInverseRadius)
+        const w = smoothstep(limbEaseUniform.y, limbEaseUniform.z, t).mul(limbEaseUniform.x)
+        const k = float(1).sub(w.mul(smoothstep(0, 2, raw))).toVar()
+        n.assign(vec3(shaded.x.mul(k), shaded.y, shaded.z.mul(k)).normalize())
       })
       return n
     })().toVarying('vClipNormal')
@@ -351,7 +326,7 @@ export class ClipmapField {
     // vClipNormal, and vClipAttrs all reuse one evaluation instead of re-fetching the atlas.
     const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
     return {
-      position: vec3(local.x, fetchAnchor.add(height), local.y),
+      position: vec3(local.x, fetchAnchor.add(raw), local.y),
       volcanic: clipAttrs.x,
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,

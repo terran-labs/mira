@@ -81,7 +81,8 @@ export const microDisplacementScale = defineParam<number>({
 /**
  * Issue 607. From high over a small planet, the land near the limb is drawn eased toward the
  * sphere, so the outline meets the sky's smooth ground instead of a ring of crags standing proud of
- * it (src/world/terrain/limbEase.ts). Drawn only: physics is untouched. Exactly 0 below an altitude
+ * it (src/world/terrain/limbEase.ts), and everything standing on the land with it (curve.ts). Drawn only:
+ * physics is untouched. Exactly 0 below an altitude
  * derived from the tile, the radius and the highest relief, so nothing changes on or near the ground.
  * In beta for the owner's look; production keeps the shipped outline.
  */
@@ -89,20 +90,10 @@ export const terrainLimbEase = defineParam<number>({
   id: 'terrain.limbEase', label: 'Planet outline: ease land at the limb', group: 'Terrain', scope: 'client',
   default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
 })
-/** How far before the limb (degrees round the planet) the ease begins. */
+/** How far before the limb (degrees round the planet) the ease begins. 60 cleared Desert 2's crag ring in the #607 sweep (25, 45 and a grazing band did not). */
 export const terrainLimbEaseStart = defineParam<number>({
   id: 'terrain.limbEaseStart', label: 'Planet outline: ease starts this far before the limb (degrees)', group: 'Terrain', scope: 'client',
-  default: 25, min: 2, max: 60, step: 1,
-})
-/** 0: the band is a fixed angle before the limb (terrain.limbEaseStart). 1: by grazing angle (terrain.limbEaseReach). */
-export const terrainLimbEaseMode = defineParam<number>({
-  id: 'terrain.limbEaseMode', label: 'Planet outline: band by grazing angle (1) or angle before the limb (0)', group: 'Terrain', scope: 'client',
-  default: 0, min: 0, max: 1, step: 1,
-})
-/** Grazing band: land seen at this angle over its own horizon, or steeper, is not eased (degrees). */
-export const terrainLimbEaseReach = defineParam<number>({
-  id: 'terrain.limbEaseReach', label: 'Planet outline: grazing angle above which land is not eased (degrees)', group: 'Terrain', scope: 'client',
-  default: 45, min: 5, max: 80, step: 1,
+  default: 60, min: 2, max: 80, step: 1,
 })
 
 export const rigidCurve = defineParam<number>({
