@@ -143,11 +143,21 @@ export const skyLimbShafts = defineParam<number>({
 /**
  * sky.shaftSkyFloor: the sky light that stays inside a shaft's shadow, a share of the sun there (#556).
  * Without it the blue sky behind bright cloud at a low sun went grey; 0.38 is the value ported from the
- * unshipped fix and lifts about 40 percent of that grey. The owner raises it to taste. A client setting: it is a look.
+ * unshipped fix and lifts about 40 percent of that grey. A beta preview (the verifier, #556: it changes the
+ * look at every sun height): production 0 is the shafts exactly as shipped. A client setting: it is a look.
  */
 export const skyShaftSkyFloor = defineParam<number>({
   id: 'sky.shaftSkyFloor', label: 'Sky light kept inside cloud and mountain shadows (preview)',
-  group: 'Sky', scope: 'client', default: 0.38, min: 0, max: 1, step: 0.01,
+  group: 'Sky', scope: 'client', default: 0, betaDefault: 0.38, min: 0, max: 1, step: 0.01,
+})
+/**
+ * sky.shaftCloudShade: the most of the sun a cloud takes from the air in its shadow (#556). Production 0.7
+ * is the shafts as shipped; the beta's 0.45, ported with the sky floor, keeps the sky behind cloud from
+ * going grey. A client setting: it is a look.
+ */
+export const skyShaftCloudShade = defineParam<number>({
+  id: 'sky.shaftCloudShade', label: 'How deep cloud shadows are in the air (preview)',
+  group: 'Sky', scope: 'client', default: 0.7, betaDefault: 0.45, min: 0, max: 1, step: 0.01,
 })
 /**
  * sky.spaceSun: the sun sharpens as the air thins with height: a harder disc, a tighter corona,

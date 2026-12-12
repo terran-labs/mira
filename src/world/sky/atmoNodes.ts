@@ -126,13 +126,17 @@ const lutNode: N = texture(lutTexture)
 export const SHAFT_SOFT = 18, SHAFT_STEP_SOFT = 0.3
 /** Weather cover between which a cloud goes from letting the sun through to its full shade. */
 export const SHAFT_CLOUD_FROM = 0.5, SHAFT_CLOUD_TO = 0.85
-/** The most a cloud takes of a step's sun: its shade is never black, light comes round it (#556). */
+/**
+ * The most a cloud takes of a step's sun: its shade is never black, light comes round it. The beta value of
+ * sky.shaftCloudShade (#556, ported from d6344b780); production keeps 0.7 until the owner signs off.
+ */
 export const SHAFT_CLOUD_MOST = 0.45
 /**
  * The sky light scattered more than once that stays inside a shaft's shadow, a share of the step's sun
  * (#556, ported from pico/sky-fog-556 d6344b780): without it the day's blue sky behind bright cloud was
- * crushed to grey and near black (Alpine 373048, sun 10 degrees up; frames on #556). The default of
+ * crushed to grey and near black (Alpine 373048, sun 10 degrees up; frames on #556). The beta value of
  * sky.shaftSkyFloor, which the owner can raise live: at this value the grey is about 40 percent lifted.
+ * Production keeps 0 (no floor, the shafts as shipped) until the owner signs off.
  */
 export const SHAFT_SKY_FLOOR = 0.38
 /** A cloud's shade is looked for no further than this toward a low sun, metres along the ground. */
@@ -146,9 +150,10 @@ export function shaftLand(height: number, ceiling: number, soft: number): number
   return ramp(ceiling - s, ceiling + s, height)
 }
 /** Share of the sun a cloud of weather cover `cover` lets through, under a sky whose cloud setting is `amount` (0 to 1). */
-export function shaftCloud(cover: number, amount: number): number {
+export function shaftCloud(cover: number, amount: number, most = SHAFT_CLOUD_MOST): number {
   if (!Number.isFinite(cover + amount)) return 1
-  return 1 - SHAFT_CLOUD_MOST * Math.min(1, Math.max(0, amount)) * ramp(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover)
+  const m = Math.min(1, Math.max(0, Number.isFinite(most) ? most : SHAFT_CLOUD_MOST))
+  return 1 - m * Math.min(1, Math.max(0, amount)) * ramp(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover)
 }
 /** A step's sun after the shade, at `strength` (sky.limbShafts): between the step's own sun and none of it. */
 export function shaftSun(stepSun: number, land: number, cloud: number, strength: number, skyFloor = SHAFT_SKY_FLOOR): number {
@@ -172,8 +177,8 @@ export function shaftTile(px: number, py: number, pz: number, radius: number): {
   return { x: px * k, z: pz * k }
 }
 
-/** What the sky's shader reads for the shafts, written by Environment each frame. `strength` 0 skips all of it. `crisp` is the space sun's share (spaceSunCrisp). `skyFloor` is sky.shaftSkyFloor. */
-export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0, skyFloor: SHAFT_SKY_FLOOR }
+/** What the sky's shader reads for the shafts, written by Environment each frame. `strength` 0 skips all of it. `crisp` is the space sun's share (spaceSunCrisp). `skyFloor` is sky.shaftSkyFloor and `cloudMost` sky.shaftCloudShade. */
+export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0, skyFloor: 0, cloudMost: 0.7 }
 const blankHalf = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
 blankHalf.name = 'Limb shaft shade stand-in'
 blankHalf.needsUpdate = true
@@ -186,7 +191,8 @@ const shadeValue = new Vector4(), shade2Value = new Vector4()
 const shadeU: N = liveU(shadeValue, () => shadeValue.set(atmoShade.strength, atmoShade.invSize, atmoShade.camX, atmoShade.camZ))
 const shade2U: N = liveU(shade2Value, () => shade2Value.set(atmoShade.top, atmoShade.cloud, atmoShade.cloudHeight, atmoShade.weatherInvSize))
 const shadeLandTopU: N = liveU(260, () => atmoShade.landTop)
-const shadeSkyFloorU: N = liveU(SHAFT_SKY_FLOOR, () => atmoShade.skyFloor)
+const shadeSkyFloorU: N = liveU(0, () => atmoShade.skyFloor)
+const shadeCloudMostU: N = liveU(0.7, () => atmoShade.cloudMost)
 /**
  * How far the sun has sharpened, 0 to 1 (issue 387, sky.spaceSun): none in the planet's full
  * air, all of it above the air, by the setting. `air` is the air at the camera, 1 at the sea
@@ -407,7 +413,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
               If(shaftCloudOn.and(h.lessThan(shade2U.z)).and(lit.greaterThan(0.001)), () => {
                 const reach = min(shade2U.z.sub(h).mul(shaftInvSunY), float(SHAFT_CLOUD_REACH))
                 const cover = weatherNode.sample(xz.add(sunDir.xz.mul(reach)).mul(shade2U.w).add(0.5)).level(float(0)).r as N
-                lit.mulAssign(float(1.0).sub(shade2U.y.mul(SHAFT_CLOUD_MOST).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
+                lit.mulAssign(float(1.0).sub(shade2U.y.mul(shadeCloudMostU).mul(smoothstep(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover))))
               })
               // The sky light scattered more than once stays inside the shadow (sky.shaftSkyFloor, #556).
               const shadedLit = mix(shadeSkyFloorU, float(1.0), lit)

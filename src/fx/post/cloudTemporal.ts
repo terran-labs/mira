@@ -113,7 +113,7 @@ export function clipCloudHistory(history: N, mean: N, secondMoment: N): N {
 // Cancellation-free f32 neighborhood variance + hardware f16 history clamp & near-cloud temporal blend.
 const cloudTemporalResolveF16 = wgslFn(`
 fn cloudTemporalResolveF16(
-  sumIn: vec4<f32>, sqIn: vec4<f32>, countIn: f32,
+  spatialIn: vec4<f32>, sumIn: vec4<f32>, sqIn: vec4<f32>, countIn: f32,
   histIn: vec4<f32>, nearIn: f32, weightIn: f32
 ) -> vec4<f32> {
   let invCount = 1.0 / countIn;
@@ -124,7 +124,7 @@ fn cloudTemporalResolveF16(
   let hist = clamp(vec4<f16>(histIn), mean - sigma, mean + sigma);
   let near = f16(nearIn);
   let alpha = f16(weightIn) * (1.0h - near * ${(1 - CLOUD_NEAR_KEEP).toFixed(4)}h);
-  return vec4<f32>(mix(mean, hist, alpha));
+  return vec4<f32>(mix(vec4<f16>(spatialIn), hist, alpha));
 }
 `)
 
@@ -241,7 +241,7 @@ export class CloudTemporal extends Node {
         const vLo = p.y.sub(step.y).toVar(), vHi = p.y.add(step.y).toVar()
         // Separable [1,2,1]x[1,2,1] tent weights (centre 4, sides 2, corners 1): zero gain at the horizontal,
         // vertical and diagonal checkerboard frequencies the 2x2 jitter leaves, and sharper edges than a box
-        // (#556). Taken every frame, history or not, so a pan or a disocclusion never shows the raw jitter.
+        // (#556). Taken every frame, history or not; near cloud uses it, far cloud keeps its own pixel (below).
         const sum = now.mul(4).toVar(), squares = now.mul(now).mul(4).toVar(), count = float(4).toVar()
         // Depth-gate the 3x3 neighborhood through one Loop body: strictly reject sky vs terrain across
         // silhouettes while permitting continuous slopes (#509).
@@ -269,7 +269,7 @@ export class CloudTemporal extends Node {
         const invCount = float(1).div(count).toVar()
         const mean = sum.mul(invCount).toVar()
         result.assign(mean)
-        If(this.valid.greaterThan(0).and(this.weight.greaterThan(0)).and(max(sum.a, max(sum.r, max(sum.g, sum.b))).greaterThan(0.0001)), () => {
+        If(max(sum.a, max(sum.r, max(sum.g, sum.b))).greaterThan(0.0001), () => {
           const viewPos = getViewPosition(p, centerRawD, this.camera.projInv).toVar()
           const viewSq = dot(viewPos, viewPos).toVar()
           const invSceneDist = inverseSqrt(max(viewSq, 1e-12)).toVar()
@@ -284,8 +284,14 @@ export class CloudTemporal extends Node {
           const cloudDistance = cloudReprojectDistance(this.camera.camPos.y, worldY, this.slab.x, this.slab.y, this.slab.z).toVar()
           const distance = min(rayLimit, cloudDistance).toVar()
           const reusedScenePos = sceneDistance.lessThanEqual(distance).select(float(1), float(0)).toVar()
-          // Close cloud is kept less from the last frame and smoothed over its neighbours instead.
+          // Close cloud is kept less from the last frame and smoothed over its neighbours instead. Far
+          // cloud keeps its own pixel, so distant edges stay crisp (the verifier on #556: smoothing every
+          // cloud pixel softened all edges by about 4 screen pixels); the 2x2 Bayer jitter is what stops
+          // the stipple there. Applied with or without history, so High (no temporal) is split the same way.
           const near = float(1).sub(smoothstep(CLOUD_NEAR_FROM, CLOUD_NEAR_TO, cloudDistance)).toVar()
+          const spatial = mix(now, mean, near.mul(CLOUD_NEAR_SMOOTH)).toVar()
+          result.assign(spatial)
+          If(this.valid.greaterThan(0).and(this.weight.greaterThan(0)), () => {
           const clip = this.camera.prevClipFromView.mul(vec4(viewRay.mul(distance), 1)).toVar()
           const prevUv = getScreenPositionFromClip(clip).toVar()
           const validUv = prevUv.x.greaterThanEqual(0).and(prevUv.y.greaterThanEqual(0))
@@ -302,14 +308,15 @@ export class CloudTemporal extends Node {
               const histSample = this.history.sample(prevUv).level(0)
               if (useF16) {
                 result.assign(cloudTemporalResolveF16({
-                  sumIn: sum, sqIn: squares, countIn: count,
+                  spatialIn: spatial, sumIn: sum, sqIn: squares, countIn: count,
                   histIn: histSample, nearIn: near, weightIn: this.weight,
                 }))
               } else {
                 const history = clipCloudHistory(histSample, mean, squares.mul(invCount))
-                result.assign(mix(mean, history, this.weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
+                result.assign(mix(spatial, history, this.weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
               }
             })
+          })
           })
         })
       })
