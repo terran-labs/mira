@@ -25,16 +25,16 @@
   margin: 0; padding: 30px 48px 40px 8px; text-align: left; --scroll-fade-end: 44px;
 }
 /* The title row is as tall as the X beside it, so the text below starts clear of both. */
-.mira-shell.exploration-ui .lobby-sheet .lobby-sheet-title { display: flex; align-items: center; min-height: 48px; margin: 0 0 16px; padding-right: 64px; font: 500 13px/1.2 'Barlow', sans-serif; letter-spacing: .26em; text-indent: 0; text-transform: uppercase; color: var(--s3-accent); }
+.mira-shell.exploration-ui .lobby-sheet .lobby-sheet-title { display: flex; align-items: center; min-height: 48px; margin: 0 0 16px; padding-right: 64px; font: 500 13px/1.2 system-ui, sans-serif; letter-spacing: .26em; text-indent: 0; text-transform: uppercase; color: var(--s3-accent); }
 
-/* Updates wears the display face the Welcome guide's headings use (Barlow Condensed 600, capitals,
+/* Updates wears the display face the Welcome guide's headings use (weight 600, capitals,
    light tracking, the heading accent), with All releases on GitHub level with it, left of the X. */
 /* Updates keeps its header still: the title, All releases and the X stand on one row and only the
    list below scrolls, so the X never drifts over a release (the owner, 26 November 2026). The X
    comes inside the column, at its right edge, centred on the title row (48 px tall, the body's top
    padding down); All releases stands just left of it. */
 .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-body { display: flex; flex-direction: column; overflow: hidden; padding: 12px 48px 0 8px; -webkit-mask-image: none; mask-image: none; }
-.mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-title { flex: none; margin: 0 0 8px; padding-right: 200px; font: 600 34px/1 'Barlow Condensed', 'Arial Narrow', sans-serif; letter-spacing: .03em; color: var(--s3-accent-2); }
+.mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-title { flex: none; margin: 0 0 8px; padding-right: 200px; font: 600 34px/1 var(--font-condensed); letter-spacing: .03em; color: var(--s3-accent-2); }
 .mira-shell.exploration-ui .lobby-sheet.lobby-sheet-updates .lobby-sheet-close { top: 14px; right: 48px; }
 .mira-shell.exploration-ui .lobby-sheet-updates .lobby-sheet-panel > .updates-github { position: absolute; top: 14px; right: 96px; }
 @media (min-width: 601px) and (min-height: 501px) {

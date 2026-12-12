@@ -7,7 +7,7 @@ hints for the current state. On touch it adds buttons for the extra actions. `ge
 imported by the module; nothing else to load.
 
 It is styled in the Halo look (src/ui/theme-halo.css on feat/ux-theme): 1 px hairlines with
-a tight faint halo, no fills or blur, pills fully round, Barlow with 11 px spaced capitals,
+a tight faint halo, no fills or blur, pills fully round, system type with 11 px spaced capitals,
 selected as a brighter rim, a soft dark falloff behind text. Colours are the `--s3-*` tokens;
 `--halo-glow` and `--halo-under` are used when the theme defines them, with token-based
 fallbacks otherwise. Mount it inside `.mira-shell` so it inherits those properties.

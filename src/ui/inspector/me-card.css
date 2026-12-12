@@ -155,7 +155,7 @@ html .mira-shell.exploration-ui dialog.creator-portal.modal-card.wi-glass button
   background: rgb(255 255 255 / .08);
   border: 1px solid var(--s3-line-quiet, rgb(255 255 255 / .24));
   border-radius: var(--glass-control-radius, 24px);
-  font: 500 14px/1 'Barlow', sans-serif; letter-spacing: .04em; cursor: pointer;
+  font: 500 14px/1 system-ui, sans-serif; letter-spacing: .04em; cursor: pointer;
 }
 html .mira-shell.exploration-ui dialog.creator-portal.modal-card.wi-glass button.creator-key-button:hover,
 .creator-portal button.creator-key-button:hover {

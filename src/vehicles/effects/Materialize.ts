@@ -20,7 +20,9 @@
  * shoved by anything. Each step it is put back at the hold point with no velocity, so neither
  * order of this system against the vehicle in `game.add` matters. On release the body type it
  * had is restored with zero velocity, and it drops under ordinary physics. A vehicle switched
- * in while moving passes `carry`: it is held at its own height if that is higher (a switch in
+ * in for a player gets its hold policy from the captured switch pose. A moving switch plays
+ * the scan around the dynamic rig. A resting switch holds the outgoing attitude. Bots pass
+ * `carry`: it is held at its own height if that is higher (a switch in
  * mid-air stays there) and released with the velocity and yaw rate it arrived with. One that
  * carries more than `materialize.movingSpeed` is not held at all (issue 83): it keeps moving
  * under the player's control, the cloud travels with it (every puff inherits the motion of the
@@ -69,6 +71,8 @@ export type MaterializeCueHandler=(cue:MaterializeCue,position:T.Vector3,holdSec
 export interface MaterializeOptions {
   /** Conceal and pin until the camera finishes descending and revealArrival starts the look. */
   stagedArrival?:boolean
+  /** Player switch policy, sampled from the outgoing physics body at the choice. */
+  swap?:'moving'|'resting'
   /** The network already played this arrival's cue. */
   silent?:boolean
   /** Seconds held in the air. Defaults to the 'Materialize hold' slider. */
@@ -371,7 +375,7 @@ export class Materialize implements System {
     const carry=options.carry
     // A switch at speed is not held: the vehicle carries on, its cloud travelling with it.
     const moveThreshold=Number(materializeMovingSpeed.value)
-    const moving=!!carry&&(moveThreshold<0||(carry.linvel.x*carry.linvel.x+carry.linvel.y*carry.linvel.y+carry.linvel.z*carry.linvel.z)>moveThreshold*moveThreshold)
+    const moving=options.swap==='moving'||!!carry&&(moveThreshold<0||(carry.linvel.x*carry.linvel.x+carry.linvel.y*carry.linvel.y+carry.linvel.z*carry.linvel.z)>moveThreshold*moveThreshold)
     const holds=(options.hold??true)&&!moving
     let hold=this.find(vehicle)
     if(hold)this.cue('materializeCancel',hold)
@@ -390,20 +394,24 @@ export class Materialize implements System {
     if(this.holds.length===1)this.lastWall=wallNow
     hold.elapsed=0;hold.seconds=seconds;hold.wallStart=wallNow
     hold.last.set(NaN,NaN,NaN)
-    if(moving&&carry)hold.motion.copy(carry.linvel);else if(!carry)hold.motion.set(0,0,0)
+    if(options.swap==='moving')hold.motion.copy(body.linvel())
+    else if(moving&&carry)hold.motion.copy(carry.linvel)
+    else hold.motion.set(0,0,0)
     const t=body.translation(),at=options.at??t
     const surface=seabedFloor(this.terrain,at.x,at.z,at.y)
     hold.point.set(at.x,surface+restHeight(vehicle)+hover,at.z)
-    if((carry||options.stack)&&Number.isFinite(at.y))hold.point.y=Math.max(hold.point.y,at.y)
+    if((carry||options.stack||options.swap==='resting')&&Number.isFinite(at.y))hold.point.y=Math.max(hold.point.y,at.y)
     if(carry){
       hold.linvel.copy(carry.linvel);hold.angvel.copy(carry.angvel)
     }else if(options.spill){
       hold.linvel.set(options.spill.x,options.spill.y,options.spill.z);hold.angvel.set(0,0,0)
     }else{hold.linvel.set(0,0,0);hold.angvel.set(0,0,0)}
     const heading=options.heading??headingOf(body.rotation())
-    hold.rotation.setFromAxisAngle(UP,heading)
+    if(options.swap==='resting')hold.rotation.copy(body.rotation())
+    else hold.rotation.setFromAxisAngle(UP,heading)
     if(hold.holds){
-      vehicle.teleport(hold.point,heading)
+      if(options.swap==='resting')vehicle.snapPose(hold.point,hold.rotation)
+      else vehicle.teleport(hold.point,heading)
       if(!body.isKinematic())body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true)
       this.pin(hold)
       vehicle.object.userData.materializing=true
@@ -679,7 +687,7 @@ export class Materialize implements System {
     return this.game.world.getRigidBody(body.handle)===body
   }
 
-  /** Put the body exactly at the hold point, level, with no motion. */
+  /** Put the body exactly at the hold pose with no motion. */
   private pin(hold:Hold):void {
     const b=hold.vehicle.body,p=hold.point,r=hold.rotation
     b.setTranslation(p,false);b.setRotation(r,false)

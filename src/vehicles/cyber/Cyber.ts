@@ -16,6 +16,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
 import type { Terrain } from '../../world/Terrain'
 import { MiraBuggy, axlePair, type ChassisSpec, type SkinFactory, type WheelSpec } from '../MiraBuggy'
+import { buggyCreepSpeed } from '../buggyParams'
 import { registerVehicleConfigs, resolveVehicleConfig } from '../configs'
 import {
   CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT,
@@ -469,7 +470,7 @@ export class Cyber extends MiraBuggy {
     skin?.setSolar?.(deploy, dt)
   }
 
-  /** Seconds the truck has stood still on its wheels (0 while moving), and where it was last frame. */
+  /** Parked seconds banked before opening, and the previous drawn position. */
   parkedTime = 0
   private solarDeploying = false
 
@@ -492,7 +493,7 @@ export class Cyber extends MiraBuggy {
   /**
    * Whether the Leviathan's solar array should be out: the truck has stood still on its wheels for
    * cyber.solarDelay seconds, with no throttle, and both sides and the ground behind it are clear
-   * for the array's reach.
+   * for the array's reach. Once clear to deploy, brake-held precision creep keeps it open.
    * Speed is read from the drawn object's motion, so a remote truck folds the same way.
    */
   solarDeploy(dt: number): boolean {
@@ -500,11 +501,23 @@ export class Cyber extends MiraBuggy {
     const p = this.object.position
     const moved = Number.isNaN(this.lastPos.x) ? 0 : this.lastPos.distanceTo(p)
     this.lastPos.copy(p)
-    const still = dt > 0 && moved / dt < 0.3 && this.wheelsGrounded > 0 && Math.abs(this.input.y) < 0.05 && !this.zorbed && !this.inLiquid && this.thrusterActive === 0
-    this.parkedTime = still ? this.parkedTime + dt : 0
-    if (!on || this.parkedTime < cyberSolarDelay.value) { this.sideCheckIn = 0; return false }
+    const speed = dt > 0 ? moved / dt : Infinity
+    const safe = this.wheelsGrounded > 0 && !this.zorbed && !this.inLiquid && this.thrusterActive === 0
+    const neutral = Math.abs(this.input.y) < 0.05
+    const still = speed < 0.3 && neutral
+    const aligning = this.input.brakes && (this.creeping || neutral) &&
+      buggyCreepSpeed.value > 0 && speed <= buggyCreepSpeed.value + 1 &&
+      this.parkedTime >= cyberSolarDelay.value && this.sidesClear
+    if (!on || !safe || (!still && !aligning)) {
+      this.parkedTime = 0
+      this.sideCheckIn = 0
+      this.sidesClear = false
+      return false
+    }
+    if (still) this.parkedTime += dt
+    if (this.parkedTime < cyberSolarDelay.value) return false
     this.sideCheckIn -= dt
-    if (this.sideCheckIn <= 0) {
+    if ((aligning && !still) || this.sideCheckIn <= 0) {
       this.sideCheckIn = 0.25
       this.sidesClear = this.checkSides()
     }

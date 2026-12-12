@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { PerspectiveCamera } from 'three/webgpu'
+import { PerspectiveCamera, Vector2, Vector3 } from 'three/webgpu'
 import { applyChannelDefaults } from '../../shared/params'
 import { presetFor } from '../../src/core/quality'
 import { TAAUNode } from '../../src/fx/post/TAAUNode'
@@ -46,6 +46,14 @@ describe('TAAU and cloud tuning parameters', () => {
     cam.updateMatrixWorld()
     const fakeNode = { build() {} }
     const node = new TAAUNode(fakeNode, fakeNode, null, cam, 0.75)
+    const { _sceneOffsetUv } = node as unknown as { _sceneOffsetUv: { value: Vector2 } }
+    const point = new Vector3(.2, .1, -2)
+    const unjittered = point.clone().project(cam)
+    const expectSceneOffsetToMatchProjection = () => {
+      const jittered = point.clone().project(cam)
+      expect(_sceneOffsetUv.value.x).toBeCloseTo((jittered.x - unjittered.x) * .5, 12)
+      expect(_sceneOffsetUv.value.y).toBeCloseTo((unjittered.y - jittered.y) * .5, 12)
+    }
 
     node.setSize(1920, 1080)
     expect(node._historyRenderTarget.width).toBe(1920)
@@ -57,12 +65,15 @@ describe('TAAU and cloud tuning parameters', () => {
     expect(cam.view?.enabled).toBe(true)
     expect(cam.view?.fullWidth).toBe(1440)
     expect(cam.view?.fullHeight).toBe(810)
+    expectSceneOffsetToMatchProjection()
     const firstOffsetX = cam.view?.offsetX
     node.clearViewOffset()
     expect(cam.view?.enabled).toBe(false)
+    expect(_sceneOffsetUv.value.toArray()).toEqual([0, 0])
 
     node.setViewOffset(1440, 810)
     expect(cam.view?.offsetX).not.toBe(firstOffsetX)
+    expectSceneOffsetToMatchProjection()
     node.clearViewOffset()
     node.dispose()
   })
@@ -77,6 +88,30 @@ describe('TAAU and cloud tuning parameters', () => {
     const sampled = node.getTextureNode().sample(offsetUv).level(float(0))
     expect(sampled.uvNode).toBe(offsetUv)
     expect(sampled.levelNode).toBeTruthy()
+    node.dispose()
+  })
+
+  it('settles the raster after a full jitter cycle and resumes sampling as the camera moves', () => {
+    const cam = new PerspectiveCamera(60, 16 / 9, 0.1, 1000)
+    cam.updateMatrixWorld()
+    const fakeNode = { build() {} }
+    const node = new TAAUNode(fakeNode, fakeNode, null, cam, 0.75)
+    ;(node as unknown as { _validHistory: boolean })._validHistory = true
+    const frameOffset = () => {
+      node.setViewOffset(1440, 810)
+      const offset = [cam.view?.offsetX, cam.view?.offsetY]
+      node.clearViewOffset()
+      return offset
+    }
+    const offsets = Array.from({ length: 128 }, frameOffset)
+    expect(offsets[0]).not.toEqual(offsets[1])
+    expect(offsets.at(-1)).toEqual(offsets.at(-2))
+    expect(offsets.at(-1)).not.toEqual([0, 0])
+    node.resetHistory()
+    expect(frameOffset()).toEqual(offsets.at(-1))
+    cam.position.x = 1
+    cam.updateMatrixWorld()
+    expect(frameOffset()).not.toEqual(offsets.at(-1))
     node.dispose()
   })
 })

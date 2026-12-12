@@ -39,6 +39,7 @@ export const REQUIRED_BITMAPS = [
  * og:image). Never tracked: tests/ops/no-bitmaps.test.ts keeps it out of the repository.
  */
 export const SHARE_CARDS = /^brand\/share-[0-9a-f]{8}\.png$/
+const ARCHIPELAGO_INVITE = /^assets\/archipelago-invite-[0-9a-f]{8}\.webp$/
 export const ABOUT_PICTURES = /^welcome\/[a-z0-9-]+-1280\.webp$/
 
 /**
@@ -88,7 +89,7 @@ export function findForbidden(dir, allow = []) {
     const kind = AUDIO.test(name) ? audio : IMAGE.test(name) ? images : null
     if (!kind) continue
     const item = { path: name, bytes: statSync(path).size }
-    if (kind === images && (ABOUT_PICTURES.test(name) || SHARE_CARDS.test(name))) continue
+    if (kind === images && (ABOUT_PICTURES.test(name) || SHARE_CARDS.test(name) || ARCHIPELAGO_INVITE.test(name))) continue
     if (!allowed.has(name)) kind.push(item)
     else if (allow.includes(name)) waived.push(item)
   }

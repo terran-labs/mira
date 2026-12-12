@@ -51,7 +51,7 @@ export const SHOTS = [
 ]
 
 const sourceOf = (shot) => join(root, 'art/welcome', `${shot.id}.${shot.anim ? 'mp4' : 'jpg'}`)
-const outputOf = (id, width) => join(root, 'public/welcome', `${id}-${width}.webp`)
+const outputOf = (id, width) => join(root, id === 'lagoon-splash' ? 'art/welcome' : 'public/welcome', `${id}-${width}.webp`)
 const manifestPath = join(root, 'src/ui/welcome/shots.generated.ts')
 
 /** Average colour of the picture, as a CSS hex colour: ffmpeg scales it to one pixel. */

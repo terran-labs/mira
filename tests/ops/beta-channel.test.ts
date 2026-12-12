@@ -144,3 +144,16 @@ it('unfurls gameplay and the invited world without changing the document sent to
   }
   expect(await (await worker.fetch(new Request('https://mira.cc/?room=friends'), { ASSETS: assets } as never)).text()).toBe(original)
 })
+
+it('uses the Archipelago capture named by the requested build for both crawler image tags', async () => {
+  const origin = 'https://mira.cc'
+  const path = '/assets/archipelago-invite-1234abcd.webp'
+  const html = readFileSync('index.html', 'utf8').replace('</head>',
+    `<meta name="mira:archipelago-image" content="${path}"></head>`)
+  const ASSETS = { fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }) }
+  const req = new Request(origin + '/?world=archipelago.11', { headers: { 'user-agent': 'Discordbot' } })
+  const preview = await (await worker.fetch(req, { ASSETS } as never)).text()
+  for (const tag of ['property="og:image"', 'name="twitter:image"']) {
+    expect(preview).toContain(`${tag} content="${origin}${path}"`)
+  }
+})

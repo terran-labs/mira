@@ -58,9 +58,9 @@
   --col-acc-top: calc(var(--col-gear-top) + 3 * var(--col-gear-row) + var(--col-gap));
   --col-chat-top: calc(var(--col-acc-top) + var(--acc-rows, 1) * var(--col-row));
   /* One type scale. */
-  --col-type: 500 11px/1 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif;
+  --col-type: 500 11px/1 system-ui, sans-serif;
   --col-track: .16em;
-  --col-cap-type: 500 10.5px/1.2 'Barlow', sans-serif;
+  --col-cap-type: 500 10.5px/1.2 system-ui, sans-serif;
 }
 /* The column's look, from the shared tokens. Declared on the column's own parts so they read
    the tokens as set there. */
@@ -431,7 +431,7 @@ html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: aut
 @media (prefers-reduced-motion: reduce) { .mira-shell.exploration-ui .shell-minimap::before { animation: none; display: none; } }
 .mira-shell.exploration-ui .shell-minimap span {
   top: calc(11.5% - 6px); left: 50%; transform: translateX(-50%); padding-left: .14em; line-height: 12px;
-  font: 600 10px 'Barlow Condensed', sans-serif; letter-spacing: .14em; color: var(--s3-accent-2);
+  font: 600 10px var(--font-condensed); letter-spacing: .14em; color: var(--s3-accent-2);
   text-shadow: var(--col-text-under);
 }
 

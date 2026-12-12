@@ -27,7 +27,7 @@ import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { ThrottleLatch } from '../../src/core/ThrottleLatch'
 import { BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, FENDER_MARGIN, LEVIATHAN_SHAPE, cyberArches } from '../../src/vehicles/cyber/shape'
 import { RAPIER } from '../../src/core/physics'
-import { PAGE_FRONT, coverFrame, pageSize, solarPhases } from '../../src/vehicles/cyber/solarTonneau'
+import { PAGES, PAGE_FRONT, coverFrame, pageSize, solarPhases } from '../../src/vehicles/cyber/solarTonneau'
 import { createVehicleSwapper } from '../../src/vehicles/swap'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { axlePair } from '../../src/vehicles/MiraBuggy'
@@ -680,6 +680,51 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
     expect(v.parkedTime).toBe(0)
   })
 
+  it.each([1, -1])('keeps the array out while steering in brake-held creep (%i)', async direction => {
+    params.set('cyber.solarArray', 1)
+    const { h, v, input, skin, run } = await skinned()
+    try {
+      run(60 * 10)
+      expect(skin.solar.fold).toBe(1)
+      const start = v.body.translation()
+      const heading = v.body.rotation().y
+      input.state.brakes = true
+      input.state.y = direction
+      input.state.x = .5
+      run(90)
+      expect(v.creeping).toBe(true)
+      expect((start.z - v.body.translation().z) * direction).toBeGreaterThan(.1)
+      expect(Math.abs(v.body.rotation().y - heading)).toBeGreaterThan(.01)
+      expect(skin.solar.fold).toBe(1)
+      input.state.brakes = false
+      run(60 * 4)
+      expect(skin.solar.fold).toBe(0)
+    } finally {
+      v.dispose()
+      h.world.free()
+    }
+  })
+
+  it('stows the array when clearance closes during brake-held creep', async () => {
+    params.set('cyber.solarArray', 1)
+    const { h, v, input, skin, run } = await skinned()
+    try {
+      run(60 * 10)
+      expect(skin.solar.fold).toBe(1)
+      input.state.brakes = true
+      input.state.y = 1
+      run(20)
+      expect(v.creeping).toBe(true)
+      const pos = v.body.translation()
+      h.world.createCollider(RAPIER.ColliderDesc.cuboid(.15, 3, 8).setTranslation(pos.x + 2.4, pos.y, pos.z))
+      run(15)
+      expect(skin.solar.fold).toBeLessThan(1)
+    } finally {
+      v.dispose()
+      h.world.free()
+    }
+  })
+
   it.each([
     ['a wall 1 m off its right side', [2.4, 2, 2.5, 0.2, 3, 4]],
     ['a wall 1 m behind its tailgate', [0, 2, 5.2, 4, 3, 0.2]],
@@ -718,6 +763,28 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
     }
     return { skin, c, deck, half, parts, points }
   }
+
+  it('places the nine deployed collecting faces in one world plane even on a slope', () => {
+    const { skin } = array()
+    try {
+      skin.solar.object.updateMatrixWorld(true)
+      const slope = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(.22, .4, -.12))
+      slope.setPosition(4, 2, -9)
+      const world = slope.multiply(skin.solar.object.matrixWorld)
+      const plate = new THREE.Matrix4()
+      const plane = new THREE.Plane()
+      for (let i = 0; i < PAGES.length; i++) {
+        skin.solar.pageMatrix(i, 1, plate).premultiply(world)
+        const normal = new THREE.Vector3(0, 1, 0).transformDirection(plate)
+        const center = new THREE.Vector3(0, .0008, 0).applyMatrix4(plate)
+        if (i === 0) plane.setFromNormalAndCoplanarPoint(normal, center)
+        expect(normal.dot(plane.normal)).toBeCloseTo(1, 8)
+        expect(plane.distanceToPoint(center)).toBeCloseTo(0, 8)
+      }
+    } finally {
+      skin.dispose()
+    }
+  })
 
   it('driving: the ribbed cover is closed over the whole vault and nothing under it is drawn', () => {
     const { skin, c, parts, points } = array()
@@ -778,6 +845,19 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
     const xs = [...new Set(centres.map(([x]) => Math.round(x / w)))].sort(), zs = [...new Set(centres.map(([, z]) => Math.round((z - mid) / l)))].sort()
     expect(xs).toEqual([-1, 0, 1])
     expect(zs).toEqual([-1, 0, 1])
+
+    // The fore row must stay above the cab during its swing, including its lowered final pose.
+    const [windscreen, roof, cabBack] = LEVIATHAN_SHAPE.cab.map(i => LEVIATHAN_SHAPE.stations[i])
+    const cabHalf = Math.max(windscreen.top[0], roof.top[0], cabBack.top[0])
+    const peak = roof.top[1] - LEVIATHAN_SHAPE.ground
+    let minOverCab = Infinity
+    for (const t of [.76, .80, .85, .90, .94, 1]) {
+      for (const [x, y, z] of points(parts(t, 'frame'))) {
+        if (Math.abs(x) <= cabHalf && z >= windscreen.z && z <= cabBack.z) minOverCab = Math.min(minOverCab, y)
+      }
+    }
+    expect(Number.isFinite(minOverCab)).toBe(true)
+    expect(minOverCab).toBeGreaterThan(peak)
     skin.dispose()
   })
 })

@@ -48,7 +48,7 @@
   backdrop-filter: blur(8px);
   color: var(--glass-ink, var(--s3-ink, #f4f4f4));
   text-shadow: var(--glass-under, 0 1px 2px rgb(0 0 0 / .6));
-  font: 500 13.5px/1.35 'Barlow', 'Avenir Next', 'Segoe UI', sans-serif;
+  font: 500 13.5px/1.35 system-ui, sans-serif;
   text-align: center;
   opacity: 1;
   transition: opacity .28s ease-out;

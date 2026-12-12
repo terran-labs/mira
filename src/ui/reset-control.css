@@ -31,7 +31,7 @@
 
 /* Touch has no hover: on a touch screen a live reset writes its default under the arrow, so
    the default is there to read without pressing anything. It stays inside the 44 px slot. */
-:root .mira-shell .reset-control .reset-default { display: none; font: 500 9.5px/1 'Barlow', sans-serif; letter-spacing: 0; white-space: nowrap; text-shadow: none; margin-top: 3px; max-width: var(--reset-slot); overflow: hidden; text-overflow: ellipsis; }
+:root .mira-shell .reset-control .reset-default { display: none; font: 500 9.5px/1 system-ui, sans-serif; letter-spacing: 0; white-space: nowrap; text-shadow: none; margin-top: 3px; max-width: var(--reset-slot); overflow: hidden; text-overflow: ellipsis; }
 :root .mira-shell.has-touch .reset-control.is-live .reset-default { display: block; }
 @media (pointer: coarse) { :root .mira-shell .reset-control.is-live .reset-default { display: block; } }
 

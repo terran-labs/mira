@@ -58,6 +58,7 @@ const R2 = {
   'v/26.11.1503/build.json': { body: 'r2 1503 build', type: 'application/json' },
   'v/26.11.1503/models/buggy.glb': { body: 'r2 1503 buggy', type: 'model/gltf-binary' },
   'v/26.11.1503/assets/app-OLD-AbCd1234.js': { body: 'r2 old script', type: 'text/javascript; charset=utf-8' },
+  'v/26.11.1503/assets/archipelago-invite-abcd0123.webp': { body: 'previous invite', type: 'image/webp' },
   'v/26.11.1503/welcome/view-640.webp': { body: 'r2 picture', type: 'image/webp' },
   'v/26.11.1600/index.html': { body: 'r2 1600 page', type: 'text/html; charset=utf-8' },
   'v/26.11.1600/build.json': { body: 'r2 1600 build', type: 'application/json' },
@@ -96,6 +97,29 @@ describe('frozen versions', () => {
       }
       expect(archive.keys).toEqual([key, key, key])
     }
+  })
+
+  it('serves the original Barlow faces and licence when a frozen stylesheet supplies the referrer', async () => {
+    const files = ['barlow-400-latin.woff2', 'barlow-500-latin.woff2', 'barlow-600-latin.woff2',
+      'barlow-condensed-500-latin.woff2', 'barlow-condensed-600-latin.woff2', 'OFL-Barlow.txt']
+    for (const file of files) {
+      const path = '/fonts/' + file
+      const key = 'v/26.12.923' + path
+      const type = file.endsWith('.woff2') ? 'font/woff2' : 'text/plain'
+      const archive = bucket({ [key]: { body: file, type } })
+      const response = await call({ ASSETS, FROZEN: archive }, path, { headers: { Referer: 'https://mira.cc/assets/index-OLD.css' } })
+      expect(await response.text()).toBe(file)
+      expect(response.headers.get('content-type')).toBe(type)
+      expect(archive.keys).toEqual([key])
+    }
+  })
+
+  it('keeps the original Archipelago invite available to a crawler without a Referer', async () => {
+    const path = '/welcome/lagoon-splash-1280.webp'
+    const archive = bucket({ ['v/26.12.923' + path]: { body: 'original still', type: 'image/webp' } })
+    const response = await call({ ASSETS, FROZEN: archive }, path)
+    expect(response.headers.get('content-type')).toBe('image/webp')
+    expect(await response.text()).toBe('original still')
   })
 
   it('serves every other version from R2, with type, ETag and caching by kind', async () => {
@@ -161,6 +185,7 @@ describe('frozen versions', () => {
     expect(await script.text()).toBe('r2 old script')
     expect(script.headers.get('x-syn3h-version')).toBe('26.11.1503')
     expect((await call(env, '/assets/nope-Zz9Qx7Lk.js')).status).toBe(404)
+    expect(await (await call(env, '/assets/archipelago-invite-abcd0123.webp')).text()).toBe('previous invite')
     // Many versions: still found in the oldest, still 404 for a name nobody has.
     const versions = Array.from({ length: 60 }, (_, i) => `26.12.${1000 + i}`)
     const many = { [`v/${versions[0]}/assets/first-Aa11Bb22.js`]: { body: 'oldest', type: 'text/javascript' } }

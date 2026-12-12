@@ -3,9 +3,9 @@
 .mira-shell.exploration-ui .about-pane[hidden] { display: none; }
 
 .mira-shell.exploration-ui .about-updates .updates-status { color: var(--s3-dim); }
-.mira-shell.exploration-ui .about-updates :is(.updates-retry, .updates-reload) { min-height: 44px; margin: 4px 0; padding: 8px 20px; color: var(--s3-accent-2); font: 500 14px/1.2 'Barlow', sans-serif; letter-spacing: .03em; cursor: pointer; }
+.mira-shell.exploration-ui .about-updates :is(.updates-retry, .updates-reload) { min-height: 44px; margin: 4px 0; padding: 8px 20px; color: var(--s3-accent-2); font: 500 14px/1.2 system-ui, sans-serif; letter-spacing: .03em; cursor: pointer; }
 .mira-shell.exploration-ui :is(.about-updates, .updates-notice) .updates-pinned { margin: 0 0 12px; }
-.mira-shell.exploration-ui .updates-notice .updates-reload { min-height: 44px; margin: 4px 0; padding: 8px 20px; color: var(--s3-accent-2); font: 500 14px/1.2 'Barlow', sans-serif; letter-spacing: .03em; cursor: pointer; }
+.mira-shell.exploration-ui .updates-notice .updates-reload { min-height: 44px; margin: 4px 0; padding: 8px 20px; color: var(--s3-accent-2); font: 500 14px/1.2 system-ui, sans-serif; letter-spacing: .03em; cursor: pointer; }
 .mira-shell.exploration-ui .updates-notice:empty { display: none; }
 .mira-shell.exploration-ui .lobby-sheet-updates .updates-notice { flex: none; }
 .mira-shell.exploration-ui :is(.about-updates, .updates-notice) .updates-pinned a { color: var(--s3-accent-2); text-underline-offset: 4px; }
@@ -37,8 +37,8 @@
 .mira-shell.exploration-ui :is(.update-day-line, .update-release-line) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
 /* The count and arrow stand level with the date's line. */
 .mira-shell.exploration-ui .update-day-line > .update-day-count { flex: 0 0 auto; min-height: calc(1.1em * 26 / 12); }
-.mira-shell.exploration-ui .update-day-date { white-space: nowrap; font: 600 26px/1.1 'Barlow Condensed', 'Arial Narrow', sans-serif; letter-spacing: .03em; text-transform: uppercase; color: var(--s3-accent-2); }
-.mira-shell.exploration-ui .update-day-count { display: inline-flex; align-items: center; gap: 12px; margin-left: auto; color: var(--s3-dim); font: 500 12px/1.4 'Barlow', sans-serif; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
+.mira-shell.exploration-ui .update-day-date { white-space: nowrap; font: 600 26px/1.1 var(--font-condensed); letter-spacing: .03em; text-transform: uppercase; color: var(--s3-accent-2); }
+.mira-shell.exploration-ui .update-day-count { display: inline-flex; align-items: center; gap: 12px; margin-left: auto; color: var(--s3-dim); font: 500 12px/1.4 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
 .mira-shell.exploration-ui .update-day-line .accordion-arrow { color: var(--s3-dim); }
 .mira-shell.exploration-ui .update-day-summary { color: var(--s3-ink); font-size: 16px; line-height: 1.45; }
 .mira-shell.exploration-ui .update-day-para { display: block; }
@@ -48,7 +48,7 @@
 .mira-shell.exploration-ui .update-release { border: 0; background: none; }
 .mira-shell.exploration-ui.exploration-ui .update-release-toggle { padding: 8px 12px; border-radius: 10px; }
 .mira-shell.exploration-ui .update-release-line .accordion-arrow { color: var(--s3-dim); }
-.mira-shell.exploration-ui .update-version { white-space: nowrap; color: #fff3df; font: 500 16px/1.2 'Barlow', sans-serif; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.mira-shell.exploration-ui .update-version { white-space: nowrap; color: #fff3df; font: 500 16px/1.2 system-ui, sans-serif; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
 .mira-shell.exploration-ui .update-time { margin-left: auto; color: var(--s3-dim); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* The headline lines up under the version, past the arrow. */
 .mira-shell.exploration-ui .update-release-toggle .update-summary { padding-left: 28px; }
@@ -68,17 +68,17 @@
 @media (prefers-reduced-motion: reduce) { .mira-shell.exploration-ui .update-fold { transition: none !important; } }
 /* All releases on GitHub: a quiet link in the text's own ink with GitHub's mark. In the lobby
    sheet it stands in the title row, left of the X; in the in-play tab it heads the list. */
-.mira-shell.exploration-ui .updates-github { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 999px; color: var(--s3-dim); font: 500 12px/1 'Barlow', sans-serif; letter-spacing: .14em; text-transform: uppercase; text-decoration: none; }
+.mira-shell.exploration-ui .updates-github { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 999px; color: var(--s3-dim); font: 500 12px/1 system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; text-decoration: none; }
 .mira-shell.exploration-ui .updates-github:hover { color: var(--s3-accent-2); background: rgb(205 205 205 / .06); }
 .mira-shell.exploration-ui .updates-github:focus-visible { outline: 2px solid var(--s3-accent); outline-offset: 0; }
 .mira-shell.exploration-ui .updates-github .github-mark { width: 16px; height: 16px; flex: 0 0 auto; fill: currentColor; }
 .mira-shell.exploration-ui .about-pane > .updates-github { display: flex; width: max-content; margin: -8px 0 4px auto; }
-.mira-shell.exploration-ui .update-badge { padding: 2px 8px; white-space: nowrap; border-radius: 999px; font: 500 11px/1.4 'Barlow', sans-serif; letter-spacing: .12em; text-transform: uppercase; }
+.mira-shell.exploration-ui .update-badge { padding: 2px 8px; white-space: nowrap; border-radius: 999px; font: 500 11px/1.4 system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; }
 .mira-shell.exploration-ui .update-badge.is-new { color: #0f0f0f; background: var(--s3-accent-2); }
 .mira-shell.exploration-ui .update-badge.is-running { color: #0f0f0f; background: rgb(244 244 244 / .78); }
 .mira-shell.exploration-ui .update-summary { color: var(--s3-ink); font-size: 15px; line-height: 1.5; }
 .mira-shell.exploration-ui .update-notes { padding: 0 16px 12px; overflow-wrap: anywhere; }
-.mira-shell.exploration-ui .update-notes :is(h4, h5) { margin: 18px 0 8px; font: 500 12px/1.4 'Barlow', sans-serif; letter-spacing: .16em; text-transform: uppercase; color: var(--s3-accent-2); }
+.mira-shell.exploration-ui .update-notes :is(h4, h5) { margin: 18px 0 8px; font: 500 12px/1.4 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; color: var(--s3-accent-2); }
 .mira-shell.exploration-ui .update-notes :is(p, li) { font-size: 15px; line-height: 1.6; color: var(--s3-dim); }
 .mira-shell.exploration-ui .update-notes p { margin: 0 0 10px; }
 .mira-shell.exploration-ui .update-notes :is(ul, ol) { margin: 0 0 10px; padding-left: 22px; }
@@ -101,7 +101,7 @@
 @media (pointer: coarse) { .mira-shell.exploration-ui .github-link { width: 44px; height: 44px; } }
 /* Show more: the last entry, a house button, beside the rail's fading end. */
 .mira-shell.exploration-ui .updates-more { padding: 8px 0 8px 26px; }
-.mira-shell.exploration-ui .updates-more-button { min-height: 44px; padding: 0 22px; color: var(--glass-ink); font: 500 13.5px/1.2 'Barlow', sans-serif; letter-spacing: .06em; cursor: pointer; }
+.mira-shell.exploration-ui .updates-more-button { min-height: 44px; padding: 0 22px; color: var(--glass-ink); font: 500 13.5px/1.2 system-ui, sans-serif; letter-spacing: .06em; cursor: pointer; }
 .mira-shell.exploration-ui .updates-end { margin: 0; color: var(--s3-dim); font-size: 14px; }
 .mira-shell.exploration-ui .update-notes code { padding: 1px 5px; border-radius: 4px; background: rgb(205 205 205 / .08); font: 13px ui-monospace, monospace; color: var(--s3-ink); }
 .mira-shell.exploration-ui .update-notes strong { color: var(--s3-ink); font-weight: 500; }
@@ -130,7 +130,7 @@
 :where(body .build-banner).update-banner.liquid-glass { border: 0; border-radius: var(--glass-radius); background: var(--glass-body); box-shadow: 0 1px 4px rgb(0 0 0 / .12); -webkit-backdrop-filter: var(--glass-frost); backdrop-filter: var(--glass-frost); }
 .mira-shell.exploration-ui .galaxy-ui > .build-banner.update-banner { padding: 4px 4px 4px 20px; }
 .mira-shell.exploration-ui .update-banner-actions { gap: 6px; }
-.mira-shell.exploration-ui .update-banner-actions button { min-height: 40px; min-width: 40px; margin: 0; padding: 0 16px; font: 500 13.5px/1.2 'Barlow', sans-serif; letter-spacing: .03em; white-space: nowrap; cursor: pointer; }
+.mira-shell.exploration-ui .update-banner-actions button { min-height: 40px; min-width: 40px; margin: 0; padding: 0 16px; font: 500 13.5px/1.2 system-ui, sans-serif; letter-spacing: .03em; white-space: nowrap; cursor: pointer; }
 .mira-shell.exploration-ui .update-banner-actions .update-dismiss { padding: 0; border: 0; border-radius: 999px; background: none; box-shadow: none; font-size: 18px; color: rgb(233 233 233 / .75); }
 .mira-shell.exploration-ui .update-banner-actions .update-dismiss:hover { background: rgb(205 205 205 / .1); }
 .mira-shell.exploration-ui .update-banner-actions button:focus-visible { outline: 2px solid var(--s3-accent); outline-offset: 2px; }
@@ -149,7 +149,7 @@ body.has-game-shell:has(.mira-shell:not(.is-playing)) #mira-build-notice { displ
 
 /* The in-play chip: a line in the sidebar header, never over the world. */
 /* A house glass button (glass.css .liquid-glass), as the update bar's own, not an outlined pill. */
-.mira-shell.exploration-ui .rail-update.liquid-glass { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px 6px; width: 100%; min-height: 44px; margin: 6px 0 0; padding: 6px 12px; color: var(--s3-accent-2); font: 500 12.5px/1.2 'Barlow', sans-serif; letter-spacing: .04em; cursor: pointer; }
+.mira-shell.exploration-ui .rail-update.liquid-glass { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px 6px; width: 100%; min-height: 44px; margin: 6px 0 0; padding: 6px 12px; color: var(--s3-accent-2); font: 500 12.5px/1.2 system-ui, sans-serif; letter-spacing: .04em; cursor: pointer; }
 .rail-update-version { color: var(--s3-dim); white-space: nowrap; }
 .rail-update-version:empty { display: none; }
 .mira-shell.exploration-ui .rail-update[hidden] { display: none; }
