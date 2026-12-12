@@ -236,6 +236,20 @@ the CPU, which was most of a stepped draft's frame. It is a draft: 1920 on its l
 stamped in a corner, no motion blur, lens, matte or pixel hashes (`--compare` the takes instead),
 and no resumable parts.
 
+## Warm sessions (`tools/cinema-takes.mjs`)
+
+To film several scenes without loading the game for each one:
+`tools/heavy.sh node tools/cinema-takes.mjs --takes a.json,b.json,c.json --realtime` (or `--list
+scenes.txt`, one path a line). It starts one server and one Chrome on the real GPU, and films each
+scene with `cinema.mjs --browser`, attached to the same page. A scene in the same world as the one
+before (planet, seed, channel, query and vehicle choice) reuses the loaded game: no loading,
+entering or terrain streaming (25 to 77 s a take on 11 December 2026). A scene in another world
+sends the page there. Options for the takes (`--realtime`, `--draft`, `--channel`, `--frames`,
+`--no-take`, `--allow-start-fault` and others) are handed to every take. A warm take starts its
+capture clock, random seed and timeline afresh, but what the page has built carries over, so it is
+not byte-identical to the same scene filmed cold; each record says `warm`. A scene that does not
+place the player (`start` or a cue) films it wherever the previous take left it.
+
 ## Start-state check (every take)
 
 The owner's rule (AGENTS.md, "Filming principle: vehicles are already living in the scene"): no

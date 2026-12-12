@@ -33,6 +33,10 @@
  *   --realtime  a draft encoded in the page (tools/lib/cinema-realtime.mjs): stepped frame by frame
  *               exactly as any capture, but each frame goes to the browser's hardware video encoder
  *               instead of being read back and sent to ffmpeg; no sub-frames, lens, matte or hashes
+ *   --browser   a Chrome to film in over CDP (tools/cinema-takes.mjs): its page is reused when it is
+ *               already in this scene's world (planet, seed, channel, query and vehicle choice), so
+ *               a warm take skips loading and entering the world; otherwise the page goes there
+ *   --served    the server for --dir is already listening on --port (tools/cinema-takes.mjs)
  *   --allow-start-fault  keep the exit status 0 when the start-state check finds a fault (the
  *               record and console still say START-STATE FAULT; tools/lib/cinema-start.mjs)
  *   --no-blur   one draw a frame, whatever the scene says about motion blur
@@ -79,6 +83,7 @@ import { servedBuild, stampFrame, stampText } from './lib/cinema-build.mjs'
 // Takes (issue 619): record every capture's vehicles, replay one with another camera.
 import { drawnDifference, readTake, replayScene, writeTake } from './lib/cinema-take.mjs'
 import { judgeStart, sampleStart, startLines } from './lib/cinema-start.mjs'
+import { worldKey } from './lib/cinema-takes.mjs'
 import { REALTIME_CODECS, REALTIME_KEY_SECONDS, REALTIME_QUEUE, pageRealtimeEncoder, realtimeBitrate, realtimeMuxArgs, realtimeRefusals } from './lib/cinema-realtime.mjs'
 import { ACCUMULATION_PARAMS, ENCODERS, MAX_SUBFRAMES, applyAxes, axesAt, clockRateAt, draftOf, encoderArgs, frameSteps, hashedFrames, readScene, sceneAddress, softwareAdapter } from './lib/cinema-scene.mjs'
 import { LENS_MIN_SUBFRAMES, apertureSamples, blendFocus, lensAt, lensCleanliness, subjectBoxes } from './lib/cinema-lens.mjs'
@@ -141,7 +146,7 @@ function within(promise, ms, what) {
     .finally(() => clearTimeout(timer))
 }
 
-const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'replay', 'no-take', 'matte', 'no-lens', 'force', 'segment', 'check', 'allow-start-fault', 'realtime'])
+const options = parseArgs(process.argv.slice(2), ['scene', 'draft', 'encoder', 'url', 'dir', 'port', 'out', 'no-blur', 'subframes', 'frames', 'compare', 'trace', 'channel', 'open-gate', 'film', 'no-stills', 'replay', 'no-take', 'matte', 'no-lens', 'force', 'segment', 'check', 'allow-start-fault', 'realtime', 'browser', 'served'])
 if (typeof options.scene !== 'string') throw new Error('--scene path/to/scene.json is required')
 if (options.url && options.dir) throw new Error('Give at most one of --url or --dir')
 const scenePath = resolve(options.scene)
@@ -631,30 +636,62 @@ try {
     record.build = await servedBuild(dir)
     const port = Number(options.port ?? 5349)
     if (!(port > 1024 && port < 65536)) throw new Error('Bad --port')
-    server = spawn(process.execPath, [join(here, 'serve-stable.mjs'), '--dir', dir, '--port', String(port)], { stdio: ['ignore', 'pipe', 'inherit'] })
-    log(`server pid ${server.pid} on port ${port}: ${dir}`)
-    await new Promise((ok, fail) => {
-      const timer = setTimeout(() => fail(new Error('serve-stable did not start within 60 s')), 60000)
-      server.stdout.on('data', (d) => { if (String(d).includes('listening')) { clearTimeout(timer); ok() } })
-      server.once('exit', (code) => { clearTimeout(timer); fail(new Error(`serve-stable exited with ${code}`)) })
-    })
+    if (options.served) log(`serving ${dir} on port ${port} already (cinema-takes)`)
+    else {
+      server = spawn(process.execPath, [join(here, 'serve-stable.mjs'), '--dir', dir, '--port', String(port)], { stdio: ['ignore', 'pipe', 'inherit'] })
+      log(`server pid ${server.pid} on port ${port}: ${dir}`)
+      await new Promise((ok, fail) => {
+        const timer = setTimeout(() => fail(new Error('serve-stable did not start within 60 s')), 60000)
+        server.stdout.on('data', (d) => { if (String(d).includes('listening')) { clearTimeout(timer); ok() } })
+        server.once('exit', (code) => { clearTimeout(timer); fail(new Error(`serve-stable exited with ${code}`)) })
+      })
+    }
     served = `http://${channel === 'beta' ? 'beta.localhost' : '127.0.0.1'}:${port}/`
   }
   const address = sceneAddress(base(), scene, runTag)
   record.address = address
   log(`${scene.name}: ${scene.width} x ${scene.height}, ${scene.fps} fps, ${scene.frames} frames, ${scene.blur ? `${scene.blur.subframes} sub-frames over ${scene.blur.shutter} degrees` : 'one draw a frame'}${scene.timeScale.length > 1 || scene.timeScale[0].scale !== 1 ? `, time scale ${scene.timeScale.map((k) => `${k.scale}@${k.at}s`).join(' ')}` : ''}, ${encoder} -> ${output}; load average ${load()}`)
 
-  browser = await chromium.launch({ channel: 'chrome', headless: false, args: GPU_ARGS })
-  const context = await browser.newContext({ viewport: { width: scene.width / 2, height: scene.height / 2 }, deviceScaleFactor: 2 })
-  // A wall clock for timing the phases of a frame: the capture replaces performance.now.
-  await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now() })
-  // The player's saved vehicle choice, as the game itself stores it, before the game reads it.
-  if (scene.playerChoice) await context.addInitScript((choice) => { try { localStorage.setItem('mira.vehicle', JSON.stringify(choice)) } catch { /* storage off */ } }, scene.playerChoice)
-  page = await context.newPage()
+  // A warm take (--browser, tools/cinema-takes.mjs): the runner's own page, reused when it is already
+  // in this scene's world. Its context (half the size at pixel ratio 2, the wall clock) is the runner's.
+  let warm = false
+  if (typeof options.browser === 'string') {
+    browser = await chromium.connectOverCDP(options.browser)
+    const context = browser.contexts()[0]
+    if (!context) throw new Error(`--browser ${options.browser} has no context to film in`)
+    page = context.pages().find((p) => !p.isClosed()) ?? await context.newPage()
+    // The wall clock for timing a frame's phases, for any page this take loads (the capture replaces performance.now).
+    await page.addInitScript(() => { if (!window.__cinemaWall) { const now = performance.now.bind(performance); window.__cinemaWall = () => now() } })
+    await page.setViewportSize({ width: scene.width / 2, height: scene.height / 2 })
+    const choice = scene.playerChoice ? JSON.stringify(scene.playerChoice) : null
+    warm = await page.evaluate(({ key, choice }) => {
+      const u = new URL(location.href); u.searchParams.delete('room')
+      return Boolean(window.mira?.game?.started) && u.toString() === key && (window.__cinemaChoice ?? null) === choice
+    }, { key: worldKey(address), choice }).catch(() => false)
+    if (!warm) {
+      await page.goto(address, { waitUntil: 'load', timeout: 120000 })
+      // The player's saved vehicle choice, as the game stores it; the page reloads if it changed.
+      const changed = await page.evaluate((c) => { const was = localStorage.getItem('mira.vehicle'); if (c) localStorage.setItem('mira.vehicle', c); else localStorage.removeItem('mira.vehicle'); return was !== (c ?? null) }, choice)
+      if (changed) await page.reload({ waitUntil: 'load', timeout: 120000 })
+      await page.evaluate((c) => { window.__cinemaChoice = c }, choice)
+    }
+    log(warm ? 'warm take: the page is already in this world; not loading it again' : 'warm session: loading this world in the session\'s page')
+  } else {
+    browser = await chromium.launch({ channel: 'chrome', headless: false, args: GPU_ARGS })
+    const context = await browser.newContext({ viewport: { width: scene.width / 2, height: scene.height / 2 }, deviceScaleFactor: 2 })
+    // A wall clock for timing the phases of a frame: the capture replaces performance.now.
+    await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now() })
+    // The player's saved vehicle choice, as the game itself stores it, before the game reads it.
+    if (scene.playerChoice) await context.addInitScript((choice) => { try { localStorage.setItem('mira.vehicle', JSON.stringify(choice)) } catch { /* storage off */ } }, scene.playerChoice)
+    page = await context.newPage()
+  }
+  record.warm = warm
   const errors = { page: [], gpu: [] }
   page.on('pageerror', (e) => errors.page.push(e.message))
   page.on('console', (m) => { const t = m.text(); if (/GPUValidationError|pipeline creation failed|device (was )?lost/i.test(t)) errors.gpu.push(t.slice(0, 300)) })
-  await page.goto(address, { waitUntil: 'load', timeout: 120000 })
+  if (typeof options.browser !== 'string') await page.goto(address, { waitUntil: 'load', timeout: 120000 })
+  // A warm take starts from a clean shot: no path, no bot capture, no capture left running.
+  if (warm) await page.evaluate(() => { const s = window.mira; s.camera?.stopPath?.(0); if (s.bots?.capturing) s.bots.setCapture(null); if (s.capture?.ended === null && s.game?.capturing) s.capture.end() })
   const adapter = await within(page.evaluate(adapterInfo), 30000, 'Asking for the GPU adapter')
   const software = softwareAdapter(adapter)
   if (software) throw new Error(`Refusing to film on ${software}: Chrome must run on the real GPU`)
