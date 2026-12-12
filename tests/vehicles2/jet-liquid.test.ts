@@ -11,7 +11,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
-import { jetLiquidDepth, jetLiquidFloat } from '../../shared/jetLiquidParams'
+import { jetLiquidDepth, jetLiquidFloat, jetLiquidTumble, jetLiquidWobble } from '../../shared/jetLiquidParams'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Jet } from '../../src/vehicles/Jet'
 import { lavaSinkDepth } from '../../src/vehicles/lava'
@@ -92,9 +92,13 @@ describe('the Jet under a liquid', () => {
   })
 
   it.each(CASES)('turns on the player\'s attitude input (%s, wings %s)', (liquid, wings) => {
-    // How far it turns in 1 s from level, 15 m down, with roll and pitch held, against none.
+    // How far it turns in 1 s from level, 15 m down, with roll and pitch held, against none. The
+    // entry and rising tumble are switched off: this measures the player's own authority, and the
+    // wandering tumble starts at a random phase on each jet.
     const turned = (keys: Keys) => {
       const r = rig(liquid, wings)
+      params.set(jetLiquidTumble.def.id, 0)
+      params.set(jetLiquidWobble.def.id, 0)
       r.sink(15)
       r.step(keys, Math.round(1 / FIXED_DT))
       const q = r.jet.body.rotation()

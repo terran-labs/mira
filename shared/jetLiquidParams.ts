@@ -29,8 +29,8 @@ export const jetLiquidAttitude = liquid('attitude', 'Attitude under liquid (rad/
 /** How quickly a liquid damps the Jet's spin. */
 export const jetLiquidSpinDrag = liquid('spinDrag', 'Spin damping under liquid (per s)', 1.2, 0, 6, .1)
 /** Spin given on entry for each metre per second the Jet hits the surface at. */
-export const jetLiquidTumble = liquid('tumble', 'Entry tumble (rad/s per m/s)', .06, 0, .3, .01)
+export const jetLiquidTumble = liquid('tumble', 'Entry tumble (rad/s per m/s)', .15, 0, .3, .01)
 /** A wandering torque while it rises, so it tumbles up and the player has something to fight. */
-export const jetLiquidWobble = liquid('wobble', 'Tumble while rising (rad/s²)', 1.5, 0, 8, .1)
+export const jetLiquidWobble = liquid('wobble', 'Tumble while rising (rad/s²)', 3.5, 0, 8, .1)
 /** The fastest the Jet rises through lava toward its float line. */
 export const jetLiquidLavaRise = liquid('lavaRise', 'Rise through lava (m/s)', 4, .5, 10, .25)
