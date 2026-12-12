@@ -76,8 +76,9 @@ export class MotorSparks {
   /** Clock time after which no emitted spark is still alive. */
   private sparksUntil=-1
   private halosLit=false
-  private halosDirty=true
-  private sparksDirty=false
+  private dirtyStart=Infinity
+  private dirtyEnd=0
+  private readonly upload={start:0,count:0}
 
   constructor(readonly halos:number,readonly sparks:number){
     const capacity=halos+sparks
@@ -94,18 +95,24 @@ export class MotorSparks {
     clocks.set(this.mesh,this.clock)
   }
 
+  private markRecord(offset:number):void {
+    this.dirtyStart=Math.min(this.dirtyStart,offset)
+    this.dirtyEnd=Math.max(this.dirtyEnd,offset+RECORD)
+  }
+
   /** Place halo `i`; a zero size or black tint turns it off. */
   setHalo(i:number,x:number,y:number,z:number,size:number,r:number,g:number,b:number):void {
     const a=this.rec, k=i*RECORD
     const fx=fround(x), fy=fround(y), fz=fround(z), fs=fround(size), fr=fround(r), fg=fround(g), fb=fround(b)
     if(a[k+O]!==fx||a[k+O+1]!==fy||a[k+O+2]!==fz||a[k+I+2]!==fs||a[k+C]!==fr||a[k+C+1]!==fg||a[k+C+2]!==fb){
       a[k+O]=fx;a[k+O+1]=fy;a[k+O+2]=fz;a[k+I+2]=fs;a[k+C]=fr;a[k+C+1]=fg;a[k+C+2]=fb
-      this.halosDirty=true
+      this.markRecord(k)
     }
     if(size>0&&r+g+b>0)this.halosLit=true
   }
 
   emit(x:number,y:number,z:number,vx:number,vy:number,vz:number,life:number,size:number,r:number,g:number,b:number):void {
+    if(this.sparks===0)return
     const i=this.halos+this.next
     let next=this.next+1;if(next===this.sparks)next=0
     this.next=next
@@ -116,10 +123,10 @@ export class MotorSparks {
     a[k+C]=r;a[k+C+1]=g;a[k+C+2]=b
     const end=this.clock.value+life
     if(end>this.sparksUntil)this.sparksUntil=end
-    this.sparksDirty=true
+    this.markRecord(k)
   }
 
-  /** Call once per frame after the halos and emissions. The buffers are small (under 2 KB). */
+  /** Call once per frame after the halos and emissions. */
   commit(time:number,allowed:boolean):void {
     this.clock.value=time
     const hasSparks=time<this.sparksUntil
@@ -128,12 +135,19 @@ export class MotorSparks {
     if(active){
       const count=hasSparks?this.halos+this.sparks:this.halos
       if(this.mesh.geometry.instanceCount!==count)this.mesh.geometry.instanceCount=count
-      if(this.halosDirty||this.sparksDirty){
-        // The halos, and the sparks behind them when any were born: one prefix, one upload.
-        const uploadCount=this.sparksDirty?count:this.halos
-        this.records.clearUpdateRanges();this.records.addUpdateRange(0,uploadCount*RECORD);this.records.needsUpdate=true
-        this.halosDirty=false
-        this.sparksDirty=false
+      if(this.dirtyEnd){
+        // Both backends clear ranges on update, not allocation. Keep any unconsumed
+        // span, including slots that expired while hidden, until Three copies it.
+        const ranges=this.records.updateRanges
+        if(ranges.length){
+          this.dirtyStart=Math.min(this.dirtyStart,this.upload.start)
+          this.dirtyEnd=Math.max(this.dirtyEnd,this.upload.start+this.upload.count)
+        }else ranges.push(this.upload)
+        this.upload.start=this.dirtyStart
+        this.upload.count=this.dirtyEnd-this.dirtyStart
+        this.records.needsUpdate=true
+        this.dirtyStart=Infinity
+        this.dirtyEnd=0
       }
     }
     this.halosLit=false
@@ -141,7 +155,7 @@ export class MotorSparks {
 
   /** Submit the live batch under cover without touching particle data or the simulation clock. */
   drawCovered(draw: () => void): void {
-    if (this.disposed) { draw(); return }
+    if (this.disposed || !this.rec.length) { draw(); return }
     const { geometry, visible } = this.mesh
     const instanceCount = geometry.instanceCount
     try {
