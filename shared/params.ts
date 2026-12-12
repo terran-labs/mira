@@ -267,6 +267,14 @@ export const sunNightSkyFill = defineParam({ id: 'sun.nightSkyFill', label: 'Atm
 export const sunSpatialScale = defineParam({ id: 'sun.spatialScale', label: 'Solar turns per tile', group: 'Sun', scope: 'world', default: 1, min: 0, max: 4, step: 1 })
 
 export const botCount = defineParam({ id: 'bots.count', label: 'Bot count', group: 'Bots', scope: 'world', default: 4, min: 0, max: MAX_WORLD_BOTS, step: 1 })
+/**
+ * How much of its landing margin a bot Buggy may spend on a deliberate flip (#596). 0 keeps the
+ * full margin, so bots flip only where low gravity gives them room; 1 lets long standard-gravity
+ * flights fit a full turn. On in beta for the owner's sign-off.
+ */
+export const botFlipBoldness = defineParam({
+  id: 'bots.flipBoldness', label: 'Flip boldness', group: 'Bots', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
 
 /** Numeric IDs also appear in exported personal settings. ID 1 is reserved for legacy Frost. */
 export const GLASS_LIQUID = 0, GLASS_FLAT = 2
