@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { PostChain } from '../../src/fx/post/PostChain'
 import { Game } from '../../src/core/Game'
 import { applyChannelDefaults, params } from '../../shared/params'
 import '../../src/fx/params'
 import '../../src/fx/post/params'
-import { GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, QualityController, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, type QualityLevel, type QualityState } from '../../src/core/quality'
+import { FRAME_CAP_KEY, GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, PROFILE_KEY, QualityController, RESOLUTION_KEY, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, qualityProfile, type QualityLevel, type QualityState } from '../../src/core/quality'
 import { postBloom, postClouds, postFlare, postMotionBlur } from '../../src/fx/post/params'
 
 const VSYNC = 1000 / 60
@@ -13,11 +15,11 @@ const store = (seed: Record<string, string> = {}): Store => {
   return { entries, getItem: k => entries.get(k) ?? null, setItem: (k, v) => { entries.set(k, v) }, removeItem: k => { entries.delete(k) } }
 }
 const metrics = (frameMs: number, fresh = 0) => ({ frameMs, fps: 1000 / frameMs, physicsMs: 1, drawCalls: 100, triangles: 1000, firstFrameMs: 1, pipelinesLive: 10, pipelinesFresh: fresh })
-interface Device { local?: Store; session?: Store; search?: string; memoryGB?: number; adapter?: 'available' | 'fallback' | 'none' }
+interface Device { local?: Store; session?: Store; search?: string; memoryGB?: number; dpr?: number; adapter?: 'available' | 'fallback' | 'none' }
 /** A controller on a stubbed browser. `adapter` shapes what the WebGPU probe finds. */
 async function boot(device: Device = {}) {
   const local = device.local ?? store(), session = device.session ?? store(), events: unknown[] = []
-  vi.stubGlobal('window', { localStorage: local, sessionStorage: session, devicePixelRatio: 2, addEventListener() {}, removeEventListener() {}, dispatchEvent: (e: { detail: unknown }) => { events.push(e.detail); return true } })
+  vi.stubGlobal('window', { localStorage: local, sessionStorage: session, devicePixelRatio: device.dpr ?? 2, addEventListener() {}, removeEventListener() {}, dispatchEvent: (e: { detail: unknown }) => { events.push(e.detail); return true } })
   vi.stubGlobal('document', { hidden: false, addEventListener() {}, removeEventListener() {} })
   const gpu = device.adapter === 'none' ? undefined : { requestAdapter: async () => ({ isFallbackAdapter: device.adapter === 'fallback', limits: { maxTextureDimension2D: 16384 } }) }
   vi.stubGlobal('navigator', { userAgent: 'anything', maxTouchPoints: 5, deviceMemory: device.memoryGB, gpu })
@@ -273,6 +275,64 @@ describe('choosing the starting level', () => {
 })
 
 describe('levels, fine-tuning and the governor', () => {
+  it('restores only the next scene scale on the first High draw after shedding terrain on mobile', async () => {
+    const dpr = 2.625, resolution = 0.65
+    const local = store({
+      [PROFILE_KEY]: '1', [RESOLUTION_KEY]: String(resolution), [FRAME_CAP_KEY]: '60',
+      [STATE_KEY]: JSON.stringify({ level: 4, pinned: false, auto: true, overrides: {} }),
+    })
+    const { c } = await boot({ local, dpr })
+    const canvas = { width: 411, height: 853 } as HTMLCanvasElement
+    const renderer = new THREE.WebGPURenderer({ canvas })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), frame = new THREE.NodeFrame()
+    frame.renderer = renderer
+    Object.assign(renderer, { _nodes: { nodeFrame: frame }, getContext: () => null })
+    const chain = new PostChain({ quality: c }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    // Run the scene pass resize under the real post quad, stopping at GPU submission.
+    const draw = vi.spyOn(renderer, 'render').mockImplementation(object => {
+      const pass = chain.vehicleWarmContext
+      if (object instanceof THREE.QuadMesh && pass instanceof THREE.PassNode) pass.updateBefore(frame)
+    })
+    try {
+      c.attachRenderer(renderer)
+      const g = c.governor
+      expect(c.getQualityState()).toMatchObject({ level: 4, pinned: false, auto: true })
+      const ratio = Math.round(dpr * resolution * 100) / 100
+      const output = [canvas.width, canvas.height]
+      chain.render(renderer, scene, camera)
+      const floor = g.ladder.at(-1)!
+      const pressureUntil = (done: () => boolean) => {
+        for (let ms = 0; ms < 120000 && !done(); ms += 25) c.frame(metrics(25))
+        expect(done()).toBe(true)
+      }
+      const checkDraw = (scale: number) => {
+        chain.render(renderer, scene, camera)
+        expect(renderer.getPixelRatio()).toBe(ratio)
+        expect([canvas.width, canvas.height]).toEqual(output)
+        expect(c.postBudget).toBe(0)
+        expect(chain.tier).toBe('base')
+        expect(params.get('terrain.lodRadius')!.value).toBe(floor.terrainRadius)
+        expect(params.get('terrain.lodMaxStep')!.value).toBe(presetFor(g.level)['terrain.lodMaxStep'])
+        const target = chain.drawnSceneTarget()!
+        expect([target.width, target.height]).toEqual(output.map(size => Math.floor(size * scale)))
+        expect(params.get('post.taauScale')!.value).toBeCloseTo(scale)
+      }
+      pressureUntil(() => g.rung === g.ladder.length - 1)
+      expect(g.level).toBe(4)
+      checkDraw(floor.taauScale!)
+      pressureUntil(() => g.level < 4)
+      expect(g.level).toBe(3)
+      const next = g.ladder.filter(r => r.post === floor.post && r.taauScale! > floor.taauScale!).at(-1)!
+      checkDraw(next.taauScale!)
+      c.frame(metrics(VSYNC))
+      checkDraw(next.taauScale!)
+    } finally {
+      draw.mockRestore()
+      chain.dispose()
+      c.dispose()
+      params.set(qualityProfile.def.id, qualityProfile.def.default)
+    }
+  })
   it('applies the whole preset when the player changes level, and steps stop at the ends', async () => {
     const { c } = await boot({ adapter: 'available' })
     c.setLevel(5)
