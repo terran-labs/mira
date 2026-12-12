@@ -1,0 +1,67 @@
+// Issue 646: flying through the streaky cloud layers they must never snap in or out. A thin layer's
+// share of opacity from the camera's height is continuous through the layer, the same climbing and
+// descending, and the owner's visibility settings change nothing at 1.
+import { describe, expect, it } from 'vitest'
+import { cloudVisibility, thinLayerAbove, thinLayerNear } from '../../src/fx/post/cloudOrbit'
+
+const MID = 570, CIRRUS = 680, APPROACH = 200
+
+/** The camera-height part of a thin layer's opacity, as the shader composes it, for a sight line whose share over the planet is `p`. */
+const layerShare = (y: number, altitude: number, p: number) =>
+  thinLayerNear(y, altitude, APPROACH) * (1 + (p - 1) * thinLayerAbove(y, altitude, APPROACH))
+
+describe('thin cloud layers through altitude (#646)', () => {
+  it('has no step anywhere through either layer, for sight lines on and off the planet', () => {
+    for (const altitude of [MID, CIRRUS]) {
+      for (const p of [0, 0.3, 1]) {
+        let last = layerShare(0, altitude, p)
+        for (let y = 0.25; y <= 3000; y += 0.25) {
+          const v = layerShare(y, altitude, p)
+          expect(Math.abs(v - last)).toBeLessThan(0.01)
+          last = v
+        }
+      }
+    }
+  })
+
+  it('is gone at the layer itself and whole beyond the approach distance', () => {
+    expect(thinLayerNear(MID, MID, APPROACH)).toBe(0)
+    expect(thinLayerNear(MID - APPROACH, MID, APPROACH)).toBe(1)
+    expect(thinLayerNear(MID + APPROACH, MID, APPROACH)).toBe(1)
+  })
+
+  it('is the same climbing and descending: a function of height alone', () => {
+    const up: number[] = [], down: number[] = []
+    for (let y = 300; y <= 900; y += 5) up.push(layerShare(y, MID, 0.4))
+    for (let y = 900; y >= 300; y -= 5) down.unshift(layerShare(y, MID, 0.4))
+    expect(down).toEqual(up)
+  })
+
+  it('leaves the sky from the ground untouched', () => {
+    for (const y of [0, 10, 50, 100]) {
+      expect(thinLayerNear(y, MID, APPROACH)).toBe(1)
+      expect(thinLayerAbove(y, MID, APPROACH)).toBe(0)
+    }
+  })
+})
+
+describe('cloud visibility from the ground and from space (#646)', () => {
+  it('changes nothing at 1 and 1', () => {
+    for (const y of [0, 500, 1000, 5000]) expect(cloudVisibility(1, 1, y, CIRRUS)).toBe(1)
+  })
+
+  it('is the ground value up to the cirrus and the space value from 2.5 times it', () => {
+    expect(cloudVisibility(0.5, 2, 100, CIRRUS)).toBe(0.5)
+    expect(cloudVisibility(0.5, 2, CIRRUS, CIRRUS)).toBe(0.5)
+    expect(cloudVisibility(0.5, 2, CIRRUS * 2.5, CIRRUS)).toBeCloseTo(2, 9)
+  })
+
+  it('blends without a step as the camera climbs', () => {
+    let last = cloudVisibility(0.2, 1.8, 0, CIRRUS)
+    for (let y = 1; y <= 4000; y += 1) {
+      const v = cloudVisibility(0.2, 1.8, y, CIRRUS)
+      expect(Math.abs(v - last)).toBeLessThan(0.01)
+      last = v
+    }
+  })
+})

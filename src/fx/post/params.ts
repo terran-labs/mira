@@ -156,6 +156,22 @@ export const postCloudMidHeight = defineParam({ id: 'post.cloudMidHeight', label
 export const postCloudCirrus = defineParam({ id: 'post.cloudCirrus', label: 'High cirrus', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudCirrusHeight = defineParam({ id: 'post.cloudCirrusHeight', label: 'High cirrus height (m)', group: g, scope: c, default: 680, min: 300, max: 3000, step: 10 })
 /**
+ * Issue 646 (the owner, 12 December 2026: the streaky clouds "snap into being visible ... I think you
+ * should just have them very, very gradually smoothly disappear as I climb an altitude and get closer
+ * to them"). A thin layer (mid, cirrus) fades out as the camera comes within this many metres of its
+ * height, from above or below alike, and the switch between seeing it from under and from over
+ * happens inside that fade (cloudOrbit.ts thinLayerNear).
+ */
+export const postCloudLayerApproach = defineParam({ id: 'post.cloudLayerApproach', label: 'Streaky cloud layers: fade-out distance as you fly near them (m)', group: g, scope: c, default: 200, min: 20, max: 600, step: 10 })
+/**
+ * Issue 646 (the owner, 12 December 2026: "sliders in the beta for how visible the clouds are from the
+ * ground, how visible they are from space"). Multiplies every cloud layer's opacity, the deck and the
+ * thin layers, by the ground value up to the cirrus height and by the space value from 2.5 times it,
+ * blending smoothly between (cloudOrbit.ts cloudVisibility). 1 and 1 are the look as shipped.
+ */
+export const postCloudFromGround = defineParam({ id: 'post.cloudFromGround', label: 'Clouds: how visible from the ground (1 = as now)', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
+export const postCloudFromSpace = defineParam({ id: 'post.cloudFromSpace', label: 'Clouds: how visible from high up and space (1 = as now)', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
+/**
  * The low deck from baked noise and the weather map (post.cloudLook 2, issue 384). Each is a
  * uniform: dragging one rebuilds nothing.
  */
