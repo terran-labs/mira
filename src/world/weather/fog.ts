@@ -930,6 +930,21 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       const a = clamp(L.hazeFactor.mul(lowDamp), vec3(0), vec3(1)).toVar()
       transmit.assign(vec3(1).sub(a))
       inscatter.assign(L.hazeColor.mul(a))
+      // The open-water horizon (the owner, 11 December 2026: "I love how it looks ... when it's just
+      // water to the horizon"). Near the sea's own horizon a sight line takes its whole haze path toward
+      // the horizon colour. It is read from the sight line, not the surface: a ray dipping d below level
+      // from a camera whose sea horizon dips t meets the sea at the grazing sine the sea's own surface
+      // gives there, and a ray just above the horizon line takes the mirrored value, so land and inland
+      // water standing at that horizon melt with the sea (#631). Only what stands at the waterline melts:
+      // the sea, its waves, a shore or an island's foot; cliffs on the horizon line keep the land's air.
+      // It acts on the haze stage only, before the veil and the banks, so it never undoes them (a melt
+      // that replaced the composed air thinned the Balanced veil at the waterline: a dark strip at an
+      // island's foot and just under the sea's tangent, #631).
+      const melt = seaHorizonMelt(at?.dir, L.dist).mul(float(1).sub(smoothstep(SEA_MELT_SHORE.from, SEA_MELT_SHORE.to, py.sub(sea))))
+      const hF = L.hazeFactor
+      const target = mix(L.hazeColor, L.skyHorizonColor, horizonWaterUniform.z)
+      transmit.assign(mix(transmit, vec3(1).sub(hF), melt))
+      inscatter.assign(mix(inscatter, target.mul(hF), melt))
       const aerialDens = horizonTerrainUniform.y
       If(aerialDens.greaterThan(1e-6).and(L.hasAir), () => {
         const dEff = max(L.dist.sub(horizonTerrainUniform.x), float(0)).toVar()
@@ -942,23 +957,11 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           inscatter.assign(mix(inscatter, L.skyHorizonColor, veil))
         })
       })
-      // The open-water horizon (the owner, 11 December 2026: "I love how it looks ... when it's just
-      // water to the horizon"). Near the sea's own horizon a sight line takes the whole air path toward
-      // the horizon colour. It is read from the sight line, not the surface: a ray dipping d below level
-      // from a camera whose sea horizon dips t meets the sea at a grazing sine of sqrt(d^2 - t^2), the
-      // same number the sea's surface gives there, and a ray just above the horizon line takes the
-      // mirrored value, so land and inland water standing at that horizon melt with the sea (#631).
-      // Only what stands at the waterline melts: the sea (its waves included) and a shore or an island's
-      // foot; cliffs and mesas on the horizon line keep the land's own air (Balanced horizons, #559).
-      const melt = seaHorizonMelt(at?.dir, L.dist).mul(float(1).sub(smoothstep(SEA_MELT_SHORE.from, SEA_MELT_SHORE.to, py.sub(sea))))
-      const hF = L.hazeFactor
-      const target = mix(L.hazeColor, L.skyHorizonColor, horizonWaterUniform.z)
-      transmit.assign(mix(transmit, vec3(1).sub(hF), melt))
-      inscatter.assign(mix(inscatter, target.mul(hF), melt))
+      // A fog bank lying across a shore reads the same on land and water, at the horizon too. (Easing it
+      // out under the melt, as the old sea path did, left a dark band along the waterline, #631.)
       if (L.hasBanks) {
-        const bank = L.bankFactor.mul(float(1).sub(melt.mul(horizonWaterUniform.z)))
-        transmit.mulAssign(float(1).sub(bank))
-        inscatter.assign(mix(inscatter, L.bankColor, bank))
+        transmit.mulAssign(float(1).sub(L.bankFactor))
+        inscatter.assign(mix(inscatter, L.bankColor, L.bankFactor))
       }
     }
     return { transmit, inscatter }
