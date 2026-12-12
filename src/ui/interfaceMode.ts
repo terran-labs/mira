@@ -6,6 +6,7 @@
  */
 import { interfaceMode } from './inspector/params'
 import { params } from '../../shared/params'
+import { flashSwitches } from '../core/flashSwitches'
 import './interface-mode.css'
 
 /** The key that cycles Full, Driving and Hidden. Free in Input.ts and every Shell shortcut. */
@@ -30,6 +31,15 @@ export class InterfaceVeil {
   private readonly hideHint = () => { this.hint.hidden = true }
   private timer: ReturnType<typeof setTimeout> | undefined
   private bare = false
+  /** ?capture=1: the page is down to the canvas (html.is-capture) while driving. */
+  private filming = false
+  /** ?capture=1 given up for this visit with Escape: the interface stays. */
+  private captureReleased = false
+  private readonly releaseCapture = (event: KeyboardEvent) => {
+    if (event.code !== 'Escape' || this.captureReleased) return
+    this.captureReleased = true
+    this.setFilming(false)
+  }
 
   constructor(parent: HTMLElement = document.body) {
     this.hint.className = 'interface-hint'
@@ -37,17 +47,32 @@ export class InterfaceVeil {
     this.hint.textContent = 'Interface hidden · press I to bring it back'
     this.hint.hidden = true
     parent.append(this.hint)
+    if (flashSwitches.capture) addEventListener('keydown', this.releaseCapture, true)
+  }
+
+  /**
+   * ?capture=1 (core/flashSwitches.ts, tools/cinema.mjs): only while driving, nothing on the page
+   * but the canvas (interface-mode.css). The lobby, loading, menus and pause keep their interface,
+   * so an accidental ?capture=1 is not a blank page, and Escape gives the interface back for the visit.
+   */
+  private setFilming(on: boolean): void {
+    if (on === this.filming) return
+    this.filming = on
+    document.documentElement.classList.toggle('is-capture', on)
   }
 
   update(playing: boolean): void {
+    if (flashSwitches.capture) this.setFilming(playing && !this.captureReleased)
     const bare = playing ? Math.round(interfaceMode.value) === 2 : false
     if (bare === this.bare) return
     this.bare = bare
     document.body.classList.toggle('is-bare-interface', bare)
     clearTimeout(this.timer)
-    this.hint.hidden = !bare
-    if (bare) this.timer = setTimeout(this.hideHint, HIDDEN_HINT_MS)
+    // ?capture=1 is filming: the hint would be in the picture.
+    const hint = bare && !flashSwitches.capture
+    this.hint.hidden = !hint
+    if (hint) this.timer = setTimeout(this.hideHint, HIDDEN_HINT_MS)
   }
 
-  dispose(): void { clearTimeout(this.timer); document.body.classList.remove('is-bare-interface'); this.hint.remove() }
+  dispose(): void { removeEventListener('keydown', this.releaseCapture, true); this.setFilming(false); clearTimeout(this.timer); document.body.classList.remove('is-bare-interface'); this.hint.remove() }
 }
