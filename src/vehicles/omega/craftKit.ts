@@ -50,7 +50,9 @@ export class Batch {
       if (!merged) continue
       merged.computeBoundingBox(); merged.computeBoundingSphere()
       const mesh = new T.Mesh(merged, material)
-      mesh.name = `${name}:${String(material.userData.showroom ?? 'trim')}${material.name ? `:${material.name}` : ''}`
+      const role = material.userData.showroom
+      mesh.receiveShadow = !material.transparent && role !== 'lamp' && role !== 'glow' && role !== 'canopy' && role !== 'glass'
+      mesh.name = `${name}:${String(role ?? 'trim')}${material.name ? `:${material.name}` : ''}`
       parent.add(mesh)
       meshes.push(mesh)
     }
