@@ -46,10 +46,12 @@ function buildWithFog(
   }
 }
 
-describe('compile-time mobile water:sea shader tier (#445)', () => {
-  it('activates only for sea on mobile profile, compiles cleanly to WGSL f16/f32 and GLSL, and shrinks FS WGSL sharply', () => {
+describe('compile-time mobile water shader tier (#445, #151)', () => {
+  it('activates for sea, river, and still on mobile profile, unifies sea+river WGSL/GLSL into one native pipeline, and stays <= 48 KB', () => {
     const ground = { size: 200, heightAt: () => -20 }
     const geo = apronGeometry(ground, 100)
+    const stillGeo = new THREE.PlaneGeometry(20, 20)
+    stillGeo.rotateX(-Math.PI / 2)
 
     params.set(qualityProfile.def.id, 2)
     const desktopSea = createWaterSurface('sea')
@@ -61,64 +63,95 @@ describe('compile-time mobile water:sea shader tier (#445)', () => {
     const mobileStill = createWaterSurface('still')
 
     const desktopMesh = new THREE.Mesh(geo, desktopSea.material)
-    const mobileMesh = new THREE.Mesh(geo, mobileSea.material)
+    const mobileSeaMesh = new THREE.Mesh(geo, mobileSea.material)
+    const mobileRiverMesh = new THREE.Mesh(geo, mobileRiver.material)
+    const mobileStillMesh = new THREE.Mesh(stillGeo, mobileStill.material)
 
     try {
-      // Desktop sea and all river/still surfaces remain on MeshStandardNodeMaterial.
+      // Desktop sea and river remain untouched on MeshStandardNodeMaterial.
       expect(desktopSea.material).toBeInstanceOf(THREE.MeshStandardNodeMaterial)
       expect(desktopRiver.material).toBeInstanceOf(THREE.MeshStandardNodeMaterial)
-      expect(mobileRiver.material).toBeInstanceOf(THREE.MeshStandardNodeMaterial)
-      expect(mobileStill.material).toBeInstanceOf(THREE.MeshStandardNodeMaterial)
 
-      // Mobile sea uses the single-pass MeshBasicNodeMaterial tier with its own cache key.
-      expect(mobileSea.material).toBeInstanceOf(THREE.MeshBasicNodeMaterial)
-      expect(mobileSea.material.lights).toBe(false)
-      expect(mobileSea.material.transparent).toBe(true)
-      expect(mobileSea.material.depthWrite).toBe(false)
-      expect(mobileSea.material.forceSinglePass).toBe(true)
-      expect(mobileSea.material.toneMapped).toBe(true)
-      expect(mobileSea.material.positionNode).toBeTruthy()
-      expect(mobileSea.material.opacityNode).toBeTruthy()
-      expect(mobileSea.material.customProgramCacheKey()).toBe('water:sea:mobile-sea')
+      // Mobile sea, river, and still all use the single-pass MeshBasicNodeMaterial tier.
+      for (const surf of [mobileSea, mobileRiver, mobileStill]) {
+        expect(surf.material).toBeInstanceOf(THREE.MeshBasicNodeMaterial)
+        expect(surf.material.lights).toBe(false)
+        expect(surf.material.transparent).toBe(true)
+        expect(surf.material.depthWrite).toBe(false)
+        expect(surf.material.forceSinglePass).toBe(true)
+        expect(surf.material.toneMapped).toBe(true)
+        expect(surf.material.positionNode).toBeTruthy()
+        expect(surf.material.opacityNode).toBeTruthy()
+      }
+      // Distinct node-builder cache keys prevent Ocean bindings from aliasing onto Inland water (#c9c617c2e).
+      expect(mobileSea.material.customProgramCacheKey()).toBe('water:sea:mobile')
+      expect(mobileRiver.material.customProgramCacheKey()).toBe('water:river:mobile')
+      expect(mobileStill.material.customProgramCacheKey()).toBe('water:still:mobile')
+      expect(mobileSea.material.customProgramCacheKey()).not.toBe(mobileRiver.material.customProgramCacheKey())
       expect(mobileSea.material.customProgramCacheKey()).not.toBe(desktopSea.material.customProgramCacheKey())
 
       // Public WaterSurface API works cleanly (bed, colours, sun, null & CubeTexture env, wave update).
       const bed = buildBedTexture({ heights: new Float32Array(9), resolution: 3, size: 8 }, 0)
       const cube = new THREE.CubeTexture()
-      mobileSea.setColours(0x2fc4bd, 0x0a3562)
-      mobileSea.setBed(bed)
-      mobileSea.setIceLine(120)
-      mobileSea.setSun(new THREE.Vector3(0.4, 0.6, 0.5), new THREE.Color(1, 0.96, 0.9))
-      mobileSea.setEnvironment(cube)
-      expect(mobileSea.material.envMap).toBe(cube)
-      mobileSea.setEnvironment(null)
-      expect(mobileSea.material.envMap).toBeNull()
-      mobileSea.setWaveSource(() => ({ components: [{ kx: 0.08, kz: 0.04, amplitude: 0.4, phase: 0.2 }], shoalDepth: 6 }))
-      mobileSea.update(0)
-      mobileSea.setWaveSource(null)
-      mobileSea.update(0)
+      for (const surf of [mobileSea, mobileRiver, mobileStill]) {
+        surf.setColours(0x2fc4bd, 0x0a3562)
+        surf.setBed(bed)
+        surf.setIceLine(120)
+        surf.setSun(new THREE.Vector3(0.4, 0.6, 0.5), new THREE.Color(1, 0.96, 0.9))
+        surf.setEnvironment(cube)
+        expect(surf.material.envMap).toBe(cube)
+        surf.setEnvironment(null)
+        expect(surf.material.envMap).toBeNull()
+        surf.setWaveSource(() => ({ components: [{ kx: 0.08, kz: 0.04, amplitude: 0.4, phase: 0.2 }], shoalDepth: 6 }))
+        surf.update(0)
+        surf.setWaveSource(null)
+        surf.update(0)
+      }
       bed.texture.dispose()
       cube.dispose()
 
       // Validate WGSL (f16 + f32) and GLSL compilation WITH real Underwater + weatherFog scene fogNode.
       const desktopF16 = buildWithFog(desktopMesh, THREE.WGSLNodeBuilder, true)
-      const mobileF16 = buildWithFog(mobileMesh, THREE.WGSLNodeBuilder, true)
-      const mobileF32 = buildWithFog(mobileMesh, THREE.WGSLNodeBuilder, false)
-      const mobileGlsl = buildWithFog(mobileMesh, THREE.GLSLNodeBuilder, false)
+      const mobileSeaF16 = buildWithFog(mobileSeaMesh, THREE.WGSLNodeBuilder, true)
+      const mobileRiverF16 = buildWithFog(mobileRiverMesh, THREE.WGSLNodeBuilder, true)
+      const mobileStillF16 = buildWithFog(mobileStillMesh, THREE.WGSLNodeBuilder, true)
+      const mobileSeaF32 = buildWithFog(mobileSeaMesh, THREE.WGSLNodeBuilder, false)
+      const mobileRiverF32 = buildWithFog(mobileRiverMesh, THREE.WGSLNodeBuilder, false)
+      const mobileStillF32 = buildWithFog(mobileStillMesh, THREE.WGSLNodeBuilder, false)
+      const mobileSeaGlsl = buildWithFog(mobileSeaMesh, THREE.GLSLNodeBuilder, false)
+      const mobileRiverGlsl = buildWithFog(mobileRiverMesh, THREE.GLSLNodeBuilder, false)
+      const mobileStillGlsl = buildWithFog(mobileStillMesh, THREE.GLSLNodeBuilder, false)
 
       expect(shaderScopeErrors(desktopF16.vertex, desktopF16.fragment, 'wgsl'), 'Desktop Sea WGSL f16').toEqual([])
-      expect(shaderScopeErrors(mobileF16.vertex, mobileF16.fragment, 'wgsl'), 'Mobile Sea WGSL f16').toEqual([])
-      expect(shaderScopeErrors(mobileF32.vertex, mobileF32.fragment, 'wgsl'), 'Mobile Sea WGSL f32').toEqual([])
-      expect(shaderScopeErrors(mobileGlsl.vertex, mobileGlsl.fragment, 'glsl'), 'Mobile Sea GLSL').toEqual([])
+      expect(shaderScopeErrors(mobileSeaF16.vertex, mobileSeaF16.fragment, 'wgsl'), 'Mobile Sea WGSL f16').toEqual([])
+      expect(shaderScopeErrors(mobileRiverF16.vertex, mobileRiverF16.fragment, 'wgsl'), 'Mobile River WGSL f16').toEqual([])
+      expect(shaderScopeErrors(mobileStillF16.vertex, mobileStillF16.fragment, 'wgsl'), 'Mobile Still WGSL f16').toEqual([])
+      expect(shaderScopeErrors(mobileSeaF32.vertex, mobileSeaF32.fragment, 'wgsl'), 'Mobile Sea WGSL f32').toEqual([])
+      expect(shaderScopeErrors(mobileRiverF32.vertex, mobileRiverF32.fragment, 'wgsl'), 'Mobile River WGSL f32').toEqual([])
+      expect(shaderScopeErrors(mobileStillF32.vertex, mobileStillF32.fragment, 'wgsl'), 'Mobile Still WGSL f32').toEqual([])
+      expect(shaderScopeErrors(mobileSeaGlsl.vertex, mobileSeaGlsl.fragment, 'glsl'), 'Mobile Sea GLSL').toEqual([])
+      expect(shaderScopeErrors(mobileRiverGlsl.vertex, mobileRiverGlsl.fragment, 'glsl'), 'Mobile River GLSL').toEqual([])
+      expect(shaderScopeErrors(mobileStillGlsl.vertex, mobileStillGlsl.fragment, 'glsl'), 'Mobile Still GLSL').toEqual([])
 
-      // Mobile sea FS WGSL with scene fog must stay compact (<= 40 KB and < 35% of desktop).
+      // Mobile sea and river emit byte-for-byte identical vertex + fragment code so WebGPU compiles ONE native pipeline.
+      expect(mobileSeaF16.vertex).toBe(mobileRiverF16.vertex)
+      expect(mobileSeaF16.fragment).toBe(mobileRiverF16.fragment)
+      expect(mobileSeaF32.vertex).toBe(mobileRiverF32.vertex)
+      expect(mobileSeaF32.fragment).toBe(mobileRiverF32.fragment)
+      expect(mobileSeaGlsl.vertex).toBe(mobileRiverGlsl.vertex)
+      expect(mobileSeaGlsl.fragment).toBe(mobileRiverGlsl.fragment)
+
+      // Mobile water FS WGSL with scene fog must stay compact (<= 48 KB and < 40% of desktop).
       console.log(
-        `[mobile-sea-tier] FS WGSL bytes (with Underwater+weatherFog): desktop-f16=${desktopF16.fragment.length} B, mobile-f16=${mobileF16.fragment.length} B, mobile-f32=${mobileF32.fragment.length} B`,
+        `[mobile-water-tier] FS WGSL bytes (with Underwater+weatherFog): desktop-f16=${desktopF16.fragment.length} B, mobile-sea-f16=${mobileSeaF16.fragment.length} B, mobile-river-f16=${mobileRiverF16.fragment.length} B, mobile-still-f16=${mobileStillF16.fragment.length} B, mobile-sea-f32=${mobileSeaF32.fragment.length} B`,
       )
-      expect(mobileF16.fragment.length).toBeLessThanOrEqual(40_000)
-      expect(mobileF16.fragment.length).toBeLessThan(desktopF16.fragment.length * 0.35)
+      expect(mobileSeaF16.fragment.length).toBeLessThanOrEqual(48_000)
+      expect(mobileRiverF16.fragment.length).toBeLessThanOrEqual(48_000)
+      expect(mobileStillF16.fragment.length).toBeLessThanOrEqual(48_000)
+      expect(mobileSeaF16.fragment.length).toBeLessThan(desktopF16.fragment.length * 0.4)
     } finally {
       geo.dispose()
+      stillGeo.dispose()
       desktopSea.material.dispose()
       desktopRiver.material.dispose()
       mobileSea.material.dispose()
