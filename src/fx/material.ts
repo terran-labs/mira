@@ -7,6 +7,7 @@ import {
 import { enableF16, useShaderF16 } from '../core/shaderF16'
 import { NO_BED } from '../world/water/bed'
 import { cameraInLavaNode } from '../world/water/daylight'
+import { lavaSurfaceMaterials } from '../world/water/underwater'
 import { cutCockpit } from '../world/water/vehicleCutout'
 import { fireNoise, fireRamp, valueNoiseGraph } from '../vehicles/effects/sprites'
 import { clipmapNodes } from '../world/water/clipmap'
@@ -432,6 +433,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // DoubleSide so a sub-lava camera (Omega, #477) sees the incandescent molten ceiling overhead;
   // from above, back faces curving past the horizon are discarded via cameraInLavaNode.
   const material = new MeshBasicNodeMaterial({ side: DoubleSide })
+  lavaSurfaceMaterials.add(material)
   if (unified) {
     const grid = clipmapNodes()
     const spacingVec = new Vector2(9, 0.5 / 3)

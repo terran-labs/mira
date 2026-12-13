@@ -20,6 +20,7 @@ import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
 import { cameraInLavaNode } from '../water/daylight'
 import { scatteredWater } from '../water/underwater'
+import { callLavaMediumGlow } from '../water/lavaMedium'
 import { BackSide, BoxGeometry, LessEqualDepth, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera, type Node, type WebGPURenderer } from 'three/webgpu'
 import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three/webgpu'
 import { texture } from 'three/tsl'
@@ -1349,9 +1350,9 @@ export class AlienSkyMesh extends Mesh {
       // Underwater outside Snell's window (medium >= 0.999 and direction.y <= 0.45), transmission is
       // identically 0 so the final pixel is pure water scatter: skip sky scattering, clouds, and haze.
       // On dry worlds (skyLiquidMode === 0) prune mediumHere and underwater shafts completely;
-      // on lava-only worlds (skyLiquidMode === 1) omit the 9x9 sea clipmap patch grid and water shafts.
+      // on lava-only worlds (skyLiquidMode === 1) omit water shafts while keeping the drawn sea patch for lava seas.
       const medium = skyLiquidMode > 0
-        ? (mediumHere(this.underwaterMix, undefined, skyLiquidMode === 2) as N).toVar()
+        ? (mediumHere(this.underwaterMix, undefined, true) as N).toVar()
         : float(0)
       // Under water (#648) the sky is seen through the surface: every sight line inside Snell's
       // window is bent to the air direction it came from (n = 1.333), so the whole sky squeezes
@@ -2058,8 +2059,13 @@ export class AlienSkyMesh extends Mesh {
           const colour = mix(vec3(1), hue, smoothstep(UNDER_SUN_TINT_FROM, UNDER_SUN_TINT_TO, depthCam))
           sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(colour).mul(lobe).mul(shimmer).mul(keep).mul(peak).mul(fade))
         })
-        const water = scatteredWater(this.underwaterTint, shafts)
-        outColor.assign(mix(baseOut, water, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
+        const mediumCol = vec3(0).toVar()
+        If(inLava, () => {
+          mediumCol.assign(callLavaMediumGlow(cameraPosition, viewDir, this.underwaterTint, time))
+        }).Else(() => {
+          mediumCol.assign(scatteredWater(this.underwaterTint, shafts))
+        })
+        outColor.assign(mix(baseOut, mediumCol, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
       })
       return vec4(outColor, 1.0)
     })()

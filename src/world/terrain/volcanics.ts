@@ -317,6 +317,16 @@ function clearCascadeBed(ribbon: THREE.BufferGeometry): void {
   }
 }
 
+/**
+ * Move a static mesh whose `matrixAutoUpdate` / `matrixWorldAutoUpdate` are disabled and keep
+ * both `matrix` and `matrixWorld` in sync with `position` (#655).
+ */
+export function syncStaticMeshPosition(mesh: THREE.Object3D, x: number, y: number, z: number): void {
+  mesh.position.set(x, y, z)
+  mesh.updateMatrix()
+  mesh.matrixWorld.copy(mesh.matrix)
+}
+
 export class Volcanics implements System {
   private readonly group = new THREE.Group()
   // Both looks of the sea are built once and swapped, so changing the sea is instant.
@@ -407,7 +417,7 @@ export class Volcanics implements System {
   private lastSunI = NaN
   private sunDirtyMask = 7
   private readonly drawnSeaOpts: Parameters<typeof updateDrawnSea>[0] = {
-    level: 0, components: [], shoal: 0, cell: 1, near: false, camX: 0, camZ: 0, nearReach: 1.25,
+    level: 0, components: [], shoal: 0, cell: 1, near: false, liquid: 'water', camX: 0, camZ: 0, nearReach: 1.25,
   }
   /** Coarse 128x128 cell-minimum height table for skipping inner sea clipmap rings buried under land. */
   private minGroundGrid: Float32Array | null = null
@@ -793,7 +803,7 @@ export class Volcanics implements System {
     this.placedSeaLevel = level
     if (this.clip) {
       const outer = this.clip.update(camX, camZ, level, this.minGroundInSquare)
-      this.apron!.position.set(outer.x, level, outer.z)
+      syncStaticMeshPosition(this.apron!, outer.x, level, outer.z)
     }
     if (!samePos || !sameFwd) {
       const invSize = 1 / size
@@ -892,17 +902,19 @@ export class Volcanics implements System {
     // The full-screen passes cannot see transparent water in the depth buffer (water/seaShield.ts);
     // opaque lava seas write real depth and must never activate the water sea shield (#496).
     setSeaShield(this.clip && !this.seaIsLava ? level : null)
-    if (cam && this.clip && !this.seaIsLava) {
-      const field = liquidWaves(SEA_BODY)
+    if (cam && this.clip) {
+      const body = this.seaIsLava ? LAVA_BODY : SEA_BODY
+      const field = liquidWaves(body)
       let nearBand = false
-      if (waterUnderwater.value && !SEA_BODY.frozen) {
-        let reach = VISUAL_DETAIL_MAX + surfMaxAmplitude(SEA_BODY.frozen, this.seaIsLava)
+      if (waterUnderwater.value && (this.seaIsLava || !SEA_BODY.frozen)) {
+        let reach = this.seaIsLava ? 0 : VISUAL_DETAIL_MAX + surfMaxAmplitude(SEA_BODY.frozen, false)
         for (let i = 0; i < field.components.length; i++) reach += Math.abs(field.components[i].amplitude)
         nearBand = Math.abs(cam.y - level) < LENS_BAND + reach
       }
       opts.level = level
       opts.components = field.components
       opts.cell = clipmapLayoutFor(this.clipLevel).base
+      opts.liquid = this.seaIsLava ? 'lava' : 'water'
       opts.camX = cam.x
       opts.camZ = cam.z
       opts.nearReach = ((this.camera as THREE.PerspectiveCamera)?.near ?? 0.5) * 2.5
@@ -924,6 +936,7 @@ export class Volcanics implements System {
       opts.shoal = 0
       opts.lensDepth = 0
       opts.cell = 1
+      opts.liquid = 'water'
       opts.near = false
       updateDrawnSea(opts)
     }
@@ -962,7 +975,9 @@ export class Volcanics implements System {
       this.clip.renderOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
     }
     if (this.apron) {
-      this.apron.position.y = level
+      if (this.apron.position.y !== level) {
+        syncStaticMeshPosition(this.apron, this.apron.position.x, level, this.apron.position.z)
+      }
       this.apron.renderOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
       if (this.apron.material !== want) this.apron.material = want
     }
