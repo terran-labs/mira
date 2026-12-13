@@ -61,7 +61,8 @@ import {graphicsLevel,legacyTier,levelNumber,type QualityLevel} from '../../core
 import {effectNoise} from './index'
 import {ParticleBatch} from './ParticleBatch'
 import {additiveFxPoolMeta,type PooledSpriteMeta,type Sprite} from './sprites'
-import {materializeArcs,materializeBrightness,materializeCloudSize,materializeFirework,materializeHold,materializeHover,materializeMovingSpeed,materializeScanIn,materializeXray,solidifyProgress} from './materializeParams'
+import {WORLD_ENTRY_HOVER_SHARE,materializeArcs,materializeBrightness,materializeCloudSize,materializeFirework,materializeHold,materializeHover,materializeMovingSpeed,materializeScanIn,materializeXray,solidifyProgress,worldEntryHover} from './materializeParams'
+export {WORLD_ENTRY_HOVER_SHARE,worldEntryHover}
 import {fxLuminousEnergy} from '../../../shared/previewParams'
 import {ArrivalLook, ArrivalMaterials} from './arrivalLook'
 import {registerAcrossWater,unregisterAcrossWater} from '../../world/water/acrossSurface'
@@ -228,6 +229,21 @@ export function headingOf(rotation:{x:number;y:number;z:number;w:number}):number
   forward.set(0,0,-1).applyQuaternion(q)
   if(forward.x*forward.x+forward.z*forward.z<1e-4)forward.set(0,1,0).applyQuaternion(q).negate()
   return Math.atan2(-forward.x,-forward.z)
+}
+
+/**
+ * Options for a player's world-entry materialization (#668): staged while the camera descends,
+ * hovering above the materialization point so the vehicle drops and bounces lightly on release,
+ * and stacking above any occupant if another player already sits on the pad.
+ */
+export function worldEntryMaterializeOptions(heading?:number):MaterializeOptions {
+  const options:MaterializeOptions={
+    stagedArrival:true,
+    hover:worldEntryHover(),
+    stack:true,
+  }
+  if(heading!==undefined&&Number.isFinite(heading))options.heading=heading
+  return options
 }
 
 export class Materialize implements System {
