@@ -459,6 +459,7 @@ interface GraphSpec {
   froxelSun: boolean
   temporalOn: boolean
   aaMode: number
+  velocityMrt: boolean
   taauScale: number
   sharpenOn: boolean
   motionOn: boolean
@@ -533,7 +534,7 @@ export class PostChain {
     glassOnly: false, key: '', tier: 'off', glowOn: false, shaftsOn: false, shaftRework: false, flareOn: false,
     aoOn: false, aoStub: false, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
     debug: 0, giOn: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0,
-    cloudHighRes: false, cloudTemporal: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, temporalOn: false, aaMode: 0, taauScale: 1,
+    cloudHighRes: false, cloudTemporal: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
   }
   private scope: GraphScope | null = null
@@ -546,6 +547,11 @@ export class PostChain {
    * Null is a direct canvas destination; undefined has not yet established a target. */
   private warmGraph: Built | null | undefined
   private volumetricCloudsActive = false
+  /** One-way session latches: once a higher level compiles lit scene shaders with AO, contact shadow,
+   * or velocity MRT slots, keep those slots present across uncovered Auto drops so zero lit shaders recompile (#408). */
+  private aoStubEverOn = false
+  private contactStubEverOn = false
+  private velocityMrtEverOn = false
   private coveredDraws = 0
   private activations = 0
   private restoredTargets = 0
@@ -1232,8 +1238,12 @@ export class PostChain {
       ? volumetricFogSpec(Number(vPostVolumetricFog), Number(vPostVolumetricFogSteps), Number(vPostVolumetricFogScale))
       : ZERO_FOG_SPEC
     const light = effects && vPostContact > 0 ? this.resolveSun(scene) : null
-    const aoStub = shedOfEffects && !giOn && vPostAO > 0
-    const contactStubLight = shedOfEffects && vPostContact > 0 ? this.resolveSun(scene) : null
+    if (!preset) {
+      if (aoOn && !giOn) this.aoStubEverOn = true
+      if (light) this.contactStubEverOn = true
+    }
+    const aoStub = !aoOn && !giOn && ((shedOfEffects && vPostAO > 0) || this.aoStubEverOn)
+    const contactStubLight = !light && ((shedOfEffects && vPostContact > 0) || this.contactStubEverOn) ? this.resolveSun(scene) : null
     const activeLevel = preset?.level ?? this.host.quality.getQualityState?.().level ?? 0
     const webgpu = this.isWebGPU(renderer)
     const glassOnly = !vPostOn && !!this.glass && glassShaderSelected(webgpu, activeLevel)
@@ -1248,21 +1258,24 @@ export class PostChain {
     const aaMode = aa.aaMode, taauScale = aa.taauScale
     const sharpenOn = effects && debug === 0 && !(vPostTemporal && rawAAMode === 0) && Number(vPostSharpen) > 0
     const temporalOn = aa.temporalOn
+    const rawVelocityMrt = temporalOn && aaMode !== 3
+    if (!preset && rawVelocityMrt) this.velocityMrtEverOn = true
+    const velocityMrt = rawVelocityMrt || this.velocityMrtEverOn
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}${aoStub ? 's' : ''}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}${aoStub ? 's' : ''}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}`
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
       s.flareOn = flareOn; s.aoOn = aoOn; s.aoStub = aoStub; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
       s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
       s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal
-      s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.temporalOn = temporalOn; s.aaMode = aaMode
+      s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn
       return s
     }
-    return { glassOnly, key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, aoStub, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn }
+    return { glassOnly, key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, aoStub, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn }
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -1567,6 +1580,9 @@ export class PostChain {
     this.sharedContactTexNode.value = SHED_CONTACT_WHITE_TEX
     this.sharedSceneContextCache.clear()
     this.sharedMergedContextCache.clear()
+    this.aoStubEverOn = false
+    this.contactStubEverOn = false
+    this.velocityMrtEverOn = false
     this.glass?.dispose()
     this.disposed = true
     this.release()
@@ -1698,7 +1714,10 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, aoStub, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, temporalOn, aaMode, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, aoStub, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
+    if (aoOn && !giOn) this.aoStubEverOn = true
+    if (light) this.contactStubEverOn = true
+    if (velocityMrt) this.velocityMrtEverOn = true
     const u = this.u as Record<keyof PostChain['u'], N>
     const disposables: Built['disposables'] = []
     let maskRef: N = null
@@ -1715,14 +1734,22 @@ export class PostChain {
     // The volumetric cloud layer when it runs (its alpha is cover), for the shaft mask.
     let cloudCover: N = null
     const isTaau = aaMode === 1 || aaMode === 3
-    const needsVelocityMrt = temporalOn && aaMode !== 3
+    const needsVelocityMrt = velocityMrt
     // Never turn 4x MSAA ON when dropping to Low ('base'): keep single-sample like Medium..Ultra
     // TAAU so Medium -> Low shares sampleCount = 1 pipelines with zero MSAA recompile (#408).
     const msaaOff = temporalOn || aaMode === 2 || tier === 'base'
     const scenePass = pass(scene, camera, msaaOff ? { samples: 0 } : {})
+    // Unify WebGPU scenePass colorSpace across full, lite, and base tiers so Auto drops never
+    // re-key WebGPU render pipelines on target colorSpace mismatch (#408).
+    if (this.isWebGPU(renderer)) scenePass.renderTarget.texture.colorSpace = THREE.LinearSRGBColorSpace
     if (isTaau && taauScale < 0.999) scenePass.setResolutionScale(taauScale)
     const velocity = needsVelocityMrt ? this.sharedVelocity : null
-    if (velocity) scenePass.setMRT(this.sharedVelocityMrt)
+    if (velocity) {
+      scenePass.setMRT(this.sharedVelocityMrt)
+      // Allocate the 'velocity' MRT attachment even when temporalOn/motionOn are false (e.g. Low 'base'
+      // after a Cinematic drop), so renderTarget.textures keeps the exact 2-attachment layout (#408).
+      scenePass.getTextureNode('velocity')
+    }
     disposables.push(scenePass as never)
     let color: N = scenePass.getTextureNode('output')
     const depth: N = scenePass.getTextureNode('depth')
@@ -3051,10 +3078,6 @@ export class PostChain {
     const flatMode = flatShaderSelected(this.isWebGPU(renderer), this.warmPreset?.level ?? this.host.quality.getQualityState?.().level ?? 2)
     const glass = this.glass && this.preparesGlass(renderer) && !debug
       ? this.glass.build(out, color, renderer, toneMap, velocity, temporalNode, scenePass, disposables, flatMode) : undefined
-    // Match Three's direct-render intermediate on plain base graphs, including parked ones.
-    if (tier === 'base' && !temporalOn && !spec.glassOnly && !glass && this.isWebGPU(renderer)) {
-      scenePass.renderTarget.texture.colorSpace = THREE.LinearSRGBColorSpace
-    }
     // Debug views: the raw occlusion or contact shadow buffers, white is unoccluded.
     const aoDebugTex: N = aoNode ? aoNode.getTextureNode() : (giFilteredRef && aoOn ? giFilteredRef : null)
     if (debug === 1 && aoDebugTex) out = vec4(vec3(aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
