@@ -429,7 +429,8 @@ export interface ShotInfo {
  */
 export type CordWire =
   | { s: 'hook'; o: [number, number, number]; d: [number, number, number]; t: number }
-  | { s: 'on'; to?: number; at?: [number, number, number]; n?: [number, number, number]; r: number }
+  // e: 'nose' when tied to the target vehicle's front grapple point (#579); absent, its rear tow receiver.
+  | { s: 'on'; to?: number; e?: 'nose'; at?: [number, number, number]; n?: [number, number, number]; r: number }
   | { s: 'off' }
 
 /**
