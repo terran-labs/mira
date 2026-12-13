@@ -137,7 +137,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `sky.atmoRaySteps` | 4 | 4 | 6 | 8 | 10 | 12 |
 | `sky.ionoLayers` | 0 | 0 | 4 | 6 | 8 | 8 |
 | `post.ao` | 0 | 0 | 0 | 0 | default | default |
-| `post.contact` | 0 | 0 | 0 | 0 | default | default |
+| `post.contact` | 0 | 0 | 0 | 0 | 0 | 0 |
 | `post.bloom` | 0 | 0 | 0 | default | default | default |
 | `post.temporal` | false | false | false | false | true | true |
 | `post.gi` | 0 | 0 | 0 | 0 | 0 | default |

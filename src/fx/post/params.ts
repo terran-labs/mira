@@ -208,7 +208,8 @@ export const postCloudBreakup = defineParam<number>({ id: 'post.cloudBreakup', l
 export { postCloudFogBridge } from '../../../shared/previewParams'
 export const postCloudOutflow = defineParam<number>({ id: 'post.cloudOutflow', label: 'High cloud gathers round storms and peaks (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postAORadius = defineParam({ id: 'post.aoRadius', label: 'Ambient occlusion radius (m)', group: g, scope: c, default: 1.5, min: 0.2, max: 6, step: 0.1 })
-export const postContact = defineParam({ id: 'post.contact', label: 'Contact shadows', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05, deferred: true })
+/** Screen-space contact shadows: off by default (#672 double-shadow fix), kept tunable for diagnostics/opt-in. */
+export const postContact = defineParam({ id: 'post.contact', label: 'Contact shadows', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 /**
  * Contact shadows' march (ContactShadowNode.ts, issue 488). Each a uniform: dragging one rebuilds
  * nothing. Length is how far toward the sun each pixel looks for something in the way; steps are

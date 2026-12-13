@@ -14,7 +14,8 @@ import { Node, DepthTexture, DirectionalLight, GLSLNodeBuilder, HalfFloatType, N
 import { lightPosition, lightTargetPosition, texture } from 'three/tsl'
 import { contactJitter, contactOcclusion, viewPosition, type ContactSettings, type DepthBuffer } from '../../src/fx/post/contactShadowModel'
 import { ContactShadowNode } from '../../src/fx/post/ContactShadowNode'
-import { postContactBias, postContactFar, postContactLength, postContactSteps, postContactThickness } from '../../src/fx/post/params'
+import { postContact, postContactBias, postContactFar, postContactLength, postContactSteps, postContactThickness } from '../../src/fx/post/params'
+import { presetFor, type QualityLevel } from '../../src/core/quality'
 
 const W = 240, H = 136
 const deg = Math.PI / 180
@@ -262,5 +263,25 @@ describe('contact shadow inputs', () => {
     const flips = glsl.match(/int\(\s*textureSize\(\s*\w+,\s*0\s*\)\.y\s*\)\s*-\s*int\(/g)?.length ?? 0
     expect(loads).toBe(6) // the centre's depth and normal, and four depth texels per step
     expect(flips).toBe(loads)
+  })
+
+  it('defaults post.contact OFF on every quality tier including Cinematic and Ultra, while fading smoothly when opted in (#672)', () => {
+    expect(postContact.def.default).toBe(0)
+    for (const level of [0, 1, 2, 3, 4, 5] as QualityLevel[]) {
+      expect(presetFor(level)['post.contact'], `level ${level}`).toBe(0)
+    }
+    // When manually opted in, ray-distance attenuation softens the far edge instead of a binary cliff.
+    const rocks = [{ c: new Vector3(0.8, 0.25, -9), r: 0.5 }]
+    const sun = sunToward(20 * deg, -25 * deg)
+    const v = raster(new Vector3(0, 2.2, 0), -6 * deg, 0, rocks)
+    const occ = occlusion(v, sun)
+    const groundHits = [...occ.keys()]
+      .filter(i => occ[i] > 0 && worldAt(v, i).y < 0.01)
+      .map(i => occ[i])
+    expect(groundHits.length).toBeGreaterThan(5)
+    const minHit = Math.min(...groundHits)
+    const maxHit = Math.max(...groundHits)
+    expect(maxHit).toBeGreaterThan(0.5)
+    expect(minHit).toBeLessThan(maxHit * 0.65)
   })
 })
