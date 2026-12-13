@@ -144,9 +144,89 @@ export function lampShare(lamp: FroxelLamp, px: number, py: number, pz: number):
 /** Metres of width a beam has at its lamp. */
 export const LAMP_ROOT = 0.25
 /** How much of the beam's thinning with distance is kept: all of it and the far beam is invisible in thin mist. */
-export const LAMP_SPREAD_KEEP = 0.65
+export const LAMP_SPREAD_KEEP = 0.80
 /**
- * How far a lamp's light carries in the volume, as a multiple of its simulated cone's length: the
- * cone was kept short so its shell stayed near the vehicle; light in the air has no shell.
+ * How far a lamp's light carries in the volume, as a multiple of its simulated cone's length.
+ * Kept close to the spot's own reach so an oncoming vehicle does not project an unoccluded
+ * 125 m white-out corridor across the camera (#673).
  */
-export const LAMP_REACH_SCALE = 2.5
+export const LAMP_REACH_SCALE = 1.25
+/**
+ * Mist-density saturation ceiling for froxel headlight scattering (extinction per metre, #673).
+ * Light mist stays near-linear; dense coastal or valley fog banks saturate here instead of
+ * spiking beam brightness 3x to 5x into a screen white-out (matching cones.ts density saturation).
+ */
+export const FROXEL_LAMP_DENSITY_CAP = 0.0024
+/** Metres from the camera over which froxel lamp beams ease in from zero (shields the lens from oncoming beams, #673). */
+export const FROXEL_LAMP_EYE_FADE_NEAR = 1.5
+export const FROXEL_LAMP_EYE_FADE_FAR = 7.0
+/** Per-metre linear radiance soft ceiling for summed froxel lamp emission before sun scattering (#673). */
+export const FROXEL_LAMP_EMISSION_CAP = 0.032
+
+/** Saturating mist density for froxel headlight scattering: 0 in clear air, bounded below FROXEL_LAMP_DENSITY_CAP. */
+export function froxelLampMistDensity(sigma: number): number {
+  if (!(sigma > 0) || !Number.isFinite(sigma)) return 0
+  return FROXEL_LAMP_DENSITY_CAP * (1 - Math.exp(-sigma / FROXEL_LAMP_DENSITY_CAP))
+}
+
+/** Near-camera eye-relief fade for froxel headlight beams: 0 inside FROXEL_LAMP_EYE_FADE_NEAR, 1 at FROXEL_LAMP_EYE_FADE_FAR+. */
+export function froxelLampEyeFade(distance: number): number {
+  if (!(distance > FROXEL_LAMP_EYE_FADE_NEAR) || !Number.isFinite(distance)) return 0
+  const t = Math.min(1, (distance - FROXEL_LAMP_EYE_FADE_NEAR) / (FROXEL_LAMP_EYE_FADE_FAR - FROXEL_LAMP_EYE_FADE_NEAR))
+  return t * t * (3 - 2 * t)
+}
+
+/** Hue-preserving per-cell Reinhard shoulder keeping lamp emission luminance strictly below FROXEL_LAMP_EMISSION_CAP. */
+export function froxelLampSoftCap(r: number, g: number, b: number, out = { r: 0, g: 0, b: 0 }): { r: number; g: number; b: number } {
+  const cr = Number.isFinite(r) && r > 0 ? r : 0
+  const cg = Number.isFinite(g) && g > 0 ? g : 0
+  const cb = Number.isFinite(b) && b > 0 ? b : 0
+  const lum = cr * 0.2126 + cg * 0.7152 + cb * 0.0722
+  const scale = 1 / (1 + lum / FROXEL_LAMP_EMISSION_CAP)
+  out.r = cr * scale
+  out.g = cg * scale
+  out.b = cb * scale
+  return out
+}
+
+/**
+ * Pure CPU mirror of the froxel lamp injection equation in froxelFog.ts: per-metre linear
+ * in-scattered emission at world point (px, py, pz) viewed from (camX, camY, camZ) through mist
+ * density `sigma`. Used by invariant tests to hold headlight visibility and white-out bounds.
+ */
+export function froxelLampEmission(
+  lamps: readonly FroxelLamp[],
+  px: number, py: number, pz: number,
+  camX: number, camY: number, camZ: number,
+  sigma: number, gain: number, forward: number,
+  out = { r: 0, g: 0, b: 0 },
+): { r: number; g: number; b: number } {
+  const dxCam = camX - px, dyCam = camY - py, dzCam = camZ - pz
+  const centre = Math.hypot(dxCam, dyCam, dzCam)
+  const eyeFade = froxelLampEyeFade(centre)
+  const effectiveDensity = froxelLampMistDensity(sigma)
+  const gVal = Number.isFinite(gain) && gain > 0 ? gain : 0
+  if (!(eyeFade > 0) || !(effectiveDensity > 0) || !(gVal > 0) || lamps.length === 0) {
+    out.r = 0; out.g = 0; out.b = 0
+    return out
+  }
+  const invCentre = 1 / centre
+  const toEyeX = dxCam * invCentre, toEyeY = dyCam * invCentre, toEyeZ = dzCam * invCentre
+  const fVal = Math.min(0.95, Math.max(0, Number.isFinite(forward) ? forward : 0))
+  let lr = 0, lg = 0, lb = 0
+  for (let i = 0; i < lamps.length; i++) {
+    const lamp = lamps[i]
+    const share = lampShare(lamp, px, py, pz)
+    if (!(share > 0)) continue
+    const rx = px - lamp.x, ry = py - lamp.y, rz = pz - lamp.z
+    const relLen = Math.hypot(rx, ry, rz)
+    const cosine = relLen > 1e-3 ? (rx * toEyeX + ry * toEyeY + rz * toEyeZ) / relLen : 0
+    const phase = Math.max(0.05, 1 + fVal * cosine)
+    const w = share * phase
+    lr += lamp.r * w
+    lg += lamp.g * w
+    lb += lamp.b * w
+  }
+  const scale = effectiveDensity * gVal * eyeFade
+  return froxelLampSoftCap(lr * scale, lg * scale, lb * scale, out)
+}
