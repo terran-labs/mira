@@ -41,10 +41,14 @@ import {
   type AirGyroInput, type AirGyroOut, type BrakeSteerOut,
 } from './chassis/BrushDrivetrain'
 import { finStability, type FinOut, type FinState, type FinTune } from './chassis/ChassisStability'
+import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
 import { castWheelGround } from './chassis/WheelContact'
 import { progressiveSuspensionLoad } from './chassis/WheelSuspension'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
+
+/** Buggy steering-rack slew ceiling without double-filtering inputSmoothed/followPast (#674). */
+const BUGGY_RACK_TUNE = { tau: 0, maxRateRad: DEFAULT_WHEEL_STEER_SMOOTH.maxRateRad } as const
 
 /** Rigidbody m_Mass, m_Drag, m_AngularDrag. VB 180 no longer forces the mass in code. */
 const MASS = 30
@@ -449,6 +453,8 @@ export class MiraBuggy extends Vehicle {
   /** This step's steering angle of each end, before a wheel's own share. */
   private steerFront = 0
   private steerRear = 0
+  /** Smooth 0..1 blend for slow-speed creep / brake-lock steering amplification (#674). */
+  private creepSteerBlend = 0
   /** Remaining seconds of brief bump-unload continuity for rough-ground assist (#4). */
   private bumpGroundHold = 0
   /** Grounded wheel share recorded before a brief bump unload (#4). */
@@ -488,6 +494,8 @@ export class MiraBuggy extends Vehicle {
   readonly hitVelocity: THREE.Vector3[]
   /** Steering yaw per wheel, radians about our +Y. */
   readonly steer: number[]
+  private readonly lastSteer: number[]
+  private wheelAlpha = 1
   /** Track pod pitch per wheel, radians about local +X, eased toward the slope under each corner. */
   readonly podRock: number[]
   /** The counter-steer assist's front-wheel swing, degrees, smoothed (buggy.followSmoothing). */
@@ -578,6 +586,7 @@ export class MiraBuggy extends Vehicle {
     this.suspForce = this.wheels.map(() => 0)
     this.hitVelocity = this.wheels.map(() => new THREE.Vector3())
     this.steer = this.wheels.map(() => 0)
+    this.lastSteer = this.wheels.map(() => 0)
     this.podRock = this.wheels.map(() => 0)
     this.sliding = this.wheels.map(() => false)
     this.windX = this.wheels.map(() => 0)
@@ -876,6 +885,7 @@ export class MiraBuggy extends Vehicle {
   protected override bodyMass(): number { return this.ub.mass || this.body.mass() }
 
   protected applyForces(dt: number): void {
+    for (let i = 0; i < this.wheelCount; i++) this.lastSteer[i] = this.steer[i]
     const ub = this.ub
     const b = this.body
     const kinematic = this.stepPreReady ? this.stepKinematic : b.isKinematic()
@@ -904,10 +914,17 @@ export class MiraBuggy extends Vehicle {
       this.handbrake = false
       this.serviceBrake = false
       this.creep = false
+      this.creepSteerBlend = 0
       this.stuckSteps = 0
       this.wheelsGrounded = 0
       this.hitDistance.fill(-1)
       this.sliding.fill(false)
+      this.steerFront = smoothWheelSteer(this.steerFront, 0, dt)
+      this.steerRear = smoothWheelSteer(this.steerRear, 0, dt)
+      for (let i = 0; i < this.wheelCount; i++) {
+        const wheel = this.wheels[i]
+        this.steer[i] = (wheel.front ? this.steerFront : this.steerRear) * wheel.steerShare
+      }
       this.brakePower = 0
       this.regenForce = 0
       this.drive = 'hold'
@@ -989,19 +1006,21 @@ export class MiraBuggy extends Vehicle {
     )
     const airborne4ws = this.wheelsGrounded === 0 && !lowBumpHop && !this.areWingsOpen && !this.shouldWingsBeOpen &&
       !crabbing && !onLiquidSurface && !thrusterControlled
+    let targetFront = 0
+    let targetRear = 0
     if (smoothed.x === 0) {
-      this.steerFront = this.steerRear = 0
+      targetFront = targetRear = 0
     } else if (crabbing) {
       // 4-track diagonal crab walk: every corner steers in phase up to maxSteerDeg (e.g. +/-15 deg).
       const lim = (this.chassis.maxSteerDeg ?? 15) * INV_DEG
-      this.steerFront = this.steerRear = -smoothed.x * lim
+      targetFront = targetRear = -smoothed.x * lim
     } else if (airborne4ws) {
       const airMaxRad = Math.min(buggyAirMaxSteer.value, this.chassis.maxSteerDeg ?? 90) * INV_DEG
-      this.steerFront = -smoothed.x * airMaxRad
-      this.steerRear = smoothed.x * airMaxRad
+      targetFront = -smoothed.x * airMaxRad
+      targetRear = smoothed.x * airMaxRad
     } else {
       let s = smoothed.x * (lerp(30, 25, vOverS) * INV_90)
-      this.steerFront = -Math.atan2(s, 1 - Math.abs(s))
+      targetFront = -Math.atan2(s, 1 - Math.abs(s))
       s = -smoothed.x * (lerp(30, 10, vOverS) * INV_90)
       // Next-gen: the rear wheels steer against the fronts when slow, and fade to
       // buggy.rearSteerFast of that (straight, or with the fronts) by the grip fade speed.
@@ -1012,15 +1031,19 @@ export class MiraBuggy extends Vehicle {
         else if (myVelocity > gfHalf) { const u = (myVelocity - gfHalf) / (gripFade - gfHalf); rsFade = u * u * (3 - 2 * u) }
         s *= lerp(1, buggyRearSteerFast.value, rsFade)
       }
-      this.steerRear = -Math.atan2(s, 1 - Math.abs(s))
-      // Precision creep (issue 463) and stopped-on-brake full steering lock (#550): tighten both front
-      // and opposing rear steer angles for tight docks, gaps, and steering at a stop with brake held.
+      targetRear = -Math.atan2(s, 1 - Math.abs(s))
+      // Precision creep (issue 463) and stopped-on-brake full steering lock (#550): ease the
+      // amplification smoothly (#674) so toggling brake at slow speed never snaps the wheels.
       const creepRange = buggyCreepSpeed.value + 1
       const brakeLock = this.serviceBrake && horizSpeedSq < creepRange * creepRange
-      if (nextGen && (this.creep || brakeLock) && buggyCreepSteerScale.value > 1) {
-        const scale = buggyCreepSteerScale.value
-        this.steerFront = THREE.MathUtils.clamp(this.steerFront * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
-        this.steerRear = THREE.MathUtils.clamp(this.steerRear * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
+      const wantCreepBlend = nextGen && (this.creep || brakeLock) && buggyCreepSteerScale.value > 1 ? 1 : 0
+      const blendAlpha = 1 - Math.exp(-dt / DEFAULT_WHEEL_STEER_SMOOTH.tau)
+      this.creepSteerBlend += (wantCreepBlend - this.creepSteerBlend) * blendAlpha
+      if (Math.abs(this.creepSteerBlend - wantCreepBlend) < 1e-5) this.creepSteerBlend = wantCreepBlend
+      if (this.creepSteerBlend > 0 && buggyCreepSteerScale.value > 1) {
+        const scale = lerp(1, buggyCreepSteerScale.value, this.creepSteerBlend)
+        targetFront = THREE.MathUtils.clamp(targetFront * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
+        targetRear = THREE.MathUtils.clamp(targetRear * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
       }
     }
     // Body velocity and turn rate in the body's frame (Unity: x right, z forward; yaw left
@@ -1036,7 +1059,7 @@ export class MiraBuggy extends Vehicle {
       // Opposite front and rear angles turn on a radius of about WHEELBASE / (tan f + tan r).
       // Cap that sum so full lock asks for buggy.steerLimit times the grip the tyres have.
       // Skip speed-clamping while airborne so 4WS stays at max reach for mid-air attitude control (#513).
-      if (!airborne4ws && (this.steerFront !== 0 || this.steerRear !== 0)) {
+      if (!airborne4ws && (targetFront !== 0 || targetRear !== 0)) {
         const v2 = Math.max(speedSq, 1)
         // Precise up to half the grip fade speed (STEER_LIMIT_SLOW times the grip), loosening to
         // buggy.steerLimit by the fade speed so full lock at speed breaks into a drift.
@@ -1045,12 +1068,12 @@ export class MiraBuggy extends Vehicle {
         const limit = lerp(Math.min(STEER_LIMIT_SLOW, buggySteerLimit.value), buggySteerLimit.value, loose)
         const cap = (this.hubZ * 2 * grip * buggyTraction.value * 9.81 * limit) / v2
         // Front minus rear: they add when opposed and cancel when the rear steers with the front.
-        const tanF = Math.tan(this.steerFront), tanR = Math.tan(this.steerRear)
+        const tanF = Math.tan(targetFront), tanR = Math.tan(targetRear)
         const sum = Math.abs(tanF - tanR)
         if (sum > cap) {
           const f = cap / sum
-          this.steerFront = Math.atan(tanF * f)
-          this.steerRear = Math.atan(tanR * f)
+          targetFront = Math.atan(tanF * f)
+          targetRear = Math.atan(tanR * f)
         }
       }
       // Counter-steer assist (buggy.steerFollow). The limit above is measured from the body, so
@@ -1095,14 +1118,20 @@ export class MiraBuggy extends Vehicle {
         }
         followAlpha = this.lastFollowAlpha
       }
-      this.followPast = crabbing ? 0 : this.followPast + (target - this.followPast) * followAlpha
-      if (this.followPast !== 0) this.steerFront = this.steerFront + this.followPast * INV_DEG
+      const followGoal = crabbing ? 0 : target
+      this.followPast = this.followPast + (followGoal - this.followPast) * followAlpha
+      if (Math.abs(this.followPast) < 1e-6 && followGoal === 0) this.followPast = 0
+      if (this.followPast !== 0) targetFront = targetFront + this.followPast * INV_DEG
     }
     if (this.chassis.maxSteerDeg !== undefined) {
       const lim = this.chassis.maxSteerDeg * INV_DEG
-      this.steerFront = THREE.MathUtils.clamp(this.steerFront, -lim, lim)
-      this.steerRear = THREE.MathUtils.clamp(this.steerRear, -lim, lim)
+      targetFront = THREE.MathUtils.clamp(targetFront, -lim, lim)
+      targetRear = THREE.MathUtils.clamp(targetRear, -lim, lim)
     }
+    // Enforce the shared steering-rack slew ceiling without double-filtering Buggy's already
+    // smoothed inputSmoothed and followPast at 30 m/s (#674, preserving #4 real-ground stability).
+    this.steerFront = smoothWheelSteer(this.steerFront, targetFront, dt, BUGGY_RACK_TUNE)
+    this.steerRear = smoothWheelSteer(this.steerRear, targetRear, dt, BUGGY_RACK_TUNE)
     // Every wheel takes its end's angle; a tandem axle takes its share of it (WheelSpec.steerShare).
     for (let i = 0; i < this.wheelCount; i++) {
       const wheel = this.wheels[i]
@@ -2114,6 +2143,9 @@ export class MiraBuggy extends Vehicle {
     this.regenForce = 0
     this.drive = 'hold'
     this.inputSmoothed.set(0, 0, 0, 0)
+    this.steerFront = this.steerRear = this.creepSteerBlend = 0
+    this.steer.fill(0)
+    this.lastSteer.fill(0)
     this.wingState = 0
     this.areWingsOpen = this.wingsOpen = false
     // Rest length, so it lands on its wheels and not on its skid plate.
@@ -2291,13 +2323,15 @@ export class MiraBuggy extends Vehicle {
       this.wheelPos.set(this.hubX * wheel.side, base + visualRadius - hit, -this.hubZ * wheel.axle)
       const height = support.height(this.wheelPos, reach)
       this.wheelPos.y = THREE.MathUtils.clamp(height, base - this.suspensionRange, base + visualRadius)
-      skin.setWheel(i, this.wheelPos, this.steer[i], this.spin)
+      const steer = this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * this.wheelAlpha
+      skin.setWheel(i, this.wheelPos, steer, this.spin)
     }
   }
 
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
     this.showBody()
+    this.wheelAlpha = alpha
     // Advance wheel/track spin even while culled so wheels resume smoothly when re-entering view.
     // Hard invariant: under forward throttle tracks/wheels NEVER roll backward; under reverse
     // throttle they NEVER roll forward (during counter-braking they lock/skid or spin in reverse);
@@ -2349,7 +2383,8 @@ export class MiraBuggy extends Vehicle {
         targetRock = THREE.MathUtils.clamp(Math.atan2(localZ, Math.max(0.2, localY)), -0.42, 0.42)
       }
       this.podRock[i] += (targetRock - this.podRock[i]) * podEase
-      skin?.setWheel(i, this.wheelPos, this.steer[i], this.spin)
+      const steer = this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * alpha
+      skin?.setWheel(i, this.wheelPos, steer, this.spin)
       skin?.setPodRock?.(i, this.podRock[i])
       if (setDrive) {
         const drive = motorDrive(this.motorDriveInput(i), this.driveOut)
@@ -2365,7 +2400,7 @@ export class MiraBuggy extends Vehicle {
       if (fallbackVisible) {
         const g = this.fbWheels[i]
         g.position.copy(this.wheelPos)
-        g.rotation.y = this.steer[i]
+        g.rotation.y = steer
         this.fbSpinners[i].rotation.x = this.spin
       }
     }

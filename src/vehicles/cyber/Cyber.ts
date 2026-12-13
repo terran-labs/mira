@@ -34,7 +34,7 @@ import {
   type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type RollAssistInput, type RollAssistState, type RollAssistTune,
   type ShoulderContact, type ShoulderOut,
 } from '../chassis/BrushDrivetrain'
-import { LEGACY_TURN_SHARE, steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
+import { LEGACY_TURN_SHARE, smoothWheelSteer, steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
 import { finStability, reliefArm, type FinOut, type FinState, type FinTune } from '../chassis/ChassisStability'
 import { DEFAULT_THRUSTERS, ThrusterPack, type ThrusterInput, type ThrusterTune } from '../chassis/ThrusterPack'
 import {
@@ -762,6 +762,7 @@ export class Cyber extends Vehicle {
       resetAirGyroState(this.airGyro)
       this.setThrust('off', 0)
       for (let i = 0; i < n; i++) {
+        this.steer[i] = smoothWheelSteer(this.steer[i], 0, dt)
         this.drop[i] += (build.travel - this.drop[i]) * Math.min(1, dt * 6)
         this.load[i] = 0
         this.windS[i] = this.windF[i] = 0
@@ -827,12 +828,13 @@ export class Cyber extends Vehicle {
     const trackMaxYaw = build.isTracks ? build.maxSteerDeg * (Math.PI / 180) : Infinity
     if (build.isTracks && crabbing) {
       const crabYaw = clamp(-crabCmd * trackMaxYaw, -trackMaxYaw, trackMaxYaw)
-      for (let i = 0; i < n; i++) this.steer[i] = crabYaw
+      for (let i = 0; i < n; i++) this.steer[i] = smoothWheelSteer(this.steer[i], crabYaw, dt)
     } else {
       const rig = steerRig(this.steerInput, crabCmd, horizSpeed, wheelbase, Math.max(1, gravity), STEER_LIMITS, STEER_OUT)
       for (let i = 0; i < n; i++) {
         const wheel = this.wheels[i]
-        this.steer[i] = clamp(wheelYaw(wheel.front, wheel.steerShare, rig), -trackMaxYaw, trackMaxYaw)
+        const targetYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, rig), -trackMaxYaw, trackMaxYaw)
+        this.steer[i] = smoothWheelSteer(this.steer[i], targetYaw, dt)
       }
     }
 

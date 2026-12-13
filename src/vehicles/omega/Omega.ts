@@ -56,7 +56,7 @@ import {
   createAirGyroState, frictionCircle, lateralPriorityBrake, motorForce, resetAirGyroState, rollAssist, shoulderCatch, stepAirGyroState,
   type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type RollAssistInput, type RollAssistState, type RollAssistTune, type ShoulderContact, type ShoulderOut,
 } from '../chassis/BrushDrivetrain'
-import { steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
+import { smoothWheelSteer, steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
 import { finStability, reliefArm, type FinOut, type FinState, type FinTune } from '../chassis/ChassisStability'
 import { secondsToSubmerge, shouldSealAhead, type SealPath } from './omegaSeal'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
@@ -661,6 +661,7 @@ export class Omega extends Vehicle {
       resetAirGyroState(this.airGyro)
       this.rimSpeed.fill(0)
       for (let i = 0; i < n; i++) {
+        this.steer[i] = smoothWheelSteer(this.steer[i], 0, dt)
         this.drop[i] += (build.travel - this.drop[i]) * Math.min(1, dt * 6)
         this.load[i] = 0; this.windS[i] = this.windF[i] = 0
         this.wheelEffects[i].grounded = false; this.wheelEffects[i].slip = 0
@@ -705,7 +706,7 @@ export class Omega extends Vehicle {
       ? (build.maxRearSteerDeg !== undefined ? Math.min(steerCap, build.maxRearSteerDeg) : steerCap)
       : (build.maxRearSteerDeg !== undefined ? Math.min(omegaRearSteer.value, build.maxRearSteerDeg) : omegaRearSteer.value)
     const crabCapDeg = build.maxRearSteerDeg !== undefined ? Math.min(omegaCrabAngle.value, steerCap, build.maxRearSteerDeg) : Math.min(omegaCrabAngle.value, steerCap)
-    this.airReach = wasAirborne ? moveToward(this.airReach, omegaAirSteerReach.value, dt * AIR_REACH_RATE) : 0
+    this.airReach = moveToward(this.airReach, wasAirborne ? omegaAirSteerReach.value : 0, dt * AIR_REACH_RATE)
     LIMITS.steerAngle = steerCap; LIMITS.rearSteer = rearCapDeg; LIMITS.crabAngle = crabCapDeg; LIMITS.grip = grip
     LIMITS.turnShare = omegaTurnShare.value; LIMITS.floorDeg = omegaSteerFloor.value
     LIMITS.rearFadeFrom = LEGACY_REAR_FADE[0]; LIMITS.rearFadeTo = Math.max(LEGACY_REAR_FADE[0] + 1, omegaRearSteerFade.value)
@@ -745,7 +746,9 @@ export class Omega extends Vehicle {
         if (mag > 0) followTarget = follow * Math.min(FOLLOW_MAX, mag) * Math.sign(travel)
       }
     }
-    this.followPast = crabbing ? 0 : this.followPast + (followTarget - this.followPast) * (1 - Math.exp(-dt / FOLLOW_TAU))
+    const followGoal = crabbing ? 0 : followTarget
+    this.followPast = this.followPast + (followGoal - this.followPast) * (1 - Math.exp(-dt / FOLLOW_TAU))
+    if (Math.abs(this.followPast) < 1e-6 && followGoal === 0) this.followPast = 0
     if (this.followPast !== 0) STEER.front = clamp(STEER.front + this.followPast, -CREEP_MAX_STEER, CREEP_MAX_STEER)
     // The airborne reach: the same rig with every limit blended to its slow-speed angle.
     if (this.airReach > 0) {
@@ -766,15 +769,21 @@ export class Omega extends Vehicle {
     const probe = this.probe
     // A wheel's last droop, on a light spring, so it reaches the ground over a crest (chassis droopLoad).
     const droop = pods ? 0 : travel * DROOP_EXTRA
+    const trackMaxYaw = pods && build.maxSteerDeg !== undefined ? build.maxSteerDeg * Math.PI / 180 : Infinity
+    const creepFrontYaw = this.creep
+      ? smoothWheelSteer(this.steer[0], clamp(wheelYaw(true, this.wheels[0].steerShare, STEER), -trackMaxYaw, trackMaxYaw), dt)
+      : 0
+    const creepRearYaw = this.creep
+      ? smoothWheelSteer(this.steer[n - 1], clamp(wheelYaw(false, this.wheels[n - 1].steerShare, STEER), -trackMaxYaw, trackMaxYaw), dt)
+      : 0
     const creepCurvature = this.creep && Math.abs(STEER.same) < 0.05
-      ? (Math.tan(STEER.front) - Math.tan(STEER.rear)) / (2 * OMEGA_HUB_Z)
+      ? (Math.tan(creepFrontYaw) - Math.tan(creepRearYaw)) / (2 * OMEGA_HUB_Z)
       : 0
     const creepBaseTarget = this.creep
       ? Math.sign(throttle || rawThrottle) * omegaCreepSpeed.value * Math.min(1, Math.abs(throttle || rawThrottle))
       : 0
     DOWN.set(-r01, -r11, -r21)
 
-    const trackMaxYaw = pods && build.maxSteerDeg !== undefined ? build.maxSteerDeg * Math.PI / 180 : Infinity
     let grounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
@@ -814,7 +823,7 @@ export class Omega extends Vehicle {
       }
       if (hit === null) {
         // Off the ground the wheel hangs, and keeps turning with the motor unless braked (#555).
-        this.steer[i] = airYaw
+        this.steer[i] = smoothWheelSteer(this.steer[i], airYaw, dt)
         this.drop[i] += (travel - this.drop[i]) * Math.min(1, dt * 8)
         const airCmd = brakes ? 0 : (Math.abs(rawThrottle) > DEADZONE ? rawThrottle : throttle)
         if (pods) { this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6); this.run[i] += airCmd * top * dt }
@@ -824,7 +833,7 @@ export class Omega extends Vehicle {
         eff.grounded = false; eff.slip = 0
         continue
       }
-      const yaw = this.steer[i] = groundYaw
+      const yaw = this.steer[i] = smoothWheelSteer(this.steer[i], groundYaw, dt)
       grounded++
       NORMAL.set(hit.normal.x, hit.normal.y, hit.normal.z)
       POINT.set(
@@ -1195,6 +1204,7 @@ export class Omega extends Vehicle {
     this.sealAhead = false
     this.rollState.charge = 0; this.rollState.t = 0; this.rollCharge = 0
     this.windS.fill(0); this.windF.fill(0)
+    this.steer.fill(0); this.lastSteer.fill(0)
     this.steerInput = this.crabInput = this.throttle = 0
     this.tyre = this.build.tyre * omegaTireScale.value
     this.lift = this.build.lift + omegaSuspensionLift.value
