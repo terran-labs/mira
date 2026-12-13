@@ -21,7 +21,10 @@
   "preroll": 3.5,
   "lead": 3.0,
   "quality": 5,
-  "motionBlur": 4,
+  "motionBlur": {
+    "subframes": 4,
+    "shutter": 180
+  },
   "random": "w50-20g-orbit-hovercraft-single-pull",
   "camera": {
     "type": "rig",

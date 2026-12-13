@@ -139,6 +139,6 @@ W = pathlib.Path('/private/tmp/mira-589-t1206/tools/scenes/cinema/w50')
 master_scene = json.loads(json.dumps(base_scene))
 master_scene['resolution'] = '3840x2880'
 master_scene['openGate'] = True
-master_scene['motionBlur'] = 4
+master_scene['motionBlur'] = {'subframes': 4, 'shutter': 180}
 (W / '20i-orbit-hovercraft-offaxis-4k.json').write_text(json.dumps(master_scene, indent=2) + '\n')
 print('Wrote 20i draft + 4K scenes in', W)
