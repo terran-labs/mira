@@ -18,6 +18,7 @@
 import * as T from 'three/webgpu'
 import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
+import { markRideInterior } from '../effects/rideVisibility'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
 import { OmegaRoof, type RoofOpening } from './omegaRoof'
 import { stockDraws } from '../skins/stockDraws'
@@ -119,6 +120,7 @@ export class OmegaBody {
   private near: T.Object3D[]
   private far: readonly [T.Group, T.Group]
   private readonly trim: T.MeshStandardMaterial
+  private readonly cabin: T.MeshStandardMaterial
   private readonly steel: T.MeshStandardMaterial
   private readonly seat: T.MeshStandardMaterial
   private readonly glass: T.MeshStandardMaterial
@@ -141,6 +143,9 @@ export class OmegaBody {
 
     const paint = this.paint = craftMaterial('paint', options.paint ?? OMEGA_COLOURS.paint, { roughness: 0.72, metalness: 0.25 }); paint.name = 'paint'
     const trim = this.trim = craftMaterial('trim', OMEGA_COLOURS.trim, { roughness: 0.6, metalness: 0.2 }); trim.name = 'trim'
+    // Interior cabin surfaces (dashboard, console) share trim's colour without sharing its surfaceId
+    // in the merged box body, so markRideInterior excludes only the cabin and never exterior trim (#653).
+    const cabin = this.cabin = craftMaterial('trim', OMEGA_COLOURS.trim, { roughness: 0.6, metalness: 0.2 }); cabin.name = 'cabin'
     const steel = this.steel = craftMaterial('chrome', OMEGA_COLOURS.steel, { roughness: 0.35, metalness: 0.9 }); steel.name = 'steel'
     const seat = this.seat = craftMaterial('trim', OMEGA_COLOURS.seat, { roughness: 0.85 }); seat.name = 'seat'
     // Dark automotive glass, as the Cyber's is (the owner's standard for these trucks: real reflective glass, no
@@ -223,9 +228,9 @@ export class OmegaBody {
     for (const side of [-1, 1]) b.box(trim, [0.5, 0.012, 0.02], [side * 0.36, belt + 0.1, screenZ - 0.03], [0, 0, side * 0.25])
 
     // Inside: dashboard, a screen on it, four seats, a console between the front pair.
-    b.box(trim, [OMEGA.width - 0.42, 0.26, 0.34], [0, belt - 0.08, screenZ + 0.22])
+    b.box(cabin, [OMEGA.width - 0.42, 0.26, 0.34], [0, belt - 0.08, screenZ + 0.22])
     b.box(lamp, [0.34, 0.16, 0.012], [0.06, belt + 0.02, screenZ + 0.395], [-0.25, 0, 0])
-    b.box(trim, [0.26, 0.24, 0.9], [0, -0.14, 0.1])
+    b.box(cabin, [0.26, 0.24, 0.9], [0, -0.14, 0.1])
     for (const [x, z] of [[-0.45, OMEGA_SEAT[2]], [0.45, OMEGA_SEAT[2]], [-0.45, OMEGA_SEAT[2] + 0.95], [0.45, OMEGA_SEAT[2] + 0.95]] as const) {
       b.box(seat, [0.5, 0.12, 0.5], [x, OMEGA_SEAT[1] - 0.08, z - 0.05])
       b.box(seat, [0.48, 0.6, 0.11], [x, OMEGA_SEAT[1] + 0.25, z + 0.24], [-0.12, 0, 0])
@@ -297,6 +302,9 @@ export class OmegaBody {
     this.object.add(...this.far)
     // Every static surface that can share a draw does (the driver's and the roof's parts are already theirs).
     mergeStatic(this.object)
+    // Cabin surfaces fade in ride view without depth or wire: the outline is the shell's (#653).
+    markRideInterior(this.object, m => m === cabin || m === seat || m === lamp)
+    markRideInterior(this.steering, () => true)
     this.near = this.object.children.filter(child => !this.far.includes(child as T.Group))
     for (const build of this.far) build.visible = false
     this.setLights(false, true, 1, 1)
@@ -493,6 +501,10 @@ export class OmegaBody {
 
     const close = new T.Group(); close.name = `${this.object.name}-sculpted`
     close.add(body, drop, roof, steer)
+    // Cabin surfaces fade in ride view without depth or wire: the outline is the shell's (#653).
+    const p = this.palette!
+    markRideInterior(close, m => m === p.cabin || m === p.seat || m === p.trimlight || m === p.bronze || m === p.screen)
+    markRideInterior(steer, () => true)
     // From the seat the ride camera hides the glass as well as the driver, so the view out is clear (ChaseCamera hideInRide).
     close.traverse(o => { if (o instanceof T.Mesh && o.material === this.glass) o.userData.hideInRide = true })
 
@@ -571,6 +583,7 @@ export class OmegaBody {
   private applyTrim(): void {
     const c = this.trimColour
     this.trim.color.copy(c)
+    this.cabin.color.copy(c)
     if (!this.palette) return
     const p = this.palette as Record<string, T.MeshStandardMaterial | undefined>
     p.gloss?.color.copy(c)
@@ -646,6 +659,7 @@ export class OmegaBody {
     const counts = disposeCraft(this.object)
     // The sculpted meshes' own materials sit inside merged draws, which disposeCraft does not see.
     if (this.palette) for (const m of new Set(Object.values(this.palette))) m.dispose()
+    this.cabin.dispose()
     this.trackBeltMat?.dispose()
     return counts
   }

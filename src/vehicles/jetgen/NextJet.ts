@@ -4,6 +4,7 @@ import { Builder, COLLAR, GROUND_Y, PETAL, type Leg, type Mat } from './shapes'
 import type { JetDesign } from './shipped'
 import { setRole } from '../skins/showroom'
 import { pickEnergyTint } from '../effects/energyTint'
+import { markRideInterior } from '../effects/rideVisibility'
 
 import { isSharedGeometry, markSharedGeometry, mergeStatic, mergedMaterial, mergedSurfaces } from '../skins/mergeStatic'
 
@@ -239,7 +240,11 @@ export class NextJet {
       for (const part of [...this.tail.panels, ...this.tail.nodes]) this.own(part.geometry)
       for (const f of this.tail.flaps) { this.own((f.group.children[0] as THREE.Mesh).geometry); this.flaps.push(f) }
     }
-    if (this.cockpit) this.object.userData.cockpit = true
+    if (this.cockpit) {
+      this.object.userData.cockpit = true
+      // The cockpit tub and rim fade in ride view without depth or wire: the outline is the shell's (#653).
+      markRideInterior(this.object, m => m === this.materials.trim)
+    }
     this.object.add(this.gear)
     template.legs.forEach(l => this.legs.push(this.buildLeg(l)))
     this.setGear(0)
@@ -283,6 +288,7 @@ export class NextJet {
         if (entry.mat === 'glow') { this.glowMesh = mesh; mesh.userData.glow = .8 }
         this.object.add(mesh)
       }
+      if (this.cockpit) markRideInterior(this.object, m => m === this.materials.trim)
       return
     }
     if (gearParent) body.add(this.gear)
@@ -304,6 +310,7 @@ export class NextJet {
       this.template.optimizedBody = cached
     }
     for (const o of [...body.children]) this.object.add(o)
+    if (this.cockpit) markRideInterior(this.object, m => m === this.materials.trim)
   }
   private optimized = false
 

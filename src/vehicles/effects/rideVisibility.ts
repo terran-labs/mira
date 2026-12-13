@@ -6,7 +6,6 @@ import { mergedSurfaces } from '../skins/mergeStatic'
 import { defineParam, params } from '../../../shared/params'
 import { retire } from '../../core/retire'
 import { applyCurve } from '../../world/curve'
-import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 import { arrivalSilhouette, rideAuthoredMaterials } from './arrivalLook'
 
 export const rideVehicleVisibility = defineParam<number>({
@@ -190,12 +189,20 @@ interface Part {
   depth?: T.Mesh
   wire?: WireSlice
   solidLayers?: number
+  /** Original renderOrder of an opaque part before ride-fade moved it to FADE_ORDER. */
+  savedOrder?: number
 }
 
 /** Wire widths in CSS pixels: the bright line and the dark halo under it. */
-const WIRE_WIDTH = 1.4, HALO_WIDTH = 3.6
-/** After the water (WATER_RENDER_ORDER -2), before the faded surfaces (0) and their wires. */
-const DEPTH_ORDER = -1.5, HALO_ORDER = 6, WIRE_ORDER = 7
+export const WIRE_WIDTH = 1.4, HALO_WIDTH = 3.6
+/**
+ * Drawn after transparent world FX (spray, wakes, underwater bubbles/motes/fauna, cones,
+ * glare, wingtip trails, Zorb shields, grapple cords, remote canopies, and markers up to 12)
+ * so the local vehicle's depth pre-pass never occludes effects seen behind its faded hull,
+ * while staying within BELOW_WATER_SHIFT (32) so orderFor(order, true) remains strictly below
+ * WATER_RENDER_ORDER (-2) when sorted across the water surface.
+ */
+export const DEPTH_ORDER = 13, FADE_ORDER = 13.5, HALO_ORDER = 14, WIRE_ORDER = 14.5
 
 export class RideVehicleLook {
   private readonly alpha = uniform(1)
@@ -330,7 +337,7 @@ export class RideVehicleLook {
   }
 
   private dropWire(): void {
-    for (const line of this.wireLines) { unregisterAcrossWater(line); line.removeFromParent(); this.retireQueue.push(line) }
+    for (const line of this.wireLines) { line.removeFromParent(); this.retireQueue.push(line) }
     this.wireLines = []
     this.wireGeometry?.dispose()
     this.wireGeometry = undefined
@@ -524,14 +531,17 @@ export class RideVehicleLook {
     this.centreClear.value = centre
     this.edgeClear.value = edge
     if (this.wireMaterial && this.haloMaterial) {
-      // A fixed width on screen, in CSS pixels whatever the display's density.
-      const dpr = typeof window === 'undefined' ? 1 : Math.min(3, window.devicePixelRatio || 1)
+      // Line2NodeMaterial already divides viewport by screenDPR, so linewidth is in CSS pixels directly.
       this.wireMaterial.color.set(this.target.colors.accent).lerp(WHITE, .3)
       this.wireMaterial.opacity = wire
-      this.wireMaterial.linewidth = WIRE_WIDTH * dpr
+      this.wireMaterial.linewidth = WIRE_WIDTH
       this.haloMaterial.opacity = wire * .55
-      this.haloMaterial.linewidth = HALO_WIDTH * dpr
+      this.haloMaterial.linewidth = HALO_WIDTH
     }
+    // Depth pre-pass runs only while the hull is mostly opaque (>= 50% peak visibility) so
+    // mostly-opaque surfaces do not self-overlap internally, while faded/wireframe hulls below
+    // 50% write no depth at all (keeping scenePass depth clean for fog, clouds, TAAU and FX).
+    const showDepth = solid * (1 - Math.min(centre, edge)) >= .5
     for (const part of this.parts.values()) {
       const { source, original, fade, depth } = part
       if (solid > 0) {
@@ -542,19 +552,23 @@ export class RideVehicleLook {
           copies[i].opacity = originals[i].opacity * (copies[i] instanceof T.NodeMaterial ? 1 : solid)
         }
         this.restoreLayers(part)
+        if (depth && part.savedOrder === undefined) {
+          part.savedOrder = source.renderOrder
+          source.renderOrder = FADE_ORDER
+        }
         source.material = fade
         rideAuthoredMaterials.set(source, original)
       } else {
         source.material = original
         rideAuthoredMaterials.delete(source)
+        this.restoreOrder(part)
         // A layer mask hides this draw while keeping its depth, wire children and transforms live.
         if (part.solidLayers === undefined || source.layers.mask !== 0) part.solidLayers = source.layers.mask
         source.layers.disableAll()
       }
       const instanced = source as T.InstancedMesh
       if (depth) {
-        // The nearest surface's depth, while there is a surface to see: the far side stays hidden behind it.
-        depth.visible = solid > 0
+        depth.visible = showDepth
         if (instanced.isInstancedMesh) (depth as T.InstancedMesh).count = instanced.count
       }
     }
@@ -562,19 +576,23 @@ export class RideVehicleLook {
     if (showWire) this.writeWire(this.target.object)
     if (showWire !== this.wireShown) {
       this.wireShown = showWire
-      for (const line of this.wireLines) {
-        line.visible = showWire
-        if (showWire) registerAcrossWater(line, 'auto')
-        else unregisterAcrossWater(line)
-      }
+      // wireLines are children of target.object, so WaterEffects.sortVehicleAcross already sorts them.
+      for (const line of this.wireLines) line.visible = showWire
     }
   }
 
   private restorePart(part: Part): void {
     this.restoreLayers(part)
+    this.restoreOrder(part)
     if (part.source.material === part.fade) part.source.material = part.original
     rideAuthoredMaterials.delete(part.source)
     if (part.depth) part.depth.visible = false
+  }
+
+  private restoreOrder(part: Part): void {
+    if (part.savedOrder === undefined) return
+    part.source.renderOrder = part.savedOrder
+    part.savedOrder = undefined
   }
 
   private restoreLayers(part: Part): void {
@@ -590,7 +608,7 @@ export class RideVehicleLook {
     for (const part of this.parts.values()) this.restorePart(part)
     if (this.wireShown) {
       this.wireShown = false
-      for (const line of this.wireLines) { line.visible = false; unregisterAcrossWater(line) }
+      for (const line of this.wireLines) line.visible = false
     }
   }
 

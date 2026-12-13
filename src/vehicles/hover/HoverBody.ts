@@ -6,6 +6,7 @@ import type { Mat } from '../jetgen/shapes'
 import { mergeStatic, mergedSurfaces, standardEmission } from '../skins/mergeStatic'
 import { applyShowroom, setRole } from '../skins/showroom'
 import { headlightDrl } from '../effects/headlights'
+import { markRideInterior } from '../effects/rideVisibility'
 import { pickEnergyTint } from '../effects/energyTint'
 
 
@@ -177,6 +178,8 @@ export class HoverBody {
         if (complete) levelCache.set(cacheKey, { meshes, ports: this.ports, beams: this.beams, clearance: this.cockpitClearance, detail: this.detail, thruster: this.thruster.position.clone(), pivots })
       }
     }
+    // The cockpit tub and rim fade in ride view without depth or wire: the outline is the shell's (#653).
+    markRideInterior(this.object, m => m === trim)
     // Add after caching static geometry: instance poses belong to each craft.
     if (level === 0 && spec.id === 'h4-low') {
       this.fan = new DuctFan(chrome, game)

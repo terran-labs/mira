@@ -22,6 +22,7 @@ import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js'
 import { mergedSurfaces, standardEmission } from '../skins/mergeStatic'
 import { TRACK_LUGS, applyShowroom, setRole, wrapTrackScroll, type Decorate } from '../skins/showroom'
 import { pickEnergyTint } from '../effects/energyTint'
+import { markRideInterior } from '../effects/rideVisibility'
 
 export type Section = [z: number, width: number, keel: number, belt: number, roofWidth: number, roof: number]
 export interface ExpeditionSpec {
@@ -770,7 +771,9 @@ export class ExpeditionTank {
     if (level === 2) { spec.far(body); farPods(body, width, spec.pivotX); this.mesh(root, body.solid(), 'Silhouette') }
     else {
       root.userData.eye = spec.near(body, level)
-      this.mesh(root, body.solid(), 'Hull and cabin')
+      const hullMesh = this.mesh(root, body.solid(), 'Hull and cabin')
+      // Cabin liner, floor, bulkheads, seats and dash ('trim') fade without depth or wire (#653).
+      markRideInterior(hullMesh, m => m === this.mats.by.trim)
       const glass = body.canopy()
       if (glass) { const mesh = new T.Mesh(this.own(glass), this.mats.canopy); mesh.name = 'Cabin windows'; root.add(mesh) }
       if (level === 0) {
