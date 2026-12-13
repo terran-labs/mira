@@ -45,33 +45,80 @@ import { deviceClassSync } from './device'
 import { freeRetired, type RetireRenderer } from './retire'
 import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
-import { thermalStatus } from './thermal'
+import { setNativeFrameRate, thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
+
+const VSYNC_SNAP_RATES = [240, 165, 144, 120, 100, 90, 75, 72, 60, 50, 48, 30] as const
+function snapVsyncMs(ms: number): number {
+  for (let i = 0; i < VSYNC_SNAP_RATES.length; i++) {
+    const hz = VSYNC_SNAP_RATES[i]
+    if (Math.abs(ms * hz / 1000 - 1) < 0.08) return 1000 / hz
+  }
+  return ms
+}
 
 /**
  * Phase-locked frame-rate pacer for `gfx.frameCap`.
- * Advances an ideal cadence (`1000 / capHz`) with half-vsync tolerance instead of snapping
- * `lastDraw = now` to jittered rAF wake times, so 60 fps on 60/120 Hz holds 60 fps under rAF
- * jitter (instead of beating down to 30/40 fps) and 90 fps on 120 Hz draws 3 of every 4 vsyncs.
+ * Uses integer vsync-divider counting whenever `(1000 / capHz) / vsyncMs` is within 6% of an
+ * integer `N >= 2` (e.g. 60 fps on 120 Hz -> N=2, 30 fps on 120 Hz -> N=4), eliminating 1/2/3-vsync
+ * beat jitter even under +/-4 ms rAF wakeup jitter. Falls back to an ideal-cadence accumulator with
+ * half-vsync tolerance for non-integer ratios (e.g. 90 fps on 120 Hz) or unknown vsync intervals.
  */
 export class FramePacer {
   private nextDraw = 0
+  private lastDraw = 0
+  private lastTick = 0
+  private ticksSinceDraw = 0
+  private divider = 0
   private capHz = 0
-  due(now: number, capHz: number): boolean {
-    if (!(capHz > 0)) { this.capHz = 0; this.nextDraw = 0; return true }
-    if (capHz !== this.capHz || this.nextDraw === 0) {
+  private static dividerFor(period: number, vsyncMs: number): number {
+    if (!(vsyncMs > 0)) return 0
+    const ratio = period / vsyncMs
+    const n = Math.round(ratio)
+    return n >= 2 && Math.abs(ratio - n) / n <= 0.06 ? n : 0
+  }
+  due(now: number, capHz: number, vsyncMs = 0): boolean {
+    if (!(capHz > 0)) { this.reset(); return true }
+    const period = 1000 / capHz
+    const div = FramePacer.dividerFor(period, vsyncMs)
+    if (capHz !== this.capHz || (this.nextDraw === 0 && this.lastDraw === 0)) {
       this.capHz = capHz
+      this.divider = div
+      this.ticksSinceDraw = 0
       return true
     }
-    const period = 1000 / capHz
-    const tol = Math.min(4, period * 0.35)
+    if (div >= 2) {
+      this.divider = div
+      if (now !== this.lastTick) {
+        this.ticksSinceDraw++
+        this.lastTick = now
+      }
+      // Real stall recovery: if elapsed time already crossed 1.5 periods, draw now so stalls never add an extra skip.
+      if (now - this.lastDraw >= period * 1.5) return true
+      return this.ticksSinceDraw >= div
+    }
+    this.divider = 0
+    const tol = Math.min(4, vsyncMs > 0 ? vsyncMs * 0.45 : period * 0.35)
     return now >= this.nextDraw - tol
   }
-  drawn(now: number, capHz: number): void {
-    if (!(capHz > 0)) { this.capHz = 0; this.nextDraw = 0; return }
+  drawn(now: number, capHz: number, vsyncMs = 0): void {
+    if (!(capHz > 0)) { this.reset(); return }
     const period = 1000 / capHz
-    if (capHz !== this.capHz || this.nextDraw === 0) {
+    const div = FramePacer.dividerFor(period, vsyncMs)
+    if (capHz !== this.capHz || (this.nextDraw === 0 && this.lastDraw === 0)) {
       this.capHz = capHz
+      this.divider = div
+      this.lastDraw = now
+      this.lastTick = now
+      this.ticksSinceDraw = 0
+      this.nextDraw = now + period
+      return
+    }
+    this.lastDraw = now
+    this.lastTick = now
+    this.ticksSinceDraw = 0
+    this.divider = div
+    if (div >= 2) {
       this.nextDraw = now + period
       return
     }
@@ -83,7 +130,14 @@ export class FramePacer {
       this.nextDraw = now + period
     }
   }
-  reset(): void { this.capHz = 0; this.nextDraw = 0 }
+  reset(): void {
+    this.capHz = 0
+    this.nextDraw = 0
+    this.lastDraw = 0
+    this.lastTick = 0
+    this.ticksSinceDraw = 0
+    this.divider = 0
+  }
 }
 
 type RapierWorldInternals = RAPIER.World & {
@@ -490,13 +544,17 @@ export class Game {
     if (dispose) system.dispose?.()
   }
 
-  private readonly frameBound = () => this.frame()
+  private readonly frameBound = (time?: number) => this.frame(time)
 
   start(): void {
     if (this.buildMark) recordStartupPhase('param panel and wiring to game.start', this.buildMark)
     this.buildMark = 0
     this.loopStart = performance.now()
     this.last = performance.now()
+    this.lastDraw = 0
+    this.lastRafTime = 0
+    this.pendingPhysicsMs = 0
+    this.framePacer.reset()
     this.started = true
     if (!this.paused) this.renderer.setAnimationLoop(this.frameBound)
   }
@@ -534,6 +592,10 @@ export class Game {
     this.paused = false
     if (!this.started) return
     this.last = performance.now()
+    this.lastDraw = 0
+    this.lastRafTime = 0
+    this.pendingPhysicsMs = 0
+    this.framePacer.reset()
     this.accumulator = 0
     this.renderer.setAnimationLoop(this.frameBound)
   }
@@ -677,15 +739,17 @@ export class Game {
    * renderer is lost the world still steps (the room and other players go on) but nothing is
    * drawn and no frame's work can throw a dead device's errors into the page.
    */
-  private readonly stepBound = () => this.step()
+  private currentRafTime: number | undefined = undefined
+  private readonly stepBound = () => this.step(this.currentRafTime)
 
-  private frame(): void {
-    if (this.coveredTickSkipped()) {
+  private frame(rafTime?: DOMHighResTimeStamp): void {
+    if (this.coveredTickSkipped(rafTime)) {
       this.stepLobbyTick()
       return
     }
+    this.currentRafTime = rafTime
     try { runGuarded(this.renderer as unknown as GuardedRenderer, this.stepBound) }
-    finally { longFrames.finish(performance.now()) }
+    finally { this.currentRafTime = undefined; longFrames.finish(performance.now()) }
   }
 
   /**
@@ -716,13 +780,14 @@ export class Game {
   /** Optional hook telling Game that the player has not yet entered a world (pre-entry lobby). */
   isPreEntry?: () => boolean
 
-  private coveredTickSkipped(): boolean {
+  private coveredTickSkipped(rafTime?: DOMHighResTimeStamp): boolean {
     // The galaxy owns the moving picture throughout a held flight, even though its
     // descent class normally means the world is visible. Cold startup must also wait
     // unless world shader compilation is deferred to first world entry.
     const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
     if (!this.holdDraws && !deferLobby && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
-    const elapsed = performance.now() - this.last
+    const now = rafTime !== undefined && Number.isFinite(rafTime) && rafTime > 0 ? rafTime : performance.now()
+    const elapsed = Math.max(0, now - this.last)
     // Before first world entry nobody sees or shares this world: while the galaxy lobby covers
     // the screen, skip simulation ticks completely so Rapier WASM never stalls lobby drag frames.
     // During held flights (`holdDraws` with `view === 'lobby'`), keep 5 Hz pacing.
@@ -742,15 +807,41 @@ export class Game {
     }
   }
 
-  private step(): void {
+  private sampleVsyncMs(paceNow: number): number {
+    if (this.lastRafTime > 0) {
+      const delta = paceNow - this.lastRafTime
+      if (delta >= 3 && delta <= 40) {
+        this.vsyncRing[this.vsyncIndex] = delta
+        this.vsyncIndex = (this.vsyncIndex + 1) % this.vsyncRing.length
+        if (this.vsyncCount < this.vsyncRing.length) this.vsyncCount++
+        if (this.vsyncCount >= 3) {
+          const n = this.vsyncCount
+          for (let i = 0; i < n; i++) this.vsyncScratch[i] = this.vsyncRing[i]
+          for (let i = 1; i < n; i++) {
+            const v = this.vsyncScratch[i]
+            let j = i - 1
+            while (j >= 0 && this.vsyncScratch[j] > v) { this.vsyncScratch[j + 1] = this.vsyncScratch[j]; j-- }
+            this.vsyncScratch[j + 1] = v
+          }
+          this.liveVsyncMs = snapVsyncMs(this.vsyncScratch[n >> 1])
+        }
+      }
+    }
+    this.lastRafTime = paceNow
+    return this.liveVsyncMs
+  }
+
+  private step(rafTime?: DOMHighResTimeStamp): void {
     const now = performance.now()
+    const paceNow = rafTime !== undefined && Number.isFinite(rafTime) && rafTime > 0 ? rafTime : now
+    const vsyncMs = this.sampleVsyncMs(paceNow)
     this.frames++
     longFrames.begin(now, this.frames, this.backend, this.quality.governor.level, this.vehicleKind())
     if (this.loopStart) { recordStartupPhase('game.start to first animation frame', this.loopStart); this.loopStart = 0 }
-    const frameMs = now - this.last
+    const frameMs = paceNow > this.last ? paceNow - this.last : Math.max(0, now - this.last)
     this.lastFrameMs = frameMs
     const frameDt = Math.min(0.25, frameMs * 0.001)
-    this.last = now
+    this.last = paceNow
 
     this.input.poll()
 
@@ -786,12 +877,14 @@ export class Game {
     if (steps === MAX_STEPS_PER_FRAME) this.accumulator = 0
 
     const afterPhysics = performance.now()
-    this.performance.physicsMs = afterPhysics - physicsStart
+    this.pendingPhysicsMs += afterPhysics - physicsStart
     const alpha = this.accumulator * INV_FIXED_DT
     const view = this.view()
     const capHz = flashSwitches.frameCap30 ? 30 : frameCapHz()
-    const pacing = capHz > 0 && (view === 'playing' || view === 'lobby'), sinceDraw = now - this.lastDraw
-    const capped = pacing && (flashSwitches.frameCap30 ? sinceDraw < 30 : !this.framePacer.due(now, capHz))
+    setNativeFrameRate(capHz)
+    const pacing = capHz > 0 && (view === 'playing' || view === 'lobby')
+    const sinceDraw = this.lastDraw > 0 ? Math.max(0, paceNow - this.lastDraw) : frameMs
+    const capped = pacing && (flashSwitches.frameCap30 ? sinceDraw < 30 : !this.framePacer.due(paceNow, capHz, vsyncMs))
     const updateStart = afterPhysics
     this.updateDt += frameDt
     if (!capped) {
@@ -882,8 +975,8 @@ export class Game {
       this.blankFrames?.afterDraw()
       if (view === 'playing') this.rememberVehicleLevel(this.quality.governor.level)
       longFrames.end('Render submission', renderStart)
-      this.lastDraw = now; this.draws++
-      if (pacing && !flashSwitches.frameCap30) this.framePacer.drawn(now, capHz)
+      this.lastDraw = paceNow; this.draws++
+      if (pacing && !flashSwitches.frameCap30) this.framePacer.drawn(paceNow, capHz, vsyncMs)
       else this.framePacer.reset()
       // A render invocation without draw calls (or an earlier covered draw) is not this frame.
       if (watchingDraw && this.renderer.info.render.drawCalls > previousDraws) recordStartupGameDraw(view === 'playing')
@@ -897,11 +990,15 @@ export class Game {
     // governor would read a 60 cap on a 120 Hz phone as twice the headroom and climb into heat.
     const judged = !pacing || draw, judgedMs = pacing ? sinceDraw : frameMs
     const metrics = this.performance
-    if (judged && judgedMs > 0) {
-      this.averageFrameMs += (judgedMs - this.averageFrameMs) * 0.1
-      this.fps = 1000 / this.averageFrameMs
-      // A paced tick that drew nothing leaves the last judged frame in place for whoever reads it.
-      metrics.fps = this.fps; metrics.frameMs = judgedMs
+    if (judged) {
+      metrics.physicsMs = this.pendingPhysicsMs
+      this.pendingPhysicsMs = 0
+      if (judgedMs > 0) {
+        this.averageFrameMs += (judgedMs - this.averageFrameMs) * 0.1
+        this.fps = 1000 / this.averageFrameMs
+        // A paced tick that drew nothing leaves the last judged frame in place for whoever reads it.
+        metrics.fps = this.fps; metrics.frameMs = judgedMs
+      }
     }
     metrics.draws = this.draws
     metrics.paced = pacing
@@ -1950,6 +2047,13 @@ export class Game {
     }
   }
   private lastDraw = 0
+  private lastRafTime = 0
+  private liveVsyncMs = 0
+  private readonly vsyncRing = new Float64Array(7)
+  private readonly vsyncScratch = new Float64Array(7)
+  private vsyncIndex = 0
+  private vsyncCount = 0
+  private pendingPhysicsMs = 0
   private readonly framePacer = new FramePacer()
   private updateDt = 0
   private renderDt = 0

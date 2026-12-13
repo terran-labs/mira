@@ -13,8 +13,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import {
-  LEVEL_DROP_RESTORE, MOBILE_LEVELS, MOBILE_RECOVERY, MOBILE_RESOLUTION_FLOOR, QualityGovernor, RESOLUTION_LADDER, RUNG_TIMING,
-  buildLadder, presetCell, qualityProfile, resolutionFloor, type QualityLevel,
+  GOVERNOR, LEVEL_DROP_RESTORE, MOBILE_LEVELS, MOBILE_RECOVERY, MOBILE_RESOLUTION_FLOOR, QualityGovernor, RESOLUTION_LADDER, RUNG_TIMING,
+  TAAU_HIGH_DPR_FLOOR, buildLadder, presetCell, presetTaauScale, qualityProfile, resolutionFloor, type QualityLevel,
 } from '../../src/core/quality'
 
 const LEVELS_ALL = [0, 1, 2, 3, 4, 5] as QualityLevel[]
@@ -95,6 +95,33 @@ describe('what a phone\'s levels cost', () => {
 
 describe('a level drop on a phone', () => {
   beforeEach(mobile)
+
+  it('keeps the next internal resolution step in reserve when High inherits the reduced terrain radius', () => {
+    const g = new QualityGovernor({ level: 4, devicePixelRatio: 2, resolution: 0.75, terrainAuto: true, taauAuto: true })
+    g.setPostActive(true)
+    expect(pressure(g, 120, x => x.rung === x.ladder.length - 1)).toBe(true)
+    expect(g.level).toBe(4)
+    const floor = g.settings
+    expect(pressure(g, 120, x => x.level < 4)).toBe(true)
+    expect(g.level).toBe(3)
+    expect(g.settings.pixelRatio).toBe(floor.pixelRatio)
+    expect(g.settings.post).toBe(floor.post)
+    const higherScales = g.ladder.map(r => r.taauScale!).filter(scale => scale > floor.taauScale!)
+    expect(g.settings.taauScale).toBe(higherScales.at(-1) ?? floor.taauScale)
+  })
+
+  it('restores a TAAU sharpness step on Cinematic -> High drop at Pixel high-DPR native resolution without re-enabling post', () => {
+    const g = new QualityGovernor({ level: 4, devicePixelRatio: 2.625, resolution: 1.0, terrainAuto: true, taauAuto: true })
+    g.setPostActive(true)
+    expect(pressure(g, 120, x => x.rung === x.ladder.length - 1)).toBe(true)
+    expect(g.level).toBe(4)
+    expect(g.settings.taauScale).toBe(TAAU_HIGH_DPR_FLOOR)
+    expect(g.settings.post).toBe(0)
+    expect(pressure(g, 120, x => x.level < 4)).toBe(true)
+    expect(g.level).toBe(3)
+    expect(g.settings.post).toBe(0)
+    expect(g.settings.taauScale).toBeGreaterThan(TAAU_HIGH_DPR_FLOOR)
+  })
 
   it('gives resolution back instead of arriving at the floor', () => {
     const g = warmed(3)
@@ -189,5 +216,59 @@ describe('resolution coming back', () => {
     expect(wait).toBeLessThanOrEqual(MOBILE_RECOVERY.climbMs * MOBILE_RECOVERY.maxRungBackoff)
     expect(wait).toBeLessThanOrEqual(40_000)
     expect(MOBILE_RECOVERY.climbMs).toBeLessThan(RUNG_TIMING.resolution.climbMs)
+  })
+
+  it('recovers taauScale 0.55 -> 0.85 before re-enabling post on Pixel high-DPR mobile and stays sharp while thermally warm', () => {
+    const g = new QualityGovernor({ level: 4, ceiling: 4, levelPinned: true, devicePixelRatio: 2.625, resolution: 1.0, terrainAuto: true, taauAuto: true })
+    g.setPostActive(true)
+    // Shed to Cinematic floor: post=0, terrainRadius=32, taauScale=0.55.
+    expect(pressure(g, 120, x => x.rung === x.ladder.length - 1)).toBe(true)
+    expect(g.settings).toMatchObject({ post: 0, terrainRadius: 32, taauScale: TAAU_HIGH_DPR_FLOOR })
+
+    // Mark phone thermally warm: terrain must stay at 32, yet sharpness must recover 0.55 -> 0.65 -> 0.75 -> 0.85 with post still 0.
+    g.noteThermal(GOVERNOR.thermalHoldAt)
+    const trace: Array<{ post: number; taauScale: number; terrainRadius: number }> = []
+    for (let s = 0; s < 60; s++) {
+      const c = second(g, 0)
+      if (c?.reason === 'climb') {
+        trace.push({ post: c.settings.post, taauScale: c.settings.taauScale!, terrainRadius: c.settings.terrainRadius! })
+      }
+    }
+    const baseScale = presetTaauScale(4, 'mobile')
+    // Sharpness steps up while post remains 0 and terrain stays at 32.
+    expect(trace.slice(0, 3)).toEqual([
+      { post: 0, taauScale: 0.65, terrainRadius: 32 },
+      { post: 0, taauScale: 0.75, terrainRadius: 32 },
+      { post: 0, taauScale: baseScale, terrainRadius: 32 },
+    ])
+    // Only after taauScale reached baseScale (0.85) does post re-enable, while terrain stays at 32 while warm.
+    expect(trace[3]).toEqual({ post: 1, taauScale: baseScale, terrainRadius: 32 })
+    expect(g.settings.terrainRadius).toBe(32)
+    expect(g.climbWaitMs()).toBeNull()
+
+    // Once cooled, terrain radius recovers back to Cinematic's 48.
+    g.noteThermal(0)
+    for (let s = 0; s < 30; s++) second(g, 0)
+    expect(g.settings.terrainRadius).toBeGreaterThanOrEqual(48)
+  })
+
+  it('recovers sharpness on Pixel High when post=1 exceeds budget instead of bouncing at 0.55 forever', () => {
+    const g = new QualityGovernor({ level: 3, ceiling: 3, levelPinned: true, devicePixelRatio: 2.625, resolution: 1.0, terrainAuto: true, taauAuto: true })
+    g.setPostActive(true)
+    // Shed to floor: post=0, taauScale=0.55.
+    expect(pressure(g, 120, x => x.rung === x.ladder.length - 1)).toBe(true)
+    expect(g.settings).toMatchObject({ post: 0, taauScale: TAAU_HIGH_DPR_FLOOR })
+
+    // Simulate mobile GPU where post=0 holds 60 fps even at 0.85, while post=1 takes 25 ms (slow).
+    const baseScale = presetTaauScale(3, 'mobile')
+    let sawFullSharpnessPostOff = false
+    for (let t = 0; t < 45_000; ) {
+      const frame = g.settings.post > 0 ? 25 : 1000 / 60
+      t += frame
+      g.sample(frame)
+      if (g.settings.post === 0 && g.settings.taauScale === baseScale) sawFullSharpnessPostOff = true
+    }
+    expect(sawFullSharpnessPostOff).toBe(true)
+    expect(g.settings.taauScale).toBeGreaterThanOrEqual(0.75)
   })
 })

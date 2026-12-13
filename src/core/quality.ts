@@ -2,7 +2,7 @@ import { longFrames } from './longFrames'
 /** Local rendering quality. World parameters and physics resolution are never changed here. */
 import { flashPostTier, flashSwitches, gateSunShadows, pinnedValue } from './flashSwitches'
 import { midPassCopyProven } from './midPassCopy'
-import { androidGameMode, onThermal, thermalStatus, type AndroidGameMode } from './thermal'
+import { androidGameMode, hasThermalHeadroom, onThermal, setNativeFrameRate, THERMAL_HEADROOM_CACHE_MS, thermalHeadroom, thermalStatus, type AndroidGameMode } from './thermal'
 import { deviceClassSync, type DeviceClass } from './device'
 import { type AdapterProbe, gpuDeadlineMs, graphicsOverride, probeAdapter } from './renderOptions'
 import { adaptiveTerrainDetail, autoTerrainDetail, defineParam, MAX_WORLD_BOTS, params, sanitize, terrainLodRadius, terrainLodMaxStep, type ParamValue } from '../../shared/params'
@@ -304,7 +304,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
-  'terrain.lodRadius': [32, 32, 32, 40, 48, 80],
+  'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
@@ -895,6 +895,11 @@ export class QualityGovernor {
   private displaySamples: number[] = []
   private displaySampleMs = 0
   private postActive = false
+  /** Sharpness-first mobile recovery: holds post effects at 0 while taauScale climbs back toward base. */
+  private postHeldOff = false
+  /** Thermal terrain decoupling: holds terrain radius at its warm reduced value while sharpness/resolution recovers. */
+  private heldTerrainRadius: number | null = null
+  private effectiveCache: { raw: RungSettings; postHeldOff: boolean; heldTerrainRadius: number | null; settings: RungSettings } | null = null
   constructor(options: GovernorOptions) {
     this.level = options.level
     this.ceiling = options.ceiling ?? 5
@@ -919,8 +924,8 @@ export class QualityGovernor {
     const base = this.ladder[this.startRung()]
     return this.settings.pixelRatio > base.pixelRatio || (this.settings.taauScale ?? 0) > (base.taauScale ?? 0)
   }
-  /** True while something is eased below where the level starts: the post budget or resolution. */
-  get easing() { return this.rung > this.startRung() }
+  /** True while something is eased below where the level starts: the post budget, terrain or resolution. */
+  get easing() { return this.rung > this.startRung() || this.postHeldOff || this.heldTerrainRadius !== null }
   /** The frame interval the cap allows, 0 for none. */
   get capMs() { return this.frameCap > 0 ? 1000 / this.frameCap : 0 }
   /** The fastest frames can come: the display's interval or the cap's, whichever is longer. */
@@ -938,10 +943,35 @@ export class QualityGovernor {
     if (!(next > 0) || next === this.maxRatio) return null
     const from = this.settings
     this.maxRatio = next; this.ladder = this.ladderFor(this.level)
+    this.postHeldOff = false; this.heldTerrainRadius = null
     this.rung = this.mapRung(from)
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
-  get settings(): RungSettings { return this.ladder[this.rung] }
+  private settingsAt(rung: number, postHeldOff: boolean, heldTerrainRadius: number | null): RungSettings {
+    const raw = this.ladder[rung]
+    const clipPost = postHeldOff && raw.post > 0
+    const clipTerrain = heldTerrainRadius !== null && raw.terrainRadius !== undefined && raw.terrainRadius > heldTerrainRadius
+    if (!clipPost && !clipTerrain) return raw
+    const kind: RungKind | 'base' = raw.kind === 'base' ? (clipPost ? 'post' : 'terrain') : raw.kind
+    return {
+      ...raw,
+      kind,
+      post: clipPost ? 0 : raw.post,
+      ...(clipTerrain ? { terrainRadius: heldTerrainRadius! } : {}),
+    }
+  }
+  get settings(): RungSettings {
+    const raw = this.ladder[this.rung]
+    const clipPost = this.postHeldOff && raw.post > 0
+    const clipTerrain = this.heldTerrainRadius !== null && raw.terrainRadius !== undefined && raw.terrainRadius > this.heldTerrainRadius
+    if (!clipPost && !clipTerrain) return raw
+    const held = clipTerrain ? this.heldTerrainRadius : null
+    const c = this.effectiveCache
+    if (c && c.raw === raw && c.postHeldOff === clipPost && c.heldTerrainRadius === held) return c.settings
+    const settings = this.settingsAt(this.rung, clipPost, held)
+    this.effectiveCache = { raw, postHeldOff: clipPost, heldTerrainRadius: held, settings }
+    return settings
+  }
   get key() { return `${this.level}:${this.rung}` }
   /** Frame interval the current level aims for. */
   /** The bots, when the game has any to offer (see BotRelief). */
@@ -990,6 +1020,7 @@ export class QualityGovernor {
     const from = this.settings
     this.probe = null; this.changes++; this.thermalDrops++; this.calibrating = false
     this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level)
+    this.postHeldOff = false; this.heldTerrainRadius = null
     // On a hot phone, also release any resolution boost above 1.0 so the lower level starts cool.
     const mapped = this.mobile && this.resolution === null && from.pixelRatio > 1 ? { ...from, pixelRatio: 1 } : from
     this.rung = this.mapRung(mapped)
@@ -1010,6 +1041,7 @@ export class QualityGovernor {
       const from = this.settings
       this.level = maxLevel
       this.ladder = this.ladderFor(this.level)
+      this.postHeldOff = false; this.heldTerrainRadius = null
       this.rung = this.mapRung(from)
       changed = true
     }
@@ -1032,7 +1064,9 @@ export class QualityGovernor {
   setGameMode(mode: AndroidGameMode) {
     if (mode === this.gameMode) return false
     this.gameMode = mode
-    if (this.auto && mode === 'battery') this.rung = Math.max(this.rung, this.startRung())
+    if (this.auto && mode === 'battery') {
+      if (this.rung < this.startRung()) { this.rung = this.startRung(); this.postHeldOff = false; this.heldTerrainRadius = null }
+    }
     this.pendingLevel = null
     this.clearEvidence()
     return true
@@ -1064,7 +1098,7 @@ export class QualityGovernor {
     return Math.min(GOVERNOR.maxClimbWaitMs, wait)
   }
   /** Backoff is kept per rung inside a level, and per level for the climb into it (whatever rung that lands on). */
-  private climbKey(up: { level: QualityLevel; rung: number }) { return up.level !== this.level ? `${up.level}:level` : `${up.level}:${up.rung}` }
+  private climbKey(up: { level: QualityLevel; rung: number; keySuffix?: string }) { return up.level !== this.level ? `${up.level}:level` : `${up.level}:${up.rung}${up.keySuffix ?? ''}` }
   /** The timing of a rung's kind; the base rung counts as resolution (leaving it upward enters the boost, downward the post rung speaks for itself). */
   private timingOf(kind: RungKind | 'base') {
     const timing = RUNG_TIMING[kind === 'base' ? 'resolution' : kind]
@@ -1078,6 +1112,7 @@ export class QualityGovernor {
     const from = this.settings
     this.taauAuto = on
     this.ladder = this.ladderFor(this.level)
+    this.postHeldOff = false; this.heldTerrainRadius = null
     const base = this.ladder[this.startRung()]
     this.rung = this.mapRung(on && from.pixelRatio <= base.pixelRatio ? { ...from, taauScale: base.taauScale } : from)
     if (!silent) {
@@ -1090,6 +1125,7 @@ export class QualityGovernor {
     const from = this.settings
     this.terrainAuto = on
     this.ladder = this.ladderFor(this.level)
+    this.postHeldOff = false; this.heldTerrainRadius = null
     const base = this.ladder[this.startRung()]
     this.rung = this.mapRung(on && from.pixelRatio <= base.pixelRatio ? { ...from, terrainRadius: base.terrainRadius } : from)
     this.probe = null
@@ -1103,6 +1139,7 @@ export class QualityGovernor {
     if (on === this.postActive) return null
     const from = this.settings
     this.postActive = on; this.ladder = this.ladderFor(this.level)
+    this.postHeldOff = false; this.heldTerrainRadius = null
     // Starting effects starts them at full budget; the governor fades them if it must.
     this.rung = this.mapRung({ ...from, post: on ? 1 : 0 })
     return this.change('manual', GOVERNOR.manualSettleMs)
@@ -1119,7 +1156,7 @@ export class QualityGovernor {
   }
   /** Automatic or startup reset of a level to where it starts: its own ratio, the post budget full. */
   reset(level: QualityLevel, reason: GovernorReason = 'manual') {
-    this.level = level; this.ladder = this.ladderFor(level); this.rung = this.startRung(level); this.probe = null
+    this.level = level; this.ladder = this.ladderFor(level); this.rung = this.startRung(level); this.postHeldOff = false; this.heldTerrainRadius = null; this.probe = null
     return this.change(reason, GOVERNOR.manualSettleMs)
   }
   /** The player set the level by hand. It becomes the pinned level and the ladder restarts at its top. */
@@ -1129,7 +1166,7 @@ export class QualityGovernor {
     if (this.level === 0) return null
     const from = this.settings
     this.levelPinned = true; this.level = (this.level - 1) as QualityLevel
-    this.ladder = this.ladderFor(this.level); this.rung = this.mapRung(from); this.probe = null
+    this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null; this.rung = this.mapRung(from); this.probe = null
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
   setCeiling(level: QualityLevel) { this.ceiling = level }
@@ -1137,7 +1174,7 @@ export class QualityGovernor {
   setDevicePixelRatio(dpr: number): GovernorChange | null {
     if (!(dpr > 0) || dpr === this.devicePixelRatio) return null
     const from = this.settings
-    this.devicePixelRatio = dpr; this.ladder = this.ladderFor(this.level)
+    this.devicePixelRatio = dpr; this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
     // The new display starts where the level starts; slow frames shed again within seconds, headroom climbs.
     this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, dpr, this.resolution, this.maxRatio) })
     return this.change('display')
@@ -1150,13 +1187,14 @@ export class QualityGovernor {
     const next = renderResolution(resolution)
     if (next === this.resolution) return null
     const from = this.settings
-    this.resolution = next; this.ladder = this.ladderFor(this.level)
+    this.resolution = next; this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
     this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, this.devicePixelRatio, next, this.maxRatio) })
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
   /** Turning automation off returns to the level's full budget. Turning it on releases a hand-set level. */
   setAuto(on: boolean) {
     this.auto = on
+    this.postHeldOff = false; this.heldTerrainRadius = null
     if (on) { this.levelPinned = false; this.rung = this.startRung(); return this.change('auto-on', GOVERNOR.manualSettleMs) }
     this.rung = this.startRung(); this.probe = null
     this.bots?.release?.()
@@ -1168,35 +1206,121 @@ export class QualityGovernor {
    * climbs, not by a jump to the top of the axis.
    */
   restorePostRung(): GovernorChange | null {
-    if (this.rung === 0 || this.settings.post > 0 || this.ladder[this.rung].kind !== 'post') return null
-    this.rung = this.startRung(); this.probe = null
+    if (this.settings.post > 0) return null
+    if (this.postHeldOff && this.rung <= this.startRung()) {
+      this.postHeldOff = false; this.probe = null
+      return this.change('manual', GOVERNOR.manualSettleMs)
+    }
+    if (this.rung === 0 || this.ladder[this.rung].kind !== 'post') return null
+    this.rung = this.startRung(); this.postHeldOff = false; this.probe = null
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
-  private climbTarget() {
+  private nextShedStep(): { rung: number; postHeldOff: boolean; heldTerrainRadius: number | null; kind: RungKind | 'base' } | null {
+    const cur = this.settings
+    for (let r = this.rung + 1; r < this.ladder.length; r++) {
+      const raw = this.ladder[r]
+      const nextPostHeld = this.postHeldOff && raw.post > 0
+      const nextHeldTerrain = this.heldTerrainRadius !== null && raw.terrainRadius !== undefined && raw.terrainRadius > this.heldTerrainRadius ? this.heldTerrainRadius : null
+      const eff = this.settingsAt(r, nextPostHeld, nextHeldTerrain)
+      if (!sameSettings(eff, cur)) return { rung: r, postHeldOff: nextPostHeld, heldTerrainRadius: nextHeldTerrain, kind: eff.kind }
+    }
+    return null
+  }
+  private climbTarget(): { level: QualityLevel; rung: number; timing: { shedMs: number; climbMs: number }; postHeldOff: boolean; heldTerrainRadius: number | null; keySuffix?: string } | null {
+    const baseRung = this.startRung()
+    const base = this.ladder[baseRung]
+    const cur = this.settings
     // Battery mode can restore shed quality, but spends no extra power climbing above the preset.
-    if (this.gameMode === 'battery' && this.rung <= this.startRung()) return null
+    if (this.gameMode === 'battery' && this.rung <= baseRung && !this.postHeldOff && this.heldTerrainRadius === null) return null
+
+    if (this.rung > baseRung) {
+      const next = this.ladder[this.rung - 1]
+      const needSharpness = this.mobile && cur.post === 0 && base.taauScale !== undefined && (cur.taauScale ?? base.taauScale) < base.taauScale
+      const warmTerrainBlocked = this.thermallyWarm && (next.terrainRadius ?? 0) > (cur.terrainRadius ?? 0)
+      // Sharpness-first recovery on high-DPR mobile: when post is off and taauScale is below base,
+      // recover taauScale toward base while holding post off (and holding terrain if warm) instead
+      // of turning post back on at 0.55 and immediately bouncing off GPU budget.
+      if (needSharpness && (next.post > 0 || warmTerrainBlocked)) {
+        for (let r = this.rung - 1; r >= baseRung; r--) {
+          const cand = this.ladder[r]
+          if (this.thermallyWarm && cand.pixelRatio > 1 && cand.pixelRatio > cur.pixelRatio) continue
+          if ((cand.taauScale ?? 0) > (cur.taauScale ?? 0)) {
+            const holdPost = cand.post > 0
+            const holdTerrain = this.thermallyWarm && (cand.terrainRadius ?? 0) > (cur.terrainRadius ?? 0)
+              ? (this.heldTerrainRadius ?? cur.terrainRadius ?? null)
+              : this.heldTerrainRadius
+            return { level: this.level, rung: r, timing: this.timingOf('resolution'), postHeldOff: holdPost, heldTerrainRadius: holdTerrain, keySuffix: holdPost || holdTerrain !== null ? ':sharp' : '' }
+          }
+        }
+      }
+      // Thermal terrain decoupling on mobile: when warm blocks a terrain-radius climb (e.g. Cinematic 48
+      // or Ultra 80), keep terrainRadius held at its reduced warm value and continue recovering
+      // resolution / taauScale / post up to base instead of trapping the phone at low sharpness.
+      if (this.mobile && warmTerrainBlocked) {
+        const held = this.heldTerrainRadius ?? cur.terrainRadius ?? null
+        for (let r = this.rung - 1; r >= baseRung; r--) {
+          const cand = this.ladder[r]
+          if (cand.pixelRatio > 1 && cand.pixelRatio > cur.pixelRatio) continue
+          if ((cand.taauScale ?? 0) > (base.taauScale ?? 1) && (cand.taauScale ?? 0) > (cur.taauScale ?? 0)) continue
+          const holdPost = needSharpness && cand.post > 0
+          const eff = this.settingsAt(r, holdPost, held)
+          if (!sameSettings(eff, cur)) {
+            const stepKind: RungKind = eff.post > cur.post ? 'post' : 'resolution'
+            return { level: this.level, rung: r, timing: this.timingOf(stepKind), postHeldOff: holdPost, heldTerrainRadius: held, keySuffix: ':warm' }
+          }
+        }
+        return null
+      }
+      if (this.thermallyWarm) {
+        if (warmTerrainBlocked) return null
+        if (this.mobile) {
+          if (next.pixelRatio > 1 && next.pixelRatio > cur.pixelRatio) return null
+          if ((next.taauScale ?? 0) > (base?.taauScale ?? 1) && (next.taauScale ?? 0) > (cur.taauScale ?? 0)) return null
+        }
+      }
+      const nextPostHeld = this.postHeldOff && next.post > 0
+      const nextHeldTerrain = this.heldTerrainRadius !== null && next.terrainRadius !== undefined && next.terrainRadius > this.heldTerrainRadius
+        ? this.heldTerrainRadius : null
+      return { level: this.level, rung: this.rung - 1, timing: this.timingOf(cur.kind), postHeldOff: nextPostHeld, heldTerrainRadius: nextHeldTerrain }
+    }
+
+    // At or above base rung: restore held-off post effects once sharpness has reached base.
+    if (this.postHeldOff) {
+      return { level: this.level, rung: this.rung, timing: this.timingOf('post'), postHeldOff: false, heldTerrainRadius: this.heldTerrainRadius, keySuffix: ':post' }
+    }
+    // Restore thermally held terrain radius one step at a time once the phone cools below warm.
+    if (this.heldTerrainRadius !== null) {
+      if (this.thermallyWarm) return null
+      const targetRadius = this.ladder[this.rung].terrainRadius
+      if (targetRadius !== undefined && targetRadius > this.heldTerrainRadius) {
+        const stepUp = TERRAIN_LOD_RADII.find(r => r > this.heldTerrainRadius! && r <= targetRadius) ?? targetRadius
+        const nextHeld = stepUp >= targetRadius ? null : stepUp
+        return { level: this.level, rung: this.rung, timing: this.timingOf('terrain'), postHeldOff: false, heldTerrainRadius: nextHeld, keySuffix: `:terrain:${stepUp}` }
+      }
+    }
+
     if (this.rung > 0) {
       const next = this.ladder[this.rung - 1]
       if (this.thermallyWarm) {
-        if ((next.terrainRadius ?? 0) > (this.settings.terrainRadius ?? 0)) return null
+        if ((next.terrainRadius ?? 0) > (cur.terrainRadius ?? 0)) return null
         // Thermal-safe mobile boost: once warm (thermalHoldAt or predictive headroom >= 0.90), a phone may still
         // recover shed rungs back to 1.0 / base TAAU scale, but never boosts above 1.0 or base TAAU.
         if (this.mobile) {
-          const base = this.ladder[this.startRung()]
-          if (next.pixelRatio > 1 && next.pixelRatio > this.settings.pixelRatio) return null
-          if ((next.taauScale ?? 0) > (base?.taauScale ?? 1) && (next.taauScale ?? 0) > (this.settings.taauScale ?? 0)) return null
+          if (next.pixelRatio > 1 && next.pixelRatio > cur.pixelRatio) return null
+          if ((next.taauScale ?? 0) > (base?.taauScale ?? 1) && (next.taauScale ?? 0) > (cur.taauScale ?? 0)) return null
         }
       }
-      return { level: this.level, rung: this.rung - 1, timing: this.timingOf(this.settings.kind) }
+      return { level: this.level, rung: this.rung - 1, timing: this.timingOf(cur.kind), postHeldOff: false, heldTerrainRadius: null }
     }
     if (this.levelPinned || this.level >= this.ceiling || this.thermallyWarm) return null
     const level = (this.level + 1) as QualityLevel
     if ((this.abandons.get(level) ?? 0) >= GOVERNOR.climbAbandonLimit) return null
     // The next level is entered at the resolution and post budget drawn now: the axis is the same for every level.
-    return { level, rung: this.mapRung(this.settings, this.ladderFor(level)), timing: RUNG_TIMING.level }
+    return { level, rung: this.mapRung(cur, this.ladderFor(level)), timing: RUNG_TIMING.level, postHeldOff: false, heldTerrainRadius: null }
   }
   private shedTiming() {
-    if (this.rung + 1 < this.ladder.length) return this.timingOf(this.ladder[this.rung + 1].kind)
+    const next = this.nextShedStep()
+    if (next) return this.timingOf(next.kind)
     return this.levelPinned || this.level === 0 ? null : RUNG_TIMING.level
   }
   sample(frameMs: number, visible = true, physicsMs = 0): GovernorChange | null {
@@ -1242,7 +1366,7 @@ export class QualityGovernor {
       this.slowMs = 0; this.settle = GOVERNOR.settleMs; this.botChanges++; return null
     }
     // Climbing reverses it: the resolution and TAAU scale come back first, then the bots, then the effects.
-    if (clean && this.bots !== null && this.ladder[this.rung]?.kind !== 'resolution' && this.cleanMs >= BOT_TIMING.climbMs && this.bots.carried() < this.bots.requested() && this.bots.climb()) {
+    if (clean && this.bots !== null && this.settings.kind !== 'resolution' && this.cleanMs >= BOT_TIMING.climbMs && this.bots.carried() < this.bots.requested() && this.bots.climb()) {
       this.cleanMs = 0; this.settle = GOVERNOR.settleMs; this.botChanges++; return null
     }
     if (slow) {
@@ -1253,9 +1377,10 @@ export class QualityGovernor {
       if (!timing || this.slowMs < timing.shedMs) return null
       return this.shed()
     }
+    const up = this.climbTarget()
     const wait = this.climbWaitMs()
-    if (!clean || wait === null || this.cleanMs < wait) return null
-    if (this.rung > 0) return this.climb()
+    if (!clean || !up || wait === null || this.cleanMs < wait) return null
+    if (up.level === this.level) return this.climb()
     // A level climb waits for a covered moment, or for the grace period with headroom unbroken.
     if (this.pendingLevel === null) { this.pendingLevel = (this.level + 1) as QualityLevel; this.pendingAt = this.clock; return null }
     return this.clock - this.pendingAt >= GOVERNOR.climbGraceMs && (this.canClimbVisible?.(this.pendingLevel) ?? true) ? this.climb() : null
@@ -1276,40 +1401,86 @@ export class QualityGovernor {
   /** Abandons counted for a level this session (tests, diagnostics). */
   abandonsAt(level: QualityLevel): number { return this.abandons.get(level) ?? 0 }
   /** Whether applyPendingClimb would take a climb now, without taking it. */
-  pendingClimbReady(): boolean { return this.pendingLevel !== null && this.auto && this.rung === 0 && !!this.climbTarget() }
+  pendingClimbReady(): boolean {
+    const up = this.climbTarget()
+    return this.pendingLevel !== null && this.auto && !!up && up.level !== this.level
+  }
   /** The controller reports a moment when a shader build will not be seen. Takes a pending level climb. */
   applyPendingClimb(): GovernorChange | null {
-    if (this.pendingLevel === null || !this.auto || this.rung > 0 || !this.climbTarget()) { this.pendingLevel = null; return null }
+    const up = this.climbTarget()
+    if (this.pendingLevel === null || !this.auto || !up || up.level === this.level) { this.pendingLevel = null; return null }
     return this.climb()
   }
   /** Replay an adjacent boundary (a diagnostic sweep): the next level, at its own start on the axis. */
   replayLevelBoundary(up: boolean): GovernorChange {
     const level = Math.max(0, Math.min(5, this.level + (up ? 1 : -1))) as QualityLevel
-    this.level = level; this.ladder = this.ladderFor(level); this.rung = this.startRung(level); this.changes++
+    this.level = level; this.ladder = this.ladderFor(level); this.rung = this.startRung(level); this.postHeldOff = false; this.heldTerrainRadius = null; this.changes++
     return this.change(up ? 'level-climb' : 'level-drop')
   }
   private shed(): GovernorChange {
+    const failedPostProbe = Boolean(this.probe && this.clock < this.probe.until && this.probe.key.endsWith(':post'))
     if (this.probe && this.clock < this.probe.until) {
       const most = this.mobile && !this.probe.key.endsWith(':level') ? MOBILE_RECOVERY.maxRungBackoff : GOVERNOR.maxBackoff
       this.backoff.set(this.probe.key, Math.min(most, (this.backoff.get(this.probe.key) ?? 1) * 2))
     }
     this.probe = null; this.changes++; this.calibrating = false
-    if (this.rung + 1 < this.ladder.length) { this.rung++; return this.change('shed') }
+    if (failedPostProbe && this.settings.post > 0) {
+      this.postHeldOff = true
+      return this.change('shed')
+    }
+    const nextStep = this.nextShedStep()
+    if (nextStep) {
+      this.rung = nextStep.rung
+      this.postHeldOff = nextStep.postHeldOff
+      this.heldTerrainRadius = nextStep.heldTerrainRadius
+      return this.change('shed')
+    }
     const from = this.settings
+    const terrainWasShed = (from.terrainRadius ?? 0) < (this.ladder[this.startRung()].terrainRadius ?? 0)
     this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level)
-    // The lower level is the relief, so it gives back some of what was shed to avoid it: up to
-    // LEVEL_DROP_RESTORE rungs toward its own start, never past it. If that is too much the rungs shed
-    // again in two seconds each; kept at the floor they took minutes to earn back, or never came.
-    // On a phone only, and only resolution: the post budget is never restored by a drop.
-    const kept = this.mapRung(from)
-    this.rung = this.mobile ? Math.max(this.ladder.findIndex(r => r.post <= from.post && r.pixelRatio <= this.ladder[this.startRung()].pixelRatio), kept - LEVEL_DROP_RESTORE) : kept
+    this.postHeldOff = false; this.heldTerrainRadius = null
+    // A phone left at the floor can take minutes to recover. On a drop, keep the post
+    // budget shed and cap output at the lower level's starting pixel ratio.
+    this.rung = this.mapRung(from)
+    if (this.mobile) {
+      const base = this.ladder[this.startRung()]
+      const terrainAtNewBase = terrainWasShed && from.terrainRadius === base.terrainRadius
+      for (let step = 0; step < LEVEL_DROP_RESTORE && this.rung > 0; step++) {
+        let nextRung = this.rung - 1
+        let nextPostHeld: boolean = this.postHeldOff
+        let next = this.ladder[nextRung]
+        // On high-DPR manual resolution, post-off sits below all TAAU steps; restore TAAU
+        // sharpness while keeping post held off rather than aborting on next.post > from.post.
+        if (next.post > from.post && from.post === 0 && base.taauScale !== undefined && (this.settings.taauScale ?? base.taauScale) < base.taauScale) {
+          const curScale = this.settings.taauScale ?? 0
+          let candidate = -1
+          for (let r = nextRung; r >= this.startRung(); r--) {
+            if ((this.ladder[r].taauScale ?? 0) > curScale && this.ladder[r].pixelRatio <= base.pixelRatio) {
+              candidate = r
+              break
+            }
+          }
+          if (candidate < 0) break
+          nextRung = candidate
+          next = this.ladder[nextRung]
+          nextPostHeld = true
+        } else if (next.post > from.post || next.pixelRatio > base.pixelRatio) {
+          break
+        }
+        // When the smaller radius is already the new default, reserve further recovery
+        // for the output canvas. A second internal scale increase can erase the relief.
+        if (terrainAtNewBase && step > 0 && next.pixelRatio === this.settings.pixelRatio) break
+        this.rung = nextRung
+        this.postHeldOff = nextPostHeld
+      }
+    }
     return this.change('level-drop')
   }
   private climb(): GovernorChange {
     const up = this.climbTarget()!
     const reason = up.level !== this.level ? 'level-climb' : 'climb', key = this.climbKey(up)
     if (up.level !== this.level) { this.level = up.level; this.ladder = this.ladderFor(up.level) }
-    this.rung = up.rung; this.changes++
+    this.rung = up.rung; this.postHeldOff = up.postHeldOff; this.heldTerrainRadius = up.heldTerrainRadius; this.changes++
     this.probe = { key, until: this.clock + GOVERNOR.probationMs }
     return this.change(reason)
   }
@@ -1419,6 +1590,18 @@ export class QualityController implements QualitySource {
   readonly qualityLevels = Object.freeze(LEVELS.map((level, index) => Object.freeze({ index: index as QualityLevel, name: level.name })))
   private lastReason: GovernorReason | 'start' = 'start'
   private unsubscribeThermal?: () => void
+  private thermalHeadroomTimer: ReturnType<typeof setInterval> | null = null
+  private readonly pollThermalHeadroom = (): void => {
+    if (this.disposed || !thermalGuard.value) return
+    const headroom = thermalHeadroom(10)
+    if (!Number.isFinite(headroom)) return
+    if (this.loading || flashSwitches.freeze) {
+      this.governor.thermalHeadroom = headroom
+      return
+    }
+    const change = this.governor.noteThermalHeadroom(headroom)
+    if (change) { this.lastReason = change.reason; this.apply('governor') }
+  }
   governor: QualityGovernor
   private readonly history = new PerformanceHistory()
   private readonly performanceListeners = new Set<(snapshot: PerformanceSnapshot) => void>()
@@ -1778,7 +1961,9 @@ export class QualityController implements QualitySource {
       }
       if (id === frameCap.def.id || id === fpsCap60.def.id) {
         if (id === frameCap.def.id) storageWrite(this.store, FRAME_CAP_KEY, Number(value) === defaultFrameCap() ? null : String(Number(value)))
-        const change = this.governor.setFrameCap(flashSwitches.frameCap30 ? 30 : frameCapHz())
+        const effectiveCap = flashSwitches.frameCap30 ? 30 : frameCapHz()
+        setNativeFrameRate(effectiveCap)
+        const change = this.governor.setFrameCap(effectiveCap)
         if (change) { this.lastReason = change.reason; this.apply() } else this.publishQuality()
         this.publishPerformance(); return
       }
@@ -1816,6 +2001,7 @@ export class QualityController implements QualitySource {
         else this.publishQuality()
       }
     })
+    setNativeFrameRate(flashSwitches.frameCap30 ? 30 : frameCapHz())
     this.apply('start')
     // A native shell's thermal status (core/thermal.ts). A browser reports none and this never fires.
     this.unsubscribeThermal = onThermal(status => {
@@ -1823,6 +2009,12 @@ export class QualityController implements QualitySource {
       const change = this.governor.noteThermal(status)
       if (change) { this.lastReason = change.reason; this.apply('governor') }
     })
+    if (hasThermalHeadroom()) {
+      this.pollThermalHeadroom()
+      if (typeof setInterval !== 'undefined') {
+        this.thermalHeadroomTimer = setInterval(this.pollThermalHeadroom, THERMAL_HEADROOM_CACHE_MS)
+      }
+    }
   }
   /** Apply thermal guard before world entry so a hot phone enters at a safe level and scale. */
   prepareForEntry(): boolean {
@@ -2066,6 +2258,7 @@ export class QualityController implements QualitySource {
   }
   dispose() {
     this.disposed=true;this.unsubscribe?.();this.unsubscribeThermal?.();this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
+    if (this.thermalHeadroomTimer !== null) { clearInterval(this.thermalHeadroomTimer); this.thermalHeadroomTimer = null }
     if(typeof window!=='undefined')window.removeEventListener('keydown',this.onKey)
     if(typeof document!=='undefined')document.removeEventListener('visibilitychange',this.onVisibility)
     if(typeof window!=='undefined')window.removeEventListener('mira:gamemode',this.onGameMode)
