@@ -27,6 +27,7 @@ import {
   type SpaceBasePlan,
   archRng,
   buildArcRampPoints,
+  buildLandingArcRampPoints,
   buildStraightRampPoints,
   paletteForLook,
   range,
@@ -83,10 +84,10 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
     sides: 28, thickness: 1.15, columns: archCount * 2, glowRim: true,
     guardRails: true, railHeight: 1.05,
     railOpenings: [
-      { angle: rampJoinA0, halfArc: 0.24 },
-      { angle: rampJoinA1, halfArc: 0.24 },
-      { angle: jumpA, halfArc: 0.22 },
-      { angle: wingA, halfArc: 0.22 },
+      { angle: rampJoinA0 - chirality * 0.06, halfArc: 0.34 },
+      { angle: rampJoinA1 - chirality * 0.06, halfArc: 0.34 },
+      { angle: jumpA, halfArc: 0.24 },
+      { angle: wingA, halfArc: 0.24 },
     ],
   })
 
@@ -110,23 +111,24 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
     })
   }
 
-  // Twin sweeping outer ribbon ramps with guard railings climbing onto the elevated ring deck.
-  const rampArc = Math.PI * 0.52
-  const rampR = upperOuterR + 5.5
+  // Twin sweeping outer ribbon ramps climbing outside the upper ring deck before landing flush (#552).
+  const rampArc = Math.PI * 0.60
+  const rampR = upperOuterR + 6.0
   for (let i = 0; i < 2; i++) {
-    const aStart = baseYaw + i * Math.PI + 0.35
-    const aEnd = aStart + chirality * rampArc
+    const aEnd = i === 0 ? rampJoinA0 : rampJoinA1
+    const aStart = aEnd - chirality * rampArc
     primitives.push({
       kind: 'ramp',
-      points: buildArcRampPoints({
+      points: buildLandingArcRampPoints({
         cx: 0, cz: 0,
-        rStart: rampR + 4.5,
-        rEnd: (upperOuterR + upperInnerR) * 0.5,
+        rStart: rampR + 6.0,
+        rClear: upperOuterR + 5.6,
+        rLand: upperOuterR - 0.8,
         yStart: 0.15,
         yEnd: upperY,
         aStart,
         aEnd,
-        steps: 16,
+        steps: 18,
       }),
       halfWidth: 4.8,
       thickness: 0.9,
