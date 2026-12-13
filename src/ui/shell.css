@@ -167,6 +167,7 @@
 .shell-minimap canvas { will-change: transform; }
 .shell-minimap span { position: absolute; top: 0; left: 5px; color: white; font-size: 12px; text-shadow: 0 1px 2px black; }
 .mira-shell:not(.is-playing) .shell-minimap { display: none; }
+.shell-minimap[hidden] { display: none !important; }
 @media (max-width: 700px) { .shell-minimap { right: 12px; top: 190px; bottom: auto; width: 110px; height: 110px; } .mira-shell.is-playing .shell-toast { left: 12px; top: 112px; transform: none; width: calc(100% - 146px); font-size: 13px; padding: 6px 10px; text-align: left; } }
 
 .shell-credits { text-align: left; font-size: 15px; line-height: 1.6; }

@@ -345,6 +345,8 @@ export class Grottos implements System {
   private readonly angle = new THREE.Euler()
   private sites: GrottoSite[] = []
   footprints?: SceneryOccupancy
+  /** Placed grotto stand positions for minimap exploration markers (#557). */
+  grottoSites(): readonly GrottoSite[] { return this.sites }
   private builtUpgrade = NaN
   private builtSpring = NaN
   private builtTreatment = NaN

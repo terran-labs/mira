@@ -74,6 +74,8 @@ import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
 import { DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
 import { diagnostics, interfaceMode, mapNorthUp } from './inspector/params'
+import { effectiveMapShow } from '../../shared/mapParams'
+import { hasCreatorAccess } from '../vehicles/available'
 import { resetButton } from './resetControl'
 import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } from './interfaceMode'
 import { RESUME_KEY } from '../core/resume'
@@ -1418,6 +1420,7 @@ export class Shell implements System {
     this.padUnsub = terrain.onRegenerate?.(() => { this.padDirty = true })
     this.minimap?.dispose()
     this.minimap = new Minimap(terrain, this.element)
+    this.minimap.setVisible(effectiveMapShow(hasCreatorAccess()))
   }
   /** The camera the descent from the galaxy drives. */
   setCinematicCamera(camera: CinematicCamera): void { this.cinematic = camera }
@@ -4687,12 +4690,16 @@ export class Shell implements System {
     this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, Math.round(camMode.value), this.game.camera.fov)
     const now = performance.now()
     this.updateSkyTooltip(now)
-    if (!this.menuVisible && this.minimap) {
-      // The camera has moved for this frame already (the chase camera updates before the shell).
-      this.minimap.setNorthUp(mapNorthUp.value)
-      this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
-      this.minimap.setView(this.viewHeading)
-      this.minimap.update(now)
+    if (this.minimap) {
+      const mapVisible = effectiveMapShow(hasCreatorAccess())
+      this.minimap.setVisible(mapVisible)
+      if (!this.menuVisible && mapVisible) {
+        // The camera has moved for this frame already (the chase camera updates before the shell).
+        this.minimap.setNorthUp(mapNorthUp.value)
+        this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
+        this.minimap.setView(this.viewHeading)
+        this.minimap.update(now)
+      }
     }
     // A captured cursor alone is insufficient while a menu or another flow suspends input.
     const focus = this.syncPanels()

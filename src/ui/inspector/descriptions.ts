@@ -85,6 +85,11 @@ export const DESCRIPTIONS: Record<string, string> = {
   'hud.glass': 'Choose Liquid or Flat for the interface.',
   'hud.mode': 'Full shows the panels. Driving shows only what you see with the mouse captured. Hidden shows nothing but the world, for pictures. I cycles them; Esc returns to Full.',
   'hud.units': 'Metric shows speed in km/h and heights and distances in metres (the default); imperial shows mph and feet.',
+  'map.show': 'Shows or hides the minimap for everyone in this world.',
+  'map.bases': 'Shows major Space Bases and Desert Sanctuaries on the minimap and rim.',
+  'map.landmarks': 'Shows major exploration landmarks (sunken wrecks, monuments, groves, and caverns) on the minimap and rim.',
+  'map.minorFeatures': 'Shows nearby local features (hot spring pools, launch ramps, and surf breaks) on the minimap.',
+  'map.players': 'Shows other players and computer drivers on the minimap.',
   // Clouds seen from altitude (issue 646).
   'post.cloudLayerApproach': 'How gradually the high streaky cloud layers fade away as you fly toward them, in metres. They are gone at their own height and whole this far above or below it, the same going up and coming down, so they never snap in or out.',
   'post.cloudFromGround': 'How visible all the clouds are while you are low, near the ground. 1 is the normal look; lower makes the sky clearer, higher makes cloud denser.',
