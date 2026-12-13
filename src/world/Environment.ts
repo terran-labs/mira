@@ -1,5 +1,6 @@
 import { daylightToHeadlights } from './headlightDaylight'
 import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
+import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
 import { lightTwilightReadability } from '../../shared/previewParams'
 /**
  * Seam: sky, sun, shadows and fog. Nothing is baked: everything follows one sun direction.
@@ -505,6 +506,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   // Sun or moon: one directional light with cascaded shadows -----------------------------
   // Three's own lights with the gate off; with sky.orbitalTerminator each place has its own share of them.
   const light = new TerminatorSunLight(0xffffff, 1)
+  light.layers.enable(RIDE_HULL_LAYER)
   scene.add(light, light.target)
   let csm: QualitySunShadow | null = null
   let csmAspect = 0
@@ -584,6 +586,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   })
   const makeHemi = () => {
     const made = new TerminatorSkyLight(0xffffff, 0xffffff, 1)
+    made.layers.enable(RIDE_HULL_LAYER)
     if (landInGraph()) (made as unknown as { colorNode: unknown }).colorNode = (hemiSky as N).mul(landSkylightHere)
     return made
   }

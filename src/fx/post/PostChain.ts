@@ -99,6 +99,7 @@ import type { QualityLevel } from '../../core/quality'
 import type { GuardedRenderer } from '../../core/deviceLoss'
 import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
 import { type Grade, type Look, gradeFor, lookForScene } from './looks'
+import { RideHullOverlayPass, buildRideOverlayCompositeNode } from './rideHullOverlay'
 import * as P from './params'
 
 type N = any // TSL node
@@ -530,6 +531,7 @@ export class PostChain {
   private readonly sharedGiMrt: N = mrt({ output, normal: normalView })
   private readonly sharedSceneContextCache = new Map<string, { ctx: N; contactTex: N | null }>()
   private readonly sharedMergedContextCache = new Map<string, N>()
+  private readonly rideOverlay = new RideHullOverlayPass()
   private readonly liveSpec: GraphSpec = {
     glassOnly: false, key: '', tier: 'off', glowOn: false, shaftsOn: false, shaftRework: false, flareOn: false,
     aoOn: false, aoStub: false, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
@@ -898,6 +900,7 @@ export class PostChain {
         this.clearGraphs()
       }
       renderer.render(scene, camera)
+      if (!this.covered) this.rideOverlay.renderFallback(renderer, scene, camera)
       return
     }
     const spec = this.describeGraph(renderer, scene, tier)
@@ -1119,6 +1122,8 @@ export class PostChain {
     updateFocusPass(built.fogAveraged, fogPassStrength)
     updateFocusPass(built.fogVolume, fogPassStrength)
     this.setGraphEffectsActive(built.clouds, built.froxelFog)
+    if (this.covered) this.rideOverlay.uniforms.active.value = 0
+    else this.rideOverlay.renderHull(renderer, scene, camera)
     this.drewGraph = true
     try {
       if (this.cleanFrame || (built.glass && (!glassShaderSelected(this.isWebGPU(renderer), level) || (level ?? 0) < 2))) {
@@ -1392,6 +1397,7 @@ export class PostChain {
     try {
       if (this.updateCloudPasses(graph)) this.resetHistory(graph)
       this.setGraphEffectsActive(graph.clouds, graph.froxelFog)
+      this.rideOverlay.uniforms.active.value = 0
       graph.pipeline.render()
       if (graph.glass) this.glass!.render(graph.glass, graph.pipeline, true)
       this.coveredDraws++
@@ -1562,6 +1568,7 @@ export class PostChain {
   }
 
   private clearGraphs(): void {
+    this.rideOverlay.releaseTarget()
     this.glass?.release()
     this.setGraphEffectsActive(false)
     if (this.built) this.disposeGraph(this.built)
@@ -1586,6 +1593,7 @@ export class PostChain {
     this.glass?.dispose()
     this.disposed = true
     this.release()
+    this.rideOverlay.dispose()
     this.scope = null
     this.reportActive(false)
     // The sky's cheap rays follow this chain's settings; without it they stop.
@@ -2961,6 +2969,17 @@ export class PostChain {
       }
       hdrStages.push((inHdr, ctx) => applySunEffects(inHdr, ctx))
     }
+
+    // Isolated Ride-view outer hull & screen-space outer silhouette contour (#653):
+    // composited after TAAU, FroxelFog, Clouds, and Sun effects (so TAAU never smears the
+    // 1.5 px contour and fog/clouds never punch holes) and right before ACES tonemapping.
+    const reversedDepthRide = Boolean((renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer)
+    hdrStages.push((inHdr, ctx) => buildRideOverlayCompositeNode(inHdr, ctx.p, this.rideOverlay.uniforms, {
+      sampleSceneDepth: ctx.sampleDepth,
+      projInv: u.projInv,
+      invExposure: u.invExposure,
+      reversedDepth: reversedDepthRide,
+    }))
 
     // Evaluate the drawn-surface waterline state, center depth, and lazy shared view/ray/distance
     // once at root scope so clouds, sky banks, froxels, and shafts never repeat getViewPosition or camWorld*vec4.

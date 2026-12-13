@@ -33,7 +33,7 @@ const KEYED_DEFAULT_DURATION_MS = 2800
 const LEAVE_FADE_MS = 320
 const MAX_VISIBLE_TOASTS = 3
 
-const CAMERA_MODE_LABELS: readonly string[] = ['Chase', 'Cockpit', 'Orbit', 'Stationary', 'Roam']
+const CAMERA_MODE_LABELS: readonly string[] = ['Chase', 'Ride', 'Orbit', 'Stationary', 'Roam']
 
 /** Human-readable toast text for a camera mode switch (`C` key or settings). */
 export function cameraModeToastText(mode: number): string {
