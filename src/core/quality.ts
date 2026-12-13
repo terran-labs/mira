@@ -343,6 +343,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
   'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
+  'cover.flowers': [0, 0.25, 0.45, 0.6, 0.85, 1],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
   // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.
