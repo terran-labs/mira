@@ -5,9 +5,13 @@
  */
 import { describe, expect, it, onTestFinished } from 'vitest'
 import * as T from 'three/webgpu'
-import { createConeBatch, createConeHaze, writeVehicleCones } from '../../src/vehicles/effects/cones'
+import { createConeBatch, createConeHaze, hasCone, writeVehicleCones } from '../../src/vehicles/effects/cones'
+import { headlampMounts } from '../../src/vehicles/effects/headlampOptics'
 import { GroundPools } from '../../src/vehicles/effects/pools'
 import { LAMP_POSES, groundHit, lampAxis, lampPoseFor, lampRangeScale, poseSpot } from '../../src/vehicles/effects/lamps'
+import { ReyRig } from '../../src/vehicles/rey/ReyRig'
+import { REY_REST_HEIGHT } from '../../src/vehicles/rey/params'
+import { VEHICLE_KINDS } from '../../shared/protocol'
 import { underwaterReachScale } from '../../shared/previewParams'
 
 const flat = () => 0
@@ -73,7 +77,7 @@ describe('one lamp pose for every view of a headlight', () => {
     expect(rim.distanceTo(tip) / tip.distanceTo(origin)).toBeCloseTo(Math.tan(spot.angle), 6)
   })
 
-  it.each(kinds)('%s: the ground pool is lit by the same lamp, along the same axis', (kind) => {
+  it.each([...kinds, 'cyber', 'omega', 'rey'] as const)('%s: the ground pool is lit by the same lamp, along the same axis', (kind) => {
     const pose = LAMP_POSES[kind], pools = new GroundPools(2), object = new T.Object3D()
     object.position.set(10, pose.restHeight - pose.y, -4); object.rotation.y = .7; object.updateMatrixWorld(true)
     pools.update([{ object, pose, size: 1, strength: 1 }], new T.Vector3(10, 5, 10), flat, (_x, _z, out) => { out.r = out.g = out.b = .5 })
@@ -116,6 +120,45 @@ describe('one lamp pose for every view of a headlight', () => {
     expect(pools.drawn).toBe(0)
     expect(groundHit(new T.Vector3(0, 150, 0), lampAxis(pose, new T.Vector3()), pose.reach, flat)).toBeNull()
     pools.dispose()
+  })
+
+  it('gives every registered vehicle an explicit LAMP_POSES entry and seats Rey\'s lamp on Rey\'s drawn body (#663)', () => {
+    for (const kind of VEHICLE_KINDS) {
+      const key = kind.startsWith('buggy') ? 'buggy' : kind
+      expect(key in LAMP_POSES, `LAMP_POSES must declare '${key}' for '${kind}'`).toBe(true)
+      const pose = lampPoseFor(kind)
+      if (!kind.startsWith('buggy')) expect(pose, `${kind} must not silently fall back to LAMP_POSES.buggy`).not.toBe(LAMP_POSES.buggy)
+    }
+
+    const rey = lampPoseFor('rey')
+    expect(rey).toBe(LAMP_POSES.rey)
+    expect(hasCone('rey')).toBe(false)
+    expect(headlampMounts('rey', rey)).toBeNull()
+    expect(rey.restHeight).toBeCloseTo(REY_REST_HEIGHT + rey.y, 6)
+
+    const rig = new ReyRig()
+    try {
+      rig.object.updateMatrixWorld(true)
+      const box = new T.Box3().setFromObject(rig.object)
+      // Within Rey's torso/shoulder width, vertical body span, and flush with Rey's front face (not Buggy z = -1.74).
+      expect(rey.x).toBeGreaterThan(0)
+      expect(rey.x).toBeLessThan(0.315)
+      expect(rey.x).toBeLessThan(box.max.x)
+      expect(rey.y).toBeGreaterThan(box.min.y)
+      expect(rey.y).toBeLessThan(box.max.y)
+      expect(rey.z).toBeLessThan(0)
+      expect(Math.abs(rey.z - box.min.z)).toBeLessThan(0.15)
+
+      // SpotLight aimed from Rey's chest lands cleanly on flat ground ahead of Rey.
+      const spot = new T.SpotLight()
+      poseSpot(spot, rey, rey.x)
+      const axis = spot.target.position.clone().sub(spot.position).normalize()
+      const hit = groundHit(new T.Vector3(0, rey.restHeight, 0), axis, rey.reach, flat)
+      expect(hit).not.toBeNull()
+      expect(hit! * Math.abs(axis.z)).toBeCloseTo(rey.landing, 1)
+    } finally {
+      rig.dispose()
+    }
   })
 
   it('keeps pool slopes finite when a narrow downward beam fits inside a single terrain cell', () => {

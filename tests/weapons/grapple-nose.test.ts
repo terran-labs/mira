@@ -17,6 +17,7 @@ import { Vehicle } from '../../src/vehicles/Vehicle'
 import { Cyber } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { Omega } from '../../src/vehicles/omega/Omega'
+import { Rey } from '../../src/vehicles/rey/Rey'
 import { cordPull, type CordTuning } from '../../src/weapons/bungee/rope'
 import { HITCH_FALLBACK, NOSE_FALLBACK, NOSE_LEVER, noseWorld, pointVelocity, pullPoint, towHitchWorld } from '../../src/weapons/nose'
 
@@ -33,6 +34,11 @@ describe('the nose tip', () => {
     expect(noseOf(Cyber, { config: CYBER_CONFIG.standard }).toArray()).toEqual([0, 0.14, -2.80])
     expect(noseOf(Cyber, { config: CYBER_CONFIG.leviathan }).toArray()).toEqual([0, 0.14, -3.02])
     expect(noseOf(Omega).toArray()).toEqual([0, -0.26, -2.48])
+    // Rey is a humanoid Space Gecko: chest grapple tip sits ahead of Rey's -0.20 m front face (#663).
+    const reyNose = noseOf(Rey)
+    expect(reyNose.toArray()).toEqual([0, 0.34, -0.42])
+    expect(reyNose.x).toBe(0)
+    expect(reyNose.z).toBeLessThan(-0.2)
     // The Jet's nose scales with its airframe: about (0, -0.017, -3.02) at a 6 m jet.
     const jet = noseOf(Jet, { size: 0.863 })
     expect(jet.x).toBe(0)
@@ -58,6 +64,10 @@ describe('the nose tip', () => {
     expect(hitchOf(Cyber, { config: CYBER_CONFIG.leviathan }).toArray()).toEqual([0, -0.05, 3.88])
     expect(hitchOf(Omega, { craft: { rear: 2.5 } }).toArray()).toEqual([0, -0.34, 2.54])
     expect(hitchOf(Omega, { craft: { rear: 3.8 } }).toArray()).toEqual([0, -0.34, 3.84])
+    const reyHitch = hitchOf(Rey)
+    expect(reyHitch.toArray()).toEqual([0, 0.25, 0.42])
+    expect(reyHitch.x).toBe(0)
+    expect(reyHitch.z).toBeGreaterThan(0.2)
     const jetHitch = hitchOf(Jet, { size: 0.863 })
     expect(jetHitch.x).toBe(0)
     expect(jetHitch.z).toBeCloseTo(3.1 * 0.863, 3)
