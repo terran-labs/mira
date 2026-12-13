@@ -273,4 +273,59 @@ describe('#570 Stage 2: standalone Cyber extends Vehicle on shared chassis', () 
       c.dispose()
     }
   })
+
+  it('mounts skin synchronously for LOD detail registration, sets ownLamps, and keeps fallback hidden', async () => {
+    const { game, terrain } = makeWorld(() => 0)
+    let resolveReady!: () => void
+    let parentDuringReady: THREE.Object3D | null = null
+    const skinObject = new THREE.Group()
+    const fakeSkin = {
+      object: skinObject,
+      ownLamps: true,
+      ready: new Promise<void>(r => { resolveReady = r }),
+      setColors() {},
+      setWheel() {},
+      setTyreScale() {},
+      setLights() {},
+      setThrusters() {},
+      setSolar() {},
+      dispose() {},
+    }
+    const c = new Cyber(
+      game, terrain, new THREE.Vector3(0, 1.6, 0), 0,
+      () => fakeSkin as unknown as ReturnType<NonNullable<ConstructorParameters<typeof Cyber>[4]>>,
+      CYBER_CONFIG.standard,
+    )
+    // Mounted synchronously before skin.ready resolves so CyberSkin.registerDetail() can walk up to Vehicle.
+    parentDuringReady = skinObject.parent
+    expect(parentDuringReady).toBe(c.object)
+    expect(c.object.userData.ownLamps).toBeUndefined()
+    resolveReady()
+    await fakeSkin.ready
+    await Promise.resolve()
+    expect(c.bodyReady).toBe(true)
+    expect(c.object.userData.ownLamps).toBe(true)
+    const fallback = (c as unknown as { fallback: THREE.Group }).fallback
+    expect(fallback.visible).toBe(false)
+    // Re-enforced on update() so nothing restoring visibility can bring the fallback box back over the body.
+    fallback.visible = true
+    c.update(FIXED_DT, 1)
+    expect(fallback.visible).toBe(false)
+    c.dispose()
+  })
+
+  it('Standard Cyber airborne +W has no opposing nose-up pitch handoff before ThrusterPack engages', () => {
+    const air = makeWorld(() => -50)
+    const std = new Cyber(air.game, air.terrain, new THREE.Vector3(0, 30, 0), 0, undefined, CYBER_CONFIG.standard)
+    air.input.state.y = 1
+    let maxPositivePitchRate = 0
+    for (let i = 0; i < 36; i++) {
+      air.step(std, 1)
+      maxPositivePitchRate = Math.max(maxPositivePitchRate, std.body.angvel().x)
+    }
+    // Never pitches nose-up during 0.18..0.30 s; ThrusterPack cleanly pitches nose-down once airborne past 0.30 s.
+    expect(maxPositivePitchRate).toBeLessThan(1e-3)
+    expect(std.body.angvel().x).toBeLessThan(-0.15)
+    std.dispose()
+  })
 })

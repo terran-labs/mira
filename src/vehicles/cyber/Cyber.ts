@@ -676,18 +676,31 @@ export class Cyber extends Vehicle {
   private attachSkin(skinFactory: SkinFactory): void {
     const skin = skinFactory() as CyberSkin
     this.skin = skin
+    // Mount synchronously so CyberSkin.registerDetail() walks parent up to Vehicle before ready resolves.
+    this.object.add(skin.object)
+    skin.setTyreScale?.(this.tyre, 1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
+    this.applyColors()
     skin.ready.then(() => {
-      if (this.disposed || this.skin !== skin) { skin.dispose(); return }
+      if (this.disposed || this.skin !== skin) {
+        skin.object.removeFromParent()
+        skin.dispose()
+        return
+      }
       this.skinReady = true
-      this.fallback.visible = false
-      this.object.add(skin.object)
-      skin.setTyreScale(this.tyre, 1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
+      this.showBody()
+      if (skin.ownLamps) this.object.userData.ownLamps = true
+      skin.setTyreScale?.(this.tyre, 1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
       this.applyColors()
       this.placeWheels(1)
     }).catch(() => {
       if (this.skin === skin) this.skin = null
+      skin.object.removeFromParent()
       skin.dispose()
     })
+  }
+
+  private showBody(): void {
+    this.fallback.visible = !this.skinReady
   }
 
   private cast(maxDist: number, slot = 0): RAPIER.RayColliderIntersection | null {
@@ -1152,8 +1165,10 @@ export class Cyber extends Vehicle {
     fx += thr.fx; fy += thr.fy; fz += thr.fz
     tx += thr.tx; ty += thr.ty; tz += thr.tz
 
-    // Shared ECU contact gate + progressive drivetrain spin-up airborneGyro (#570) on non-thruster configs.
-    const thrusterControlled = this.hasThrusters && this.airTime >= NEAR_GROUND_S
+    // Shared ECU contact gate + progressive drivetrain spin-up airborneGyro (#570) on non-thruster configs
+    // (or once a thruster tank runs dry) so Standard Cyber never pitches nose-up at 0.18..0.30 s before
+    // ThrusterPack pitches nose-down under +W at 0.30 s.
+    const thrusterControlled = this.hasThrusters && this.thrusterFuel > 0
     const gyroAirborne = grounded === 0 && !this.creep && !this.inLiquid && !thrusterControlled && this.shoulderEase === 0 && this.rollState.charge === 0
     const gyroCommand = brakes || Math.abs(rawThrottle !== 0 ? rawThrottle : throttle) > DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
@@ -1331,7 +1346,7 @@ export class Cyber extends Vehicle {
   }
 
   /**
-   * True when the mounted CyberSkin reports a valid treadReach (tyres now, plus track pods once #639 merges).
+   * True when the mounted CyberSkin reports a valid treadReach for its drawn tyres or track pods (#592, #639).
    */
   override seatsDrawnTyres(): boolean {
     return Boolean(this.skinReady && this.skin?.treadReach && this.skin.treadReach(0, UP_AXIS) !== null)
@@ -1347,6 +1362,7 @@ export class Cyber extends Vehicle {
 
   override update(dt: number, alpha: number): void {
     super.update(dt, alpha)
+    this.showBody()
     if (!this.object.visible && !this.isLocal) return
     this.wheelAlpha = alpha
 
