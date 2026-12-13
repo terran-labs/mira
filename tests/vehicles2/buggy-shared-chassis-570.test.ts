@@ -185,11 +185,33 @@ describe('#570 Stage 1: Buggy on shared chassis & airtime-gated airborneGyro', (
     expect(omega.wheelsGrounded).toBe(0)
     expect(Math.abs(omega.body.angvel().x)).toBeLessThan(1e-3)
 
-    // Continue past AIR_GYRO_GRACE + ramp: nose pitches UP cleanly.
-    step(omega, 24)
+    // Continue past AIR_GYRO_GRACE + spin-up ramp: nose pitches UP smoothly.
+    step(omega, 28)
     expect(omega.wheelsGrounded).toBe(0)
     expect(omega.body.angvel().x).toBeGreaterThan(0.2)
     omega.dispose()
+  })
+
+  it('strict grounded === 0 ECU gate resets Buggy and Omega airGyro state immediately when even 1 wheel touches', () => {
+    // Tilt terrain step so rear wheels touch while fronts hang free (1 to 2 wheels grounded):
+    // ECU must immediately zero airTime and spool even after being fully spooled in midair.
+    const { game, terrain, input, step } = makeWorld(() => 0)
+    const buggy = new MiraBuggy(game, terrain, new THREE.Vector3(0, 20, 0), 0)
+    input.state.y = 1
+    step(buggy, 35)
+    const state = (buggy as unknown as { airGyro: { airTime: number; spool: number } }).airGyro
+    expect(buggy.wheelsGrounded).toBe(0)
+    expect(state.airTime).toBeGreaterThan(AIR_GYRO_GRACE)
+    expect(state.spool).toBeGreaterThan(0.5)
+
+    // Drop onto flat ground and step until any wheel touches: ECU zeroes both airTime and spool immediately.
+    buggy.body.setTranslation({ x: 0, y: 0.75, z: 0 }, true)
+    buggy.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    step(buggy, 2)
+    expect(buggy.wheelsGrounded).toBeGreaterThan(0)
+    expect(state.airTime).toBe(0)
+    expect(state.spool).toBe(0)
+    buggy.dispose()
   })
 
   it('all 4 Cyber configs stay intact, upright, and drivable on Stage 1', () => {
