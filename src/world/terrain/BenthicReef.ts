@@ -26,7 +26,7 @@ import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../cor
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { qualityLevel } from '../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { applyCurve, batchCurvePivot, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -62,6 +62,7 @@ type DrawnIn = DrawnFamily | 'crystal'
 export const CRYSTAL_RENDER_ORDER = -1
 /** Share of the non-solid growth drawn at each graphics level. Solid formations always draw. */
 const QUALITY_DENSITY = [0, 0.35, 0.65, 0.85, 1.0, 1.0] as const
+const MOBILE_QUALITY_DENSITY = [0, 0.25, 0.45, 0.60, 0.80, 0.85] as const
 
 /** Polyps to a metre of coral. */
 const POLYP_DENSITY = 7.5
@@ -709,6 +710,7 @@ export class BenthicReef implements System {
   private builtSeaKind = -1
   private chimneyContact = false
   private activeQuality = -1
+  private activeMobile = false
   private drawDistance = 260
   private requestedDrawDistance = 260
   count = 0
@@ -965,8 +967,9 @@ export class BenthicReef implements System {
       mesh.boundingBox = box
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       mesh.boundingSphere = sphere
+      const receiveShadow = resolvedQualityProfile() !== 'mobile'
       mesh.castShadow = false
-      mesh.receiveShadow = true
+      mesh.receiveShadow = receiveShadow
       mesh.matrixAutoUpdate = false
       mesh.matrixWorldAutoUpdate = false
       mesh.updateMatrix()
@@ -987,7 +990,7 @@ export class BenthicReef implements System {
         spires.boundingBox = box.clone()
         spires.boundingSphere = sphere.clone()
         spires.castShadow = false
-        spires.receiveShadow = true
+        spires.receiveShadow = receiveShadow
         spires.matrixAutoUpdate = false
         spires.matrixWorldAutoUpdate = false
         spires.updateMatrix()
@@ -1037,14 +1040,16 @@ export class BenthicReef implements System {
   private applyQuality(qLevel: number): void {
     const data = this.sampler.data
     const kind = worldSeaKind.value as number
+    const isMobile = resolvedQualityProfile() === 'mobile'
     this.activeQuality = qLevel
+    this.activeMobile = isMobile
     this.setDrawDistance(this.requestedDrawDistance)
     if (data.settings.dry > 0 || kind !== 1 || !this.patches.length) {
       this.group.visible = false
       this.count = 0
       return
     }
-    const density = QUALITY_DENSITY[qLevel]
+    const density = (isMobile ? MOBILE_QUALITY_DENSITY : QUALITY_DENSITY)[qLevel]
     this.group.visible = true
     let total = 0
     for (const p of this.patches) {
@@ -1214,7 +1219,8 @@ export class BenthicReef implements System {
       this.rebuild()
       return
     }
-    if (qLevel !== this.activeQuality) this.applyQuality(qLevel)
+    const isMobile = resolvedQualityProfile() === 'mobile'
+    if (qLevel !== this.activeQuality || isMobile !== this.activeMobile) this.applyQuality(qLevel)
     if (!this.group.visible || !this.camera) return
     const c = this.camera.position
     const q = this.camera.quaternion
@@ -1227,9 +1233,11 @@ export class BenthicReef implements System {
     const aboveSea = c.y > sea + 1.5
     const clarity = waterClarity.value
     const deepCutoffY = sea - Math.max(18, clarity * 1.8)
-    const maxDist = aboveSea ? Math.min(this.drawDistance, 140) : this.drawDistance
+    const maxDist = aboveSea
+      ? Math.min(this.drawDistance, 140)
+      : Math.min(this.drawDistance, isMobile ? Math.max(70, clarity * 3.4) : Math.max(120, clarity * 4.5))
     const proj0 = this.camera.projectionMatrix.elements[0]
-    const hasFrustum = aboveSea && Math.abs(proj0) > 1e-6
+    const hasFrustum = Math.abs(proj0) > 1e-6
     const camPoseMoved = c.x !== this.lastCamPosX || c.y !== this.lastCamPosY || c.z !== this.lastCamPosZ
       || q.x !== this.lastCamQx || q.y !== this.lastCamQy || q.z !== this.lastCamQz || q.w !== this.lastCamQw
     if (hasFrustum && (camPoseMoved || this.cullDirty)) {
