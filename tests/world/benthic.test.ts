@@ -1,14 +1,29 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { createWorld, initPhysics } from '../../src/core/physics'
+import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import {
   BENTHIC_HEADROOM, BENTHIC_KIND, BENTHIC_STRIDE, MIN_BENTHIC_DEPTH, benthicSolid, buildBenthicLayout,
 } from '../../src/world/terrain/benthic'
+import { BenthicReef } from '../../src/world/terrain/BenthicReef'
 import { REEF_KIND_HEIGHT } from '../../src/world/terrain/reefShapes'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { waterClarity } from '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
 import { waterPlantWake } from '../../shared/previewParams'
 // Issue 465's preview on, as the beta has it: what these hold is its behaviour.
 waterPlantWake.value = 1
+
+beforeAll(initPhysics)
+afterEach(() => {
+  params.set(qualityProfile.def.id, qualityProfile.def.default)
+  params.set(qualityLevel.def.id, qualityLevel.def.default)
+  params.set(waterClarity.def.id, waterClarity.def.default)
+})
 
 describe('deep-seafloor benthic rock spires and coral formations', () => {
   it('places deterministic rock spires and coral groves only in deep ocean water', () => {
@@ -95,6 +110,67 @@ describe('deep-seafloor benthic rock spires and coral formations', () => {
       const kind = iceOut.instances[i * BENTHIC_STRIDE + 5]
       expect(kind).toBeLessThan(BENTHIC_KIND.tableCoral)
     }
+    applyPlanet('volcanic', 1)
+  })
+
+  it('frustum-culls behind the camera underwater, caps underwater maxDist, and trims mobile density & receiveShadow (#445)', () => {
+    applyPlanet('archipelago', 17)
+    snapSeaLevel()
+    const data = sharedTerrain(17, currentTerrainSettings())
+    const world = createWorld(9.81)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1000)
+    camera.updateProjectionMatrix()
+
+    params.set(qualityLevel.def.id, 3)
+    params.set(qualityProfile.def.id, 2)
+    const desktopReef = new BenthicReef(scene, world, new HeightSampler(data), camera)
+    const desktopMeshes: THREE.InstancedMesh[] = []
+    scene.getObjectByName('benthic-reef')!.traverse(o => { if (o instanceof THREE.InstancedMesh) desktopMeshes.push(o) })
+    const desktopCount = desktopMeshes.reduce((sum, m) => sum + m.count, 0)
+    expect(desktopMeshes.length).toBeGreaterThan(0)
+    for (const m of desktopMeshes) expect(m.receiveShadow, m.name).toBe(true)
+    desktopReef.dispose()
+
+    params.set(qualityProfile.def.id, 1)
+    const mobileReef = new BenthicReef(scene, world, new HeightSampler(data), camera)
+    mobileReef.setDrawDistance(240)
+    const mobileMeshes: THREE.InstancedMesh[] = []
+    scene.getObjectByName('benthic-reef')!.traverse(o => { if (o instanceof THREE.InstancedMesh) mobileMeshes.push(o) })
+    const mobileCount = mobileMeshes.reduce((sum, m) => sum + m.count, 0)
+    expect(mobileCount).toBeLessThan(desktopCount)
+    expect(mobileMeshes.length).toBeGreaterThan(0)
+    for (const m of mobileMeshes) expect(m.receiveShadow, m.name).toBe(false)
+
+    // Pick a benthic patch with a bounding sphere and place the submerged camera outside its +16 m margin.
+    const patch = mobileMeshes.find(m => m.count > 0 && m.boundingSphere)!
+    const sp = patch.boundingSphere!
+    const distFromCenter = sp.radius + 32
+    camera.position.set(sp.center.x, -4, sp.center.z + distFromCenter)
+    camera.lookAt(sp.center.x, -4, sp.center.z)
+    params.set(waterClarity.def.id, 20)
+    mobileReef.update()
+    expect(patch.visible).toBe(true)
+
+    // Rotating 180 degrees away underwater culls the patch behind the camera.
+    camera.lookAt(sp.center.x, -4, sp.center.z + distFromCenter + 100)
+    mobileReef.update()
+    expect(patch.visible).toBe(false)
+
+    // Beer-Lambert underwater cap: beyond mobile cap (max(70, clarity*3.4)) culls even in front.
+    params.set(waterClarity.def.id, 10)
+    camera.position.set(sp.center.x, -4, sp.center.z + sp.radius + 90)
+    camera.lookAt(sp.center.x, -4, sp.center.z)
+    mobileReef.update()
+    expect(patch.visible).toBe(false)
+
+    // Raising clarity expands underwater reach and restores visibility.
+    params.set(waterClarity.def.id, 35)
+    mobileReef.update()
+    expect(patch.visible).toBe(true)
+
+    mobileReef.dispose()
+    world.free()
     applyPlanet('volcanic', 1)
   })
 })

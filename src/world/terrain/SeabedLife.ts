@@ -2654,7 +2654,7 @@ export class SeabedLife implements System {
         mesh.userData.floraSpecies = species
         mesh.frustumCulled = true
         mesh.castShadow = false
-        mesh.receiveShadow = true
+        mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
         mesh.matrixAutoUpdate = false
         mesh.name = meshName
         this.group.add(mesh)
@@ -2763,7 +2763,7 @@ export class SeabedLife implements System {
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       mesh.boundingSphere = sphere
       mesh.castShadow = false
-      mesh.receiveShadow = true
+      mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-cobbles'
       this.patches.push({ mesh, sphere, fullCount: list.length, shown: -1, isCobble: true, maxY })
@@ -2825,7 +2825,7 @@ export class SeabedLife implements System {
       mesh.userData.floraSpecies = FLORA_SPECIES.grass
       mesh.frustumCulled = true
       mesh.castShadow = false
-      mesh.receiveShadow = true
+      mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-grass'
       this.patches.push({ mesh, sphere, fullCount: list.length, shown: -1, isCobble: false, maxY })
@@ -2898,7 +2898,7 @@ export class SeabedLife implements System {
       const mesh = new THREE.Mesh(geom, this.fishMat)
       mesh.frustumCulled = true
       mesh.castShadow = false
-      mesh.receiveShadow = true
+      mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       mesh.matrixAutoUpdate = false
       mesh.name = 'seabed-fish'
       const offsets = new THREE.InstancedBufferAttribute(new Float32Array(list.length*2),2).setUsage(THREE.StreamDrawUsage)
@@ -3046,11 +3046,13 @@ export class SeabedLife implements System {
     const deepCutoffY = isMobile && aboveSea
       ? sea - Math.min(12, Math.max(8, clarity * 1.1))
       : sea - Math.max(18, clarity * 1.8)
-    const maxDist = aboveSea ? Math.min(this.drawDistance, isMobile ? 75 : 140) : this.drawDistance
+    const maxDist = aboveSea
+      ? Math.min(this.drawDistance, isMobile ? 75 : 140)
+      : Math.min(this.drawDistance, isMobile ? Math.max(65, clarity * 3.2) : Math.max(110, clarity * 4.5))
     const proj0 = cam ? cam.projectionMatrix.elements[0] : 0
-    const hasFrustum = aboveSea && !!cam && (cam as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
+    const hasFrustum = !!cam && (cam as THREE.PerspectiveCamera).isPerspectiveCamera === true && Math.abs(proj0) > 1e-6
     const morphOn = waterKelpMorph.value > 0
-    const kelpReach = Math.max(0, waterKelpDetail.value) * (morphOn ? KELP_LOD_REACH[levelNumber(qualityLevel.value)] : 1)
+    const kelpReach = Math.max(0, waterKelpDetail.value) * (morphOn ? KELP_LOD_REACH[levelNumber(qualityLevel.value)] : 1) * (isMobile ? 0.5 : 1)
     const kelpHold = morphOn && kelpReach > 0 ? KELP_LOD_HOLD : 0
     const kelpBand = kelpHold > 0 ? kelpHold : kelpReach > 0 ? Math.max(0, waterKelpFade.value) : 0
     const kelpLimit = kelpReach + kelpBand

@@ -2,13 +2,13 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
-import { presetFor, type QualityLevel } from '../../src/core/quality'
+import { presetFor, qualityProfile, type QualityLevel } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { KELP_LOD_HOLD, KELP_LOD_REACH, SeabedLife, buildKelpForms, buildSeabedLifeLayout, kelpLod, nearestOnTriangle, waterKelpDetail, waterKelpFade, waterKelpMorph } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { waterBioPulse, waterKelpGlow, waterNightGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
+import { waterBioPulse, waterClarity, waterKelpGlow, waterNightGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
 import { waterRootedContact, waterShaftContact } from '../../shared/previewParams'
 import { KELP_FOOT_SIDES, KELP_FOOT_TOP, kelpFootVertices } from '../../src/world/terrain/kelpFoot'
@@ -26,6 +26,8 @@ afterEach(() => {
   params.set(waterKelpMorph.def.id, waterKelpMorph.def.default)
   params.set(waterRootedContact.def.id, waterRootedContact.def.default)
   params.set(waterShaftContact.def.id, waterShaftContact.def.default)
+  params.set(waterClarity.def.id, waterClarity.def.default)
+  params.set(qualityProfile.def.id, qualityProfile.def.default)
 })
 
 describe('rooted seabed contact (#566)', () => {
@@ -448,5 +450,65 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     expect(onGpu.size).toBe(0)
     expect(scene.getObjectByName('seabed-kelp')).toBeUndefined()
     expect(scene.getObjectByName('seabed-kelp-detail')).toBeUndefined()
+  })
+
+  it('frustum-culls behind the camera underwater, respects Beer-Lambert maxDist, and disables mobile receiveShadow (#445)', () => {
+    applyPlanet('archipelago', 1)
+    snapSeaLevel()
+    const data = sharedTerrain(1, currentTerrainSettings())
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1000)
+    camera.updateProjectionMatrix()
+
+    // Mobile build disables CSM receiveShadow on swaying seabed meshes.
+    params.set(qualityProfile.def.id, 1)
+    const mobileLife = new SeabedLife(scene, new HeightSampler(data), camera)
+    mobileLife.setDrawDistance(240)
+    const mobileMeshes: THREE.Mesh[] = []
+    scene.getObjectByName('seabed-life')!.traverse(o => {
+      if (o instanceof THREE.Mesh && o.name.startsWith('seabed-')) mobileMeshes.push(o)
+    })
+    expect(mobileMeshes.length).toBeGreaterThan(0)
+    for (const m of mobileMeshes) expect(m.receiveShadow, m.name).toBe(false)
+
+    // Pick a real kelp patch and place the submerged camera outside its cull sphere (+16 m margin).
+    const kelp = mobileMeshes.find(m => m.name === 'seabed-kelp' && m.geometry.boundingSphere)!
+    const sp = kelp.geometry.boundingSphere!
+    const distFromCenter = sp.radius + 32
+    camera.position.set(sp.center.x, -4, sp.center.z + distFromCenter)
+    // Looking toward -Z (directly at the patch) keeps it visible.
+    camera.lookAt(sp.center.x, -4, sp.center.z)
+    params.set(waterClarity.def.id, 20)
+    mobileLife.update()
+    expect(kelp.visible).toBe(true)
+
+    // Turning 180 degrees away (+Z) underwater culls the patch behind the camera.
+    camera.lookAt(sp.center.x, -4, sp.center.z + distFromCenter + 100)
+    mobileLife.update()
+    expect(kelp.visible).toBe(false)
+
+    // Beer-Lambert underwater maxDist cap: beyond mobile cap (max(65, clarity*3.2)) culls even in front.
+    params.set(waterClarity.def.id, 10)
+    camera.position.set(sp.center.x, -4, sp.center.z + sp.radius + 85)
+    camera.lookAt(sp.center.x, -4, sp.center.z)
+    mobileLife.update()
+    expect(kelp.visible).toBe(false)
+
+    // Raising clarity expands Beer-Lambert underwater reach and reveals the patch again.
+    params.set(waterClarity.def.id, 35)
+    mobileLife.update()
+    expect(kelp.visible).toBe(true)
+    mobileLife.dispose()
+
+    // Desktop retains receiveShadow = true.
+    params.set(qualityProfile.def.id, 2)
+    const desktopLife = new SeabedLife(scene, new HeightSampler(data), camera)
+    const desktopMeshes: THREE.Mesh[] = []
+    scene.getObjectByName('seabed-life')!.traverse(o => {
+      if (o instanceof THREE.Mesh && o.name.startsWith('seabed-')) desktopMeshes.push(o)
+    })
+    expect(desktopMeshes.length).toBeGreaterThan(0)
+    for (const m of desktopMeshes) expect(m.receiveShadow, m.name).toBe(true)
+    desktopLife.dispose()
   })
 })
