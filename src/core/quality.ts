@@ -225,7 +225,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // (0.35x / 16 steps) while Cinematic and Ultra stay at native 1.0x and full 0.5x / 24 steps.
   'post.taauScale': [D, D, D, D, 1, 1],
   'post.ao': off4,
-  'post.contact': off4,
+  // Screen-space contact shadows disabled across all tiers (#672: doubled over CSM under tires on slopes).
+  'post.contact': [0, 0, 0, 0, 0, 0],
   'post.clouds': highOn,
   'post.cloudScale': [D, D, D, D, 0.5, 0.5],
   'post.cloudSteps': [D, D, D, D, 24, 24],

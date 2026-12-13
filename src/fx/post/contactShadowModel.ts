@@ -163,7 +163,10 @@ export function contactOcclusion(buf: DepthBuffer, x: number, y: number, normal:
     if (su < 0 || su > 1 || sv < 0 || sv > 1) break
     const thick = contactThickness(rayDist, s.thickness)
     const delta = rayDist - sceneDistance(buf, su, sv)
-    if (delta > contactDepthBias(rayDist) && delta < thick) return weight * contactEdgeFade(su, sv)
+    if (delta > contactDepthBias(rayDist) && delta < thick) {
+      const rayFade = 1 - i / Math.max(s.steps, 1)
+      return weight * contactEdgeFade(su, sv) * rayFade
+    }
   }
   return 0
 }

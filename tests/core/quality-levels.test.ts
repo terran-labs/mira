@@ -114,7 +114,9 @@ describe('level presets', () => {
     for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.shafts')).toBeGreaterThan(0)
     expect(at(3, 'post.bloom')).toBeGreaterThan(0); expect(at(2, 'post.bloom')).toBe(0)
     for (const id of ['post.clouds', 'post.flare', 'post.motionBlur']) { expect(at(3, id), id).toBeGreaterThan(0); expect(at(2, id), id).toBe(0) }
-    for (const id of ['post.ao', 'post.contact']) { expect(at(3, id), id).toBe(0); expect(at(4, id), id).toBeGreaterThan(0) }
+    expect(at(3, 'post.ao'), 'post.ao').toBe(0); expect(at(4, 'post.ao'), 'post.ao').toBeGreaterThan(0)
+    // Screen-space contact shadows stay off by default on every tier (#672).
+    for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.contact'), `post.contact at ${level}`).toBe(0)
     expect(at(4, 'post.temporal')).toBe(true); expect(at(3, 'post.temporal')).toBe(false)
     // Indirect light is the heaviest by structure: Ultra only.
     expect(at(4, 'post.gi')).toBe(0); expect(at(5, 'post.gi')).toBeGreaterThan(0)
