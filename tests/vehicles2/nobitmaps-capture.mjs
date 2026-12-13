@@ -56,7 +56,6 @@ try{
     await page.evaluate(async()=>{const {createWeaponEffects}=await import('/src/vehicles/effects/index.ts'),fx=createWeaponEffects(window.mira.game),{at,w,fw}=window.__lab,V=fw.constructor
      for(let i=0;i<6;i++){
       w.puff(at(5,-3,.2),1.2)
-      const e=at(6,0,1.2);for(let j=0;j<3;j++)w.energy.emit(e,new V(0,1.5+j*.5,0),1,.8,-.3,{r:.4,g:.85,b:1})
       fx.impact(at(5,2.2,1.4),new V(0,1,0),false);fx.impact(at(5,3.6,1.4),new V(0,1,0),true)
       await new Promise(r=>setTimeout(r,60))}
      window.__fxKeep=fx})

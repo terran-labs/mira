@@ -89,7 +89,7 @@ describe('bounded vehicle effects',()=>{
    weapon = createWeaponEffects(game)
    const batches = meshes(), materials = batches.map(mesh => mesh.material)
    const uniqueMaterials = new Set(materials)
-   // Dust, pooled additive FX (exhaust + green/red plasma), flames, and shared embers/crust sparks.
+   // Dust, pooled additive FX (green/red plasma), flames, and shared embers/crust sparks.
    expect(uniqueMaterials.size).toBe(4)
    // Idle parents and water-disabled children can both be hidden when preparation starts.
    for (const fixtures of [effects!.precompileMeshes!(), effects!.precompileQualityMeshes!()]) {
@@ -109,8 +109,8 @@ describe('bounded vehicle effects',()=>{
    }
    effects!.update!(.05, 1)
    weapon.muzzle(position, direction, true)
-   expect(batches[3].geometry.attributes.fxSettings.getX(0)).toBeCloseTo(.05)
-   expect(batches[2].geometry.attributes.fxSettings.getX(0)).toBeLessThan(0)
+   expect(batches[2].geometry.attributes.fxSettings.getX(0)).toBeCloseTo(.05)
+   expect(batches[1].geometry.attributes.fxSettings.getX(0)).toBeLessThan(0)
 
    graphicsLevel.value = 2
    qualityLevel.value = 3
@@ -123,11 +123,11 @@ describe('bounded vehicle effects',()=>{
     expect(batches[i].geometry.attributes.fxSettings.count).toBe(high[i])
     expect(batches[i].geometry.attributes.fxSettings.getX(0)).toBeLessThan(0)
    }
-   expect(releasedGeometry).toBe(7)
+   expect(releasedGeometry).toBe(6)
    expect(releasedMaterials).toBe(0)
    weapon.muzzle(position, direction)
-   expect(batches[2].geometry.attributes.fxSettings.getX(0)).toBeCloseTo(.1)
-   expect(batches[3].geometry.attributes.fxSettings.getX(0)).toBeLessThan(0)
+   expect(batches[1].geometry.attributes.fxSettings.getX(0)).toBeCloseTo(.1)
+   expect(batches[2].geometry.attributes.fxSettings.getX(0)).toBeLessThan(0)
 
    graphicsLevel.value = 1
    qualityLevel.value = 2
@@ -281,9 +281,10 @@ describe('bounded vehicle effects',()=>{
    expect((scene.userData.vehicleEffects as {pools:number}).pools).toBeGreaterThan(0)
   }finally{detachRemote();detachLocal()}
  })
- // Issue 658: Jet thrust is drawn exclusively by JetPlume; legacy w.energy exhaust puffs are deleted
- // in both flight and hover, while Jet wingtip trails and Hovercraft stern duct exhaust stay intact.
- it('emits zero legacy energy particles for Jet in flight or hover while preserving wingtip trails and Hovercraft exhaust',()=>{
+ // Issues 658 and 675: primary thruster plumes are drawn exclusively by procedural cones
+ // (JetPlume / GameHover / CyberSkin); legacy trailing puff-flame particle emission is deleted
+ // fleet-wide across every vehicle kind while ground dust wash and wingtip trails stay intact.
+ it('emits zero legacy trailing puff-flame particles across the entire fleet while preserving dust wash and wingtip trails (#658, #675)',()=>{
   const systems:System[]=[]
   const scene=new T.Scene()
   const camera=new T.PerspectiveCamera()
@@ -313,6 +314,8 @@ describe('bounded vehicle effects',()=>{
   }
   const spriteBatches=()=>scene.children.filter((o):o is ParticleBatch['mesh']=>
    o instanceof T.Mesh && o.material instanceof T.SpriteNodeMaterial)
+  const additiveBatches=()=>spriteBatches().filter(m=>m.material.blending===T.AdditiveBlending)
+  const dustBatch=()=>spriteBatches().find(m=>m.material.blending!==T.AdditiveBlending)!
   const activeCount=(mesh:ParticleBatch['mesh'])=>{
    const settings=mesh.geometry.getAttribute('fxSettings') as T.BufferAttribute
    let count=0
@@ -322,35 +325,53 @@ describe('bounded vehicle effects',()=>{
   const trailRibbon=()=>scene.children.find((o):o is T.Mesh=>
    o instanceof T.Mesh && !(o instanceof T.InstancedMesh) && !(o.material instanceof T.SpriteNodeMaterial) && o.visible && o.geometry.drawRange.count>0)
 
+  const totalAdditive=()=>additiveBatches().reduce((sum,m)=>sum+activeCount(m),0)
   const jet=makeActor('jet',30,true,-35)
   scene.add(jet.object)
   const detachJet=attachVehicleEffects(game,terrain,jet,{local:true})
   try{
-   const energyMesh=spriteBatches()[1]
-   // Flight mode: high throttle, high forward speed -> zero legacy energy puffs, wingtip trails live.
+   // No legacy exhaust energy batch is allocated (only dust, sparks, redSparks, lava batches, marks, trails, lamps).
+   expect((scene.userData.vehicleEffects as {batches:number}).batches).toBe(9)
+
+   // Jet flight: high throttle, high forward speed -> zero additive puff flames, wingtip trails live.
    for(let i=0;i<10;i++){
     jet.object.position.z-=2.5
     camera.position.z=jet.object.position.z+10
     for(const s of systems)s.update?.(.05,1)
    }
-   expect(activeCount(energyMesh)).toBe(0)
+   expect(totalAdditive()).toBe(0)
    expect(trailRibbon()).toBeDefined()
 
-   // Hover mode: airborne hover thrusters -> still zero legacy energy puffs.
+   // Jet hover: airborne hover thrusters -> still zero additive puff flames.
    jet.input.special=false
    jet.object.position.set(0,5,0)
    camera.position.set(0,6,10)
    for(let i=0;i<15;i++)for(const s of systems)s.update?.(.05,1)
-   expect(activeCount(energyMesh)).toBe(0)
-
-   // Hovercraft stern duct still emits w.energy exhaust particles as before.
-   const hover=makeActor('hovercraft',2,false,-12)
-   scene.add(hover.object)
-   const detachHover=attachVehicleEffects(game,terrain,hover,{local:false})
-   try{
-    for(let i=0;i<6;i++)for(const s of systems)s.update?.(.05,1)
-    expect(activeCount(energyMesh)).toBeGreaterThan(0)
-   }finally{detachHover();scene.remove(hover.object)}
+   expect(totalAdditive()).toBe(0)
   }finally{detachJet();scene.remove(jet.object)}
+
+  // Hovercraft, Buggy, Omega, Cyber, Rey, and Tank each tested solo: zero additive puff flames on dry terrain;
+  // Hovercraft still raises non-additive ground dust wash under its cushion.
+  const fleet: readonly (readonly [Vehicle['kind'], number, number, boolean])[] = [
+   ['hovercraft', 1.2, -18, false],
+   ['hovercraft', 1.2, -26, true],
+   ['buggy', 1.0, -20, false],
+   ['omega', 1.2, -18, false],
+   ['cyber', 1.2, -18, true],
+   ['rey', 1.0, -14, false],
+   ['tank', 1.0, -10, false],
+  ]
+  for(const [kind, y, vz, special] of fleet){
+   const actor=makeActor(kind, y, special, vz)
+   scene.add(actor.object)
+   camera.position.set(0, y+3, 10)
+   const detach=attachVehicleEffects(game,terrain,actor,{local:true})
+   try{
+    expect((scene.userData.vehicleEffects as {batches:number}).batches).toBe(9)
+    for(let i=0;i<10;i++)for(const s of systems)s.update?.(.05,1)
+    expect(totalAdditive(),`${kind} (special=${special}) must emit zero legacy puff-flame particles`).toBe(0)
+    if(kind==='hovercraft')expect(activeCount(dustBatch())).toBeGreaterThan(0)
+   }finally{detach();scene.remove(actor.object)}
+  }
  })
 })
