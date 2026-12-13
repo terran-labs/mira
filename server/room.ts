@@ -2946,7 +2946,15 @@ function cleanCord(c: unknown): CordWire | null {
     return { s: 'hook', o: o.o, d: o.d, t: o.t }
   }
   if (o.s === 'on' && num(o.r)) {
-    if (num(o.to) && Number.isInteger(o.to)) return o.e === 'nose' ? { s: 'on', to: o.to, e: 'nose', r: o.r } : { s: 'on', to: o.to, r: o.r }
+    if (num(o.to) && Number.isInteger(o.to)) {
+      return {
+        s: 'on',
+        to: o.to,
+        ...(o.e === 'nose' ? { e: 'nose' as const } : {}),
+        ...(o.oe === 'nose' ? { oe: 'nose' as const } : {}),
+        r: o.r,
+      }
+    }
     // The surface normal is a direction: anything that is not about unit length is replaced.
     const unit = vec(o.n) && Math.abs(Math.hypot(...o.n) - 1) < 0.05
     if (vec(o.at)) return { s: 'on', at: o.at, n: unit ? (o.n as [number, number, number]) : [0, 1, 0], r: o.r }

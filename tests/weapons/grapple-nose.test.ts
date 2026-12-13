@@ -109,15 +109,15 @@ describe('the nose tip', () => {
 
 describe('where the grapple leaves from and is tied', () => {
   const bungee = readFileSync(resolve(root, 'src/weapons/bungee/Bungee.ts'), 'utf8')
-  it('fires, aims its reticle, measures and draws from the nose for static/flora and auto-attaches to the rear tow hitch for vehicles (#475)', () => {
+  it('fires, aims its reticle, measures and draws from the nose for static/flora and facing end for vehicle tows (#475, #657)', () => {
     // Launch and the reticle hand the aim the nose as its origin.
     expect(bungee.match(/aimFrom\([^\n]*noseWorld\(me, this\.noseAim\)\)/g)?.length).toBe(2)
     // The owner's end of the cord in the simulation goes through ownerEnd (never bodyCom directly).
     expect(bungee).not.toMatch(/this\.span\(c, bodyCom\(/)
     expect(bungee.match(/this\.ownerEnd\(/g)?.length).toBeGreaterThanOrEqual(5)
-    // Vehicle tows auto-attach to the rear tow-hitch receiver (towHitchWorld / drawnTowHitch); static/flora stay on the front nose.
-    expect(bungee).toMatch(/return toVehicle \? towHitchWorld\(vehicle, out\) : noseWorld\(vehicle, out\)/)
-    expect(bungee.match(/this\.hitchOwner\(owner, this\.drawA, (c|l)\.to !== null/g)?.length).toBeGreaterThanOrEqual(2)
+    // Vehicle tows choose rear hitch or front nose by facing (#657); static/flora stay on the front nose.
+    expect(bungee).toMatch(/return toVehicle && end === 'hitch' \? towHitchWorld\(vehicle, out\) : noseWorld\(vehicle, out\)/)
+    expect(bungee.match(/this\.hitchOwner\(owner, this\.drawA, /g)?.length).toBeGreaterThanOrEqual(3)
 
   })
   it('leaves the cockpit to the gear that fires from it', () => {
