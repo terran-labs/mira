@@ -13,14 +13,27 @@ function warmTyres(root: Object3D, isTyre: (mesh: Mesh) => boolean): void {
   root.traverse(o => { const mesh = o as Mesh; if (mesh.isMesh && isTyre(mesh)) treadPoints(mesh.geometry) })
 }
 
+/** Pre-fetch dynamic wheel/track module chunks (pure JS fetch, zero GPU work) ahead of CPU tread hull warming. */
+export function prefetchAlternateTreadModules(kinds: readonly string[]): void {
+  if (kinds.includes('cyber')) void import('./cyber/behemothWheel')
+  if (kinds.includes('omega')) {
+    void import('./omega/omegaChassis')
+    void import('./omega/stockBase')
+    void import('./omega/behemothWheel')
+    void import('./omega/omegaWheels')
+  }
+  if (kinds.includes('cyber') || kinds.includes('omega')) void import('./tracks/stockTrackPod')
+}
+
 export async function warmAlternateTreads(kinds: readonly string[], yieldFrame: (label: string) => Promise<void>): Promise<void> {
   if (kinds.includes('cyber')) {
+    await yieldFrame('Warming Cyber tyres')
     // Behemoth and Leviathan share one wheel; Standard's is warmed with its truck.
     const { cyberBajaWheel } = await import('./cyber/behemothWheel')
     warmTyres(cyberBajaWheel(), mesh => (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material)?.name === 'CyberTyre')
-    await yieldFrame('Warming Cyber tyres')
   }
   if (kinds.includes('omega')) {
+    await yieldFrame('Warming Omega tyres')
     const [{ OMEGA_BUILDS }, { omegaRoadWheel }, { omegaBehemothWheel }, { warmOmegaTread }] = await Promise.all([
       import('./omega/omegaChassis'), import('./omega/stockBase'), import('./omega/behemothWheel'), import('./omega/omegaWheels'),
     ])
@@ -30,12 +43,11 @@ export async function warmAlternateTreads(kinds: readonly string[], yieldFrame: 
       const node = build.gear === 'offroad' ? omegaBehemothWheel() : omegaRoadWheel()
       if (node) warmOmegaTread(node, build.width)
     }
-    await yieldFrame('Warming Omega tyres')
   }
   if (kinds.includes('cyber') || kinds.includes('omega')) {
+    await yieldFrame('Warming track pods')
     // Shared industrial track pod belt (issue 639): warmed once for both Cyber Tracks and Omega Tracks.
     const { stockTrackPod } = await import('./tracks/stockTrackPod')
     warmTyres(stockTrackPod(), mesh => mesh.name === 'Track_Belt')
-    await yieldFrame('Warming track pods')
   }
 }

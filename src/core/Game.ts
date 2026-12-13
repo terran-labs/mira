@@ -135,6 +135,8 @@ export interface CoveredWarm {
 export interface System {
   /** Prepare the nearest real body of each available kind before the remaining distance poses. */
   prefetchEntryFleet?(): void
+  /** Pure CPU warm-up (such as alternate tread convex hulls) that can overlap async GPU pipeline compilation. */
+  warmCpuDuringBatch?(yieldFrame: (label: string) => Promise<void>): Promise<void>
   warmEntryFleet?(warm: CoveredWarm): Promise<void>
   warmCovered?(warm: CoveredWarm): Promise<void>
   /** This session retains the real vehicle or equipment that this system prepares. */
@@ -1463,6 +1465,11 @@ export class Game {
     }
   }
 
+  /** Start non-GPU entry fleet downloads (Cyber/Omega GLBs and tread modules) after Play is clicked. */
+  prefetchEntryFleet(): void {
+    for (const system of this.systems) system.prefetchEntryFleet?.()
+  }
+
   private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void): Promise<void> {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
@@ -1476,6 +1483,7 @@ export class Game {
     }
     const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     let sliceStart = performance.now()
+    let confirmSliceStart = sliceStart
     let lastShaderWork = shaderWorkCount()
     let discover = !!batch
     let confirmationDraws = 0
@@ -1487,10 +1495,18 @@ export class Game {
       } else if (!discovery) {
         // Confirmation submits real GPU draws. Pace across animation frames, and drain the
         // queue on warm/throttled devices so stacked draws cannot trip a 2s GPU watchdog.
-        if (confirmationDraws > 0 && (thermalStatus() ?? 0) >= 2) {
+        // On cool WebGPU devices, avoid empty pre-draw rAF bubbles and batch fast pose groups within entrySliceMs.
+        const warmDevice = (thermalStatus() ?? 0) >= 2
+        if (confirmationDraws > 0 && warmDevice) {
           await this.finishWorldFrame(signal, check, false)
         }
-        await nextFrame()
+        const needRaf = this.backend !== 'webgpu' || (confirmationDraws > 0 && (warmDevice || performance.now() - confirmSliceStart >= entrySliceMs.value))
+        if (needRaf) {
+          await nextFrame()
+          confirmSliceStart = performance.now()
+        } else if (confirmationDraws === 0) {
+          confirmSliceStart = performance.now()
+        }
         sliceStart = performance.now()
         lastShaderWork = shaderWorkCount()
       } else if (performance.now() - sliceStart >= entrySliceMs.value && shaderWorkCount() !== lastShaderWork) {
@@ -1598,7 +1614,8 @@ export class Game {
           withArrivals(() => draw(undefined, 'entry', undefined, groups.filter(other => other !== group).flat()))
         }
       } else {
-        for (let i = 0; i < 2; i++) {
+        const passes = this.backend === 'webgpu' && batch ? 1 : 2
+        for (let i = 0; i < passes; i++) {
           await yieldFrame('Preparing world')
           withArrivals(() => draw(undefined, 'entry'))
         }
@@ -1747,12 +1764,14 @@ export class Game {
           const prepared = warm.prepared
           warm.prepared = key => directNear.has(key) || !!prepared?.(key)
         }
+        const tasks: Promise<void>[] = []
         for (const system of fleet) {
           const prepare = near ? system.warmEntryFleet ?? system.warmCovered : system.warmCovered
           if (!prepare || (!near && (!system.warmEntryFleet || prepare === system.warmEntryFleet))) continue
           check()
-          await prepare.call(system, warm)
+          tasks.push(prepare.call(system, warm))
         }
+        await Promise.all(tasks)
       }, this.confirmedVehicleLooks(), sharedBatch,
       (label, discovery) => { fleetDiscovery = discovery; return yieldFrame(label, discovery) },
       wait, roots => {
@@ -1773,12 +1792,14 @@ export class Game {
           const prepared = warm.prepared
           warm.prepared = key => directNear.has(key) || !!prepared?.(key)
         }
+        const tasks: Promise<void>[] = []
         for (const system of fleet) {
           const prepare = near ? system.warmEntryFleet ?? system.warmCovered : system.warmCovered
           if (!prepare || (!near && (!system.warmEntryFleet || prepare === system.warmEntryFleet))) continue
           check()
-          await prepare.call(system, warm)
+          tasks.push(prepare.call(system, warm))
         }
+        await Promise.all(tasks)
       }, this.confirmedVehicleLooks(), CoveredPipelines.forRenderer(this.renderer, this.scene),
       (label, discovery) => { fleetDiscovery = discovery; return yieldFrame(label, discovery) },
       wait, roots => {
@@ -1798,13 +1819,35 @@ export class Game {
       discover = false
       if (batch.needsConfirmation) await sweep()
     }
+    let cpuWarmDone = false
+    const runCpuWarm = async (duringBatch: boolean): Promise<void> => {
+      if (cpuWarmDone) return
+      cpuWarmDone = true
+      const cpuYield = async (label: string) => {
+        check()
+        if (duringBatch) progress?.()
+        else progress?.(label)
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        check()
+      }
+      for (const system of this.systems) {
+        if (!system.warmCpuDuringBatch) continue
+        check()
+        try {
+          await system.warmCpuDuringBatch(cpuYield)
+        } catch (error) {
+          check()
+          console.warn('Covered CPU warm-up failed', systemName(system), error)
+        }
+      }
+    }
     // Longest-Job-First WebGPU async discovery: dispatch the heaviest world pipelines (water 166 KB,
     // terrain 170 KB, reefs, caves) at t = 0 so Dawn's background compiler threads work on the
     // critical-path stragglers while main-thread vehicle staging (fleetNear, fleetFar) and
     // alternate target discovery overlap in the same batch.
     if (batch && this.backend === 'webgpu') {
       discover = true
-      for (const system of this.systems) system.prefetchEntryFleet?.()
+      this.prefetchEntryFleet()
       const worldStart = performance.now()
       await warmCurrentWorld()
       const nearStart = markPhase('worldDiscovery', worldStart)
@@ -1816,7 +1859,9 @@ export class Game {
       phaseAt = markPhase('fleetFar', phaseAt)
       discover = true
       await warmAlternates()
-      if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
+      progress?.('Compiling graphics pipelines')
+      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
+      if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
       check()
       const startup = this.startupWarm
       if (startup) await wait(startup)
@@ -1834,7 +1879,9 @@ export class Game {
       beginScenery?.()
       discover = true
       await warmCurrentWorld()
-      if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
+      progress?.('Compiling graphics pipelines')
+      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
+      if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
       check()
       const startup = this.startupWarm
       if (startup) await wait(startup)
@@ -1850,6 +1897,7 @@ export class Game {
       discover = !!batch
       await warmAlternates()
       if (batch) {
+        progress?.('Compiling graphics pipelines')
         if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
         check()
         discover = false
@@ -1878,6 +1926,7 @@ export class Game {
       await runSweep(warmAlternates)
       phaseAt = markPhase('alternates', phaseAt)
     }
+    if (!cpuWarmDone) await runCpuWarm(false)
     if (batch) {
       // The confirmation draws can leave partially filled world and shadow targets.
       // Refresh them from the settled scene before lifting cover.
