@@ -974,7 +974,7 @@ export class Omega extends Vehicle {
     // throttle lifts the nose, the brake drops it, steering spinning fronts rolls it a little.
     // Strict grounded === 0 ECU gate + smooth drivetrain spin-up envelope (AIR_GYRO_GRACE + AIR_GYRO_SPOOL)
     // resets immediately if even one wheel contacts ground, and never acts while lying in the dirt.
-    const gyroAirborne = grounded === 0 && !inLiquid && this.shoulderEase === 0 && this.rollState.charge === 0
+    const gyroAirborne = grounded === 0 && !this.creep && !inLiquid && this.shoulderEase === 0 && this.rollState.charge === 0
     const gyroThrottle = rawThrottle !== 0 ? rawThrottle : throttle
     const gyroCommand = brakes || Math.abs(gyroThrottle) > DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
