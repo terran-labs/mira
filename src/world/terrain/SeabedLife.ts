@@ -2191,7 +2191,9 @@ export class SeabedLife implements System {
       const out = vec4(ownColour, outHeight).toVar()
       If(blendU.x.greaterThan(0.5).and(height.lessThan(band + 0.9)), () => {
         const at = modelWorldMatrix.mul(vec4(footLocal, 1)).xyz.toVar()
-        const bed: N = look ? look.groundColour(at, float(1), float(0)) : vec3(0.3, 0.28, 0.22)
+        const bed: N = look
+          ? (look.groundBedColour ? look.groundBedColour(at) : look.groundColour(at, float(1), float(0)))
+          : vec3(0.3, 0.28, 0.22)
         out.assign(vec4(bed, outHeight))
       })
       return out

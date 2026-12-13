@@ -174,6 +174,20 @@ it('keeps snow, alpine, and lava branches intact in persistent groundColour and 
     expect(s1.fragment).toBe(s2.fragment)
     expect(shaderScopeErrors(c1.vertex, c1.fragment, 'wgsl'), 'groundColour WGSL').toEqual([])
     expect(shaderScopeErrors(s1.vertex, s1.fragment, 'wgsl'), 'groundSurface WGSL').toEqual([])
+
+    // groundBedColour omits cliff/strata/basalt/alpine/snow/lava while preserving level soil + shore blend.
+    const bedMat = new THREE.MeshStandardNodeMaterial()
+    bedMat.colorNode = archLook.groundBedColour(positionWorld)
+    const bedMesh = new THREE.Mesh(box, bedMat)
+    try {
+      const bedWgsl = buildStages(bedMesh, THREE.WGSLNodeBuilder)
+      const bedGlsl = buildStages(bedMesh, THREE.GLSLNodeBuilder)
+      expect(shaderScopeErrors(bedWgsl.vertex, bedWgsl.fragment, 'wgsl'), 'groundBedColour WGSL').toEqual([])
+      expect(shaderScopeErrors(bedGlsl.vertex, bedGlsl.fragment, 'glsl'), 'groundBedColour GLSL').toEqual([])
+      expect(bedWgsl.fragment.length).toBeLessThan(c1.fragment.length - 1_500)
+    } finally {
+      bedMat.dispose()
+    }
   } finally {
     box.dispose()
     for (const m of [archCol, allCol, archSurf, allSurf]) (m.material as THREE.Material).dispose()

@@ -66,7 +66,7 @@ import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, type F
 import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
 import { retire } from '../../core/retire'
 import { deviceClassSync } from '../../core/device'
-import { fireflyGlades, hoverJumpGrassRadius, vegContactShade, wildflowers } from '../../../shared/previewParams'
+import { fireflyGlades, hoverJumpGrassRadius, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
   CLUMP_SHADE, CLUMP_SHADE_AT, CLUMP_SHADE_TOP, PUDDLE_DEPTH, PUDDLE_REACH, ROOT_SHARPNESS, type PuddleField, blendU, clumpShadeNode, puddleShadeNode,
   puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
@@ -1982,7 +1982,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   // Culled grass tufts (behind camera, outside horizontal cone, or past drawn reach — >60%
   // of the 360-degree treadmill) collapse to origin with zero scale. Guarding yaw trig, wind,
   // vehicle benders, swish track texture fetch, and vertex soil noise skips all of that ALU per vertex.
-  const worldPos = Fn(() => {
+  const buildWorldPos = (blendOn: boolean) => Fn(() => {
     // Anchor shared vertex vars at top-level of positionNode so vNormal, vSoil, vMine, and vPack
     // reuse one evaluation instead of re-emitting sizeDist and turned across every varying.
     const coverAnchor = sizeDist.x.add(turned.x).mul(0)
@@ -2057,17 +2057,16 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       // A plant lying in a track sways less, and takes the wind back as it rises.
       const bendCalm = bend.mul(float(1).sub(lying.mul(0.75))).toVar()
       const blown = vec3(wind.x.mul(bendCalm).add(shiver), 0, wind.y.mul(bendCalm).add(shiver))
-      // Seated on the slope under it and sunk a little (terrain.vegBlend; nothing while it is off).
-      const seatY = float(0).toVar()
-      If(blendU.x.greaterThan(0.5), () => {
-        seatY.assign(seatDropNode(turned.x, turned.z, groundAttr))
-      })
-      out.addAssign(turned.add(lean).add(blown).add(shove).add(vec3(0, seatY, 0)))
+      if (blendOn) {
+        // Seated on the slope under it and sunk a little (terrain.vegBlend; omitted when off).
+        const seatY = seatDropNode(turned.x, turned.z, groundAttr)
+        out.addAssign(turned.add(lean).add(blown).add(shove).add(vec3(0, seatY, 0)))
+      } else {
+        out.addAssign(turned.add(lean).add(blown).add(shove))
+      }
     })
     return out
   })()
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  material.positionNode = worldPos as any
 
   // Lit with the ground's normal at the plant's foot, tipped a little toward straight up
   // for the upper parts so tall stems catch some sky. Evaluate view-space transform per vertex,
@@ -2090,12 +2089,8 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
 
   // All colour inputs (baseColor, plantTint, soil, size, far, local.y) are per-vertex or
   // per-instance: they are worked out in the vertex stage, guarded by size > 0.001, and the
-  // pixel only mixes them. Three varyings carry them:
-  //   vSoil  the ground at the root (rgb) and its roughness; with the preview off, the shipped
-  //          colour of the vertex, which the pixel then passes through untouched
-  //   vMine  the plant's own colour (rgb) and how far toward the tip the vertex is
-  //   vPack  the shape's fade, height in metres, how much of the plant shows at this distance,
-  //          and how dense the growth round the foot is; all 0 with the preview off
+  // pixel only mixes them. Compile-time specialize on `terrain.vegBlend` and active world biomes
+  // (alpine, snow, lava) and rebuild cleanly when either toggles (#151).
   const fallbackSoil = vec3(0.35, 0.3, 0.25)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const plantColour = (): any => {
@@ -2106,112 +2101,149 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     })
     return mine
   }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const vSoil: any = varying(Fn(() => {
-    const out = vec4(fallbackSoil, 1).toVar()
-    const sz = size.toVar()
-    If(sz.greaterThan(0.001), () => {
-      // Where this vertex stands: with the preview on, its own place, so a wide plant's roots
-      // follow the ground's colour across it; reuse yaw-rotated `turned` to skip duplicate cos/sin.
-      const at = vec3(origin).toVar()
-      If(blendU.x.greaterThan(0.5), () => {
-        at.assign(vec3(origin.x.add(turned.x.mul(blendU.x)), origin.y, origin.z.add(turned.z.mul(blendU.x))))
-      })
-      const surface = look
-        ? look.groundSurface(at, groundAttr.y, groundAttr.w)
-        : { col: fallbackSoil as GroundNode, roughness: float(0.9) as GroundNode }
-      const soilCol = vec3(surface.col).toVar()
-      If(blendU.x.greaterThan(0.5), () => {
-        // The ground as the terrain draws it here, the shade plants leave on it included.
-        out.assign(vec4(soilCol.mul(float(1).sub(puddleShadeNode(at.x, at.z))), surface.roughness))
-      }).Else(() => {
-        const col = vec3(soilCol).toVar()
-        If(own.greaterThan(0.001), () => {
-          const mine = plantColour()
+  const applyCoverGraph = () => {
+    const blendOn = Boolean(vegBlend.value)
+    const biomeOpts = look?.activeGroundBiomes ?? { alpine: true, snow: true, lava: true }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    material.positionNode = buildWorldPos(blendOn) as any
+    if (blendOn) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const vSoil: any = varying(Fn(() => {
+        const out = vec4(fallbackSoil, 1).toVar()
+        const sz = size.toVar()
+        If(sz.greaterThan(0.001), () => {
+          // Where this vertex stands: its own place so a wide plant's roots follow ground colour across it.
+          const at = vec3(origin.x.add(turned.x.mul(blendU.x)), origin.y, origin.z.add(turned.z.mul(blendU.x)))
+          const surface = look
+            ? look.groundSurface(at, groundAttr.y, groundAttr.w, biomeOpts)
+            : { col: fallbackSoil as GroundNode, roughness: float(0.9) as GroundNode }
+          const soilCol = vec3(surface.col).toVar()
+          // The ground as the terrain draws it here, the shade plants leave on it included.
+          out.assign(vec4(soilCol.mul(float(1).sub(puddleShadeNode(at.x, at.z))), surface.roughness))
+        })
+        return out
+      })())
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const vMine: any = varying(Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        const sz = size.toVar()
+        If(sz.greaterThan(0.001), () => {
+          out.assign(vec4(plantColour(), tipness))
+        })
+        return out
+      })())
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const vPack: any = varying(Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        const sz = size.toVar()
+        If(sz.greaterThan(0.001), () => {
           const dReach = drawnReach.toVar()
           const far = float(0).toVar()
           If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
-          const showMine = own.mul(float(1).sub(far.mul(0.55)))
-          col.assign(mix(soilCol, mine, showMine))
+          // How dense the growth round the foot is: one blurred read of the coverage map the
+          // terrain shades itself with, faded with distance exactly as the terrain's shade is.
+          const dense = float(0).toVar()
+          if (coverMap) {
+            const shadeReach = reachScale.mul(SHADE_REACH).toVar()
+            If(dist.lessThan(shadeReach.mul(0.95)), () => {
+              const near = float(1).toVar()
+              If(dist.greaterThan(shadeReach.mul(0.5)), () => { near.assign(invHermite(dist, shadeReach.mul(0.5), invShadeSpan)) })
+              const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r.toVar()
+              If(d.greaterThan(0.1), () => {
+                If(d.lessThan(0.8), () => {
+                  dense.assign(hermite(d, 0.1, 1 / 0.7).mul(near))
+                }).Else(() => {
+                  dense.assign(near)
+                })
+              })
+            })
+          }
+          out.assign(vec4(own, local.y.mul(sz), float(1).sub(far.mul(0.55)), dense))
         })
-        const h = local.y.mul(sz).toVar()
-        const contact = float(0.55).toVar()
-        If(h.greaterThan(0.001), () => {
-          If(h.lessThan(0.22), () => {
-            contact.assign(hermite(h, 0, 1 / 0.22).mul(0.45).add(0.55))
-          }).Else(() => {
-            contact.assign(1)
+        return out
+      })())
+      // On shader-f16 WebGPU, fuse rootMix, soil tinting, clumpShade, and roughness into one native f16 call.
+      const coverSurface = (Fn((_: unknown[], builder: GroundNode) => {
+        if (useShaderF16(builder)) {
+          enableF16(builder)
+          return coverSurfaceF16({ vSoil, vMine: vMine.xyz, vPack, shadeTint, shadeStrength, blendU })
+        }
+        const sm = float(0).toVar()
+        If(blendU.x.greaterThan(0.5).and(vPack.z.greaterThan(0.001)).and(vPack.x.greaterThan(0.001)), () => {
+          sm.assign(rootMixNode(vPack.x).mul(vPack.z))
+        })
+        const outCol = vSoil.xyz.toVar()
+        const outRough = float(1).toVar()
+        If(blendU.x.greaterThan(0.5), () => {
+          const soilShaded = vSoil.xyz.mul(mix(vec3(1), shadeTint, vPack.w.mul(shadeStrength).mul(0.75)))
+          outCol.assign(mix(soilShaded, vMine.xyz, sm).mul(clumpShadeNode(vPack.y, vPack.w)))
+          outRough.assign(mix(vSoil.w, float(1), sm))
+        })
+        return vec4(outCol, outRough)
+      })() as GroundNode).toVar()
+      material.colorNode = coverSurface.xyz
+      material.roughnessNode = coverSurface.w
+      if (deviceClassSync() !== 'desktop') useMattePlantLighting(material, vMine.w)
+      else useRoughPlantLighting(material, vMine.w)
+    } else {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const vSoil: any = varying(Fn(() => {
+        const out = vec4(fallbackSoil, 1).toVar()
+        const sz = size.toVar()
+        If(sz.greaterThan(0.001), () => {
+          const surface = look
+            ? look.groundSurface(origin, groundAttr.y, groundAttr.w, biomeOpts)
+            : { col: fallbackSoil as GroundNode, roughness: float(0.9) as GroundNode }
+          const soilCol = vec3(surface.col).toVar()
+          const col = vec3(soilCol).toVar()
+          If(own.greaterThan(0.001), () => {
+            const mine = plantColour()
+            const dReach = drawnReach.toVar()
+            const far = float(0).toVar()
+            If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
+            const showMine = own.mul(float(1).sub(far.mul(0.55)))
+            col.assign(mix(soilCol, mine, showMine))
           })
-        })
-        out.assign(vec4(col.mul(contact), 1))
-      })
-    })
-    return out
-  })())
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const vMine: any = varying(Fn(() => {
-    const out = vec4(0, 0, 0, 0).toVar()
-    const sz = size.toVar()
-    If(sz.greaterThan(0.001).and(blendU.x.greaterThan(0.5)), () => {
-      out.assign(vec4(plantColour(), tipness))
-    })
-    return out
-  })())
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const vPack: any = varying(Fn(() => {
-    const out = vec4(0, 0, 0, 0).toVar()
-    const sz = size.toVar()
-    If(sz.greaterThan(0.001).and(blendU.x.greaterThan(0.5)), () => {
-      const dReach = drawnReach.toVar()
-      const far = float(0).toVar()
-      If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
-      // How dense the growth round the foot is: one blurred read of the coverage map the
-      // terrain shades itself with, faded with distance exactly as the terrain's shade is.
-      const dense = float(0).toVar()
-      if (coverMap) {
-        const shadeReach = reachScale.mul(SHADE_REACH).toVar()
-        If(dist.lessThan(shadeReach.mul(0.95)), () => {
-          const near = float(1).toVar()
-          If(dist.greaterThan(shadeReach.mul(0.5)), () => { near.assign(invHermite(dist, shadeReach.mul(0.5), invShadeSpan)) })
-          const d = texture(coverMap, vec2(origin.x, origin.z).mul(1 / (SHADE_N * SHADE_SPACING))).level(float(1.5)).r.toVar()
-          If(d.greaterThan(0.1), () => {
-            If(d.lessThan(0.8), () => {
-              dense.assign(hermite(d, 0.1, 1 / 0.7).mul(near))
+          const h = local.y.mul(sz).toVar()
+          const contact = float(0.55).toVar()
+          If(h.greaterThan(0.001), () => {
+            If(h.lessThan(0.22), () => {
+              contact.assign(hermite(h, 0, 1 / 0.22).mul(0.45).add(0.55))
             }).Else(() => {
-              dense.assign(near)
+              contact.assign(1)
             })
           })
+          out.assign(vec4(col.mul(contact), 1))
         })
-      }
-      out.assign(vec4(own, local.y.mul(sz), float(1).sub(far.mul(0.55)), dense))
-    })
-    return out
-  })())
-  // The pixel. With the preview off every weight is 0: skip rootMixNode pow(), clumpShade, and
-  // both mixes via a uniform branch so default grass pixels output vSoil directly.
-  // On shader-f16 WebGPU, fuse rootMix, soil tinting, clumpShade, and roughness into one native f16 call.
-  const coverSurface = (Fn((_: unknown[], builder: GroundNode) => {
-    if (useShaderF16(builder)) {
-      enableF16(builder)
-      return coverSurfaceF16({ vSoil, vMine: vMine.xyz, vPack, shadeTint, shadeStrength, blendU })
+        return out
+      })())
+      material.colorNode = vSoil.xyz
+      material.roughnessNode = float(1)
+      if (deviceClassSync() !== 'desktop') useMattePlantLighting(material, float(0))
+      else useRoughPlantLighting(material, float(0))
     }
-    const sm = float(0).toVar()
-    If(blendU.x.greaterThan(0.5).and(vPack.z.greaterThan(0.001)).and(vPack.x.greaterThan(0.001)), () => {
-      sm.assign(rootMixNode(vPack.x).mul(vPack.z))
-    })
-    const outCol = vSoil.xyz.toVar()
-    const outRough = float(1).toVar()
-    If(blendU.x.greaterThan(0.5), () => {
-      const soilShaded = vSoil.xyz.mul(mix(vec3(1), shadeTint, vPack.w.mul(shadeStrength).mul(0.75)))
-      outCol.assign(mix(soilShaded, vMine.xyz, sm).mul(clumpShadeNode(vPack.y, vPack.w)))
-      outRough.assign(mix(vSoil.w, float(1), sm))
-    })
-    return vec4(outCol, outRough)
-  })() as GroundNode).toVar()
-  material.colorNode = coverSurface.xyz
-  material.roughnessNode = coverSurface.w
-  if (deviceClassSync() !== 'desktop') useMattePlantLighting(material, vMine.w)
-  else useRoughPlantLighting(material, vMine.w)
+  }
+  let currentBlendOn = Boolean(vegBlend.value)
+  let currentBiomeKey = look?.groundBiomeKey ?? ''
+  applyCoverGraph()
+  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${look?.groundBiomeKey ?? ''}`
+  const rebuildCoverGraph = () => {
+    const nextBlendOn = Boolean(vegBlend.value)
+    const nextBiomeKey = look?.groundBiomeKey ?? ''
+    if (nextBlendOn === currentBlendOn && nextBiomeKey === currentBiomeKey) return
+    currentBlendOn = nextBlendOn
+    currentBiomeKey = nextBiomeKey
+    applyCoverGraph()
+    material.needsUpdate = true
+  }
+  const stopVegParam = params.onChange((id) => {
+    if (id === vegBlend.def.id) rebuildCoverGraph()
+  })
+  const stopBiome = look?.onGroundBiomeChange?.(rebuildCoverGraph)
+  material.addEventListener('dispose', () => {
+    stopVegParam()
+    stopBiome?.()
+  })
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
