@@ -1,4 +1,4 @@
-import { Vector3, type BufferGeometry, type Matrix4, type Object3D } from 'three/webgpu'
+import { Matrix4, Vector3, type BufferGeometry, type Object3D } from 'three/webgpu'
 import { ConvexHull } from 'three/addons/math/ConvexHull.js'
 
 /**
@@ -61,22 +61,32 @@ export function treadReach(points: Float32Array, normal: Vector3, meshToHub: Mat
   return best + e[12] * nx + e[13] * ny + e[14] * nz
 }
 
+const LOCAL = new Matrix4()
+const ZERO = new Vector3(0, 0, 0)
+
 /**
  * The matrix from `mesh` up to `hub`'s parent, leaving out the hub's own position: its steer and
- * everything below it (size, mirroring, spin) as last set. Local matrices are refreshed on the way
- * up, since a wheel is posed after the scene last updated its matrices. Null when `mesh` is no
- * longer under `hub` (it was removed or replaced), so a stale mesh is never measured.
+ * everything below it (size, mirroring, spin, pod rock) as last set. Composed into a scratch
+ * matrix rather than calling `updateMatrix()` on scene nodes, so a read made between `update()`
+ * and seating cannot overwrite `hub.matrix` behind `VehicleMatrixWalk`'s PRS cache (#639). Null
+ * when `mesh` is no longer under `hub` (it was removed or replaced), so a stale mesh is never
+ * measured.
  */
 export function meshToHubMatrix(mesh: Object3D, hub: Object3D, out: Matrix4): Matrix4 | null {
   out.identity()
   let o: Object3D | null = mesh
   for (; o && o !== hub; o = o.parent) {
-    o.updateMatrix()
-    out.premultiply(o.matrix)
+    if (o.matrixAutoUpdate) LOCAL.compose(o.position, o.quaternion, o.scale)
+    else LOCAL.copy(o.matrix)
+    out.premultiply(LOCAL)
   }
   if (!o) return null
-  hub.updateMatrix()
-  const e = out.premultiply(hub.matrix).elements
-  e[12] -= hub.position.x; e[13] -= hub.position.y; e[14] -= hub.position.z
+  if (hub.matrixAutoUpdate) {
+    LOCAL.compose(ZERO, hub.quaternion, hub.scale)
+    out.premultiply(LOCAL)
+  } else {
+    const e = out.premultiply(hub.matrix).elements
+    e[12] -= hub.position.x; e[13] -= hub.position.y; e[14] -= hub.position.z
+  }
   return out
 }
