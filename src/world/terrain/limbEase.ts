@@ -29,7 +29,8 @@
  *    L(h) = E. For example, a 2,048 m tile at roundness 0.75 (R 770 m) with 230 m of relief gives h0 of
  *    about 190 m, and the gate is full at about 2,450 m.
  *  - Nothing near the camera: each vertex is eased by its own angle t, from `startAngle` before the
- *    limb (0 there) to the limb (full), so a mesa a player drives or flies among is far inside the band.
+ *    limb (0 there) to the limb (full), and never within LIMB_EASE_CLEAR of the camera's ground point,
+ *    so the vehicle and the land a player drives or flies among are drawn where physics has them.
  *  - No pop. The gate is a smoothstep in L(h), the band follows L(h), and the vertex weight is a
  *    smoothstep in t: all continuous in the camera's height and independent of where it looks.
  *
@@ -37,6 +38,14 @@
  * whose shared bend draws every world object with it (setLimbEase); clipmapField.ts eases the land's
  * normal to match. Drawn positions only. tests/world/limb-ease.test.ts holds the rules above.
  */
+
+/**
+ * Metres round the camera's ground point that are never eased, at any height, start or strength. The
+ * player's vehicle, the chase camera's subject and the land under them are drawn where physics has them
+ * (the verifier on #607: with the band starting 60 degrees before a limb under 60 degrees, `from` went
+ * negative and the land and vehicle were drawn up to 4 m low at 400 m).
+ */
+export const LIMB_EASE_CLEAR = 150
 
 /** Hermite smoothstep, 0 at or below `lo`, 1 at or above `hi`. */
 function smoothstep(lo: number, hi: number, x: number): number {
@@ -98,10 +107,11 @@ export function limbEase(input: LimbEaseInput, out: LimbEase = { gain: 0, from: 
   // Closed while the visible cap (limb plus the highest relief over it) ends before the land does.
   const gate = smoothstep(Math.max(0, edge - over), edge, limb)
   if (!(gate > 0)) return out
-  const start = Math.max(1e-3, (startDegrees * Math.PI) / 180)
+  const start = Number.isFinite(startDegrees) ? Math.max(1e-3, (startDegrees * Math.PI) / 180) : 1e-3
   out.gain = Math.min(1, strength) * gate
-  out.from = limb - start
-  out.to = limb
+  // Never before the clear ring round the camera's ground point, however low the limb or wide the band.
+  out.from = Math.max(limb - start, LIMB_EASE_CLEAR / radius)
+  out.to = Math.max(limb, out.from + 1e-3)
   return out
 }
 

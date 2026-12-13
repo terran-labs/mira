@@ -1,9 +1,10 @@
 // #607: the planet's outline from above. The ease must never touch the ground a player is on or near,
 // must be exactly 0 below its derived floor, and must not pop as the camera climbs.
-import { Vector3 } from 'three/webgpu'
+import { Matrix4, Vector3 } from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
-import { easedHeight, limbAngle, limbEase, limbEaseFloor, limbWeight, type LimbEaseInput } from '../../src/world/terrain/limbEase'
-import { curveOffsetAt, limbDrop, planetRadius, setLimbEase } from '../../src/world/curve'
+import { LIMB_EASE_CLEAR, easedHeight, limbAngle, limbEase, limbEaseFloor, limbWeight, type LimbEaseInput } from '../../src/world/terrain/limbEase'
+import { terrainLimbEase, terrainLimbEaseStart } from '../../shared/previewParams'
+import { curveOffsetAt, limbDrop, planetRadius, rigidCurveMatrix, setLimbEase } from '../../src/world/curve'
 
 // A 2,048 m tile at the default roundness, with tall relief: the case the #607 desert rim showed.
 const R = planetRadius(2048) / 0.75
@@ -38,14 +39,85 @@ describe('limb ease (#607)', () => {
     }
   })
 
+  it('never eases the camera\'s ground point or the ring round it, at any height, start or strength in the registry', () => {
+    // The verifier on #607: at the shipped start of 60 degrees the band began before the camera while the
+    // limb was under 60 degrees, so the land and the player's vehicle were drawn low at 250 to 700 m.
+    const s = terrainLimbEaseStart.def, g = terrainLimbEase.def
+    expect(s.min).toBeTypeOf('number')
+    expect(s.max).toBeTypeOf('number')
+    expect(g.min).toBeTypeOf('number')
+    expect(g.max).toBeTypeOf('number')
+    const starts = [s.min!, 25, 45, s.default, s.max!]
+    const strengths = [g.min!, g.max! * 0.25, g.betaDefault ?? 0.5, g.max!]
+    const heights = [0, 1, 5, 10, 20000]
+    for (let h = 25; h <= 9000; h += 25) heights.push(h)
+    for (const startDegrees of starts) for (const strength of strengths) {
+      for (const h of heights) {
+        const e = at(h, { startDegrees, strength })
+        if (e.gain > 0) {
+          expect(e.from).toBeGreaterThanOrEqual(LIMB_EASE_CLEAR / R)
+          expect(e.to).toBeGreaterThan(e.from)
+        }
+        for (const d of [0, 15, 50, LIMB_EASE_CLEAR]) expect(limbWeight(e, d / R)).toBe(0)
+      }
+    }
+    // Extreme relief where the derived floor drops to 0 and limb < clearAngle at low height.
+    for (const h of [1, 5, 10, 50, 400]) {
+      const e = at(h, { relief: 5000, startDegrees: s.max!, strength: g.max! })
+      if (e.gain > 0) {
+        expect(e.from).toBeGreaterThanOrEqual(LIMB_EASE_CLEAR / R)
+        expect(e.to).toBeGreaterThan(e.from)
+      }
+      for (const d of [0, 15, 50, LIMB_EASE_CLEAR]) expect(limbWeight(e, d / R)).toBe(0)
+    }
+    // Non-finite startDegrees cannot poison the clear ring or band order.
+    const bad = at(400, { startDegrees: Number.NaN, strength: g.max! })
+    expect(bad.from).toBeGreaterThanOrEqual(LIMB_EASE_CLEAR / R)
+    expect(bad.to).toBeGreaterThan(bad.from)
+    expect(limbWeight(bad, 0)).toBe(0)
+  })
+
+  it('draws the vehicle and the land under it at their physics heights from 300 to 700 m (trace)', () => {
+    // A jet flying with the chase camera 15 m behind it, at the shipped start and the beta strength: the
+    // drawn drop of the vehicle and of the land beneath it must be 0 all the way up, while the distant
+    // limb itself is eased.
+    const bend = new Vector3(0, 0, 1 / R)
+    const startDegrees = terrainLimbEaseStart.def.default
+    const strength = terrainLimbEase.def.betaDefault ?? 0.5
+    const pivot = new Vector3(), mOff = new Matrix4(), mOn = new Matrix4()
+    const off = { x: 0, y: 0, z: 0 }, on = { x: 0, y: 0, z: 0 }
+    try {
+      for (let h = 300; h <= 700; h += 10) {
+        const e = at(h, { startDegrees, strength })
+        expect(e.gain).toBeGreaterThan(0)
+        setLimbEase(0, 0, 1)
+        pivot.set(15, h, 0)
+        curveOffsetAt(bend, 15, h, 0, off)
+        rigidCurveMatrix(bend, pivot, mOff)
+
+        setLimbEase(e.gain, e.from, e.to)
+        expect(limbDrop(bend, 15, h, 0)).toBe(0)
+        expect(limbDrop(bend, 15, 120, 0)).toBe(0)
+        expect(limbDrop(bend, 0, 120, 0)).toBe(0)
+        expect(limbDrop(bend, 900, 120, 0)).toBeGreaterThan(0)
+        curveOffsetAt(bend, 15, h, 0, on)
+        rigidCurveMatrix(bend, pivot, mOn)
+        expect(on).toEqual(off)
+        expect(mOn.elements).toEqual(mOff.elements)
+      }
+    } finally { setLimbEase(0, 0, 1) }
+  })
+
   it('is continuous in altitude: no step between neighbouring heights', () => {
-    let last = at(0)
-    for (let h = 1; h <= 9000; h += 1) {
-      const e = at(h)
-      expect(Math.abs(e.gain - last.gain)).toBeLessThan(0.01)
-      // A vertex's own weight moves smoothly too, wherever it stands.
-      for (const d of [500, 752, 900, 1024]) expect(Math.abs(limbWeight(e, d / R) - limbWeight(last, d / R))).toBeLessThan(0.02)
-      last = e
+    for (const startDegrees of [base.startDegrees, terrainLimbEaseStart.def.default]) {
+      let last = at(0, { startDegrees })
+      for (let h = 1; h <= 9000; h += 1) {
+        const e = at(h, { startDegrees })
+        expect(Math.abs(e.gain - last.gain)).toBeLessThan(0.01)
+        // A vertex's own weight moves smoothly too, wherever it stands.
+        for (const d of [500, 752, 900, 1024]) expect(Math.abs(limbWeight(e, d / R) - limbWeight(last, d / R))).toBeLessThan(0.02)
+        last = e
+      }
     }
   })
 
