@@ -381,6 +381,11 @@ export const auroraFrequency = defineParam<number>({
   group: 'Weather', scope: 'world', default: 0.5, min: 0, max: 1, step: 0.01,
 })
 
+export const sunDogFrequency = defineParam<number>({
+  id: 'weather.sunDogFrequency', label: 'Sun Dog rarity (0 off, 0.5 natural, 1 always)',
+  group: 'Weather', scope: 'world', default: 0.5, min: 0, max: 1, step: 0.01,
+})
+
 export const wingScan = defineParam<number>({
   id: 'buggy.wingScan', label: 'Horizontal wing lattice scan',
   group: 'Buggy', scope: 'world', default: 1, min: 0, max: 1, step: 1,

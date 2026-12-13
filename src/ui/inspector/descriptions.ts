@@ -49,6 +49,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.shaftCloudShade': 'How much of the sunlight a cloud takes from the air in its shadow. Lower keeps the sky behind cloud brighter; higher makes deeper shadow shafts under cloud.',
   'weather.cloudCoverage': 'How much of the sky the clouds fill.',
   'weather.fogDensity': 'How quickly the distance fades into the air.',
+  'weather.sunDogFrequency': 'How often Sun Dogs and 22 degree ice halos appear on a world. 0 turns them off, 0.5 uses each planet\'s natural rarity (most common on Ice and Alpine worlds, rare on warmer skies, absent on hot volcanic worlds), and 1 keeps them active at low to mid sun on any world with air.',
   'game.mode': 'What everyone in the room is doing: exploring with no game running, a game of Tag, or King of the Hill on the summit.',
   'race.auto': 'Lets landmark races begin by themselves while people are driving. Off, nobody is pulled into a race.',
   'koth.targetScore': 'How many seconds on the hill win a round of King of the Hill.',

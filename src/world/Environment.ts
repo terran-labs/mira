@@ -66,8 +66,9 @@ import { curveFactor, lowestHeight, setWorldLowest } from './curve'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { createWeatherMap, type WeatherMap } from './weather/weatherMap'
-import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope } from './weather/params'
+import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sunDogFrequency } from './weather/params'
 import { AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
+import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
 import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
 import { qualityLevel, resolvedQualityProfile } from '../core/quality'
@@ -1164,6 +1165,10 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
     const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
+    const dayLength = effectiveDayLength()
+    const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
+    const sunDogDays = dayLength > 0 ? days : P.sunTimeOfDay.value * INV_24
+    const sunDogGate = sunDogOccurrence(lookIdx, worldSeed.value, sunDogDays, sun[1], sunDogFrequency.value)
     const optics = sky.optics.value
     if (skyAtmoOptics.value > 0 && airVis > 0) {
       const halo = iceHaloWeight(sun[1])
@@ -1171,7 +1176,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       const cirrus = halo > 0 && !cold && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
         ? strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, postClouds.value)
         : 0
-      optics.set(airVis, twilightOpticsWeight(sun[1]), halo * (cold ? 1 : Math.min(1, cirrus)), nightVis)
+      optics.set(airVis, twilightOpticsWeight(sun[1]), halo * (cold ? 1 : Math.min(1, cirrus)) * sunDogGate, nightVis)
     } else optics.set(0, 0, 0, 0)
     // The physical sun (sky.sunLook 4, issue 470): the sun's corona, shafts and ice optics from this
     // world's live air (sunOptics.ts). It draws its own halo, so the optics preview's halo steps aside.
@@ -1181,14 +1186,17 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       if (!snowLineParam) snowLineParam = params.get('terrain.snowLine')
       const summit = Math.max(1, terrainShade.maxCeiling)
       const cold = freezingAir(Number(snowLineParam?.value ?? 2), game.camera.position.y / summit)
-      // Cirrus is ice cloud: it rings the sun on any world with air, cold or not.
+      // Cirrus is ice cloud: it rings the sun on any world with air, cold or not, when a Sun Dog window is active (#671).
       const cirrusIce = air > 0 && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
         ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, postClouds.value))
         : 0
+      const rawIce = Math.max(cold, cirrusIce)
       const si = sunAirInput
       si.air = effectiveAir; si.rayleigh = sp.rayleigh; si.turbidity = sp.turbidity; si.mieCoefficient = sp.mieCoefficient
       si.mieG = sp.mieDirectionalG; si.blueSunset = sp.blueSunset ?? 0; si.fogDensity = P.fogDensity.value
-      si.cloudCoverage = sky.cloudCoverage.value; si.sunY = sun[1]; si.ice = Math.max(cold, cirrusIce); si.tint = cachedGlowTint
+      si.cloudCoverage = sky.cloudCoverage.value; si.sunY = sun[1]
+      si.ice = Math.max(rawIce, sunDogForceFloor(sunDogFrequency.value)) * sunDogGate
+      si.tint = cachedGlowTint
       const so = sunOptics(si, sunOpticsLive.optics)
       const halo = so.halo * skySunHalo.value, aur = skySunAureole.value
       // The air's corona keeps its width in angle when the sun is drawn smaller (Mars): the
@@ -1213,8 +1221,6 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       sky.auroraColorB.value.set(aurB[0], aurB[1], aurB[2])
     }
     // The quiet treatments (sky/aurora.ts): which one, and how much of it is out now.
-    const dayLength = effectiveDayLength()
-    const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
     const auroraNight = nightNumber(days)
     const aurora = auroraStyleFor(lookIdx, skyAuroraStyle.value, qualityLevel.value, worldSeed.value, auroraNight, auroraResult)
     sky.aurora.style.value = aurora.style

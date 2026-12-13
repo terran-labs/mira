@@ -26,7 +26,7 @@ it('selects optics from live sunlight, air, cloud layers and celestial phase in 
   try {
     applyPlanet('alpine', 4, { timeOfDay: 6.5 })
     params.applySnapshot({ 'sun.dayLength': 0, 'sun.spatialScale': 0, 'sky.lobbyCelestial': 0,
-      'sky.planetaryAtmo': 1, 'sky.atmoOptics': 1 })
+      'sky.planetaryAtmo': 1, 'sky.atmoOptics': 1, 'weather.sunDogFrequency': 1 })
     expect(sample(6.5).z).toBeGreaterThan(0)
     expect(sample(18.2).y).toBeGreaterThan(0)
     expect(sample(0).w).toBeGreaterThan(0)
@@ -36,7 +36,8 @@ it('selects optics from live sunlight, air, cloud layers and celestial phase in 
 
     applyPlanet('desert', 4, { timeOfDay: 6.5 })
     params.applySnapshot({ 'sky.atmoOptics': 1, 'sky.lobbyCelestial': 0, 'sun.dayLength': 0, 'sun.spatialScale': 0,
-      'post.cloudLook': 2, 'post.clouds': 1, 'post.cloudCirrus': 1, 'weather.cloudCoverage': 0.4, 'weather.cloudDensity': 0.4 })
+      'post.cloudLook': 2, 'post.clouds': 1, 'post.cloudCirrus': 1, 'weather.cloudCoverage': 0.4, 'weather.cloudDensity': 0.4,
+      'weather.sunDogFrequency': 1 })
     env.setVolumetricCloudsActive(false)
     expect(sample(6.5).z).toBe(0)
     env.setVolumetricCloudsActive(true)
