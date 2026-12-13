@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BoxGeometry, BufferAttribute, CustomBlending, Group, InstancedMesh, type InterleavedBufferAttribute, type Line2NodeMaterial, type Material, Matrix4, Mesh, MeshBasicNodeMaterial, OneFactor, SphereGeometry } from 'three/webgpu'
+import { BoxGeometry, BufferAttribute, CustomBlending, DoubleSide, GLSLNodeBuilder, Group, InstancedMesh, type InterleavedBufferAttribute, type Line2NodeMaterial, type Material, Matrix4, Mesh, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, OneFactor, SphereGeometry, WGSLNodeBuilder } from 'three/webgpu'
 import { vec4 } from 'three/tsl'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { params } from '../../shared/params'
 import { DEPTH_ORDER, FADE_ORDER, HALO_ORDER, HALO_WIDTH, RideVehicleLook, RideVisibilityPreference, WIRE_ORDER, WIRE_WIDTH, featureEdges, markRideInterior, rideCentreClear, rideEdgeClear, rideVehicleVisibility, rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
@@ -455,5 +456,81 @@ describe('ride vehicle visibility (issue 653)', () => {
     })
     expect(tankTrimMarked).toBe(true)
     tank.dispose()
+  })
+
+  it('uses lightweight shared ride-depth materials and matches source shadow flags on warm copies (#151)', () => {
+    const pbrA = new MeshPhysicalNodeMaterial({ color: 0x336699, clearcoat: 1 })
+    const pbrB = new MeshStandardNodeMaterial({ color: 0x993333, roughness: 0.4 })
+    const geoA = new BoxGeometry().toNonIndexed()
+    const geoB = new BoxGeometry().toNonIndexed()
+    const idsA = new Float32Array(geoA.attributes.position.count).fill(0)
+    const idsB = new Float32Array(geoB.attributes.position.count).fill(2)
+    geoA.setAttribute('surfaceId', new BufferAttribute(idsA, 1))
+    geoB.setAttribute('surfaceId', new BufferAttribute(idsB, 1))
+    geoA.userData.rideInteriorSurfaces = new Set([1])
+    geoB.userData.rideInteriorSurfaces = new Set([2, 4])
+
+    const meshA = new Mesh(geoA, pbrA)
+    const meshB = new Mesh(geoB, pbrB)
+    const meshPlain = new Mesh(new BoxGeometry(), pbrB)
+    meshA.castShadow = true; meshA.receiveShadow = true
+    meshB.castShadow = false; meshB.receiveShadow = true
+    meshPlain.castShadow = true; meshPlain.receiveShadow = false
+    const object = new Group().add(meshA, meshB, meshPlain)
+    const look = new RideVehicleLook()
+    look.select({ object, colors: { accent: 0x9bcaff, body: 0x112231 } })
+    try {
+      const precompiled = [...look.precompileMeshes()]
+      const depthOf = (m: Mesh) => m.children.find(o => (o as Mesh).material && ((o as Mesh).material as Material).colorWrite === false) as Mesh
+      const warmOf = (m: Mesh) => m.children.find(o => (o as Mesh).material && ((o as Mesh).material as Material).colorWrite !== false) as Mesh
+
+      // Warm copy preserves source castShadow/receiveShadow before drawParked runs.
+      expect(warmOf(meshA).castShadow).toBe(true)
+      expect(warmOf(meshA).receiveShadow).toBe(true)
+      expect(warmOf(meshB).castShadow).toBe(false)
+      expect(warmOf(meshB).receiveShadow).toBe(true)
+      expect(warmOf(meshPlain).castShadow).toBe(true)
+      expect(warmOf(meshPlain).receiveShadow).toBe(false)
+      expect(precompiled.length).toBeGreaterThan(0)
+
+      // Different PBR materials and interior sets share lightweight MeshBasicNodeMaterial ride-depth shaders.
+      const depthA = depthOf(meshA)
+      const depthB = depthOf(meshB)
+      const depthPlain = depthOf(meshPlain)
+      expect(depthA.material).toBeInstanceOf(MeshBasicNodeMaterial)
+      expect(depthA.material).toBe(depthB.material)
+      expect((depthA.material as Material).name).toBe('ride-depth-interior')
+      expect(depthA.userData.rideInteriorMask).toBe(1 << 1)
+      expect(depthB.userData.rideInteriorMask).toBe((1 << 2) | (1 << 4))
+      expect(depthPlain.material).toBeInstanceOf(MeshBasicNodeMaterial)
+      expect((depthPlain.material as Material).name).toBe('ride-depth')
+
+      for (const [lang, Builder] of [['wgsl', WGSLNodeBuilder], ['glsl', GLSLNodeBuilder]] as const) {
+        for (const d of [depthA, depthPlain]) {
+          const st = buildStages(d, Builder)
+          expect(shaderScopeErrors(st.vertex, st.fragment, lang), `${(d.material as Material).name} (${lang})`).toEqual([])
+        }
+      }
+      // Verify ride-depth WGSL is genuinely lightweight (not a cloned 70 KB PBR shader).
+      const plainWgsl = buildStages(depthPlain, WGSLNodeBuilder)
+      expect(plainWgsl.fragment.length).toBeLessThan(8_000)
+
+      // DoubleSide gets its own cached depth material.
+      const dsMat = new MeshStandardNodeMaterial({ side: DoubleSide })
+      const dsMesh = new Mesh(new BoxGeometry(), dsMat)
+      object.add(dsMesh)
+      look.apply(75)
+      expect(depthOf(dsMesh).material).not.toBe(depthPlain.material)
+      expect((depthOf(dsMesh).material as Material).side).toBe(DoubleSide)
+      dsMesh.geometry.dispose()
+      dsMat.dispose()
+    } finally {
+      look.dispose()
+      geoA.dispose()
+      geoB.dispose()
+      meshPlain.geometry.dispose()
+      pbrA.dispose()
+      pbrB.dispose()
+    }
   })
 })
