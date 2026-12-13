@@ -111,8 +111,6 @@ const fireAt=new T.Vector3(),fireOut=new T.Vector3(),fireForward=new T.Vector3()
 const coneOrigin=new T.Vector3(),coneAxis=new T.Vector3(),coneQuat=new T.Quaternion()
 const wp=new T.Vector3(),at=new T.Vector3(),tip=new T.Vector3(),rawVelocity=new T.Vector3(),toCamera=new T.Vector3(),inverse=new T.Quaternion(),trailColor=new T.Color()
 const DEFAULT_HIT_NORMAL=new T.Vector3(0,1,0)
-/** terra.jet hover thrusters, local x and z. */
-const HOVER_THRUSTERS:readonly (readonly [number,number])[]=[[-1.544781,1.170159],[0,-1.735762],[1.455346,1.153567]]
 
 class EffectWorld implements System {
   readonly vehicles=new Map<Vehicle,VehicleEffects>()
@@ -1069,23 +1067,17 @@ class VehicleEffects {
         const amount=this.dustAt(at,groundDust)
         if(w.noise()<Math.min(1,amount)){velocity.set(Math.cos(a)*strength*3,.5,Math.sin(a)*strength*3);w.dust.emit(at,velocity,1,.3+strength,2,groundDust)}}
     }
-    if((v.kind==='jet'||v.kind==='hovercraft')&&p.y>=liquid){
-      const jet=v.kind==='jet',hover=jet&&!v.input.special,rate=100*rateScale
+    // Hovercraft stern duct exhaust (issue 658 deleted the jet's legacy w.energy puffs; JetPlume draws jet thrust).
+    if(v.kind==='hovercraft'&&p.y>=liquid){
+      const rate=100*rateScale
       if(this.exhaustTimer>=1/rate){
         const count=Math.min(12,Math.floor(this.exhaustTimer*rate));this.exhaustTimer=0
-        if(!hover)for(let i=0;i<count;i++){
-          // terra.jet main: life .3,size1,speed10; Hovercraft: .3,.8,7.
-          // Hovercraft: the centre of the duct lip on the generated body.
-          this.point(0,jet?0:.395,jet?2.971839:2,at)
+        for(let i=0;i<count;i++){
+          // Hovercraft: the centre of the duct lip on the generated body (life .3, size .8, speed 7).
+          this.point(0,.395,2,at)
           const throttle=Math.max(.05,this.throttle)
-          velocity.set(0,0,(jet?10:7)*throttle).applyQuaternion(this.q).add(rawVelocity)
-          w.energy.emit(at,velocity,.3,(jet?1:.8)*Math.max(.2,throttle),-.95,this.color)
-        }
-        // Indexed, not `for (const [x, z] of ...)`: no iterator or destructuring per thruster per frame.
-        if(hover&&v.wheelsGrounded===0&&this.throttle>.01)for(let k=0;k<HOVER_THRUSTERS.length;k++){const x=HOVER_THRUSTERS[k][0],z=HOVER_THRUSTERS[k][1]
-          // 25/s per thruster, life1, size max(.1,throttle*.3), lateral spread .4.
-          if(w.noise()<.25){velocity.set((w.noise()-.5)*.8,-this.throttle,(w.noise()-.5)*.8).applyQuaternion(this.q).add(rawVelocity)
-            w.energy.emit(this.point(x,-1.256482,z,at),velocity,1,Math.max(.1,this.throttle*.3),2,this.color)}
+          velocity.set(0,0,7*throttle).applyQuaternion(this.q).add(rawVelocity)
+          w.energy.emit(at,velocity,.3,.8*Math.max(.2,throttle),-.95,this.color)
         }
       }
     }
