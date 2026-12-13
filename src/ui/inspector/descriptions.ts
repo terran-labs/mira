@@ -108,6 +108,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'rey.maglevFeel': 'How expressively Rey\'s energy hoverboard pitches and banks into carving, braking, Q/E edge-cuts and wakeboard pulls using the shared maglev attitude model.',
   'omega.airRoll': 'Continuous cooperative midair roll control when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling. 0 keeps legacy steer-rate precession.',
   'buggy.airRoll': 'Continuous cooperative midair roll control when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling. 0 keeps legacy 4WS roll.',
+  'buggy.roughGroundAssist': 'Holds counter-steer continuity briefly across rough-ground bump unloads, delays airborne 4WS unlock on low bump hops, and gently damps mid-air yaw spin on crests without pitch or roll auto-levelling. 0 keeps shipped production handling.',
   'cyber.airRoll': 'Continuous cooperative midair roll control on non-thruster Cyber builds when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling.',
   'audio.omegaAirWhine': 'How strongly the Omega electric motor pitch and inverter harmonic resonance spool up when free-revving wheels in midair.',
 }

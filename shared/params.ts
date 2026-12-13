@@ -300,6 +300,15 @@ export const buggyAirRoll = defineParam({
   id: 'buggy.airRoll', label: 'Airborne held roll', group: 'Buggy', scope: 'world',
   default: 0, betaDefault: 3.2, min: 0, max: 10, step: 0.2,
 })
+/**
+ * Rough-ground mid-turn bump stability (#4): holds counter-steer continuity briefly across
+ * 1-2 wheel bump unloads, delays airborne 4WS unlock on low bump hops, and gently damps
+ * mid-air yaw spin on crests without pitch/roll auto-levelling. 0 keeps production; 1 on beta.
+ */
+export const buggyRoughGroundAssist = defineParam({
+  id: 'buggy.roughGroundAssist', label: 'Rough-ground assist', group: 'Buggy', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})
 /** Airborne four-wheel steering max reach (degrees) unlocked at all speeds (#513). */
 export const buggyAirMaxSteer = defineParam({
   id: 'buggy.airMaxSteer', label: 'Airborne 4WS reach (deg)', group: 'Buggy', scope: 'world',

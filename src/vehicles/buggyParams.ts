@@ -342,6 +342,7 @@ export const buggySelfRightSpin = defineParam({
   id: 'buggy.selfRightSpin', label: 'Self-right under spin (rad/s)', group: 'Buggy', scope: 'world',
   default: 1.41, min: 0, max: 10, step: 0.01,
 })
+export { buggyRoughGroundAssist } from '../../shared/params'
 
 /**
  * Handling presets (the Handling dropdown in the Buggy settings). Each sets the same settings;

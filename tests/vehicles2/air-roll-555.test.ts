@@ -27,7 +27,7 @@ import { Omega } from '../../src/vehicles/omega/Omega'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Cyber } from '../../src/vehicles/cyber/Cyber'
 import {
-  AIR_GYRO_GRACE, AIR_GYRO_SPOOL, AIR_ROLL_RECOVERY_BOOST, airborneGyro, createAirGyroState, stepAirGyroState,
+  AIR_GYRO_GRACE, AIR_GYRO_SPOOL, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, AIR_ROLL_RECOVERY_BOOST, airborneGyro, createAirGyroState, stepAirGyroState,
 } from '../../src/vehicles/chassis/BrushDrivetrain'
 
 beforeAll(initPhysics)
@@ -205,6 +205,29 @@ describe('cooperative held midair air-roll primitive (BrushDrivetrain.airborneGy
     expect(zeroOff).toEqual(legacy)
   })
 
+  it('suppresses continuous held airRoll on low bump hops (<= AIR_ROLL_CLEARANCE_LO) and ramps cleanly to 100% by AIR_ROLL_CLEARANCE_HI (#4, #555)', () => {
+    const lowHop = airborneGyro({
+      throttle: 1, brakes: false, steerRate: 0, wheelSpin: 40,
+      airTime: 1, spool: 1, steer: 0.5, rightY: 0, upY: 1, rollRate: 0,
+      airRollStrength: 3.2, groundClearance: AIR_ROLL_CLEARANCE_LO,
+    }, 4.8, undefined, 5.2, 4.5)
+    expect(lowHop.roll).toBe(0)
+
+    const midHop = airborneGyro({
+      throttle: 1, brakes: false, steerRate: 0, wheelSpin: 40,
+      airTime: 1, spool: 1, steer: 0.5, rightY: 0, upY: 1, rollRate: 0,
+      airRollStrength: 3.2, groundClearance: (AIR_ROLL_CLEARANCE_LO + AIR_ROLL_CLEARANCE_HI) / 2,
+    }, 4.8, undefined, 5.2, 4.5)
+    const highJump = airborneGyro({
+      throttle: 1, brakes: false, steerRate: 0, wheelSpin: 40,
+      airTime: 1, spool: 1, steer: 0.5, rightY: 0, upY: 1, rollRate: 0,
+      airRollStrength: 3.2, groundClearance: AIR_ROLL_CLEARANCE_HI + 0.5,
+    }, 4.8, undefined, 5.2, 4.5)
+    expect(midHop.roll).toBeLessThan(0)
+    expect(Math.abs(midHop.roll)).toBeCloseTo(Math.abs(highJump.roll) * 0.5, 4)
+    expect(highJump.roll).toBeCloseTo(-1.6, 5)
+  })
+
   it('exposes production-safe defaults (0) and active betaDefaults on Omega, Buggy, and Cyber', () => {
     expect(omegaAirRoll.def.default).toBe(0)
     expect(omegaAirRoll.def.betaDefault).toBeGreaterThan(0)
@@ -359,5 +382,59 @@ describe('live vehicles cooperative air-roll (#555)', () => {
     step(midairInv, 60)
     expect(midairInv.airSpool).toBeGreaterThan(0.8)
     expect(bodyRollRate(midairInv)).toBeLessThan(-1.0)
+  })
+
+  it('low bump hop (< 0.8 m clearance) never rolls Buggy, Omega, or Cyber onto its side while cornering (#4, #555)', () => {
+    // Zero-gravity world holds each vehicle strictly at low bump-hop clearance (restHeight + 0.55 m < 0.85 m)
+    // while holding half-lock steer + full throttle well past AIR_GYRO_GRACE.
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const scene = new THREE.Scene()
+    const input = { state: emptyInput() }
+    const game = { world, scene, time: 0, camera: new THREE.PerspectiveCamera(), input } as unknown as Game
+    const terrain = {
+      size: 512,
+      heightAt: () => 0,
+      normalAt: (_x: number, _z: number, out: THREE.Vector3) => out.set(0, 1, 0),
+      liquidHeightAt: () => -Infinity,
+      liquidKindAt: () => 'none' as const,
+    } as unknown as Terrain
+    const step = (v: Vehicle, n: number) => {
+      for (let i = 0; i < n; i++) {
+        v.fixedUpdate(FIXED_DT)
+        world.step()
+        v.postPhysics(FIXED_DT)
+      }
+    }
+
+    omegaAirGyro.value = omegaAirGyro.def.betaDefault!
+    omegaAirRoll.value = omegaAirRoll.def.betaDefault!
+    buggyAirRoll.value = buggyAirRoll.def.betaDefault!
+    cyberAirRoll.value = cyberAirRoll.def.betaDefault!
+
+    const buggy = new MiraBuggy(game, terrain, new THREE.Vector3(0, 1.0, 0), 0)
+    buggy.isLocal = false
+    buggy.body.setTranslation({ x: 0, y: buggy.restHeight() + 0.55, z: 0 }, true)
+    buggy.input.x = 0.5; buggy.input.y = 1
+    step(buggy, 40)
+    expect(buggy.wheelsGrounded).toBe(0)
+    expect(Math.abs(rollRad(buggy))).toBeLessThan(0.05)
+
+    const omega = new Omega(game, terrain, new THREE.Vector3(20, 1.6, 0), 0, 0)
+    omega.isLocal = false
+    omega.body.setTranslation({ x: 20, y: omega.restHeight() + 0.55, z: 0 }, true)
+    omega.input.x = 0.5; omega.input.y = 1
+    step(omega, 40)
+    expect(omega.wheelsGrounded).toBe(0)
+    expect(Math.abs(rollRad(omega))).toBeLessThan(0.05)
+
+    const cyber = new Cyber(game, terrain, new THREE.Vector3(-20, 1.6, 0), 0, undefined, 1)
+    cyber.isLocal = false
+    cyber.body.setTranslation({ x: -20, y: cyber.restHeight() + 0.55, z: 0 }, true)
+    cyber.input.x = 0.5; cyber.input.y = 1
+    step(cyber, 40)
+    expect(cyber.wheelsGrounded).toBe(0)
+    expect(Math.abs(rollRad(cyber))).toBeLessThan(0.05)
+
+    buggy.dispose(); omega.dispose(); cyber.dispose(); world.free()
   })
 })
