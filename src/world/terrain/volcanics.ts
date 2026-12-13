@@ -31,7 +31,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen, SEA_ICE_FRICTION } from './seaIce'
-import { AlpineIceGround, alpineIceLine, splitWaterAtIceLine } from './alpineIce'
+import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine } from './alpineIce'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
@@ -62,7 +62,13 @@ export const WATER_RENDER_ORDER = -2
  * Added to a seated river ribbon's render order: after the lake or pool it runs onto, and still
  * before the first thing drawn over the water (a wing's tint, -1).
  */
-const RIVER_OVER_STILL = 0.5
+export const RIVER_OVER_STILL = 0.5
+/**
+ * Added to a waterfall sheet's render order (#598): after still pools (0) and seated river
+ * ribbons (0.5) so unified river water compositing `waterSceneCopy` at opacity 1 never overwrites
+ * the falling sheet, while staying before vehicle wings (-1) and mist (0).
+ */
+export const FALL_OVER_RIVER = 0.75
 
 /** The bodies each surface draws the waves of (liquidWaves.ts). */
 const SEA_BODY: LiquidBody = { kind: 'sea', liquid: 'water', frozen: false }
@@ -700,7 +706,11 @@ export class Volcanics implements System {
         // the water composites what is behind it). Still below everything drawn over the water.
         add(ribbon, this.newRiver.material, false, spacing, seated ? RIVER_OVER_STILL : 0)
         this.hasRiverMesh = true
-        for (const sheet of pieces.sheets) add(sheet, this.fallMaterial, false)
+        for (const sheet of pieces.sheets) {
+          const liquidSheet = liquidFallSheetAtIceLine(sheet, iceLine)
+          if (liquidSheet) addMesh(liquidSheet, this.fallMaterial, false, stillSpacing, FALL_OVER_RIVER)
+          if (liquidSheet !== sheet) sheet.dispose()
+        }
         drawn.push({ ...pieces, width: r.width })
       }
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
