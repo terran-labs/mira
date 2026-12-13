@@ -34,12 +34,12 @@ import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver 
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
-import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
+import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, upperDaylightLift, upperDaylightStars, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
-import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, atmoLive, upperDaylightLift, upperDaylightStars, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, sunPathPin, updateAtmoState, duskTint } from './sky/planetaryAtmo'
+import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut, writeAtmoSunLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
@@ -708,6 +708,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   let daylightStarHold = 1
   let terrainLookForSky = params.get('terrain.look')
   let atmoTable = 0
+  let atmoSunTable = 0
   const groundSky: typeof skyRadiance = (dir, sunDir, p, out) => planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
   // Day and night on the round planet (sky/terminator.ts): scratch for the light each sun height has.
   const hcKey = horizonColors(sun, P.currentSkyParams())
@@ -825,7 +826,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
   let midFlatValid = false
   let sunlightValid = false
   let cachedNightSky = 0
-  let atmoCR = NaN, atmoCH = NaN, atmoCS = NaN, atmoCScale = NaN, atmoCTR0 = NaN, atmoCTM0 = NaN, atmoCAir = NaN
+  let atmoCR = NaN, atmoCH = NaN, atmoCS = NaN, atmoCScale = NaN, atmoCTR0 = NaN, atmoCTM0 = NaN, atmoCAir = NaN, atmoCSunPath = NaN
   let hcAtmoValid = false
   let midAtmoValid = false
   let midAtmoX = NaN, midAtmoZ = NaN
@@ -942,12 +943,15 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     atmoLive.groundRadius = atmoLive.radius
     let camAirAtAltitude = 1
     if (planetary) {
-      updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value)
+      updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value, skyAtmoSunPath.value)
       if (atmo.lut.ratio !== atmoTable) { atmoTable = atmo.lut.ratio; writeAtmoLut(atmo.lut) }
+      if (atmo.sunPath > 0 && atmo.sunLut.ratio !== atmoSunTable) { atmoSunTable = atmo.sunLut.ratio; writeAtmoSunLut(atmo.sunLut) }
       const altitude = Math.max(game.camera.position.y, ATMO_MIN_ALTITUDE)
       atmoLive.radius = atmo.shape.radius
       atmoLive.height = atmo.shape.height
       atmoLive.altitude = altitude
+      atmoLive.sunPath = atmo.sunPath
+      atmoLive.sunPathPin = sunPathPin(altitude, atmo.shape, atmo.sunPath)
       // The upper air's daylight hold (issue 556): the same lift for the shader's sky as for this copy.
       const daylight = atmo.daylight ??= { strength: 0, from: 0.2, to: 0.8 }
       daylight.strength = skyUpperDaylight.value; daylight.from = skyUpperDaylightFrom.value; daylight.to = skyUpperDaylightTo.value
@@ -978,7 +982,7 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     // Aerial perspective (issue 427): the same air between the camera and the land. With the
     // planetary sky off the air's state is still brought up to date for it.
     const aerialWanted = aerialScattering.value > 0.5
-    if (aerialWanted && !planetary) updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value)
+    if (aerialWanted && !planetary) updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value, skyAtmoSunPath.value)
     updateAerialLive(atmo, sp, sun[1], game.camera.position.y, aerialWanted, aerialRayleigh.value, aerialMie.value, terminator)
 
     // Orbital Sky Phase 2 (issue 387). Shafts in the planet's air: the sky's march reads the land's
@@ -1458,10 +1462,10 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
     if (leftAir > 0) {
       const atmoSame = sunSpSame &&
         atmo.shape.radius === atmoCR && atmo.shape.height === atmoCH && atmo.steps === atmoCS &&
-        atmo.sunScale === atmoCScale && atmo.tauR[0] === atmoCTR0 && atmo.tauM[0] === atmoCTM0 && atmo.air === atmoCAir
+        atmo.sunScale === atmoCScale && atmo.tauR[0] === atmoCTR0 && atmo.tauM[0] === atmoCTM0 && atmo.air === atmoCAir && atmo.sunPath === atmoCSunPath
       if (!atmoSame) {
         atmoCR = atmo.shape.radius; atmoCH = atmo.shape.height; atmoCS = atmo.steps
-        atmoCScale = atmo.sunScale; atmoCTR0 = atmo.tauR[0]; atmoCTM0 = atmo.tauM[0]; atmoCAir = atmo.air
+        atmoCScale = atmo.sunScale; atmoCTR0 = atmo.tauR[0]; atmoCTM0 = atmo.tauM[0]; atmoCAir = atmo.air; atmoCSunPath = atmo.sunPath
         hcAtmoValid = false
         midAtmoValid = false
       }
@@ -1666,6 +1670,8 @@ export function createEnvironment(game: Game, _terrain: Terrain): Environment {
       atmoLive.on = 0
       atmoLive.local = 0
       atmoLive.daylightLift = 0
+      atmoLive.sunPath = 0
+      atmoLive.sunPathPin = 0
       aerialLive.on = 0
       terminatorLive.on = 0
       localSolarHour.value = Number.NaN

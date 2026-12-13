@@ -185,6 +185,17 @@ export const skyPlanetaryAtmo = defineParam<number>({
   group: 'Sky', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 /**
+ * Issue 649. Earth-like optical air path for sunlight in the planetary atmosphere: a 770 m planet
+ * with a 120 m scale height crosses only about 3 zenith columns at the horizon against Earth's 38,
+ * so a low sunrise barely reddens. 0 (production default) uses the drawn planet's own shell;
+ * 1 uses Earth's radius-to-air ratio for sunlight transmittance while keeping the small planet's
+ * geometry, horizon dip, view transmittance and day-night line intact.
+ */
+export const skyAtmoSunPath = defineParam<number>({
+  id: 'sky.atmoSunPath', label: 'Planetary sky: Earth-like sunrise air path (preview)',
+  group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1.5, step: 0.05,
+})
+/**
  * Issue 556. The day sky stays blue for a flight over the cloud deck (planetaryAtmo.upperDaylightLift):
  * thin sight lines are lit as if the camera were no higher than `sky.upperDaylightFrom` of the air's
  * height, and let go to the black of space between `sky.upperDaylightTo` of it and its top. 0 is the

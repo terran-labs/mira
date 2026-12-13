@@ -32,7 +32,7 @@ import { Vector3, Vector4 } from 'three/webgpu'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import {
   ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_MIN_ALTITUDE, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE,
-  atmoSunlight, duskTint, localSunlight, sampleAtmoLut, type AtmoState,
+  atmoSunlight, duskTint, localSunlight, sampleAtmoSunLut, type AtmoState,
 } from './planetaryAtmo'
 import { SKY_FLOOR, diffuseSkyLevel, lowSunGrade, nightTint, type RGB, type SkyParams } from './skyMath'
 
@@ -104,7 +104,7 @@ export function updateAerialLive(a: AtmoState, p: SkyParams, sunY: number, altit
   out.invHr = 1 / (a.shape.height * RAYLEIGH_SCALE_SHARE)
   out.g = a.g
   out.share = kR
-  const col = sampleAtmoLut(a.lut, 0, sunY, _col)
+  const col = sampleAtmoSunLut(a, 0, sunY, _col)
   out.sunColR = col[0]; out.sunColM = col[1]
   const sunlight = terminator ? localSunlight(sunY) : atmoSunlight(sunY, a.shape, out.altitude)
   out.sunScale = a.sunScale * sunlight * Math.sqrt(sunlight)

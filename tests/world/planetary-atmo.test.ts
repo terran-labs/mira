@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
-import { skyPlanetaryAtmo, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightTo } from '../../shared/previewParams'
+import { skyAtmoSunPath, skyPlanetaryAtmo, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightTo } from '../../shared/previewParams'
 import { curveOffset, curveParam, curveRadius, updateCurve } from '../../src/world/curve'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import {
-  ATMO_COLUMN_MAX, ATMO_LUT_SIZE, atmoLive, atmoMarch, atmoSunlight, atmoRadius, buildAtmoLut, createAtmoState, horizonDip, limbSine,
-  orbitFar, planetarySkyRadiance, sampleAtmoLut, updateAtmoState, upperDaylightGain, upperDaylightLift, upperDaylightStars, airAt, FLAT_WORLD_RADIUS,
+  ATMO_COLUMN_MAX, ATMO_LUT_SIZE, EARTH_ATMO_RATIO, atmoLive, atmoMarch, atmoSunlight, atmoRadius, buildAtmoLut, createAtmoState, horizonDip, limbSine,
+  orbitFar, planetarySkyRadiance, sampleAtmoLut, sampleAtmoSunLut, sunPathPin, sunPathRatio, updateAtmoState, upperDaylightGain, upperDaylightLift, upperDaylightStars, airAt, FLAT_WORLD_RADIUS,
 } from '../../src/world/sky/planetaryAtmo'
 import { horizonColors, luminance, skyRadiance, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
@@ -251,6 +251,102 @@ describe('the planet\'s edge', () => {
     updateAtmoState(p.atmo, p.sky, FLAT_WORLD_RADIUS, 720, 1, 8)
     expect(lum(p, [0, 1, 0], 2)).toBeGreaterThan(0.1)
     expect(Number.isFinite(lum(p, [1, 0, 0], 2))).toBe(true)
+  })
+})
+
+describe('Earth-like sun optical path (issue 649)', () => {
+  const withSunPath = (planet: string, sunPath: number) => {
+    applyPlanet(planet, 1)
+    const sky = { ...currentSkyParams(), rayleighColor: [...currentSkyParams().rayleighColor] as [number, number, number] }
+    return { sky, atmo: updateAtmoState(createAtmoState(), sky, R, skyAtmoHeight.value, skyAtmoDensity.value, 8, sunPath) }
+  }
+
+  it('has production default 0 with exact zero change to rays, tables and radiance', () => {
+    expect(skyAtmoSunPath.def.default).toBe(0)
+    expect(skyAtmoSunPath.def.betaDefault).toBeGreaterThan(0)
+    const shape = { radius: R, height: 720 }
+    expect(sunPathRatio(shape, 0)).toBe(R / 720)
+    for (const altitude of [0, 30, 360, 720, 1500]) expect(sunPathPin(altitude, shape, 0)).toBe(0)
+
+    const base = atmoFor('archipelago')
+    const zero = withSunPath('archipelago', 0)
+    expect(zero.atmo.sunScale).toBe(base.atmo.sunScale)
+    expect(sampleAtmoSunLut(zero.atmo, 0, 0.035)).toEqual(sampleAtmoLut(base.atmo.lut, 0, 0.035))
+
+    const suns: Vec3[] = [SUN, [Math.cos(2 * Math.PI / 180), Math.sin(2 * Math.PI / 180), 0], [0.8, -0.6, 0]]
+    const dirs: Vec3[] = [[0, 1, 0], [Math.cos(15 * Math.PI / 180), Math.sin(15 * Math.PI / 180), 0], [-0.7, 0.7, 0], [0.8, -0.6, 0]]
+    for (const altitude of [2, 100, 500, 1500]) for (const sun of suns) for (const dir of dirs) {
+      expect(atmoMarch(dir, sun, altitude, zero.atmo)).toEqual(atmoMarch(dir, sun, altitude, base.atmo))
+      expect(planetarySkyRadiance(dir, sun, altitude, zero.atmo, zero.sky)).toEqual(planetarySkyRadiance(dir, sun, altitude, base.atmo, base.sky))
+    }
+  })
+
+  it('reddens grazing sunrise rays while keeping small-planet geometry, view transmittance and midday intact', () => {
+    const off = withSunPath('archipelago', 0)
+    const half = withSunPath('archipelago', 0.5)
+    const earth = withSunPath('archipelago', 1)
+    expect(sunPathRatio(earth.atmo.shape, 1)).toBeCloseTo(EARTH_ATMO_RATIO, 6)
+
+    // A 2 degree sunrise, looking 15 degrees up toward the sun (the #649 reference pose).
+    const sun2: Vec3 = [Math.cos(2 * Math.PI / 180), Math.sin(2 * Math.PI / 180), 0]
+    const dir15: Vec3 = [Math.cos(15 * Math.PI / 180), Math.sin(15 * Math.PI / 180), 0]
+
+    // Grazing optical depth toward the low sun is much deeper than on the 770 m shell.
+    const colOff = sampleAtmoSunLut(off.atmo, 0, sun2[1])
+    const colEarth = sampleAtmoSunLut(earth.atmo, 0, sun2[1])
+    expect(colEarth[0]).toBeGreaterThan(colOff[0] * 3)
+
+    // Stronger reddening (higher R/B) at ground, 30 m and 100 m, increasing monotonically with sunPath.
+    const dir6: Vec3 = [Math.cos(6 * Math.PI / 180), Math.sin(6 * Math.PI / 180), 0]
+    for (const altitude of [2, 30, 100]) {
+      const c0 = planetarySkyRadiance(dir15, sun2, altitude, off.atmo, off.sky)
+      const cHalf = planetarySkyRadiance(dir15, sun2, altitude, half.atmo, half.sky)
+      const c1 = planetarySkyRadiance(dir15, sun2, altitude, earth.atmo, earth.sky)
+      const rb0 = c0[0] / Math.max(c0[2], 1e-9)
+      const rbHalf = cHalf[0] / Math.max(cHalf[2], 1e-9)
+      const rb1 = c1[0] / Math.max(c1[2], 1e-9)
+      expect(rbHalf, `${altitude} m half`).toBeGreaterThan(rb0)
+      expect(rb1, `${altitude} m full`).toBeGreaterThan(rbHalf)
+      // Near the sunrise horizon red overtakes blue once the Earth-like sun optical path is on.
+      const horizonWarm = planetarySkyRadiance(dir6, sun2, altitude, earth.atmo, earth.sky)
+      expect(horizonWarm[0], `${altitude} m 6 deg horizon R > B`).toBeGreaterThan(horizonWarm[2])
+    }
+
+    // Small-planet view geometry, horizon dip and view transmittance stay identical.
+    for (const altitude of [30, 511]) {
+      const dip = horizonDip(R, altitude)
+      for (const e of [15 * Math.PI / 180, -dip + 0.002, -dip - 0.002]) {
+        const dir: Vec3 = [Math.cos(e), Math.sin(e), 0]
+        const rOff = atmoMarch(dir, sun2, altitude, off.atmo)
+        const rEarth = atmoMarch(dir, sun2, altitude, earth.atmo)
+        expect(rEarth.ground).toBe(rOff.ground)
+        expect(rEarth.column).toBeCloseTo(rOff.column, 9)
+        expect(rEarth.through[0]).toBeCloseTo(rOff.through[0], 9)
+        expect(rEarth.through[1]).toBeCloseTo(rOff.through[1], 9)
+        expect(rEarth.through[2]).toBeCloseTo(rOff.through[2], 9)
+      }
+    }
+
+    // Midday overhead brightness stays calibrated; pin eases smoothly to 0 in orbit; all values finite.
+    expect(lum(earth, [0, 1, 0], 2, SUN)).toBeCloseTo(lum(off, [0, 1, 0], 2, SUN), 2)
+    expect(sunPathPin(30, earth.atmo.shape, 1)).toBeGreaterThan(0.95)
+    expect(sunPathPin(earth.atmo.shape.height, earth.atmo.shape, 1)).toBe(0)
+    expect(sunPathPin(1500, earth.atmo.shape, 1)).toBe(0)
+    let lastPin = sunPathPin(0, earth.atmo.shape, 1)
+    for (let h = 10; h <= 900; h += 10) {
+      const now = sunPathPin(h, earth.atmo.shape, 1)
+      expect(now).toBeLessThanOrEqual(lastPin + 1e-9)
+      expect(Math.abs(now - lastPin)).toBeLessThan(0.08)
+      lastPin = now
+    }
+    for (const planet of PLANETS) {
+      const p = withSunPath(planet.id, 1)
+      for (const altitude of [2, 100, 500, 1500]) for (const sunY of [1, 0.035, 0, -0.1]) {
+        const sun: Vec3 = [Math.sqrt(1 - sunY * sunY), sunY, 0]
+        const c = planetarySkyRadiance(dir15, sun, altitude, p.atmo, p.sky)
+        for (const v of c) { expect(Number.isFinite(v), `${planet.id} ${altitude} ${sunY}`).toBe(true); expect(v).toBeGreaterThanOrEqual(0) }
+      }
+    }
   })
 })
 

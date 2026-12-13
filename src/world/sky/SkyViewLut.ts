@@ -67,7 +67,7 @@ type N = any
 
 const TWO_PI = Math.PI * 2
 const INV_TWO_PI = 1 / TWO_PI
-const STATE_FLOATS = 32
+const STATE_FLOATS = 34
 
 let _rendererState: unknown
 
@@ -245,6 +245,8 @@ export class SkyViewLut {
     s[29] = d.on > 0 ? d.broad[2] + d.forward[2] + d.ext[2] : 0
     s[30] = d.on > 0 ? d.broadG : 0
     s[31] = d.on > 0 ? d.forwardG : 0
+    s[32] = atmoLive.sunPath
+    s[33] = atmoLive.sunPathPin
 
     if (this.valid) {
       let same = true

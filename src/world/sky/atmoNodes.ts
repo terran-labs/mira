@@ -7,10 +7,10 @@
  * an object-group uniform stayed frozen at its first upload in r187. With the gate off
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
-import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector3, Vector4 } from 'three/webgpu'
+import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import { Break, Fn, If, Loop, abs, acos, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
-import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, LOCAL_SUN, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, atmoLive, type AtmoLut } from './planetaryAtmo'
+import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, LOCAL_SUN, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, SUN_PATH_ALT_COMPRESS, atmoLive, type AtmoLut } from './planetaryAtmo'
 import { lightSpreadU, spreadUp } from './terminatorNodes'
 import { CUTOFF_ANGLE } from './skyMath'
 import { terrainShadeCeiling } from '../weather/terrainShade'
@@ -21,6 +21,7 @@ const shapeValue = new Vector4(), lightValue = new Vector4(), extraValue = new V
 const derivedValue = new Vector4(), derived2Value = new Vector4(), derived3Value = new Vector4()
 const tauRValue = new Vector3(), tauMValue = new Vector3(), groundValue = new Vector3(), floorValue = new Vector4()
 const dustAValue = new Vector4(), dustBValue = new Vector4(), dustCValue = new Vector4(), dustDValue = new Vector4()
+const sunPathValue = new Vector2()
 const liveU = <T,>(value: T, read: () => T): N => (uniform(value as never) as N).setGroup(renderGroup).onRenderUpdate(read)
 
 const LUT_SCALE = (ATMO_LUT_SIZE - 1) / ATMO_LUT_SIZE
@@ -96,6 +97,8 @@ export const atmoU = {
     const g = atmoLive.on > 0 && atmoLive.groundRadius > 0 ? atmoLive.groundRadius : atmoLive.radius
     return floorValue.set(g, g < atmoLive.radius ? 1 : 0, 1 / Math.max(1e-6, g), 0)
   }),
+  /** (sky.atmoSunPath > 0 gate, sunPathPin for the camera now) (issue 649). */
+  sunPath: liveU(sunPathValue, () => sunPathValue.set(atmoLive.sunPath > 0 ? 1 : 0, atmoLive.sunPathPin)),
 }
 /** 1 while each step of a sky ray takes its own share of the sun (planetaryAtmo's `local`, sky.orbitalTerminator). */
 const localU: N = liveU(0, () => atmoLive.local)
@@ -113,6 +116,15 @@ lutTexture.wrapS = lutTexture.wrapT = ClampToEdgeWrapping
 lutTexture.generateMipmaps = false
 lutTexture.needsUpdate = true
 const lutNode: N = texture(lutTexture)
+// Issue 649 (sky.atmoSunPath): Earth-like sun optical depth table; sampled only when sky.atmoSunPath > 0.
+const sunLutData = new Uint16Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4)
+const sunLutTexture = new DataTexture(sunLutData, ATMO_LUT_SIZE, ATMO_LUT_SIZE, RGBAFormat, HalfFloatType)
+sunLutTexture.name = 'Atmosphere sun optical depth'
+sunLutTexture.magFilter = sunLutTexture.minFilter = LinearFilter
+sunLutTexture.wrapS = sunLutTexture.wrapT = ClampToEdgeWrapping
+sunLutTexture.generateMipmaps = false
+sunLutTexture.needsUpdate = true
+const sunLutNode: N = texture(sunLutTexture)
 
 // Shafts in the planet's air (issue 387, sky.limbShafts). Each step of a sky ray asks whether
 // the sun reaches it: the land's shadow stands over it (the terrain shade, weather/terrainShade.ts)
@@ -211,6 +223,17 @@ export function writeAtmoLut(lut: AtmoLut): void {
     lutData[i] = v === 0 ? 0 : (v === 1 ? 0x3c00 : toHalfFloat(v))
   }
   lutTexture.needsUpdate = true
+  atmoLutVersion++
+}
+
+/** Copy the Earth-like sun optical depth table to the GPU's (issue 649). A texture upload, never a shader build. */
+export function writeAtmoSunLut(lut: AtmoLut): void {
+  const src = lut.data, toHalfFloat = DataUtils.toHalfFloat
+  for (let i = 0; i < sunLutData.length; i++) {
+    const v = src[i]
+    sunLutData[i] = v === 0 ? 0 : (v === 1 ? 0x3c00 : toHalfFloat(v))
+  }
+  sunLutTexture.needsUpdate = true
   atmoLutVersion++
 }
 
@@ -348,6 +371,9 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const shaftInvSunY = includeLimbShafts ? float(1.0).div(max(sunDir.y, 0.03)).toVar() as N : null
       const shaftDirR = includeLimbShafts ? select(dirFlat.greaterThan(1e-5), direction.xz.mul(R.div(max(dirFlat, 1e-5))), vec2(0.0)).toVar() as N : null
       const shaftActiveTop = includeLimbShafts ? select(shaftCloudOn, max(shaftLandLimit, shade2U.z), shaftLandLimit).min(shade2U.x).toVar() as N : null
+      const sunPathOn = (atmoU.sunPath.x as N).greaterThan(0.5)
+      const sunPathPinU = atmoU.sunPath.y as N
+      const sunPathAltScale = float(1.0).sub(sunPathPinU.mul(SUN_PATH_ALT_COMPRESS)).toVar() as N
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
       const t = t0.add(ds.mul(0.5)).toVar() as N
@@ -367,10 +393,24 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
         const dM = eM.mul(dsOverHm).toVar() as N
         // Uniform guard skips 8-12 LUT fetches + vec3 exp() per sky pixel on deep-night frames (sunScale == 0).
         If(hasSunLight, () => {
-          const sunCos = sunDot.mul(invPr)
-          const lutU = clamp(h.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
-          const lutV = clamp(sunCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
-          const toSun = lutNode.sample(vec2(lutU, lutV)).level(float(0)).toVar() as N
+          const sunCos = sunDot.mul(invPr).toVar() as N
+          const lutU = clamp(h.mul(hLutScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL).toVar() as N
+          const lutV = clamp(sunCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL).toVar() as N
+          // Issue 649 (sky.atmoSunPath): Earth-like sun optical path while keeping the small planet's
+          // view geometry, horizon and terminator. Uniform branch: off on production default.
+          const toSun = vec4(0.0).toVar() as N
+          If(sunPathOn, () => {
+            const pathU = clamp(h.mul(hLutScale).mul(sunPathAltScale).add(LUT_HALF_TEXEL), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+            const pathCos = mix(sunCos, sunDir.y, sunPathPinU)
+            const pathV = clamp(pathCos.mul(LUT_SUN_SCALE).add(0.5), LUT_HALF_TEXEL, LUT_MAX_TEXEL)
+            toSun.assign(sunLutNode.sample(vec2(pathU, pathV)).level(float(0)))
+            // Keep stepLocal on the small planet's own sunCos when terminator spread is off.
+            If(localU.greaterThan(0.5).and(lightSpreadU.greaterThanEqual(0.9999)).and(sunPathPinU.greaterThan(1e-4)), () => {
+              toSun.z.assign(lutNode.sample(vec2(lutU, lutV)).level(float(0)).z)
+            })
+          }).Else(() => {
+            toSun.assign(lutNode.sample(vec2(lutU, lutV)).level(float(0)))
+          })
           // The table's third channel is the sun's strength over the step's own ground: 1 with the gate off.
           // On night-side orbital steps (stepSun == 0), skip the vec3 exp() and scattering accumulation.
           // Issue 640: with the light spread (sky.terminatorScale) the step's own
