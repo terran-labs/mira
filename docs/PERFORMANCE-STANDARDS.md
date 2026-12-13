@@ -232,6 +232,8 @@ When the governor sheds every post effect on a level that draws the cloud volume
 
 A shed of the post effects keeps the level's anti-aliasing and render scale (issue #445, 8 December 2026; `antialiasFor` in `src/fx/post/gate.ts`). They used to go with the effects: a level drawing its scene at 0.75 of the canvas through the upscaler went, on the shed meant to relieve it, to the whole canvas with no anti-aliasing, 78% more pixels shaded. A shed never shades more scene pixels than the graph it sheds from. The shed graph is the one the covered shed preset describes, so it is prepared under cover.
 
+Automatic level drops use the warmed paths on WebGPU and WebGL 2 (#408, 12 December 2026). The parked Jet Ride look is prepared in advance, and manual vehicle shading edits use the covered pipeline transition (#151, 12 December 2026).
+
 On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.ts`):
 
 - The governor never sheds resolution below a pixel ratio of 0.8 (`MOBILE_RESOLUTION_FLOOR`), and Mobile Minimal starts there. Pixel ratios are in CSS pixels: the shared axis's floor of 0.6 is about a fifth of a phone panel each way. Below the floor a phone drops a level.

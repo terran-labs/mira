@@ -231,7 +231,7 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 - The sky's cloud layer is a shell round the planet, not a plane: it curves down to the horizon and is not stretched there.
 
 **The air glows on the night side too (the owner, 12 December 2026, `#607`).** "perhaps we could just say there's still atmosphere on the dark side and it's still being... illuminated by starlight slash bounce lights off planets, etc." Seen from high up and from orbit, the planet wears one halo of air: bright on the sunlit limb, falling smoothly through dusk to a faint glow on the night limb, with no edge where one hands over to the other. The night glow has three real sources. The upper air gives off a faint light of its own (airglow, oxygen's green on an Earth-like world, leaned toward each world's own sky colour). Starlight is scattered by the air (a faint neutral blue). Light bounced from a neighbouring world or moon above that limb's horizon brightens and tints its side.
-- `sky.nightGlow` is the whole night glow's strength. Both channels default to 0 while the effect is being tuned.
+- `sky.nightGlow` is the whole night glow's strength. The calibrated preview defaults to 0.5 in beta and 0 in production (#607, 13 December 2026).
 - `sky.nightGlowHue` is the airglow's colour: -1 takes it from the world's air, 0 to 360 overrides it with a hue.
 - `sky.nightGlowPlanetshine` is how much the neighbours add.
 - `sky.orbitGlow` is the day side's glow from high up (1 as shipped).
