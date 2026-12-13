@@ -1716,7 +1716,9 @@ export class PostChain {
     let cloudCover: N = null
     const isTaau = aaMode === 1 || aaMode === 3
     const needsVelocityMrt = temporalOn && aaMode !== 3
-    const msaaOff = temporalOn || aaMode === 2
+    // Never turn 4x MSAA ON when dropping to Low ('base'): keep single-sample like Medium..Ultra
+    // TAAU so Medium -> Low shares sampleCount = 1 pipelines with zero MSAA recompile (#408).
+    const msaaOff = temporalOn || aaMode === 2 || tier === 'base'
     const scenePass = pass(scene, camera, msaaOff ? { samples: 0 } : {})
     if (isTaau && taauScale < 0.999) scenePass.setResolutionScale(taauScale)
     const velocity = needsVelocityMrt ? this.sharedVelocity : null

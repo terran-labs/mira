@@ -289,10 +289,28 @@ const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLaye
 /** A sleeping cascade keeps its shader and bindings but samples and draws no shadows. */
 class QualitySunShadow extends CSMShadowNode {
   readonly enabled = uniform(true)
+  /** Active cascade count (<= compiled `this.cascades`). Outer cascades beyond this stop rendering and never match in shader (#408). */
+  activeCascades = 0
   /** The land's own shadow joins the cascades' (weather/terrainShade.ts landSunlight, issue 357). Part of the graph. */
   land = false
   /** Cloud shadows join the cascades' only once weather.cloudShadows is enabled (omits 2D weather + 3D atlas bindings on Mobile Minimal..High). */
   clouds = false
+
+  _setLightBreaks() {
+    const active = Math.max(1, Math.min(this.cascades, this.activeCascades || this.cascades))
+    const cascades = (this as unknown as { _cascades: THREE.Vector2[] })._cascades
+    for (let i = 0; i < this.cascades; i++) {
+      if (i < active) {
+        const amount = this.breaks[i]
+        const prev = this.breaks[i - 1] || 0
+        cascades[i].set(prev, amount)
+      } else {
+        // Park unused outer cascades outside [0, +Infinity) linearDepth so neither
+        // _setupFade (margin = 0.25 -> [-1.125, -0.875]) nor _setupStandard selects them.
+        cascades[i].set(-1, -1)
+      }
+    }
+  }
 
   _init(builder: THREE.NodeBuilder) {
     ;(CSMShadowNode.prototype as unknown as { _init(b: THREE.NodeBuilder): void })._init.call(this, builder)
@@ -368,9 +386,15 @@ class QualitySunShadow extends CSMShadowNode {
     const cadenceParam = Math.round(Number(P.shadowFarCadence.value))
     const farCadence = cadenceParam > 0 ? cadenceParam : (resolvedQualityProfile() === 'mobile' ? 3 : 1)
     const lights = this.lights
+    const active = Math.max(1, Math.min(lights.length, this.activeCascades || lights.length))
     for (let i = 0; i < lights.length; i++) {
       const sh = lights[i].shadow
       if (!sh) continue
+      if (i >= active) {
+        sh.autoUpdate = false
+        sh.needsUpdate = false
+        continue
+      }
       if (flashSwitches.shadowOnce) sh.autoUpdate = n === 0
       else if (flashSwitches.shadowEvery2) sh.autoUpdate = n % 2 === 0
       else if (i === 0 || forceFar || farCadence <= 1) sh.autoUpdate = true
@@ -489,10 +513,11 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     const [levelCascades, levelSize] = table[Math.max(1, Math.round(quality))]
     // ?shadowCascades=1 and ?shadowMap= (core/flashSwitches.ts) override the level for the visit.
     const cascades = flashSwitches.shadowCascades ?? levelCascades, size = flashSwitches.shadowMap ?? levelSize
-    const setMap = (shadow: THREE.DirectionalLightShadow) => {
-      shadow.autoUpdate = enabled
-      shadow.needsUpdate = enabled
-      const side = enabled ? size : 1
+    const setMap = (shadow: THREE.DirectionalLightShadow, active = true) => {
+      const on = enabled && active
+      shadow.autoUpdate = on
+      shadow.needsUpdate = on
+      const side = on ? size : 1
       shadow.mapSize.set(side, side)
       shadow.map?.setSize(side, side)
     }
@@ -501,10 +526,17 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     // The land's and cloud deck's shadows are part of the shadow graph: the first time either turns on builds the node anew.
     const land = landInGraph()
     const clouds = cloudsInGraph()
-    if (csm && cascades === cascadeCount && csm.land === land && csm.clouds === clouds) {
+    // Latch the compiled cascade count once constructed so uncovered Auto drops (e.g. Ultra 4 -> Cinematic 3 -> High 2 -> 0)
+    // never call light.dispose() or recompile lit scene shaders (#408). Unused outer cascades skip shadow-map draws.
+    if (csm && cascades <= cascadeCount && csm.land === land && csm.clouds === clouds) {
       csm.enabled.value = enabled
+      csm.activeCascades = cascades
       csm.resetCadence()
-      for (const cascade of csm.lights) if (cascade.shadow) setMap(cascade.shadow)
+      for (let i = 0; i < csm.lights.length; i++) {
+        const sh = csm.lights[i].shadow
+        if (sh) setMap(sh, i < cascades)
+      }
+      if (csm.camera) csm.updateFrustums()
       return
     }
     // Three listens for disposal on this light to invalidate its old shadow node.
@@ -522,14 +554,16 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       // Practical split leaning hard toward logarithmic: a near cascade of about 20 m
       // gives centimetre texels around the vehicle, the last one reaches a kilometre.
       customSplitsCallback(n, near, far, breaks) {
-        for (let i = 1; i < n; i++) {
-          const log = near * (far / near) ** (i / n)
-          const lin = near + ((far - near) * i) / n
+        const active = Math.max(1, Math.min(n, csm?.activeCascades || n))
+        for (let i = 1; i < active; i++) {
+          const log = near * (far / near) ** (i / active)
+          const lin = near + ((far - near) * i) / active
           breaks.push((0.93 * log + 0.07 * lin) / far)
         }
         breaks.push(1)
       },
     })
+    csm.activeCascades = cascades
     csm.enabled.value = enabled
     csm.land = land
     csm.clouds = clouds

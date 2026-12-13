@@ -227,7 +227,10 @@ describe('buggy headlights',()=>{
   updateLights()
   headlightsEnabled.value=false;updateLights()
   expect(beams.every(beam=>beam.intensity===0)).toBe(true)
-  { const attached:T.SpotLight[]=[]; s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)attached.push(o)}); expect(attached).toHaveLength(0) }
+  expect(beams.every(beam=>beam.castShadow===false)).toBe(true)
+  // One-way session latch (#408): once attached, SpotLights stay in the scene at intensity 0
+  // so disabling headlights during gameplay/Auto drops never recompiles lit scene shaders.
+  { const attached:T.SpotLight[]=[]; s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)attached.push(o)}); expect(attached).toHaveLength(2) }
   headlightsEnabled.value=true;updateLights()
   { const attached:T.SpotLight[]=[]; s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)attached.push(o)}); expect(attached).toHaveLength(2) }
   // Both beams share the night strength, which follows the headlight setting (headlights.ts).
@@ -254,6 +257,45 @@ describe('buggy headlights',()=>{
   const s=scene(),v=stand(),dispose=attachVehicleEffects(s.game,s.terrain,v as unknown as Vehicle,{local:false})
   const beams:T.SpotLight[]=[];s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)beams.push(o)})
   expect(beams).toHaveLength(0);dispose()
+ })
+ it('latches headlights one-way per session: detached if never enabled, stays attached at intensity 0 once enabled',()=>{
+  headlightsEnabled.value=false
+  const s=scene(),v1=stand(),v2=stand()
+  s.game.scene.userData.headlightLevel=1
+  s.game.scene.add(v1.object,v2.object)
+  const spotsInScene=()=>{const out:T.SpotLight[]=[];s.game.scene.traverse(o=>{if(o instanceof T.SpotLight)out.push(o)});return out}
+  const d1=attachVehicleEffects(s.game,s.terrain,v1 as unknown as Vehicle,{local:true})
+  try{
+   // Never enabled at start: zero SpotLights attached to scene (cold-entry savings).
+   s.world().update(1);s.game.scene.updateMatrixWorld()
+   expect(spotsInScene()).toHaveLength(0)
+   // Enable once: attaches and lights up.
+   headlightsEnabled.value=true
+   s.world().update(1);s.game.scene.updateMatrixWorld()
+   const latched=spotsInScene()
+   expect(latched).toHaveLength(2)
+   expect(latched.every(b=>b.intensity>0)).toBe(true)
+   // Disable during gameplay or covered sync: stays attached with intensity 0 and castShadow false.
+   headlightsEnabled.value=false
+   s.world().update(1);s.game.scene.updateMatrixWorld()
+   expect(spotsInScene()).toHaveLength(2)
+   expect(latched.every(b=>b.intensity===0&&!b.castShadow&&b.visible)).toBe(true)
+   ;(s.world() as unknown as {prepareClimb():void}).prepareClimb()
+   s.game.scene.updateMatrixWorld()
+   expect(spotsInScene()).toHaveLength(2)
+   expect(latched.every(b=>b.intensity===0&&!b.castShadow)).toBe(true)
+   // Vehicle swap on the same session while headlights are off keeps the latched rig attached at 0.
+   const d2=attachVehicleEffects(s.game,s.terrain,v2 as unknown as Vehicle,{local:true})
+   try{
+    d1()
+    s.world().update(1);s.game.scene.updateMatrixWorld()
+    const swapped=spotsInScene()
+    expect(swapped).toHaveLength(2)
+    expect(swapped.every(b=>b.intensity===0&&!b.castShadow)).toBe(true)
+   }finally{d2()}
+   // After final disposal, teardown detaches the rig cleanly.
+   expect(spotsInScene()).toHaveLength(0)
+  }finally{d1()}
  })
 })
 /** Drive a stand-in buggy 40 m along +X from x=180, shifting it back a tile at x=204 if asked. */

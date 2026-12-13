@@ -212,6 +212,32 @@ describe('covered post graphs', () => {
     }
   })
 
+  it('keeps Low (base tier) single-sample (samples = 0) even when renderer has antialias/MSAA enabled (#408)', () => {
+    const renderer = new THREE.WebGPURenderer({ antialias: true, canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    expect(renderer.samples).toBe(4)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const chain = new LivePostChain({ quality: { postTier: 'base' } }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const saved = [P.postOn.value, P.postTemporal.value, P.postAAMode.value] as const
+    try {
+      params.set(P.postOn.def.id, true)
+      params.set(P.postTemporal.def.id, false)
+      params.set(P.postAAMode.def.id, 0)
+      chain.render(renderer, scene, camera)
+      expect(chain['built']!.tier).toBe('base')
+      expect(chain['built']!.scenePass.options.samples).toBe(0)
+      expect(chain['built']!.scenePass.renderTarget.samples).toBe(0)
+      expect(chain.sceneSamples()).toBe(0)
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      params.set(P.postOn.def.id, saved[0])
+      params.set(P.postTemporal.def.id, saved[1])
+      params.set(P.postAAMode.def.id, saved[2])
+    }
+  })
+
   it('draws both underwater focus passes under the veil even when the camera is dry', () => {
     const previous = P.postUnderwaterFocus.value
     const chain = new LivePostChain({ quality: { postTier: 'lite' } }, { sunDirection: new THREE.Vector3(0, 1, 0) })

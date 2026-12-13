@@ -1983,6 +1983,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   const tiers: (Map<T.Mesh, T.Material> | undefined)[] = []
   const built = new Set<T.Material>()
   const plainCanopies = new Map<T.Mesh, T.Material>()
+  const plainCanopyTaken = new Set<T.Material>()
   let current = -1, far = false, remote = false, distance = 0
   /** Whether a detail callback has given this model its distance yet, and whether it has a vehicle to give one. */
   let placed = false
@@ -2198,13 +2199,35 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         if (role === 'glass' && !paintCanopy.value) { e.mesh.material = tiers[0]!.get(e.mesh)!; continue }
         let canopy = plainCanopies.get(e.mesh)
         if (!canopy) {
-          const tint = fadeGlowWithWater(new T.MeshBasicNodeMaterial({ transparent: true, opacity: .08, depthWrite: false, side: T.DoubleSide, fog: false }), 'alpha')
-          tint.name = `${e.source.name || 'canopy'} plain force field`
-          tint.color = accent ?? e.source.color
-          tint.forceSinglePass = true
-          // Split at the waterline per pixel (issue 507), as the other tiers' canopies are.
-          if (splitParts.has(e.mesh)) weighWaterHalf(tint)
-          canopy = tint; plainCanopies.set(e.mesh, canopy); built.add(canopy)
+          // Pool plain force-field canopies across vehicles and read accent/source color per object
+          // so tier 0 never compiles a fresh canopy material per vehicle (#408).
+          const split = splitParts.has(e.mesh)
+          const key = `plain-canopy|${split ? 'split' : 'plain'}`
+          const found = pool.get(key)
+          if (found) {
+            canopy = found.material
+            if (!plainCanopyTaken.has(canopy)) {
+              plainCanopyTaken.add(canopy)
+              found.users++
+              showroomShare.users++
+              showroomShare.reused++
+            }
+          } else {
+            const tint = fadeGlowWithWater(new T.MeshBasicNodeMaterial({ transparent: true, opacity: .08, depthWrite: false, side: T.DoubleSide, fog: false }), 'alpha')
+            tint.name = 'plain force field'
+            tint.colorNode = accentOf(e.source, accent)
+            tint.forceSinglePass = true
+            // Split at the waterline per pixel (issue 507), as the other tiers' canopies are.
+            if (split) weighWaterHalf(tint)
+            tint.userData.sharedShowroom = true
+            pool.set(key, { material: tint, users: 1 })
+            pooled.set(tint, key)
+            plainCanopyTaken.add(tint)
+            showroomShare.alive++
+            showroomShare.users++
+            canopy = tint
+          }
+          plainCanopies.set(e.mesh, canopy); built.add(canopy)
         }
         e.mesh.material = canopy
       }
@@ -2373,6 +2396,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     for (let tier = 1; tier < tiers.length; tier++) { drop(tiers[tier]); tiers[tier] = undefined }
     // Release this tier’s pooled packed materials before the owner releases its meshes.
     for (const m of new Set(tiers[0]?.values() ?? [])) if (releaseShared(m) || m.userData?.persistentPalette) built.delete(m)
+    for (const m of plainCanopyTaken) { built.delete(m); releaseShared(m) }
+    plainCanopyTaken.clear(); plainCanopies.clear()
     const live = new Set<T.Material>()
     root.traverse(o => { if (o instanceof T.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) live.add(m) })
     // The owner releases whatever is still attached; drop the tiers that are not.

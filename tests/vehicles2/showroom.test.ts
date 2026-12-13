@@ -457,6 +457,33 @@ describe('showroom vehicle shading',()=>{
   dispose()
  })
 
+ it('pools plain force-field canopies at tier 0 across vehicles while preserving each vehicle accent (#408)',()=>{
+  params.set(vehicleShading.def.id,0)
+  params.set(paintCanopy.def.id,true)
+  const make=(accentHex:number)=>{
+   const owner=new T.Group(),root=new T.Group();owner.add(root)
+   const accent=new T.Color(accentHex)
+   owner.userData.vehicleColors={accent}
+   const canopy=new T.Mesh(box(),setRole(std('Cockpit',0x336699),'canopy'));root.add(canopy)
+   return {canopy,accent,dispose:applyShowroom(root,()=>{})}
+  }
+  const beforeAlive=showroomShare.alive,beforeUsers=showroomShare.users
+  const a=make(0xff0044),b=make(0x00ccff)
+  try{
+   expect(b.canopy.material).toBe(a.canopy.material)
+   const mat=a.canopy.material as unknown as T.MeshBasicNodeMaterial
+   expect(mat).toBeInstanceOf(T.MeshBasicNodeMaterial)
+   expect(mat.forceSinglePass).toBe(true)
+   expect(mat.userData.sharedShowroom).toBe(true)
+   expect(drawnFor(mat.colorNode,a.canopy)).toContain(a.accent)
+   expect(drawnFor(mat.colorNode,b.canopy)).toContain(b.accent)
+  }finally{
+   a.dispose();b.dispose()
+  }
+  expect(showroomShare.alive).toBe(beforeAlive)
+  expect(showroomShare.users).toBe(beforeUsers)
+ })
+
  it('guesses tracks from names, ahead of tyres',()=>{
   expect(roleOf(std('Tread'))).toBe('track')
   expect(roleOf(std(''),'Left track')).toBe('track')
