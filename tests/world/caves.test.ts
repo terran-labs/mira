@@ -326,6 +326,23 @@ describe('the cavity fill', () => {
     expect(w(cavern)).toEqual([...mask])
     expect(w(spring)).toEqual([...mask])
   })
+  // #644: the mouth's sky reaches the lip of the portal's rock but never the open ground.
+  it('puts the mouth sky on the mouth rock only, never the open ground', () => {
+    const { data } = world('volcanic', 3, 1)
+    const c = data.caverns![0]
+    const v = buildCavernVolume(data, c)
+    const P = v.rock.positions, local = { s: 0, t: 0 }
+    let lip = 0
+    for (let i = 0; i < v.rock.mouth.length; i++) {
+      const m = v.rock.mouth[i]
+      expect(m >= 0 && m <= 1).toBe(true)
+      if (v.rock.skin[i] >= 1) expect(m).toBe(0)
+      toLocal(c, P[i * 3] + c.centreX, P[i * 3 + 2] + c.centreZ, local)
+      if (local.s < c.portal - 8) expect(m).toBe(0)
+      if (local.s < c.portal - 3 && m > 0.05) lip++
+    }
+    expect(lip).toBeGreaterThan(0)
+  })
   // What must stay true: no bounce on anything outside the cave (in front of the portal, or the
   // hill's own skin, which is the open ground), and the floor inside does get it.
   // Production keeps the fill off: then the sun share must cost nothing, and with it on the

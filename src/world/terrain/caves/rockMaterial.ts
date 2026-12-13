@@ -93,6 +93,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // blends vertex values across each triangle, so a packed value unpacked with floor() steps into
   // contour lines wherever two corners differ. Arches carry no fill and their material never reads it.
   const fill = isArch ? float(0) : attribute('caveFill', 'float')
+  // Where the rock's sky light is the mouth's (#644); arches carry none.
+  const mouthW = isArch ? float(0) : attribute('caveMouth', 'float')
   const stone = stoneLook(p, { scale: stoneU.x, relief: stoneU.y, bedding: stoneU.z, silt: stoneU.w })
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(a0)).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
@@ -174,14 +176,15 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     })
     return out
   })(), vec3(0))
-  // The sky a cavern's rock sees (#644): past the portal (the fill ramp, 0 outside), a share of
+  // The sky a cavern's rock sees (#644): from just outside the portal on the mouth's own rock
+  // (caveMouth, 0 on open ground), a share of
   // its sky ambient takes the hue of the horizon its mouth looks at, at the ambient's own
   // luminance (mouthSky.ts says why), so the zenith's colour (violet on some worlds) gives way to
   // the mouth's and the brightness stays. Done where three reads the ambient: the hemisphere
   // light's irradiance, the sky reflection's irradiance and its radiance, before the lighting
   // model uses them. Nothing on arches; nothing with light.caveMouthSky at 0.
   if (!isArch) {
-    const w0 = fill.mul(mouthShare).clamp(0, 1)
+    const w0 = mouthW.mul(mouthShare).clamp(0, 1)
     const m = vec3(mouthSky)
     // Where no mouth colour is set (black), keep the ambient: the mix weight drops to 0.
     const mLum = m.x.mul(0.2126).add(m.y.mul(0.7152)).add(m.z.mul(0.0722))
@@ -211,11 +214,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
 /** A geometry for the cave rock material from plain arrays. `fill` is the cavity fill, 0 where absent. */
 export function caveRockGeometry(name: string, a: {
   positions: Float32Array; normals: Float32Array; volcanic: Float32Array
-  skin: Float32Array; light: Float32Array; glow: Float32Array; indices: Uint32Array; fill?: Float32Array
+  skin: Float32Array; light: Float32Array; glow: Float32Array; indices: Uint32Array; fill?: Float32Array; mouth?: Float32Array
 }): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   g.name = name
-  const { skin, light, glow, volcanic, fill } = a
+  const { skin, light, glow, volcanic, fill, mouth } = a
   const count = skin.length
   const cavernData = new Float32Array(count * 4)
   for (let i = 0, o = 0; i < count; i++, o += 4) {
@@ -227,10 +230,13 @@ export function caveRockGeometry(name: string, a: {
   // Spring caves pass no fill: zeros, so the shared pipeline reads no bounce there.
   const caveFill = new Float32Array(count)
   if (fill) for (let i = 0; i < count; i++) caveFill[i] = fill[i] < 0 ? 0 : fill[i] > 1 ? 1 : fill[i]
+  const caveMouth = new Float32Array(count)
+  if (mouth) for (let i = 0; i < count; i++) caveMouth[i] = mouth[i] < 0 ? 0 : mouth[i] > 1 ? 1 : mouth[i]
   g.setAttribute('position', new THREE.BufferAttribute(a.positions, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(a.normals, 3))
   g.setAttribute('cavernData', new THREE.BufferAttribute(cavernData, 4))
   g.setAttribute('caveFill', new THREE.BufferAttribute(caveFill, 1))
+  g.setAttribute('caveMouth', new THREE.BufferAttribute(caveMouth, 1))
   g.setIndex(new THREE.BufferAttribute(a.indices, 1))
   g.computeBoundingBox()
   g.computeBoundingSphere()

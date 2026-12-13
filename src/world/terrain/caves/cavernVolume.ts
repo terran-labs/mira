@@ -50,6 +50,11 @@ export interface CavernRockMesh {
    * turns it into sunlight bounced in through the mouth, so the deep floor stays readable when the sun cannot reach it.
    */
   fill: Float32Array
+  /**
+   * Where the rock's sky light is the mouth's (#644), 0 to 1: from 8 m in front of the portal,
+   * on the mouth's own rock only. 0 on the hill's skin (the open ground) everywhere.
+   */
+  mouth: Float32Array
   indices: Uint32Array
 }
 
@@ -195,7 +200,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   // --- Vertices of the meshed volume ---------------------------------------------------------
   const count = net.positions.length / 3
   const vPos = new Float32Array(count * 3), vNor = new Float32Array(count * 3)
-  const vVol = new Float32Array(count), vSkin = new Float32Array(count), vOcc = new Float32Array(count), vFill = new Float32Array(count)
+  const vVol = new Float32Array(count), vSkin = new Float32Array(count), vOcc = new Float32Array(count), vFill = new Float32Array(count), vMouth = new Float32Array(count)
   /** 1 for a vertex nobody can see or touch: the cavity's bottom under the driven floor, or skin under the grid. */
   const under = new Uint8Array(count)
   /** 1 for a vertex of the rock's floor inside: drawn, but not collided with (the heightfield is the floor). */
@@ -247,6 +252,9 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     // The bounce off the sunlit ground in front of the mouth is strongest at the threshold, so it
     // is full a couple of metres past the portal (#602 review), not as slowly as the darkening.
     vFill[v] = smoothstep(c.portal - 3, c.portal + 2, s) * (onFloor ? 1 : 1 - skin)
+    // The mouth's sky reaches a little further out than the fill, onto the collar's rock, so its
+    // lip takes the same colour as the rock inside; never the hill's skin (#644).
+    vMouth[v] = smoothstep(c.portal - 8, c.portal - 2, s) * (1 - skin)
     if (underFloor) under[v] = 1
     // Skin well inside the grid's cells is hidden under them: only a 1.5 m lap is kept.
     else if (hillSkin > 0.999 && coveredAt(world.x + 1.5, world.z + 1.5) && coveredAt(world.x - 1.5, world.z + 1.5)
@@ -332,7 +340,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const rock: CavernRockMesh = {
     positions: new Float32Array(rockCount * 3), normals: new Float32Array(rockCount * 3),
     volcanic: new Float32Array(rockCount), skin: new Float32Array(rockCount), occlusion: new Float32Array(rockCount),
-    fill: new Float32Array(rockCount), indices: rockPart.indices,
+    fill: new Float32Array(rockCount), mouth: new Float32Array(rockCount), indices: rockPart.indices,
   }
   for (let i = 0; i < rockCount; i++) {
     const v = rockPart.order[i], v3 = v * 3, i3 = i * 3
@@ -342,7 +350,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     rock.normals[i3] = vNor[v3]
     rock.normals[i3 + 1] = vNor[v3 + 1]
     rock.normals[i3 + 2] = vNor[v3 + 2]
-    rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.fill[i] = vFill[v]
+    rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.fill[i] = vFill[v]; rock.mouth[i] = vMouth[v]
   }
 
   // One triangle list for physics: the ground first, then the rock without its floor.

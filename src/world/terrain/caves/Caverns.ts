@@ -101,7 +101,7 @@ function groundGeometry(v: CavernVolume, useCaveRock: boolean): THREE.BufferGeom
 
 function rockGeometry(v: CavernVolume): THREE.BufferGeometry {
   return caveRockGeometry('cavern-rock', {
-    ...v.rock, light: v.rock.occlusion, glow: new Float32Array(v.rock.skin.length), fill: v.rock.fill,
+    ...v.rock, light: v.rock.occlusion, glow: new Float32Array(v.rock.skin.length), fill: v.rock.fill, mouth: v.rock.mouth,
   })
 }
 
