@@ -29,9 +29,9 @@ import {
 } from '../chassis/WheelSuspension'
 import {
   AIR_GYRO_GRACE, DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER,
-  airborneGyro, brushForce, createAirGyroState, frictionCircle, motorForce, resetAirGyroState,
+  airborneGyro, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, motorForce, resetAirGyroState,
   rollAssist, shoulderCatch, stepAirGyroState,
-  type AirGyroInput, type AirGyroOut, type RollAssistInput, type RollAssistState, type RollAssistTune,
+  type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type RollAssistInput, type RollAssistState, type RollAssistTune,
   type ShoulderContact, type ShoulderOut,
 } from '../chassis/BrushDrivetrain'
 import { LEGACY_TURN_SHARE, steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
@@ -39,7 +39,7 @@ import { finStability, reliefArm, type FinOut, type FinState, type FinTune } fro
 import { DEFAULT_THRUSTERS, ThrusterPack, type ThrusterInput, type ThrusterTune } from '../chassis/ThrusterPack'
 import {
   CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT,
-  cyberLandingRebound, cyberPower, cyberSuspensionLift, cyberThrusterAccel, cyberThrusterBoost,
+  cyberFrontBrakeBias, cyberLandingRebound, cyberPower, cyberSuspensionLift, cyberThrusterAccel, cyberThrusterBoost,
   cyberThrusterBurn, cyberThrusterRecharge, cyberThrusterSteer, cyberTireScale, cyberTopSpeed,
   type CyberConfigId,
 } from './params'
@@ -343,6 +343,7 @@ const POINT = { x: 0, y: 0, z: 0 }
 const FORCE = new THREE.Vector3()
 const TORQUE = new THREE.Vector3()
 const ARM = { x: 0, y: 0, z: 0 }
+const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 }
 const RATES: SpringRates = { spring: 0, damper: 0 }
 const STEER_LIMITS: SteerLimits = {
   steerAngle: 32, rearSteer: 10, crabAngle: 15, grip: 1.6,
@@ -807,13 +808,20 @@ export class Cyber extends Vehicle {
     const crabCmd = crabbing ? this.crabInput : 0
     this.airReach = moveToward(this.airReach, wasAirborne ? AIR_STEER_REACH : 0, dt * 6)
 
-    // Steering via shared SteeringRig.
+    const fullBrake = brakes && !this.handbrake && !this.creep
+    const serviceBrake = fullBrake && human && horizSpeed > HOLD_SPEED
+    const brakeLock = fullBrake && human && horizSpeed < CYBER_CREEP_SPEED + 1
+
+    // Steering via shared SteeringRig (with creep / stopped-on-brake full steering lock on wheeled builds; #463, #550).
     const wheelbase = build.is6x6 ? 4.4 : 3.7
-    STEER_LIMITS.steerAngle = build.maxSteerDeg
-    STEER_LIMITS.rearSteer = build.rearSteerDeg
+    const lockCapDeg = (this.creep || brakeLock) && !build.isTracks
+      ? (build.is6x6 ? Math.min(31, build.maxSteerDeg + 4) : 42)
+      : build.maxSteerDeg
+    STEER_LIMITS.steerAngle = lockCapDeg
+    STEER_LIMITS.rearSteer = (this.creep || brakeLock) && !build.isTracks ? Math.min(20, build.rearSteerDeg + 6) : build.rearSteerDeg
     STEER_LIMITS.crabAngle = build.maxSteerDeg
     STEER_LIMITS.grip = grip
-    STEER_LIMITS.floorDeg = this.creep ? build.maxSteerDeg : 3.5
+    STEER_LIMITS.floorDeg = (this.creep || brakeLock) ? lockCapDeg : 3.5
     STEER_LIMITS.airReach = this.airReach
     // On Cyber Tracks, Q/E puts all four pods in pure in-phase diagonal crab walk at full TRACK_POD_MAX_STEER_DEG.
     const trackMaxYaw = build.isTracks ? build.maxSteerDeg * (Math.PI / 180) : Infinity
@@ -837,7 +845,6 @@ export class Cyber extends Vehicle {
     SUSP_TUNE.damping = build.damping
     springRates(share, travel, Math.max(1, gravity), SUSP_TUNE, 1, RATES)
 
-    const fullBrake = brakes && !this.handbrake && !this.creep
     const freeRoll = this.thrusterMode === 'boost'
     const creepBaseTarget = this.creep ? Math.sign(rawThrottle) * CYBER_CREEP_SPEED : 0
     const creepCurvature = this.creep && this.hubZ > 1e-4
@@ -985,10 +992,21 @@ export class Cyber extends Vehicle {
         ? HANDBRAKE_GRIP + (1 - HANDBRAKE_GRIP) * (wheel.steerShare < 1 ? 0.5 : 0.35)
         : HANDBRAKE_GRIP
       const wheelGrip = rearLoose ? grip * (hbBase + (1 - hbBase) * recovery) : grip
-      const keep = frictionCircle(side, along, wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support)
-      if (keep < 1) {
-        side *= keep; along *= keep
-        this.windS[i] *= keep; this.windF[i] *= keep
+      const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z) * support
+      if (serviceBrake) {
+        const brakeShare = wheel.front ? cyberFrontBrakeBias.value : 1
+        const sideCap = wheel.front ? 0.72 : 0.58
+        lateralPriorityBrake(side, along, cap, brakeShare, sideCap, BRAKE_OUT)
+        side = BRAKE_OUT.side
+        along = BRAKE_OUT.along
+        this.windS[i] *= BRAKE_OUT.sideKeep
+        this.windF[i] *= BRAKE_OUT.alongKeep
+      } else {
+        const keep = frictionCircle(side, along, cap)
+        if (keep < 1) {
+          side *= keep; along *= keep
+          this.windS[i] *= keep; this.windF[i] *= keep
+        }
       }
 
       const sx = NORMAL.x * support, syF = NORMAL.y * support, sz = NORMAL.z * support
@@ -1014,7 +1032,9 @@ export class Cyber extends Vehicle {
     this.inLiquid = inLiquidNow || this.liquidState.hull.mean > 0 || this.liquidState.wasImmersed
 
     if (grounded > 0) {
-      if (rawThrottle > DEADZONE) this.motorSpeed = Math.max(0, forward)
+      if (serviceBrake) this.motorSpeed = forward * (1 - 0.18 * cyberFrontBrakeBias.value)
+      else if (fullBrake) this.motorSpeed = 0
+      else if (rawThrottle > DEADZONE) this.motorSpeed = Math.max(0, forward)
       else if (rawThrottle < -DEADZONE) this.motorSpeed = Math.min(0, forward)
       else this.motorSpeed = forward
     } else if (this.inLiquid) {
