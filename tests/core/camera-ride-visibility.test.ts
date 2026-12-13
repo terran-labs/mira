@@ -8,6 +8,7 @@ import { rideAuthoredMaterials } from '../../src/vehicles/effects/arrivalLook'
 import { GLARE_ORDER } from '../../src/vehicles/effects/headlampOptics'
 import { HoverBody } from '../../src/vehicles/hover/HoverBody'
 import { LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
+import { MovingBatch } from '../../src/vehicles/jetgen/MovingBatch'
 import { NextJet } from '../../src/vehicles/jetgen/NextJet'
 import { SHIPPED_JET } from '../../src/vehicles/jetgen/shipped'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
@@ -72,6 +73,48 @@ describe('ride vehicle visibility (issue 653)', () => {
     reloaded.select('jet')
     expect(rideVehicleVisibility.value).toBe(75)
     reloaded.dispose()
+  })
+
+  it('keeps deployed gear and its independent copy in the parked wire without the transform handle', () => {
+    const material = new MeshBasicNodeMaterial()
+    const handle = new Mesh(new BoxGeometry(), material)
+    handle.position.x = -2
+    const gear = new Group().add(handle)
+    const batch = new MovingBatch(gear, [handle], 'gear')
+    const copy = handle.clone() // Shares geometry and starts hidden, but can draw independently.
+    copy.position.x = 2
+    gear.add(copy)
+    gear.visible = false
+    const object = new Group().add(gear)
+    const look = new RideVehicleLook()
+    const wire = () => object.children.find((o): o is LineSegments2 => o instanceof LineSegments2)!
+    try {
+      look.select({ object, colors: { accent: 0xffffff, body: 0 } })
+      look.drawParked(() => {
+        expect(wire().visible).toBe(true)
+        expect(handle.children.some(o => o.userData.arrivalGhost)).toBe(false)
+      })
+      const geometry = wire().geometry
+
+      gear.visible = copy.visible = true
+      look.apply(25)
+      expect(wire().geometry).toBe(geometry)
+      expect(wire().visible).toBe(true)
+      expect(handle.visible).toBe(false)
+      expect(handle.material).toBe(material)
+      expect(handle.children.some(o => o.userData.arrivalGhost)).toBe(false)
+      // The batch is on the left, the copy on the right. A hidden handle adds a collapsed slice at zero.
+      const starts = geometry.attributes.instanceStart as InterleavedBufferAttribute
+      const xs = Array.from({ length: starts.count }, (_, i) => starts.getX(i))
+      expect(xs.some(x => x < 0)).toBe(true)
+      expect(xs.some(x => x > 0)).toBe(true)
+      expect(xs).not.toContain(0)
+    } finally {
+      look.dispose()
+      batch.dispose()
+      handle.geometry.dispose()
+      material.dispose()
+    }
   })
 
   it('fades, wires and restores without a scan look, and leaves remote and pre-hidden parts alone', () => {
