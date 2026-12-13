@@ -936,17 +936,17 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
   await vi.runAllTimersAsync()
   await run
 
-  // Discovery order: relief PostChain pre-dispatch -> world -> nearFleet -> alternates PostChain -> smallSystem -> farFleet.
-  const idxPreRelief = events.indexOf('post:2:f')
+  // Discovery order: shed/relief PostChain pre-dispatch -> world -> nearFleet -> lower relief PostChain -> smallSystem -> farFleet.
+  const idxPreShed = events.indexOf('post:3:s')
   const idxWorld = events.indexOf('world')
   const idxNear = events.indexOf('nearFleet')
-  const idxPostShed = events.indexOf('post:2:s')
+  const idxPostLower = events.indexOf('post:2:f')
   const idxSmall = events.indexOf('smallSystem')
   const idxFar = events.indexOf('farFleet')
-  expect(idxPreRelief).toBe(0)
-  expect(idxWorld).toBeGreaterThan(idxPreRelief)
+  expect(idxPreShed).toBe(0)
+  expect(idxWorld).toBeGreaterThan(idxPreShed)
   expect(idxNear).toBeGreaterThan(idxWorld)
-  expect(idxPostShed).toBeGreaterThan(idxNear)
-  expect(idxSmall).toBeGreaterThan(idxPostShed)
+  expect(idxPostLower).toBeGreaterThan(idxNear)
+  expect(idxSmall).toBeGreaterThan(idxPostLower)
   expect(idxFar).toBeGreaterThan(idxSmall)
 })

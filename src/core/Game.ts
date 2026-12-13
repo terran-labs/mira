@@ -1991,12 +1991,16 @@ export class Game {
       discover = true
       this.prefetchEntryFleet()
       const worldStart = performance.now()
-      // Pre-dispatch the immediate relief level's PostChain graph right after drawPriority() so
-      // its post-resolve shader compiles in parallel with worldDiscovery instead of sitting on the tail (#151).
+      // Pre-dispatch the shed/relief PostChain graph right after drawPriority() (even when levelPinned
+      // via ?gfx=N) so its base-post resolve shader compiles in parallel with worldDiscovery (#151).
       const chain = this.postChain, governor = this.quality?.governor
-      if (chain?.warmCovered && governor?.auto && !governor.levelPinned && governor.level >= 2) {
-        const relief = this.quality.renderPreset((governor.level - 1) as QualityLevel, true)
-        await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'settled') }, relief)
+      if (chain?.warmCovered && governor?.auto) {
+        const full = this.quality.renderPreset(governor.level, true)
+        const shed = this.quality.renderPreset(governor.level, true, true)
+        const preTarget = chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)
+          ? shed
+          : (!governor.levelPinned && governor.level >= 2 ? this.quality.renderPreset((governor.level - 1) as QualityLevel, true) : null)
+        if (preTarget) await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'settled') }, preTarget)
       }
       await warmCurrentWorld()
       const nearStart = markPhase('worldDiscovery', worldStart)
