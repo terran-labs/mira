@@ -284,7 +284,13 @@ export class SolarTonneau {
     lipMesh.scale.x = 2 * this.cover.half0 + 0.01
     lipMesh.name = 'cyber-solar-housing'
     this.owned.push(tubGeo, cyl, slat, lip)
-    for (const m of [this.backing, this.cells, this.struts, this.slats, tubMesh, lipMesh]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false }
+    // Cast shadows ONLY from the unfolded 3x3 canopy backing; cells are coplanar with backing,
+    // slats/lip sit flush on the solid bed, tub is recessed inside, and struts are thin rods (#445).
+    for (const m of [this.backing, this.cells, this.struts, this.slats, tubMesh, lipMesh]) {
+      m.castShadow = m === this.backing
+      m.receiveShadow = true
+      m.frustumCulled = false
+    }
     this.array.add(tubMesh, this.struts, this.backing, this.cells)
     this.lid.add(this.slats, lipMesh)
     this.pose(this.fold)
