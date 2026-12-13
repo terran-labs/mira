@@ -3410,8 +3410,9 @@ export class Shell implements System {
       const sun = this.galaxy?.sunScreen
       const candidates = []
       const visible = new Set<string>()
-      const now = performance.now(), still = this.mqReduced.matches
+      const now = performance.now(), still = this.mqReduced.matches || levelNumber(graphicsLevel.value) === 0
       const reserved = this.drawnReservations(now)
+      const byId = new Map(places.map(place => [place.id, place]))
       // A planet that leapt (the clock set, a resize, the galaxy reframed) is a teleport, not an
       // orbit: its name goes straight to its new place, with no glide, hold or wait to return.
       const leapt = new Set<string>()
@@ -3442,14 +3443,15 @@ export class Shell implements System {
         const name = this.chipSize.get(row.name), biome = this.chipSize.get(row.biome)
         if (!name?.width || !name.height || !biome?.width || !biome.height) continue
         const count = row.count?.textContent ? this.chipSize.get(row.count) : undefined
-        const options = captionOptions(place, { scale, name, biome, count, moon: row.moon }, space, places, sun)
+        const baseId = this.twins && place.id.endsWith(':private') ? place.id.slice(0, -8) : undefined
+        const twinOf = baseId ? byId.get(baseId) : undefined
+        const options = captionOptions(place, { scale, name, biome, count, moon: row.moon, twinOf }, space, places, sun)
         if (!options.length) continue
-        const priority = place.id === chosen ? 4 : chip.classList.contains('is-pointed') ? 3 : chip.contains(document.activeElement) ? 2 : place.id === current ? 1 : 0
+        const priority = place.id === chosen ? 4 : chip.classList.contains('is-pointed') ? 3 : chip.contains(document.activeElement) ? 2 : place.id === current || baseId === current ? 1 : 0
         candidates.push({ id: place.id, options, priority, moon: row.moon })
       }
       // A name keeps its side and lines while they still work (labels.ts preferPrevious).
       const layout = captionLayout(preferPrevious(candidates, this.captionKeys), reserved)
-      const byId = new Map(places.map(place => [place.id, place]))
       const dt = Math.min(0.1, Math.max(0, (now - this.captionClock) / 1000)); this.captionClock = now
       const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
       const placedChips: { chip: HTMLButtonElement; placement: CaptionOption; glide: { x: number; y: number }; x: number; y: number; box: ScreenBox }[] = []
