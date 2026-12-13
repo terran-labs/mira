@@ -17,7 +17,7 @@ import {
 } from '../../src/vehicles/chassis/BrushDrivetrain'
 import { LEGACY_TURN_SHARE, gripAuthorityAt, steerRig, wheelYaw, type SteerLimits } from '../../src/vehicles/chassis/SteeringRig'
 import { DEFAULT_THRUSTERS, ThrusterPack } from '../../src/vehicles/chassis/ThrusterPack'
-import { finStability, finYawDecay, reliefArm } from '../../src/vehicles/chassis/ChassisStability'
+import { DEFAULT_MAGLEV_ATTITUDE, finStability, finYawDecay, maglevPadBias, maglevRollTorque, reliefArm } from '../../src/vehicles/chassis/ChassisStability'
 import { omegaFinCoeff, omegaSteerFloor, omegaTurnShare } from '../../shared/omegaParams'
 
 const RAD = Math.PI / 180
@@ -336,5 +336,47 @@ describe('ChassisStability', () => {
     const below = reliefArm(1, -1, 0, 0, 1, 0, 0.78, { x: 0, y: 0, z: 0 })
     expect(below.y).toBeCloseTo(-0.22, 9)
     expect(reliefArm(1, 1, 0, 0, 1, 0, 0.78, { x: 0, y: 0, z: 0 }).y).toBe(1)
+  })
+
+  it('maglevPadBias shifts fore/aft and left/right repulsor bias with throttle, brakes, steering and strafe (#570)', () => {
+    const off = maglevPadBias({ throttle: 1, braking: 0, speedShare: 0, turnRoll: 1, strafeRight: 1, strafeFwd: 0, feel: 0 })
+    expect(off).toEqual({ pitchBias: 0, rollBias: 0, frontGlow: 0, leftGlow: 0 })
+
+    const launch = maglevPadBias({ throttle: 1, braking: 0, speedShare: 0, turnRoll: 0, strafeRight: 0, strafeFwd: 0, feel: 1 })
+    const cruise = maglevPadBias({ throttle: 1, braking: 0, speedShare: 1, turnRoll: 0, strafeRight: 0, strafeFwd: 0, feel: 1 })
+    const brake = maglevPadBias({ throttle: 0, braking: 1, speedShare: 0.3, turnRoll: 0, strafeRight: 0, strafeFwd: 0, feel: 1 })
+    expect(launch.pitchBias).toBeGreaterThan(cruise.pitchBias)
+    expect(cruise.pitchBias).toBeGreaterThan(0)
+    expect(brake.pitchBias).toBeLessThan(0)
+    expect(launch.frontGlow).toBeGreaterThan(0)
+    expect(brake.frontGlow).toBeLessThan(0)
+
+    const rightTurn = maglevPadBias({ throttle: 0, braking: 0, speedShare: 0.2, turnRoll: 1, strafeRight: 0, strafeFwd: 0, feel: 1 })
+    const leftTurn = maglevPadBias({ throttle: 0, braking: 0, speedShare: 0.2, turnRoll: -1, strafeRight: 0, strafeFwd: 0, feel: 1 })
+    const rightStrafe = maglevPadBias({ throttle: 0, braking: 0, speedShare: 0, turnRoll: 0, strafeRight: 1, strafeFwd: 0, feel: 1 })
+    expect(rightTurn.rollBias).toBeGreaterThan(0)
+    expect(leftTurn.rollBias).toBeCloseTo(-rightTurn.rollBias, 9)
+    expect(rightStrafe.rollBias).toBeGreaterThan(0)
+    expect(rightStrafe.leftGlow).toBeGreaterThan(0)
+  })
+
+  it('maglevRollTorque banks into turns and strafe, enforces progressive soft-stop, scales with gravity, and stays finite (#570)', () => {
+    const base = {
+      turnRoll: 1, turnEnabled: 1, strafeRight: 0, lateralGripForce: 80, strafeForce: 0,
+      bankRad: 0, rollRate: 0, rollInertia: 7.5, authority: 1, gravityScale: 1, driveScale: 1, feel: 1,
+    }
+    const rightT = maglevRollTorque(base)
+    const strafeT = maglevRollTorque({ ...base, turnRoll: 0, turnEnabled: 0, lateralGripForce: 0, strafeRight: 1, strafeForce: 90 })
+    const moonT = maglevRollTorque({ ...base, gravityScale: 1.62 / 9.81, driveScale: 1 })
+    const pastStopT = maglevRollTorque({ ...base, bankRad: DEFAULT_MAGLEV_ATTITUDE.maxBankRad + 0.08, rollRate: 0.5 })
+    expect(rightT).toBeGreaterThan(0)
+    expect(strafeT).toBeGreaterThan(0)
+    expect(moonT).toBeGreaterThan(0)
+    expect(moonT).toBeLessThan(rightT * 0.25)
+    // Past maxBankRad, soft-stop opposes further outward roll.
+    expect(pastStopT).toBeLessThan(0)
+    for (const v of [NaN, Infinity, -Infinity]) {
+      expect(Number.isFinite(maglevRollTorque({ ...base, turnRoll: v, bankRad: v, rollRate: v }))).toBe(true)
+    }
   })
 })
