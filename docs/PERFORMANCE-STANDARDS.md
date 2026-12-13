@@ -525,6 +525,8 @@ Cold entry overlaps tread hull preparation with fleet prefetch and staging, then
 
 The next cold entry update defers helper passes through covered pipeline discovery and skips shader branches and vehicle warm paths the selected level does not use (#151, 13 December 2026).
 
+Room connection can overlap the descent after Play, including the return to the same planet. The lobby leaves the room socket closed until Play (#151, 13 December 2026).
+
 ## 8. Measuring
 
 Owner's decision, 14 November 2026 (`AGENTS.md`): measure before claiming a win, in bytes
