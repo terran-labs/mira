@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { DETAIL_HYSTERESIS, detailDistances } from '../../src/vehicles/skins/mergeStatic'
 import * as THREE from 'three/webgpu'
-import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { jetTailFold } from '../../shared/previewParams'
-import { RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
+import { RIDE_HULL_LAYER, RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
 import { GameJet, jetArticulation } from '../../src/vehicles/jetgen/GameJet'
 import { Builder, COLLAR, GROUND_Y, PETAL } from '../../src/vehicles/jetgen/shapes'
 import { MK2_FITTINGS } from '../../src/vehicles/jetgen/shipped'
@@ -202,7 +201,7 @@ describe('Mk2 moving parts and thrusters', () => {
     jet.dispose(); jetArticulation.value = saved
   })
 
-  it('keeps the Jet tail outline in Ride when it unfolds after a stowed warmup', () => {
+  it('keeps the Jet tail meshes live on RIDE_HULL_LAYER when unfolded after a stowed warmup (#653)', () => {
     const saved = jetTailFold.value
     jetTailFold.value = 1
     const folded = new GameJet(), open = new GameJet()
@@ -219,25 +218,6 @@ describe('Mk2 moving parts and thrusters', () => {
       for (let i = 0; i < p.count; i++) if (p.getX(i) === 0 && p.getY(i) === 0 && p.getZ(i) === 0) count++
       return count
     }
-    // Read the actual merged endpoints once. The halo and the line share them.
-    const segments = (jet: GameJet, look: RideVehicleLook) => {
-      const line = jet.object.children.find((o): o is LineSegments2 => o instanceof LineSegments2 && o.visible)!
-      const { instanceStart, instanceEnd } = line.geometry.attributes
-      const a = new THREE.Vector3(), b = new THREE.Vector3()
-      const counts = { flap: 0, nozzle: 0 }
-      for (const mesh of jet.near.movingParts()) {
-        const slice = look['parts'].get(mesh)?.wire
-        if (!slice) continue
-        if (mesh.name !== 'jet-flap-batch' && mesh.name !== 'jet-nozzle-batch') continue
-        const kind = mesh.name === 'jet-flap-batch' ? 'flap' : 'nozzle'
-        for (let i = slice.first; i < slice.first + slice.edges.count / 2; i++) {
-          a.fromBufferAttribute(instanceStart, i)
-          b.fromBufferAttribute(instanceEnd, i)
-          if (a.distanceToSquared(b) > 0) counts[kind]++
-        }
-      }
-      return counts
-    }
     try {
       folded.update(0, .5, undefined, true, undefined, false, undefined, 0, 1)
       flight(open)
@@ -250,7 +230,6 @@ describe('Mk2 moving parts and thrusters', () => {
         expect(collapsed(mesh)).toBeGreaterThan(collapsed(reference[i]))
       }
 
-      // Let covered preparation see the folded buffers first, before flight rewrites them.
       warm(folded, foldedLook)
       warm(open, openLook)
       flight(folded)
@@ -260,10 +239,12 @@ describe('Mk2 moving parts and thrusters', () => {
       expect(open.near.tail?.fold).toBe(0)
       const positions = (jet: GameJet) => jet.near.movingParts().map(m => m.geometry.attributes.position.array)
       expect(positions(folded)).toEqual(positions(open))
-      const expected = segments(open, openLook)
-      expect(expected.flap).toBeGreaterThan(0)
-      expect(expected.nozzle).toBeGreaterThan(0)
-      expect(segments(folded, foldedLook)).toEqual(expected)
+      // Both unfolded flap & nozzle batches sit directly on RIDE_HULL_LAYER for the isolated contour pass.
+      for (const jet of [folded, open]) {
+        const batches = jet.near.movingParts().filter(m => m.name === 'jet-flap-batch' || m.name === 'jet-nozzle-batch')
+        expect(batches).toHaveLength(2)
+        for (const b of batches) expect(b.layers.mask, b.name).toBe(1 << RIDE_HULL_LAYER)
+      }
     } finally {
       jetTailFold.value = saved
       foldedLook.dispose(); openLook.dispose()

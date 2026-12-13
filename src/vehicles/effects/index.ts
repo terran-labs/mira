@@ -58,11 +58,11 @@ import {hoverPadRange} from '../Hovercraft'
 import {defineParam} from '../../../shared/params'
 
 /**
- * The local vehicle in ride view below half visibility (rideVisibility.ts sets userData.rideSolid):
- * its body is fading to an outline, so fittings drawn by this lane on it are left out (issue 653).
- * Light it throws (beams, pools on the ground) and effects in the world stay.
+ * The local vehicle in ride view whenever fade is active (rideVisibility.ts sets userData.rideSolid):
+ * HeadlampBatch physical bezels & lamp blobs hide the instant fade begins (< 0.995), while
+ * SpotLights, headlight beams, and ground light pools remain active (#653).
  */
-const rideFaded=(o:T.Object3D)=>typeof o.userData.rideSolid==='number'&&o.userData.rideSolid<.5
+const rideFaded=(o:T.Object3D)=>typeof o.userData.rideSolid==='number'&&o.userData.rideSolid<.995
 
 /**
  * Wingtip trails (the jet in flight, the buggy with its wings open). Each tip lays a ribbon:

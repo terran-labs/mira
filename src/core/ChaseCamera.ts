@@ -71,12 +71,12 @@ export const camMaxArmLift = number('maxArmLift', 'Max obstacle camera lift (m)'
 export const camRoofMargin = number('roofMargin', 'Aim reticle roof margin (m)', 0.38, 0.1, 1.2, 0.02)
 /** Multi-ray lateral whisker stability (0..1) around thin columns and railings (#554). */
 export const camPillarStability = number('pillarStability', 'Thin column whisker stability', 0.75, 0, 1, 0.05)
-export const camMode = number('mode', '0 chase 1 cockpit 2 orbit 3 stationary 4 roam', 0, 0, 4, 1)
+export const camMode = number('mode', '0 chase 1 ride 2 orbit 3 stationary 4 roam', 0, 0, 4, 1)
 const toggleRide = () => params.set(camMode.def.id, Math.round(camMode.value) === 1 ? 0 : 1)
 export const camOffset = number('offset', 'Vehicle clearance', 3, 0, 10)
 export const camFov = number('fov', 'Chase FOV', 80, 40, 110, 1)
 export const camRideFov = number('rideFov', 'Ride FOV', 70, 10, 110, 0.01)
-export const cockpitZoomDial = defineParam({ id: 'camera.cockpitZoomDial', label: 'Cockpit zoom dial', group: 'Camera', scope: 'client', default: true })
+export const cockpitZoomDial = defineParam({ id: 'camera.cockpitZoomDial', label: 'Ride zoom dial', group: 'Camera', scope: 'client', default: true })
 const referenceTangent = Math.tan(35 * Math.PI / 180)
 export const opticalZoom = (fov: number) => referenceTangent / Math.tan(fov * Math.PI / 360)
 export const opticalFov = (zoom: number) => Math.atan(referenceTangent / zoom) * 360 / Math.PI

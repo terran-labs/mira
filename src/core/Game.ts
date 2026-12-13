@@ -37,6 +37,7 @@ import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
 import { ViewFit } from './viewFit'
 import { coveredTickDue, drawFrame, gpuDeadlineMs, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
+import { disposeSharedRideHullFallback, renderRideHullDirectFallback } from '../fx/post/rideHullOverlay'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
@@ -389,6 +390,7 @@ export class Game {
     this.renderer.onDeviceLost = info => {
       if (reported) return
       reported = true
+      disposeSharedRideHullFallback()
       // The record first: it is kept across the reload the notice asks for (lossRecord.ts).
       this.lossRecorder?.record(info, (this.renderer as unknown as GuardedRenderer).__miraDisposing === true)
       lost.call(this.renderer, info); showRendererLost(info)
@@ -701,6 +703,7 @@ export class Game {
   private presentedWorldSurface: { readonly width: number; readonly height: number } | null = null
   private drawPresentedWorld(frameMs: number): void {
     drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+    if (!this.postChain) renderRideHullDirectFallback(this.renderer, this.scene, this.camera)
     this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
   }
 
@@ -2188,6 +2191,7 @@ export class Game {
    */
   setPostChain(chain: Game['postChain']): void {
     this.postChain = chain
+    if (chain) disposeSharedRideHullFallback()
     this.quality.governor.canClimbVisible = level => {
       const last = this.quality.levelChanges.at(-1)
       if (last?.from !== level) return false

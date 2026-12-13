@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { initPhysics } from '../../src/core/physics'
-import { RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
+import { RIDE_HULL_LAYER, RideVehicleLook, rideOverlayState } from '../../src/vehicles/effects/rideVisibility'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import {
@@ -92,24 +92,26 @@ describe('Omega sculpted meshes mounted', () => {
     const ride = new RideVehicleLook()
     const wheel = truck.gear.meshes[0]
     const original = wheel.material as THREE.Material
-    let retired = 0, released = 0
+    let retired = 0
     original.addEventListener('dispose', () => { retired++ })
     ride.select(truck)
     ride.apply(75)
-    const fade = wheel.material as THREE.Material
-    fade.addEventListener('dispose', () => { released++ })
+    expect(wheel.layers.mask).toBe(1 << RIDE_HULL_LAYER)
+    expect(wheel.material).toBe(original)
     try {
       truck.mountSculpted(base)
       expect(retired).toBe(1)
-      expect(released).toBe(0)
       ride.restore()
       ride.apply(75)
-      expect(truck.gear.meshes[0].material).toMatchObject({ transparent: true })
+      expect(rideOverlayState.active).toBe(true)
+      expect(truck.gear.meshes[0].layers.mask).toBe(1 << RIDE_HULL_LAYER)
+      expect((truck.gear.meshes[0].material as THREE.Material).transparent).toBe(false)
+      ride.restore()
+      expect(truck.gear.meshes[0].layers.mask).toBe(1)
     } finally {
       ride.dispose()
       truck.dispose()
     }
-    expect(released).toBe(1)
   })
 
   it.each(BUILDS)('%s: keeps a second truck drawn and independently paintable when the first leaves', async (_name, id) => {
