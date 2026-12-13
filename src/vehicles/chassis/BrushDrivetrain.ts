@@ -227,6 +227,10 @@ export function stepAirGyroState(
 export const AIR_ROLL_RECOVERY_BOOST = 1.65
 /** Default cooperative roll-rate damping (1/s) applied ONLY while actively steering toward horizon-up (#555). */
 export const AIR_ROLL_RECOVERY_DAMP = 1.6
+/** Vertical clearance above rest ride height (m) where continuous held airRoll starts ramping in (#4, #555). */
+export const AIR_ROLL_CLEARANCE_LO = 0.85
+/** Vertical clearance above rest ride height (m) where continuous held airRoll reaches full authority (#4, #555). */
+export const AIR_ROLL_CLEARANCE_HI = 1.55
 
 export interface AirGyroInput {
   /** Throttle, -1 to 1 (reverse counts as the brake). */
@@ -258,6 +262,13 @@ export interface AirGyroInput {
   recoveryBoost?: number
   /** Optional cooperative roll-rate damping when steering toward horizon-up (1/s, default 1.6; #555). */
   recoveryDamping?: number
+  /**
+   * Optional vertical clearance above ground/deck minus rest ride height (m; #4, #555).
+   * When provided, low bump hops at or below AIR_ROLL_CLEARANCE_LO suppress continuous held
+   * airRoll so rough-ground cornering never tips the vehicle onto its side, ramping smoothly
+   * to 100% authority by AIR_ROLL_CLEARANCE_HI on real jumps. Undefined preserves 100% weight.
+   */
+  groundClearance?: number
 }
 export interface AirGyroOut {
   /** Angular accelerations in the body's frame, rad/s^2: about +X (nose up), +Y (left) and +Z (roll left). */
@@ -311,7 +322,16 @@ export function airborneGyro(
     // and gentle damping ONLY when steering back toward horizon-up.
     const steer = input.steer !== undefined && Number.isFinite(input.steer) ? Math.max(-1, Math.min(1, input.steer)) : 0
     const absSteer = Math.abs(steer)
-    const driveEnvelope = hasSpool ? spoolSmooth : airWeight
+    let clearanceWeight = 1
+    if (input.groundClearance !== undefined) {
+      const gc = Number.isFinite(input.groundClearance) ? input.groundClearance : 0
+      if (gc <= AIR_ROLL_CLEARANCE_LO) clearanceWeight = 0
+      else if (gc < AIR_ROLL_CLEARANCE_HI) {
+        const u = (gc - AIR_ROLL_CLEARANCE_LO) / (AIR_ROLL_CLEARANCE_HI - AIR_ROLL_CLEARANCE_LO)
+        clearanceWeight = u * u * (3 - 2 * u)
+      }
+    }
+    const driveEnvelope = (hasSpool ? spoolSmooth : airWeight) * clearanceWeight
     const wheelsDriven = !input.brakes && (Math.abs(t) > 0.05 || Math.abs(spin) > 4)
     if (absSteer > 0.02 && driveEnvelope > 1e-4 && wheelsDriven) {
       const rollCmd = -steer // +steer (right) -> -Z roll right; -steer (left) -> +Z roll left.

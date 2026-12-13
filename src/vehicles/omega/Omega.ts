@@ -52,7 +52,7 @@ import {
 } from '../../../shared/omegaParams'
 import { DEFAULT_SUSPENSION, droopLoad, springRates, suspensionLoad, tyreProbe, effectiveBumpY, type SpringRates, type TyreSample } from '../chassis/WheelSuspension'
 import {
-  AIR_GYRO_GRACE, DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER, airborneGyro, brushForce,
+  AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER, airborneGyro, brushForce,
   createAirGyroState, frictionCircle, lateralPriorityBrake, motorForce, resetAirGyroState, rollAssist, shoulderCatch, stepAirGyroState,
   type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type RollAssistInput, type RollAssistState, type RollAssistTune, type ShoulderContact, type ShoulderOut,
 } from '../chassis/BrushDrivetrain'
@@ -1105,6 +1105,17 @@ export class Omega extends Vehicle {
       GYRO_IN.upY = r11
       GYRO_IN.rollRate = avx * r02 + avy * r12 + avz * r22
       GYRO_IN.airRollStrength = omegaAirRoll.value
+      if (omegaAirRoll.value > 0) {
+        const restH = this.restHeight()
+        let clearance = p.y - this.terrain.heightAt(p.x, p.z) - restH
+        if (clearance > AIR_ROLL_CLEARANCE_LO) {
+          const hit = this.rays.cast(this.game.world, ORIGIN.set(p.x, p.y, p.z), FWD.set(0, -1, 0), restH + AIR_ROLL_CLEARANCE_HI, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT)
+          if (hit) clearance = Math.min(clearance, hit.timeOfImpact - restH)
+        }
+        GYRO_IN.groundClearance = clearance
+      } else {
+        GYRO_IN.groundClearance = undefined
+      }
       const g = airborneGyro(GYRO_IN, omegaAirGyro.value, GYRO_OUT, undefined, 4.5)
       if (g.pitch !== 0 || g.yaw !== 0 || g.roll !== 0) {
         const ix = this.inertia.x * g.pitch, iy = this.inertia.y * g.yaw, iz = this.inertia.z * g.roll

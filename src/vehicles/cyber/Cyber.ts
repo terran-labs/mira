@@ -28,7 +28,7 @@ import {
   type SpringRates, type SuspensionTune, type TyreSample,
 } from '../chassis/WheelSuspension'
 import {
-  AIR_GYRO_GRACE, DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER,
+  AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER,
   airborneGyro, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, motorForce, resetAirGyroState,
   rollAssist, shoulderCatch, stepAirGyroState,
   type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type RollAssistInput, type RollAssistState, type RollAssistTune,
@@ -1224,6 +1224,19 @@ export class Cyber extends Vehicle {
       GYRO_IN.upY = r11
       GYRO_IN.rollRate = avx * r02 + avy * r12 + avz * r22
       GYRO_IN.airRollStrength = cyberAirRoll.value
+      if (cyberAirRoll.value > 0) {
+        const restH = this.restHeight()
+        let clearance = p.y - this.terrain.heightAt(p.x, p.z) - restH
+        if (clearance > AIR_ROLL_CLEARANCE_LO) {
+          ORIGIN.x = p.x; ORIGIN.y = p.y; ORIGIN.z = p.z
+          FWD.x = 0; FWD.y = -1; FWD.z = 0
+          const hit = this.rays.cast(this.game.world, ORIGIN, FWD, restH + AIR_ROLL_CLEARANCE_HI, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT)
+          if (hit) clearance = Math.min(clearance, hit.timeOfImpact - restH)
+        }
+        GYRO_IN.groundClearance = clearance
+      } else {
+        GYRO_IN.groundClearance = undefined
+      }
       const g = airborneGyro(GYRO_IN, AIR_GYRO_STRENGTH, GYRO_OUT, undefined, 4.5)
       if (g.pitch !== 0 || g.yaw !== 0 || g.roll !== 0) {
         const ix = this.inertia.x * g.pitch, iy = this.inertia.y * g.yaw, iz = this.inertia.z * g.roll

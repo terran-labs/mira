@@ -15,7 +15,7 @@ import { headlightLevel } from '../world/headlightDaylight'
  * Unity semantics (forces, drag, ForceMode, euler angles, handedness) live in unityBody.ts.
  */
 import * as THREE from 'three/webgpu'
-import { buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer, buggyAirRoll } from '../../shared/params'
+import { buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer, buggyAirRoll, buggyRoughGroundAssist } from '../../shared/params'
 import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
@@ -37,7 +37,7 @@ import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWh
 import { RayCaster } from './rayCast'
 import { zorbMorph } from './zorb'
 import {
-  AIR_GYRO_GRACE, airborneGyro, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, resetAirGyroState, stepAirGyroState,
+  AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, airborneGyro, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, resetAirGyroState, stepAirGyroState,
   type AirGyroInput, type AirGyroOut, type BrakeSteerOut,
 } from './chassis/BrushDrivetrain'
 import { finStability, type FinOut, type FinState, type FinTune } from './chassis/ChassisStability'
@@ -449,6 +449,10 @@ export class MiraBuggy extends Vehicle {
   /** This step's steering angle of each end, before a wheel's own share. */
   private steerFront = 0
   private steerRear = 0
+  /** Remaining seconds of brief bump-unload continuity for rough-ground assist (#4). */
+  private bumpGroundHold = 0
+  /** Grounded wheel share recorded before a brief bump unload (#4). */
+  private peakGroundShare = 0
 
   // VhiclBuggy registers (VB 14-47). Buggy wheels: 0 FL, 1 FR, 2 RL, 3 RR.
   suspensionRange = 0
@@ -973,7 +977,17 @@ export class MiraBuggy extends Vehicle {
       this.liquidState.skipping > 0 || this.liquidState.skimT > 0 ||
       this.liquidState.hullWet > 0 || this.liquidState.hull.mean > 0
     const thrusterControlled = this.ownsQE && Math.abs(this.input.w) > 0.05
-    const airborne4ws = this.wheelsGrounded === 0 && !this.areWingsOpen && !this.shouldWingsBeOpen &&
+    const roughAssist = this.chassis === BUGGY_CHASSIS ? buggyRoughGroundAssist.value : 0
+    // Lazily computed at most once per step while airborne (zero grounded cost; #4, #555).
+    let stepClearance = NaN
+    const getClearance = () => (Number.isNaN(stepClearance) ? (stepClearance = this.groundClearance(pos)) : stepClearance)
+    // On rough ground (#4), delay airborne 4WS full-lock unlock until the vehicle clears a real jump
+    // (past ECU grace and above low-bump-hop clearance) so brief bump hops do not land at +/-22.5 deg.
+    const lowBumpHop = this.wheelsGrounded === 0 && roughAssist > 0 && (
+      this.airGyro.airTime <= AIR_GYRO_GRACE ||
+      getClearance() <= AIR_ROLL_CLEARANCE_LO
+    )
+    const airborne4ws = this.wheelsGrounded === 0 && !lowBumpHop && !this.areWingsOpen && !this.shouldWingsBeOpen &&
       !crabbing && !onLiquidSurface && !thrusterControlled
     if (smoothed.x === 0) {
       this.steerFront = this.steerRear = 0
@@ -1049,16 +1063,27 @@ export class MiraBuggy extends Vehicle {
       // and it weakens with each wheel off the ground (last step's count), so a bounce over
       // rough ground does not swing the wheels while they cannot grip.
       // People only: bot pilots hold heavy lock and lean on the assist to come out of a spin.
-      const override = !this.botDriven && buggySteerOverride.value > 0 ? Math.min(1, Math.abs(smoothed.x) / buggySteerOverride.value) : 0
+      let override = !this.botDriven && buggySteerOverride.value > 0 ? Math.min(1, Math.abs(smoothed.x) / buggySteerOverride.value) : 0
       let followVel = 0
       if (myVelocity >= ASSIST_SPEED_FULL) followVel = 1
       else if (myVelocity > ASSIST_SPEED_MIN) { const u = (myVelocity - ASSIST_SPEED_MIN) / (ASSIST_SPEED_FULL - ASSIST_SPEED_MIN); followVel = u * u * (3 - 2 * u) }
-      const follow = crabbing ? 0 : buggySteerFollow.value * handbrakeEase * followVel *
-        (1 - override) * (this.wheelsGrounded * this.wheelShare)
+      const rawGroundShare = this.wheelsGrounded * this.wheelShare
+      const holdFrac = roughAssist > 0 && this.bumpGroundHold > 0 ? Math.min(1, this.bumpGroundHold / 0.18) : 0
+      const groundShare = Math.max(rawGroundShare, rawGroundShare + (this.peakGroundShare - rawGroundShare) * holdFrac * roughAssist)
+      const baseFollow = crabbing ? 0 : buggySteerFollow.value * handbrakeEase * followVel * groundShare
       let target = 0
-      if (follow > 0 && vl.z > ASSIST_SPEED_MIN * 0.5) {
+      if (baseFollow > 0 && vl.z > ASSIST_SPEED_MIN * 0.5) {
         const travel = Math.atan2(-(vl.x - this.hubZ * yawRate), vl.z) * DEG
-        target = follow * Math.min(Math.min(FOLLOW_MAX, buggyFollowMax.value), Math.max(0, Math.abs(travel) - FOLLOW_DEAD)) * Math.sign(travel)
+        // When a rough-ground bump kicks the tail past 12 deg while holding turn lock (never during
+        // Shift handbrake), ease steer override so counter-steer catches the slide on 1-2 wheels (#4).
+        if (roughAssist > 0 && !this.handbrake && override > 0 && Math.abs(travel) > 12) {
+          const excess = Math.min(1, (Math.abs(travel) - 12) / 18)
+          override *= 1 - 0.65 * excess * roughAssist
+        }
+        const follow = baseFollow * (1 - override)
+        if (follow > 0) {
+          target = follow * Math.min(Math.min(FOLLOW_MAX, buggyFollowMax.value), Math.max(0, Math.abs(travel) - FOLLOW_DEAD)) * Math.sign(travel)
+        }
       }
       const tau = buggyFollowSmoothing.value
       let followAlpha = 1
@@ -1290,6 +1315,12 @@ export class MiraBuggy extends Vehicle {
     }
     if (nextGen && this.drive === 'drive' && !this.brakes && !this.creep && Math.abs(smoothed.y) > THROTTLE_DEADZONE) this.driveFloor(smoothed.y)
     this.wheelsGrounded = grounded
+    if (grounded >= 3) {
+      this.bumpGroundHold = 0.18
+      this.peakGroundShare = grounded * this.wheelShare
+    } else {
+      this.bumpGroundHold = Math.max(0, this.bumpGroundHold - dt)
+    }
     this.landedThisStep = wasAirborne && grounded > 0
     if (this.landedThisStep) this.landingImpact = Math.max(0, -lv.y)
 
@@ -1302,7 +1333,7 @@ export class MiraBuggy extends Vehicle {
     const gyroCommand = this.brakes || this.handbrake || Math.abs(smoothed.y) > THROTTLE_DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
     if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
-      this.applyAirborneGyro(dt, smoothed, wv)
+      this.applyAirborneGyro(dt, smoothed, wv, getClearance)
     }
     if (this.shouldWingsBeOpen) this.fly(dt, myVelocity, smoothed)
     else if (nextGen) {
@@ -1389,12 +1420,33 @@ export class MiraBuggy extends Vehicle {
   /** Subclass hook for vehicle-specific actuators (e.g. Cyber cold-gas thrusters, Omega crab-walk). */
   protected applyExtraForces(_dt: number, _kinematic: boolean): void {}
 
+  /** Vertical clearance above terrain or decks minus rest ride height (m), used to gate low bump hops (#4, #555). */
+  private groundClearance(pos: THREE.Vector3): number {
+    const restH = this.restHeight()
+    let clearance = pos.y - this.terrain.heightAt(pos.x, pos.z) - restH
+    if (clearance > AIR_ROLL_CLEARANCE_LO) {
+      const hit = this.rays.cast(
+        this.ub.world,
+        this.v1.set(pos.x, pos.y, pos.z),
+        this.v2.set(0, -1, 0),
+        restH + AIR_ROLL_CLEARANCE_HI,
+        true,
+        RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+        groups(GROUP_VEHICLE, GROUP_TERRAIN),
+        this.body,
+        3,
+      )
+      if (hit) clearance = Math.min(clearance, hit.timeOfImpact - restH)
+    }
+    return clearance
+  }
+
   /**
    * Mid-air wheel rotational inertia and 4WS gyroscopic attitude control (#513, #570):
    * routed through shared BrushDrivetrain.airborneGyro with airtime grace gating so brief bump
    * unloading never pops wheelies while real jumps retain crisp pitch and roll authority.
    */
-  private applyAirborneGyro(dt: number, smoothed: THREE.Vector4, wv: THREE.Vector3): void {
+  private applyAirborneGyro(dt: number, smoothed: THREE.Vector4, wv: THREE.Vector3, getClearance: () => number): void {
     const pitchGain = buggyAirGyroPitch.value
     const rollGain = buggyAirGyroRoll.value
     const airRollGain = buggyAirRoll.value
@@ -1415,6 +1467,7 @@ export class MiraBuggy extends Vehicle {
     BUGGY_GYRO_IN.rightY = ub.r10
     BUGGY_GYRO_IN.upY = ub.r11
     BUGGY_GYRO_IN.airRollStrength = airRollGain
+    BUGGY_GYRO_IN.groundClearance = airRollGain > 0 ? getClearance() : undefined
     const g = airborneGyro(BUGGY_GYRO_IN, pitchGain * (0.65 + 0.35 * cosSteer), BUGGY_GYRO_OUT, rollGain, AIR_GYRO_MAX_RATE)
     if (g.pitch !== 0 || g.roll !== 0) {
       // Pitch reaction torque (+g.pitch = nose UP about local +X; Unity addRelativeTorqueAcceleration negates X).
@@ -1770,7 +1823,9 @@ export class MiraBuggy extends Vehicle {
         const right = this.v2.set(ub.r00 * fOut.side, ub.r10 * fOut.side, ub.r20 * fOut.side)
         ub.addForceAtPosition(right, this.v1.set(pos.x + ub.r02 * finZ, pos.y + ub.r12 * finZ, pos.z + ub.r22 * finZ))
       }
-      if (grounded >= 2 && speed > ASSIST_SPEED_MIN && absSteer < 1 && buggyStability.value > 0 && handbrakeEase > 0) {
+      const roughAssist = buggyRoughGroundAssist.value
+      const stabilityGrounded = grounded >= 2 || (roughAssist > 0 && grounded >= 1 && this.bumpGroundHold > 0)
+      if (stabilityGrounded && speed > ASSIST_SPEED_MIN && absSteer < 1 && buggyStability.value > 0 && handbrakeEase > 0) {
         BUGGY_FIN_TUNE.finCoeff = 0; BUGGY_FIN_TUNE.yawStability = buggyStability.value
         BUGGY_FIN_TUNE.aeroMax = AERO_SPEED_MAX; BUGGY_FIN_TUNE.assistFrom = ASSIST_SPEED_MIN; BUGGY_FIN_TUNE.assistTo = ASSIST_SPEED_FULL
         BUGGY_FIN_STATE.sideSpeed = side; BUGGY_FIN_STATE.yawRate = yawRate; BUGGY_FIN_STATE.speed = speed
@@ -1780,6 +1835,24 @@ export class MiraBuggy extends Vehicle {
         if (yOut.yawTorque !== 0) {
           ub.addTorqueAcceleration(this.v2.set(this.up.x * yOut.yawTorque, this.up.y * yOut.yawTorque, this.up.z * yOut.yawTorque), dt)
         }
+      }
+      // Mid-turn crest yaw-rate damping (#4): when an Assisted/Balanced/Planted buggy launches off
+      // a rough-ground crest while turning (grounded === 0, finAir off), gently damp residual yaw
+      // rate so it does not spin 60+ deg sideways in midair before touchdown. Strictly yaw-rate
+      // only: zero torque when yawRate === 0 (no artificial weathervaning), zero pitch/roll
+      // auto-level, and off while skipping/skimming liquid or lying on a door (ub.r11 <= 0.25).
+      const hasAssist = buggyFin.value > 0 || buggyStability.value > 0 || buggySteerFollow.value > 0
+      const liquidFree = !this.inLiquid && this.lavaDepth <= 0 &&
+        this.liquidState.skipping <= 0 && this.liquidState.skimT <= 0 &&
+        this.liquidState.hullWet <= 0 && this.liquidState.hull.mean <= 0
+      if (roughAssist > 0 && grounded === 0 && hasAssist && liquidFree && ub.r11 > 0.25 && !this.handbrake && !buggyFinAir.value && speed > ASSIST_SPEED_MIN && handbrakeEase > 0 && Math.abs(yawRate) > 1e-4) {
+        let airSpeedScale = 1
+        if (speed < ASSIST_SPEED_FULL) {
+          const u = (speed - ASSIST_SPEED_MIN) / (ASSIST_SPEED_FULL - ASSIST_SPEED_MIN)
+          airSpeedScale = u * u * (3 - 2 * u)
+        }
+        const ay = -3.2 * roughAssist * handbrakeEase * airSpeedScale * yawRate
+        ub.addTorqueAcceleration(this.v2.set(this.up.x * ay, this.up.y * ay, this.up.z * ay), dt)
       }
       return
     }
@@ -2047,6 +2120,8 @@ export class MiraBuggy extends Vehicle {
     this.suspensionRange = 0.4 + this.chassis.lift()
     this.updateMassProperties()
     this.wheelsGrounded = 0
+    this.bumpGroundHold = 0
+    this.peakGroundShare = 0
     this.followPast = 0
     this.landingSlide = 0
     this.wingTime = 0
