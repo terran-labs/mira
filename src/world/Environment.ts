@@ -36,14 +36,14 @@ import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver 
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
-import { skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
+import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, airglowTint, atmoLive, daylightStarShare, nightGlowColour, orbitGlowScale, planetshineColour, planetshineWeight, upperDaylightLift, zenithSkyShare, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, updateAtmoState, duskTint } from './sky/planetaryAtmo'
-import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut } from './sky/atmoNodes'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, airglowTint, atmoLive, atmoSunPathCloudTint, daylightStarShare, nightGlowColour, orbitGlowScale, planetshineColour, planetshineWeight, upperDaylightLift, zenithSkyShare, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, sunPathPin, updateAtmoState, duskTint } from './sky/planetaryAtmo'
+import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut, writeAtmoSunLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
@@ -703,6 +703,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   const hc = horizonColors(sun, P.currentSkyParams())
   /** The planetary atmosphere's own horizon, for the fog and haze as the camera leaves the ground. */
   const hcAtmo = horizonColors(sun, P.currentSkyParams())
+  const hcAtmoWarm = horizonColors(sun, P.currentSkyParams())
+  const cachedMidAtmoWarm: RGB = [0, 0, 0]
   // The planetary atmosphere (sky.planetaryAtmo): its table and per sky numbers, kept current
   // below, and its sky as seen from the ground, for the fog's colours once the camera has climbed.
   const atmo = createAtmoState()
@@ -711,12 +713,21 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   const marsSettings: MarsSkySettings = { warmth: 1, blueNoon: 0, blueLow: 0, tightness: 0.9, spread: 0.5 }
   const discShape: [number, number] = [0, 1]
   const cachedDuskTint: RGB = [0, 0, 0]
+  const cachedSunPathCloudTint: RGB = [1, 1, 1]
   let marsSky = false
   let marsStarsByDay = 1
   let daylightStarHold = 1
   let terrainLookForSky = params.get('terrain.look')
   let atmoTable = 0
-  const groundSky: typeof skyRadiance = (dir, sunDir, p, out) => planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
+  let atmoSunTable = 0
+  const groundSkyBase: typeof skyRadiance = (dir, sunDir, p, out) => {
+    if (!(atmo.sunPath > 0)) return planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
+    const saved = atmo.sunPath
+    atmo.sunPath = 0
+    try { return planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out) }
+    finally { atmo.sunPath = saved }
+  }
+  const groundSkyWarm: typeof skyRadiance = (dir, sunDir, p, out) => planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
   // Day and night on the round planet (sky/terminator.ts): scratch for the light each sun height has.
   const hcKey = horizonColors(sun, P.currentSkyParams())
   const keySun: Vec3 = [0, 1, 0], keyRgb: RGB = [0, 0, 0]
@@ -833,7 +844,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   let midFlatValid = false
   let sunlightValid = false
   let cachedNightSky = 0
-  let atmoCR = NaN, atmoCH = NaN, atmoCS = NaN, atmoCScale = NaN, atmoCTR0 = NaN, atmoCTM0 = NaN, atmoCAir = NaN
+  let atmoCR = NaN, atmoCH = NaN, atmoCS = NaN, atmoCScale = NaN, atmoCTR0 = NaN, atmoCTM0 = NaN, atmoCAir = NaN, atmoCSunPath = NaN
   let hcAtmoValid = false
   let midAtmoValid = false
   let midAtmoX = NaN, midAtmoZ = NaN
@@ -963,12 +974,15 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     atmoLive.groundRadius = atmoLive.radius
     let camAirAtAltitude = 1
     if (planetary) {
-      updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value)
+      updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value, skyAtmoSunPath.value)
       if (atmo.lut.ratio !== atmoTable) { atmoTable = atmo.lut.ratio; writeAtmoLut(atmo.lut) }
+      if (atmo.sunPath > 0 && atmo.sunLut.ratio !== atmoSunTable) { atmoSunTable = atmo.sunLut.ratio; writeAtmoSunLut(atmo.sunLut) }
       const altitude = Math.max(game.camera.position.y, ATMO_MIN_ALTITUDE)
       atmoLive.radius = atmo.shape.radius
       atmoLive.height = atmo.shape.height
       atmoLive.altitude = altitude
+      atmoLive.sunPath = atmo.sunPath
+      atmoLive.sunPathPin = sunPathPin(altitude, atmo.shape, atmo.sunPath)
       // The owner's glow setting (sky.orbitGlow): the sky's drawn light from high up; 1 below a quarter of the shell.
       atmoLive.glow = orbitGlowScale(Number(skyOrbitGlow.value), altitude, atmoLive.height)
       // The owner's night-side glow (sky.nightGlow, sky.nightGlowHue): a faint airglow seen from high up.
@@ -1008,7 +1022,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     // Aerial perspective (issue 427): the same air between the camera and the land. With the
     // planetary sky off the air's state is still brought up to date for it.
     const aerialWanted = aerialScattering.value > 0.5
-    if (aerialWanted && !planetary) updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value)
+    if (aerialWanted && !planetary) updateAtmoState(atmo, sp, atmoRadius(curveFactor()), P.skyAtmoHeight.value, P.skyAtmoDensity.value, P.skyAtmoRaySteps.value, skyAtmoSunPath.value)
     updateAerialLive(atmo, sp, sun[1], game.camera.position.y, aerialWanted, aerialRayleigh.value, aerialMie.value, terminator)
 
     // Orbital Sky Phase 2 (issue 387). Shafts in the planet's air: the sky's march reads the land's
@@ -1440,6 +1454,12 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     const flatShare = FLAT_CLOUD_FILL * nightAmbientShare(nightClouds.value)
     ;(sky.cloudNightFill.value as THREE.Vector3).set(fillNight[0] * flatShare, fillNight[1] * flatShare, fillNight[2] * flatShare)
     cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight
+    // Route Earth-path sunrise transmittance into volumetric cloud lighting when sky.atmoSunPath > 0 (#649).
+    if (planetary && atmo.sunPath > 0) {
+      cloudSky.sunPathTint = atmoSunPathCloudTint(atmo, sun[1], atmoLive.cloudHeight, cachedSunPathCloudTint)
+    } else {
+      cloudSky.sunPathTint = undefined
+    }
 
     // Eye adaptation from the sky we just evaluated: no render target readback needed.
     // Uses the side horizon, not the mean, so the glow around a setting sun does not
@@ -1493,25 +1513,34 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     // the haze it always has; as the camera climbs out of the air they become the planetary
     // sky's own, so the planet's edge melts into the rim of air drawn round it.
     const leftAir = planetary ? 1 - atmoLive.air : 0
+    // Ease Earth-path ground fog warmth out with sunPathPin as the camera leaves the air (0 in orbit,
+    // 1 below half the shell) so orbital ocean fog stays clean blue-slate while ground/glide keep warmth (#649).
+    const groundWarmMix = planetary && atmo.sunPath > 0
+      ? Math.min(1, atmoLive.sunPathPin / Math.max(1e-6, sunPathPin(ATMO_GROUND_EYE, atmo.shape, atmo.sunPath)))
+      : 0
     let t: RGB, a: RGB, s: RGB
     if (leftAir > 0) {
       const atmoSame = sunSpSame &&
         atmo.shape.radius === atmoCR && atmo.shape.height === atmoCH && atmo.steps === atmoCS &&
-        atmo.sunScale === atmoCScale && atmo.tauR[0] === atmoCTR0 && atmo.tauM[0] === atmoCTM0 && atmo.air === atmoCAir
+        atmo.sunScale === atmoCScale && atmo.tauR[0] === atmoCTR0 && atmo.tauM[0] === atmoCTM0 && atmo.air === atmoCAir && atmo.sunPath === atmoCSunPath
       if (!atmoSame) {
         atmoCR = atmo.shape.radius; atmoCH = atmo.shape.height; atmoCS = atmo.steps
-        atmoCScale = atmo.sunScale; atmoCTR0 = atmo.tauR[0]; atmoCTM0 = atmo.tauM[0]; atmoCAir = atmo.air
+        atmoCScale = atmo.sunScale; atmoCTR0 = atmo.tauR[0]; atmoCTM0 = atmo.tauM[0]; atmoCAir = atmo.air; atmoCSunPath = atmo.sunPath
         hcAtmoValid = false
         midAtmoValid = false
       }
       if (!hcAtmoValid) {
-        horizonColors(sun, sp, hcAtmo, groundSky)
+        horizonColors(sun, sp, hcAtmo, groundSkyBase)
+        if (atmo.sunPath > 0) horizonColors(sun, sp, hcAtmoWarm, groundSkyWarm)
         hcAtmoValid = true
       }
       for (let i = 0; i < 3; i++) {
-        hc.toward[i] = hcCached.toward[i] + (hcAtmo.toward[i] - hcCached.toward[i]) * leftAir
-        hc.away[i] = hcCached.away[i] + (hcAtmo.away[i] - hcCached.away[i]) * leftAir
-        hc.side[i] = hcCached.side[i] + (hcAtmo.side[i] - hcCached.side[i]) * leftAir
+        const atmoT = groundWarmMix > 0 ? hcAtmo.toward[i] + (hcAtmoWarm.toward[i] - hcAtmo.toward[i]) * groundWarmMix : hcAtmo.toward[i]
+        const atmoA = groundWarmMix > 0 ? hcAtmo.away[i] + (hcAtmoWarm.away[i] - hcAtmo.away[i]) * groundWarmMix : hcAtmo.away[i]
+        const atmoS = groundWarmMix > 0 ? hcAtmo.side[i] + (hcAtmoWarm.side[i] - hcAtmo.side[i]) * groundWarmMix : hcAtmo.side[i]
+        hc.toward[i] = hcCached.toward[i] + (atmoT - hcCached.toward[i]) * leftAir
+        hc.away[i] = hcCached.away[i] + (atmoA - hcCached.away[i]) * leftAir
+        hc.side[i] = hcCached.side[i] + (atmoS - hcCached.side[i]) * leftAir
       }
       t = capRGB(sanitizeRGB(hc.toward, 1e3), FOG_MAX)
       a = capRGB(sanitizeRGB(hc.away, 1e3), FOG_MAX)
@@ -1550,10 +1579,14 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       const mid = midRgbScratch
       if (leftAir > 0) {
         if (!midAtmoValid || midDirScratch[0] !== midAtmoX || midDirScratch[2] !== midAtmoZ) {
-          capRGB(sanitizeRGB(groundSky(midDirScratch, sun, sp, cachedMidAtmo), 1e3), FOG_MAX)
+          capRGB(sanitizeRGB(groundSkyBase(midDirScratch, sun, sp, cachedMidAtmo), 1e3), FOG_MAX)
+          if (atmo.sunPath > 0) capRGB(sanitizeRGB(groundSkyWarm(midDirScratch, sun, sp, cachedMidAtmoWarm), 1e3), FOG_MAX)
           midAtmoX = midDirScratch[0]; midAtmoZ = midDirScratch[2]; midAtmoValid = true
         }
-        for (let i = 0; i < 3; i++) mid[i] += (cachedMidAtmo[i] - mid[i]) * leftAir
+        for (let i = 0; i < 3; i++) {
+          const midAtmo = groundWarmMix > 0 ? cachedMidAtmo[i] + (cachedMidAtmoWarm[i] - cachedMidAtmo[i]) * groundWarmMix : cachedMidAtmo[i]
+          mid[i] += (midAtmo - mid[i]) * leftAir
+        }
       }
       hz.mid.value.set(mid[0], mid[1], mid[2]).add(fogLighting.scatter)
       const camAbove = Math.max(0, game.camera.position.y - h.sea)
@@ -1711,6 +1744,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       atmoLive.on = 0
       atmoLive.local = 0
       atmoLive.daylightLift = 0
+      atmoLive.sunPath = 0
+      atmoLive.sunPathPin = 0
       aerialLive.on = 0
       terminatorLive.on = 0
       localSolarHour.value = Number.NaN

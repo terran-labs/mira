@@ -466,6 +466,7 @@ export function cloudVolumeStrata(
     sunVec[0] = sunDirection.x; sunVec[1] = sunDirection.y; sunVec[2] = sunDirection.z
     // The owner's sunrise glow (post.cloudSunriseGlow, issue 646): 1 unless the sun is low, set below by the deck's share of sunlight.
     s.glow = 1
+    const warm = sky?.sunPathTint
     for (let i = 0; i < 3; i++) {
       layerLightShares(sunDirection.y, lifts[i], shares)
       // Only the sun's share is the sunrise: under the moon, a night deck is unchanged.
@@ -473,7 +474,13 @@ export function cloudVolumeStrata(
       if (sky && shares.sun > 0) {
         layerSunlight(sunVec, lifts[i], sky.params, postCloudSunset.value, sky.twilight, rgb)
         const k = sky.intensity * shares.sun
-        s.dir[i].copy(sunDirection); s.sun[i].set(rgb[0] * k, rgb[1] * k, rgb[2] * k)
+        const wk = warm ? 0.55 * shares.sun : 0
+        s.dir[i].copy(sunDirection)
+        s.sun[i].set(
+          rgb[0] * k * (warm ? 1 + (warm[0] - 1) * wk : 1),
+          rgb[1] * k * (warm ? 1 + (warm[1] - 1) * wk : 1),
+          rgb[2] * k * (warm ? 1 + (warm[2] - 1) * wk : 1),
+        )
       } else {
         // A source without a sky supplies its own direct light through dusk.
         const k = sky ? shares.moon * s.moon : s.moon
@@ -482,16 +489,24 @@ export function cloudVolumeStrata(
     }
     s.lightStep = (s.thickness * 0.25) / Math.max(Math.abs(s.dir[0].y), 0.35)
     s.lightK = s.lightStep * SUN_EXTINCTION
-    s.horizon.set(horizon?.r ?? 0, horizon?.g ?? 0, horizon?.b ?? 0)
+    s.horizon.set(
+      (horizon?.r ?? 0) * (warm ? 1 + (warm[0] - 1) * 0.55 : 1),
+      (horizon?.g ?? 0) * (warm ? 1 + (warm[1] - 1) * 0.55 : 1),
+      (horizon?.b ?? 0) * (warm ? 1 + (warm[2] - 1) * 0.55 : 1),
+    )
     if (sky) {
       // Tops take the zenith, and a trace of an aurora when one is out.
       s.zenith.fromArray(cloudZenith(sky, rgb))
       // Bases take the horizon's glow, half of it from under the sun, and the sunlit ground.
+      // When sky.atmoSunPath > 0, warm the low-sun underside bounce so cloud bases glow amber-pink (#649).
       const ground = Math.max(0, sunDirection.y) * 0.035, low = s.sun[0]
+      const ur = warm ? 1 + (warm[0] - 1) * 0.85 : 1
+      const ug = warm ? 1 + (warm[1] - 1) * 0.85 : 1
+      const ub = warm ? 1 + (warm[2] - 1) * 0.85 : 1
       s.under.set(
-        0.5 * s.horizon.x + 0.5 * Math.min(sky.toward[0], 40) + low.x * ground,
-        0.5 * s.horizon.y + 0.5 * Math.min(sky.toward[1], 40) + low.y * ground * 0.92,
-        0.5 * s.horizon.z + 0.5 * Math.min(sky.toward[2], 40) + low.z * ground * 0.8,
+        (0.5 * s.horizon.x + 0.5 * Math.min(sky.toward[0], 40) * ur) + low.x * ground,
+        (0.5 * s.horizon.y + 0.5 * Math.min(sky.toward[1], 40) * ug) + low.y * ground * 0.92,
+        (0.5 * s.horizon.z + 0.5 * Math.min(sky.toward[2], 40) * ub) + low.z * ground * 0.8,
       )
     } else { s.zenith.copy(s.horizon); s.under.copy(s.horizon) }
     if (atlasLook) {

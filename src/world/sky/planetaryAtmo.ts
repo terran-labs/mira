@@ -51,6 +51,57 @@ export const ATMO_MIN_ALTITUDE = 0.5
 export const ATMO_EYE_HEIGHT = 3
 /** Preetham's contrast: its in-scattered light is raised to this power, and so is this model's. */
 export const ATMO_POWER = 1.5
+/** Earth's planet radius over atmosphere shell height: 6371 km / (6 * 8.4 km), about 126.4 (issue 649). */
+export const EARTH_ATMO_RATIO = 6_371_000 / (RAYLEIGH_ZENITH_LENGTH / RAYLEIGH_SCALE_SHARE)
+/**
+ * How far a step's altitude fraction in the Earth-like sun optical path is compressed into the
+ * lower troposphere while flying inside the small planet's air (issue 649). On a 720 m shell,
+ * 400 m is just above the cloud deck (~2 to 3 km on Earth), not the 28 km stratosphere where even
+ * Earth has no sunrise colour. Multiplied by `sunPathPin`, so it is 0 when sunPath is 0 and eases
+ * smoothly back to 0 by the top of the air for orbit.
+ */
+export const SUN_PATH_ALT_COMPRESS = 0.85
+/**
+ * Air-mass threshold above which Earth-path grazing multiple-scattering luminance recovery and
+ * gentle Chappuis-band green absorption engage (issue 649). Strictly above noon's ~1.0 to 1.5
+ * air-mass sun path so midday skies are identically untouched.
+ */
+export const SUN_PATH_MS_START = 2.0
+/** Multiple-scattering sunrise luminance recovery slope and log cap (issue 649). */
+export const SUN_PATH_MS_GAIN = 0.68
+export const SUN_PATH_MS_CAP = 1.40
+/** Gentle Chappuis-band ozone green absorption along grazing Earth-like sun paths on blue skies. */
+export const SUN_PATH_OZONE_G = 0.015
+
+/**
+ * Effective planet radius over shell height for sunlight's optical path (issue 649, sky.atmoSunPath):
+ * the drawn planet's own `radius / height` at 0 (exact shipped sky), interpolated linearly in square
+ * root (so grazing horizon airmass grows linearly) to Earth's ratio at 1, and continuing smoothly above 1.
+ */
+export function sunPathRatio(shape: AtmoShape, sunPath: number): number {
+  const base = shape.radius / Math.max(1, shape.height)
+  if (!(sunPath > 0) || !Number.isFinite(sunPath)) return base
+  const s0 = Math.sqrt(Math.max(1e-6, base))
+  const s1 = Math.max(s0, Math.sqrt(EARTH_ATMO_RATIO))
+  const s = s0 + (s1 - s0) * sunPath
+  return s * s
+}
+
+/**
+ * Share by which each sky ray step's local sun angle is held to the camera's own sun height when
+ * sampling the Earth-like sun optical path (issue 649). On a planet of radius R_sun a ray of length t
+ * wraps only R / R_sun as far round the sphere as on the drawn radius R, so pathCos = mix(sunCos, sunY, pin)
+ * with pin = 1 - R / R_sun inside the air, easing back to 0 from half the shell height to the top so
+ * orbital views keep every part of the globe on its own true sun angle. 0 whenever sunPath <= 0.
+ */
+export function sunPathPin(altitude: number, shape: AtmoShape, sunPath: number): number {
+  if (!(sunPath > 0) || !Number.isFinite(sunPath) || !Number.isFinite(altitude)) return 0
+  const base = shape.radius / Math.max(1, shape.height)
+  const ratio = sunPathRatio(shape, sunPath)
+  if (!(ratio > base)) return 0
+  const inAir = 1 - smoothstep(0.5 * shape.height, shape.height, altitude)
+  return (1 - base / ratio) * inAir
+}
 
 /**
  * The upper air's daylight hold (sky.upperDaylight, issue 556). The air thins to a third every
@@ -251,6 +302,10 @@ export const atmoLive = {
   local: 0,
   /** upperDaylightLift for the camera now (sky.upperDaylight): 0 below the hold and above the air. */
   daylightLift: 0,
+  /** Earth-like sun optical path strength (sky.atmoSunPath, issue 649): 0 is the shipped small-planet path. */
+  sunPath: 0,
+  /** sunPathPin for the camera now (issue 649): 0 when sunPath is 0 or above the air. */
+  sunPathPin: 0,
 }
 
 /**
@@ -419,6 +474,10 @@ export function sampleAtmoLut(lut: AtmoLut, altitudeFrac: number, sunCos: number
 export interface AtmoState {
   shape: AtmoShape
   lut: AtmoLut
+  /** Earth-like sun optical depth table for sky.atmoSunPath > 0 (issue 649); unused at 0. */
+  sunLut: AtmoLut
+  /** sky.atmoSunPath strength (issue 649): 0 uses `lut` directly with exact zero change. */
+  sunPath: number
   /** Rayleigh and Mie optical depth straight up from the ground, per channel. */
   tauR: RGB
   tauM: RGB
@@ -443,11 +502,61 @@ export interface AtmoState {
 }
 
 export function createAtmoState(): AtmoState {
-  return { shape: { radius: 770, height: 720 }, lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) }, tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1, local: 0, dust: createDustOptics(), daylight: { strength: 0, from: 0.2, to: 0.8 } }
+  return {
+    shape: { radius: 770, height: 720 },
+    lut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) },
+    sunLut: { ratio: 0, data: new Float32Array(ATMO_LUT_SIZE * ATMO_LUT_SIZE * 4) },
+    sunPath: 0,
+    tauR: [0, 0, 0], tauM: [0, 0, 0], g: 0.8, steps: 8, sunScale: 0, air: 1, local: 0,
+    dust: createDustOptics(), daylight: { strength: 0, from: 0.2, to: 0.8 },
+  }
 }
 
+/** Sample the sun optical path table: Earth-like `sunLut` while sky.atmoSunPath > 0, else the drawn planet's `lut`. */
+export function sampleAtmoSunLut(a: AtmoState, altitudeFrac: number, sunCos: number, out: [number, number] = [0, 0]): [number, number] {
+  return sampleAtmoLut(a.sunPath > 0 && a.sunLut.ratio > 0 ? a.sunLut : a.lut, altitudeFrac, sunCos, out)
+}
+
+/**
+ * Energy-preserving warm Earth-path chromatic multiplier for volumetric cloud lighting at low sun
+ * (issue 649). Returns `[1, 1, 1]` whenever `sky.atmoSunPath <= 0` (production default) or at high
+ * sun (`lowSunGrade(sunY) === 0`, exact noon parity), so cloud undersides catch luminous amber-pink
+ * sunrise light without darkening or altering noon clouds.
+ */
+export function atmoSunPathCloudTint(a: AtmoState, sunY: number, altitude: number, out: RGB = [1, 1, 1]): RGB {
+  const grade = lowSunGrade(sunY)
+  if (!(a.sunPath > 0) || !(a.sunLut.ratio > 0) || !(grade > 0)) {
+    out[0] = 1; out[1] = 1; out[2] = 1
+    return out
+  }
+  const h = Math.max(altitude, ATMO_MIN_ALTITUDE)
+  const pin = sunPathPin(h, a.shape, a.sunPath)
+  const altFrac = (h / Math.max(1, a.shape.height)) * (1 - SUN_PATH_ALT_COMPRESS * pin)
+  const toSun = sampleAtmoLut(a.sunLut, altFrac, sunY, _cloudLut)
+  const exR = Math.max(0, toSun[0] - SUN_PATH_MS_START)
+  const blueSky = Math.max(0, a.tauR[2] - a.tauR[0]) / Math.max(a.tauR[2], 1e-6)
+  const ozG = exR * SUN_PATH_OZONE_G * blueSky
+  const tr0 = Math.exp(-(a.tauR[0] * toSun[0] + a.tauM[0] * toSun[1]))
+  const tr1 = Math.exp(-(a.tauR[1] * toSun[0] + a.tauM[1] * toSun[1] + ozG))
+  const tr2 = Math.exp(-(a.tauR[2] * toSun[0] + a.tauM[2] * toSun[1]))
+  const peak = Math.max(tr0, tr1, tr2, 1e-6)
+  const n0 = Math.max(0.18, tr0 / peak)
+  const n1 = Math.max(0.18, tr1 / peak)
+  const n2 = Math.max(0.18, tr2 / peak)
+  const lum = Math.max(1e-6, luminance([n0, n1, n2]))
+  const k = grade * Math.min(1, a.sunPath)
+  const c0 = Math.min(1.85, n0 / lum)
+  const c1 = Math.min(1.85, n1 / lum)
+  const c2 = Math.min(1.85, n2 / lum)
+  out[0] = 1 + (c0 - 1) * k
+  out[1] = 1 + (c1 - 1) * k
+  out[2] = 1 + (c2 - 1) * k
+  return out
+}
+const _cloudLut: [number, number] = [0, 0]
+
 interface AtmoCacheKey {
-  radius: number; height: number; density: number; steps: number
+  radius: number; height: number; density: number; steps: number; sunPath: number
   rayleigh: number; turbidity: number; mieCoefficient: number; mieDirectionalG: number
   atmosphere: number; r0: number; r1: number; r2: number
 }
@@ -455,19 +564,20 @@ const atmoStateCache = new WeakMap<AtmoState, AtmoCacheKey>()
 
 /**
  * Bring `state` up to date with the sky's settings and the planet's size. The table is rebuilt
- * only when R / H has changed. `density` is sky.atmoDensity.
+ * only when R / H has changed. `density` is sky.atmoDensity. `sunPath` is sky.atmoSunPath (0 shipped).
  */
-export function updateAtmoState(state: AtmoState, p: SkyParams, radius: number, height: number, density: number, steps: number): AtmoState {
+export function updateAtmoState(state: AtmoState, p: SkyParams, radius: number, height: number, density: number, steps: number, sunPath = 0): AtmoState {
   const clampedH = Math.max(1, height)
   const clampedD = Math.max(0, density)
   const clampedSteps = clamp(Math.round(steps), 2, ATMO_MAX_STEPS)
+  const clampedSunPath = Math.max(0, Number.isFinite(sunPath) ? sunPath : 0)
   const atmo = p.atmosphere ?? 1
   const rc = p.rayleighColor
   const cached = atmoStateCache.get(state)
   if (
     cached
     && cached.radius === radius && cached.height === clampedH
-    && cached.density === clampedD && cached.steps === clampedSteps
+    && cached.density === clampedD && cached.steps === clampedSteps && cached.sunPath === clampedSunPath
     && cached.rayleigh === p.rayleigh && cached.turbidity === p.turbidity
     && cached.mieCoefficient === p.mieCoefficient && cached.mieDirectionalG === p.mieDirectionalG
     && cached.atmosphere === atmo && cached.r0 === rc[0] && cached.r1 === rc[1] && cached.r2 === rc[2]
@@ -476,8 +586,15 @@ export function updateAtmoState(state: AtmoState, p: SkyParams, radius: number, 
   }
   state.shape.radius = radius
   state.shape.height = clampedH
+  state.sunPath = clampedSunPath
   const ratio = state.shape.radius / state.shape.height
   if (Math.abs(ratio - state.lut.ratio) > 1e-6 * ratio) buildAtmoLut(state.shape, state.lut)
+  if (clampedSunPath > 0) {
+    const sunRatio = sunPathRatio(state.shape, clampedSunPath)
+    if (Math.abs(sunRatio - state.sunLut.ratio) > 1e-6 * sunRatio) {
+      buildAtmoLut({ radius: sunRatio * state.shape.height, height: state.shape.height }, state.sunLut)
+    }
+  }
   betaR(p, state.tauR)
   betaM(p, state.tauM)
   const rayScale = RAYLEIGH_ZENITH_LENGTH * clampedD
@@ -488,13 +605,13 @@ export function updateAtmoState(state: AtmoState, p: SkyParams, radius: number, 
   state.air = clamp(atmo, 0, 1)
   state.sunScale = atmoSunScale(state, p)
   if (cached) {
-    cached.radius = radius; cached.height = clampedH; cached.density = clampedD; cached.steps = clampedSteps
+    cached.radius = radius; cached.height = clampedH; cached.density = clampedD; cached.steps = clampedSteps; cached.sunPath = clampedSunPath
     cached.rayleigh = p.rayleigh; cached.turbidity = p.turbidity
     cached.mieCoefficient = p.mieCoefficient; cached.mieDirectionalG = p.mieDirectionalG
     cached.atmosphere = atmo; cached.r0 = rc[0]; cached.r1 = rc[1]; cached.r2 = rc[2]
   } else {
     atmoStateCache.set(state, {
-      radius, height: clampedH, density: clampedD, steps: clampedSteps,
+      radius, height: clampedH, density: clampedD, steps: clampedSteps, sunPath: clampedSunPath,
       rayleigh: p.rayleigh, turbidity: p.turbidity,
       mieCoefficient: p.mieCoefficient, mieDirectionalG: p.mieDirectionalG,
       atmosphere: atmo, r0: rc[0], r1: rc[1], r2: rc[2],
@@ -568,6 +685,14 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
   }
   const exactMieQuartic = RAYLEIGH_SCALE_SHARE === MIE_SCALE_SHARE * 4
   const local = a.local > 0
+  // Issue 649 (sky.atmoSunPath): sun optical path from Earth-like sunLut while view ray and terminator stay small-planet.
+  const useSunPath = a.sunPath > 0 && a.sunLut.ratio > 0
+  const pin = useSunPath ? sunPathPin(h0, a.shape, a.sunPath) : 0
+  const sunAltScale = 1 - SUN_PATH_ALT_COMPRESS * pin
+  const sunLut = useSunPath ? a.sunLut : a.lut
+  const avgTauR = (tauR0 + tauR1 + tauR2) * (1 / 3)
+  const avgTauM = (tauM0 + tauM1 + tauM2) * (1 / 3)
+  const blueSky = Math.max(0, tauR2 - tauR0) / Math.max(tauR2, 1e-6)
   let colR = 0, colM = 0
   let light0 = 0, light1 = 0, light2 = 0
   for (let i = 0; i < n; i++) {
@@ -580,13 +705,21 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     const eR2 = eR * eR
     const dM = (exactMieQuartic ? eR2 * eR2 : Math.exp(-h * invHm)) * dsOverHm
     const sunCos = (rcSunY + t * cosTheta) / pr
-    const toSun = sampleAtmoLut(a.lut, h * invH, sunCos, _lut)
+    const pathCos = pin > 0 ? sunCos + (sun[1] - sunCos) * pin : sunCos
+    const toSun = sampleAtmoLut(sunLut, h * invH * sunAltScale, pathCos, _lut)
     const midR = colR + 0.5 * dR + toSun[0], midM = colM + 0.5 * dM + toSun[1]
     // Issue 640: the step's light from the spread geometry (terminatorLive.lightSpread).
     const spread = terminatorLive.lightSpread
-    const lit = local ? localSunlight(spread < 0.9999 ? spreadSunHeight(dir[0] * t / pr, (rc + dir[1] * t) / pr, dir[2] * t / pr, sun, spread) : sunCos) : 1
+    let lit = local ? localSunlight(spread < 0.9999 ? spreadSunHeight(dir[0] * t / pr, (rc + dir[1] * t) / pr, dir[2] * t / pr, sun, spread) : sunCos) : 1
+    let ozG = 0
+    if (pin > 0 && lit > 0 && toSun[0] > SUN_PATH_MS_START) {
+      const exR = toSun[0] - SUN_PATH_MS_START
+      const exM = Math.max(0, toSun[1] - SUN_PATH_MS_START)
+      lit *= Math.exp(Math.min((exR * avgTauR + exM * avgTauM) * SUN_PATH_MS_GAIN, SUN_PATH_MS_CAP) * pin)
+      ozG = exR * SUN_PATH_OZONE_G * blueSky * pin
+    }
     light0 += (tauRP0 * dR + tauMP0 * dM) * Math.exp(-(tauR0 * midR + tauM0 * midM)) * lit
-    light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM)) * lit
+    light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM + ozG)) * lit
     light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM)) * lit
     colR += dR; colM += dM
   }
