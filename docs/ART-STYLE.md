@@ -220,6 +220,13 @@ The lobby orbits are a miniature. In the surface sky, aim for a lunar diameter o
 - The horizon veil (`weather.horizonBlend`, Balanced A) belongs to sight lines near level: skylines, far ridges and the sea's horizon. It eases out as a sight line drops steeply, between 0.15 and 0.45 metres down per metre of sight, on land (`#607`, 11 December 2026). From 700 m on the climb to orbit it had held the whole island at its 0.72 cap, milk white, with the caldera lake a dark blot against it.
 - The sky's cloud layer is a shell round the planet, not a plane: it curves down to the horizon and is not stretched there.
 
+**The air glows on the night side too (the owner, 12 December 2026, `#607`).** "perhaps we could just say there's still atmosphere on the dark side and it's still being... illuminated by starlight slash bounce lights off planets, etc." Seen from high up and from orbit, the planet wears one halo of air: bright on the sunlit limb, falling smoothly through dusk to a faint glow on the night limb, with no edge where one hands over to the other. The night glow has three real sources. The upper air gives off a faint light of its own (airglow, oxygen's green on an Earth-like world, leaned toward each world's own sky colour). Starlight is scattered by the air (a faint neutral blue). Light bounced from a neighbouring world or moon above that limb's horizon brightens and tints its side.
+- `sky.nightGlow` is the whole night glow's strength (0 off; beta 0.5, production 0).
+- `sky.nightGlowHue` is the airglow's colour: -1 takes it from the world's air, 0 to 360 overrides it with a hue.
+- `sky.nightGlowPlanetshine` is how much the neighbours add.
+- `sky.orbitGlow` is the day side's glow from high up (1 as shipped).
+- None of them changes the sky seen from the ground (`src/world/sky/planetaryAtmo.ts` `nightGlowColour`, `planetshineColour`).
+
 **Clouds come in layers and take the sun's light (owner, 5 December 2026, `#327`; `post.cloudLook`).** "The clouds have a weird checkerboard stripe pattern. Please give the volumetric cloud system some more love. I'm also very interested in different types of clouds at different altitudes. I feel like you could also use sunlight scattering through the clouds to much greater effect. Right now they're all relatively uniform in color, but this is a tremendous artistic opportunity for us." With the setting enabled (`src/fx/post/cloudStrata.ts`, numbers in `src/fx/post/cloudLook.ts`):
 
 - No pattern from the renderer shows in a cloud: no stripes, checkers or grain, from the ground or from above the deck.

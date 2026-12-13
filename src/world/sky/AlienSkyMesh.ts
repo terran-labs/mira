@@ -1246,7 +1246,10 @@ export class AlienSkyMesh extends Mesh {
       pack: uniform(m.pack).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.pack }) as N,
     }))
 
-    const gradePlanetarySky = (ray: AtmoRayVars, gradeIn: N, glowTintIn: N, duskTintIn: N): N => {
+    const nightGlowU = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_: unknown, self: { value: Vector3 }) => self.value.fromArray(atmoLive.nightGlow)) as N
+    const planetshineU = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_: unknown, self: { value: Vector3 }) => self.value.fromArray(atmoLive.planetshine)) as N
+    const planetshineDirU = uniform(new Vector3(0, 1, 0)).setGroup(renderGroup).onRenderUpdate((_: unknown, self: { value: Vector3 }) => self.value.fromArray(atmoLive.planetshineDir)) as N
+    const gradePlanetarySky = (ray: AtmoRayVars, gradeIn: N, glowTintIn: N, duskTintIn: N, viewDir?: N): N => {
       const airLocal = min(ray.column, 1.0).mul(atmoU.extra.w)
       // ATMO_POWER === 1.5 -> x^1.5 === x * sqrt(x), avoiding 3 exp2/log2 pow() calls per sky pixel.
       const rayLightSafe = max(ray.light, vec3(0.0)).toVar()
@@ -1274,6 +1277,37 @@ export class AlienSkyMesh extends Mesh {
         })
         const scLum = dot(scattered, vec3(0.2126, 0.7152, 0.0722))
         lit.assign(mix(scattered, vec3(scLum), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(gradeIn))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0)))
+      })
+      // The owner's night-side glow (sky.nightGlow, #607): faint airglow in its own colour, strongest
+      // where the sight line grazes deep air (the limb), and only where the sun's own light in the air is
+      // dim, so the day side is unchanged. 0 from the ground (it fades in with height) and in production.
+      // Planetshine (sky.nightGlowPlanetshine) leans toward the side of the sky its neighbour is on.
+      If(nightGlowU.x.add(nightGlowU.y).add(nightGlowU.z).add(planetshineU.x).add(planetshineU.y).add(planetshineU.z).greaterThan(0), () => {
+        const c2 = ray.column.mul(ray.column)
+        const shape = c2.div(c2.add(16))
+        const lean = viewDir ? smoothstep(-0.3, 0.9, dot(viewDir, planetshineDirU)).mul(1.5).add(0.25) : float(1)
+        // The air's own glow is strongest beside the terminator, where it joins the day arc, and falls away
+        // smoothly to a quarter of that opposite the sun, so the sunlit side stays plainly the brighter arc
+        // (the coordinator's review of the #607 frames: a ring the same all round read as a copy of the day halo).
+        // Keyed on where the sight line grazes the planet, not on the view direction: from orbit the whole
+        // ring sits within a few degrees of one heading, so the view direction alone left it uniform. The
+        // camera is straight above the centre in the sky's frame (the view LUT's model), so the grazing
+        // point's up is the part of +y square to the ray.
+        let towardDusk: N = float(1)
+        if (viewDir) {
+          const across = vec3(0.0, 1.0, 0.0).sub(viewDir.mul(viewDir.y)).toVar() as N
+          const limbUp = across.div(max(length(across), 1e-4))
+          // Full just past the terminator, a quarter opposite the sun, and nothing on the sunlit limb, where
+          // the day halo is the light (at 8ff18947b the glow tinted the day halo green at the beta default).
+          const sunUp = dot(limbUp, this.sunDirection as N).toVar() as N
+          towardDusk = smoothstep(-0.7, 0.0, sunUp).mul(0.75).add(0.25).mul(smoothstep(0.35, 0.0, sunUp))
+        }
+        const glow = nightGlowU.mul(towardDusk).add(planetshineU.mul(lean)).toVar()
+        const litLum = dot(lit, vec3(0.2126, 0.7152, 0.0722))
+        const glowLum = dot(glow, vec3(0.2126, 0.7152, 0.0722)).max(1e-6)
+        // Nothing where the day's own light in the air is as bright as the glow or brighter, so the
+        // sunlit halo keeps its hue (at 8ff18947b a ratio of 3 left it tinted green).
+        lit.addAssign(glow.mul(shape).mul(float(1).sub(smoothstep(glowLum.mul(0.25), glowLum, litLum))))
       })
       const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(airLocal))
       return lowSunGraded(base, gradeIn, glowTintIn)
@@ -1391,7 +1425,7 @@ export class AlienSkyMesh extends Mesh {
             atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray, cosTheta, this.mieParams as N, includeLimbShafts)
             air.assign(min(ray.column, 1.0).mul(atmoU.extra.w))
             open.assign(float(1.0).sub(ray.ground))
-            graded.assign(gradePlanetarySky(ray, grade, this.glowTint as N, this.duskTint as N))
+            graded.assign(gradePlanetarySky(ray, grade, this.glowTint as N, this.duskTint as N, direction))
             Fex.assign(ray.through)
           }
         }

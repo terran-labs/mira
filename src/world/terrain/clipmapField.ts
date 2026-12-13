@@ -1,10 +1,11 @@
 import * as T from 'three/webgpu'
-import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
+import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { AO_LEAST, CAVITY_UNPACK, bakeCavity, packCavity } from './cavity'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 
@@ -110,6 +111,8 @@ export class ClipmapField {
   readonly sea = uniform(0)
   readonly profile = uniform(new T.Vector4())
   readonly harmonics = uniform(new T.Vector2())
+  /** The world's highest relief over the sphere, metres, from the last update: the ease's floor needs it. */
+  relief = 0
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
   readonly cavity = uniform(0)
   private data: TerrainData | null = null
@@ -129,6 +132,9 @@ export class ClipmapField {
     this.cell.value = data.cell
     this.invCell.value = 1 / data.cell
     this.halfTile.value = data.cell * n * 0.5
+    let top = 0
+    for (let i = 0; i < data.heights.length; i++) if (data.heights[i] > top) top = data.heights[i]
+    this.relief = top
     this.profile.value.fromArray(reliefProfile(data.settings?.look ?? 0, data.size))
     this.harmonics.value.fromArray(reliefHarmonics(data.settings?.look ?? 0))
   }
@@ -281,7 +287,23 @@ export class ClipmapField {
     const nB = unpackNormal(unpackBits(b)).toVar()
     const nC = unpackNormal(unpackBits(c)).toVar()
     const baseNormal = interpolateTri(nCorner, nB, nC).toVar()
-    const normal = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVarying('vClipNormal')
+    // The planet's outline from above (#607): curve.ts draws what stands above the sphere lowered
+    // near the limb by y * (1 - w). A height scaled by (1 - w) has its slope scaled the same, so the
+    // normal follows; eased in over the first 2 m above the sphere so the kink at y 0 does not light
+    // as a seam. Uniform branch: at gain 0 (below the derived floor, and production) the normal is the
+    // shipped one.
+    const raw = elevation.add(micro.x).toVar()
+    const shaded = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVar()
+    const normal = Fn(() => {
+      const n = shaded.toVar()
+      If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)), () => {
+        const t = clampedWorld.sub(this.eye).length().mul(curveInverseRadius)
+        const w = smoothstep(limbEaseUniform.y, limbEaseUniform.z, t).mul(limbEaseUniform.x)
+        const k = float(1).sub(w.mul(smoothstep(0, 2, raw))).toVar()
+        n.assign(vec3(shaded.x.mul(k), shaded.y, shaded.z.mul(k)).normalize())
+      })
+      return n
+    })().toVarying('vClipNormal')
     // The baked cavity light rides the volcanic channel's whole-number part (cavity.ts). Each corner
     // is taken apart before the three are mixed: a mix of packed values means nothing. Off, the
     // channel is the plain mask, read exactly as it always was.
@@ -304,7 +326,7 @@ export class ClipmapField {
     // vClipNormal, and vClipAttrs all reuse one evaluation instead of re-fetching the atlas.
     const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
     return {
-      position: vec3(local.x, fetchAnchor.add(elevation).add(micro.x), local.y),
+      position: vec3(local.x, fetchAnchor.add(raw), local.y),
       volcanic: clipAttrs.x,
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,
