@@ -875,6 +875,7 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
   vi.useFakeTimers()
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
   const events: string[] = []
+  let preTargetSceneMask = -1
   const scene = new Scene()
   const nearMesh = new Mesh()
   const farMesh = new Mesh()
@@ -888,6 +889,7 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
   }
   const postChain = {
     render: vi.fn(() => {
+      if (preTargetSceneMask === -1) preTargetSceneMask = nearMesh.layers.mask
       events.push('world')
       backend.createRenderPipeline({ object: nearMesh, scene, pipeline: {}, geometry: nearMesh.geometry }, null)
     }),
@@ -936,7 +938,9 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
   await vi.runAllTimersAsync()
   await run
 
-  // Discovery order: shed/relief PostChain pre-dispatch -> world -> nearFleet -> lower relief PostChain -> smallSystem -> farFleet.
+  // Discovery order: shed/relief PostChain pre-dispatch (empty scene) -> world -> nearFleet -> lower relief PostChain -> smallSystem -> farFleet.
+  expect(preTargetSceneMask).toBe(0)
+  expect(nearMesh.layers.mask).toBe(1)
   const idxPreShed = events.indexOf('post:3:s')
   const idxWorld = events.indexOf('world')
   const idxNear = events.indexOf('nearFleet')

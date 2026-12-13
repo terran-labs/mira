@@ -1992,7 +1992,9 @@ export class Game {
       this.prefetchEntryFleet()
       const worldStart = performance.now()
       // Pre-dispatch the shed/relief PostChain graph right after drawPriority() (even when levelPinned
-      // via ?gfx=N) so its base-post resolve shader compiles in parallel with worldDiscovery (#151).
+      // via ?gfx=N) using an empty-scene pass so ONLY PostChain's own base/shed resolve quad compiles
+      // in parallel with worldDiscovery without compiling scene meshes (e.g. Cockpit force field)
+      // under base post or shifting world discovery into Post (#151).
       const chain = this.postChain, governor = this.quality?.governor
       if (chain?.warmCovered && governor?.auto) {
         const full = this.quality.renderPreset(governor.level, true)
@@ -2000,7 +2002,33 @@ export class Game {
         const preTarget = chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)
           ? shed
           : (!governor.levelPinned && governor.level >= 2 ? this.quality.renderPreset((governor.level - 1) as QualityLevel, true) : null)
-        if (preTarget) await chain.warmCovered({ yieldFrame, draw: () => draw(undefined, 'settled') }, preTarget)
+        if (preTarget) {
+          const drawPostOnly = () => {
+            check()
+            const omit: THREE.Object3D[] = []
+            const layerMasks: number[] = []
+            this.scene.traverse(object => {
+              if ((object as THREE.Mesh).material) {
+                omit.push(object)
+                layerMasks.push(object.layers.mask)
+                object.layers.disableAll()
+              }
+            })
+            try {
+              this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
+              const submit = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+              runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+                if (batch) batch.run(discover, submit)
+                else submit()
+              })
+              progress?.()
+            } finally {
+              this.postChain?.setCovered?.(false)
+              for (let i = 0; i < omit.length; i++) omit[i].layers.mask = layerMasks[i]
+            }
+          }
+          await chain.warmCovered({ yieldFrame, draw: drawPostOnly }, preTarget)
+        }
       }
       await warmCurrentWorld()
       const nearStart = markPhase('worldDiscovery', worldStart)

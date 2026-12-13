@@ -6,6 +6,7 @@ import { presetFor, qualityProfile, type QualityLevel } from '../../src/core/qua
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { Chimneys } from '../../src/world/terrain/thermalVents'
 import { KELP_LOD_HOLD, KELP_LOD_REACH, SeabedLife, buildKelpForms, buildSeabedLifeLayout, kelpLod, nearestOnTriangle, waterKelpDetail, waterKelpFade, waterKelpMorph } from '../../src/world/terrain/SeabedLife'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { waterBioPulse, waterClarity, waterKelpGlow, waterNightGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
@@ -460,9 +461,14 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     const camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1000)
     camera.updateProjectionMatrix()
 
-    // Mobile build disables CSM receiveShadow on swaying seabed meshes.
+    // Mobile build disables CSM receiveShadow on swaying seabed meshes and hydrothermal chimneys (#151/#445).
     params.set(qualityProfile.def.id, 1)
     const mobileLife = new SeabedLife(scene, new HeightSampler(data), camera)
+    const mobileStone = new THREE.MeshStandardNodeMaterial()
+    const mobileChimneys = new Chimneys(scene, mobileStone)
+    expect(mobileChimneys.mesh.receiveShadow).toBe(false)
+    mobileChimneys.dispose()
+    mobileStone.dispose()
     mobileLife.setDrawDistance(240)
     const mobileMeshes: THREE.Mesh[] = []
     scene.getObjectByName('seabed-life')!.traverse(o => {
@@ -500,9 +506,14 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
     expect(kelp.visible).toBe(true)
     mobileLife.dispose()
 
-    // Desktop retains receiveShadow = true.
+    // Desktop retains receiveShadow = true on seabed meshes and hydrothermal chimneys.
     params.set(qualityProfile.def.id, 2)
     const desktopLife = new SeabedLife(scene, new HeightSampler(data), camera)
+    const desktopStone = new THREE.MeshStandardNodeMaterial()
+    const desktopChimneys = new Chimneys(scene, desktopStone)
+    expect(desktopChimneys.mesh.receiveShadow).toBe(true)
+    desktopChimneys.dispose()
+    desktopStone.dispose()
     const desktopMeshes: THREE.Mesh[] = []
     scene.getObjectByName('seabed-life')!.traverse(o => {
       if (o instanceof THREE.Mesh && o.name.startsWith('seabed-')) desktopMeshes.push(o)

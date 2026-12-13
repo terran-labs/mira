@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { registerPrePassSkip } from '../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../core/quality'
 import type { TerrainData } from './generate'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
@@ -85,7 +86,7 @@ export class Chimneys {
     g.deleteAttribute('uv')
     this.mesh = new T.InstancedMesh(g, stone, CAPACITY*MOUTH_OFFSETS.length)
     this.mesh.name = 'hydrothermal chimneys'
-    this.mesh.receiveShadow = true
+    this.mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
     this.mesh.frustumCulled = false
     this.mesh.setColorAt(0, new T.Color(1,1,1))
     this.mesh.count = 1
