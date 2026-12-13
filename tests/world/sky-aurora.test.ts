@@ -1,7 +1,13 @@
+import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { skyAuroraActivity } from '../../shared/previewParams'
+import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { skyAurora, skyMeteors } from '../../src/world/sky/skyParams'
+import { auroraFrequency } from '../../src/world/weather/params'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { archDraftIntensityAt } from '../../src/world/terrain/archLayout'
@@ -144,5 +150,51 @@ describe('sky auroras, meteors, and world audio voices', () => {
     audio.dispose()
     expect(stops.length).toBeGreaterThan(0)
     expect(disconnects.length).toBeGreaterThan(0)
+  })
+
+  it('keeps Mobile Medium (2) and High (3) on one lean sky pipeline and prunes aurora when auroraFrequency <= 0 (#151)', () => {
+    const prevProfile = qualityProfile.value
+    const prevLevel = qualityLevel.value
+    const prevFreq = auroraFrequency.value
+    const prevAct = skyAuroraActivity.value
+    try {
+      params.set(qualityProfile.def.id, 1) // mobile
+      params.set(qualityLevel.def.id, 3) // High
+      params.set(skyAuroraActivity.def.id, -1)
+      params.set(auroraFrequency.def.id, auroraFrequency.def.default)
+      const sky = new AlienSkyMesh()
+      const mat = sky.material as THREE.NodeMaterial
+      try {
+        const highKey = mat.customProgramCacheKey()
+        const highWithAurora = buildStages(sky, THREE.WGSLNodeBuilder)
+        expect(shaderScopeErrors(highWithAurora.vertex, highWithAurora.fragment, 'wgsl'), 'mobile high sky').toEqual([])
+
+        // Dropping from Mobile High (3) -> Mobile Medium (2) keeps exact same sky shader key (0 recompile).
+        const vHigh = mat.version
+        params.set(qualityLevel.def.id, 2)
+        expect(mat.customProgramCacheKey()).toBe(highKey)
+        expect(mat.version).toBe(vHigh)
+
+        // Setting auroraFrequency to 0 prunes dome aurora and shrinks WGSL cleanly, rebuilding when turned back on.
+        params.set(auroraFrequency.def.id, 0)
+        expect(mat.version).toBeGreaterThan(vHigh)
+        const noAurora = buildStages(sky, THREE.WGSLNodeBuilder)
+        expect(shaderScopeErrors(noAurora.vertex, noAurora.fragment, 'wgsl'), 'mobile sky no-aurora').toEqual([])
+        expect(noAurora.fragment.length).toBeLessThan(highWithAurora.fragment.length)
+
+        const vNoAurora = mat.version
+        params.set(auroraFrequency.def.id, auroraFrequency.def.default)
+        expect(mat.version).toBeGreaterThan(vNoAurora)
+        expect(mat.customProgramCacheKey()).toBe(highKey)
+      } finally {
+        sky.geometry.dispose()
+        mat.dispose()
+      }
+    } finally {
+      params.set(qualityProfile.def.id, prevProfile)
+      params.set(qualityLevel.def.id, prevLevel)
+      params.set(auroraFrequency.def.id, prevFreq)
+      params.set(skyAuroraActivity.def.id, prevAct)
+    }
   })
 })
