@@ -60,6 +60,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Share of this cavern's floor in direct sun (sunReach.ts), from the mesh being drawn: 0 on
   // anything that never set it, which has no fill baked anyway.
   const sunShare = uniform(0).onObjectUpdate(({ object }) => (object?.userData.caveSunShare as number | undefined) ?? 0)
+  // Daylight bounced upward off a cold water spring's sunlit mouth and pool onto its walls and
+  // overhead vault (#660): 1 on welded cold water spring caves, 0 on dry caverns, arches and lava springs.
+  const waterBounce = uniform(0).onObjectUpdate(({ object }) => (object?.userData.springWaterBounce as number | undefined) ?? 0)
   // The sky seen through this cavern's mouth (#644): its horizon colour this frame, per mesh
   // (Caverns.ts); black on anything that never set it, which has no fill baked anyway.
   const mouthColour = new THREE.Vector3()
@@ -137,20 +140,18 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     const g = glow.mul(lavaGlow).toVar()
-    const mag = g.abs().toVar()
-    If(mag.greaterThan(0.001), () => {
-      // Fade interior bioluminescent/magma bounce past 120..260 m so distant mountain caves never
+    // Positive glow only: warm magma cavern bounce on hot lava springs (#660 removes cyan water-spring emissive).
+    If(g.greaterThan(0.001), () => {
+      // Fade interior magma bounce past 120..260 m so distant mountain caves never
       // read as a bright floating disc across a dark valley at night (#615).
       const dCam = p.sub(cameraPosition)
       const distFade = float(1).sub(smoothstep(120 * 120, 260 * 260, dCam.dot(dCam))).toVar()
       If(distFade.greaterThan(0.001), () => {
-        // Positive glow: warm magma cavern bounce; negative glow: cool bioluminescent water spring bounce (#519).
         const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
-        const tint = select(g.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
-        out.assign(tint.mul(mag).mul(pulse).mul(distFade))
+        out.assign(vec3(1.25, 0.28, 0.03).mul(g).mul(pulse).mul(distFade))
       })
     })
-    // Sunlight bounced in through a cavern's mouth (#602). The sunlit ground in front of the mouth
+    // Sunlight bounced in through a dry cavern's mouth (#602). The sunlit ground in front of the mouth
     // and the first metres of rock throw light deeper in. Its size is a multiple (light.caveBounce)
     // of the sunlight on open ground; its colour mixes the rock's and the outside ground's
     // (light.caveBounceGround); it lands mostly on the up-facing floor. It makes up a shortfall,
@@ -158,8 +159,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // it reaches (sunReach.ts) plus the sky's light on its rock approaches light.caveBounceKnee of open
     // sunlight. So a dim cavern gets the full lift, a well-lit one little or none, and the marks and
     // small shadows inside either keep their darkness. Zero in front of the portal, outside the
-    // cave, on arches and spring caves (no fill baked), at night, and with the setting at 0.
-    If(fill.greaterThan(0.001).and(bounce.greaterThan(0)), () => {
+    // cave, on arches and hot lava springs (no fill baked), at night, and with the setting at 0.
+    // Cold water spring caves (`waterBounce > 0.5`) use their own upward water-bounce path below (#660).
+    If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce
       // twice (#602 tuning frames, 12 December 2026).
@@ -179,6 +181,18 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const target = sunLum.mul(kneeShare).max(1e-5)
       const shortfall = float(1).sub(smoothstep(0.5, 1, received.div(target)))
       out.addAssign(rgb.mul(hue).mul(sunOnGround).mul(fill.mul(bounce).mul(floorWeight).mul(shortfall).mul(1 / Math.PI)))
+    })
+    // Daylight reflected upward off a cold water spring's sunlit mouth and water surface onto its
+    // curved rock walls and overhead vault (#660). Driven strictly by `sunOnGround` (zero at night
+    // so headlights govern dark caves) and `fill` (zero on exterior hill skin), active on both
+    // production and beta so removing the fake cyan glow never crushes daytime caves to black.
+    If(fill.greaterThan(0.001).and(waterBounce.greaterThan(0.5)), () => {
+      const rgb = diffuseColor.rgb.div(light.max(0.25))
+      // Upward bounce from the water floor favours downward-facing ceilings and curved walls (-N.y),
+      // while fading gently deeper into the back of the vault via `light` (0.38..1.0).
+      const ceilingWall = float(1).sub(normalGeometry.y.mul(0.35)).clamp(0.65, 1.35)
+      const depthFade = light.mul(0.55).add(0.45)
+      out.addAssign(rgb.mul(sunOnGround).mul(fill.mul(ceilingWall).mul(depthFade).mul(0.55 / Math.PI)))
     })
     return out
   })(), vec3(0))
@@ -233,7 +247,8 @@ export function caveRockGeometry(name: string, a: {
     cavernData[o + 2] = glow[i]
     cavernData[o + 3] = volcanic[i]
   }
-  // Spring caves pass no fill: zeros, so the shared pipeline reads no bounce there.
+  // Arches and hot lava spring caves pass no fill/mouth (zeros, so no daylight bounce there);
+  // dry caverns (#602/#644) and cold water spring caves (#660) bake both strictly on interior rock.
   const caveFill = new Float32Array(count)
   if (fill) for (let i = 0; i < count; i++) caveFill[i] = fill[i] < 0 ? 0 : fill[i] > 1 ? 1 : fill[i]
   const caveMouth = new Float32Array(count)

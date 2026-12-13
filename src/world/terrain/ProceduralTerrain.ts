@@ -270,15 +270,18 @@ export class ProceduralTerrain implements Terrain {
           this.look.setSun(this.sunDirScratch, daylight)
           this.clip?.look.setSun(this.sunDirScratch, daylight)
           this.spaceBases?.setDaylight(daylight)
-          // The cave mouth bounce (#602): the sun's light on open level ground, none once it has set.
-          // Nothing while the fill is off (light.caveBounce 0, the production default).
-          if (this.caveRock && caveBounce.value > 0) {
+          // Sunlight on open level ground, none once it has set: drives cold water spring cave
+          // upward daylight bounce on both production and beta (#660) and dry cavern mouth bounce
+          // while light.caveBounce > 0 (#602).
+          if (this.caveRock) {
             const onGround = this.caveRock.sunOnGround.value
             if (this.sunLight && this.sunDirScratch.y > 0) onGround.copy(this.sunLight.color).multiplyScalar(this.sunLight.intensity * this.sunDirScratch.y)
             else onGround.setRGB(0, 0, 0)
-            const g = groundColour(this.data.settings.look, 'dust')
-            this.caveRock.outsideGround.value.set(g[0], g[1], g[2])
-            this.caverns?.setSun(this.sunDirScratch)
+            if (caveBounce.value > 0) {
+              const g = groundColour(this.data.settings.look, 'dust')
+              this.caveRock.outsideGround.value.set(g[0], g[1], g[2])
+              this.caverns?.setSun(this.sunDirScratch)
+            }
           }
           // The sky light the cave fill reads (#602), and the mouth's horizon colour for the cave's
           // sky ambient (#644); nothing while both are off.
@@ -290,7 +293,10 @@ export class ProceduralTerrain implements Terrain {
             const sky = this.skyHemi
             if (sky) this.caveRock.skyLight.value.set(sky.color.r * sky.intensity, sky.color.g * sky.intensity, sky.color.b * sky.intensity)
             else this.caveRock.skyLight.value.set(0, 0, 0)
-            if (caveMouthSky.value > 0) this.caverns?.setMouthSky()
+            if (caveMouthSky.value > 0) {
+              this.caverns?.setMouthSky()
+              this.caves?.setMouthSky()
+            }
           }
         }
       }

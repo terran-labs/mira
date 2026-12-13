@@ -122,14 +122,30 @@ describe('secret caves & hidden interior springs behind every mountainside arch 
           ).toBe(true)
         }
 
-        // 4. Water spring caves carry negative bioluminescent glow; lava caves carry positive magma glow.
-        let minGlow = Infinity, maxGlow = -Infinity
+        // 4. Cold water spring caves carry zero emissive glow (#660) and bake natural daylight fill/mouth masks
+        // strictly on interior rock (zero on hill skin); hot lava caves carry positive magma glow and zero fill/mouth.
+        let minGlow = Infinity, maxGlow = -Infinity, maxFill = 0, maxMouth = 0
         for (let i = 0; i < hood.glow.length; i++) {
           if (hood.glow[i] < minGlow) minGlow = hood.glow[i]
           if (hood.glow[i] > maxGlow) maxGlow = hood.glow[i]
+          if (hood.fill[i] > maxFill) maxFill = hood.fill[i]
+          if (hood.mouth[i] > maxMouth) maxMouth = hood.mouth[i]
+          if (hood.skin[i] >= 0.999) {
+            expect(hood.fill[i]).toBe(0)
+            expect(hood.mouth[i]).toBe(0)
+          }
         }
-        if (c.hot) expect(maxGlow).toBeGreaterThan(0.2)
-        else expect(minGlow).toBeLessThan(-0.15)
+        if (c.hot) {
+          expect(minGlow).toBeGreaterThanOrEqual(0)
+          expect(maxGlow).toBeGreaterThan(0.2)
+          expect(maxFill).toBe(0)
+          expect(maxMouth).toBe(0)
+        } else {
+          expect(minGlow).toBe(0)
+          expect(maxGlow).toBe(0)
+          expect(maxFill).toBeGreaterThan(0.5)
+          expect(maxMouth).toBeGreaterThan(0.5)
+        }
       }
     }
     expect(checkedCaves).toBeGreaterThanOrEqual(8)
@@ -267,7 +283,7 @@ describe('secret caves & hidden interior springs behind every mountainside arch 
     expect(checkedCaves).toBeGreaterThanOrEqual(9)
   })
 
-  it('compiles caveRock bioluminescent/magma shader cleanly in WGSL and GLSL', () => {
+  it('compiles caveRock magma-only shader cleanly in WGSL and GLSL without cyan spring emissive (#660)', () => {
     const look = createTerrainMaterial()
     const rock = createCaveRock(look)
     const geom = new THREE.BoxGeometry(1, 1, 1)
@@ -277,8 +293,12 @@ describe('secret caves & hidden interior springs behind every mountainside arch 
     try {
       const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl')).toEqual([])
+      expect(wgsl.fragment).not.toContain('0.16, 0.88')
+      expect(wgsl.fragment).not.toContain('1.05')
       const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
       expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
+      expect(glsl.fragment).not.toContain('0.16, 0.88')
+      expect(glsl.fragment).not.toContain('1.05')
     } finally {
       geom.dispose()
       rock.dispose()

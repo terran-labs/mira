@@ -8,9 +8,12 @@ import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConst
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { buildCaveHoodGeometry, SpringCaves } from '../../src/world/terrain/SpringCaves'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { worldSpringCaves } from '../../src/world/terrain/springCaveLayout'
 import { applyPlanet } from '../../src/world/planets'
 import { params } from '../../shared/params'
+import { terrainCaves } from '../../shared/previewParams'
 import { wrapDelta } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -18,6 +21,7 @@ beforeAll(initPhysics)
 afterEach(() => {
   applyPlanet('volcanic', 1)
   params.set(worldSpringCaves.def.id, worldSpringCaves.def.default)
+  params.set(terrainCaves.def.id, terrainCaves.def.default)
 })
 
 const TEST_BIOMES = ['volcanic', 'alpine', 'desert', 'archipelago', 'ice', 'badlands', 'swamp', 'obsidian'] as const
@@ -194,6 +198,68 @@ describe('mountain spring caves (#132)', () => {
     } finally {
       sys.dispose()
       world.free()
+    }
+  })
+
+  it('emits zero emissive glow on cold water spring caves while keeping warm magma glow on hot lava springs (#660)', () => {
+    params.set(terrainCaves.def.id, 1)
+    applyPlanet('alpine', 373048)
+    const alpineData = generateTerrain(373048, currentTerrainSettings())
+    const alpineCaves = alpineData.caves ?? []
+    expect(alpineCaves.length).toBeGreaterThan(0)
+    const alpineSampler = new HeightSampler(alpineData)
+    for (const c of alpineCaves) {
+      expect(c.hot).toBe(false)
+      const geom = buildCaveHoodGeometry(c, alpineSampler, alpineData.settings.look, 1e6)
+      const glow = geom.getAttribute('caveGlow')
+      for (let i = 0; i < glow.count; i++) expect(glow.array[i]).toBe(0)
+      geom.dispose()
+    }
+
+    applyPlanet('volcanic', 1)
+    const volcData = sharedTerrain(1, currentTerrainSettings())
+    const volcCaves = volcData.caves ?? []
+    expect(volcCaves.length).toBeGreaterThan(0)
+    const volcSampler = new HeightSampler(volcData)
+    const hotCave = volcCaves.find((c) => c.hot)
+    expect(hotCave).toBeTruthy()
+    const hotGeom = buildCaveHoodGeometry(hotCave!, volcSampler, volcData.settings.look, 1e6)
+    const hotGlow = hotGeom.getAttribute('caveGlow')
+    let minHot = Infinity, maxHot = -Infinity
+    for (let i = 0; i < hotGlow.count; i++) {
+      if (hotGlow.array[i] < minHot) minHot = hotGlow.array[i]
+      if (hotGlow.array[i] > maxHot) maxHot = hotGlow.array[i]
+    }
+    expect(minHot).toBeGreaterThanOrEqual(0)
+    expect(maxHot).toBeGreaterThan(0.2)
+    hotGeom.dispose()
+
+    // Welded cold water spring caves tag `springWaterBounce = 1` for daytime upward water bounce,
+    // while welded hot lava spring caves leave it unset (#660).
+    const look = createTerrainMaterial()
+    const rock = createCaveRock(look)
+    const sceneA = new THREE.Scene(), worldA = createWorld(9.81), cam = new THREE.PerspectiveCamera()
+    const sysA = new SpringCaves(sceneA, worldA, alpineSampler, cam, look, rock)
+    const sceneV = new THREE.Scene(), worldV = createWorld(9.81)
+    const sysV = new SpringCaves(sceneV, worldV, volcSampler, cam, look, rock)
+    try {
+      const coldMeshes = [...sysA.precompileMeshes()]
+      expect(coldMeshes.length).toBeGreaterThan(0)
+      for (const m of coldMeshes) expect(m.userData.springWaterBounce).toBe(1)
+
+      const volcMeshes = [...sysV.precompileMeshes()]
+      expect(volcMeshes.length).toBeGreaterThan(0)
+      let hotChecked = 0
+      for (const m of volcMeshes) {
+        const match = volcCaves.find(c => Math.hypot(c.x - m.position.x, c.z - m.position.z) < 1e-3)
+        expect(match).toBeDefined()
+        if (match?.hot) { expect(m.userData.springWaterBounce).toBeUndefined(); hotChecked++ }
+      }
+      expect(hotChecked).toBeGreaterThan(0)
+    } finally {
+      sysA.dispose(); sysV.dispose()
+      worldA.free(); worldV.free()
+      rock.dispose(); look.dispose()
     }
   })
 })
