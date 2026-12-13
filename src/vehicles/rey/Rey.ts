@@ -23,10 +23,20 @@
 import * as THREE from 'three/webgpu'
 import { worldGravity } from '../../../shared/params'
 import type { Game } from '../../core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { RAPIER } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import { Vehicle, activeVehicles, createWaterWheels, type WaterWheel } from '../Vehicle'
+import { BodyWriter } from '../bodyWrite'
 import { RayCaster } from '../rayCast'
+import { castWheelGround } from '../chassis/WheelContact'
+import {
+  maglevPadBias,
+  maglevRollTorque,
+  type MaglevAttitudeTune,
+  type MaglevPadBiasInput,
+  type MaglevPadBiasOut,
+  type MaglevRollTorqueInput,
+} from '../chassis/ChassisStability'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { EnergyHoverboard } from './hoverboard'
 import {
@@ -41,6 +51,7 @@ import {
   reyHoverSideGrip,
   reyJumpSpeed,
   reyMaglevCushion,
+  reyMaglevFeel,
   reyRunSpeed,
   reyShieldBaseRange,
   reyShieldDeflect,
@@ -68,10 +79,42 @@ import {
   sampleCraftWake,
 } from './wakeboarding'
 
-const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 const REY_MASS = 14
+const REY_INERTIA_X = 6.5
+const REY_INERTIA_Y = 4.0
+const REY_INERTIA_Z = 6.5
 const CAPSULE_HALF_HEIGHT = 0.56
 const CAPSULE_RADIUS = 0.36
+
+/** Nimble speeder-bike tuning for Rey's energy hoverboard on Stage 3's shared ChassisStability primitives (#570 Stage 4). */
+export const REY_SPEEDER_MAGLEV: Readonly<MaglevAttitudeTune> = {
+  throttlePitchBias: 0.38,
+  brakePitchBias: 0.44,
+  rollPadBias: 0.44,
+  strafePadBias: 0.42,
+  lateralArm: 0.16,
+  turnRollAccel: 6.2,
+  strafeRollAccel: 4.2,
+  softStopRad: 26 * (Math.PI / 180),
+  maxBankRad: 34 * (Math.PI / 180),
+  stopStiffness: 75,
+  stopDamping: 16,
+  maxRollAccel: 56,
+}
+
+const REY_PAD_BIAS_IN: MaglevPadBiasInput = {
+  throttle: 0, braking: 0, speedShare: 0, turnRoll: 0, strafeRight: 0, strafeFwd: 0, feel: 0,
+}
+const REY_PAD_BIAS_OUT: MaglevPadBiasOut = { pitchBias: 0, rollBias: 0, frontGlow: 0, leftGlow: 0 }
+const REY_ROLL_IN: MaglevRollTorqueInput = {
+  turnRoll: 0, turnEnabled: 1, strafeRight: 0, lateralGripForce: 0, strafeForce: 0,
+  bankRad: 0, rollRate: 0, rollInertia: REY_INERTIA_Z, authority: 1, gravityScale: 1, driveScale: 1, feel: 0,
+}
+const REY_RIGHTING_K = 34
+const REY_RIGHTING_D = 9.5
+const REY_YAW_GAIN = 10
+const REY_PITCH_ACCEL = 14
+const REY_PAD_ROLL_ACCEL = 8.5
 
 export class Rey extends Vehicle {
   readonly kind = 'rey' as const
@@ -82,6 +125,11 @@ export class Rey extends Vehicle {
 
   private readonly collider: RAPIER.Collider
   private readonly ray = new RayCaster()
+  private bodyWriter: BodyWriter | null = null
+  private get writer(): BodyWriter {
+    const w = this.bodyWriter
+    return w && w.body === this.body ? w : (this.bodyWriter = new BodyWriter(this.body, this.game.world, this.state))
+  }
   private readonly waterWheels: WaterWheel[] = createWaterWheels(2)
   private detachShowroom?: () => void
   private readonly surfNormal = new THREE.Vector3(0, 1, 0)
@@ -95,6 +143,7 @@ export class Rey extends Vehicle {
   private groundedNow = false
   private lastClearance = 0
   private bankRad = 0
+  private pitchRad = 0
   private glideBlend = 0
   private wasGlidingTimer = 0
   private crouchPulse = 0
@@ -116,10 +165,25 @@ export class Rey extends Vehicle {
   private readonly tmpRight = new THREE.Vector3()
   private readonly tmpUp = new THREE.Vector3()
   private readonly tmpImpulse = { x: 0, y: 0, z: 0 }
+  private readonly tmpTorque = { x: 0, y: 0, z: 0 }
   private readonly tmpVel = { x: 0, y: 0, z: 0 }
   private readonly tmpAng = { x: 0, y: 0, z: 0 }
   private readonly rayOrigin = { x: 0, y: 0, z: 0 }
   private readonly rayDir = { x: 0, y: -1, z: 0 }
+
+  protected override bodyMass(): number {
+    return REY_MASS
+  }
+
+  /** Live physical hoverboard bank angle relative to the supporting surface normal (rad, right side down positive). */
+  get currentBankRad(): number {
+    return this.bankRad
+  }
+
+  /** Live physical hoverboard pitch angle relative to the supporting surface normal (rad, nose up positive). */
+  get currentPitchRad(): number {
+    return this.pitchRad
+  }
 
   override restHeight(): number {
     return REY_REST_HEIGHT
@@ -181,10 +245,11 @@ export class Rey extends Vehicle {
     this.body.setAdditionalMassProperties(
       REY_MASS,
       { x: 0, y: -0.05, z: 0 },
-      { x: 6.5, y: 4.0, z: 6.5 },
+      { x: REY_INERTIA_X, y: REY_INERTIA_Y, z: REY_INERTIA_Z },
       { x: 0, y: 0, z: 0, w: 1 },
       true,
     )
+    this.body.recomputeMassPropertiesFromColliders()
     this.body.setLinearDamping(0.08)
     this.body.setAngularDamping(2.0)
 
@@ -302,19 +367,10 @@ export class Rey extends Vehicle {
     const t = this.terrain
     const out = this.groundSample
     const liquidY = t.liquidHeightAt?.(x, z) ?? -Infinity
-    // Cast a ray downward against solid terrain colliders (catches bridges, caverns, and ground).
+    // Cast a ray downward through shared WheelContact filters (catches bridges, arches, ramps, terrain; excludes sensors).
     this.rayOrigin.x = x; this.rayOrigin.y = y + 0.15; this.rayOrigin.z = z
     this.rayDir.x = 0; this.rayDir.y = -1; this.rayDir.z = 0
-    const hit = this.ray.cast(
-      this.game.world,
-      this.rayOrigin,
-      this.rayDir,
-      28,
-      true,
-      0 as RAPIER.QueryFilterFlags,
-      RAY_GROUPS,
-      this.body,
-    )
+    const hit = castWheelGround(this.ray, this.game.world, this.rayOrigin, this.rayDir, 28, this.body, 0)
     let terrainY = hit ? (y + 0.15 - hit.timeOfImpact) : (t.heightAt?.(x, z) ?? 0)
     if (!Number.isFinite(terrainY)) terrainY = 0
     // On hoverboard, Rey rides over water/lava surfaces just as smoothly as over ground, aligned to wave faces!
@@ -356,10 +412,25 @@ export class Rey extends Vehicle {
   }
 
   protected override applyForces(dt: number): void {
-    const p = this.body.translation()
-    const v = this.body.linvel()
-    const r = this.body.rotation()
-    const w = this.body.angvel()
+    const kinematic = this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
+    if (kinematic || this.zorbed) {
+      if (this.zorbed) {
+        this.boardActive = false
+        this.wingsOpen = false
+        this.groundedNow = false
+        this.wheelsGrounded = 0
+        this.maglevFlare = 0
+        this.glideBlend = 0
+        this.bankRad = 0
+        this.pitchRad = 0
+        this.updateWaterWheelContract(0)
+      }
+      return
+    }
+    const p = this.stepPreReady ? this.stepPos : this.body.translation()
+    const v = this.stepPreReady ? this.liquidState.preV : this.body.linvel()
+    const r = this.stepPreReady ? this.stepRot : this.body.rotation()
+    const w = this.stepPreReady ? this.liquidState.preW : this.body.angvel()
     this.tmpQuat.set(r.x, r.y, r.z, r.w)
     this.tmpFwd.set(0, 0, -1).applyQuaternion(this.tmpQuat)
     this.tmpRight.set(1, 0, 0).applyQuaternion(this.tmpQuat)
@@ -371,8 +442,9 @@ export class Rey extends Vehicle {
     if (fLen > 1e-4) { fx /= fLen; fz /= fLen } else { fx = 0; fz = -1 }
     const rx = -fz, rz = fx
 
-    const g = Math.max(0.5, worldGravity.value)
-    const m = this.body.mass() || REY_MASS
+    const rawG = -this.game.world.gravity.y
+    const g = Math.max(0.5, Number.isFinite(rawG) && rawG > 0 ? rawG : worldGravity.value)
+    const m = REY_MASS
 
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
     if (this.towTimer > 0) this.towTimer = Math.max(0, this.towTimer - dt)
@@ -430,7 +502,7 @@ export class Rey extends Vehicle {
       this.tmpImpulse.x = 0
       this.tmpImpulse.y = m * cushion.upwardAccel * dt
       this.tmpImpulse.z = 0
-      this.body.applyImpulse(this.tmpImpulse, true)
+      this.writer.applyImpulse(this.tmpImpulse, true)
     } else {
       this.maglevFlare = Math.max(0, this.maglevFlare - dt * 2.8)
     }
@@ -447,7 +519,7 @@ export class Rey extends Vehicle {
       this.tmpImpulse.x = m * fx * glide.forwardAccel * dt
       this.tmpImpulse.y = m * glide.liftAccel * dt
       this.tmpImpulse.z = m * fz * glide.forwardAccel * dt
-      this.body.applyImpulse(this.tmpImpulse, true)
+      this.writer.applyImpulse(this.tmpImpulse, true)
     }
 
     // --- 3. Jump / Ollie rising edge (`Shift` or `R`) ---
@@ -487,8 +559,9 @@ export class Rey extends Vehicle {
 
     // Natural upright body stabilization on foot (smooth yaw turn, zero awkward toppling).
     const yawRate = -turn * (reyTurnRate.value * Math.PI / 180)
-    this.stabilizeUpright(dt, yawRate, 0, 0, 14)
+    this.stabilizeUpright(dt, yawRate, 14)
     this.bankRad *= Math.exp(-10 * dt)
+    this.pitchRad *= Math.exp(-10 * dt)
 
     if (inDeepLiquid) {
       // Natural buoyancy & swimming/wading out of deep water or thick lava (strictly physics forces, no-reset compliant!).
@@ -503,7 +576,7 @@ export class Rey extends Vehicle {
       this.tmpImpulse.x = m * (wantVx - v.x) * swimGain * dt
       this.tmpImpulse.y = m * buoyAccel * dt
       this.tmpImpulse.z = m * (wantVz - v.z) * swimGain * dt
-      this.body.applyImpulse(this.tmpImpulse, true)
+      this.writer.applyImpulse(this.tmpImpulse, true)
       return
     }
 
@@ -528,13 +601,13 @@ export class Rey extends Vehicle {
       this.jumpCooldown = 0.28
       this.crouchPulse = 0.75
     }
-    this.body.applyImpulse(this.tmpImpulse, true)
+    this.writer.applyImpulse(this.tmpImpulse, true)
   }
 
   private stepHoverboard(
     dt: number, m: number, g: number,
     fx: number, fz: number, rx: number, rz: number,
-    p: { x: number; y: number; z: number },
+    _p: { x: number; y: number; z: number },
     v: { x: number; y: number; z: number },
     w: { x: number; y: number; z: number },
     forwardVel: number, lateralVel: number,
@@ -559,7 +632,7 @@ export class Rey extends Vehicle {
       this.tmpImpulse.x = m * surfNx * clampedN * dt
       this.tmpImpulse.y = m * surfNy * clampedN * dt
       this.tmpImpulse.z = m * surfNz * clampedN * dt
-      this.body.applyImpulse(this.tmpImpulse, true)
+      this.writer.applyImpulse(this.tmpImpulse, true)
     }
 
     // Wakeboarding mode when towed by a moving vehicle (e.g. Hovercraft!):
@@ -571,15 +644,25 @@ export class Rey extends Vehicle {
         reyWakeCarve.value,
         reyWakeDamping.value,
       )
-      this.bankRad += (carve.bankRad - this.bankRad) * (1 - Math.exp(-10 * dt))
-      this.stabilizeUpright(dt, carve.yawRate, 0, this.bankRad, 13, surfNx, surfNy, surfNz)
+      if (reyMaglevFeel.value > 0) {
+        const wakeTurn = Math.max(-1.6, Math.min(1.6, (steer + edgeCut * 0.5) * Math.min(1.25, 0.45 + horizSpeed * 0.05)))
+        const towSurge = Math.max(0, Math.min(1, this.towPull / (m * g * 1.5)))
+        this.applyHoverboardMaglevAttitude(
+          g, carve.yawRate, towSurge, this.input.brakes ? 1 : 0, Math.min(1, horizSpeed / 24),
+          wakeTurn, edgeCut, m * carve.lateralAccel, surfNx, surfNy, surfNz, w,
+        )
+      } else {
+        this.bankRad += (carve.bankRad - this.bankRad) * (1 - Math.exp(-10 * dt))
+        this.pitchRad *= Math.exp(-10 * dt)
+        this.stabilizeUpright(dt, carve.yawRate, 13, surfNx, surfNy, surfNz, this.bankRad)
+      }
 
       // Apply crisp lateral wakeboard edge carving + gentle stern wake ramp lift!
       const rampLift = wakeRamp > 0.05 ? wakeRamp * reyWakeRampBoost.value * 9.5 : 0
       this.tmpImpulse.x = m * rx * carve.lateralAccel * dt
       this.tmpImpulse.y = m * rampLift * dt
       this.tmpImpulse.z = m * rz * carve.lateralAccel * dt
-      this.body.applyImpulse(this.tmpImpulse, true)
+      this.writer.applyImpulse(this.tmpImpulse, true)
 
       // Ollie off the Hovercraft's stern wake for wakeboard flips!
       if (jumpPressed && this.groundedNow && this.jumpCooldown <= 0) {
@@ -587,7 +670,7 @@ export class Rey extends Vehicle {
         this.tmpImpulse.x = 0
         this.tmpImpulse.y = m * Math.max(0, pop - Math.max(0, v.y))
         this.tmpImpulse.z = 0
-        this.body.applyImpulse(this.tmpImpulse, true)
+        this.writer.applyImpulse(this.tmpImpulse, true)
         this.jumpCooldown = 0.34
         this.crouchPulse = 0.85
       }
@@ -597,8 +680,6 @@ export class Rey extends Vehicle {
     // Free hoverboard gliding (NO flat-ground engine: gravity slopes, water surf paddle-in, carving, ollie & air stunts):
     if (this.groundedNow) {
       const carveRate = -steer * reyHoverCarve.value * (1.25 + Math.min(1.1, horizSpeed * 0.04))
-      const wantBank = Math.max(-0.52, Math.min(0.52, steer * 0.42 * Math.min(1, 0.25 + horizSpeed * 0.06)))
-      this.bankRad += (wantBank - this.bankRad) * (1 - Math.exp(-9 * dt))
       // Blend toward wave-face normal on liquid so Rey tilts naturally into steep wave walls while carving.
       let baseNx = 0, baseNy = 1, baseNz = 0
       if (isLiquid && surfNy < 0.999) {
@@ -608,13 +689,15 @@ export class Rey extends Vehicle {
         baseNz = surfNz * blend
         const bl = Math.hypot(baseNx, baseNy, baseNz) || 1
         baseNx /= bl; baseNy /= bl; baseNz /= bl
+      } else if (surfNy < 0.999) {
+        baseNx = surfNx; baseNy = surfNy; baseNz = surfNz
       }
-      this.stabilizeUpright(dt, carveRate, 0, this.bankRad, 12, baseNx, baseNy, baseNz)
 
       // Edge grip kills unwanted sideslip while allowing silky carving arcs; low glide drag preserves downhill speed.
       const brakeDrag = this.input.brakes ? 2.4 : 0
       const drag = reyHoverDrag.value + brakeDrag
       const sideGrip = Math.min(1, reyHoverSideGrip.value * dt * 0.35)
+      const lateralGripAccel = -lateralVel * (sideGrip / Math.max(dt, 0.01))
       // On water only: paddle-in stroke accelerates up to ~10.8 m/s to catch moving waves solo; dry ground keeps 0 engine.
       let poolPaddle = 0
       if (isLiquid && Math.abs(pitchIn) > 0.1) {
@@ -626,8 +709,23 @@ export class Rey extends Vehicle {
           poolPaddle = pitchIn * 5.2
         }
       }
-      const ax = fx * (poolPaddle - forwardVel * drag) - rx * (lateralVel * (sideGrip / Math.max(dt, 0.01)))
-      const az = fz * (poolPaddle - forwardVel * drag) - rz * (lateralVel * (sideGrip / Math.max(dt, 0.01)))
+      if (reyMaglevFeel.value > 0) {
+        const turnRoll = steer * Math.min(1.25, 0.35 + horizSpeed * 0.06)
+        const throttleDemand = this.input.brakes ? 0 : Math.max(0, pitchIn)
+        const brakingDemand = this.input.brakes ? 1 : (pitchIn < -0.1 ? -pitchIn * 0.6 : 0)
+        this.applyHoverboardMaglevAttitude(
+          g, carveRate, throttleDemand, brakingDemand, Math.min(1, horizSpeed / 22),
+          turnRoll, edgeCut, m * lateralGripAccel, baseNx, baseNy, baseNz, w,
+        )
+      } else {
+        const wantBank = Math.max(-0.52, Math.min(0.52, steer * 0.42 * Math.min(1, 0.25 + horizSpeed * 0.06)))
+        this.bankRad += (wantBank - this.bankRad) * (1 - Math.exp(-9 * dt))
+        this.pitchRad *= Math.exp(-9 * dt)
+        this.stabilizeUpright(dt, carveRate, 12, baseNx, baseNy, baseNz, this.bankRad)
+      }
+
+      const ax = fx * (poolPaddle - forwardVel * drag) + rx * lateralGripAccel
+      const az = fz * (poolPaddle - forwardVel * drag) + rz * lateralGripAccel
       let impX = m * ax * dt
       let impY = 0
       let impZ = m * az * dt
@@ -644,14 +742,14 @@ export class Rey extends Vehicle {
       this.tmpImpulse.x = impX
       this.tmpImpulse.y = impY
       this.tmpImpulse.z = impZ
-      this.body.applyImpulse(this.tmpImpulse, true)
+      this.writer.applyImpulse(this.tmpImpulse, true)
     } else {
       // Mid-air snow/skate stunts: A/D spins, W/S flips, Q/E rolls, with clean landing auto-leveling near ground!
       const spinRad = (reyHoverAirSpin.value * Math.PI) / 180
       const nearLanding = clearance < 4.0 && v.y < -2.0
       if (nearLanding) {
         // Automatically square up board attitude before touchdown so landings feel buttery!
-        this.stabilizeUpright(dt, -steer * 1.8, 0, 0, 12, isLiquid ? surfNx : 0, isLiquid ? surfNy : 1, isLiquid ? surfNz : 0)
+        this.stabilizeUpright(dt, -steer * 1.8, 12, isLiquid ? surfNx : 0, isLiquid ? surfNy : 1, isLiquid ? surfNz : 0)
       } else {
         const tx = pitchIn * spinRad * 0.65
         const ty = -steer * spinRad * 0.85
@@ -660,45 +758,110 @@ export class Rey extends Vehicle {
         this.tmpAng.x = w.x + (tx - w.x) * mix
         this.tmpAng.y = w.y + (ty - w.y) * mix
         this.tmpAng.z = w.z + (tz - w.z) * mix
-        this.body.setAngvel(this.tmpAng, true)
+        this.writer.setAngvel(this.tmpAng, true)
       }
       this.bankRad *= Math.exp(-4 * dt)
+      this.pitchRad *= Math.exp(-4 * dt)
     }
   }
 
-  /** Smoothly align Rey's body toward a desired surface up axis tilted by pitch and bank. */
-  private stabilizeUpright(
-    dt: number, targetYawRate: number, targetPitch: number, targetBank: number, stiffness: number,
-    baseNx = 0, baseNy = 1, baseNz = 0,
+  /**
+   * Expressive speeder-bike hoverboard attitude driven by Stage 3's shared ChassisStability primitives
+   * (`maglevPadBias` + `maglevRollTorque`): physical surface-normal restoring torque plus differential
+   * pad pitch/roll bias and off-CoM carving/edge-cut roll torque with a progressive bank soft-stop.
+   */
+  private applyHoverboardMaglevAttitude(
+    g: number, targetYawRate: number,
+    throttle: number, braking: number, speedShare: number,
+    turnRoll: number, edgeCut: number, lateralGripForce: number,
+    baseNx: number, baseNy: number, baseNz: number,
+    w: { x: number; y: number; z: number },
   ): void {
-    const r = this.body.rotation()
+    const up = this.tmpUp, right = this.tmpRight, fwd = this.tmpFwd
+    const gScale = Math.max(0.12, g / 9.81)
+    let upH = 1
+    if (up.y <= 0.6) upH = 0
+    else if (up.y < 0.85) { const u = (up.y - 0.6) * 4; upH = u * u * (3 - 2 * u) }
+    const feel = Math.max(0, reyMaglevFeel.value) * upH
+
+    const rn = right.x * baseNx + right.y * baseNy + right.z * baseNz
+    const fn = fwd.x * baseNx + fwd.y * baseNy + fwd.z * baseNz
+    const bankRad = -Math.asin(rn < -1 ? -1 : rn > 1 ? 1 : rn)
+    const pitchRad = Math.asin(fn < -1 ? -1 : fn > 1 ? 1 : fn)
+    this.bankRad = bankRad
+    this.pitchRad = pitchRad
+
+    const pitchRate = w.x * right.x + w.y * right.y + w.z * right.z
+    const rollRate = w.x * fwd.x + w.y * fwd.y + w.z * fwd.z
+    const yawRateNow = w.x * up.x + w.y * up.y + w.z * up.z
+
+    REY_PAD_BIAS_IN.throttle = throttle
+    REY_PAD_BIAS_IN.braking = braking
+    REY_PAD_BIAS_IN.speedShare = speedShare
+    REY_PAD_BIAS_IN.turnRoll = turnRoll
+    REY_PAD_BIAS_IN.strafeRight = edgeCut
+    REY_PAD_BIAS_IN.strafeFwd = 0
+    REY_PAD_BIAS_IN.feel = feel
+    const padBias = maglevPadBias(REY_PAD_BIAS_IN, REY_SPEEDER_MAGLEV, REY_PAD_BIAS_OUT)
+
+    REY_ROLL_IN.turnRoll = turnRoll
+    REY_ROLL_IN.turnEnabled = 1
+    REY_ROLL_IN.strafeRight = edgeCut
+    REY_ROLL_IN.lateralGripForce = lateralGripForce
+    REY_ROLL_IN.strafeForce = 0
+    REY_ROLL_IN.bankRad = bankRad
+    REY_ROLL_IN.rollRate = rollRate
+    REY_ROLL_IN.rollInertia = REY_INERTIA_Z
+    REY_ROLL_IN.authority = upH
+    REY_ROLL_IN.gravityScale = gScale
+    REY_ROLL_IN.driveScale = 1
+    REY_ROLL_IN.feel = feel
+    const rollDriveT = maglevRollTorque(REY_ROLL_IN, REY_SPEEDER_MAGLEV)
+
+    // Surface-normal restoring spring + critical angular damping in body axes.
+    const cx = up.y * baseNz - up.z * baseNy
+    const cy = up.z * baseNx - up.x * baseNz
+    const cz = up.x * baseNy - up.y * baseNx
+    const rightPitchErr = cx * right.x + cy * right.y + cz * right.z
+    const rightRollErr = cx * fwd.x + cy * fwd.y + cz * fwd.z
+
+    const dampScale = feel > 0 ? Math.max(0.75, 1 - 0.15 * Math.min(1, feel)) : 1
+    const pitchT = (rightPitchErr * REY_RIGHTING_K * gScale - pitchRate * REY_RIGHTING_D * dampScale + padBias.pitchBias * REY_PITCH_ACCEL * gScale) * REY_INERTIA_X
+    const rollT = (rightRollErr * REY_RIGHTING_K * gScale - rollRate * REY_RIGHTING_D * dampScale + padBias.rollBias * REY_PAD_ROLL_ACCEL * gScale) * REY_INERTIA_Z + rollDriveT
+    const yawT = (targetYawRate - yawRateNow) * REY_YAW_GAIN * REY_INERTIA_Y
+
+    this.tmpTorque.x = right.x * pitchT + fwd.x * rollT + up.x * yawT
+    this.tmpTorque.y = right.y * pitchT + fwd.y * rollT + up.y * yawT
+    this.tmpTorque.z = right.z * pitchT + fwd.z * rollT + up.z * yawT
+    this.writer.addTorque(this.tmpTorque, true)
+  }
+
+  /** Keep Rey upright on foot, squared up before landing, or at legacy scripted bank when rey.maglevFeel is 0. */
+  private stabilizeUpright(
+    dt: number, targetYawRate: number, stiffness: number,
+    baseNx = 0, baseNy = 1, baseNz = 0, targetBank = 0,
+  ): void {
     const w = this.body.angvel()
-    this.tmpQuat.set(r.x, r.y, r.z, r.w)
-    this.tmpUp.set(0, 1, 0).applyQuaternion(this.tmpQuat)
-    this.tmpRight.set(1, 0, 0).applyQuaternion(this.tmpQuat)
-    this.tmpFwd.set(0, 0, -1).applyQuaternion(this.tmpQuat)
-
-    const tiltBase = Math.cos(targetBank) * Math.cos(targetPitch)
-    let wantUpX = baseNx * tiltBase + Math.sin(targetBank) * this.tmpRight.x + Math.sin(targetPitch) * this.tmpFwd.x
-    let wantUpY = baseNy * tiltBase
-    let wantUpZ = baseNz * tiltBase + Math.sin(targetBank) * this.tmpRight.z + Math.sin(targetPitch) * this.tmpFwd.z
-    const wantLen = Math.hypot(wantUpX, wantUpY, wantUpZ)
-    if (wantLen > 1e-4) {
-      wantUpX /= wantLen; wantUpY /= wantLen; wantUpZ /= wantLen
-    } else {
-      wantUpX = 0; wantUpY = 1; wantUpZ = 0
+    const up = this.tmpUp
+    let wantUpX = baseNx, wantUpY = baseNy, wantUpZ = baseNz
+    if (targetBank !== 0) {
+      const cb = Math.cos(targetBank), sb = Math.sin(targetBank)
+      wantUpX = baseNx * cb + sb * this.tmpRight.x
+      wantUpY = baseNy * cb
+      wantUpZ = baseNz * cb + sb * this.tmpRight.z
+      const len = Math.hypot(wantUpX, wantUpY, wantUpZ)
+      if (len > 1e-4) { wantUpX /= len; wantUpY /= len; wantUpZ /= len }
     }
-
-    // Cross(currentUp, wantUp) gives axis-angle correction torque toward desired attitude.
-    const cx = this.tmpUp.y * wantUpZ - this.tmpUp.z * wantUpY
-    const cy = this.tmpUp.z * wantUpX - this.tmpUp.x * wantUpZ
-    const cz = this.tmpUp.x * wantUpY - this.tmpUp.y * wantUpX
+    // Cross(currentUp, wantUp) gives axis-angle correction toward desired upright normal.
+    const cx = up.y * wantUpZ - up.z * wantUpY
+    const cy = up.z * wantUpX - up.x * wantUpZ
+    const cz = up.x * wantUpY - up.y * wantUpX
 
     const blend = Math.min(1, stiffness * dt)
     this.tmpAng.x = w.x * (1 - blend * 0.7) + cx * stiffness * 0.85
     this.tmpAng.y = w.y + (targetYawRate - w.y) * Math.min(1, 10 * dt) + cy * stiffness * 0.25
     this.tmpAng.z = w.z * (1 - blend * 0.7) + cz * stiffness * 0.85
-    this.body.setAngvel(this.tmpAng, true)
+    this.writer.setAngvel(this.tmpAng, true)
   }
 
   /**
@@ -723,16 +886,7 @@ export class Rey extends Vehicle {
       const dx = v.x / hSpeed, dz = v.z / hSpeed
       this.rayOrigin.x = p.x; this.rayOrigin.y = p.y + 0.12; this.rayOrigin.z = p.z
       this.rayDir.x = dx; this.rayDir.y = 0; this.rayDir.z = dz
-      const hit = this.ray.cast(
-        this.game.world,
-        this.rayOrigin,
-        this.rayDir,
-        wallReach + CAPSULE_RADIUS,
-        true,
-        0 as RAPIER.QueryFilterFlags,
-        RAY_GROUPS,
-        this.body,
-      )
+      const hit = castWheelGround(this.ray, this.game.world, this.rayOrigin, this.rayDir, wallReach + CAPSULE_RADIUS, this.body, 0)
       // Only treat steep walls/cliffs (normal.y < 0.55) as wall-shield contacts so normal hills ride freely.
       if (hit && hit.normal.y < 0.55) {
         const dist = hit.timeOfImpact
@@ -745,12 +899,12 @@ export class Rey extends Vehicle {
           sp,
         )
         if (resp.active) {
-          // Cushion & slide smoothly along the wall normal — glowing energy edge pressed against rock!
+          // Cushion & slide smoothly along the wall normal: glowing energy edge pressed against rock!
           const push = Math.min(hSpeed * 1.15, resp.deflectSpeed) * Math.min(1, dt * 14)
           this.tmpVel.x = v.x + hit.normal.x * push
           this.tmpVel.y = v.y
           this.tmpVel.z = v.z + hit.normal.z * push
-          this.body.setLinvel(this.tmpVel, true)
+          this.writer.setLinvel(this.tmpVel, true)
           this.shieldVisual.pulse(-hit.normal.x, -hit.normal.y, -hit.normal.z, Math.max(0.45, resp.penetration), this.tmpQuat, true)
           this.shieldReachVisual = Math.max(this.shieldReachVisual, resp.reach)
         }
@@ -772,7 +926,7 @@ export class Rey extends Vehicle {
       this.tmpImpulse.x = -resp.nx * m * sep * 0.45
       this.tmpImpulse.y = Math.max(0, m * sep * 0.18)
       this.tmpImpulse.z = -resp.nz * m * sep * 0.45
-      this.body.applyImpulse(this.tmpImpulse, true)
+      this.writer.applyImpulse(this.tmpImpulse, true)
 
       // Deflect the approaching vehicle cleanly outward if simulated locally.
       if (!other.body.isKinematic()) {
@@ -840,6 +994,29 @@ export class Rey extends Vehicle {
       towed: this.towTimer > 0,
       crouch: this.crouchPulse,
     })
+  }
+
+  override resetForWorld(): void {
+    super.resetForWorld()
+    this.boardActive = false
+    this.autoBoardTimer = 0
+    this.jumpCooldown = 0
+    this.prevJumpHeld = false
+    this.groundedNow = false
+    this.lastClearance = 0
+    this.bankRad = 0
+    this.pitchRad = 0
+    this.glideBlend = 0
+    this.wasGlidingTimer = 0
+    this.crouchPulse = 0
+    this.maglevFlare = 0
+    this.shieldReachVisual = 1
+    this.towTimer = 0
+    this.towPull = 0
+    this.towIsVehicle = false
+    this.wingsOpen = false
+    this.wheelsGrounded = 0
+    this.updateWaterWheelContract(0)
   }
 
   override dispose(): void {

@@ -25,15 +25,17 @@ export class BodyWriter {
   setAngvel(v: V3, wake = true): void { this.write(1, v, wake); this.state?.invalidate() }
   addForce(v: V3, wake = true): void { this.write(2, v, wake) }
   addTorque(v: V3, wake = true): void { this.write(3, v, wake) }
+  applyImpulse(v: V3, wake = true): void { this.write(4, v, wake); this.state?.invalidate() }
 
-  private write(kind: 0 | 1 | 2 | 3, v: V3, wake: boolean): void {
+  private write(kind: 0 | 1 | 2 | 3 | 4, v: V3, wake: boolean): void {
     const set = (this.world as Partial<RAPIER.World>).bodies?.raw
     const b = this.body
     if (!set) {
       if (kind === 0) b.setLinvel(v, wake)
       else if (kind === 1) b.setAngvel(v, wake)
       else if (kind === 2) b.addForce(v, wake)
-      else b.addTorque(v, wake)
+      else if (kind === 3) b.addTorque(v, wake)
+      else b.applyImpulse(v, wake)
       return
     }
     // Made at the first write, not with the writer: the body may be built before Rapier loads.
@@ -42,6 +44,7 @@ export class BodyWriter {
     if (kind === 0) set.rbSetLinvel(b.handle, r, wake)
     else if (kind === 1) set.rbSetAngvel(b.handle, r, wake)
     else if (kind === 2) set.rbAddForce(b.handle, r, wake)
-    else set.rbAddTorque(b.handle, r, wake)
+    else if (kind === 3) set.rbAddTorque(b.handle, r, wake)
+    else set.rbApplyImpulse(b.handle, r, wake)
   }
 }
