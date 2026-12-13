@@ -28,7 +28,7 @@
  *    bright as it was. Both are grading, as Preetham's own were.
  */
 import { createDustOptics, type DustOptics } from './marsSky'
-import { spreadSunHeight, terminatorLive } from './terminator'
+import { duskLiftAway, spreadSunHeight, terminatorLive } from './terminator'
 import {
   BETA_EPSILON, CUTOFF_ANGLE, MIE_ZENITH_LENGTH, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, TWILIGHT_LEVEL, type RGB, type SkyParams, type Vec3,
   betaM, betaR, clamp, smoothstep, diffuseSkyLevel, glowTint, gradeGlow, lowSunGrade, luminance, nightTint, skyRadianceBase, sunE, twilightAmount, twilightTint,
@@ -155,6 +155,103 @@ const THREE_OVER_SIXTEENPI = 0.05968310365946075
 const ONE_OVER_FOURPI = 0.07957747154594767
 
 /**
+ * The sky's drawn light at a camera `altitude` metres up, for the setting `glow` (sky.orbitGlow) and a
+ * shell `height` metres deep: exactly 1 below a quarter of the shell, so the sky from the ground never
+ * changes, `glow` from the shell's top up, and smooth between.
+ */
+export function orbitGlowScale(glow: number, altitude: number, height: number): number {
+  if (!Number.isFinite(glow) || glow === 1) return 1
+  const from = 0.25 * height, to = Math.max(from + 1, height)
+  const t = Math.min(1, Math.max(0, (altitude - from) / (to - from)))
+  return 1 + (Math.max(0, glow) - 1) * t * t * (3 - 2 * t)
+}
+
+/**
+ * The night-side glow at strength 1 where a sight line grazes deep air, as a share of the planet's own day
+ * sky brightness (Environment multiplies by AtmoState.sunScale): 0.015 percent of the day limb. Solved, not
+ * picked (#607, 12 December 2026): the frames of 8ff18947b at 0.8 percent were inverted through the AgX
+ * tone curve to the glow's own light, which scales linearly with this share, and the share chosen so the
+ * brightest night-limb pixel at the beta default lands near (45, 60, 55) on the display from orbit.
+ * At 0.8 percent it was (190, 198, 169), which the tone curve turns cream whatever the colour.
+ */
+export const NIGHT_GLOW_BASE = 0.00015
+/** Oxygen's green airglow line, the colour the upper air of an Earth-like world gives off by itself. */
+const AIRGLOW_OXYGEN: RGB = [0.15, 1, 0.45]
+/** Starlight scattered by the air: faint and a neutral blue. Its share of the night glow. */
+const STARLIGHT: RGB = [0.62, 0.75, 1], STARLIGHT_SHARE = 0.1
+/** A neighbour this size (6 degrees across), fully lit and of middling brightness, gives planetshine 1. */
+export const PLANETSHINE_REF = Math.sin(3 * Math.PI / 180) ** 2 * 0.6
+
+const lumOf = (c: RGB) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+const toLum1 = (c: RGB, out: RGB): RGB => { const l = Math.max(1e-6, lumOf(c)); out[0] = c[0] / l; out[1] = c[1] / l; out[2] = c[2] / l; return out }
+
+/**
+ * The airglow's colour for a world whose air scatters by `betaR` (Rayleigh, per channel): oxygen's green
+ * leaned toward the world's own sky colour, so an Earth-like air glows teal and a redder air warmer.
+ * Luminance 1.
+ */
+export function airglowTint(betaR: ArrayLike<number>, out: RGB = [0, 0, 0]): RGB {
+  const top = Math.max(1e-12, betaR[0], betaR[1], betaR[2])
+  const sky: RGB = [betaR[0] / top, betaR[1] / top, betaR[2] / top]
+  // Mostly oxygen's own green, so the night glow reads as its own colour and not a dim copy of the day
+  // halo. The shares are kept saturated on purpose: the tone curve pales a faint glow, and at 0.75 oxygen
+  // with a fifth of starlight the #607 frames of 12 December read cream-white on Desert 2.
+  const mixed: RGB = [AIRGLOW_OXYGEN[0] * 0.85 + sky[0] * 0.15, AIRGLOW_OXYGEN[1] * 0.85 + sky[1] * 0.15, AIRGLOW_OXYGEN[2] * 0.85 + sky[2] * 0.15]
+  return toLum1(mixed, out)
+}
+
+/** A hue in degrees at a gentle saturation, luminance 1: the owner's override of the airglow's colour. */
+function hueColour(hueDegrees: number, out: RGB): RGB {
+  const h = (((hueDegrees % 360) + 360) % 360) / 60, c = 0.75, x = c * (1 - Math.abs((h % 2) - 1)), m = 0.45 * (1 - c)
+  const [r, g, b] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x]
+  return toLum1([r + m, g + m, b + m], out)
+}
+
+/** The camera-height fade shared by the glow settings: 0 below a quarter of the shell, 1 from its top. */
+function highFade(altitude: number, height: number): number {
+  const from = 0.25 * height, to = Math.max(from + 1, height)
+  const t = Math.min(1, Math.max(0, (altitude - from) / (to - from)))
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * The night-side glow (the owner, 12 December 2026: "there's still atmosphere on the dark side and it's
+ * still being... illuminated by starlight slash bounce lights off planets"), into `out`. Two of its
+ * three sources, each luminance-weighted: the upper air's own airglow (its colour from `airTint`, the
+ * world's air, unless `hueDegrees` is 0 or more, the owner's override) and starlight scattered by the air
+ * (a neutral blue, STARLIGHT_SHARE of it). At `strength` times NIGHT_GLOW_BASE, faded in with the
+ * camera's height, so the night sky from the ground is unchanged. The third source, planetshine, is
+ * planetshineColour. AlienSkyMesh shapes all of it by the sight line's air (strongest at the limb) and
+ * lets the sun's own scattered light outshine it, so it hands over to the day glow without a seam.
+ */
+export function nightGlowColour(strength: number, hueDegrees: number, airTint: RGB, altitude: number, height: number, out: RGB): RGB {
+  const k = Math.max(0, Number.isFinite(strength) ? strength : 0) * NIGHT_GLOW_BASE * highFade(altitude, height)
+  if (!(k > 0)) { out[0] = 0; out[1] = 0; out[2] = 0; return out }
+  const air: RGB = hueDegrees >= 0 ? hueColour(hueDegrees, [0, 0, 0]) : [airTint[0], airTint[1], airTint[2]]
+  const star = toLum1(STARLIGHT, [0, 0, 0])
+  for (let i = 0; i < 3; i++) out[i] = (air[i] * (1 - STARLIGHT_SHARE) + star[i] * STARLIGHT_SHARE) * k
+  return out
+}
+
+/** How much light a neighbouring world or moon throws on the air, 0 to 1: its apparent area, lit share and brightness. */
+export function planetshineWeight(sinRadius: number, phase: number, colour: RGB): number {
+  if (!(sinRadius > 0) || !(phase > 0)) return 0
+  return Math.min(1, (sinRadius * sinRadius * phase * lumOf(colour)) / PLANETSHINE_REF)
+}
+
+/**
+ * Planetshine on the night-side glow, into `out`: the brightest neighbour's colour (luminance 1) at
+ * `strength` times `share` (sky.nightGlowPlanetshine) times its weight, faded with height as the glow is.
+ */
+export function planetshineColour(strength: number, share: number, weight: number, colour: RGB, altitude: number, height: number, out: RGB): RGB {
+  const k = Math.max(0, strength) * Math.max(0, share) * Math.max(0, weight) * NIGHT_GLOW_BASE * highFade(altitude, height)
+  if (!(k > 0)) { out[0] = 0; out[1] = 0; out[2] = 0; return out }
+  toLum1(colour, out)
+  out[0] *= k; out[1] *= k; out[2] *= k
+  return out
+}
+
+/**
  * What the renderer reads each frame, written by Environment: the gate, and the numbers the
  * fog and the sky's haze band need where they cannot take a whole AtmoState. With `on` 0
  * nothing else here is read.
@@ -165,6 +262,12 @@ export const atmoLive = {
   altitude: ATMO_MIN_ALTITUDE,
   /** Ray steps, and the sky's brightness scale now: the planet's (AtmoState.sunScale) times the sun's strength to ATMO_POWER. */
   steps: 8, sunScale: 0,
+  /** sky.orbitGlow for the camera's height now (orbitGlowScale): multiplies only the sky's drawn light. */
+  glow: 1,
+  /** The night-side glow's colour now (nightGlowColour): added to the sky where its own light is dim. */
+  nightGlow: [0, 0, 0] as RGB,
+  /** Planetshine on the night glow (planetshineColour), and the direction of the neighbour that throws it. */
+  planetshine: [0, 0, 0] as RGB, planetshineDir: [0, 1, 0] as RGB,
   /** The planet's own air, 0 to 1 (AtmoState.air). */
   planetAir: 1,
   /** limbSine for the camera. */
@@ -561,7 +664,9 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM)) * lit
     colR += dR; colM += dM
   }
-  out.light[0] = light0; out.light[1] = light1; out.light[2] = light2
+  // Issue 654 (sky.duskSkyLift): the dusk and dawn lift away from the sun, as the shader's march takes it.
+  const lift = 1 + terminatorLive.duskLift * duskLiftAway(cosTheta)
+  out.light[0] = light0 * lift; out.light[1] = light1 * lift; out.light[2] = light2 * lift
   out.through[0] = Math.exp(-(tauR0 * colR + tauM0 * colM))
   out.through[1] = Math.exp(-(tauR1 * colR + tauM1 * colM))
   out.through[2] = Math.exp(-(tauR2 * colR + tauM2 * colM))
@@ -762,5 +867,32 @@ export function planetarySkyRadiance(dir: Vec3, sun: Vec3, altitude: number, a: 
   return out
 }
 const _ray2 = createAtmoRay()
+const _zenith: RGB = [0, 0, 0]
+const UP: Vec3 = [0, 1, 0]
+
+/**
+ * How lit the sky drawn straight overhead is now (issue 654), as a share of this planet's zenith seen
+ * from the ground at noon: the CPU sky at the camera's `altitude` with the sun at `sun`, times `sunPow`
+ * (the sun's strength to ATMO_POWER where the shader applies it outside the march, sky.orbitalTerminator
+ * off), over the same sky from the ground with the sun overhead. It carries the upper-air hold, the
+ * round-planet light and the dusk lift as the shaders draw them. 0 for an airless sky.
+ */
+export function zenithSkyShare(sun: Vec3, altitude: number, a: AtmoState, p: SkyParams, sunPow = 1): number {
+  const now = luminance(planetarySkyRadiance(UP, sun, altitude, a, p, _zenith)) * sunPow
+  const ref = luminance(planetarySkyRadiance(UP, UP, 2, a, p, _zenith))
+  const share = ref > 0 ? now / ref : 0
+  return Number.isFinite(share) ? Math.max(0, share) : 0
+}
+
+/**
+ * The share of the day's stars that shows (issue 654): all of them while the sky drawn overhead is darker
+ * than `from` of the ground's noon zenith (zenithSkyShare), none once it is lit past `to`, smooth between.
+ * `from` and `to` are sky.upperDaylightStarsFrom and sky.upperDaylightStarsTo (issue 645), so the one
+ * pair of sliders sets where stars come and go, with or without the hold.
+ */
+export function daylightStarShare(skyShare: number, from: number, to: number): number {
+  const s = 1 - smoothstep(from, Math.max(to, from + 1e-6), skyShare)
+  return Number.isFinite(s) ? s : 1
+}
 const _tint: RGB = [0, 0, 0]
 const _twTint: RGB = [0, 0, 0]

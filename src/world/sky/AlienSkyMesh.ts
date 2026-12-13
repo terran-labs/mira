@@ -18,6 +18,7 @@
  */
 import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
+import { cameraInLavaNode } from '../water/daylight'
 import { scatteredWater } from '../water/underwater'
 import { BackSide, BoxGeometry, LessEqualDepth, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera, type Node, type WebGPURenderer } from 'three/webgpu'
 import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three/webgpu'
@@ -33,7 +34,8 @@ import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburs
 import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
-import { skyIonoLayers, skyViewLut } from './skyParams'
+import { skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
+import { seaNoiseTime } from '../water/seaDetail'
 import { params } from '../../../shared/params'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
@@ -55,6 +57,28 @@ import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
 import { CUTOFF_ANGLE, STEEPNESS, SUN_E_MAX, BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE } from './skyMath'
 
 type N = any // TSL node; the published types are too strict for shader code written like this
+
+/** Water's refractive index (#648): a sight line from under water leaves the surface bent by this. */
+const WATER_INDEX = 1.333
+/** Snell's window, as the height of a sight line in the water: total internal reflection below the first, the full sky above the second (the sharp edge is cos 48.6 degrees, 0.661). */
+const SNELL_EDGE_LO = 0.62
+const SNELL_EDGE_HI = 0.7
+/** How far the waves tip a sight line through the window (radians, about), and how much more per metre down (scattering). */
+const UNDER_WOBBLE = 0.008
+const UNDER_WOBBLE_DEPTH = 0.0003
+/** The sun's patch from under water: its angular width just under the surface (radians), how much wider per metre down, and its peak as a multiple of the sun's disc light. */
+const UNDER_SUN_WIDTH = 0.02
+const UNDER_SUN_SPREAD = 0.0012
+const UNDER_SUN_GAIN = 6.0
+/** The faint forward-scatter skirt round the patch, as a share of its core's peak. */
+const UNDER_SUN_SKIRT = 0.06
+/** How far the waves' caustics swing the patch's brightness either way. */
+const UNDER_SUN_SHIMMER = 0.15
+/** The patch's peak falls by e every this many metres down, on top of the path loss. */
+const UNDER_SUN_FADE_M = 10
+/** Depths (m) over which the patch goes from white to the water's own hue. */
+const UNDER_SUN_TINT_FROM = 2
+const UNDER_SUN_TINT_TO = 25
 
 const hermite = (x: N, e0: number | N, invSpan: number | N): Node<'float'> => {
   if (typeof e0 === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(e0, e0 + 1 / invSpan, x)
@@ -1005,6 +1029,8 @@ export class AlienSkyMesh extends Mesh {
   underwaterCamera: Camera | null = null
   readonly underwaterShaftState = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((): Vector2 => this.underwaterShaftState.value)
   underwaterExtinction = 0.06
+  /** The sun's patch seen from under water (#648, sky.underwaterSun): 0 hides it. */
+  private readonly underwaterSun = uniform(skyUnderwaterSun.value).setGroup(renderGroup).onRenderUpdate(() => skyUnderwaterSun.value)
   private readonly waterLoss = uniform(0.06).setGroup(renderGroup).onRenderUpdate(() => this.underwaterExtinction)
   underwaterAmount = 0
   private readonly underwaterColor = new Vector3(.018, .16, .21)
@@ -1220,7 +1246,10 @@ export class AlienSkyMesh extends Mesh {
       pack: uniform(m.pack).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.pack }) as N,
     }))
 
-    const gradePlanetarySky = (ray: AtmoRayVars, gradeIn: N, glowTintIn: N, duskTintIn: N): N => {
+    const nightGlowU = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_: unknown, self: { value: Vector3 }) => self.value.fromArray(atmoLive.nightGlow)) as N
+    const planetshineU = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_: unknown, self: { value: Vector3 }) => self.value.fromArray(atmoLive.planetshine)) as N
+    const planetshineDirU = uniform(new Vector3(0, 1, 0)).setGroup(renderGroup).onRenderUpdate((_: unknown, self: { value: Vector3 }) => self.value.fromArray(atmoLive.planetshineDir)) as N
+    const gradePlanetarySky = (ray: AtmoRayVars, gradeIn: N, glowTintIn: N, duskTintIn: N, viewDir?: N): N => {
       const airLocal = min(ray.column, 1.0).mul(atmoU.extra.w)
       // ATMO_POWER === 1.5 -> x^1.5 === x * sqrt(x), avoiding 3 exp2/log2 pow() calls per sky pixel.
       const rayLightSafe = max(ray.light, vec3(0.0)).toVar()
@@ -1248,6 +1277,37 @@ export class AlienSkyMesh extends Mesh {
         })
         const scLum = dot(scattered, vec3(0.2126, 0.7152, 0.0722))
         lit.assign(mix(scattered, vec3(scLum), deep.mul(ATMO_DEEP_PALE).mul(float(1.0).sub(gradeIn))).mul(deep.mul(ATMO_DEEP_GAIN - 1).add(1.0)))
+      })
+      // The owner's night-side glow (sky.nightGlow, #607): faint airglow in its own colour, strongest
+      // where the sight line grazes deep air (the limb), and only where the sun's own light in the air is
+      // dim, so the day side is unchanged. 0 from the ground (it fades in with height) and in production.
+      // Planetshine (sky.nightGlowPlanetshine) leans toward the side of the sky its neighbour is on.
+      If(nightGlowU.x.add(nightGlowU.y).add(nightGlowU.z).add(planetshineU.x).add(planetshineU.y).add(planetshineU.z).greaterThan(0), () => {
+        const c2 = ray.column.mul(ray.column)
+        const shape = c2.div(c2.add(16))
+        const lean = viewDir ? smoothstep(-0.3, 0.9, dot(viewDir, planetshineDirU)).mul(1.5).add(0.25) : float(1)
+        // The air's own glow is strongest beside the terminator, where it joins the day arc, and falls away
+        // smoothly to a quarter of that opposite the sun, so the sunlit side stays plainly the brighter arc
+        // (the coordinator's review of the #607 frames: a ring the same all round read as a copy of the day halo).
+        // Keyed on where the sight line grazes the planet, not on the view direction: from orbit the whole
+        // ring sits within a few degrees of one heading, so the view direction alone left it uniform. The
+        // camera is straight above the centre in the sky's frame (the view LUT's model), so the grazing
+        // point's up is the part of +y square to the ray.
+        let towardDusk: N = float(1)
+        if (viewDir) {
+          const across = vec3(0.0, 1.0, 0.0).sub(viewDir.mul(viewDir.y)).toVar() as N
+          const limbUp = across.div(max(length(across), 1e-4))
+          // Full just past the terminator, a quarter opposite the sun, and nothing on the sunlit limb, where
+          // the day halo is the light (at 8ff18947b the glow tinted the day halo green at the beta default).
+          const sunUp = dot(limbUp, this.sunDirection as N).toVar() as N
+          towardDusk = smoothstep(-0.7, 0.0, sunUp).mul(0.75).add(0.25).mul(smoothstep(0.35, 0.0, sunUp))
+        }
+        const glow = nightGlowU.mul(towardDusk).add(planetshineU.mul(lean)).toVar()
+        const litLum = dot(lit, vec3(0.2126, 0.7152, 0.0722))
+        const glowLum = dot(glow, vec3(0.2126, 0.7152, 0.0722)).max(1e-6)
+        // Nothing where the day's own light in the air is as bright as the glow or brighter, so the
+        // sunlit halo keeps its hue (at 8ff18947b a ratio of 3 left it tinted green).
+        lit.addAssign(glow.mul(shape).mul(float(1).sub(smoothstep(glowLum.mul(0.25), glowLum, litLum))))
       })
       const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(airLocal))
       return lowSunGraded(base, gradeIn, glowTintIn)
@@ -1293,8 +1353,36 @@ export class AlienSkyMesh extends Mesh {
       const medium = skyLiquidMode > 0
         ? (mediumHere(this.underwaterMix, undefined, skyLiquidMode === 2) as N).toVar()
         : float(0)
+      // Under water (#648) the sky is seen through the surface: every sight line inside Snell's
+      // window is bent to the air direction it came from (n = 1.333), so the whole sky squeezes
+      // into a cone of about 48.6 degrees and wobbles with the water's own waves. `viewDir` keeps
+      // the line in the water, for the path length and the window's edge.
+      const viewDir = vec3(direction).toVar() as N
+      // Optics that exist only in air (the sun's disc and corona, ice halos and sundogs, a moon's
+      // aureole): gone where this pixel looks out of water. 1 in air.
+      const airOnly = skyLiquidMode > 0 ? float(1).sub(smoothstep(0.25, 0.75, medium)).toVar() as N : float(1)
+      // Under lava there is no window: molten rock is opaque to the sky (its 24 m of visibility is
+      // for what glows inside it), so nothing of the sky is drawn there at all.
+      const inLava = skyLiquidMode > 0 ? (cameraInLavaNode as N).greaterThan(0.5) : float(0).greaterThan(1)
+      if (skyLiquidMode > 0) If(medium.greaterThan(0.5).and(direction.y.greaterThan(SNELL_EDGE_LO)).and(inLava.not()), () => {
+        const sinW = sqrt(max(float(1).sub(direction.y.mul(direction.y)), 0)).toVar() as N
+        const sinA = min(sinW.mul(WATER_INDEX), 1).toVar() as N
+        const across = direction.xz.div(max(sinW, 1e-4)).mul(sinA)
+        // The surface's slopes tip each sight line a little, on the water's own clock, and the deeper
+        // the camera the more the water's forward scattering smears it: a moon or a planet shimmers
+        // and loses its hard edge with depth.
+        const t = seaNoiseTime as N
+        const depthHere = (this.underwaterShaftState.x as N).sub(cameraPosition.y).clamp(0, 60)
+        // Slow, broad swells only: a high angular frequency here crinkles a disc into a lumpy,
+        // squarish outline (#648 frames, 12 December 2026).
+        const wob = vec2(
+          sin(t.mul(1.1).add(direction.x.mul(6.0)).add(direction.z.mul(2.5))).add(sin(t.mul(1.9).add(direction.z.mul(8.5)).add(1.3)).mul(0.4)),
+          sin(t.mul(0.9).add(direction.z.mul(5.0)).sub(direction.x.mul(3.0))).add(sin(t.mul(1.7).add(direction.x.mul(7.5)).add(2.1)).mul(0.4)),
+        ).mul(depthHere.mul(UNDER_WOBBLE_DEPTH).add(UNDER_WOBBLE))
+        direction.assign(normalize(vec3(across.x.add(wob.x), sqrt(max(float(1).sub(sinA.mul(sinA)), 0)), across.y.add(wob.y))))
+      })
       const skyNeed = skyLiquidMode > 0
-        ? medium.lessThan(0.999).or(direction.y.greaterThan(0.45)).toVar()
+        ? medium.lessThan(0.999).or(viewDir.y.greaterThan(SNELL_EDGE_LO).and(inLava.not())).toVar()
         : float(1).greaterThan(0)
       const cosTheta = float(0.0).toVar() as N
       const grade = float(0.0).toVar() as N
@@ -1337,7 +1425,7 @@ export class AlienSkyMesh extends Mesh {
             atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray, cosTheta, this.mieParams as N, includeLimbShafts)
             air.assign(min(ray.column, 1.0).mul(atmoU.extra.w))
             open.assign(float(1.0).sub(ray.ground))
-            graded.assign(gradePlanetarySky(ray, grade, this.glowTint as N, this.duskTint as N))
+            graded.assign(gradePlanetarySky(ray, grade, this.glowTint as N, this.duskTint as N, direction))
             Fex.assign(ray.through)
           }
         }
@@ -1489,9 +1577,9 @@ export class AlienSkyMesh extends Mesh {
           const diffuse = graded.add(night).toVar()
           night.addAssign(twilightSkyNode(diffuse, direction, sunDir, opticalAir, optics.y, skyY).sub(diffuse))
         })
-        texColor.assign(graded.add(sundiscColor).add(night))
-        If(optics.z.greaterThan(0).and(openSky), () => {
-          texColor.addAssign(iceHaloNode(direction, sunDir, opticalAir, optics.z, skyY).mul(Fex))
+        texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
+        If(optics.z.greaterThan(0).and(openSky).and(airOnly.greaterThan(0)), () => {
+          texColor.addAssign(iceHaloNode(direction, sunDir, opticalAir, optics.z, skyY).mul(Fex).mul(airOnly))
         })
 
         // The planet itself, behind the terrain: what the sky's reflection and any gap see.
@@ -1619,7 +1707,7 @@ export class AlienSkyMesh extends Mesh {
           const source = sunDir.negate()
           If(source.y.add(select(atmoOn, limb, 0)).greaterThan(0), () => {
             const glow = lunarAureoleNode(direction, source, float(0.01732), float(1), opticalAir.mul(optics.w))
-            texColor.addAssign(glow.mul(Fex).mul(moon.oneMinus()).mul(stars))
+            texColor.addAssign(glow.mul(Fex).mul(moon.oneMinus()).mul(stars).mul(airOnly))
           })
         })
         // Moon disc opposite the sun, independent of the selected star field.
@@ -1634,7 +1722,7 @@ export class AlienSkyMesh extends Mesh {
         const bodyBg = graded.add(night).toVar()
         const bodyVis = select(terminatorOn, mix(float(1), sunTerms.w, air), hermite(skyY, -0.015, 1 / 0.095).mul(sunTerms.w)).toVar()
         const bodyHorizon: N = select(atmoOn, atmoU.light.z, float(0)).toVar()
-        const bodyAureole: N = select(skyNeed.and(openSky).and(optics.w.greaterThan(0)), opticalAir.mul(optics.w), float(0)).toVar()
+        const bodyAureole: N = select(skyNeed.and(openSky).and(optics.w.greaterThan(0)), opticalAir.mul(optics.w).mul(airOnly), float(0)).toVar()
         const bodyFlags: N = (vec4 as N)(select(skyNeed, float(1), float(0)), open, bodyHorizon, bodyAureole).toVar()
         const planetAtlas = includeTexturedPlanets ? this.skyPlanetAtlas.texture : null
         const zeroTexSample = vec4(0, 0, 0, 0)
@@ -1924,22 +2012,54 @@ export class AlienSkyMesh extends Mesh {
         const depthCam = level.sub(cameraPosition.y).max(0)
         const pathToAir = float(SHAFT_REACH).toVar()
         const transmission = float(0).toVar()
-        If(direction.y.greaterThan(0), () => {
-          const distSurf = depthCam.div(direction.y.max(1e-5)).toVar()
+        If(viewDir.y.greaterThan(0), () => {
+          const distSurf = depthCam.div(viewDir.y.max(1e-5)).toVar()
           pathToAir.assign(distSurf.min(SHAFT_REACH))
-          // Outside Snell's window (direction.y <= 0.45), smoothstep is 0; skip exp().
-          If(direction.y.greaterThan(0.45), () => {
-            const snellH = float(1.0).toVar()
-            If(direction.y.lessThan(0.72), () => { snellH.assign(hermite(direction.y, 0.45, 1 / 0.27)) })
-            transmission.assign(exp(distSurf.mul(this.waterLoss).negate()).mul(snellH))
+          // Snell's window: total internal reflection past its edge (cos 0.661), softened a little
+          // by the waves and by Fresnel loss near it. Outside it nothing of the sky comes through.
+          If(viewDir.y.greaterThan(SNELL_EDGE_LO), () => {
+            const snellH = hermite(viewDir.y, SNELL_EDGE_LO, 1 / (SNELL_EDGE_HI - SNELL_EDGE_LO))
+            transmission.assign(exp(distSurf.mul(this.waterLoss).negate()).mul(snellH).mul(select(inLava, float(0), float(1))))
           })
         })
         const shafts = float(0).toVar()
         if (skyLiquidMode === 2) If(this.underwaterShaftState.y.greaterThan(0), () => {
-          shafts.assign(underwaterShafts(direction, pathToAir, level, sunDir, this.underwaterShaftState.y))
+          shafts.assign(underwaterShafts(viewDir, pathToAir, level, sunDir, this.underwaterShaftState.y))
+        })
+        // The sun from below (#648): not a disc with a halo but a soft bright patch where the sun
+        // stands in the window, bent toward the zenith by refraction, spread wider and dimmer the
+        // deeper the camera (scattering in the water), wobbling with the waves, and losing light
+        // along its whole path down. Only in water, only by day.
+        const sunPatch = vec3(0).toVar() as N
+        if (skyLiquidMode === 2) If(sunDir.y.greaterThan(0).and(viewDir.y.greaterThan(SNELL_EDGE_LO)).and(this.underwaterSun.greaterThan(0)).and(inLava.not()), () => {
+          const sinSa = sqrt(max(float(1).sub(sunDir.y.mul(sunDir.y)), 0)).toVar() as N
+          // The sun's line in the water, bent toward the zenith: its height sets the light's path down.
+          const sinSw = sinSa.div(WATER_INDEX).toVar() as N
+          const cosSw = sqrt(max(float(1).sub(sinSw.mul(sinSw)), 0)).toVar() as N
+          const width = float(UNDER_SUN_WIDTH).add(depthCam.mul(UNDER_SUN_SPREAD)).toVar() as N
+          // Measured in the air (where `direction` now points, wobble and all) and brought back
+          // into the water's angles, so the patch moves with the window's sky.
+          const a = acos(clamp(dot(direction, sunDir), -1, 1)).div(WATER_INDEX).div(width)
+          // A small soft core, and a faint skirt three times as wide: the light the water scatters
+          // forward round the sun. Together still well inside the window (#648 review).
+          const lobe = exp(a.mul(a).negate()).add(exp(a.mul(a).mul(-1 / 9)).mul(UNDER_SUN_SKIRT))
+          // Gentle caustic shimmer: the waves above focus and spread the light a little, slowly.
+          const tt = seaNoiseTime as N
+          const shimmer = sin(tt.mul(2.3).add(direction.x.mul(14.0))).mul(sin(tt.mul(1.7).add(direction.z.mul(17.0)))).mul(UNDER_SUN_SHIMMER).add(1)
+          const sunPath = depthCam.div(max(cosSw, 0.05))
+          const keep = exp(sunPath.mul(this.waterLoss).negate())
+          const peak = float(UNDER_SUN_WIDTH).div(width).pow(2).mul(UNDER_SUN_GAIN).mul(this.underwaterSun)
+          // Deeper down the patch dims past what the path loss alone gives the capped disc light, and
+          // takes the water's colour: a white glow just under the surface, a dim tinted one at 30 m
+          // (#648 review: at 30 m it stayed white while the window darkened).
+          const fade = exp(depthCam.div(UNDER_SUN_FADE_M).negate())
+          const tint = this.underwaterTint as N
+          const hue = tint.div(max(max(tint.x, tint.y), max(tint.z, float(1e-4))))
+          const colour = mix(vec3(1), hue, smoothstep(UNDER_SUN_TINT_FROM, UNDER_SUN_TINT_TO, depthCam))
+          sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(colour).mul(lobe).mul(shimmer).mul(keep).mul(peak).mul(fade))
         })
         const water = scatteredWater(this.underwaterTint, shafts)
-        outColor.assign(mix(baseOut, water, medium.mul(float(1).sub(transmission))))
+        outColor.assign(mix(baseOut, water, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
       })
       return vec4(outColor, 1.0)
     })()

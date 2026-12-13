@@ -66,7 +66,7 @@ import { MarsPebbles } from './MarsPebbles'
 import { Trees } from './trees'
 import { Volcanics } from './volcanics'
 import { groundColour } from '../../vehicles/effects/groundTone'
-import { caveBounce } from './caves/caveBounce'
+import { caveBounce, caveMouthSky } from './caves/caveBounce'
 import type { FloraWheel, FloraWheels } from './springFlora'
 
 /** A vehicle the seam can move: the game's Vehicle satisfies this. */
@@ -279,6 +279,10 @@ export class ProceduralTerrain implements Terrain {
             const g = groundColour(this.data.settings.look, 'dust')
             this.caveRock.outsideGround.value.set(g[0], g[1], g[2])
             this.caverns?.setSun(this.sunDirScratch)
+          }
+          // The sky light the cave fill reads (#602), and the mouth's horizon colour for the cave's
+          // sky ambient (#644); nothing while both are off.
+          if (this.caveRock && (caveBounce.value > 0 || caveMouthSky.value > 0)) {
             if (!this.skyHemi || this.skyHemi.parent !== game.scene) {
               this.skyHemi = null
               for (const o of game.scene.children) if (o instanceof THREE.HemisphereLight) { this.skyHemi = o; break }
@@ -286,6 +290,7 @@ export class ProceduralTerrain implements Terrain {
             const sky = this.skyHemi
             if (sky) this.caveRock.skyLight.value.set(sky.color.r * sky.intensity, sky.color.g * sky.intensity, sky.color.b * sky.intensity)
             else this.caveRock.skyLight.value.set(0, 0, 0)
+            if (caveMouthSky.value > 0) this.caverns?.setMouthSky()
           }
         }
       }

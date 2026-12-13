@@ -5,7 +5,7 @@
  * not letting go above the air, which would wrap the lit half round more than half the globe from orbit.
  */
 import { describe, expect, it } from 'vitest'
-import { blendLightDirection, localSunHeight, sphereUp, spreadSunHeight, terminatorSpread } from '../../src/world/sky/terminator'
+import { blendLightDirection, duskLiftAtSun, duskLiftAway, localSunHeight, sphereUp, spreadSunHeight, terminatorSpread } from '../../src/world/sky/terminator'
 import type { Vec3 } from '../../src/world/sky/skyMath'
 
 const R = 770, invR = 1 / R
@@ -64,5 +64,23 @@ describe('the round planet\'s spread day and night (issue 640)', () => {
     // The ends are the two directions themselves.
     expect(blendLightDirection([1, 0, 0], [0, 1, 0], 0)).toEqual([1, 0, 0])
     expect(blendLightDirection([1, 0, 0], [0, 1, 0], 1)).toEqual([0, 1, 0])
+  })
+
+  it('lifts the dusk and dawn sky away from the sun only, and never at midday or in deep night (issue 654)', () => {
+    // What it must not do: brighten a midday or night sky, or the sky toward the sun, where nothing was wrong.
+    expect(duskLiftAtSun(1, 0.8)).toBe(0)
+    expect(duskLiftAtSun(1, 0.5)).toBe(0)
+    expect(duskLiftAtSun(1, -0.5)).toBe(0)
+    expect(duskLiftAtSun(0, 0.02)).toBe(0)
+    expect(duskLiftAtSun(1, 0.02)).toBeCloseTo(1, 9)
+    expect(duskLiftAway(1)).toBe(0)
+    expect(duskLiftAway(0.6)).toBe(0)
+    expect(duskLiftAway(-0.2)).toBe(1)
+    expect(duskLiftAway(-1)).toBe(1)
+    // No step anywhere in either weight.
+    let last = duskLiftAtSun(1, -1)
+    for (let y = -1; y <= 1.0001; y += 0.001) { const now = duskLiftAtSun(1, y); expect(Math.abs(now - last)).toBeLessThan(0.02); last = now }
+    last = duskLiftAway(-1)
+    for (let c = -1; c <= 1.0001; c += 0.001) { const now = duskLiftAway(c); expect(Math.abs(now - last)).toBeLessThan(0.02); last = now }
   })
 })

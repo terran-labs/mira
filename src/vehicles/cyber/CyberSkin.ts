@@ -30,6 +30,7 @@ import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
 import { trimTint } from '../skins/trimTint'
+import { markRideInterior } from '../effects/rideVisibility'
 import { meshToHubMatrix, treadPoints, treadReach as reachOf } from '../skins/treadReach'
 import { buildAeroWheel, buildBajaWheel, buildTrackPod, sampleTrackLoop, type BuiltWheelCorner } from './cyberWheels'
 import {
@@ -449,6 +450,8 @@ export class CyberSkin implements BuggySkin {
         }
         if (o.material === this.canopy || o.material === this.driverSeat) o.userData.hideInRide = true
       })
+      // The cabin fades in ride view without a wire, so what remains near 0 is the shell's outline (issue 653).
+      markRideInterior(target, m => m === this.trim || m === this.seat || m === this.driverSeat || m === this.trimLight || m === this.screen)
       target.position.set(0, groundY, 0)
       if (reduced) markReducedShowroomDetail(target)
     }

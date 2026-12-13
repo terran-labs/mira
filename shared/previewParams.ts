@@ -78,6 +78,62 @@ export const microDisplacementScale = defineParam<number>({
   default: 0, min: 0, max: 1, step: 0.05,
 })
 
+/**
+ * The owner, 12 December 2026: "this atmospheric glow feels very intense. Can you make the atmospheric
+ * glow adjustable". Scales the sky's own light (the air's glow round the planet seen from high up and
+ * from orbit), fading in with the camera's height from a quarter of the air shell to its top, so the
+ * sky seen from the ground is unchanged (planetaryAtmo.ts orbitGlowScale). 1 is the look as shipped.
+ * Lighting of the land is untouched: only the sky's drawn colour scales.
+ */
+export const skyOrbitGlow = defineParam<number>({
+  id: 'sky.orbitGlow', label: 'Atmosphere glow seen from high up (1 = as now)', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+/**
+ * The owner, 12 December 2026: "perhaps we could just have a bit of a glow, perhaps a slightly different
+ * color on the night side of the planet". A faint airglow in the planet's air seen from high up and from
+ * orbit, strongest at the limb, showing where the sun's own light in the air is dim (planetaryAtmo.ts
+ * nightGlowColour). Fades in with height as sky.orbitGlow does, so the night sky from the ground is unchanged.
+ * Off on both channels while its strength is reworked (#607, the coordinator, 12 December 2026: five frame
+ * rounds missed the target); the slider stays so the owner can try it.
+ */
+export const skyNightGlow = defineParam<number>({
+  id: 'sky.nightGlow', label: 'Night-side glow seen from high up (0 off)', group: 'Sky', scope: 'client',
+  default: 0, min: 0, max: 3, step: 0.05,
+})
+/**
+ * The night-side glow's airglow colour: -1 (the default) takes it from the world's own air (oxygen's green
+ * leaned toward the sky's colour, planetaryAtmo.ts airglowTint), 0 to 360 overrides it with that hue.
+ */
+export const skyNightGlowHue = defineParam<number>({
+  id: 'sky.nightGlowHue', label: 'Night-side glow colour (hue in degrees; -1 from the world\'s air)', group: 'Sky', scope: 'client',
+  default: -1, min: -1, max: 360, step: 1,
+})
+/** How much light from neighbouring worlds and moons above the horizon adds to the night-side glow (planetshine). */
+export const skyNightGlowPlanetshine = defineParam<number>({
+  id: 'sky.nightGlowPlanetshine', label: 'Night-side glow: light from neighbouring worlds and moons', group: 'Sky', scope: 'client',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+/**
+ * Issue 607. From high over a small planet, the land near the limb is drawn eased toward the
+ * sphere, so the outline meets the sky's smooth ground instead of a ring of crags standing proud of
+ * it (src/world/terrain/limbEase.ts), and everything standing on the land with it (curve.ts). Drawn only:
+ * physics is untouched. Exactly 0 below an altitude
+ * derived from the tile, the radius and the highest relief, so nothing changes on or near the ground.
+ * The owner, 12 December 2026, on 1: "rounding it too much ... split the difference between on and off
+ * or make this adjustable". Beta starts at 0.5; production keeps the shipped outline (0). The shadow
+ * lowering in the sky's shafts and the fog follows the same strength (curve.ts limbEasedHeight).
+ */
+export const terrainLimbEase = defineParam<number>({
+  id: 'terrain.limbEase', label: 'Planet outline from above: rounding (0 off, 1 full)', group: 'Terrain', scope: 'client',
+  default: 0, betaDefault: 0.5, min: 0, max: 1, step: 0.05,
+})
+/** How far before the limb (degrees round the planet) the ease begins. 60 cleared Desert 2's crag ring in the #607 sweep (25, 45 and a grazing band did not). */
+export const terrainLimbEaseStart = defineParam<number>({
+  id: 'terrain.limbEaseStart', label: 'Planet outline from above: how far in from the edge rounding begins (degrees)', group: 'Terrain', scope: 'client',
+  default: 60, min: 2, max: 80, step: 1,
+})
+
 export const rigidCurve = defineParam<number>({
   id: 'world.rigidCurve', label: 'Rigid objects and true chase distance', group: 'World',
   scope: 'client', default: 1, min: 0, max: 1, step: 1,
@@ -139,6 +195,25 @@ export const skyNeighbourWorlds = defineParam<number>({
 export const skyLimbShafts = defineParam<number>({
   id: 'sky.limbShafts', label: 'Shafts in the planet\'s air from mountains and cloud (preview)',
   group: 'Sky', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
+})
+/**
+ * sky.shaftSkyFloor: the sky light that stays inside a shaft's shadow, a share of the sun there (#556).
+ * Without it the blue sky behind bright cloud at a low sun went grey; 0.38 is the value ported from the
+ * unshipped fix and lifts about 40 percent of that grey. A beta preview (the verifier, #556: it changes the
+ * look at every sun height): production 0 is the shafts exactly as shipped. A client setting: it is a look.
+ */
+export const skyShaftSkyFloor = defineParam<number>({
+  id: 'sky.shaftSkyFloor', label: 'Sky light kept inside cloud and mountain shadows (preview)',
+  group: 'Sky', scope: 'client', default: 0, betaDefault: 0.38, min: 0, max: 1, step: 0.01,
+})
+/**
+ * sky.shaftCloudShade: the most of the sun a cloud takes from the air in its shadow (#556). Production 0.7
+ * is the shafts as shipped; the beta's 0.45, ported with the sky floor, keeps the sky behind cloud from
+ * going grey. A client setting: it is a look.
+ */
+export const skyShaftCloudShade = defineParam<number>({
+  id: 'sky.shaftCloudShade', label: 'How deep cloud shadows are in the air (preview)',
+  group: 'Sky', scope: 'client', default: 0.7, betaDefault: 0.45, min: 0, max: 1, step: 0.01,
 })
 /**
  * sky.spaceSun: the sun sharpens as the air thins with height: a harder disc, a tighter corona,
@@ -226,16 +301,17 @@ export const skyUpperDaylightSunrise = defineParam<number>({
   default: 1, min: 0, max: 1, step: 0.01,
 })
 /**
- * The day's stars under the upper-air hold (issue 645) follow the light the hold adds to the zenith,
- * as a share of the ground's zenith light: all back at or below `From`, hidden at or above `To`.
+ * The day's stars follow the light the sky draws overhead (issues 645, 654), as a share of this planet's
+ * zenith seen from the ground at noon: all of them at or below `From`, none at or above `To`. In a real sky
+ * stars show once it is about a thousandth of noon or less, and not at a hundredth (a sun 1.5 degrees up).
  */
 export const skyUpperDaylightStarsFrom = defineParam<number>({
-  id: 'sky.upperDaylightStarsFrom', label: 'Blue day sky: stars all back below (zenith light share)', group: 'Sky', scope: 'client',
-  default: 0.02, min: 0, max: 0.5, step: 0.005,
+  id: 'sky.upperDaylightStarsFrom', label: 'Stars: all show below this share of noon sky light overhead', group: 'Sky', scope: 'client',
+  default: 0.0005, min: 0, max: 0.2, step: 0.0005,
 })
 export const skyUpperDaylightStarsTo = defineParam<number>({
-  id: 'sky.upperDaylightStarsTo', label: 'Blue day sky: stars hidden above (zenith light share)', group: 'Sky', scope: 'client',
-  default: 0.16, min: 0.01, max: 1, step: 0.005,
+  id: 'sky.upperDaylightStarsTo', label: 'Stars: none show above this share of noon sky light overhead', group: 'Sky', scope: 'client',
+  default: 0.005, min: 0.0005, max: 1, step: 0.0005,
 })
 
 /**
@@ -857,6 +933,19 @@ export const skyBodyTerminatorSoftness = defineParam<number>({
 export const skyBodyNightLift = defineParam<number>({
   id: 'sky.bodyNightLift', label: 'Other worlds: night side lift', group: 'Sky', scope: 'client',
   default: 0, betaDefault: 0.03, min: 0, max: 0.2, step: 0.005,
+})
+/**
+ * Issue 654, the owner's tuning control: lifts the sky's light on the side away from a low sun, at
+ * dawn and dusk, where a small planet's sunset sky went near-black over sunlit land. Weighted by how
+ * low the camera's sun is (nothing at midday or in deep night) and by the angle from the sun (nothing
+ * toward it). 0 is the shipped sky; 1 doubles the light straight away from a setting sun; the top of
+ * the range (10) reaches a clear twilight blue at a small planet's dusk, for the owner to tune by hand.
+ */
+export const skyDuskSkyLift = defineParam<number>({
+  // A look, not a shared rule, so client-scoped like sky.upperDaylight. Beta 4: at 1 the sky away from the sun
+  // still read as starless night (12 December 2026 frames, #654).
+  id: 'sky.duskSkyLift', label: 'Sky: dusk and dawn brightness away from the sun', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 4, min: 0, max: 10, step: 0.1,
 })
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({

@@ -30,6 +30,23 @@ export const caveBounceKnee = defineParam({
   default: 0.5, min: 0.05, max: 1, step: 0.01,
 })
 
+/**
+ * The sky a cavern's rock sees (#644): past the portal, the sky's ambient light (the hemisphere
+ * light and the sky's reflections, which carry the zenith's colour, violet on some worlds) gives way
+ * to the light of the sky actually visible through the mouth: the horizon in the mouth's direction
+ * at this hour, at the ambient's own brightness, so only its colour changes (mouthSky.ts). It falls off with depth as the baked cave value does.
+ * The share replaced: 0 is the shipped look, 1 all of it. In preview on beta.
+ */
+export const caveMouthSky = defineParam({
+  id: 'light.caveMouthSky', label: 'Cave sky light: share taken from the mouth\'s horizon', group: 'Light', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.01,
+})
+/** The mouth sky's brightness, as a multiple of the sky ambient it replaces (#644): 1 keeps it exactly. */
+export const caveMouthSkyGain = defineParam({
+  id: 'light.caveMouthSkyGain', label: 'Cave sky light: brightness through the mouth', group: 'Light', scope: 'client',
+  default: 1, min: 0, max: 3, step: 0.01,
+})
+
 export const caveBounceGround = defineParam({
   id: 'light.caveBounceGround', label: 'Cave bounce light: share of outside ground colour', group: 'Light', scope: 'client',
   default: 1, min: 0, max: 1, step: 0.01,

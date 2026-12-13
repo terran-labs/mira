@@ -42,17 +42,35 @@ import {hoverPadRange} from '../Hovercraft'
 import {defineParam} from '../../../shared/params'
 
 /**
+ * The local vehicle in ride view below half visibility (rideVisibility.ts sets userData.rideSolid):
+ * its body is fading to an outline, so fittings drawn by this lane on it are left out (issue 653).
+ * Light it throws (beams, pools on the ground) and effects in the world stay.
+ */
+const rideFaded=(o:T.Object3D)=>typeof o.userData.rideSolid==='number'&&o.userData.rideSolid<.5
+
+/**
  * Wingtip trails (the jet in flight, the buggy with its wings open). Each tip lays a ribbon:
  * a new quad every TRAIL_INTERVAL seconds, the newest one stretched to the tip every frame so
  * the head glides. A trail eases in when it starts and each newly laid stretch is born faint,
  * so nothing appears at full brightness. The jet's trail starts above TRAIL_START m/s and
  * stops below TRAIL_STOP: the gap keeps it from chattering at one speed.
  */
-const TRAIL_START=22,TRAIL_STOP=18,TRAIL_INTERVAL=.04,TRAIL_WIDTH=.1,TRAIL_LIFE=.8,TRAIL_ALPHA=.22
+const TRAIL_START=22,TRAIL_STOP=18,TRAIL_INTERVAL=.04,TRAIL_WIDTH=.1,TRAIL_ALPHA=.22
 /** Seconds over which a newly laid stretch of trail eases in from nothing. */
 const TRAIL_TIP_FADE=.06
-/** Trails share one ring; enough for every vehicle in a crowded room to trail at once. */
-const TRAIL_CAPACITY=2048
+/**
+ * How long a stretch of wingtip trail lasts, seconds (issue 650). 0.8 is the look as shipped; a
+ * rolling jet with a longer life leaves a spiral off each tip instead of a short swoosh.
+ */
+export const trailLife=defineParam<number>({id:'fx.trailLife',label:'Wingtip trail length (s)',group:'Effects',scope:'client',default:.8,min:.2,max:4,step:.1})
+/**
+ * Quads the trail ring needs for a life of `life` seconds: 2,048 held 0.8 s of trail for every
+ * vehicle in a crowded room (about 50), and a longer life needs proportionally more. A full ring
+ * refuses a new quad at the wingtip (keepLive), which would detach a trail from its jet.
+ */
+export const trailQuads=(life:number)=>Math.ceil(2048*Math.max(.8,life)/.8)
+/** The ring as shipped. It grows only when the trail life is raised past it (issue 650). */
+const TRAIL_CAPACITY=trailQuads(.8)
 export const trailFadeIn=defineParam<number>({id:'fx.trailFadeIn',label:'Wingtip trail fade in (s)',group:'Effects',scope:'client',default:.3,min:0,max:2,step:.05})
 
 const greenPlasma=plasmaSprite(false),redPlasma=plasmaSprite(true)
@@ -111,8 +129,6 @@ const fireAt=new T.Vector3(),fireOut=new T.Vector3(),fireForward=new T.Vector3()
 const coneOrigin=new T.Vector3(),coneAxis=new T.Vector3(),coneQuat=new T.Quaternion()
 const wp=new T.Vector3(),at=new T.Vector3(),tip=new T.Vector3(),rawVelocity=new T.Vector3(),toCamera=new T.Vector3(),inverse=new T.Quaternion(),trailColor=new T.Color()
 const DEFAULT_HIT_NORMAL=new T.Vector3(0,1,0)
-/** terra.jet hover thrusters, local x and z. */
-const HOVER_THRUSTERS:readonly (readonly [number,number])[]=[[-1.544781,1.170159],[0,-1.735762],[1.455346,1.153567]]
 
 class EffectWorld implements System {
   readonly vehicles=new Map<Vehicle,VehicleEffects>()
@@ -123,7 +139,9 @@ class EffectWorld implements System {
   private serial=0
   private unwarm?:()=>void
   readonly marks:RibbonBatch
-  readonly trails:RibbonBatch
+  trails:RibbonBatch
+  /** A bigger trail ring is waiting behind the settings veil (issue 650). */
+  private trailGrowQueued=false
   dust!:ParticleBatch
   energy!:ParticleBatch
   sparks!:ParticleBatch
@@ -309,6 +327,16 @@ class EffectWorld implements System {
     }
   }
   precompileQualityMeshes() { return this.precompileMeshes() }
+  /** Replace the trail ring with one of `quads` (issue 650). The trails in flight are dropped. */
+  private growTrails(quads:number){
+    if(quads<=this.trails.capacity)return
+    const old=this.trails
+    const next=new RibbonBatch(quads,undefined,true,1,{facing:true,keepLive:true})
+    next.fadeIn.value=TRAIL_TIP_FADE;next.clock.value=old.clock.value
+    this.game.scene.add(next.mesh)
+    old.dispose()
+    this.trails=next
+  }
   retain(){this.references++}
   release(){if(--this.references===0){worlds.delete(this.game);this.game.remove(this)}}
   drawCoveredMinimal(draw: () => void) { ParticleBatch.drawCoveredMinimal(this.game.scene, draw) }
@@ -374,6 +402,18 @@ class EffectWorld implements System {
     const clock=this.clock;this.dust.clock.value=clock;this.energy.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
     this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value;this.marks.shoulder.value=tyreMarkShoulder.value;this.marks.wallShade.value=tyreMarkWallShade.value
+    // The trail ring in use grows with the trail's life, so the shipped 0.8 s draws what it always did (issue 650).
+    // A life longer than the ring holds grows it, behind the settings veil so nothing is built
+    // in view; the shipped 0.8 s keeps the shipped allocation (issue 650). Growth only: a ring
+    // already grown keeps its size, and the span keeps its draw to what the current life needs.
+    const trailNeed=trailQuads(trailLife.value)
+    if(trailNeed>this.trails.capacity&&!this.trailGrowQueued){
+      this.trailGrowQueued=true
+      const grow=()=>{this.trailGrowQueued=false;this.growTrails(trailQuads(trailLife.value))}
+      const prepare=this.game.quality?.preparePostChange
+      if(prepare)prepare.call(this.game.quality,'Applying wingtip trail length',grow);else grow()
+    }
+    this.trails.setSpan(trailNeed)
     this.marks.expire();this.trails.expire()
     const drawDist = qualityBudget().drawDistance
     const drawDistSq = drawDist * drawDist
@@ -808,6 +848,8 @@ class VehicleEffects {
   writeHeadlamps(batch:HeadlampBatch,night:number,switched:boolean){
     const o=this.vehicle.object
     if(!this.mounts||!o.visible||o.userData.materializing===true)return
+    // In ride view below half visibility the body is going or gone: its lamp units go with it (issue 653).
+    if(rideFaded(o))return
     this.root.updateWorldMatrix(true,false)
     const pose=lampPoseFor(this.vehicle.kind),m=this.root.matrixWorld.elements
     // The lamps' height: the vehicle's origin moved to the beam origin's height and reach.
@@ -818,7 +860,7 @@ class VehicleEffects {
     batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size)
   }
   writeLamps(batch:T.InstancedMesh,index:number,night=headlightLevel(this.world.game.scene),bright=headlightBrightness.value):number {
-    if(this.vehicle.object.userData.ownLamps===true)return index
+    if(this.vehicle.object.userData.ownLamps===true||rideFaded(this.vehicle.object))return index
     this.tailMaterial.color.setRGB(this.lastTailBraking ? 5 : 2 * night, 0, 0)
     this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar((this.coneFade.value??night) * bright)
     this.root.updateWorldMatrix(true,true)
@@ -1069,23 +1111,17 @@ class VehicleEffects {
         const amount=this.dustAt(at,groundDust)
         if(w.noise()<Math.min(1,amount)){velocity.set(Math.cos(a)*strength*3,.5,Math.sin(a)*strength*3);w.dust.emit(at,velocity,1,.3+strength,2,groundDust)}}
     }
-    if((v.kind==='jet'||v.kind==='hovercraft')&&p.y>=liquid){
-      const jet=v.kind==='jet',hover=jet&&!v.input.special,rate=100*rateScale
+    // Hovercraft stern duct exhaust (issue 658 deleted the jet's legacy w.energy puffs; JetPlume draws jet thrust).
+    if(v.kind==='hovercraft'&&p.y>=liquid){
+      const rate=100*rateScale
       if(this.exhaustTimer>=1/rate){
         const count=Math.min(12,Math.floor(this.exhaustTimer*rate));this.exhaustTimer=0
-        if(!hover)for(let i=0;i<count;i++){
-          // terra.jet main: life .3,size1,speed10; Hovercraft: .3,.8,7.
-          // Hovercraft: the centre of the duct lip on the generated body.
-          this.point(0,jet?0:.395,jet?2.971839:2,at)
+        for(let i=0;i<count;i++){
+          // Hovercraft: the centre of the duct lip on the generated body (life .3, size .8, speed 7).
+          this.point(0,.395,2,at)
           const throttle=Math.max(.05,this.throttle)
-          velocity.set(0,0,(jet?10:7)*throttle).applyQuaternion(this.q).add(rawVelocity)
-          w.energy.emit(at,velocity,.3,(jet?1:.8)*Math.max(.2,throttle),-.95,this.color)
-        }
-        // Indexed, not `for (const [x, z] of ...)`: no iterator or destructuring per thruster per frame.
-        if(hover&&v.wheelsGrounded===0&&this.throttle>.01)for(let k=0;k<HOVER_THRUSTERS.length;k++){const x=HOVER_THRUSTERS[k][0],z=HOVER_THRUSTERS[k][1]
-          // 25/s per thruster, life1, size max(.1,throttle*.3), lateral spread .4.
-          if(w.noise()<.25){velocity.set((w.noise()-.5)*.8,-this.throttle,(w.noise()-.5)*.8).applyQuaternion(this.q).add(rawVelocity)
-            w.energy.emit(this.point(x,-1.256482,z,at),velocity,1,Math.max(.1,this.throttle*.3),2,this.color)}
+          velocity.set(0,0,7*throttle).applyQuaternion(this.q).add(rawVelocity)
+          w.energy.emit(at,velocity,.3,.8*Math.max(.2,throttle),-.95,this.color)
         }
       }
     }
@@ -1108,7 +1144,7 @@ class VehicleEffects {
         }else{const t=MK2_FITTINGS.wingTips[i];this.point(t.x,t.y,t.z,tip)}
         // Laid where the bent ribbon meets the rigidly drawn wingtip at any height (issue 528).
         trailAnchor(p,tip,trailInvR)
-        if(this.hasTip[i])this.tipQuad[i]=w.trails.trail(prev,this.tipBorn[i],this.tipAlpha[i],tip,alpha,trailWidthAt(TRAIL_WIDTH,tip.y,trailInvR),TRAIL_LIFE,trailColor,this.tipQuad[i])
+        if(this.hasTip[i])this.tipQuad[i]=w.trails.trail(prev,this.tipBorn[i],this.tipAlpha[i],tip,alpha,trailWidthAt(TRAIL_WIDTH,tip.y,trailInvR),trailLife.value,trailColor,this.tipQuad[i])
         if(lay||!this.hasTip[i]){prev.copy(tip);this.tipBorn[i]=w.clock;this.tipAlpha[i]=alpha;this.tipQuad[i]=-1;this.hasTip[i]=true}
       }
     }else this.stopTrails()

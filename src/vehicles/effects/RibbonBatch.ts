@@ -128,10 +128,23 @@ export class RibbonBatch {
   get used(){return this.live}
   /** Quads refused because every one was still visible (keepLive). */
   refused=0
+  /**
+   * How much of the ring is in use: quads wrap at `span`, not `capacity`, so the draw range (which
+   * grows to the furthest quad taken) stays as long as the trails need (issue 650). A new span
+   * waits until the ring is empty (`clear`), so no live quad is ever outside it.
+   */
+  private span:number
+  private wantSpan:number
+  /** Use the first `quads` of the ring (1 to `capacity`), from the next time it is empty. */
+  setSpan(quads:number){
+    this.wantSpan=Math.max(1,Math.min(this.capacity,Math.round(quads)))
+    if(this.live===0&&this.count===0)this.span=this.wantSpan
+  }
   private readonly invCapacity:number
   constructor(readonly capacity:number,mark?:MarkAlpha,additive=false,endFade=1,o:{facing?:boolean;keepLive?:boolean}={}){
     this.invCapacity=1/capacity
     this.keepLive=o.keepLive??false
+    this.span=this.wantSpan=capacity
     const g=new T.BufferGeometry(),uvs=new Float32Array(capacity*8),indices=new Uint32Array(capacity*6)
     for(let i=0;i<capacity;i++){
       const u=i*8,k=i*6,v=i*4
@@ -353,7 +366,7 @@ export class RibbonBatch {
   private take(into:number):number{
     const own=this.slotOf(into)
     if(own>=0){this.takenSerial=this.serials[own];return own}
-    const cap=this.capacity
+    const cap=this.span
     if(this.live===cap&&this.keepLive){this.refused++;return -1}
     const i=this.cursor
     let next=i+1;if(next===cap)next=0
@@ -423,7 +436,7 @@ export class RibbonBatch {
    */
   expire(){
     if(this.live===0){if(this.count>0)this.clear();this.settle();return}
-    const now=this.clock.value,a=this.vertices.array as Float32Array,cap=this.capacity,S=this.stride
+    const now=this.clock.value,a=this.vertices.array as Float32Array,cap=this.span,S=this.stride
     let changed=false
     while(this.live>0&&this.expiry[this.oldest]<=now){
       // Collapse the quad onto its first corner: it draws nothing.
@@ -467,6 +480,7 @@ export class RibbonBatch {
   clear(){
     this.heights.clear()
     this.count=this.cursor=this.live=this.oldest=0;this.mesh.geometry.setDrawRange(0,0)
+    this.span=this.wantSpan
     this.vertices.clearUpdateRanges()
   }
   dispose(){this.detachHalf();this.beyond.dispose();(this.beyond.material as T.Material).dispose();this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose()}

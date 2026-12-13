@@ -1,24 +1,55 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BoxGeometry, Group, InstancedMesh, Mesh, MeshBasicNodeMaterial } from 'three/webgpu'
+import { BoxGeometry, BufferAttribute, CustomBlending, Group, InstancedMesh, type Line2NodeMaterial, type Material, Matrix4, Mesh, MeshBasicNodeMaterial, OneFactor, SphereGeometry } from 'three/webgpu'
+import { vec4 } from 'three/tsl'
+import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { params } from '../../shared/params'
-import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility, rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
+import { DEPTH_ORDER, FADE_ORDER, HALO_ORDER, HALO_WIDTH, RideVehicleLook, RideVisibilityPreference, WIRE_ORDER, WIRE_WIDTH, featureEdges, markRideInterior, rideCentreClear, rideEdgeClear, rideVehicleVisibility, rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
 import { rideAuthoredMaterials } from '../../src/vehicles/effects/arrivalLook'
+import { GLARE_ORDER } from '../../src/vehicles/effects/headlampOptics'
+import { HoverBody } from '../../src/vehicles/hover/HoverBody'
+import { LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
+import { NextJet } from '../../src/vehicles/jetgen/NextJet'
+import { SHIPPED_JET } from '../../src/vehicles/jetgen/shipped'
+import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
+import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { ExpeditionTank, SOLIDS } from '../../src/vehicles/tank/kit'
+import { round7 } from '../../src/vehicles/tankDesigns/round7'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { orderFor, trackedAcrossWater } from '../../src/world/water/acrossSurface'
 
 const id = rideVehicleVisibility.def.id
 
 afterEach(() => {
   vi.unstubAllGlobals()
   params.set(id, 100)
+  params.set(rideCentreClear.def.id, 0)
+  params.set(rideEdgeClear.def.id, 0)
 })
 
-describe('ride vehicle visibility', () => {
-  it('blends solid to X-ray to clear at the requested anchors', () => {
-    expect(rideVisibilityMix(100)).toEqual({ solid: 1, xray: 0 })
-    expect(rideVisibilityMix(75)).toEqual({ solid: .5, xray: .5 })
-    expect(rideVisibilityMix(50)).toEqual({ solid: 0, xray: 1 })
-    expect(rideVisibilityMix(25)).toEqual({ solid: 0, xray: .5 })
-    expect(rideVisibilityMix(0)).toEqual({ solid: 0, xray: 0 })
+describe('ride vehicle visibility (issue 653)', () => {
+  // The owner, 12 December 2026: first the solid surface fades, then below 50% a clean wireframe,
+  // never the materialization scan. Bugs: a scan or X-ray look in ride view, a wire above 50%,
+  // anything drawn at 0, an uneven fade.
+  it('fades the solid evenly and brings in the wire only below 50%', () => {
+    expect(rideVisibilityMix(100)).toEqual({ solid: 1, wire: 0 })
+    for (let p = 100; p >= 0; p -= 5) {
+      const { solid, wire } = rideVisibilityMix(p)
+      expect(solid).toBeCloseTo(p / 100, 9)
+      if (p >= 50 || p === 0) expect(wire, `wire at ${p}%`).toBe(0)
+      else expect(wire, `wire at ${p}%`).toBeGreaterThan(0)
+    }
+    expect(Object.keys(rideVisibilityMix(25))).toEqual(['solid', 'wire'])
     expect(rideVehicleVisibility.def.betaDefault).toBeUndefined()
+    // Production keeps the frame-wide look until the owner signs off.
+    expect(rideCentreClear.def.default).toBe(0)
+    expect(rideEdgeClear.def.default).toBe(0)
+  })
+
+  // Bug: a wire drawn along every triangle (noise) or along the seams of a smooth surface.
+  it('draws only feature edges and boundaries', () => {
+    const box = featureEdges(new BoxGeometry())
+    expect(box?.count).toBe(24)
+    expect(featureEdges(new SphereGeometry(1, 32, 16))).toBeNull()
   })
 
   it('remembers each vehicle across swaps and a fresh preference instance', () => {
@@ -43,10 +74,11 @@ describe('ride vehicle visibility', () => {
     reloaded.dispose()
   })
 
-  it('restores old materials without touching remote instances or pre-hidden parts', () => {
+  it('fades, wires and restores without a scan look, and leaves remote and pre-hidden parts alone', () => {
     const material = new MeshBasicNodeMaterial()
     const geometry = new BoxGeometry()
     const source = new InstancedMesh(geometry, material, 2)
+    source.setMatrixAt(1, new Matrix4().makeTranslation(3, 0, 0))
     const remote = new Mesh(geometry, material)
     const hidden = new Mesh(geometry, material)
     hidden.visible = false
@@ -54,32 +86,270 @@ describe('ride vehicle visibility', () => {
     const look = new RideVehicleLook()
     const colors = { accent: 0x9bcaff, body: 0x112231 }
     look.select({ object, colors })
+    // The vehicle's whole wire: one geometry drawn twice (halo, line), on the vehicle itself.
+    const wires = () => object.children.filter((o): o is LineSegments2 => o instanceof LineSegments2)
+    const scans = () => source.children.filter(o => o.userData.arrival)
+    const depth = () => source.children.find(o => (o as Mesh).material && ((o as Mesh).material as MeshBasicNodeMaterial).colorWrite === false) as Mesh | undefined
+
     look.apply(75)
     expect(source.material).not.toBe(material)
     expect(source.material.transparent).toBe(true)
     expect(remote.material).toBe(material)
     expect(material.transparent).toBe(false)
     expect(hidden.visible).toBe(false)
-    const ghost = source.children.find(o => o.userData.arrival)
-    expect(ghost).toBeInstanceOf(InstancedMesh)
     expect(rideAuthoredMaterials.get(source)).toBe(material)
+    expect(scans()).toHaveLength(0)
+    // Two draws for the whole vehicle, however many parts and instances it has.
+    expect(wires()).toHaveLength(2)
+    expect(wires()[0].geometry).toBe(wires()[1].geometry)
+    expect(wires().every(w => !w.visible)).toBe(true)
+    // Bug: the far side showing through. A depth-only copy draws just before the faded surface.
+    expect(depth()?.visible).toBe(true)
+    expect((depth()!.material as MeshBasicNodeMaterial).depthWrite).toBe(true)
+    expect(depth()!.renderOrder).toBe(DEPTH_ORDER)
+    expect(source.renderOrder).toBe(FADE_ORDER)
+
     look.apply(50)
-    expect(source.layers.mask).toBe(0)
-    expect(ghost?.visible).toBe(true)
+    expect(source.layers.mask).not.toBe(0)
+    expect(wires().every(w => !w.visible)).toBe(true)
+    expect(depth()?.visible).toBe(true)
+
+    look.apply(25)
+    expect(wires().every(w => w.visible)).toBe(true)
+    // Below 50% (wireframe mode), the depth pre-pass turns off so invisible hulls write no depth.
+    expect(depth()?.visible).toBe(false)
+    // wireLines live under target.object and are sorted by WaterEffects.sortVehicleAcross once, never double-registered.
+    for (const w of wires()) expect(trackedAcrossWater().has(w)).toBe(false)
+    // The second instance's edges are written where that instance is (3 m along x).
+    const ends = (wires()[0].geometry.attributes.instanceStart as unknown as { data: { array: Float32Array } }).data.array
+    // A box has 12 edges: instance 1 is segments 12 to 23, six floats each (start, end).
+    const meanX = () => { let xs = 0; for (let i = 12 * 6; i < 24 * 6; i += 3) xs += ends[i]; return xs / 24 }
+    expect(meanX()).toBeCloseTo(3, 5)
+    // A part that moves is rewritten where it now is.
+    source.setMatrixAt(1, new Matrix4().makeTranslation(5, 0, 0)); look.apply(25)
+    expect(meanX()).toBeCloseTo(5, 5)
+    expect(scans()).toHaveLength(0)
+
+    // Bug: fittings other systems draw on the vehicle (its physical headlamps) left solid in a faded
+    // view. They read the solid share the look publishes, and it is gone once the look is off.
+    expect(object.userData.rideSolid).toBeCloseTo(.25, 9)
     look.apply(0)
-    expect(ghost?.visible).toBe(false)
     expect(source.layers.mask).toBe(0)
+    expect(wires().every(w => !w.visible)).toBe(true)
+    expect(depth()?.visible).toBe(false)
+
     look.restore()
+    expect(object.userData.rideSolid).toBeUndefined()
     expect(source.material).toBe(material)
+    expect(source.renderOrder).toBe(0)
     expect(source.layers.mask).toBe(1)
     expect(hidden.visible).toBe(false)
+
+    // Full visibility with the vignette off draws the vehicle as authored; with it on, it fades.
+    look.apply(100)
+    expect(source.material).toBe(material)
+    params.set(rideCentreClear.def.id, 60)
+    look.apply(100)
+    expect(source.material).not.toBe(material)
+    params.set(rideCentreClear.def.id, 0)
+    look.apply(100)
+    expect(source.material).toBe(material)
+
     look.apply(25)
     look.select({ object: new Group().add(remote), colors })
     expect(source.material).toBe(material)
     expect(source.children).toHaveLength(0)
+    expect(object.children.some(o => o instanceof LineSegments2)).toBe(false)
     expect(remote.material).toBe(material)
     look.dispose()
     geometry.dispose()
     material.dispose()
+  })
+
+  // Bug: the cabin's seats and dash drawn as wire ("ultra clean" is the owner's phrase).
+  it('draws no wire on the cabin, a separate part or a merged surface', () => {
+    const shell = new MeshBasicNodeMaterial(), seat = new MeshBasicNodeMaterial()
+    const body = new Mesh(new BoxGeometry(), shell), cabin = new Mesh(new BoxGeometry(), seat)
+    const object = new Group().add(body, cabin)
+    markRideInterior(object, m => m === seat)
+    expect(cabin.userData.rideInterior).toBe(true)
+    const look = new RideVehicleLook()
+    look.select({ object, colors: { accent: 0xffffff, body: 0 } })
+    look.apply(25)
+    const line = object.children.find((o): o is LineSegments2 => o instanceof LineSegments2)!
+    // Only the shell's 12 box edges: the cabin box adds none.
+    expect((line.geometry.attributes.instanceStart as unknown as { count: number }).count).toBe(12)
+    // Bug: from the seat the cabin's depth hid the shell's outline. A cabin part writes no depth.
+    const depthOf = (m: Mesh) => m.children.find(o => (o as Mesh).material && ((o as Mesh).material as MeshBasicNodeMaterial).colorWrite === false) as Mesh | undefined
+    expect(depthOf(body)).toBeDefined()
+    expect(depthOf(cabin)).toBeUndefined()
+    look.dispose()
+    // A merged body: its cabin surface (surfaceId 1) draws no edges.
+    const merged = new BoxGeometry().toNonIndexed()
+    const ids = new Float32Array(merged.attributes.position.count)
+    for (let i = 0; i < ids.length; i++) ids[i] = i < ids.length / 2 ? 0 : 1
+    merged.setAttribute('surfaceId', new BufferAttribute(ids, 1))
+    const full = featureEdges(merged.clone())!.count
+    merged.userData.rideInteriorSurfaces = new Set([1])
+    expect(featureEdges(merged)!.count).toBeLessThan(full)
+    // ...and its depth copy discards the cabin surface.
+    const mergedMesh = new Mesh(merged, new MeshBasicNodeMaterial())
+    const look2 = new RideVehicleLook()
+    look2.select({ object: new Group().add(mergedMesh), colors: { accent: 0xffffff, body: 0 } })
+    look2.apply(50)
+    const mergedDepth = depthOf(mergedMesh)!.material as MeshBasicNodeMaterial
+    expect(mergedDepth.alphaTest).toBe(.5)
+    expect(mergedDepth.opacityNode).toBeTruthy()
+    look2.dispose()
+  })
+
+  // Bug: a part that writes its own output (the jet's thruster plumes) staying solid.
+  it('fades a material that writes its own output', () => {
+    const plume = new MeshBasicNodeMaterial({ transparent: true })
+    // Premultiplied, as the jet's plumes: the colour is added whatever the alpha, so it must be scaled too.
+    plume.blending = CustomBlending; plume.blendSrc = OneFactor
+    plume.outputNode = vec4(1, 1, 1, 1)
+    const mesh = new Mesh(new BoxGeometry(), plume)
+    const look = new RideVehicleLook()
+    look.select({ object: new Group().add(mesh), colors: { accent: 0xffffff, body: 0 } })
+    look.apply(50)
+    const fade = mesh.material as MeshBasicNodeMaterial
+    expect(fade).not.toBe(plume)
+    expect(fade.outputNode).not.toBe(plume.outputNode)
+    look.dispose()
+  })
+
+  // Bug: Line2NodeMaterial already divides viewport by screenDPR, so multiplying linewidth by dpr
+  // doubled widths on 2x screens and tripled them on 3x phones.
+  it('passes CSS-pixel wireframe widths directly without multiplying by devicePixelRatio', () => {
+    vi.stubGlobal('window', { devicePixelRatio: 3 })
+    const body = new Mesh(new BoxGeometry(), new MeshBasicNodeMaterial())
+    const object = new Group().add(body)
+    const look = new RideVehicleLook()
+    look.select({ object, colors: { accent: 0x38f5a0, body: 0x15191e } })
+    look.apply(25)
+    const lines = object.children.filter((o): o is LineSegments2 => o instanceof LineSegments2)
+    expect(lines).toHaveLength(2)
+    const [halo, core] = lines
+    expect((halo.material as Line2NodeMaterial).linewidth).toBe(HALO_WIDTH)
+    expect((core.material as Line2NodeMaterial).linewidth).toBe(WIRE_WIDTH)
+    look.dispose()
+  })
+
+  // Bug: DEPTH_ORDER = -1.5 drew before transparent world FX (spray, wakes, underwater bubbles/motes/fauna,
+  // headlight cones, headlamp glare, trails, markers) and punched a hull-shaped hole through them.
+  it('orders ride depth and fade after transparent world FX, stays under water when shifted, and gates depth by peak visibility', () => {
+    // Strictly after all world transparent FX (including headlamp glare 6, ItMarker 10, HillMarker 10..12).
+    expect(DEPTH_ORDER).toBeGreaterThan(GLARE_ORDER)
+    expect(DEPTH_ORDER).toBeGreaterThan(12)
+    expect(FADE_ORDER).toBeGreaterThan(DEPTH_ORDER)
+    expect(HALO_ORDER).toBeGreaterThan(FADE_ORDER)
+    expect(WIRE_ORDER).toBeGreaterThan(HALO_ORDER)
+    // Shifted across the water surface, the whole ride band stays strictly below WATER_RENDER_ORDER (-2)
+    // and strictly above shifted transparent FX (max 12).
+    expect(orderFor(WIRE_ORDER, true)).toBeLessThan(WATER_RENDER_ORDER)
+    expect(orderFor(DEPTH_ORDER, true)).toBeGreaterThan(orderFor(12, true))
+
+    const opaque = new Mesh(new BoxGeometry(), new MeshBasicNodeMaterial())
+    const canopy = new Mesh(new BoxGeometry(), new MeshBasicNodeMaterial({ transparent: true, opacity: 0.2 }))
+    canopy.renderOrder = 2
+    const object = new Group().add(opaque, canopy)
+    const look = new RideVehicleLook()
+    look.select({ object, colors: { accent: 0x9bcaff, body: 0x112231 } })
+    const depth = () => opaque.children.find(o => (o as Mesh).material && ((o as Mesh).material as MeshBasicNodeMaterial).colorWrite === false) as Mesh | undefined
+
+    // Beta's 70/10 vignette at 100% keeps peakSolid = 0.9 >= 0.5: depth active at DEPTH_ORDER, opaque hull at FADE_ORDER, canopy untouched.
+    params.set(rideCentreClear.def.id, 70)
+    params.set(rideEdgeClear.def.id, 10)
+    look.apply(100)
+    expect(depth()?.visible).toBe(true)
+    expect(depth()?.renderOrder).toBe(DEPTH_ORDER)
+    expect(opaque.renderOrder).toBe(FADE_ORDER)
+    expect(canopy.renderOrder).toBe(2)
+
+    // Wireframe visibility (3%) and 100/100 fully-clear vignette turn depth off completely.
+    look.apply(3)
+    expect(depth()?.visible).toBe(false)
+    expect(opaque.renderOrder).toBe(FADE_ORDER)
+    params.set(rideCentreClear.def.id, 100)
+    params.set(rideEdgeClear.def.id, 100)
+    look.apply(100)
+    expect(depth()?.visible).toBe(false)
+
+    // Restore returns original renderOrder cleanly.
+    look.restore()
+    expect(opaque.renderOrder).toBe(0)
+    expect(canopy.renderOrder).toBe(2)
+    expect(depth()?.visible).toBe(false)
+    look.dispose()
+  })
+
+  // Bug: unmarked cockpit tubs on Hovercraft, Jet, Omega and Tank wrote depth and wire, hiding their own shell outlines.
+  it('marks cockpit interiors on Hovercraft, Jet, Omega and Tank consistently', () => {
+    const markedSurfaceNames = (root: Group): Set<string> => {
+      const names = new Set<string>()
+      root.traverse(o => {
+        if (!(o instanceof Mesh)) return
+        const ids = o.geometry.userData.rideInteriorSurfaces as Set<number> | undefined
+        const sources = mergedSurfaces.get(o.material as Material)
+        if (!ids || !sources) return
+        for (const id of ids) if (sources[id]) names.add(sources[id].name || String(id))
+      })
+      return names
+    }
+    const hasInteriorGeometry = (root: Group): boolean => {
+      let found = false
+      root.traverse(o => {
+        if (o instanceof Mesh && ((o.geometry.userData.rideInteriorSurfaces as Set<number> | undefined)?.size || o.userData.rideInterior)) found = true
+      })
+      return found
+    }
+
+    // Hovercraft (both fresh build and cached build paths).
+    const hoverA = new HoverBody(LOWWING_SPEC, 0, true)
+    const hoverB = new HoverBody(LOWWING_SPEC, 0, true)
+    expect(hasInteriorGeometry(hoverA.object)).toBe(true)
+    expect(hasInteriorGeometry(hoverB.object)).toBe(true)
+    hoverA.dispose()
+    hoverB.dispose()
+
+    // Jet (both unoptimized and optimized / cached paths).
+    const jetA = new NextJet(SHIPPED_JET, 0.5)
+    expect(hasInteriorGeometry(jetA.object)).toBe(true)
+    jetA.optimize()
+    expect(hasInteriorGeometry(jetA.object)).toBe(true)
+    const jetB = new NextJet(SHIPPED_JET, 0.5)
+    jetB.optimize()
+    expect(hasInteriorGeometry(jetB.object)).toBe(true)
+    jetA.dispose()
+    jetB.dispose()
+
+    // Omega: interior cabin, seats, dash screen and steering wheel marked; exterior trim kept out.
+    const omega = new OmegaBody()
+    const omegaMarked = markedSurfaceNames(omega.object)
+    expect(omegaMarked.has('cabin')).toBe(true)
+    expect(omegaMarked.has('seat')).toBe(true)
+    expect(omegaMarked.has('lamp')).toBe(true)
+    expect(omegaMarked.has('trim')).toBe(false)
+    let steerMarked = false
+    omega.object.traverse(o => {
+      if (o instanceof Mesh && o.parent?.name === 'omega-steering-wheel' && o.userData.rideInterior) steerMarked = true
+    })
+    expect(steerMarked).toBe(true)
+    omega.dispose()
+
+    // Tank: near hull marks 'trim' (cabin liner, floor, bulkheads, seats and dash).
+    const design = round7[0]
+    const tank = new ExpeditionTank(design.hull(), design.color, design.accent)
+    let tankTrimMarked = false
+    const trimIndex = SOLIDS.indexOf('trim')
+    tank.object.traverse(o => {
+      if (o instanceof Mesh && o.name === 'Hull and cabin') {
+        const ids = o.geometry.userData.rideInteriorSurfaces as Set<number> | undefined
+        if (ids?.has(trimIndex) && ids.size === 1) tankTrimMarked = true
+      }
+    })
+    expect(tankTrimMarked).toBe(true)
+    tank.dispose()
   })
 })

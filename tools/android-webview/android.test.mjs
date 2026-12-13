@@ -37,13 +37,19 @@ test('MainActivity supports file pickers, external browser tabs, and MediaStore 
     'onActivityResult',
     'openExternal',
     'saveImage',
-    'MediaStore.Images.Media.EXTERNAL_CONTENT_URI',
+    'copyImage',
+    'ClipData.newUri',
+    'MediaStore.VOLUME_EXTERNAL_PRIMARY',
+    'MediaStore.Images.Media.getContentUri(volume)',
+    'MediaStore.Downloads.getContentUri(volume)',
     'selector = Intent(Intent.ACTION_VIEW',
   ]) {
     assert.ok(mainActivity.includes(required), `MainActivity.kt missing ${required}`)
   }
   assert.doesNotMatch(mainActivity, /\bimport androidx\./)
-  assert.doesNotMatch(mainActivity, /@JavascriptInterface\s+fun\s+(?:openExternal|saveImage)\b/)
+  assert.doesNotMatch(mainActivity, /@JavascriptInterface\s+fun\s+(?:openExternal|saveImage|copyImage)\b/)
+  const manifest = readFileSync(new URL('./app/src/main/AndroidManifest.xml', import.meta.url), 'utf8')
+  assert.match(manifest, /ShotClipboardProvider[^>]+android:exported="false"[^>]+android:grantUriPermissions="true"/)
 })
 
 test('the top-level report bridge uses the transferred port and resolves each native result once', async () => {
@@ -53,9 +59,10 @@ test('the top-level report bridge uses the transferred port and resolves each na
     MiraNative: { thermalStatus: () => 1 },
     addEventListener: (name, fn) => listeners.set(name, fn),
     removeEventListener: name => listeners.delete(name),
+    dispatchEvent: event => listeners.get(event.type)?.(event),
   }
   const origin = 'https://beta.mira.cc'
-  const connect = runInNewContext(script, { window, location: { origin } })
+  const connect = runInNewContext(script, { window, location: { origin }, Event })
   assert.equal(connect(origin, 'document'), false)
   window.top = window
   assert.equal(connect('https://mira.cc', 'document'), false)
@@ -63,13 +70,20 @@ test('the top-level report bridge uses the transferred port and resolves each na
   const sent = [], port = { postMessage: message => sent.push(message), close() {} }
   listeners.get('message')({ data: 'other document', ports: [port], source: null })
   assert.equal(window.MiraNative.saveImage, undefined)
+  assert.equal(window.MiraNative.copyImage, undefined)
+  assert.equal(window.MiraNativeCapture, undefined)
+  let ready = false
+  listeners.set('mira-native-images-ready', () => { ready = true })
   listeners.get('message')({ data: 'document', ports: [port], source: null })
+  assert.equal(ready, true)
   const save = window.MiraNative.saveImage('png', 'picture.png')
   const open = window.MiraNative.openExternal('https://github.com')
-  assert.deepEqual(sent, ['saveImage\n[1,"png","picture.png"]', 'openExternal\n[2,"https://github.com"]'])
+  const copy = window.MiraNativeCapture.copyImage('png')
+  assert.deepEqual(sent, ['saveImage\n[1,"png","picture.png"]', 'openExternal\n[2,"https://github.com"]', 'copyImage\n[3,"png"]'])
   port.onmessage({ data: '[2,false]' })
   port.onmessage({ data: '[1,true]' })
-  assert.deepEqual(await Promise.all([save, open]), [true, false])
+  port.onmessage({ data: '[3,true]' })
+  assert.deepEqual(await Promise.all([save, open, copy]), [true, false, true])
   assert.equal(window.MiraNative.thermalStatus(), 1)
   const pending = window.MiraNative.openExternal('https://github.com')
   listeners.get('pagehide')()

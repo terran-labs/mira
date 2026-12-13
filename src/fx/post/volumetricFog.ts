@@ -48,7 +48,7 @@ import {
   select, smoothstep, step as tslStep, texture, uniform, uniformArray, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
-import { curveFactor } from '../../world/curve'
+import { curveFactor, limbEasedHeight } from '../../world/curve'
 import { lightHandover, nightAmount } from '../../world/sky/skyMath'
 import { seaLevel } from '../../world/seaLevel'
 import { seaShieldDistanceNode } from '../../world/water/seaShield'
@@ -519,6 +519,7 @@ export function volumetricFog(
         // step is taken off the sphere under the camera, the inverse of the bend: its height is
         // its distance from the sphere, its ground distance the arc under it.
         const world = vec3(0, 0, 0).toVar()
+        const stepAngle = float(0).toVar()
         If(invR.greaterThan(0), () => {
           const across = dirHorizLen.mul(distance).toVar()
           const radialY = originYPlusR.add(direction.y.mul(distance)).toVar()
@@ -526,6 +527,7 @@ export function volumetricFog(
           const invLen = inverseSqrt(lenSq).toVar()
           const length: N = lenSq.mul(invLen)
           const arc = acos(radialY.mul(invLen).clamp(-1, 1)).mul(radius).toVar()
+          stepAngle.assign(arc.mul(invR))
           world.assign(vec3(
             origin.x.add(dirHorizUnit.x.mul(arc)),
             length.sub(radius),
@@ -552,7 +554,9 @@ export function volumetricFog(
         If(hasShadow, () => {
           if (shade) {
             // The shadow's top now, between the last two sweeps: the shafts move with the ground's shadow (terrainShade.ts).
-            const ceiling = shade.ceiling(world).toVar()
+            // The step's height is drawn, the shadow's top the flat land's: lower the top as the outline
+            // ease draws that land (#607, curve.ts), at this step's angle round the planet.
+            const ceiling = limbEasedHeight(shade.ceiling(world), stepAngle).toVar()
             const soft = max(float(TERRAIN_SHADE_SOFT), step.mul(FOG_SHADE_STEP_SOFT)).toVar()
             const yRel = world.y.sub(ceiling).toVar()
             // Most march steps lie completely above the ridge shadow (lit stays 1) or deep below it (lit = 0).

@@ -29,6 +29,7 @@ import { type CavernVolume, buildCavernVolume } from './cavernVolume'
 import { terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
+import { horizonSky, horizonToward } from '../../sky/horizonSky'
 import { caveBounce } from './caveBounce'
 
 /** The cave fill's sun share (#602) is measured only for caverns this near the camera (m). */
@@ -56,6 +57,8 @@ interface CavernEntry {
   topAngleInvR: number
   /** The cave fill's sun share (#602): the sun it was last measured for, and the share drawn and aimed at. */
   sun: { x: number; y: number; z: number; target: number; share: number; measured: boolean }
+  /** The horizon colour this cavern's mouth looks at (#644). */
+  mouthSky: [number, number, number]
 }
 
 export interface CavernStats {
@@ -98,7 +101,7 @@ function groundGeometry(v: CavernVolume, useCaveRock: boolean): THREE.BufferGeom
 
 function rockGeometry(v: CavernVolume): THREE.BufferGeometry {
   return caveRockGeometry('cavern-rock', {
-    ...v.rock, light: v.rock.occlusion, glow: new Float32Array(v.rock.skin.length), fill: v.rock.fill,
+    ...v.rock, light: v.rock.occlusion, glow: new Float32Array(v.rock.skin.length), fill: v.rock.fill, mouth: v.rock.mouth,
   })
 }
 
@@ -183,7 +186,7 @@ export class Caverns implements System {
         } else stats.far += triangles
       }
       const lodD = LOD_DISTANCE + c.clearRadius
-      this.entries.push({ placement: c, levels, collider: collider!, colX: c.centreX, colZ: c.centreZ, top, lodDSq: lodD * lodD, horizBase: 0, topAngleInvR: -1, sun: { x: 0, y: -2, z: 0, target: 0, share: 0, measured: false } })
+      this.entries.push({ placement: c, levels, collider: collider!, colX: c.centreX, colZ: c.centreZ, top, lodDSq: lodD * lodD, horizBase: 0, topAngleInvR: -1, sun: { x: 0, y: -2, z: 0, target: 0, share: 0, measured: false }, mouthSky: [0, 0, 0] })
       stats.count++
     }
     this.stats = stats
@@ -351,6 +354,20 @@ export class Caverns implements System {
       const sun = entry.sun
       sun.share += (sun.target - sun.share) * ease
       for (const level of entry.levels) { level.ground.userData.caveSunShare = sun.share; level.rock.userData.caveSunShare = sun.share }
+    }
+  }
+
+  /**
+   * The sky each cavern's mouth looks at (#644): the horizon colour in its outward direction this
+   * frame, put on its meshes for rockMaterial.ts. A few multiplies a cavern; called only while
+   * light.caveMouthSky is on.
+   */
+  setMouthSky(): void {
+    if (!horizonSky.valid) return
+    for (const entry of this.entries) {
+      const c = entry.placement
+      const colour = horizonToward(-c.dirX, -c.dirZ, entry.mouthSky)
+      for (const level of entry.levels) { level.ground.userData.caveMouthSky = colour; level.rock.userData.caveMouthSky = colour }
     }
   }
 

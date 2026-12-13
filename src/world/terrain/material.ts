@@ -54,6 +54,20 @@ export const terrainSurfaceResponse = defineParam({ ...R, default: 0.5, id: 'ter
 export const terrainMacroColour = defineParam({ ...R, id: 'terrain.macroColour', label: 'Ground: large colour variation' })
 /** One accent colour per planet, used sparingly. */
 export const terrainAccent = defineParam({ ...R, id: 'terrain.accent', label: 'Ground: accent colour' })
+/**
+ * Issue 643. On Volcanic worlds (look 0), draw the violet mineral accent along broken seams in the
+ * rock beds instead of broad patches on steep faces. Production keeps Today (0); beta starts on
+ * Option A, violet mineral seams (1). Client-scoped: visual only, zero extra work when 0.
+ */
+export const volcanicAccentBands = defineParam<number>({
+  ...R, default: 0, betaDefault: 1, id: 'terrain.volcanicAccentBands',
+  label: 'Volcanic mineral accent: violet seams along rock beds (preview)',
+})
+/** Effective volcanic rock-bed seam weight for biome `look` and slider `setting` (0 on every non-Volcanic world). */
+export function volcanicAccentBandWeight(look: number, setting: number): number {
+  if (look !== 0 || !Number.isFinite(setting)) return 0
+  return Math.min(1, Math.max(0, setting))
+}
 export const terrainRelief = defineParam({ ...R, id: 'terrain.relief', label: 'Ground: relief strength', default: 0.2 })
 export const terrainCliffRelief = defineParam({ ...R, id: 'terrain.cliffRelief', label: 'Ground: cliff rock relief', default: 0.35 })
 /** Cliff geology (cliffGeology.ts, issue 448): what a level draws (0 none, 1 beds, 2 all; the quality level sets it) and how strongly its ledges tilt the light. */
@@ -880,12 +894,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     mx_noise_float(at.mul(0.0041).add(77)), mx_noise_float(at.mul(0.006).add(3)),
   )
   const terrainSlow = slowNoise(p).toVarying()
+  const bedWave = (at: GroundNode): GroundNode =>
+    sin(at.x.mul(BED_WAVE.kx)).mul(BED_WAVE.ax).add(sin(at.z.mul(BED_WAVE.kz)).mul(BED_WAVE.az))
   // Pack 83 m macro noise (0.012), 250 m vein mask (0.004), and 300-370 m cliff-geology bed wave
   // in one vec3 vertex varying so terrain fragments skip a full 3D Simplex noise and 2 sin() calls.
   const terrainMidSlow = vec3(
     mx_noise_float(p.mul(0.012)),
     mx_noise_float(p.mul(0.004).add(17)),
-    sin(p.x.mul(BED_WAVE.kx)).mul(BED_WAVE.ax).add(sin(p.z.mul(BED_WAVE.kz)).mul(BED_WAVE.az)),
+    bedWave(p),
   ).toVarying()
   // Share one 0.09/m noise across terrain ground(), shoreWet, roads, cliffs, and geology after rebuild().
   const terrainMid = mx_noise_float(p.mul(0.09)).toVar()
@@ -979,6 +995,57 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   applyPadEdge()
   const accent = U(0)
   const accentMode = uniform(new THREE.Vector3(0, 0, 0))
+  const uVolcanicAccentBands = uniform(0)
+  const syncVolcanicAccent = () => {
+    uVolcanicAccentBands.value = volcanicAccentBandWeight(currentLook, volcanicAccentBands.value)
+  }
+  syncVolcanicAccent()
+  // The cliff and cavern roof use the same warped bed coordinates. The partings carry
+  // the violet mineral, with gaps within a seam and whole beds left bare (#643).
+  const mineralAccent = (
+    at: GroundNode, base: GroundNode, cliff: GroundNode, big: GroundNode, mid: GroundNode, slow: GroundNode,
+  ): GroundNode => Fn(() => {
+    const out = vec3(base).toVar()
+    If(accentMode.x.greaterThan(0.01).and(uAccent.greaterThan(0.001)), () => {
+      const amount = float(0).toVar()
+      If(uVolcanicAccentBands.lessThan(1), () => {
+        const where = smoothstep(0, 0.45, slow.w).toVar()
+        If(where.greaterThan(0.001), () => {
+          const streak = float(0).toVar(), margin = float(0).toVar()
+          If(cliff.greaterThan(0.01).and(accentMode.y.lessThan(0.99)), () => {
+            const drift = mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))
+            streak.assign(smoothstep(0.2, 0.65, drift).mul(cliff))
+          })
+          If(accentMode.y.greaterThan(0.01), () => {
+            const up = at.y.sub(sea).toVar()
+            If(up.greaterThan(1.5).and(up.lessThan(16.0)), () => {
+              const upBand = smoothstep(1.5, 4.0, up).mul(float(1).sub(smoothstep(7.0, 16.0, up)))
+              margin.assign(upBand.mul(float(1).sub(cliff)).mul(smoothstep(-0.3, 0.3, mid)))
+            })
+          })
+          amount.assign(mix(streak, margin, accentMode.y).mul(where))
+        })
+      })
+      If(uVolcanicAccentBands.greaterThan(0), () => {
+        const wave = at === p ? terrainMidSlow.z : bedWave(at)
+        const b0 = at.y.add(wave).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid))
+          .div(geologyStyle(0).bed).toVar()
+        const bed = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
+        const through = bed.fract().toVar()
+        const edge = min(through, float(1).sub(through))
+        const seam = smoothstep(0.25, 0.9, sin(bed.add(0.5).floor().mul(3.7).add(1.1)))
+        const exposed = smoothstep(-0.22, 0.48, big.mul(0.55).add(mid.mul(0.45)))
+        const width = mix(0.105, 0.20, exposed)
+        const band = float(1).sub(smoothstep(0.035, width, edge))
+        // Fade narrow bands into stone as they approach the size of a pixel.
+        const seen = float(1).sub(smoothstep(110, 320, positionView.z.abs()))
+        const vein = band.mul(seam).mul(exposed).mul(cliff).mul(seen)
+        amount.assign(mix(amount, vein, uVolcanicAccentBands))
+      })
+      out.assign(mix(base, accent, amount.mul(accentMode.x).mul(uAccent).mul(0.6)))
+    })
+    return out
+  })()
   const terrainSlope = float(1).sub(surfaceNormal.y)
   const terrainCliff = smoothstep(
     uBlendParams.x,
@@ -1118,34 +1185,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     col = basaltShoreMacro.xyz
     const rockAmount = basaltShoreMacro.w
 
-    if (rich) {
-      // Uniform-guard accent streak and shore-margin math when the active biome has no accent colour.
-      const preAccent = col
-      col = Fn(() => {
-        const baseC = vec3(preAccent).toVar()
-        const out = vec3(baseC).toVar()
-        If(accentMode.x.greaterThan(0.01).and(uAccent.greaterThan(0.001)), () => {
-          const where = smoothstep(0, 0.45, slow.w).toVar()
-          If(where.greaterThan(0.001), () => {
-            const streak = float(0).toVar()
-            const c = cliff.toVar()
-            If(c.greaterThan(0.01).and(accentMode.y.lessThan(0.99)), () => {
-              streak.assign(smoothstep(0.2, 0.65, mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))).mul(c))
-            })
-            const margin = float(0).toVar()
-            If(accentMode.y.greaterThan(0.01), () => {
-              const up = at.y.sub(sea).toVar()
-              If(up.greaterThan(1.5).and(up.lessThan(16.0)), () => {
-                const upBand = smoothstep(1.5, 4.0, up).mul(float(1).sub(smoothstep(7.0, 16.0, up)))
-                margin.assign(upBand.mul(float(1).sub(c)).mul(smoothstep(-0.3, 0.3, mid)))
-              })
-            })
-            out.assign(mix(baseC, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6)))
-          })
-        })
-        return out
-      })()
-    }
+    if (rich) col = mineralAccent(at, col, cliff, big, mid, slow)
 
     // Compile-time omit Alpine tundra zone on non-Alpine worlds.
     let zone: GroundNode = float(0)
@@ -2712,6 +2752,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     uMarsRealism.value = marsRealismActive(currentLook, terrainMarsRealism.value) ? 1 : 0
   }
   const stopMaterialSettings = params.onChange((id) => {
+    if (id === volcanicAccentBands.def.id) {
+      syncVolcanicAccent()
+      return
+    }
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
     if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
     if (id === terrainMacroNormalsAA.def.id) { uFarRelief.value = terrainMacroNormalsAA.value > 0 ? 1 : 0; return }
@@ -2786,6 +2830,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     },
     setLook(look, lavaSea, lavaLake, snowHeight) {
       currentLook = look
+      syncVolcanicAccent()
       syncMarsRealism()
       const c = paletteFor(look)
       for (const k in pal) pal[k as keyof typeof pal].value.setHex(c[k as keyof typeof pal])
@@ -2936,24 +2981,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           })
           if (macroMul) {
             col.mulAssign(macroMul)
-            If(accentMode.x.greaterThan(0.01).and(uAccent.greaterThan(0.001)), () => {
-              const where = smoothstep(0, 0.45, slow.w).toVar()
-              If(where.greaterThan(0.001), () => {
-                const streak = float(0).toVar()
-                If(c.greaterThan(0.01).and(accentMode.y.lessThan(0.99)), () => {
-                  streak.assign(smoothstep(0.2, 0.65, mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))).mul(c))
-                })
-                const margin = float(0).toVar()
-                If(accentMode.y.greaterThan(0.01), () => {
-                  const up = at.y.sub(sea).toVar()
-                  If(up.greaterThan(1.5).and(up.lessThan(16.0)), () => {
-                    const upBand = smoothstep(1.5, 4.0, up).mul(float(1).sub(smoothstep(7.0, 16.0, up)))
-                    margin.assign(upBand.mul(float(1).sub(c)).mul(smoothstep(-0.3, 0.3, mid)))
-                  })
-                })
-                col.assign(mix(col, accent, mix(streak, margin, accentMode.y).mul(where).mul(accentMode.x).mul(uAccent).mul(0.6)))
-              })
-            })
+            col.assign(mineralAccent(at, col, c, big, mid, slow))
           }
           If(isRock.not().and(alpine.greaterThan(0.5)), () => {
             const zIn = at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend)).toVar()
