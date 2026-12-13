@@ -83,18 +83,24 @@ describe('Bungee cords in the room', () => {
   })
 
   // Bug caught: the room rebuilds each cord from known fields, so a new field it does not pass on
-  // never reaches the other players, who then draw the cord at the wrong end (#579).
-  it('carries which end of a vehicle a cord holds: e nose passes, anything else is dropped', () => {
+  // never reaches the other players, who then draw the cord at the wrong end (#579, #657).
+  it('carries target and puller ends on vehicle cords: e and oe pass only as nose, anything else is dropped', () => {
     const a = join('A', { 'bungee.allowed': true })
     const b = join('B')
     room.receive(a.peer, state([0, 0, 0]))
     room.receive(b.peer, state([0, 0, -20]))
     send(a.peer, { type: 'cord', cord: { s: 'on', to: b.id, e: 'nose', r: 19 } })
-    send(a.peer, { type: 'cord', cord: { s: 'on', to: b.id, e: 'roof', r: 19 } })
-    send(a.peer, { type: 'cord', cord: { s: 'on', at: [0, 0, -10], e: 'nose', n: [0, 1, 0], r: 9 } })
+    send(a.peer, { type: 'cord', cord: { s: 'on', to: b.id, oe: 'nose', r: 19 } })
+    send(a.peer, { type: 'cord', cord: { s: 'on', to: b.id, e: 'nose', oe: 'nose', r: 19 } })
+    send(a.peer, { type: 'cord', cord: { s: 'on', to: b.id, e: 'roof', oe: 'tail', r: 19 } })
+    send(a.peer, { type: 'cord', cord: { s: 'on', to: b.id, oe: 123, r: 19 } })
+    send(a.peer, { type: 'cord', cord: { s: 'on', at: [0, 0, -10], e: 'nose', oe: 'nose', n: [0, 1, 0], r: 9 } })
     const got = b.peer.all('cord').map((m) => m.cord)
     expect(got[0]).toEqual({ s: 'on', to: b.id, e: 'nose', r: 19 })
-    expect(got[1]).toEqual({ s: 'on', to: b.id, r: 19 })
-    expect(got[2]).toEqual({ s: 'on', at: [0, 0, -10], n: [0, 1, 0], r: 9 })
+    expect(got[1]).toEqual({ s: 'on', to: b.id, oe: 'nose', r: 19 })
+    expect(got[2]).toEqual({ s: 'on', to: b.id, e: 'nose', oe: 'nose', r: 19 })
+    expect(got[3]).toEqual({ s: 'on', to: b.id, r: 19 })
+    expect(got[4]).toEqual({ s: 'on', to: b.id, r: 19 })
+    expect(got[5]).toEqual({ s: 'on', at: [0, 0, -10], n: [0, 1, 0], r: 9 })
   })
 })
