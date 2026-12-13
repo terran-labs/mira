@@ -1,7 +1,7 @@
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import { CoveredPipelines, registerCoveredComposite } from '../../src/core/coveredPipelines'
-import { Group, Mesh } from 'three/webgpu'
+import { Group, Line2NodeMaterial, Mesh } from 'three/webgpu'
 import { tracksLobbyLook } from '../../src/core/lobbyWarm'
 
 it('requires the selected material to submit geometry before reusing a vehicle look', () => {
@@ -99,6 +99,34 @@ it('finishes transient WebGL post links before a target switch can retire their 
   }))
   batch.run(true, () => passes.forEach(pass => backend.createRenderPipeline(pass, null)))
   expect(backend.createRenderPipeline.mock.calls.map(call => call[1])).toEqual([null, null, null, null, null, []])
+})
+
+it.each(['WebGL', 'WebGPU'])('finishes only transient WebGL wire links before retirement on %s', async api => {
+  const scene = {}
+  const wire = { scene, object: {}, material: new Line2NodeMaterial(), pipeline: {}, geometry: {} }
+  const surface = { ...wire, material: new Mesh().material, pipeline: {} }
+  const linked: object[] = []
+  let retired = false
+  const backend = {
+    parallel: true, device: api === 'WebGPU' ? {} : undefined, draw: vi.fn(),
+    createRenderPipeline(pass: object, pending: Promise<void>[] | null) {
+      if (pending === null) { linked.push(pass); return }
+      pending.push(Promise.resolve().then(() => {
+        if (pass === wire && retired) throw new Error('Polled a deleted WebGL program')
+        linked.push(pass)
+      }))
+    },
+  }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
+  const batch = CoveredPipelines.forRenderer(renderer, scene)!
+  batch.run(true, () => backend.createRenderPipeline(wire, null))
+  expect(batch.needsConfirmation).toBe(true)
+  batch.run(true, () => backend.createRenderPipeline(surface, null))
+  // Three replaces the wire render object before the next parallel completion check.
+  retired = api === 'WebGL'
+  expect(linked).toEqual(retired ? [wire] : [])
+  expect(await batch.ready()).toBe(true)
+  expect(linked).toEqual([wire, surface])
 })
 
 it('reuses only previously submitted geometry and pipelines on the same backend', () => {
