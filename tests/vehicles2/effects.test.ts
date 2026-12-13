@@ -258,4 +258,76 @@ describe('bounded vehicle effects',()=>{
    expect((scene.userData.vehicleEffects as {pools:number}).pools).toBeGreaterThan(0)
   }finally{detachRemote();detachLocal()}
  })
+ // Issue 658: Jet thrust is drawn exclusively by JetPlume; legacy w.energy exhaust puffs are deleted
+ // in both flight and hover, while Jet wingtip trails and Hovercraft stern duct exhaust stay intact.
+ it('emits zero legacy energy particles for Jet in flight or hover while preserving wingtip trails and Hovercraft exhaust',()=>{
+  const systems:System[]=[]
+  const scene=new T.Scene()
+  const camera=new T.PerspectiveCamera()
+  camera.position.set(0,30,10);camera.updateMatrixWorld(true)
+  const game={
+   scene,camera,frames:0,
+   renderer:{toneMappingExposure:1},
+   add(system:System){systems.push(system)},
+   remove(system:System){system.dispose?.();const idx=systems.indexOf(system);if(idx>=0)systems.splice(idx,1)},
+  } as unknown as Game
+  const terrain={
+   size:1000,renderCellSize:4,
+   heightAt:()=>0,
+   normalAt:(_x:number,_z:number,out:T.Vector3)=>out.set(0,1,0),
+   spawnPoint:()=>({position:new T.Vector3(0,2,0),heading:0}),
+   dispose(){},
+  } as unknown as Terrain
+  const makeActor=(kind:Vehicle['kind'],y:number,special:boolean,vz:number)=>{
+   const object=new T.Object3D();object.position.set(0,y,0)
+   return {
+    kind,object,wheelsGrounded:0,wingsOpen:false,zorbed:false,landedThisStep:false,landingImpact:0,
+    colors:{body:'#1768b4',accent:'#49e6ff'},
+    input:{x:0,y:1,z:1,w:0,brakes:false,special,fire:false,zorb:false},
+    body:{linvel:()=>({x:0,y:0,z:vz})},
+    getWingTip:()=>false,
+   } as unknown as Vehicle & {zorbed:boolean}
+  }
+  const spriteBatches=()=>scene.children.filter((o):o is ParticleBatch['mesh']=>
+   o instanceof T.Mesh && o.material instanceof T.SpriteNodeMaterial)
+  const activeCount=(mesh:ParticleBatch['mesh'])=>{
+   const settings=mesh.geometry.getAttribute('fxSettings') as T.BufferAttribute
+   let count=0
+   for(let i=0;i<settings.count;i++)if(settings.getX(i)>=0)count++
+   return count
+  }
+  const trailRibbon=()=>scene.children.find((o):o is T.Mesh=>
+   o instanceof T.Mesh && !(o instanceof T.InstancedMesh) && !(o.material instanceof T.SpriteNodeMaterial) && o.visible && o.geometry.drawRange.count>0)
+
+  const jet=makeActor('jet',30,true,-35)
+  scene.add(jet.object)
+  const detachJet=attachVehicleEffects(game,terrain,jet,{local:true})
+  try{
+   const energyMesh=spriteBatches()[1]
+   // Flight mode: high throttle, high forward speed -> zero legacy energy puffs, wingtip trails live.
+   for(let i=0;i<10;i++){
+    jet.object.position.z-=2.5
+    camera.position.z=jet.object.position.z+10
+    for(const s of systems)s.update?.(.05,1)
+   }
+   expect(activeCount(energyMesh)).toBe(0)
+   expect(trailRibbon()).toBeDefined()
+
+   // Hover mode: airborne hover thrusters -> still zero legacy energy puffs.
+   jet.input.special=false
+   jet.object.position.set(0,5,0)
+   camera.position.set(0,6,10)
+   for(let i=0;i<15;i++)for(const s of systems)s.update?.(.05,1)
+   expect(activeCount(energyMesh)).toBe(0)
+
+   // Hovercraft stern duct still emits w.energy exhaust particles as before.
+   const hover=makeActor('hovercraft',2,false,-12)
+   scene.add(hover.object)
+   const detachHover=attachVehicleEffects(game,terrain,hover,{local:false})
+   try{
+    for(let i=0;i<6;i++)for(const s of systems)s.update?.(.05,1)
+    expect(activeCount(energyMesh)).toBeGreaterThan(0)
+   }finally{detachHover();scene.remove(hover.object)}
+  }finally{detachJet();scene.remove(jet.object)}
+ })
 })
