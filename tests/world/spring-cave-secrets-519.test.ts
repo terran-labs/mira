@@ -14,7 +14,7 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
-import { buildSpringHood, springCaveVaultSdf } from '../../src/world/terrain/caves/hoodVolume'
+import { buildSpringHood, springCaveArchLean, springCaveVaultSdf } from '../../src/world/terrain/caves/hoodVolume'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { sampleGrid } from '../../src/world/terrain/surface'
 import { SpringCaves } from '../../src/world/terrain/SpringCaves'
@@ -303,6 +303,99 @@ describe('secret caves & hidden interior springs behind every mountainside arch 
       geom.dispose()
       rock.dispose()
       look.dispose()
+    }
+  })
+
+  it('shapes welded spring hoods asymmetrically by seed while preserving Leviathan headroom and #629 pool rim containment (#569 Part 2)', () => {
+    // 1. Seeded arch lean spans [0.09, 0.21] in both directions across the 8-bit seed space.
+    const baseCave = {
+      x: 0, y: 10, z: 0, surfaceY: 11.5, frontSurfaceY: 11.4,
+      dirX: 1, dirZ: 0, halfWidth: 5.6, archHeight: 6.2,
+      depthBack: 28.7, depthFront: 3.6, poolCenterBack: 17.0,
+      poolX: -17.0, poolZ: 0, chamberRadius: 11.7, chamberHeight: 8.8,
+      poolRadius: 12.5, wallThick: 4.4, roofThick: 3.6, clearRadius: 20, hot: false, seed: 0,
+    }
+    let minAbsLean = Infinity, maxAbsLean = 0, negCount = 0, posCount = 0
+    for (let s = 0; s < 256; s++) {
+      const lean = springCaveArchLean({ ...baseCave, seed: s })
+      const abs = Math.abs(lean)
+      if (abs < minAbsLean) minAbsLean = abs
+      if (abs > maxAbsLean) maxAbsLean = abs
+      if (lean < 0) negCount++
+      else posCount++
+    }
+    expect(minAbsLean).toBeCloseTo(0.09, 2)
+    expect(maxAbsLean).toBeCloseTo(0.21, 2)
+    expect(negCount).toBeGreaterThan(100)
+    expect(posCount).toBeGreaterThan(100)
+
+    // 2. Worst-case lean extremes (seed 0 -> -0.21, seed 255 -> +0.21) produce genuine left/right
+    // vault asymmetry while keeping every #629 pool rim point safely in rock and every Leviathan
+    // drive-envelope sample clear inside the vault.
+    for (const seed of [0, 255]) {
+      const c = { ...baseCave, seed }
+      const wallT = Math.max(3.0, c.wallThick * 0.65)
+      const yRel = c.surfaceY - c.y
+      // Genuine arch crown asymmetry: same height on opposite shoulders reads distinctly different vault SDFs.
+      const leftShoulder = springCaveVaultSdf(c, -c.halfWidth * 0.6, 0, c.archHeight * 0.72)
+      const rightShoulder = springCaveVaultSdf(c, c.halfWidth * 0.6, 0, c.archHeight * 0.72)
+      expect(Math.abs(leftShoulder - rightShoulder)).toBeGreaterThan(0.5)
+      // Opposite chamber diagonals are skewed asymmetrically.
+      const diagA = springCaveVaultSdf(c, 6, -c.poolCenterBack + 6, yRel)
+      const diagB = springCaveVaultSdf(c, -6, -c.poolCenterBack + 6, yRel)
+      expect(Math.abs(diagA - diagB)).toBeGreaterThan(0.35)
+      // #629 containment: entire pool rim stays inside rock wall, and rear/flank vault stays above
+      // peak negative rock relief (0.65 * (0.5 + 0.12) = 0.403 m) so zero dry edge sliver can open.
+      for (let deg = 0; deg < 360; deg += 5) {
+        const rad = (deg * Math.PI) / 180
+        const lx = Math.sin(rad) * c.poolRadius
+        const lz = -c.poolCenterBack + Math.cos(rad) * c.poolRadius
+        const v = springCaveVaultSdf(c, lx, lz, yRel)
+        expect(v, `seed ${seed} wall margin deg=${deg}`).toBeLessThan(wallT - 0.8)
+        if (deg >= 60 && deg <= 300) {
+          expect(v, `seed ${seed} relief-safe chamber margin deg=${deg}`).toBeGreaterThan(0.403)
+        } else if (deg >= 45 && deg <= 315) {
+          expect(v, `seed ${seed} no dry corner outside poolRadius deg=${deg}`).toBeGreaterThan(0)
+        }
+      }
+      // Omega Leviathan drive clearance across the full tunnel and chamber centerline.
+      for (const lx of [-2.2, 0, 2.2]) {
+        for (const lz of [-c.poolCenterBack, -c.poolCenterBack * 0.5, 0, c.depthFront]) {
+          expect(springCaveVaultSdf(c, lx, lz, 3.5), `seed ${seed} drive lx=${lx} lz=${lz}`).toBeLessThan(-0.8)
+        }
+      }
+    }
+
+    // 3. Real generated hood meshes show left/right brow reach asymmetry and keep joinGap < -0.05.
+    applyPlanet('archipelago', 8526)
+    params.set(terrainCaves.def.id, 1)
+    const data = generateTerrain(8526, currentTerrainSettings())
+    sealSeam(data)
+    const sampler = new HeightSampler(data)
+    const caves = data.caves ?? []
+    expect(caves.length).toBeGreaterThan(0)
+    for (const c of caves) {
+      const hood = buildSpringHood(data, sampler, c)
+      const z1 = c.depthFront + 6 + Math.ceil(Math.abs(springCaveArchLean(c)) * c.halfWidth)
+      expect(hood.joinGap).toBeLessThan(-0.05)
+      let leftMaxZ = -Infinity, rightMaxZ = -Infinity, maxBrowRockZ = -Infinity
+      for (let i = 0; i < hood.positions.length; i += 3) {
+        const v = i / 3
+        if (hood.skin[v] > 0.5) continue
+        const dx = hood.positions[i], wy = hood.positions[i + 1], dz = hood.positions[i + 2]
+        const ground = sampler.heightAt(c.x + dx, c.z + dz)
+        // Exclude open stream-bed triangles ahead of the mouth where the hood has already met terrain.
+        if (wy <= ground + 0.25) continue
+        const lx = dx * c.dirZ - dz * c.dirX
+        const lz = dx * c.dirX + dz * c.dirZ
+        if (lz > maxBrowRockZ) maxBrowRockZ = lz
+        const yRel = wy - c.y
+        if (yRel < 1.5) continue
+        if (lx < -1.5 && lx > -c.halfWidth) leftMaxZ = Math.max(leftMaxZ, lz)
+        if (lx > 1.5 && lx < c.halfWidth) rightMaxZ = Math.max(rightMaxZ, lz)
+      }
+      expect(maxBrowRockZ, 'raised hood rock stays strictly behind z1 voxel box boundary').toBeLessThan(z1 - 0.5)
+      expect(Math.abs(leftMaxZ - rightMaxZ)).toBeGreaterThan(0.25)
     }
   })
 })
