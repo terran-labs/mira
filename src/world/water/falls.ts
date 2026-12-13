@@ -309,6 +309,99 @@ function lerpRiverPoint<T extends Point>(a: T, b: T, t: number, y: number): T {
   return out
 }
 
+export interface ContainedHalfWidth {
+  /** Contained wet half-width along `-side` (left of downstream flow), metres. */
+  left: number
+  /** Contained wet half-width along `+side` (right of downstream flow), metres. */
+  right: number
+}
+
+/**
+ * Compute per-point contained wet half-widths for a bank-seated river (#569):
+ * scans left and right along each cross-section normal against `ground.heightAt`. Where terrain
+ * forms a containing bank above `p.y - 0.15` (or receiving still water lies at `p.y`), keeps the
+ * full nominal `halfWidth`; where an extreme cliff edge or notch drops away with no bank, pinches
+ * that side inward to actual ground support instead of projecting water over open air.
+ */
+export function computeContainedHalfWidths(
+  ground: Ground,
+  points: readonly Point[],
+  halfWidth: number,
+  stillAt?: (x: number, z: number) => number,
+): ContainedHalfWidth[] {
+  const n = points.length
+  if (n === 0) return []
+  const minHalf = Math.min(halfWidth, 1.0)
+  const rawLeft = new Float64Array(n)
+  const rawRight = new Float64Array(n)
+
+  const unitSeg = (i: number): [number, number] | null => {
+    const a = points[i], b = points[i + 1]
+    const ux = b.x - a.x, uz = b.z - a.z
+    const l = Math.sqrt(ux * ux + uz * uz)
+    return l > 1e-9 ? [ux / l, uz / l] : null
+  }
+
+  const sideXs = new Float64Array(n)
+  const sideZs = new Float64Array(n)
+
+  for (let i = 0; i < n; i++) {
+    const prev = i > 0 ? unitSeg(i - 1) : null
+    const next = i + 1 < n ? unitSeg(i) : null
+    let dx = next ? next[0] : (prev ? prev[0] : 1)
+    let dz = next ? next[1] : (prev ? prev[1] : 0)
+    if (prev && next) {
+      const bx = prev[0] + next[0], bz = prev[1] + next[1]
+      const bl = Math.sqrt(bx * bx + bz * bz)
+      if (bl > 1e-6) { dx = bx / bl; dz = bz / bl }
+    }
+    const sideX = -dz, sideZ = dx
+    sideXs[i] = sideX
+    sideZs[i] = sideZ
+    const p = points[i]
+    const measureSide = (dir: -1 | 1): number => {
+      const outerX = p.x + sideX * dir * halfWidth
+      const outerZ = p.z + sideZ * dir * halfWidth
+      if (stillAt && stillAt(outerX, outerZ) >= p.y - 0.15) return halfWidth
+      const hasBank = (d: number): boolean => {
+        const sx = sideX * dir, sz = sideZ * dir
+        const gSkirt = ground.heightAt(p.x + sx * (d + 1.25), p.z + sz * (d + 1.25))
+        const gOuter = ground.heightAt(p.x + sx * (d + 1.85), p.z + sz * (d + 1.85))
+        return gSkirt >= p.y + 0.08 && gOuter >= p.y + 0.1
+      }
+      if (hasBank(halfWidth)) return halfWidth
+      for (let d = halfWidth - 0.5; d >= minHalf; d -= 0.5) {
+        if (hasBank(d)) return d
+      }
+      return minHalf
+    }
+    rawLeft[i] = measureSide(-1)
+    rawRight[i] = measureSide(1)
+  }
+
+  // Smooth half-widths only when the smoothed skirt still lands inside solid bank (never pulling
+  // a bank-seated edge back into the carved channel bed, and never widening an uncontained edge).
+  const out: ContainedHalfWidth[] = new Array(n)
+  for (let i = 0; i < n; i++) {
+    const i0 = i > 0 ? i - 1 : 0
+    const i1 = i + 1 < n ? i + 1 : n - 1
+    const p = points[i]
+    const sx = sideXs[i], sz = sideZs[i]
+    const validSkirt = (dir: -1 | 1, d: number): boolean => {
+      const ox = p.x + sx * dir * (d + 1.25)
+      const oz = p.z + sz * dir * (d + 1.25)
+      return ground.heightAt(ox, oz) >= p.y + 0.08
+    }
+    const sL = (rawLeft[i0] + rawLeft[i] * 2 + rawLeft[i1]) * 0.25
+    const sR = (rawRight[i0] + rawRight[i] * 2 + rawRight[i1]) * 0.25
+    out[i] = {
+      left: sL < rawLeft[i] && validSkirt(-1, sL) ? sL : rawLeft[i],
+      right: sR < rawRight[i] && validSkirt(1, sR) ? sR : rawRight[i],
+    }
+  }
+  return out
+}
+
 export interface RiverPieces {
   /** The draped centre line for the ribbon. */
   points: Point[]
@@ -328,11 +421,14 @@ export function riverPieces(
   gravity: number, maxSpeed: number,
   /** The drape already made (drapedRivers), so drawing uses exactly what physics floats on. */
   ready?: readonly Point[],
+  /** Narrow and taper waterfall curtains to sit cleanly inside cliff notches (#569). */
+  tapered = false,
 ): RiverPieces {
   const draped = ready ? [...ready] : drapeRiver(ground, points, waterAt)
   const drops = findDrops(draped)
   const sheets: THREE.BufferGeometry[] = []
   const covered: number[] = []
+  const fallWidth = tapered ? Math.min(width * 0.72, Math.max(2.0, width - 1.5)) : width
   // Sheer edges: one step falls further than a drop does over its whole run. The water
   // leaves the lip at the speed of the stretch above it and lands that far out.
   for (let i = 1; i + 1 < draped.length; i++) {
@@ -349,7 +445,7 @@ export function riverPieces(
     const fx = lip.x + adx * invAlong, fz = lip.z + adz * invAlong
     // It lands on the receiving water where there is some, else at the level below the edge.
     const foot = { x: fx, y: Math.min(lip.y, Math.max(below.y, waterAt(fx, fz))), z: fz }
-    const sheet = buildFallSheet(ground, lip, foot, width, gravity, maxSpeed)
+    const sheet = buildFallSheet(ground, lip, foot, fallWidth, gravity, maxSpeed, tapered)
     if (sheet) { sheets.push(sheet); covered.push(i) }
   }
   // Steep runs: the full arc first, then its individual ledges, tallest first.
@@ -359,7 +455,7 @@ export function riverPieces(
     const ledges = Array.from({ length: s.end - s.start }, (_, i) => [s.start + i, s.start + i + 1] as const)
       .sort(([a, b], [c, d]) => (draped[c].y - draped[d].y) - (draped[a].y - draped[b].y))
     for (const [a, b] of [[s.start, s.end], ...ledges]) {
-      const sheet = buildFallSheet(ground, draped[a], draped[b], width, gravity, maxSpeed)
+      const sheet = buildFallSheet(ground, draped[a], draped[b], fallWidth, gravity, maxSpeed, tapered)
       if (sheet) { sheets.push(sheet); break }
     }
   }
@@ -373,6 +469,7 @@ export function riverPieces(
 export function buildFallSheet(
   ground: { heightAt(x: number, z: number): number },
   lip: Point, foot: Point, width: number, gravity: number, maxSpeed: number,
+  tapered = false,
 ): THREE.BufferGeometry | null {
   const dx = foot.x - lip.x, dz = foot.z - lip.z
   const run = Math.sqrt(dx * dx + dz * dz), drop = lip.y - foot.y
@@ -387,12 +484,13 @@ export function buildFallSheet(
   const uvs = new Float32Array((segments + 1) * 4)
   const indices = new Uint16Array(segments * 6)
   const invSegments = 1 / segments
+  const waist = tapered ? 0.25 : 0.2
   let pOff = 0, uOff = 0, iOff = 0
   for (let i = 0; i <= segments; i++) {
     const t = i * invSegments
     const x = lip.x + dx * t, z = lip.z + dz * t, y = lip.y - drop * t * t
     // A slight narrowing suggests acceleration without opening holes at either end.
-    const half = width * .5 * (1 - .2 * Math.sin(Math.PI * t))
+    const half = width * .5 * (1 - waist * Math.sin(Math.PI * t))
     // A ridge inside the channel can clear both banks and still pierce the sheet.
     const intervals = Math.max(2, 2 * Math.ceil(half))
     const invIntervals = 2 / intervals

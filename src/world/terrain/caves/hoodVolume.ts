@@ -46,6 +46,12 @@ interface HoodSample { value: number; skin: number; vault: number }
 
 /** Scale factor coupling `chamberX` skew to `archLean` so asymmetric grottos stay strictly inside `#629`'s pool rim even under peak negative rock relief. */
 const CHAMBER_SKEW_SCALE = 0.32
+/** Reduced skew on Pillar 2 vaulted caverns (#569) so asymmetric walls never pinch the dry perimeter walkway. */
+const CHAMBER_SKEW_SCALE_V2 = 0.25
+
+function chamberSkewScale(c: SpringCavePlacement): number {
+  return c.chamberRadius > 13 ? CHAMBER_SKEW_SCALE_V2 : CHAMBER_SKEW_SCALE
+}
 
 /**
  * Deterministic per-cave arch lean (`|lean| in [0.09, 0.21]`, signed by seed) used to break the
@@ -85,7 +91,7 @@ export function springCaveVaultSdf(c: SpringCavePlacement, lx: number, lz: numbe
   }
 
   const cdz = lz - rear
-  const chamberX = lx - lean * CHAMBER_SKEW_SCALE * cdz
+  const chamberX = lx - lean * chamberSkewScale(c) * cdz
   const cr2 = chamberX * chamberX + cdz * cdz
   const cRad = c.chamberRadius
   const cH = c.chamberHeight
@@ -136,7 +142,8 @@ function hoodField(c: SpringCavePlacement, lx: number, lz: number, y: number, hi
 export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: SpringCavePlacement): HoodMesh {
   const start = performance.now()
   const lean = springCaveArchLean(c)
-  const chamberSkew = lean * CHAMBER_SKEW_SCALE
+  const chamberSkew = lean * chamberSkewScale(c)
+  const voxel = c.chamberRadius > 13 ? 1.25 : VOXEL
   const maxHalf = Math.max(c.halfWidth, c.chamberRadius)
   const x0 = -(maxHalf + c.wallThick + 7.5), x1 = -x0
   const z0 = -(c.depthBack + c.wallThick + 8.5), z1 = c.depthFront + 6 + Math.ceil(Math.abs(lean) * c.halfWidth)
@@ -147,7 +154,7 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
   }
   const domeH = Math.max(c.archHeight * (1 + Math.abs(lean)), c.chamberHeight)
   const y0 = Math.max(-16, Math.min(-4, low - 2)), y1 = domeH + c.roofThick + 7
-  const nx = Math.ceil((x1 - x0) / VOXEL) + 1, ny = Math.ceil((y1 - y0) / VOXEL) + 1, nz = Math.ceil((z1 - z0) / VOXEL) + 1
+  const nx = Math.ceil((x1 - x0) / voxel) + 1, ny = Math.ceil((y1 - y0) / voxel) + 1, nz = Math.ceil((z1 - z0) / voxel) + 1
   const worldX = (lx: number, lz: number) => c.x + lx * c.dirZ + lz * c.dirX
   const worldZ = (lx: number, lz: number) => c.z - lx * c.dirX + lz * c.dirZ
 
@@ -165,7 +172,7 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
   const sliceStride = ny * nx
 
   for (let k = 0; k < nz; k++) {
-    const lz = z0 + k * VOXEL
+    const lz = z0 + k * voxel
     const behind = lz < rear ? rear - lz : 0
     const behind2 = behind * behind
     const half = c.halfWidth * (0.94 + 0.1 * smoothstep(0, c.depthFront, lz))
@@ -178,7 +185,7 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
     const lz14 = lz * 0.14 - 3, lz55 = lz * 0.55
     const kBase = k * sliceStride
     for (let i = 0; i < nx; i++) {
-      const lx = x0 + i * VOXEL
+      const lx = x0 + i * voxel
       const invArchH = 1 / archHeight(c, lx, lean)
       const frontCap = browReach(c, lx, lean) - lz
       const hill = sampler.heightAt(worldX(lx, lz), worldZ(lx, lz)) - c.y
@@ -196,7 +203,7 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
       const lx14 = lx * 0.14 + 5, lx55 = lx * 0.55
       let fi = kBase + i
       for (let j = 0; j < ny; j++, fi += nx) {
-        const y = y0 + j * VOXEL
+        const y = y0 + j * voxel
         const ground = hill - y
         let vault: number
         if (y >= 0) {
@@ -235,8 +242,8 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
   for (let v = 0; v < count; v++) {
     const v3 = v * 3
     const gx = net.positions[v3], gy = net.positions[v3 + 1], gz = net.positions[v3 + 2]
-    const lx = x0 + gx * VOXEL, lz = z0 + gz * VOXEL
-    let y = y0 + gy * VOXEL
+    const lx = x0 + gx * voxel, lz = z0 + gz * voxel
+    let y = y0 + gy * voxel
     const wx = worldX(lx, lz), wz = worldZ(lx, lz)
     const ground = sampler.heightAt(wx, wz)
     const s = hoodField(c, lx, lz, y, ground - c.y, Math.min(lx - x0, x1 - lx, lz - z0), sample)

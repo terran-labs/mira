@@ -47,7 +47,7 @@ import { VISUAL_DETAIL_MAX, buildBedTexture, buildRiverSurface, buildStillSurfac
 import { LENS_BAND, updateDrawnSea } from '../water/drawnSurface'
 import { setSeaShield } from '../water/seaShield'
 import { WaterfallMist, fallsFromRivers } from '../water/mist'
-import { clipRiverAboveLevel, confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
+import { clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
 
@@ -312,13 +312,21 @@ class GeyserPlume {
   }
 }
 
-function clearCascadeBed(ribbon: THREE.BufferGeometry): void {
+function clearCascadeBed(ribbon: THREE.BufferGeometry, bankTucked = false, innerHalf = 0): void {
   const positions = ribbon.getAttribute("position")
   const bed = ribbon.getAttribute("groundHeight")
   const slope = ribbon.getAttribute("slope")
   const edge = ribbon.getAttribute("edge")
+  const uvAttr = bankTucked ? ribbon.getAttribute("uv") : null
+  const safeHalf = innerHalf * 0.65
   for (let i = 0; i < positions.count; i++) {
-    if (slope.getX(i) > 0.3 && edge.getX(i) > 0) {
+    if (bankTucked) {
+      // Bank-tucked rivers (#569): only lift interior wet cascade centreline vertices,
+      // never outer edges or buried bank-tuck skirt vertices.
+      if (slope.getX(i) > 0.3 && edge.getX(i) > 1.25 && (!uvAttr || Math.abs(uvAttr.getX(i)) <= safeHalf)) {
+        positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.18))
+      }
+    } else if (slope.getX(i) > 0.3 && edge.getX(i) > 0) {
       positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.45))
     }
   }
@@ -616,6 +624,7 @@ export class Volcanics implements System {
     // their width, lava rivers are draped like water ones, and a ribbon carries the weights
     // that blend it into the still liquid it meets. Off, every ribbon is built as before.
     const seated = !!data.settings.riverSeating
+    const v2 = !!data.settings.waterwaysV2
     // Seated, a lake's or pool's rim lies on the ground where its lip is low, but for a river's way in or out.
     const crossing = riverCrossing(lava)
     const lip = seated ? (x: number, z: number) => !crossing(x, z) : undefined
@@ -691,7 +700,10 @@ export class Volcanics implements System {
         if (c.poolRadius > 0 && aboveSea(c.surfaceY)) {
           // Spring cave pools sit inside the carved rock chamber; omitting `lip` keeps the
           // entire interior surface flat at `c.surfaceY` to match `springCavePoolSurfaceAt` (#629).
-          add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing), still, true)
+          // Under waterwaysV2 (#569), tuck the disc 0.85 m into the rising interior stone ramp
+          // and mark `calm = true` so sheltered cave pools stay glassy calm.
+          const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
+          add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, discR, stillSpacing, undefined, v2), still, true)
           this.hasStillMesh = true
         }
       }
@@ -716,7 +728,7 @@ export class Volcanics implements System {
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
-        const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri])
+        const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri], v2)
         if (pieces.points.length < 2) continue
         const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
         // Seated: the mouth runs on over the water it reaches and thins away there, and the
@@ -724,12 +736,24 @@ export class Volcanics implements System {
         const rawLine = seated ? confluenceLine(pieces.points, blendAt, bodyAt) : pieces.points
         const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
         if (riverLine.length < 2) continue
-        const ribbon = buildRiverSurface(
-          ground, riverLine, r.width + 1.5,
-          (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
-          seated ? { seat: seatLevel(r, blendAt), minY: seaLevel } : { minY: seaLevel },
-        )
-        clearCascadeBed(ribbon)
+        const ribbon = v2
+          ? buildRiverSurface(
+            ground, riverLine, r.width + 2.5,
+            (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
+            {
+              seat: seatLevel(r, blendAt),
+              minY: seaLevel,
+              bankTucked: true,
+              skirt: 1.25,
+              halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, blendAt),
+            },
+          )
+          : buildRiverSurface(
+            ground, riverLine, r.width + 1.5,
+            (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
+            seated ? { seat: seatLevel(r, blendAt), minY: seaLevel } : { minY: seaLevel },
+          )
+        clearCascadeBed(ribbon, v2, r.width * 0.5)
         // Seated, a river is drawn after the still water it runs onto, every frame from every
         // side (they were sorted by distance, and whichever came second covered the other where
         // the water composites what is behind it). Still below everything drawn over the water.
@@ -764,7 +788,8 @@ export class Volcanics implements System {
     const hotCaves = data.caves ?? []
     for (const c of hotCaves) {
       if (c.poolRadius > 0 && aboveHotSea(c.surfaceY)) {
-        add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing * 1.5), still, true, stillSpacing * 1.5)
+        const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
+        add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, discR, stillSpacing * 1.5, undefined, v2), still, true, stillSpacing * 1.5)
         this.hasStillMesh = true
       }
     }
@@ -795,8 +820,17 @@ export class Volcanics implements System {
       if (lines) {
         if (lines[ri].length < 2) continue
         strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5 })
-        const ribbon = buildRiverSurface(ground, confluenceLine(lines[ri], stillAt), r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), alongSurface: true })
-        clearCascadeBed(ribbon)
+        const riverLine = confluenceLine(lines[ri], stillAt)
+        const ribbon = v2
+          ? buildRiverSurface(ground, riverLine, r.width + 2.5, () => 0, riverStep, {
+            seat: seatLevel(r, stillAt),
+            alongSurface: true,
+            bankTucked: true,
+            skirt: 1.25,
+            halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, stillAt),
+          })
+          : buildRiverSurface(ground, riverLine, r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), alongSurface: true })
+        clearCascadeBed(ribbon, v2, r.width * 0.5)
         // Unlit lava material does not use vertex normals; omitting them matches buildStillSurface
         // so lava rivers and lava pools share one GPUShaderModule and render pipeline.
         add(ribbon, this.lavaRiver.material, false, riverStep)

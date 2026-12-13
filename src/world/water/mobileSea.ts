@@ -197,11 +197,12 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const hasRiverAttrs = mode !== 'still'
   const confluence = hasRiverAttrs ? attribute<'vec2'>('confluence', 'vec2') : null
   const vertSettle: THREE.Node<'float'> = confluence ? confluence.x : float(0)
+  const vertChurn: THREE.Node<'float'> = hasRiverAttrs ? attribute<'float'>('churn', 'float') : float(0)
   const vWaterRiverA = (hasRiverAttrs
     ? vec4(attribute<'float'>('flowSpeed', 'float'), attribute<'float'>('slope', 'float'), confluence!.x, confluence!.y)
     : vec4(0, 0, 1, 1)).toVarying('vWaterRiverA')
   const vWaterRiverB = (hasRiverAttrs
-    ? vec4(attribute<'float'>('churn', 'float'), attribute<'float'>('edge', 'float'), uv().x, uv().y)
+    ? vec4(vertChurn, attribute<'float'>('edge', 'float'), uv().x, uv().y)
     : vec4(0, 0, 0, 0)).toVarying('vWaterRiverB')
   const vWaterSurfY = (hasRiverAttrs ? select(uIsSea, level, positionGeometry.y) : positionGeometry.y.add(level.mul(0))).toVarying('vWaterSurfY')
   const flowSpeed = vWaterRiverA.x
@@ -305,7 +306,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           })
           const detailScale = mix(mix(float(0.4), float(0.7), vertSettle), float(1), waterModeU.x)
           const rippleScale = mix(vertSettle, float(1), waterModeU.x)
-          const baseLift = sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal).toVar()
+          const calmLift = select(vertChurn.lessThan(-0.5), float(0.08), float(1))
+          const baseLift = sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal).mul(calmLift).toVar()
           const surfLift = float(0).toVar()
           If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
             const sShoal = smoothstep(0, 1, waterDepth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
@@ -502,8 +504,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           })
         }
       })
-      sx.mulAssign(shoalHere)
-      sz.mulAssign(shoalHere)
+      const calmSwell = select(churn.lessThan(-0.5), float(0.08), float(1))
+      sx.mulAssign(shoalHere.mul(calmSwell))
+      sz.mulAssign(shoalHere.mul(calmSwell))
+      crest.mulAssign(calmSwell)
     })
 
     // One shared 3D Simplex noise evaluated only when still/sea chop is resolved or shoreline/whitecap foam needs it.
@@ -528,8 +532,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         .add(sin(along.mul(0.039).sub(across.mul(0.015)).sub(seaNoiseTime.mul(0.18))))
         .mul(0.25).add(0.5)
       const patch = mix(float(0.5), gust, patchiness).toVar()
-      const chopShare = chop.mul(uStillScale).mul(float(0.35).add(patch.mul(0.65))).toVar()
-      const rippleShare = chop.mul(uStillScale).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toVar()
+      const calmChop = select(churn.lessThan(-0.5), float(0.14), float(1))
+      const chopShare = chop.mul(uStillScale).mul(calmChop).mul(float(0.35).add(patch.mul(0.65))).toVar()
+      const rippleShare = chop.mul(uStillScale).mul(calmChop).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toVar()
       lost.addAssign(rippleShare.mul(rippleShare).mul(chopLostBase.y).mul(detailShare))
       If(hasChop, () => {
         const cAlong = float(0).toVar(), cAcross = float(0).toVar()
@@ -616,7 +621,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         If(settle.lessThan(0.998).and(depth.greaterThan(0.05)), () => {
           const froude = flowSpeed.mul(inverseSqrt(depth.mul(9.81)))
           const breaking = max(
-            max(churn, hermite(steep, 0.3, 1.25).mul(0.85)),
+            max(max(churn, float(0)), hermite(steep, 0.3, 1.25).mul(0.85)),
             hermite(froude, 2, 0.5).mul(hermite(depth, 0.15, 1 / 0.45)).mul(0.3),
           )
           const brk = breaking.mul(float(1).sub(settle)).toVar()
