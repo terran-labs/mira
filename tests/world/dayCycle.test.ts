@@ -14,7 +14,7 @@ import {
 } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { orbitalPaths, planetSolarHour, utcSolarHour } from '../../src/ui/galaxy/Galaxy'
-import { dayToPosition, positionToSetting } from '../../src/ui/inspector/dayLength'
+import { DAY_SLIDER_MAX, dayToPosition, positionToSetting } from '../../src/ui/inspector/dayLength'
 
 let now = 1_800_000_000
 let unbind: () => void = () => {}
@@ -117,6 +117,26 @@ describe('the World card slider', () => {
     const orbit = planetDayLength('desert')
     expect(positionToSetting(dayToPosition(orbit), orbit)).toBe(ORBIT_DEFAULT)
     expect(positionToSetting(0, orbit)).toBe(0)
-    expect(positionToSetting(1, orbit)).toBe(3600)
+    expect(positionToSetting(1, orbit)).toBe(DAY_SLIDER_MAX)
+  })
+
+  it('scales every planet day length 3x slower within sun.dayLength and slider bounds (#669)', () => {
+    const maxParam = Number(sunDayLength.def.max)
+    expect(DAY_SLIDER_MAX).toBeLessThanOrEqual(maxParam)
+    for (const planet of PLANETS) {
+      const day = planetDayLength(planet.id)
+      const legacyOrbitDay = effectiveDayLength(ORBIT_DEFAULT, planet.id)
+      expect(day, `${planet.id} planetDayLength`).toBeGreaterThanOrEqual(720)
+      expect(day, `${planet.id} planetDayLength`).toBeLessThanOrEqual(maxParam)
+      expect(day, `${planet.id} fits slider`).toBeLessThanOrEqual(DAY_SLIDER_MAX)
+      expect(legacyOrbitDay, `${planet.id} orbit fallback`).toBeGreaterThanOrEqual(720)
+      expect(legacyOrbitDay, `${planet.id} orbit fallback`).toBeLessThanOrEqual(maxParam)
+      if (!planet.body?.parent) {
+        expect(day, `${planet.id} primary 3x range`).toBeLessThanOrEqual(1620)
+      }
+    }
+    // Moon stays ~3x its old 674 s period (~2022 s) and well below slider max.
+    expect(planetDayLength('moon')).toBeGreaterThanOrEqual(2000)
+    expect(planetDayLength('moon')).toBeLessThanOrEqual(2100)
   })
 })
