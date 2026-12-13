@@ -606,6 +606,7 @@ export class SpringCaves implements System {
     mesh.castShadow = true
     mesh.receiveShadow = true
     mesh.name = 'spring-cave'
+    if (!c.hot) mesh.userData.springWaterBounce = 1
     mesh.position.set(c.x, 0, c.z)
     freezeMatrix(mesh)
     this.group.add(mesh)
