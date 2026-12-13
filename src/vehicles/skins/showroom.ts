@@ -2373,7 +2373,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     const scene = sceneOf()
     if (!scene || !remote || reducedDetail.has(root)) return []
     const shade = Math.max(0, Math.min(2, Math.round(vehicleShading.value))) as 0 | 1 | 2
-    const wanted = [...new Set<0 | 1 | 2>([0, shade])].filter(tier => tier !== current)
+    const wanted = shade === current ? [] : [shade]
     if (!wanted.length) return []
     const displayed = entries.map(({ mesh }) => mesh.material), displayedTier = current
     const made: T.Mesh[] = [], seen = new Set<string>()
@@ -2455,15 +2455,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     // under load. A value the player set by hand is honoured as it is.
     let tier = Math.max(0, Math.min(3, Math.round(vehicleShading.value))) as ShadingTier
     far = paintFar(distance, remote, far)
-    if (remote) tier = far ? 0 : Math.min(tier, 2) as ShadingTier
-    // A reduced model (markReducedShowroomDetail) waits for its first distance in plain paint. A jet
-    // builds a gear pose's medium model from Jet.update, after the frame's detail callbacks, so its
-    // first refresh had no distance (0, not yet known remote) and dressed it in the closest tier:
-    // that frame built the tier's shader in play for a model 140 m away that then went straight
-    // back to plain (the 'Merged static surfaces showroom 2' stall on a Galaxy Z Fold8). A reduced
-    // model is only shown beyond the near distance, where plain paint applies anyway. Once placed
-    // it follows its distance as before; a model with no vehicle (a viewer) is never held.
-    if (!placed && owned && reducedDetail.has(root)) tier = 0
+    // Keep distant remote and reduced-detail models on the already-compiled showroom tier (<= 2,
+    // flakes off) when vehicleShading >= 1: scaleFadeFn already fades micro-patterns past ~15 m,
+    // avoiding compiling separate tier-0 plain palette/canopy/glass tail pipelines (#151).
+    if (remote) tier = Math.min(tier, 2) as ShadingTier
+    if (!placed && owned && reducedDetail.has(root)) tier = Math.min(tier, 2) as ShadingTier
     use(tier)
     if (tier === 0) faceForward(remote && far)
     const scene = sceneOf()
