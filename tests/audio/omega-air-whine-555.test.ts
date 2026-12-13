@@ -107,7 +107,10 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     expect(fullSpool.whinePitch).toBeGreaterThan(midSpool.whinePitch)
     expect(fullSpool.whine).toBeGreaterThan(graceAir.whine)
     expect(fullSpool.humCutoff).toBeGreaterThan(graceAir.humCutoff)
-    expect(fullSpool.humQ).toBeGreaterThan(coastAir.humQ + 1.0)
+    expect(fullSpool.humCutoff).toBeLessThanOrEqual(720)
+    expect(fullSpool.humQ).toBeGreaterThan(coastAir.humQ + 0.4)
+    expect(fullSpool.humQ).toBeLessThanOrEqual(2.6)
+    expect(fullSpool.whinePitch).toBeLessThanOrEqual(360)
     expect(fullSpool.hum).toBeGreaterThan(graceAir.hum)
 
     // Reverse airborne spools identically to forward airborne.
@@ -137,7 +140,8 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     const humFilter = filters[1]
 
     voice.update(motion({ grounded: false, speed: 14, throttle: 1, wheelSpeed: 42, airSpool: 1 }), 1 / 60, true, 1)
-    expect(humFilter.Q.value).toBeGreaterThan(omegaResonance.value + 1.0)
+    expect(humFilter.Q.value).toBeGreaterThan(omegaResonance.value + 0.4)
+    expect(humFilter.Q.value).toBeLessThanOrEqual(2.6)
 
     voice.update(motion({ grounded: true, speed: 14, throttle: 1, wheelSpeed: 0, airSpool: 0 }), 1 / 60, true, 1.1)
     expect(humFilter.Q.value).toBeCloseTo(omegaResonance.value, 6)

@@ -128,44 +128,85 @@ export function whiteBuffer(context: BaseAudioContext): AudioBuffer {
   return buffer
 }
 
-export interface VoiceProfileOut { pitch: number; tone: number; roar: number; cutoff: number; pulse: number; depth: number }
-export function voiceProfile(m: MotionAudio, out: VoiceProfileOut = { pitch: 0, tone: 0, roar: 0, cutoff: 0, pulse: 0, depth: 0 }): VoiceProfileOut {
+export interface VoiceProfileOut { pitch: number; tone: number; toneCutoff: number; roar: number; cutoff: number; pulse: number; depth: number; airPulseDepth: number }
+export function voiceProfile(
+  m: MotionAudio,
+  out: VoiceProfileOut = { pitch: 0, tone: 0, toneCutoff: 820, roar: 0, cutoff: 0, pulse: 0, depth: 0, airPulseDepth: 0 },
+  airOverride?: number,
+): VoiceProfileOut {
   const speed = unit(Math.abs(m.speed) * INV_55), load = throttleLoad(m), flight = m.wings ? 1 : 0
+  const air = unit(airOverride ?? (m.airborne ? 1 : 0))
+  const mix = (a: number, b: number) => a + (b - a) * air
   switch (m.kind) {
     case 'jet':
       out.pitch = 58 + load * 86 + speed * 25 * (0.2 + 0.8 * load)
-      out.tone = .5 - flight * .3
+      out.tone = mix(.5 - flight * .3, .34 - flight * .16)
+      out.toneCutoff = 280 + load * 100
       out.roar = .05 + load * (.48 + flight * .8)
       out.cutoff = 280 + load * (2370 + flight * 1200)
       out.pulse = 24
       out.depth = .04
+      out.airPulseDepth = 0
       return out
     case 'hovercraft':
-      out.pitch = 62 + load * 44 + speed * 20; out.tone = .65
-      out.roar = .35 + load * .25 + .25 * (1 - unit((m.clearance ?? 2) * 0.125))
-      out.cutoff = 500 + speed * 850; out.pulse = 32 + load * 15; out.depth = .18
+      // Preserve signature sub-bass repulsor throb in mid-air while warming tone & duct air rush (#670).
+      out.pitch = mix(62 + load * 44 + speed * 20, 56 + load * 36 + speed * 16)
+      out.tone = mix(.65, .39)
+      out.toneCutoff = mix(620 + speed * 180, 320 + load * 100)
+      out.roar = mix(.35 + load * .25 + .25 * (1 - unit((m.clearance ?? 2) * 0.125)), .38 + load * .24 + speed * .14)
+      out.cutoff = mix(500 + speed * 850, 350 + load * 220 + speed * 180)
+      out.pulse = mix(32 + load * 15, 26 + load * 14)
+      out.depth = .18
+      out.airPulseDepth = air * (.10 + .04 * load)
       return out
     case 'tank':
-      out.pitch = 27 + load * 18 + speed * 22; out.tone = 1.4; out.roar = .65
-      out.cutoff = 210 + load * 170; out.pulse = 12 + speed * 36; out.depth = .55
+      out.pitch = 27 + load * 18 + speed * 22
+      out.tone = mix(1.4, .72)
+      out.toneCutoff = mix(480 + load * 140, 360 + load * 80)
+      out.roar = .65
+      out.cutoff = 210 + load * 170
+      out.pulse = 12 + speed * 36
+      out.depth = .55
+      out.airPulseDepth = 0
       return out
-    case 'buggy-classic':
-      out.pitch = engineIdle.value + engineRange.value * (speed * .72 + load * .28)
-      out.tone = 1; out.roar = .45; out.cutoff = 300 + load * 450 + speed * 400
-      out.pulse = 16 + speed * 25; out.depth = .2
+    case 'buggy-classic': {
+      const groundPitch = engineIdle.value + engineRange.value * (speed * .72 + load * .28)
+      out.pitch = mix(groundPitch, Math.min(groundPitch * .86, 78 + load * 75 + speed * 42))
+      out.tone = mix(1, .46)
+      out.toneCutoff = mix(760 + speed * 240, 420 + load * 100)
+      out.roar = mix(.45, .24 + load * .14)
+      out.cutoff = mix(300 + load * 450 + speed * 400, 420 + load * 240 + speed * 160)
+      out.pulse = mix(16 + speed * 25, 14 + load * 8)
+      out.depth = .2
+      out.airPulseDepth = air * .05 * (.25 + .75 * load)
       return out
+    }
     case 'cyber':
-      out.pitch = 72 + load * 95 + speed * 165; out.tone = .82; out.roar = .16 + speed * .14
-      out.cutoff = 520 + speed * 1400; out.pulse = 11; out.depth = .08
+      // Deeper airborne turbine/servo hum (~60..165 Hz) with warm lowpass rolloff (#670).
+      out.pitch = mix(72 + load * 95 + speed * 165, 60 + load * 65 + speed * 40)
+      out.tone = mix(.82, .37)
+      out.toneCutoff = mix(740 + speed * 240, 360 + load * 120)
+      out.roar = mix(.16 + speed * .14, .20 + load * .14 + speed * .10)
+      out.cutoff = mix(520 + speed * 1400, 380 + load * 220 + speed * 180)
+      out.pulse = mix(11, 16 + load * 10)
+      out.depth = .08
+      out.airPulseDepth = air * .045 * (.3 + .7 * load)
       return out
     case 'rey':
       // Gentle airy maglev hum only when gliding at speed; zero combustion roar on foot.
-      out.pitch = 140 + speed * 90; out.tone = .38; out.roar = .04 + speed * .08
-      out.cutoff = 420 + speed * 900; out.pulse = 6; out.depth = .03
+      out.pitch = 140 + speed * 90; out.tone = .38; out.toneCutoff = 480; out.roar = .04 + speed * .08
+      out.cutoff = 420 + speed * 900; out.pulse = 6; out.depth = .03; out.airPulseDepth = 0
       return out
     default:
-      out.pitch = 95 + load * 110 + speed * 210; out.tone = .75; out.roar = .14 + speed * .15
-      out.cutoff = 600 + speed * 1700; out.pulse = 9; out.depth = .06
+      // Buggy airborne (wings folded): warm lower fundamental (~80..210 Hz), gentle flywheel wobble + air rush (#670).
+      out.pitch = mix(95 + load * 110 + speed * 210, 80 + load * 85 + speed * 45)
+      out.tone = mix(.75, .34)
+      out.toneCutoff = mix(820 + speed * 260, 420 + load * 100)
+      out.roar = mix(.14 + speed * .15, .18 + load * .14 + speed * .12)
+      out.cutoff = mix(600 + speed * 1700, 450 + load * 220 + speed * 180)
+      out.pulse = mix(9, 14 + load * 8)
+      out.depth = .06
+      out.airPulseDepth = air * .055 * (.25 + .75 * load)
       return out
   }
 }
@@ -237,10 +278,12 @@ export class Engine {
   private readonly nodes: AudioNode[] = []
   private readonly sources: AudioScheduledSourceNode[] = []
   private readonly tone: GainNode
+  private readonly toneFilter: BiquadFilterNode
   private readonly roar: GainNode
   private readonly dirt: GainNode
   private readonly wind: GainNode
   private readonly field: GainNode
+  private readonly fieldOsc: OscillatorNode
   /** The tyre scrub: band-passed noise with a low body and a rough grit, on its own volume. */
   private readonly scrub: GainNode
   private readonly scrubBand: BiquadFilterNode
@@ -255,6 +298,7 @@ export class Engine {
   readonly omega: OmegaVoice
   private readonly omegaMotion: OmegaMotion = { speed: 0, throttle: 0, grounded: true, submerged: 0, roofOpen: 0, crab: 0, topSpeed: 42 }
   private omegaAt = NaN
+  private airGlide = 0
   private windPlug?: IdlePlug
   private readonly grit: OscillatorNode
   private readonly gritDepth: GainNode
@@ -271,10 +315,10 @@ export class Engine {
   private slideAt = -1
   private readonly scrubInput: Pick<MotionAudio, 'speed' | 'slide' | 'airborne' | 'surface'> = { speed: 0, slide: 0, airborne: false, surface: undefined }
   private readonly mixScratch: MotionMixOut = { pitch: 0, engine: 0, dirt: 0, wind: 0 }
-  private readonly profileScratch: VoiceProfileOut = { pitch: 0, tone: 0, roar: 0, cutoff: 0, pulse: 0, depth: 0 }
+  private readonly profileScratch: VoiceProfileOut = { pitch: 0, tone: 0, toneCutoff: 820, roar: 0, cutoff: 0, pulse: 0, depth: 0, airPulseDepth: 0 }
   private readonly slipScratch: SlipVoiceOut = { level: 0, centre: 0, body: 0, grit: 0, rate: 0 }
-  private readonly paramVal = new Float64Array(18).fill(NaN)
-  private readonly paramTime = new Float64Array(18).fill(NaN)
+  private readonly paramVal = new Float64Array(20).fill(NaN)
+  private readonly paramTime = new Float64Array(20).fill(NaN)
   private lastScrubTarget = 0
   private disposed = false
   constructor(private readonly context: BaseAudioContext, output: AudioNode, readonly noise = noiseBuffer(context)) {
@@ -284,14 +328,19 @@ export class Engine {
     this.vehicleGain = own(context.createGain()); this.vehicleGain.connect(output)
     output = this.vehicleGain
     this.tone=gain(output);this.roar=gain(output);this.dirt=gain(output);this.wind=gain(output);this.field=gain(output);this.scrub=gain(output)
+    // Dedicated warm lowpass on the triangle motor oscillators so 1 to 3 kHz odd harmonics roll off smoothly (#670).
+    this.toneFilter=own(context.createBiquadFilter());this.toneFilter.type='lowpass';this.toneFilter.frequency.value=820;this.toneFilter.Q.value=.7;this.toneFilter.connect(this.tone)
     this.filter=own(context.createBiquadFilter());this.filter.type='lowpass';this.filter.Q.value=.6;this.filter.connect(this.roar)
-    for (const ratio of [1,2.003]) { const o=own(context.createOscillator());o.type='triangle';o.frequency.value=36*ratio;const g=own(context.createGain());g.gain.value=ratio===1?.4:.1;o.connect(g).connect(this.tone);o.start();this.sources.push(o);this.oscillators.push(o) }
+    for (const ratio of [1,2.003]) { const o=own(context.createOscillator());o.type='triangle';o.frequency.value=36*ratio;const g=own(context.createGain());g.gain.value=ratio===1?.4:.1;o.connect(g).connect(this.toneFilter);o.start();this.sources.push(o);this.oscillators.push(o) }
     const n=own(context.createBufferSource());n.buffer=noise;n.loop=true;n.connect(this.filter)
     this.dirtFilter=own(context.createBiquadFilter());this.dirtFilter.type='bandpass';this.dirtFilter.frequency.value=180;this.dirtFilter.Q.value=.6;n.connect(this.dirtFilter);this.dirtPlug=new IdlePlug(this.dirtFilter,this.dirt,.8);n.start();this.sources.push(n)
     this.pulse=own(context.createOscillator());this.pulseDepth=own(context.createGain());this.pulseDepth.gain.value=0;this.pulseDepth.connect(this.tone.gain);this.pulse.connect(this.pulseDepth).connect(this.dirt.gain);this.pulse.start();this.sources.push(this.pulse)
-    // The wing field sounds only for a jet or open wings; unplugged otherwise (IdlePlug, five time constants of its 0.2 s glide).
-    const field=own(context.createOscillator());field.type='sine';field.frequency.value=147;field.start();this.sources.push(field)
-    this.fieldPlug=new IdlePlug(field,this.field,1)
+    // The wing/repulsor field sounds only for a jet or open wings; unplugged otherwise (IdlePlug).
+    // Lowpassed so Jet's harmonic-tracked sub-hum (0.5x turbine fundamental) sits warmly beneath the roar (#670).
+    this.fieldOsc=own(context.createOscillator());this.fieldOsc.type='sine';this.fieldOsc.frequency.value=147;this.fieldOsc.start();this.sources.push(this.fieldOsc)
+    const fieldFilter=own(context.createBiquadFilter());fieldFilter.type='lowpass';fieldFilter.frequency.value=260;fieldFilter.Q.value=.6
+    this.fieldOsc.connect(fieldFilter)
+    this.fieldPlug=new IdlePlug(fieldFilter,this.field,1)
     // Tyre scrub: white noise through a wide band (Q 0.8) and a lowpass at 1.8 kHz, with a low
     // body under it, its level roughened by a slow sawtooth so it grinds instead of hissing evenly.
     const white=own(context.createBufferSource());white.buffer=whiteBuffer(context);white.loop=true;white.start();this.sources.push(white)
@@ -305,21 +354,22 @@ export class Engine {
     this.scrubBody=own(context.createGain());this.scrubBody.gain.value=0;n.connect(bodyFilter).connect(this.scrubBody).connect(scrubIn)
     this.grit=own(context.createOscillator());this.grit.type='sawtooth';this.grit.frequency.value=17
     this.gritDepth=own(context.createGain());this.gritDepth.gain.value=0;this.grit.connect(this.gritDepth).connect(scrubIn.gain);this.grit.start();this.sources.push(this.grit)
-    // Cold-gas thruster roar (Cyber): supersonic white-noise hiss + high-pressure jet body,
-    // unplugged via IdlePlug whenever idle so resting audio-thread cost is zero.
+    // Cold-gas thruster roar (Cyber): warm pressurized gas band (900..1700 Hz) + soft air body,
+    // unplugged via IdlePlug whenever idle so resting audio-thread cost is zero (#670).
     this.thrusterGain=gain(output)
-    this.thrusterBand=own(context.createBiquadFilter());this.thrusterBand.type='bandpass';this.thrusterBand.frequency.value=2200;this.thrusterBand.Q.value=.75
-    const thrusterHiss=own(context.createBiquadFilter());thrusterHiss.type='highpass';thrusterHiss.frequency.value=950;thrusterHiss.Q.value=.5
+    this.thrusterBand=own(context.createBiquadFilter());this.thrusterBand.type='bandpass';this.thrusterBand.frequency.value=1100;this.thrusterBand.Q.value=.85
+    const thrusterHiss=own(context.createBiquadFilter());thrusterHiss.type='lowpass';thrusterHiss.frequency.value=2100;thrusterHiss.Q.value=.5
+    const thrusterHissGain=own(context.createGain());thrusterHissGain.gain.value=.35
     const thrusterIn=own(context.createGain());thrusterIn.gain.value=1
     white.connect(this.thrusterBand).connect(thrusterIn)
-    white.connect(thrusterHiss).connect(thrusterIn)
+    white.connect(thrusterHiss).connect(thrusterHissGain).connect(thrusterIn)
     this.thrusterPlug=new IdlePlug(thrusterIn,this.thrusterGain,.5)
     // Omega EV voice (omegaVoice.ts): unplugged at its output via IdlePlug whenever not driving an Omega.
     this.omega=new OmegaVoice(context,this.vehicleGain)
     // The params update() glides each frame, computed once per quantum (kRate.ts). The gains
     // stay a-rate: the pulse and grit oscillators modulate them at audio rate.
-    kRate(...this.oscillators.map(o=>o.frequency),this.filter.frequency,this.filter.Q,this.dirtFilter.frequency,this.dirtFilter.Q,this.pulse.frequency,
-      this.scrubBand.frequency,this.scrubBand.Q,shelf.frequency,shelf.Q,bodyFilter.frequency,bodyFilter.Q,this.grit.frequency,field.frequency,
+    kRate(...this.oscillators.map(o=>o.frequency),this.toneFilter.frequency,this.toneFilter.Q,this.filter.frequency,this.filter.Q,this.dirtFilter.frequency,this.dirtFilter.Q,this.pulse.frequency,
+      this.scrubBand.frequency,this.scrubBand.Q,shelf.frequency,shelf.Q,bodyFilter.frequency,bodyFilter.Q,this.grit.frequency,this.fieldOsc.frequency,fieldFilter.frequency,fieldFilter.Q,
       this.thrusterBand.frequency,this.thrusterBand.Q,thrusterHiss.frequency,thrusterHiss.Q)
   }
   get nodeCount():number {return this.disposed?0:this.nodes.length}
@@ -339,7 +389,8 @@ export class Engine {
   update(motion: MotionAudio, enabled = true, knownNow?: number, transmission = 1): void {
     if(this.disposed)return
     const now = knownNow ?? this.context.currentTime
-    const omegaDt = Number.isFinite(this.omegaAt) ? Math.max(0, Math.min(0.1, now - this.omegaAt)) : 0.016
+    const firstTick = !Number.isFinite(this.omegaAt)
+    const omegaDt = firstTick ? 0.016 : Math.max(0, Math.min(0.1, now - this.omegaAt))
     this.omegaAt = now
     const zorbed = Boolean(motion.zorbed)
     if (zorbed !== this.zorbed) {
@@ -361,37 +412,53 @@ export class Engine {
       this.setTarget(10, this.field.gain, 0, now, .2)
       this.setTarget(11, this.scrub.gain, 0, now, .25)
       this.setTarget(16, this.thrusterGain.gain, 0, now, .08)
-      this.slide = 0; this.slideAt = now; this.lastScrubTarget = 0
+      this.slide = 0; this.slideAt = now; this.lastScrubTarget = 0; this.airGlide = 0
       this.silentSettled = true
       return
     }
     this.silentSettled = false
-    const m=motionMix(motion, this.mixScratch),p=voiceProfile(motion, this.profileScratch)
+    // Smoothly glide grounded <-> airborne state (~0.14 s) so pitch, tone warmth, and pulse never snap (#670).
+    const airTarget = motion.airborne ? 1 : 0
+    if (firstTick) {
+      this.airGlide = airTarget
+    } else if (omegaDt > 0) {
+      this.airGlide += (airTarget - this.airGlide) * (1 - Math.exp(-omegaDt / 0.14))
+      if (Math.abs(this.airGlide - airTarget) < 1e-4) this.airGlide = airTarget
+    }
+    const m=motionMix(motion, this.mixScratch),p=voiceProfile(motion, this.profileScratch, this.airGlide)
     const motor=motorLevel(motion)
     const oscs=this.oscillators
     this.setTarget(0,oscs[0].frequency,p.pitch,now,.18,5e-4)
     this.setTarget(1,oscs[1].frequency,p.pitch*2.003,now,.18,5e-4)
+    this.setTarget(18,this.toneFilter.frequency,hullRoarCutoff(transmission,p.toneCutoff),now,.14,5e-4)
     const burst = motion.repulsorBurst ?? 0
     const thruster = unit(motion.thrusterLoad ?? 0)
-    const engagement = (burst > 0 ? burst * engineVolume.value : 0) + (thruster > 0 ? thruster * 0.45 * engineVolume.value : 0)
-    const cutoff = thruster > 0 ? Math.max(p.cutoff, 1400 + thruster * 1800) : p.cutoff
-    this.setTarget(2,this.filter.frequency,hullRoarCutoff(transmission,cutoff),now,.12,5e-4);this.setTarget(3,this.tone.gain,m.engine*p.tone*motor,now)
+    const engagement = (burst > 0 ? burst * engineVolume.value : 0) + (thruster > 0 ? thruster * 0.35 * engineVolume.value : 0)
+    const cutoff = thruster > 0 ? Math.max(p.cutoff, 850 + thruster * 750) : p.cutoff
+    const toneGain = m.engine * p.tone * motor
+    this.setTarget(2,this.filter.frequency,hullRoarCutoff(transmission,cutoff),now,.12,5e-4);this.setTarget(3,this.tone.gain,toneGain,now)
     this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor*hullRoarShare(transmission),now,engagement > 0 ? .025 : .12)
-    const thrusterLevel = thruster * engineVolume.value * 0.34 * transmission
+    const thrusterLevel = thruster * engineVolume.value * 0.24 * transmission
     this.setTarget(16, this.thrusterGain.gain, thrusterLevel, now, thruster > 0 ? .03 : .09)
-    if (thruster > 0) this.setTarget(17, this.thrusterBand.frequency, 1800 + thruster * 1500, now, .05, 5e-4)
+    if (thruster > 0) this.setTarget(17, this.thrusterBand.frequency, 900 + thruster * 800, now, .05, 5e-4)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)
     const dirtActive=ground>1e-4||this.paramVal[5]>1e-4
+    const pulseAmp=ground*p.depth*motor + toneGain*p.airPulseDepth
+    const pulseActive=pulseAmp>1e-4||this.paramVal[7]>1e-4
     this.setTarget(5,this.dirt.gain,ground,now)
     if(dirtActive){
-      this.setTarget(6,this.pulse.frequency,p.pulse,now,.12,5e-4)
-      this.setTarget(7,this.pulseDepth.gain,ground*p.depth*motor,now)
       this.setTarget(8,this.dirtFilter.frequency,motion.kind==='tank'?330:180+unit(Math.abs(motion.speed)*INV_55)*400,now,.12,5e-4)
-    }else if(this.paramVal[7]>1e-4||Number.isNaN(this.paramVal[7])){
-      this.setTarget(7,this.pulseDepth.gain,0,now)
+    }
+    if(pulseActive){
+      this.setTarget(6,this.pulse.frequency,p.pulse,now,.12,5e-4)
+      this.setTarget(7,this.pulseDepth.gain,pulseAmp,now,.14)
+    }else if(Number.isNaN(this.paramVal[7])){
+      this.setTarget(7,this.pulseDepth.gain,0,now,.14)
     }
     this.setTarget(9,this.wind.gain,m.wind*transmission,now,.3)
     const isJet = motion.kind === 'jet'
+    const fieldFreq = isJet ? Math.max(45, Math.min(95, p.pitch * 0.5)) : 147
+    this.setTarget(19,this.fieldOsc.frequency,fieldFreq,now,.12,5e-4)
     this.setTarget(10,this.field.gain,isJet ? repulsorHumGain(motion.repulsorLoad) : motion.wings ? .025 : 0,now,isJet ? .06 : .2)
     // Tyre scrub, on its own slider. Soft onset and release (0.12 s and 0.25 s) so it never clicks or whistles on and off.
     const rawSlide = motion.airborne ? 0 : motion.slide ?? 0
