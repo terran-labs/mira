@@ -1182,6 +1182,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     const ionoOn = planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
     // The old curtains have no pole of their own; in the shell their sheets run across its bearing.
     if (!confluence && ionoOn && aurora.style === 0) turnPole(dt)
+    const starlightOn = skyStarlightNight.value > 0
     if (confluence) {
       const activity = skyAuroraActivity.value < 0
         ? spaceWeather(now, worldSeed.value, auroraFrequency.value) : skyAuroraActivity.value
@@ -1204,7 +1205,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       const out = aurora.drawn && auroraTonight(worldSeed.value, auroraNight, auroraFrequency.value) ? 1 : 0
       // A night's aurora comes and goes over about ten seconds, never between two frames.
       auroraOut += (out - auroraOut) * Math.min(1, dt * 0.1)
-      auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(moon, sky.cloudCoverage.value)
+      auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(starlightOn ? 0 : moon, sky.cloudCoverage.value)
       sky.aurora.gate.value = auroraLit
       if (auroraLit > 0 || !Number.isFinite(poleHeading)) {
         const ah = skyAuroraHeight.value
@@ -1242,7 +1243,6 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
 
     // Direct light: the sun until it stops lighting the sky, then either uniform starlight (#659)
     // or the moon opposite/in the sky.
-    const starlightOn = skyStarlightNight.value > 0
     const starBrightness = skyStarlightBrightness.value
     const vacuumStarlight = moon * (1 - airVis) * P.sunStarlight.value
     const skyFill = celestial ? moon * airVis * sunNightSkyFill.value : 0

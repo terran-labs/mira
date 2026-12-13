@@ -16,6 +16,7 @@ import {
 } from '../../src/world/sky/starlightNight'
 import { atmosphereValue } from '../../src/world/weather/params'
 import { sunShadowFade } from '../../src/world/lowSunShadow'
+import { auroraWeatherFade } from '../../src/world/sky/aurora'
 
 const MOON_TINT: RGB = [0.55, 0.65, 1.0]
 const LOW_SUN_FILL = 0.45
@@ -205,6 +206,9 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
       expect(dim.exposed).toBeLessThan(mid.exposed)
       expect(mid.exposed).toBeLessThan(hi.exposed)
       expect(mid.exposed).toBeCloseTo(STARLIGHT_EXPOSED_TARGET, 1)
+      // Under uniform starlight (moon washout = 0), quiet-style aurora keeps its full clear-sky brightness.
+      expect(auroraWeatherFade(0, 0.2)).toBe(1)
+      expect(auroraWeatherFade(0, 0.2)).toBeGreaterThan(auroraWeatherFade(1, 0.2))
     } finally {
       applyPlanet('volcanic', 1)
     }
