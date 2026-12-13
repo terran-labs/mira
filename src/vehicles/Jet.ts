@@ -18,6 +18,11 @@ import { GameJet } from './jetgen/GameJet'
 import { jetScale } from './jetgen/size'
 import { stepTailFold, tailFoldWanted, type TailFoldQuery } from './jetgen/tailFoldState'
 import { BodyWriter } from './bodyWrite'
+import { RayCaster } from './rayCast'
+import { castWheelGround } from './chassis/WheelContact'
+import { progressiveSuspensionLoad } from './chassis/WheelSuspension'
+import { frictionCircle } from './chassis/BrushDrivetrain'
+import { reliefArm } from './chassis/ChassisStability'
 
 export const jetHoverDrag = defineParam({id:'jet.hoverDrag',label:'Hover drag',group:'Jet',scope:'world',default:.01,min:.005,max:.015,step:.0001})
 /**
@@ -139,7 +144,6 @@ const lerp = (a:number,b:number,t:number)=>THREE.MathUtils.lerp(a,b,clamp(t,0,1)
 export const HOVER_RIGHTING_PER_MASS = 0.2
 export const HOVER_RIGHTING_MIN_DEG = 15
 const HOVER_RIGHTING_COS_SQ = Math.cos(HOVER_RIGHTING_MIN_DEG * (Math.PI / 180)) ** 2
-const WORLD_UP = new THREE.Vector3(0, 1, 0)
 const RIGHTING_SCRATCH = new THREE.Vector3()
 /**
  * Hover self-righting torque toward world up. Clamping the degree factor at
@@ -218,6 +222,30 @@ const DEG_TO_RAD = Math.PI / 180
 const RAD_TO_DEG = 180 / Math.PI
 /** The main nozzle, where flight thrust acts, at the design size (scaled by the jet's size). */
 const NOZZLE_AT_DESIGN = new THREE.Vector3(0,0,2.971839)
+/**
+ * Tricycle landing-gear strut origins in design body space (scaled by `jet.size`), matching the
+ * deployed gear footprint (`-0.58 - 0.703 = -1.283`, identical to `REST_HEIGHT.jet` and `gearCollider`).
+ */
+const GEAR_STRUTS: readonly (readonly [number, number, number])[] = [
+  [0, -0.58, -1.75],
+  [-1.45, -0.58, 1.15],
+  [1.45, -0.58, 1.15],
+]
+const GEAR_STRUT_REST = 0.703
+const GEAR_STRUT_TRAVEL = 0.22
+const GEAR_STRUT_EXTRA = 0.08
+const GEAR_GRIP = 1.2
+const GEAR_ROLL_RELIEF = 0.55
+const GEAR_RAY_ORIGIN = { x: 0, y: 0, z: 0 }
+const GEAR_RAY_DIR = { x: 0, y: -1, z: 0 }
+const GEAR_ARM_SCRATCH = { x: 0, y: 0, z: 0 }
+
+interface GearStrutSample {
+  hit: boolean
+  toi: number
+  px: number; py: number; pz: number
+  nx: number; ny: number; nz: number
+}
 
 /** Mira VhiclJet.cs 84-211, terra.jet.prefab and CoreSettings.cs 52-56. */
 export class Jet extends Vehicle {
@@ -259,26 +287,149 @@ export class Jet extends Vehicle {
   private holdReleased = false
   private freshHoldRelease = false
   releaseHoverHold():void {this.holdReleased=true;this.freshHoldRelease=true}
-  private gearHasContact():boolean {
-    let touching=false
-    this.game.world.contactPairsWith(this.gearCollider,other=>{
-      if(touching)return
-      this.game.world.contactPair(this.gearCollider,other,manifold=>{
-        if(touching||Math.abs(manifold.normal().y)<.5)return
-        for(let i=0;i<manifold.numSolverContacts();i++){
-          if(manifold.solverContactDist(i)<=.02){touching=true;break}
+  private colliderHasGroundContact(collider: RAPIER.Collider): boolean {
+    let touching = false
+    this.game.world.contactPairsWith(collider, other => {
+      if (touching) return
+      this.game.world.contactPair(collider, other, manifold => {
+        if (touching || Math.abs(manifold.normal().y) < 0.5) return
+        for (let i = 0; i < manifold.numSolverContacts(); i++) {
+          if (manifold.solverContactDist(i) <= 0.02) { touching = true; break }
         }
       })
     })
     return touching
+  }
+  private gearHasContact():boolean { return this.colliderHasGroundContact(this.gearCollider) }
+  private readonly rays = new RayCaster(GEAR_STRUTS.length)
+  private readonly gearStruts: readonly GearStrutSample[] = GEAR_STRUTS.map(() => ({
+    hit: false, toi: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0,
+  }))
+  private rayDeckY = -Infinity
+  /** Cast one landing-gear ground ray through shared WheelContact filters (`EXCLUDE_SENSORS`). */
+  private castGearRay(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, reach: number, slot: number): RAPIER.RayColliderIntersection | null {
+    GEAR_RAY_ORIGIN.x = ox; GEAR_RAY_ORIGIN.y = oy; GEAR_RAY_ORIGIN.z = oz
+    GEAR_RAY_DIR.x = dx; GEAR_RAY_DIR.y = dy; GEAR_RAY_DIR.z = dz
+    return castWheelGround(this.rays, this.game.world, GEAR_RAY_ORIGIN, GEAR_RAY_DIR, reach, this.body, slot)
+  }
+  /** Sample all three tricycle landing-gear struts along body-down for true surface normals. */
+  private probeGearGround(
+    p: RAPIER.Vector,
+    r00: number, r10: number, r20: number,
+    r01: number, r11: number, r21: number,
+    r02: number, r12: number, r22: number,
+  ): boolean {
+    const s = this.size
+    const reach = (GEAR_STRUT_REST + GEAR_STRUT_EXTRA) * s
+    const dx = -r01, dy = -r11, dz = -r21
+    let any = false
+    let deckY = -Infinity
+    for (let k = 0; k < GEAR_STRUTS.length; k++) {
+      const st = GEAR_STRUTS[k]
+      const lx = st[0] * s, ly = st[1] * s, lz = st[2] * s
+      const ox = p.x + r00 * lx + r01 * ly + r02 * lz
+      const oy = p.y + r10 * lx + r11 * ly + r12 * lz
+      const oz = p.z + r20 * lx + r21 * ly + r22 * lz
+      const hit = this.castGearRay(ox, oy, oz, dx, dy, dz, reach, k)
+      const out = this.gearStruts[k]
+      if (hit && hit.normal.y > 0.35) {
+        out.hit = true
+        out.toi = hit.timeOfImpact
+        out.px = ox + dx * hit.timeOfImpact
+        out.py = oy + dy * hit.timeOfImpact
+        out.pz = oz + dz * hit.timeOfImpact
+        out.nx = hit.normal.x
+        out.ny = hit.normal.y
+        out.nz = hit.normal.z
+        if (out.py > deckY) deckY = out.py
+        any = true
+      } else {
+        out.hit = false
+      }
+    }
+    this.rayDeckY = deckY
+    return any
+  }
+  /**
+   * On-gear progressive oleo damping (`WheelSuspension.progressiveSuspensionLoad`) and true-surface-normal
+   * taxi/landing rollout traction (`BrushDrivetrain.frictionCircle`) so sloped ramps and hillsides never
+   * slide the Jet sideways while static rest height stays pinned to `REST_HEIGHT.jet`.
+   */
+  private applyGearRollout(
+    velNow: RAPIER.Vector, rawW: RAPIER.Vector,
+    r00: number, r10: number, r20: number,
+    r01: number, r11: number, r21: number,
+    r02: number, r12: number, r22: number,
+    mass: number, weight: number, liftUnload: number, isThrusting: boolean,
+  ): void {
+    const s = this.size
+    const restLen = GEAR_STRUT_REST * s
+    const travel = GEAR_STRUT_TRAVEL * s
+    const share = mass / GEAR_STRUTS.length
+    const g = weight / mass
+    const com = this.body.worldCom()
+    let gfx = 0, gfy = 0, gfz = 0, gtx = 0, gty = 0, gtz = 0
+    for (let k = 0; k < GEAR_STRUTS.length; k++) {
+      const st = this.gearStruts[k]
+      if (!st.hit) continue
+      const nx = st.nx, ny = st.ny, nz = st.nz
+      const rx = st.px - com.x, ry = st.py - com.y, rz = st.pz - com.z
+      const pvx = velNow.x + rawW.y * rz - rawW.z * ry
+      const pvy = velNow.y + rawW.z * rx - rawW.x * rz
+      const pvz = velNow.z + rawW.x * ry - rawW.y * rx
+      const vN = pvx * nx + pvy * ny + pvz * nz
+      const comp = restLen - st.toi
+      // Pure one-way progressive touchdown compression damper: never adds static spring lift on top of gearCollider.
+      let oleo = 0
+      if (vN < -0.25 && comp > -0.05 * s) {
+        const damper = -vN * share * 3.8
+        const bumpComp = Math.max(0, (comp - travel * 0.5) / (travel * 0.5))
+        oleo = Math.min(share * g * 4, progressiveSuspensionLoad(0, damper, 0, bumpComp, 0, 1.5))
+      }
+      // Project hull forward (-Z) into the true surface tangent plane to separate rollout from sideways slip.
+      const fDotN = -r02 * nx - r12 * ny - r22 * nz
+      let tfx = -r02 - fDotN * nx, tfy = -r12 - fDotN * ny, tfz = -r22 - fDotN * nz
+      const tfLen = Math.hypot(tfx, tfy, tfz)
+      if (tfLen > 1e-4) { tfx /= tfLen; tfy /= tfLen; tfz /= tfLen } else { tfx = -r02; tfy = -r12; tfz = -r22 }
+      let trx = tfy * nz - tfz * ny, try_ = tfz * nx - tfx * nz, trz = tfx * ny - tfy * nx
+      const trLen = Math.hypot(trx, try_, trz)
+      if (trLen > 1e-4) { trx /= trLen; try_ /= trLen; trz /= trLen } else { trx = r00; try_ = r10; trz = r20 }
+
+      // Use translational velNow for tangent slip so on-pad hover yaw turning is never fought by strut yaw damping.
+      const vFwd = velNow.x * tfx + velNow.y * tfy + velNow.z * tfz
+      const vSide = velNow.x * trx + velNow.y * try_ + velNow.z * trz
+      const strutLoad = Math.max(oleo, share * g * ny * liftUnload)
+      let side = 0, along = 0
+      if (strutLoad > 0 && liftUnload > 0) {
+        // Resist lateral velocity and cross-slope gravity projection (+g * try_ opposes -g * try_ downhill).
+        side = (-vSide * share * 9.0 + share * g * try_) * liftUnload
+        if (this.input.brakes || (!isThrusting && Math.abs(vFwd) < 2.5)) {
+          const brakeGain = this.input.brakes ? 4.5 : 3.0
+          along = (-vFwd * share * brakeGain + share * g * tfy) * liftUnload
+        } else {
+          along = -vFwd * share * 0.15 * liftUnload
+        }
+        const keep = frictionCircle(side, along, GEAR_GRIP * strutLoad)
+        side *= keep
+        along *= keep
+      }
+      const nFx = nx * oleo, nFy = ny * oleo, nFz = nz * oleo
+      const tFx = trx * side + tfx * along
+      const tFy = try_ * side + tfy * along
+      const tFz = trz * side + tfz * along
+      gfx += nFx + tFx; gfy += nFy + tFy; gfz += nFz + tFz
+      gtx += ry * nFz - rz * nFy; gty += rz * nFx - rx * nFz; gtz += rx * nFy - ry * nFx
+      const arm = reliefArm(rx, ry, rz, r01, r11, r21, GEAR_ROLL_RELIEF, GEAR_ARM_SCRATCH)
+      gtx += arm.y * tFz - arm.z * tFy; gty += arm.z * tFx - arm.x * tFz; gtz += arm.x * tFy - arm.y * tFx
+    }
+    if (gfx !== 0 || gfy !== 0 || gfz !== 0) this.writer.addForce(this.vBuf5.set(gfx, gfy, gfz))
+    if (gtx !== 0 || gty !== 0 || gtz !== 0) this.writer.addTorque(this.torqueScratch.set(gtx, gty, gtz))
   }
   private readonly gearCollider: RAPIER.Collider
   private readonly smoothed = new THREE.Vector4()
   private readonly invQ = new THREE.Quaternion()
   private wasFlying = false
   private catchRemaining = 0
-  private readonly qBuf = new THREE.Quaternion()
-  private readonly thrustQ = new THREE.Quaternion()
   private readonly vBuf1 = new THREE.Vector3()
   private readonly vBuf2 = new THREE.Vector3()
   private readonly vBuf3 = new THREE.Vector3()
@@ -291,7 +442,6 @@ export class Jet extends Vehicle {
     return w && w.body === this.body ? w : (this.bodyWriter = new BodyWriter(this.body, this.game.world, this.state))
   }
   private readonly vBuf6 = new THREE.Vector3()
-  private readonly eulerBuf = new THREE.Euler()
   private readonly inputVecBuf = new THREE.Vector4()
   private readonly inputCopy = new THREE.Vector4()
   private readonly vectorBuf = new THREE.Vector4()
@@ -393,7 +543,9 @@ export class Jet extends Vehicle {
     this.body.recomputeMassPropertiesFromColliders()
     this.cachedMass=this.body.mass()
     // The prefab's landing-gear cube is 3.5 x 1 x 3.5, under the animated gear transform.
-    this.gearCollider=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(1.75*size,.5*size,1.75*size).setTranslation(0,-.783*size,-.3*size).setDensity(0).setCollisionGroups(Vehicle.chassisGroups()),this.body)
+    // Low isotropic box friction lets hover yaw swivel cleanly on pads while applyGearRollout's
+    // shared frictionCircle provides directional tyre/skid traction and slope holding.
+    this.gearCollider=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(1.75*size,.5*size,1.75*size).setTranslation(0,-.783*size,-.3*size).setDensity(0).setFriction(0.05).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setCollisionGroups(Vehicle.chassisGroups()),this.body)
     this.gearCollider.setEnabled(false)
     this.model = new GameJet()
     this.object.add(this.model.object)
@@ -423,16 +575,7 @@ export class Jet extends Vehicle {
     if(p.y-getGroundY()<=2.6*this.size)return
     let grounded=false
     for(let i=0;i<this.body.numColliders()&&!grounded;i++){
-      const collider=this.body.collider(i)
-      this.game.world.contactPairsWith(collider,other=>{
-        if(grounded)return
-        this.game.world.contactPair(collider,other,manifold=>{
-          if(grounded||Math.abs(manifold.normal().y)<.5)return
-          for(let j=0;j<manifold.numSolverContacts();j++){
-            if(manifold.solverContactDist(j)<=.02){grounded=true;break}
-          }
-        })
-      })
+      if(this.colliderHasGroundContact(this.body.collider(i)))grounded=true
     }
     if(!grounded)this.input.z=jetNeutralThrottle.value
   }
@@ -519,6 +662,17 @@ export class Jet extends Vehicle {
       this.applyImmersed(dt,!wasImmersed,velNow,rawW,r00,r10,r20,r01,r11,r21,r02,r12,r22)
       return
     }
+    this.rayDeckY = -Infinity
+    const rayGearHit = this.gearAmount >= 0.9 && !submerged && this.probeGearGround(posNow, r00, r10, r20, r01, r11, r21, r02, r12, r22)
+    if (!rayGearHit && this.gearAmount > 0.5 && !submerged) {
+      // Detect elevated bridges/ramps below the hull so near-ground hover hold releases cleanly on structures too.
+      const deckHit = this.castGearRay(posNow.x, posNow.y, posNow.z, 0, -1, 0, 2.8 * this.size, 0)
+      if (deckHit && deckHit.normal.y > 0.35) this.rayDeckY = posNow.y - deckHit.timeOfImpact
+    }
+    const effectiveGearContact = gearContact || rayGearHit
+    if (rayGearHit) this.wheelsGrounded = 1
+    let liftUnload = 1
+    let isThrusting = false
     let drag=0,angularDrag=3
     if(this.hoverMode && jetSubMode.value>0 && !floatRule && submerged){
       const forward=this.vBuf1.set(-r02,-r12,-r22), right=this.vBuf4.set(r00,r10,r20)
@@ -529,7 +683,7 @@ export class Jet extends Vehicle {
       // Not inside a zorb ball: the hold would thrust along the tumbling jet's up axis and carry
       // the ball off sideways or into the air. Manual throttle still works there.
       // Rapier contacts still describe the previous position on the first step after a teleport.
-      if(this.holdReleased&&!this.object.userData.materializing&&(this.input.z>0||(!this.freshHoldRelease&&gearContact)))this.holdReleased=false
+      if(this.holdReleased&&!this.object.userData.materializing&&(this.input.z>0||(!this.freshHoldRelease&&effectiveGearContact)))this.holdReleased=false
       this.freshHoldRelease=false
       if(!submerged&&this.input.z===0&&!this.zorbed&&!this.holdReleased){
         // Half throttle balances weight (hoverThrustFactor 2), corrected for tilt, so hands-off
@@ -543,7 +697,8 @@ export class Jet extends Vehicle {
         // must keep its weight, or it is frictionless and slides down any slope. Also treat
         // active landing-gear contact as on the ground so a tilted craft's elevated COM never
         // keeps hover hold pushing it across a slope.
-        const nearGround=gearContact?0:clamp((posNow.y-getGroundY()-1.6*this.size)/this.size,0,1)
+        const surfaceY = Math.max(getGroundY(), this.rayDeckY)
+        const nearGround=effectiveGearContact?0:clamp((posNow.y-surfaceY-1.6*this.size)/this.size,0,1)
         input.z=lerp(input.z,hold,nearGround);this.smoothed.z=input.z
         // Into the command as well, as neutralThrottle does in flight: it is what this jet flies,
         // so other players' copies draw its plume and the HUD shows its thrust.
@@ -564,6 +719,8 @@ export class Jet extends Vehicle {
       // terra.jet.prefab: hoverThrustFactor=2, hoverSteerFactor=4, hoverAngDrag=2.
       const catchLift = jetRepulsors.value * this.catchRemaining / jetCatchDuration.value
       const hoverScale = input.z * 2 * weight
+      liftUnload = weight > 0 ? clamp((weight - hoverScale * Math.max(0, up.y)) / (0.35 * weight), 0, 1) : 1
+      isThrusting = input.z > 0.05
       let fx = up.x * hoverScale, fy = up.y * hoverScale, fz = up.z * hoverScale
       if (diving) {
         // The surface hull still displaces water. Ballast acts straight down
@@ -605,6 +762,7 @@ export class Jet extends Vehicle {
       const aoa=speed>1e-8?local.y/speed:0
       this.stallFactor=speed<effStall?lerp(1,0,((speed-effStall*.8)/effStall)*10):clamp(Math.abs(aoa)-.65-this.vectorShare()*JET_VECTOR_STALL_EASE,0,.1)*10
       const throttle=this.input.brakes?0:clamp(input.z,0,1)
+      isThrusting = throttle > 0.05
       let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
       if(throttle>0){
         const thrustPitch=-vector.y*lerp(20,5,speed/(stallVal*5))*DEG_TO_RAD
@@ -675,6 +833,7 @@ export class Jet extends Vehicle {
         const lift=jetLift.value*this.atmosDensity*local.z*local.z*15*coefficient*(1-this.stallFactor)
         sumFx+=up.x*lift;sumFy+=up.y*lift;sumFz+=up.z*lift
       }
+      if (weight > 0) liftUnload = clamp((weight - Math.max(0, sumFy)) / (0.35 * weight), 0, 1)
       this.writer.addForce(this.vBuf5.set(sumFx,sumFy,sumFz))
       this.writer.addTorque(this.torqueScratch.set(sumTx,sumTy,sumTz))
       if(this.stallFactor>=.5){
@@ -687,12 +846,15 @@ export class Jet extends Vehicle {
         const lat=Math.min(.85,k*3)
         const fwd=Math.min(.85,k)
         const dlx=-local.x*lat*mass,dly=-local.y*lat*mass,dlz=-local.z*fwd*mass
-        this.body.applyImpulse(this.vBuf5.set(
+        this.writer.applyImpulse(this.vBuf5.set(
           r00*dlx+r01*dly+r02*dlz,
           r10*dlx+r11*dly+r12*dlz,
           r20*dlx+r21*dly+r22*dlz,
         ),true)
       }
+    }
+    if (rayGearHit && weight > 0) {
+      this.applyGearRollout(velNow, rawW, r00, r10, r20, r01, r11, r21, r02, r12, r22, mass, weight, liftUnload, isThrusting)
     }
     if(drag>0){const s=Math.max(0,1-drag*dt);this.writer.setLinvel(this.vBuf5.set(velNow.x*s,velNow.y*s,velNow.z*s))}
     if(angularDrag>0){const s=Math.max(0,1-angularDrag*dt);this.writer.setAngvel(this.vBuf5.set(rawW.x*s,rawW.y*s,rawW.z*s))}
@@ -961,6 +1123,7 @@ export class Jet extends Vehicle {
     this.model.resetPose()
   }
   override dispose():void {
+    this.rays.dispose()
     this.model.dispose()
     super.dispose()
   }

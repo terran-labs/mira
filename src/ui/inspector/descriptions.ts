@@ -91,4 +91,5 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.nightGlowPlanetshine': 'How much light from neighbouring worlds and moons adds to the night-side glow. A big, brightly lit neighbour above the horizon brightens and tints its side of the planet\'s edge. 0 leaves only the air\'s own glow and starlight.',
   'terrain.volcanicAccentBands': 'On Volcanic worlds, draws the violet mineral accent along broken seams in the rock beds instead of broad patches on steep faces. 0 keeps the broad patch look; 1 follows the rock beds.',
   'hover.maglevFeel': 'How expressively the hovercraft pitches and rolls under throttle, braking, steering and Q/E side thrust as its repulsor pads and thrusters pull the hull around. 0 restores the flatter turn-lean feel.',
+  'rey.maglevFeel': 'How expressively Rey\'s energy hoverboard pitches and banks into carving, braking, Q/E edge-cuts and wakeboard pulls using the shared maglev attitude model.',
 }
