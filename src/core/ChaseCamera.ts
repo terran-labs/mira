@@ -49,6 +49,28 @@ export function cameraWheelNotches(deltaY: number, deltaMode: number): number {
 export const camHeight = number('height', 'Vertical bump ratio', 0.15, 0, 0.6, 0.01)
 /** Multiplier on silhouette-aware reticle clearance above the vehicle in chase and orbit views (#516). */
 export const camAimClearance = number('aimClearance', 'Aim reticle clearance', 1, 0, 2, 0.05)
+/**
+ * Issue 554. Unified smart orbit camera across outdoors, cliffs, underwater, caves, and structures
+ * with tight roof-hugging aim reticle framing. 0 preserves the shipped camera; 1 enables the
+ * ceiling-aware capped lift, cliff/wall blend, pillar whisker stability, and tight roof framing.
+ */
+export const camUnifiedOrbit = defineParam<number>({
+  id: 'camera.unifiedOrbit',
+  label: 'Unified smart orbit camera and tight aim framing (preview)',
+  group: 'Camera',
+  scope: 'client',
+  default: 0,
+  betaDefault: 1,
+  min: 0,
+  max: 1,
+  step: 1,
+})
+/** Ceiling-aware maximum vertical lift (m) before pulling inward along a cliff or wall (#554). */
+export const camMaxArmLift = number('maxArmLift', 'Max obstacle camera lift (m)', 2.2, 0, 6, 0.1)
+/** Tight margin (m) above a vehicle's roof top for the center aim reticle in unified orbit (#554). */
+export const camRoofMargin = number('roofMargin', 'Aim reticle roof margin (m)', 0.38, 0.1, 1.2, 0.02)
+/** Multi-ray lateral whisker stability (0..1) around thin columns and railings (#554). */
+export const camPillarStability = number('pillarStability', 'Thin column whisker stability', 0.75, 0, 1, 0.05)
 export const camMode = number('mode', '0 chase 1 cockpit 2 orbit 3 stationary 4 roam', 0, 0, 4, 1)
 const toggleRide = () => params.set(camMode.def.id, Math.round(camMode.value) === 1 ? 0 : 1)
 export const camOffset = number('offset', 'Vehicle clearance', 3, 0, 10)
@@ -110,12 +132,86 @@ export function zoomLimits(kind: string | undefined): readonly [number, number] 
   return [1.5, far]
 }
 
+/** True roof-top height (m) above the vehicle's origin, used for tight roof-hugging aim framing (#554). */
+export function vehicleRoofTop(vehicle: CameraVehicle): number {
+  const kind = vehicle.kind
+  let roof = 1.05
+  if (kind === 'cyber') roof = 1.22
+  else if (kind === 'omega') roof = 1.08
+  else if (kind === 'tank') roof = 1.25
+  else if (kind === 'jet') roof = 1.05 * Math.max(1, (vehicle.camOffset ?? 5) / 5)
+  else if (kind === 'hovercraft') roof = 1.02
+  else if (kind === 'rey') roof = 0.95
+  const rideY = (vehicle.ridePosition ?? vehicle.ridePos)?.position.y
+  if (rideY !== undefined && Number.isFinite(rideY)) roof = Math.max(roof, rideY + 0.28)
+  return roof
+}
+
+function vehicleCabinHalfLength(vehicle: CameraVehicle): number {
+  const kind = vehicle.kind
+  if (kind === 'cyber') return 2.2
+  if (kind === 'omega') return 1.9
+  if (kind === 'tank') return 1.8
+  if (kind === 'jet') return 2.0 * Math.max(1, (vehicle.camOffset ?? 5) / 5)
+  if (kind === 'hovercraft') return 1.5
+  if (kind === 'rey') return 0.5
+  return 1.2
+}
+
+function vehicleWheelDrop(vehicle: CameraVehicle, zorbR: number): number {
+  if (zorbR > 0) return zorbR
+  const kind = vehicle.kind
+  if (kind === 'omega' || kind === 'cyber' || kind === 'tank') return 0.95
+  if (kind === 'hovercraft' || kind === 'jet') return 0.65
+  return 0.85
+}
+
+/**
+ * Tight roof-hugging camera-up clearance (m) above the vehicle's origin (#554).
+ * Keeps the center aim reticle perched directly above the roof (never occluded across orbit pitches)
+ * while bounding the upward shift against zoom distance and FOV so tires remain comfortably in frame.
+ */
+export function unifiedAimClearance(
+  vehicle: CameraVehicle | null | undefined,
+  distance = 0,
+  fovDeg = camFov.value,
+  pitchRad = 0,
+): number {
+  if (!vehicle) return 0
+  const scale = camAimClearance.value
+  if (!(scale > 0)) return 0
+  const zorbR = vehicle.zorb?.active && vehicle.zorb.radius > 0 ? vehicle.zorb.radius : 0
+  if (!vehicle.kind && !(zorbR > 0)) return 0
+  const roof = vehicleRoofTop(vehicle)
+  const margin = Math.max(0.1, Number.isFinite(camRoofMargin.value) ? camRoofMargin.value : 0.38)
+  const safePitch = Number.isFinite(pitchRad) ? pitchRad : 0
+  const halfLen = vehicleCabinHalfLength(vehicle)
+  const pitchedRoof = roof * Math.cos(safePitch) + halfLen * 0.28 * Math.abs(Math.sin(safePitch))
+  const roofProj = clamp(Math.max(roof, pitchedRoof), roof, roof + 0.55)
+  const wanted = (zorbR > 0 ? Math.max(roofProj, zorbR * 0.45) : roofProj) + margin
+  const scaled = wanted * scale
+  if (!(distance > 0) || !Number.isFinite(distance)) return scaled
+  const safeFov = clamp(Number.isFinite(fovDeg) ? fovDeg : 80, 20, 120)
+  const halfFovSpan = distance * Math.tan(safeFov * (Math.PI / 360))
+  const wheelDrop = vehicleWheelDrop(vehicle, zorbR)
+  // Keep tires comfortably above the bottom 15% of the screen while never letting the reticle dip into the roof.
+  const maxForTires = halfFovSpan * 0.85 - wheelDrop
+  const minSafe = (zorbR > 0 ? Math.max(roof + 0.16, zorbR * 0.35 + 0.2) : roof + 0.16) * scale
+  return Math.max(minSafe, Math.min(scaled, Math.max(minSafe, maxForTires)))
+}
+
 /**
  * Minimum camera-up clearance (metres) above the vehicle's origin so the center aim reticle sits
- * cleanly above the vehicle roof or Zorb core from every horizontal and vertical orbit angle (#516).
+ * cleanly above the vehicle roof or Zorb core from every horizontal and vertical orbit angle (#516, #554).
  * Returns 0 for bare non-vehicle targets (preserving raw Object3D camera framing).
  */
-export function vehicleAimClearance(vehicle: CameraVehicle | null | undefined): number {
+export function vehicleAimClearance(
+  vehicle: CameraVehicle | null | undefined,
+  distance?: number,
+  fovDeg?: number,
+  pitchRad?: number,
+): number {
+  if (camUnifiedOrbit.value > 0) return unifiedAimClearance(vehicle, distance, fovDeg, pitchRad)
   if (!vehicle) return 0
   const scale = camAimClearance.value
   if (!(scale > 0)) return 0
@@ -142,6 +238,115 @@ const clipDir = { x: 0, y: 0, z: 0 }
 const clipRay = { origin: clipOrigin, dir: clipDir }
 let clipProbeBall: RAPIER.Ball | null = null
 let clipProbeRadius = -1
+let sharedCastRay: RAPIER.Ray | null = null
+
+const NOT_HEIGHTFIELD = (collider: RAPIER.Collider): boolean => collider.shapeType() !== RAPIER.ShapeType.HeightField
+
+function castTerrainRay(
+  world: RAPIER.World,
+  ox: number, oy: number, oz: number,
+  dx: number, dy: number, dz: number,
+  maxToi: number,
+  solid: boolean,
+  excludeBody?: RAPIER.RigidBody,
+  filterPredicate?: (collider: RAPIER.Collider) => boolean,
+): RAPIER.RayColliderHit | null {
+  if (!sharedCastRay) sharedCastRay = new RAPIER.Ray({ x: ox, y: oy, z: oz }, { x: dx, y: dy, z: dz })
+  else {
+    sharedCastRay.origin.x = ox; sharedCastRay.origin.y = oy; sharedCastRay.origin.z = oz
+    sharedCastRay.dir.x = dx; sharedCastRay.dir.y = dy; sharedCastRay.dir.z = dz
+  }
+  return world.castRay(
+    sharedCastRay,
+    maxToi,
+    solid,
+    RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+    WORLD_CLIP_GROUPS,
+    undefined,
+    excludeBody,
+    filterPredicate,
+  )
+}
+
+/**
+ * Overhead 3D clearance (m) above `(x, y, z)` against `GROUP_TERRAIN` (cave ceilings, Space Base
+ * overpasses, bridges, arches, and rock overhangs, #554). Ignores Rapier `HeightField` colliders
+ * so outdoor rising hills never false-trigger as overhead ceilings; returns `Infinity` under open sky.
+ */
+export function castCeilingClearance(
+  world: RAPIER.World | undefined | null,
+  x: number,
+  y: number,
+  z: number,
+  maxProbe: number,
+  excludeBody?: RAPIER.RigidBody,
+): number {
+  if (!world || typeof world.castRay !== 'function' || !(maxProbe > 0)) return Infinity
+  const hit = castTerrainRay(world, x, y, z, 0, 1, 0, maxProbe, false, excludeBody, NOT_HEIGHTFIELD)
+  if (!hit || !(hit.timeOfImpact > 1e-4)) return Infinity
+  return hit.timeOfImpact
+}
+
+export interface SmartClipResult {
+  clipped: boolean
+  /** True when both lateral whiskers pass well past the hit (thin column, post, or railing). */
+  narrow: boolean
+  hitDist: number
+  fullDist: number
+}
+const smartClipScratch: SmartClipResult = { clipped: false, narrow: false, hitDist: 0, fullDist: 0 }
+
+/**
+ * Unified 3D obstacle solver with thin-column lateral whiskers (#554).
+ * Runs the primary sphere-cast (`clipCameraAgainstWorld`) first; ONLY when obstructed, casts two
+ * cheap lateral whisker rays to distinguish thin Space Base columns/railings (smooth damped ease)
+ * from solid walls, cliffs, or cave ceilings (immediate inward clamp). Zero per-frame allocations.
+ */
+export function clipCameraSmart(
+  world: RAPIER.World | undefined | null,
+  pivot: THREE.Vector3,
+  desired: THREE.Vector3,
+  margin: number,
+  rightAxis: THREE.Vector3,
+  out: THREE.Vector3,
+  excludeBody?: RAPIER.RigidBody,
+  result: SmartClipResult = smartClipScratch,
+): SmartClipResult {
+  const dx = desired.x - pivot.x, dy = desired.y - pivot.y, dz = desired.z - pivot.z
+  const fullDist = Math.sqrt(dx * dx + dy * dy + dz * dz)
+  result.fullDist = fullDist
+  result.hitDist = fullDist
+  result.narrow = false
+  result.clipped = clipCameraAgainstWorld(world, pivot, desired, margin, out, excludeBody)
+  if (!result.clipped || fullDist < 1e-3) return result
+  const hx = out.x - pivot.x, hy = out.y - pivot.y, hz = out.z - pivot.z
+  const hitDist = Math.sqrt(hx * hx + hy * hy + hz * hz)
+  result.hitDist = hitDist
+  if (!world || typeof world.castRay !== 'function' || !(camPillarStability.value > 0)) return result
+  const rx = rightAxis.x, ry = rightAxis.y, rz = rightAxis.z
+  const rLenSq = rx * rx + ry * ry + rz * rz
+  if (rLenSq < 1e-6) return result
+  const invR = 1 / Math.sqrt(rLenSq)
+  const ux = rx * invR, uy = ry * invR, uz = rz * invR
+  const startOff = 0.25, endOff = 0.6
+  let clearSides = 0
+  for (let side = -1; side <= 1; side += 2) {
+    const ox = pivot.x + ux * (side * startOff)
+    const oy = pivot.y + uy * (side * startOff)
+    const oz = pivot.z + uz * (side * startOff)
+    const tx = desired.x + ux * (side * endOff) - ox
+    const ty = desired.y + uy * (side * endOff) - oy
+    const tz = desired.z + uz * (side * endOff) - oz
+    const len = Math.sqrt(tx * tx + ty * ty + tz * tz)
+    if (len < 1e-4) continue
+    const invLen = 1 / len
+    const hit = castTerrainRay(world, ox, oy, oz, tx * invLen, ty * invLen, tz * invLen, len, true, excludeBody)
+    const clearDist = hit ? hit.timeOfImpact : len
+    if (clearDist > hitDist + 1.0) clearSides++
+  }
+  result.narrow = clearSides === 2
+  return result
+}
 
 /**
  * 3D Rapier collision check from `pivot` to `desired` against `GROUP_TERRAIN` (including cavern
@@ -349,20 +554,30 @@ export function constrainCamera(terrain: CameraTerrain, pivot: THREE.Vector3, de
  * frame. The first fifth of the arm is not tested: the ground the car stands on is not in
  * the way. Capped, so a cliff face behind the car still falls back to shortening.
  */
-export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: THREE.Vector3, clearance: number, cap = 10, from = 0.2, subLava = false): number {
+export function armLift(
+  terrain: CameraTerrain,
+  pivot: THREE.Vector3,
+  desired: THREE.Vector3,
+  clearance: number,
+  cap = 10,
+  from = 0.2,
+  subLava = false,
+  useViewHeight = false,
+): number {
   const dx = desired.x - pivot.x, dy = desired.y - pivot.y, dz = desired.z - pivot.z
   const length = Math.sqrt(dx * dx + dy * dy + dz * dz)
   const steps = Math.min(48, Math.max(4, Math.ceil(length * (4 / 3))))
   const invSteps = 1 / steps
   const underwater = Boolean(waterUnderwater.value)
   const skipLiquid = cameraIgnoresLiquid(terrain, subLava)
+  const viewHeight = useViewHeight ? terrain.viewHeightAt : undefined
   let lift = 0
   const firstStep = Math.ceil(steps * from)
   const stepX = dx * invSteps, stepY = dy * invSteps, stepZ = dz * invSteps
   let x = pivot.x + stepX * firstStep, y = pivot.y + stepY * firstStep, z = pivot.z + stepZ * firstStep
   for (let i = firstStep; i <= steps; i++) {
     const t = i * invSteps
-    const ground = terrain.heightAt(x, z)
+    const ground = viewHeight ? viewHeight.call(terrain, x, z, y) : terrain.heightAt(x, z)
     const groundNeed = ground + clearance - y
     if (groundNeed >= cap * t) return cap
     let need = groundNeed
@@ -379,21 +594,74 @@ export function armLift(terrain: CameraTerrain, pivot: THREE.Vector3, desired: T
   return lift < cap ? lift : cap
 }
 
+/**
+ * Ceiling-aware, slope-weighted vertical arm lift (#554).
+ * Never lifts into overhead cave ceilings, Space Base decks, overpasses, or arches; lifts 1:1 on
+ * gentle hills and smoothly saturates below `maxCap` on steep cliffs so the 3D spring-arm pulls
+ * inward cleanly instead of rocketing sky-high.
+ */
+export function smartArmLift(
+  terrain: CameraTerrain,
+  world: RAPIER.World | undefined | null,
+  pivot: THREE.Vector3,
+  desired: THREE.Vector3,
+  clearance: number,
+  maxCap: number,
+  from = 0.2,
+  subLava = false,
+  excludeBody?: RAPIER.RigidBody,
+): number {
+  if (!(maxCap > 0) || !Number.isFinite(maxCap)) return 0
+  const downDip = Math.max(0, pivot.y - desired.y)
+  const liftBudget = Math.min(10, maxCap + downDip)
+  const viewHeight = terrain.viewHeightAt
+  const groundAt = (px: number, py: number, pz: number) =>
+    viewHeight ? viewHeight.call(terrain, px, pz, py) : terrain.heightAt(px, pz)
+  const endGround = groundAt(desired.x, desired.y, desired.z)
+  const endProbeY = Number.isFinite(endGround) ? Math.max(desired.y, endGround + 0.15) : desired.y
+  const endSpan = Math.max(1.0, desired.y + liftBudget + 0.8 - endProbeY)
+  const endCeil = castCeilingClearance(world, desired.x, endProbeY, desired.z, endSpan, excludeBody)
+  const endHeadroom = Number.isFinite(endCeil) ? Math.max(0, endProbeY + endCeil - desired.y - 0.5) : Infinity
+
+  const midX = (pivot.x + desired.x) * 0.5
+  const midY = (pivot.y + desired.y) * 0.5
+  const midZ = (pivot.z + desired.z) * 0.5
+  const midGround = groundAt(midX, midY, midZ)
+  const midProbeY = Number.isFinite(midGround) ? Math.max(midY, midGround + 0.15) : midY
+  const midSpan = Math.max(1.0, midY + liftBudget + 0.8 - midProbeY)
+  const midCeil = castCeilingClearance(world, midX, midProbeY, midZ, midSpan, excludeBody)
+  const midHeadroom = Number.isFinite(midCeil) ? Math.max(0, midProbeY + midCeil - midY - 0.5) : Infinity
+
+  const effectiveCap = Math.min(liftBudget, endHeadroom, midHeadroom)
+  if (effectiveCap <= 1e-3) return 0
+  const rawNeed = armLift(terrain, pivot, desired, clearance, Math.max(liftBudget * 2, 10), from, subLava, true)
+  if (!(rawNeed > 0)) return 0
+  // Lifting out of flat ground while pitched upward (up to downDip) stays 1:1 so the camera never
+  // pulls inside the vehicle's rear chassis; soft saturation applies only to obstacle lift above pivot.
+  const linearKnee = Math.min(effectiveCap, downDip + Math.max(0, effectiveCap - downDip) * 0.65)
+  if (rawNeed <= linearKnee) return rawNeed
+  const excess = rawNeed - linearKnee
+  const softSpan = Math.max(0.25, Math.max(0, effectiveCap - downDip) * 0.6)
+  return linearKnee + (effectiveCap - linearKnee) * (1 - Math.exp(-excess / softSpan))
+}
+
 /** The highest ground or liquid in a small ring round a point: what the lens has to stay above. */
-function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number, subLava = false): number {
+function ringHeight(terrain: CameraTerrain, x: number, z: number, radius: number, subLava = false, refY?: number): number {
   const underwater = Boolean(waterUnderwater.value)
+  const viewHeight = refY !== undefined ? terrain.viewHeightAt : undefined
+  const groundAt = (px: number, pz: number) => viewHeight ? viewHeight.call(terrain, px, pz, refY!) : terrain.heightAt(px, pz)
   if (cameraIgnoresLiquid(terrain, subLava)) {
-    let top = terrain.heightAt(x, z)
+    let top = groundAt(x, z)
     for (let a = 0; a < 6; a++) {
-      const h = terrain.heightAt(x + RING6_COS[a] * radius, z + RING6_SIN[a] * radius)
+      const h = groundAt(x + RING6_COS[a] * radius, z + RING6_SIN[a] * radius)
       if (h > top) top = h
     }
     return top
   }
-  let top = Math.max(terrain.heightAt(x, z), liquidHeightKnown(terrain, x, z, underwater, subLava))
+  let top = Math.max(groundAt(x, z), liquidHeightKnown(terrain, x, z, underwater, subLava))
   for (let a = 0; a < 6; a++) {
     const px = x + RING6_COS[a] * radius, pz = z + RING6_SIN[a] * radius
-    const h = Math.max(terrain.heightAt(px, pz), liquidHeightKnown(terrain, px, pz, underwater, subLava))
+    const h = Math.max(groundAt(px, pz), liquidHeightKnown(terrain, px, pz, underwater, subLava))
     if (h > top) top = h
   }
   return top
@@ -454,7 +722,10 @@ export class ChaseCamera implements System {
   /** Eased vehicle silhouette clearance above the target so the aim reticle sits cleanly over the vehicle (#516). */
   private aimClear = NaN
   private readonly camUpScratch = new THREE.Vector3()
+  private readonly camRightScratch = new THREE.Vector3()
   private readonly worldClipOut = new THREE.Vector3()
+  private readonly smartClipOut: SmartClipResult = { clipped: false, narrow: false, hitDist: 0, fullDist: 0 }
+  private narrowHoldTime = 0
   private readonly nose = new THREE.Vector3()
   private yaw = 0
   private pitch = 0
@@ -626,7 +897,10 @@ export class ChaseCamera implements System {
     this.lastRotPitch = this.pitch
     this.lastRotRoll = 0
     this.rotation.setFromEuler(this.euler.set(this.pitch, this.yaw, 0, 'YXZ'))
-    const aimClear = Number.isFinite(this.aimClear) ? this.aimClear : vehicleAimClearance(vehicle)
+    const unified = camUnifiedOrbit.value > 0
+    const aimClear = unified
+      ? unifiedAimClearance(vehicle, distance, camFov.value, this.pitch)
+      : (Number.isFinite(this.aimClear) ? this.aimClear : vehicleAimClearance(vehicle))
     if (aimClear > 0) {
       const lift = Math.max(distance * camHeight.value, aimClear)
       const up = this.camUpScratch.set(0, 1, 0).applyQuaternion(this.rotation)
@@ -638,7 +912,9 @@ export class ChaseCamera implements System {
     const armRadius = rigidCurve.value ? curveRadius(this.terrain.size, curveParam.value) : Infinity
     placeCurvedCamera(target.position, this.desired, armRadius)
     const clearance = camClearance.value
-    const wantedLift = armLift(this.terrain, this.pivot, this.desired, clearance, 10, 0.2, subLava)
+    const wantedLift = unified
+      ? smartArmLift(this.terrain, this.game.world, this.pivot, this.desired, clearance, camMaxArmLift.value, 0.2, subLava, vehicle?.body)
+      : armLift(this.terrain, this.pivot, this.desired, clearance, 10, 0.2, subLava)
     this.lift = wantedLift
     this.desired.y += this.lift
     camera.position.copy(constrainCamera(this.terrain, this.pivot, this.desired, clearance, 0.2, this.constrained, subLava))
@@ -648,9 +924,10 @@ export class ChaseCamera implements System {
     const full = this.pivot.distanceTo(this.desired)
     this.arm = full > 1e-3 ? Math.min(1, camera.position.distanceTo(this.pivot) / full) : 1
     camera.position.lerpVectors(this.pivot, this.desired, this.arm)
-    const floor = ringHeight(this.terrain, camera.position.x, camera.position.z, 1.2, subLava) + clearance
+    const floor = ringHeight(this.terrain, camera.position.x, camera.position.z, 1.2, subLava, unified ? camera.position.y : undefined) + clearance
     if (camera.position.y < floor) {
-      this.lift += floor - camera.position.y
+      const pauseLiftBudget = Math.min(10, camMaxArmLift.value + Math.max(0, this.pivot.y - this.desired.y))
+      this.lift = unified ? Math.min(pauseLiftBudget, this.lift + floor - camera.position.y) : this.lift + floor - camera.position.y
       camera.position.y = floor
       if (clipCameraAgainstWorld(this.game.world, this.pivot, camera.position, 0.35, this.worldClipOut, vehicle?.body)) {
         camera.position.copy(this.worldClipOut)
@@ -991,7 +1268,7 @@ export class ChaseCamera implements System {
     // Aim by a steadier velocity than the body's own: a wheel over a rock kicks the true one
     // about, and the view should not twitch with it. At walking pace the car's own nose is
     // a better guide than a velocity that is mostly noise.
-    if (reset) { this.steady.copy(this.velocity); this.pivotY = NaN; this.lift = 0; this.turn[0] = this.turn[1] = 0 }
+    if (reset) { this.steady.copy(this.velocity); this.pivotY = NaN; this.lift = 0; this.narrowHoldTime = 0; this.turn[0] = this.turn[1] = 0 }
     else if (!this.steady.equals(this.velocity)) this.steady.lerp(this.velocity, ease(dt, 5))
     this.previousTarget = target; this.previousPosition.copy(target.position)
     const speed = this.velocity.length(), mode = Math.round(camMode.value), first = mode === 1 || this.scopeHeld
@@ -1014,21 +1291,21 @@ export class ChaseCamera implements System {
     const farLimit = camZoomFar.value + (kind === 'jet' ? 8 : kind === 'tank' ? 2 : 0)
     const targetDistance = clamp(camDistance.value, nearLimit, farLimit)
     // A zorb ball is a larger clearance: keep the camera outside it (src/vehicles/zorb.ts).
+    const unified = camUnifiedOrbit.value > 0
     const wantedOffset = Math.max(vehicle?.camOffset ?? camOffset.value, vehicle?.zorb?.radius ?? 0)
-    const wantedAimClear = vehicleAimClearance(vehicle)
     const needOffsetEase = !reset && Number.isFinite(this.offset) && this.offset !== wantedOffset
-    const needAimEase = !reset && Number.isFinite(this.aimClear) && this.aimClear !== wantedAimClear
-    if (this.distance !== targetDistance || needOffsetEase || needAimEase) {
-      const distEase = ease(dt, camDistanceSmoothing.value)
-      if (this.distance !== targetDistance) this.distance = THREE.MathUtils.lerp(this.distance, targetDistance, distEase)
-      this.offset = needOffsetEase ? THREE.MathUtils.lerp(this.offset, wantedOffset, distEase) : wantedOffset
-      this.aimClear = needAimEase ? THREE.MathUtils.lerp(this.aimClear, wantedAimClear, distEase) : wantedAimClear
-    } else if (reset || !Number.isFinite(this.offset) || !Number.isFinite(this.aimClear)) {
-      this.offset = wantedOffset
-      this.aimClear = wantedAimClear
-    }
+    const distEase = ease(dt, camDistanceSmoothing.value)
+    if (this.distance !== targetDistance) this.distance = THREE.MathUtils.lerp(this.distance, targetDistance, distEase)
+    if (needOffsetEase) this.offset = THREE.MathUtils.lerp(this.offset, wantedOffset, distEase)
+    else if (reset || !Number.isFinite(this.offset)) this.offset = wantedOffset
     this.pivot.copy(target.position)
     let distance = this.offset + this.distance * (1 + (camSpeedDistance.value ? this.speed * camSpeedMultiplier.value : 0))
+    const wantedAimClear = unified
+      ? unifiedAimClearance(vehicle, distance, camFov.value, this.shownPitch)
+      : vehicleAimClearance(vehicle)
+    const needAimEase = !reset && Number.isFinite(this.aimClear) && this.aimClear !== wantedAimClear
+    if (needAimEase) this.aimClear = THREE.MathUtils.lerp(this.aimClear, wantedAimClear, distEase)
+    else if (reset || !Number.isFinite(this.aimClear)) this.aimClear = wantedAimClear
     if (first) {
       const ride = vehicle?.ridePosition ?? vehicle?.ridePos
       if (ride) ride.getWorldPosition(this.pivot)
@@ -1078,13 +1355,14 @@ export class ChaseCamera implements System {
         const p = target.position
         const uw = Boolean(waterUnderwater.value)
         const skipLiq = cameraIgnoresLiquid(this.terrain, subLava)
-        const air = clamp((p.y - surfaceHeightKnown(this.terrain, p.x, p.z, skipLiq, uw, undefined, subLava) - 2) * 0.25, 0, 1)
+        const pitchRefY = unified ? p.y : undefined
+        const air = clamp((p.y - surfaceHeightKnown(this.terrain, p.x, p.z, skipLiq, uw, pitchRefY, subLava) - 2) * 0.25, 0, 1)
         if (air < 1) {
           const flatSq = this.direction.x * this.direction.x + this.direction.z * this.direction.z
           const invFlat = flatSq > 0 ? 1 / Math.sqrt(flatSq) : 1
           const ux = this.direction.x * invFlat, uz = this.direction.z * invFlat
-          const hAhead = surfaceHeightKnown(this.terrain, p.x + ux * 7, p.z + uz * 7, skipLiq, uw, undefined, subLava)
-          const hBehind = surfaceHeightKnown(this.terrain, p.x - ux * 4, p.z - uz * 4, skipLiq, uw, undefined, subLava)
+          const hAhead = surfaceHeightKnown(this.terrain, p.x + ux * 7, p.z + uz * 7, skipLiq, uw, pitchRefY, subLava)
+          const hBehind = surfaceHeightKnown(this.terrain, p.x - ux * 4, p.z - uz * 4, skipLiq, uw, pitchRefY, subLava)
           const slope = Math.atan2(hAhead - hBehind, 11)
           wantedPitch = (air > 0 ? THREE.MathUtils.lerp(slope, Math.asin(clamp(this.direction.y, -1, 1)), air) : slope) * camPitchDamping.value
         } else {
@@ -1190,10 +1468,15 @@ export class ChaseCamera implements System {
       // down slowly, so cresting a hill does not make the view bob.
       // Look where the arm will be in a third of a second as well as where it is: the lift
       // then starts before the bank or crest arrives, instead of the arm being caught by it.
-      let wanted = armLift(this.terrain, this.pivot, this.desired, clearance, 10, from, subLava)
+      const maxLiftCap = unified ? camMaxArmLift.value : 10
+      let wanted = unified
+        ? smartArmLift(this.terrain, this.game.world, this.pivot, this.desired, clearance, maxLiftCap, from, subLava, vehicle?.body)
+        : armLift(this.terrain, this.pivot, this.desired, clearance, 10, from, subLava)
       if (steadySq * horizon * horizon > 1e-6) {
         this.aheadPivot.copy(this.pivot).addScaledVector(this.steady, horizon); this.aheadDesired.copy(this.desired).addScaledVector(this.steady, horizon)
-        const aheadWanted = armLift(this.terrain, this.aheadPivot, this.aheadDesired, clearance, 10, from, subLava)
+        const aheadWanted = unified
+          ? smartArmLift(this.terrain, this.game.world, this.aheadPivot, this.aheadDesired, clearance, maxLiftCap, from, subLava, vehicle?.body)
+          : armLift(this.terrain, this.aheadPivot, this.aheadDesired, clearance, 10, from, subLava)
         if (aheadWanted > wanted) wanted = aheadWanted
       }
       // The lens can swing sideways while the car barely moves. Anticipate the
@@ -1202,14 +1485,26 @@ export class ChaseCamera implements System {
         const dx = this.desired.x - previousLensX, dz = this.desired.z - previousLensZ
         // Limit extrapolation to one arm length on abrupt changes of view or zoom.
         const look = Math.min(horizon / dt, distance / Math.max(1e-6, Math.sqrt(dx * dx + dz * dz)))
-        const ground = ringHeight(this.terrain, this.desired.x + dx * look, this.desired.z + dz * look, 1.2 - close * 0.5, subLava)
-        wanted = Math.max(wanted, Math.min(10, ground + clearance - this.desired.y))
+        const sx = this.desired.x + dx * look, sz = this.desired.z + dz * look
+        const ground = ringHeight(this.terrain, sx, sz, 1.2 - close * 0.5, subLava, unified ? this.desired.y : undefined)
+        let swingCap = 10
+        if (unified) {
+          const swingBudget = Math.min(10, maxLiftCap + Math.max(0, this.pivot.y - this.desired.y))
+          const swingGround = this.terrain.viewHeightAt ? this.terrain.viewHeightAt(sx, sz, this.desired.y) : this.terrain.heightAt(sx, sz)
+          const swingProbeY = Number.isFinite(swingGround) ? Math.max(this.desired.y, swingGround + 0.15) : this.desired.y
+          const swingSpan = Math.max(1.0, this.desired.y + swingBudget + 0.8 - swingProbeY)
+          const swingCeil = castCeilingClearance(this.game.world, sx, swingProbeY, sz, swingSpan, vehicle?.body)
+          const swingHeadroom = Number.isFinite(swingCeil) ? Math.max(0, swingProbeY + swingCeil - this.desired.y - 0.5) : Infinity
+          swingCap = Math.min(swingBudget, swingHeadroom)
+        }
+        wanted = Math.max(wanted, Math.min(swingCap, ground + clearance - this.desired.y))
       }
       if (reset) this.lift = wanted
-      else if (this.lift !== wanted) this.lift = THREE.MathUtils.lerp(this.lift, wanted, ease(dt, wanted > this.lift ? 12 : 1.5))
+      else if (this.lift !== wanted) this.lift = THREE.MathUtils.lerp(this.lift, wanted, ease(dt, wanted > this.lift ? (unified ? 10 : 12) : (unified ? 2 : 1.5)))
       this.desired.y += this.lift
     }
     let worldClipped = false
+    let narrowPillar = false
     if (first) {
       // Cockpit/Ride stays locked to the driver's seat at and above the ground (including across
       // waterlines and wave crests, #507), without terrain-clearance or liquid-surface push-off.
@@ -1224,21 +1519,41 @@ export class ChaseCamera implements System {
     } else {
       camera.position.copy(constrainCamera(this.terrain, mode === 4 ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === 4 ? 0 : from, this.constrained, subLava))
       if (mode !== 4) {
-        // 3D Rapier collision against GROUP_TERRAIN (cavern walls, ceilings, pillars & arches, #516).
+        // 3D Rapier collision against GROUP_TERRAIN (cavern walls, ceilings, pillars & arches, #516, #554).
         const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35))
-        worldClipped = clipCameraAgainstWorld(this.game.world, this.pivot, camera.position, probeRadius, this.worldClipOut, vehicle?.body)
-        if (worldClipped) camera.position.copy(this.worldClipOut)
+        if (unified) {
+          const right = this.camRightScratch.set(1, 0, 0).applyQuaternion(this.rotation)
+          const clip = clipCameraSmart(this.game.world, this.pivot, camera.position, probeRadius, right, this.worldClipOut, vehicle?.body, this.smartClipOut)
+          worldClipped = clip.clipped
+          narrowPillar = clip.narrow
+          if (worldClipped) camera.position.copy(this.worldClipOut)
+        } else {
+          worldClipped = clipCameraAgainstWorld(this.game.world, this.pivot, camera.position, probeRadius, this.worldClipOut, vehicle?.body)
+          if (worldClipped) camera.position.copy(this.worldClipOut)
+        }
       }
     }
     if (mode !== 4 && !first) {
       // If the arm still has to shorten (a cliff face behind the car), pull in quickly and
       // let out slowly, so the distance never snaps and never flutters. For a 3D solid wall or
-      // cavern ceiling hit, clamp inward immediately so the lens never clips outside the rock.
+      // cavern ceiling hit, clamp inward immediately so the lens never clips outside the rock;
+      // thin columns/railings ease smoothly while passing (#554).
       const full = this.pivot.distanceTo(this.desired), ratio = full > 1e-3 ? camera.position.distanceTo(this.pivot) / full : 1
       const targetArm = Math.min(1, ratio)
-      if (reset) this.arm = targetArm
-      else if (worldClipped && targetArm < this.arm) this.arm = targetArm
-      else if (this.arm !== targetArm) this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, ratio < this.arm ? 10 : 2))
+      if (reset) {
+        this.arm = targetArm
+        this.narrowHoldTime = 0
+      } else if (unified && worldClipped && narrowPillar) {
+        this.narrowHoldTime += dt
+        const inRate = this.narrowHoldTime < 0.22
+          ? THREE.MathUtils.lerp(12, 3.5, clamp(camPillarStability.value, 0, 1))
+          : 10
+        this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, targetArm < this.arm ? inRate : 3.2))
+      } else {
+        this.narrowHoldTime = 0
+        if (worldClipped && targetArm < this.arm) this.arm = targetArm
+        else if (this.arm !== targetArm) this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, ratio < this.arm ? 10 : (unified ? 2.8 : 2)))
+      }
       camera.position.lerpVectors(this.pivot, this.desired, this.arm)
     }
     // The hard floor: clear of the highest ground in a ring round the lens, and of where the
@@ -1247,16 +1562,19 @@ export class ChaseCamera implements System {
     if (!first) {
       const lookahead = 0.25 * (1 - close)
       const { x, z } = camera.position
-      let floorSurface = ringHeight(this.terrain, x, z, 1.2 - close * 0.5, subLava)
+      const refY = unified ? camera.position.y : undefined
+      let floorSurface = ringHeight(this.terrain, x, z, 1.2 - close * 0.5, subLava, refY)
       if ((this.steady.x * this.steady.x + this.steady.z * this.steady.z) * lookahead * lookahead > 1e-6) {
-        const aheadSurface = surfaceHeight(this.terrain, x + this.steady.x * lookahead, z + this.steady.z * lookahead, undefined, subLava)
+        const aheadSurface = surfaceHeight(this.terrain, x + this.steady.x * lookahead, z + this.steady.z * lookahead, refY, subLava)
         if (aheadSurface > floorSurface) floorSurface = aheadSurface
       }
       const floor = floorSurface + clearance
       if (camera.position.y < floor) {
-        this.lift += (1 - close) * (floor - camera.position.y)
+        const liftAdd = (1 - close) * (floor - camera.position.y)
+        const floorLiftBudget = Math.min(10, camMaxArmLift.value + Math.max(0, this.pivot.y - (this.desired.y - this.lift)))
+        this.lift = unified ? Math.min(floorLiftBudget, this.lift + liftAdd) : this.lift + liftAdd
         camera.position.y = floor
-        if (worldClipped && mode !== 4) {
+        if ((worldClipped || unified) && mode !== 4) {
           const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35))
           if (clipCameraAgainstWorld(this.game.world, this.pivot, camera.position, probeRadius, this.worldClipOut, vehicle?.body)) {
             camera.position.copy(this.worldClipOut)
@@ -1265,15 +1583,23 @@ export class ChaseCamera implements System {
       }
     }
     // A vehicle in the air over water (or lava for Omega) takes its lens out of the liquid with it (breachLensLift).
+    let breachDeltaY = 0
     if (!first && mode !== 4 && waterUnderwater.value && this.terrain.liquidHeightAt) {
       const p = target.position
       const lKind = this.terrain.liquidKindAt?.(p.x, p.z)
       if (!this.terrain.liquidKindAt || lKind === 'water' || (subLava && lKind === 'lava')) {
-        camera.position.y += breachLensLift(p.y, this.terrain.liquidHeightAt(p.x, p.z), camera.position.y, clearance)
+        breachDeltaY += breachLensLift(p.y, this.terrain.liquidHeightAt(p.x, p.z), camera.position.y, clearance)
       }
     }
     // And rides over it, not under: whatever the arm and its springs left, by the breach's share.
-    if (breach > 0) camera.position.y += breachLensOver(target.position.y, camera.position.y, breach)
+    if (breach > 0) breachDeltaY += breachLensOver(target.position.y, camera.position.y + breachDeltaY, breach)
+    if (breachDeltaY > 0) {
+      if (unified && this.game.world) {
+        const ceil = castCeilingClearance(this.game.world, camera.position.x, camera.position.y, camera.position.z, breachDeltaY + 0.6, vehicle?.body)
+        breachDeltaY = Math.min(breachDeltaY, Math.max(0, ceil - 0.5))
+      }
+      camera.position.y += breachDeltaY
+    }
     if (mode === 3 && !first) { camera.up.set(0, 1, 0); camera.lookAt(this.pivot) }
     else if (!camera.quaternion.equals(this.rotation)) camera.quaternion.copy(this.rotation)
     if (Number.isFinite(armRadius)) {
@@ -1315,8 +1641,12 @@ export class ChaseCamera implements System {
         const cx = nearX + rxX * sx + ryX * sy
         const cy = nearY + rxY * sx + ryY * sy
         const cz = nearZ + rxZ * sx + ryZ * sy
-        const c = surfaceHeightKnown(this.terrain, cx, cz, skipLiq, uw, undefined, subLava) + margin - cy
+        const c = surfaceHeightKnown(this.terrain, cx, cz, skipLiq, uw, unified ? cy : undefined, subLava) + margin - cy
         if (c > correction) correction = c
+      }
+      if (unified && correction > 0 && this.game.world) {
+        const ceil = castCeilingClearance(this.game.world, camera.position.x, camera.position.y, camera.position.z, correction + 0.6, vehicle?.body)
+        correction = Math.min(correction, Math.max(0, ceil - 0.5))
       }
       camera.position.y += correction
     }
