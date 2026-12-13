@@ -1769,67 +1769,80 @@ export class Game {
             drawFleet(undefined, true, fullDraw, chain.drawCoveredVehicle ? nextPose : undefined)) }, shed)
         }
       }
-      const warm: CoveredWarm = {
-        draw: (kind, root) => draw(kind, 'all', root),
-        yieldFrame,
-      }
-      for (const [index, system] of [...this.systems].entries()) {
-        check()
-        if (!system.warmCovered || system.warmInLobby) continue
-        try {
-          await system.warmCovered(warm)
-        } catch (error) {
+      const warmRemainingSystems = async () => {
+        const warm: CoveredWarm = {
+          draw: (kind, root) => draw(kind, 'all', root),
+          yieldFrame,
+        }
+        for (const [index, system] of [...this.systems].entries()) {
           check()
-          recordEntryWarmIssue('System warm-up failed', index + 1)
-          console.warn('Covered system warm-up failed', systemName(system), error)
-        }
-      }
-      // Match the destination pass for the visible room, reserved bots and departures.
-      // Use exact destination targets, including the direct-to-canvas Minimal path.
-      if (!chain?.warmCovered || !governor?.auto || governor.levelPinned) return
-      const entryLevel = governor.level
-      // Cinematic and Ultra change cascade counts; phones/tablets and severely throttled devices
-      // only pre-warm their immediate lower relief level to avoid long hot shader-compile boots.
-      const mobile = deviceClassSync() !== 'desktop'
-      const severeThermal = (thermalStatus() ?? 0) >= 3
-      const lowest = entryLevel > 3 || severeThermal || mobile ? Math.max(0, entryLevel - 1) : 0
-      for (let lower = entryLevel - 1; lower >= lowest; lower--) {
-        const level = lower as QualityLevel
-        const preset = this.quality.renderPreset(level, true)
-        const shade = Number(preset.value(vehicleShading.def.id))
-        // Uncovered Auto drops from Medium+ clamp gfx.vehicleShading to an already-warmed tier
-        // (QualityController.resolveVehicleShading, #408), and manual switches to Low run behind
-        // the quality veil. Skip compiling unused shade = 0 Low fleet pipelines during cold entry
-        // while still warming the lower level's PostChain (base/off) and world passes (#151).
-        const skipLowShade = entryLevel >= 2 && shade === 0
-        const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
-        const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
-        const drawVariants = () => (!skipLowShade && (shade === 0 || shade === 1 || shade === 2))
-          ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
-        // Medium entry only warms parked Low models on WebGPU when shade = 0 is actually warmed.
-        const fleet = !skipLowShade && existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
-          ? this.systems.find(system => system.drawCoveredLowFleet) : undefined
-        let submit = () => fleet?.drawCoveredLowFleet ? fleet.drawCoveredLowFleet(drawVariants) : drawVariants()
-        if (entryLevel <= 3) {
-          const playerDraw = submit
-          submit = () => drawFleet(level, level === 0 && this.backend === 'webgpu', playerDraw)
-        }
-        if (level === 0) {
-          for (const system of this.systems) {
-            if (!system.drawCoveredMinimal) continue
-            const inner = submit
-            submit = () => system.drawCoveredMinimal!(inner)
+          if (!system.warmCovered || system.warmInLobby) continue
+          try {
+            await system.warmCovered(warm)
+          } catch (error) {
+            check()
+            recordEntryWarmIssue('System warm-up failed', index + 1)
+            console.warn('Covered system warm-up failed', systemName(system), error)
           }
         }
-        const seen = new Set<string>()
-        for (const target of [preset, { ...preset, shed: true }]) {
-          const key = chain.coveredVariantKey?.(target)
-          if (key && seen.has(key)) continue
-          if (key) seen.add(key)
-          await chain.warmCovered({ yieldFrame, draw: level === 0 ? submit : () => withGear(submit) }, target)
+      }
+      const warmReliefLevels = async () => {
+        // Match the destination pass for the visible room, reserved bots and departures.
+        // Use exact destination targets, including the direct-to-canvas Minimal path.
+        if (!chain?.warmCovered || !governor?.auto || governor.levelPinned) return
+        const entryLevel = governor.level
+        // Cinematic and Ultra change cascade counts; phones/tablets and severely throttled devices
+        // only pre-warm their immediate lower relief level to avoid long hot shader-compile boots.
+        const mobile = deviceClassSync() !== 'desktop'
+        const severeThermal = (thermalStatus() ?? 0) >= 3
+        const lowest = entryLevel > 3 || severeThermal || mobile ? Math.max(0, entryLevel - 1) : 0
+        for (let lower = entryLevel - 1; lower >= lowest; lower--) {
+          const level = lower as QualityLevel
+          const preset = this.quality.renderPreset(level, true)
+          const shade = Number(preset.value(vehicleShading.def.id))
+          // Uncovered Auto drops from Medium+ clamp gfx.vehicleShading to an already-warmed tier
+          // (QualityController.resolveVehicleShading, #408), and manual switches to Low run behind
+          // the quality veil. Skip compiling unused shade = 0 Low fleet pipelines during cold entry
+          // while still warming the lower level's PostChain (base/off) and world passes (#151).
+          const skipLowShade = entryLevel >= 2 && shade === 0
+          const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
+          const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
+          const drawVariants = () => (!skipLowShade && (shade === 0 || shade === 1 || shade === 2))
+            ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
+          // Medium entry only warms parked Low models on WebGPU when shade = 0 is actually warmed.
+          const fleet = !skipLowShade && existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
+            ? this.systems.find(system => system.drawCoveredLowFleet) : undefined
+          let submit = () => fleet?.drawCoveredLowFleet ? fleet.drawCoveredLowFleet(drawVariants) : drawVariants()
+          if (entryLevel <= 3) {
+            const playerDraw = submit
+            submit = () => drawFleet(level, level === 0 && this.backend === 'webgpu', playerDraw)
+          }
+          if (level === 0) {
+            for (const system of this.systems) {
+              if (!system.drawCoveredMinimal) continue
+              const inner = submit
+              submit = () => system.drawCoveredMinimal!(inner)
+            }
+          }
+          const seen = new Set<string>()
+          for (const target of [preset, { ...preset, shed: true }]) {
+            const key = chain.coveredVariantKey?.(target)
+            if (key && seen.has(key)) continue
+            if (key) seen.add(key)
+            await chain.warmCovered({ yieldFrame, draw: level === 0 ? submit : () => withGear(submit) }, target)
+          }
+          preparedLevels.add(level)
+          if (!skipLowShade) preparedShades.add(shade)
         }
-        preparedLevels.add(level)
-        if (!skipLowShade) preparedShades.add(shade)
+      }
+      // Longest-Job-First WebGPU discovery: dispatch heavy lower-level relief PostChain + world
+      // passes ahead of smaller non-lobby system warms so Dawn compiles them in parallel (#151).
+      if (discover && this.backend === 'webgpu') {
+        await warmReliefLevels()
+        await warmRemainingSystems()
+      } else {
+        await warmRemainingSystems()
+        await warmReliefLevels()
       }
     }
     // Request and confirm these live scene pipelines before scenery or the parked fleet
@@ -1970,10 +1983,10 @@ export class Game {
         }
       }
     }
-    // Longest-Job-First WebGPU async discovery: dispatch the heaviest world pipelines (water 166 KB,
-    // terrain 170 KB, reefs, caves) at t = 0 so Dawn's background compiler threads work on the
-    // critical-path stragglers while main-thread vehicle staging (fleetNear, fleetFar) and
-    // alternate target discovery overlap in the same batch.
+    // Longest-Job-First WebGPU async discovery: dispatch the heaviest world pipelines (terrain,
+    // water, reefs, caves) at t = 0, then near fleet (Jet/Hovercraft/Tank/Omega + bot reserves),
+    // then alternate relief PostChain targets ahead of distant bot LOD poses so Dawn compiles all
+    // critical-path stragglers in parallel while smaller shaders build on the main thread (#151).
     if (batch && this.backend === 'webgpu') {
       discover = true
       this.prefetchEntryFleet()
@@ -1984,10 +1997,11 @@ export class Game {
       markPhase('nearStaging', nearStart)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
-      const farStaged = await stageFleet(false, batch)
-      phaseAt = markPhase('fleetFar', phaseAt)
       discover = true
       await warmAlternates()
+      phaseAt = markPhase('alternatesDiscovery', phaseAt)
+      const farStaged = await stageFleet(false, batch)
+      phaseAt = markPhase('fleetFar', phaseAt)
       progress?.('Compiling graphics pipelines')
       const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
       if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
