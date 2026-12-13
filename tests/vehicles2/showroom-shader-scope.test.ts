@@ -125,8 +125,8 @@ describe('metallic clear coat paint (issue 532) and merged16|p unification (issu
             expect(taggedCt.elements[3]).toBe(1)
             expect(taggedCt.elements[0]).toBe(1)
             expect(taggedCt.elements[1]).toBeCloseTo(0.025, 5)
-            expect(taggedCr.elements[3]).toBeCloseTo(0.42, 5)
-            expect(taggedEm.elements[3]).toBeCloseTo(0.82, 5)
+            expect(taggedCr.elements[3]).toBeCloseTo(0.28, 5)
+            expect(taggedEm.elements[3]).toBeCloseTo(0.64, 5)
           } else {
             expect(taggedCt.elements[3]).toBe(0)
             expect(taggedCr.elements[3]).toBeCloseTo(0.34, 5)
