@@ -558,7 +558,7 @@ export class Jet extends Vehicle {
     // shared frictionCircle provides directional tyre/skid traction and slope holding.
     this.gearCollider=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(1.75*size,.5*size,1.75*size).setTranslation(0,-.783*size,-.3*size).setDensity(0).setFriction(0.05).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setCollisionGroups(Vehicle.chassisGroups()),this.body)
     this.gearCollider.setEnabled(false)
-    this.model = new GameJet()
+    this.model = new GameJet(this)
     this.object.add(this.model.object)
     this.ridePosition.position.copy(this.model.eye)
     this.object.userData.cockpit = true

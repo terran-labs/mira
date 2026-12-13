@@ -3,6 +3,7 @@ import { MK2_EYE, MK2_FITTINGS, SHIPPED_JET } from './shipped'
 import { JetPlume } from './JetPlume'
 import { NextJet } from './NextJet'
 import { buildJetSilhouette, jetSilhouetteGeometry, jetSilhouettePaint } from './JetSilhouette'
+import { featureEdges } from '../effects/rideVisibility'
 import { dressSilhouette } from '../skins/sharedPlain'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
@@ -72,13 +73,22 @@ export class GameJet {
   private attached = false
   private portPushZero = false
 
-  constructor() { this.object.scale.setScalar(this.size); this.plume.setColor(this.accent); this.object.add(this.plume.mesh) }
+  constructor(private readonly owner?: { readonly isLocal: boolean }) {
+    this.object.scale.setScalar(this.size)
+    this.plume.setColor(this.accent)
+    this.object.add(this.plume.mesh)
+  }
 
   /** Close model: full cockpit, animated gear and vectoring petals. Built on first use. */
   get near(): NextJet {
     if (!this.nearModel) {
       const jet = this.nearModel = new NextJet(this.design, .6, { glow: false, tail: this.foldable })
       jet.optimize()
+      // Ride caches edge pairs by geometry. Take them from the open tail before stowing
+      // collapses the flap panels and part of the nozzle batch to a point.
+      if (jet.tail && this.owner?.isLocal !== false) {
+        for (const mesh of jet.movingParts()) featureEdges(mesh.geometry)
+      }
       this.adopt(jet)
     }
     return this.nearModel

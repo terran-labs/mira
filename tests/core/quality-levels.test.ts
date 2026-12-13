@@ -316,6 +316,87 @@ describe('levels, fine-tuning and the governor', () => {
     expect(params.get('post.motionBlur')!.value).toBe(presetFor(4)['post.motionBlur'])
     c.dispose()
   })
+  it('covers a new vehicle look before the next draw, including a reset during a pending edit (#151)', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    try {
+      const id = 'gfx.vehicleShading', shade = params.get(id)!
+      const pending: (() => void)[] = []
+      c.preparePostChange = (_label, apply) => pending.push(apply)
+      const finishChange = () => {
+        expect(pending).toHaveLength(1)
+        pending.shift()!()
+      }
+      c.setLevel(2)
+      const initial = Number(shade.value)
+      const other = initial === shade.def.min ? shade.def.max! : shade.def.min!
+      const post = !params.get('post.on')!.value
+      params.set('post.on', post)
+      expect(pending).toHaveLength(0)
+
+      params.set(id, other)
+      finishChange()
+      expect(c.getQualityState().overrides[id]).toBe(other)
+      c.clearOverride(id)
+      finishChange()
+      expect(shade.value).toBe(initial)
+      expect(c.getQualityState().overrides).toEqual({ 'post.on': post })
+
+      params.set(id, other)
+      finishChange()
+      c.clearOverrides()
+      finishChange()
+      expect(shade.value).toBe(initial)
+      expect(c.getQualityState().overrides).toEqual({})
+
+      // A reset before the veil paints must win even as earlier callbacks run.
+      params.set(id, other)
+      c.clearOverride(id)
+      for (const apply of pending.splice(0)) {
+        apply()
+        expect(shade.value).toBe(initial)
+      }
+      // The registry accepts fractions, but the showroom draws the nearest tier.
+      params.set(id, initial + Math.sign(other - initial) * 0.1)
+      c.clearOverride(id)
+      c.clearOverrides()
+      expect(pending).toHaveLength(0)
+    } finally { c.dispose() }
+  })
+  it('undoes only the timed-out shading choice, including a reset, without pinning the level (#151)', async () => {
+    const { c, local } = await boot({ adapter: 'available' })
+    try {
+      const id = 'gfx.vehicleShading', shade = params.get(id)!
+      const initial = shade.value, other = initial === shade.def.min ? shade.def.max! : shade.def.min!
+      const pending: (() => void)[] = []
+      c.preparePostChange = (_label, apply, rollback) => { apply(); if (rollback) pending.push(rollback) }
+      params.set('post.on', !params.get('post.on')!.value)
+      const before = c.getQualityState()
+      params.set(id, other)
+      pending.shift()!()
+      expect(shade.value).toBe(initial)
+      expect(c.getQualityState()).toEqual(before)
+      expect(loadSavedQuality([local])?.overrides).toEqual(before.overrides)
+
+      params.set(id, other)
+      const superseded = pending.shift()!
+      const tuned = c.getQualityState()
+      c.clearOverride(id)
+      pending.shift()!()
+      expect(shade.value).toBe(other)
+      expect(c.getQualityState()).toEqual(tuned)
+      superseded() // Same value as the first request, but a different operation.
+      expect(shade.value).toBe(other)
+      expect(loadSavedQuality([local])?.overrides).toEqual(tuned.overrides)
+
+      c.clearOverrides() // A mixed reset must keep the general fallback.
+      expect(pending).toHaveLength(0)
+      params.set(id, other)
+      pending.shift()
+      c.clearOverrides()
+      pending.shift()!()
+      expect(c.getQualityState().overrides).toEqual({ [id]: other })
+    } finally { c.dispose() }
+  })
   it('returns the same state object until something changes, and announces each change once', async () => {
     const { c } = await boot({ adapter: 'available' })
     const seen: QualityState[] = []

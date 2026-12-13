@@ -2,9 +2,12 @@
 // view snapping round behind the new vehicle (the owner, 25 November 2026: "The camera should
 // instead just continue to smoothly orbit. There should be no hitch.").
 import { beforeEach, describe, expect, it } from 'vitest'
-import { Euler, Object3D, PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { BoxGeometry, Euler, InstancedMesh, Mesh, MeshBasicNodeMaterial, Object3D, PerspectiveCamera, Vector3 } from 'three/webgpu'
+import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { params } from '../../shared/params'
 import { ChaseCamera, HANDOVER_METRES, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { drawLobbyLook } from '../../src/core/lobbyWarm'
+import { attachWaterHalf } from '../../src/world/water/sideOfSurface'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 
@@ -87,4 +90,91 @@ describe('switching vehicles keeps the camera where it was looking', () => {
     chase.update(DT)
     expect(camera.position.z).toBeGreaterThan(far.object.position.z + 5)
   })
+})
+
+it('keeps the parked Ride fixtures for the first switch without exposing them after a failed draw', () => {
+  const { chase } = harness()
+  const active = vehicle('buggy', 3, 0, new Vector3())
+  const jet = vehicle('jet', 3, 0, new Vector3())
+  Object.assign(jet, { colors: { body: 0xffffff, accent: 0xffffff } })
+  jet.object.userData.cockpit = true
+  const material = new MeshBasicNodeMaterial()
+  const source = new InstancedMesh(new BoxGeometry(), material, 2)
+  source.castShadow = source.receiveShadow = true
+  source.layers.enable(1)
+  const hidden = new Mesh(source.geometry, material)
+  hidden.visible = false
+  const glow = new MeshBasicNodeMaterial({ transparent: true })
+  const plume = new Mesh(source.geometry, glow), far = new Mesh(source.geometry, glow)
+  const detach = attachWaterHalf(plume, far, 0)
+  far.visible = false
+  jet.object.add(source, hidden, plume)
+  chase.setVehicle(active)
+  try {
+    const lines = () => jet.object.children.filter((o): o is LineSegments2 => o instanceof LineSegments2)
+    let fade!: InstancedMesh, depth!: InstancedMesh
+    expect(() => chase.drawParkedRide(jet.object, () => {
+      expect(chase.target).toBe(active.object)
+      expect(source.material).toBe(material)
+      expect(jet.object.userData.rideSolid).toBeUndefined()
+      expect(hidden.visible || hidden.children.some(o => o.visible)).toBe(false)
+      fade = source.children.find(o => o instanceof InstancedMesh && !Array.isArray(o.material) && o.material.colorWrite) as InstancedMesh
+      depth = source.children.find(o => o instanceof InstancedMesh && !Array.isArray(o.material) && !o.material.colorWrite) as InstancedMesh
+      expect(fade.visible && depth.visible && fade.castShadow && fade.receiveShadow).toBe(true)
+      expect(fade.layers.mask).toBe(source.layers.mask)
+      expect(depth.castShadow || depth.receiveShadow).toBe(false)
+      expect(lines()).toHaveLength(2)
+      expect(lines().every(l => l.visible && !l.castShadow && !l.receiveShadow)).toBe(true)
+      throw new Error('draw interrupted')
+    })).toThrow('draw interrupted')
+    const [halo, line] = lines()
+    const geometry = line.geometry
+    expect(fade.visible || fade.castShadow || fade.receiveShadow || depth.visible || line.visible || halo.visible).toBe(false)
+    expect(fade.layers.mask).toBe(depth.layers.mask)
+    const priorCount = source.count
+    source.count = 1
+    const draw = (check: () => void) => drawLobbyLook(jet.object, jet.object, [], check)
+    chase.drawParkedRide(jet.object, () => draw(() => {
+      expect(fade.count).toBe(source.count)
+      expect(depth.count).toBe(source.count)
+      expect(far.visible && far.children.some(o => o.visible && o.userData.waterFarHalf && o.renderOrder === far.renderOrder)).toBe(true)
+    }))
+    draw(() => {
+      expect(far.visible).toBe(true)
+      expect(far.children.some(o => o.visible)).toBe(false)
+    })
+    expect(far.visible).toBe(false)
+    expect(fade.visible || depth.visible || line.visible || halo.visible).toBe(false)
+    expect(fade.count).toBe(priorCount)
+    expect(depth.count).toBe(priorCount)
+    chase.setVehicle(jet)
+    params.set('camera.mode', 1)
+    params.set('camera.rideVehicleVisibility', 25)
+    chase.update(DT)
+    expect(source.material).toBe(fade.material)
+    expect(depth.visible || fade.visible).toBe(false)
+    expect(line.visible && halo.visible).toBe(true)
+    expect(line.geometry).toBe(geometry)
+    expect(halo.geometry).toBe(geometry)
+    expect(jet.object.userData.rideSolid).toBe(.25)
+    params.set('camera.rideVehicleVisibility', 75)
+    chase.update(DT)
+    expect(source.material).toBe(fade.material)
+    expect(depth.parent).toBe(source)
+    expect(depth.visible).toBe(true)
+    expect(fade.visible || line.visible || halo.visible).toBe(false)
+    expect(jet.object.userData.rideSolid).toBe(.75)
+    chase.setVehicle(active)
+    expect(source.material).toBe(material)
+    expect(jet.object.userData.rideSolid).toBeUndefined()
+    expect(depth.visible || line.visible || halo.visible).toBe(false)
+  } finally {
+    chase.dispose()
+    params.set('camera.mode', 0)
+    detach()
+    glow.dispose()
+    source.dispose()
+    source.geometry.dispose()
+    material.dispose()
+  }
 })

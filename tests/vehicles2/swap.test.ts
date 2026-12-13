@@ -1,5 +1,7 @@
 import {beforeAll,describe,expect,it} from 'vitest'
 import * as T from 'three/webgpu'
+import {LineSegments2} from 'three/addons/lines/webgpu/LineSegments2.js'
+import {ChaseCamera} from '../../src/core/ChaseCamera'
 import {initPhysics,FIXED_DT,createWorld,GROUP_ALL,GROUP_TERRAIN,groups,RAPIER} from '../../src/core/physics'
 import {emptyInput} from '../../src/core/Input'
 import type {Game,System} from '../../src/core/Game'
@@ -36,15 +38,70 @@ function census(w:ReturnType<typeof world>){
  return {bodies:w.physics.bodies.len(),colliders:w.physics.colliders.len(),sceneChildren:w.game.scene.children.length,objects,systems:w.systems.length,effectVehicles:effects?.vehicles??0}
 }
 const listeners=(v:Vehicle)=>Object.values((v.object as unknown as {_listeners?:Record<string,unknown[]>})._listeners??{}).reduce((n,l)=>n+l.length,0)
-function player(w:ReturnType<typeof world>,kind:VehicleKind='buggy'){
+function player(w:ReturnType<typeof world>,kind:VehicleKind='buggy',chase?:ChaseCamera){
  const v=w.game.add(createVehicle(w.game,w.terrain,kind,new T.Vector3(20,2,-30),.8));v.isLocal=true;v.id='7';v.name='Ada';v.spawnSlot=3;v.setColors('#ff8800','#00ffaa')
- const slot=new PlayerSlot(v),swapper=createVehicleSwapper(w.game,w.terrain,slot)
+ const slot=new PlayerSlot(v),swapper=createVehicleSwapper(w.game,w.terrain,slot,undefined,chase?.drawParkedRide.bind(chase))
  return {slot,swapper}
 }
 // Every kind on offer (a hidden tank is built as the buggy, src/vehicles/available.ts).
 const KINDS:VehicleKind[]=(['jet','hovercraft','tank','buggy'] as VehicleKind[]).filter(isVehicleAvailable)
 
 describe('swapping the player vehicle in place',()=>{
+ it('reuses the covered Jet fade and outline on the first Ride switch after changing Buggy shading',async({onTestFinished})=>{
+  for(const id of ['gfx.vehicleShading','camera.mode','camera.rideVehicleVisibility','vehicles.newTrucks']){
+   const value=params.get(id)!.value
+   onTestFinished(()=>{params.set(id,value)})
+  }
+  params.set('vehicles.newTrucks',0)
+  params.set('gfx.vehicleShading',1)
+  const w=world(),chase=new ChaseCamera(w.game,w.terrain),{slot,swapper}=player(w,'buggy',chase)
+  const buggy=slot.current
+  chase.setVehicle(buggy)
+  slot.onChange(next=>chase.setVehicle(next))
+  try{
+   const fleet=w.systems.find(s=>s.warmEntryFleet&&s.warmClimbLooks)!
+   const warm={yieldFrame:async()=>{},prepared:(key:string)=>!key.startsWith('player:jet')}
+   const wire=(root:T.Object3D)=>root.children.find((o):o is LineSegments2=>o instanceof LineSegments2&&o.visible)
+   let entryWire:T.BufferGeometry|undefined
+   await fleet.warmEntryFleet!({...warm,draw:()=>{},stage:pose=>pose.expose((_,root)=>{entryWire=wire(root!)?.geometry})})
+   expect(entryWire).toBeDefined()
+   const jet=swapper.cached('jet')!
+   let body!:T.Mesh
+   jet.object.traverse(o=>{
+    if(o instanceof T.Mesh&&!o.userData.arrivalGhost&&o.geometry.userData.rideInteriorSurfaces?.size)body=o
+   })
+   // The parked body changes paint immediately, before its next covered pose.
+   const original=body.material
+   params.set('gfx.vehicleShading',0)
+   const plain=body.material
+   expect(plain).not.toBe(original)
+   let fade:T.Mesh|undefined,outline:T.BufferGeometry|undefined
+   await fleet.warmClimbLooks!({...warm,draw:(_,root)=>{
+    outline=wire(root!)?.geometry
+    fade=body.children.find((o):o is T.Mesh=>o instanceof T.Mesh&&o.visible&&o.userData.arrivalGhost&&
+     !Array.isArray(o.material)&&o.material.colorWrite)
+   }})
+   expect(outline).toBeDefined()
+   expect(fade).toBeDefined()
+   const coveredFade=fade!.material
+   expect(coveredFade).not.toBe(plain)
+   expect(fade!.visible).toBe(false)
+   expect(body.material).toBe(plain)
+   expect(jet.object.parent).toBeNull()
+   expect(chase.target).toBe(buggy.object)
+   expect(swapper.swap('jet')).toBe(jet)
+   params.set('camera.mode',1)
+   params.set('camera.rideVehicleVisibility',25)
+   chase.update(FIXED_DT)
+   expect(body.material).toBe(coveredFade)
+   expect(wire(jet.object)?.geometry).toBe(outline)
+   params.set('camera.mode',0)
+   chase.update(FIXED_DT)
+   expect(body.material).toBe(plain)
+  }finally{
+   chase.dispose();swapper.dispose();slot.current.dispose();w.physics.free()
+  }
+ })
  it('captures velocity before tearing down an expanding Zorb', ({onTestFinished}) => {
   const initial = params.get('zorb.constantOpening')!.value
   const initialLively = params.get('zorb.lively')!.value

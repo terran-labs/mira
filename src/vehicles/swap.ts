@@ -164,6 +164,7 @@ export function createVehicleSwapper(
   terrain: Terrain,
   slot: PlayerSlot,
   attach?: (vehicle: Vehicle) => () => void,
+  drawParkedRide?: (root: THREE.Object3D, draw: () => void) => void,
 ): VehicleSwapper {
   const lights = [0,1].map(() => new HeadlightSpot(new THREE.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2))
   const attachEffects = attach ?? ((vehicle: Vehicle) => attachVehicleEffects(game, terrain, vehicle, { local: true, spots: lights }))
@@ -213,7 +214,7 @@ export function createVehicleSwapper(
     }
   }
 
-  async function warmVehicles(warm: CoveredWarm): Promise<void> {
+  async function warmVehicles(warm: CoveredWarm, includeParkedRide = !!warm.stage): Promise<void> {
     warmStats.pending = true
     try {
       const entries = entryWarmEntries()
@@ -228,7 +229,9 @@ export function createVehicleSwapper(
       for (const { kind, config } of entries) {
         if (disposed) return
         const key = cacheKey(kind, config)
-        const look = 'player:' + key
+        // Keep the lobby's per-mesh slices separate from entry and manual preparation.
+        const ride = includeParkedRide && key === 'jet' && cache.get(key) !== slot.current ? drawParkedRide : undefined
+        const look = 'player:' + key + (ride ? ':ride' : '')
         if (cache.has(key) && warm.prepared?.(look)) continue
         warmStats.current = key
         const vehicle = ensureParkedVehicle(kind, config)
@@ -246,7 +249,12 @@ export function createVehicleSwapper(
         try {
           const model = vehicle
           coverPose(warm, look, model, draw => {
-            if (!disposed) drawPlayerVehicleWarm(game, slot.current, model, { draw: (kind, root) => draw(kind, root, look) })
+            if (disposed) return
+            // Inside drawCoveredGear, while the gear and plume are visible.
+            drawPlayerVehicleWarm(game, slot.current, model, { draw: (kind, root) => {
+              if (ride && model !== slot.current && model.isLocal) ride(model.object, () => draw(kind, root, look))
+              else draw(kind, root, look)
+            } })
           })
         } catch (error) {
           recordEntryWarmIssue('Player vehicle warm-up failed')
@@ -389,7 +397,8 @@ export function createVehicleSwapper(
       if (disposed) return Promise.resolve()
       // After any warm in flight (the entry's draws at its own level), a fresh pass at this one.
       const run: Promise<void> = (warming ?? Promise.resolve()).catch(() => {})
-        .then(() => disposed ? undefined : warmVehicles(warm))
+        // A shading edit can replace the parked Jet's paint while its Ride copies still wear the old tier.
+        .then(() => disposed ? undefined : warmVehicles(warm, true))
         .finally(() => { if (warming === run) warming = null })
       warming = run
       return run

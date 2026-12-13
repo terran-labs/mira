@@ -5,7 +5,9 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { mergedSurfaces } from '../skins/mergeStatic'
 import { defineParam, params } from '../../../shared/params'
 import { retire } from '../../core/retire'
+import { markRange } from '../../fx/updateRanges'
 import { applyCurve } from '../../world/curve'
+import { isMovingBatchHandle } from '../jetgen/MovingBatch'
 import { arrivalSilhouette, rideAuthoredMaterials } from './arrivalLook'
 import { pickEnergyTint } from './energyTint'
 import { fxLuminousEnergy } from '../../../shared/previewParams'
@@ -397,7 +399,7 @@ export class RideVehicleLook {
       if (!shown || source.layers.mask === 0 && part.solidLayers === undefined) {
         if (!slice.collapsed) {
           array.fill(0, slice.first * 6, (slice.first + perInstance * slice.instances) * 6)
-          buffer.addUpdateRange(slice.first * 6, perInstance * slice.instances * 6)
+          markRange(buffer, slice.first * 6, perInstance * slice.instances * 6)
           slice.collapsed = true; slice.written.fill(NaN); changed = true
         }
         continue
@@ -410,7 +412,7 @@ export class RideVehicleLook {
         const first = slice.first + k * perInstance
         const live = !instanced.isInstancedMesh || k < instanced.count
         if (!live) {
-          if (!Number.isNaN(slice.written[k * 16])) { array.fill(0, first * 6, (first + perInstance) * 6); buffer.addUpdateRange(first * 6, perInstance * 6); slice.written.fill(NaN, k * 16, k * 16 + 16); changed = true }
+          if (!Number.isNaN(slice.written[k * 16])) { array.fill(0, first * 6, (first + perInstance) * 6); markRange(buffer, first * 6, perInstance * 6); slice.written.fill(NaN, k * 16, k * 16 + 16); changed = true }
           continue
         }
         this.relative.multiplyMatrices(this.rootInverse, source.matrixWorld)
@@ -427,7 +429,7 @@ export class RideVehicleLook {
           array[o] = this.a.x; array[o + 1] = this.a.y; array[o + 2] = this.a.z
           array[o + 3] = this.b.x; array[o + 4] = this.b.y; array[o + 5] = this.b.z
         }
-        buffer.addUpdateRange(first * 6, perInstance * 6)
+        markRange(buffer, first * 6, perInstance * 6)
         changed = true
       }
       slice.version = position.version
@@ -483,8 +485,11 @@ export class RideVehicleLook {
     root.traverse(object => {
       const mesh = object as T.Mesh
       if (!mesh.isMesh || mesh.userData.arrivalGhost) return
-      live.add(mesh)
       const part = this.parts.get(mesh)
+      // Batches are built before attachment. Preparing a handle's children
+      // would also reveal the handle itself in covered ancestor sweeps.
+      if (!part && isMovingBatchHandle(mesh)) return
+      live.add(mesh)
       if (part) {
         const materialMatches = mesh.material === part.original || mesh.material === part.fade
         if (materialMatches && mesh.geometry === part.warm.geometry) return
@@ -536,6 +541,51 @@ export class RideVehicleLook {
       if (part.depth) yield part.depth
     }
     for (const line of this.wireLines) yield line
+  }
+
+  /** Join a parked pose's existing draw. Keep the real source and its ancestors
+   * untouched. Only the fade copy needs the source's shadow passes. */
+  drawParked(draw: () => void): void {
+    this.refresh()
+    const restore: (() => void)[] = []
+    try {
+      for (const { source, warm, depth } of this.parts.values()) {
+        // drawLobbyLook temporarily includes the far water half of a split plume.
+        if (!source.layers.mask || (!source.visible && !source.userData.waterFarHalf)) continue
+        const mask = warm.layers.mask
+        const { castShadow, receiveShadow, visible, renderOrder } = warm
+        const depthVisible = depth?.visible
+        restore.push(() => {
+          warm.layers.mask = mask
+          warm.castShadow = castShadow
+          warm.receiveShadow = receiveShadow
+          warm.renderOrder = renderOrder
+          warm.visible = visible
+          if (depth) depth.visible = depthVisible!
+        })
+        warm.layers.mask = source.layers.mask
+        warm.castShadow = source.castShadow
+        warm.receiveShadow = source.receiveShadow
+        warm.renderOrder = source.renderOrder
+        warm.visible = true
+        if (depth) depth.visible = true
+        if (source instanceof T.InstancedMesh) for (const copy of [warm, depth]) {
+          if (!(copy instanceof T.InstancedMesh) || copy.count === source.count) continue
+          const count = copy.count
+          restore.push(() => { copy.count = count })
+          copy.count = source.count
+        }
+      }
+      // Allocate both line passes under cover. Only live Ride writes endpoints and rideSolid.
+      for (const line of this.wireLines) {
+        const visible = line.visible
+        restore.push(() => { line.visible = visible })
+        line.visible = true
+      }
+      draw()
+    } finally {
+      for (let i = restore.length - 1; i >= 0; i--) restore[i]()
+    }
   }
 
   apply(percent: number): void {
