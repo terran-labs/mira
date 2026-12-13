@@ -339,6 +339,15 @@ function programTier(tier: 1 | 2 | 3): 1 | 2 | 3 {
 }
 /** For tests: whether `mesh` draws its flakes and colour flip (1) or not (0), as its vehicle wears its tier now. */
 export function showroomFlakesOn(mesh: T.Object3D): number { return paintFor(mesh)?.look?.flakes ?? 1 }
+/** Read-only lookup of source standard materials bound to `mesh` by applyShowroom (used by RideVehicleLook lightweight fade). */
+export function showroomSourcesOf(object: T.Object3D): readonly Standard[] | undefined {
+  let paint = paintOf.get(object)
+  if (!paint) {
+    const geometry = (object as Partial<T.Mesh>).geometry
+    paint = geometry ? paintOfGeometry.get(geometry) : undefined
+  }
+  return paint?.sources
+}
 /** By mesh, not userData: Object3D.clone copies userData through JSON. */
 const paintOf = new WeakMap<T.Object3D, Paint>()
 /**

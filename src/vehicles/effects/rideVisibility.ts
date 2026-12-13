@@ -1,12 +1,15 @@
 import * as T from 'three/webgpu'
-import { Fn, abs, attribute, exp2, float, length, materialOpacity, mix, mod, screenUV, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
+import { Fn, abs, attribute, exp2, float, length, materialOpacity, max, mix, mod, normalView, screenUV, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { mergedSurfaces } from '../skins/mergeStatic'
+import { PALETTE_SLOTS, paletteSum, paletteWeights } from '../skins/palette'
+import { getPackedSources } from '../skins/sharedPlain'
+import { showroomSourcesOf } from '../skins/showroom'
 import { defineParam, params } from '../../../shared/params'
 import { retire } from '../../core/retire'
 import { markRange } from '../../fx/updateRanges'
-import { applyCurve } from '../../world/curve'
+import { applyCurve, curveParam } from '../../world/curve'
 import { isMovingBatchHandle } from '../jetgen/MovingBatch'
 import { arrivalSilhouette, rideAuthoredMaterials } from './arrivalLook'
 import { pickEnergyTint } from './energyTint'
@@ -213,6 +216,20 @@ export const DEPTH_ORDER = 13, FADE_ORDER = 13.5, HALO_ORDER = 14, WIRE_ORDER = 
 /** Default per-object ride fade state: 100% solid, 0% vignette clear. */
 export const RIDE_FADE_NONE = new T.Vector3(1, 0, 0)
 
+/** Per-mesh source binding read by shared lightweight Ride-fade materials on live and warm copies. */
+const fadeBindingOf = new WeakMap<T.Object3D, { source: T.Mesh; original: T.Material }>()
+
+/** Compact view-space hemisphere + key + rim shading for lightweight Ride-view faded hulls (#151). */
+function shadeRideGhost(baseColor: T.Node<'vec3'>, baseEmissive: T.Node<'vec3'>): T.Node<'vec3'> {
+  const nV = normalView.normalize()
+  const key = max(nV.dot(vec3(0.35, 0.72, 0.60)), float(0))
+  const hemi = nV.y.mul(0.5).add(0.5)
+  const ndv = abs(nV.z).clamp(0, 1)
+  const rim = float(1).sub(ndv)
+  const shade = mix(float(0.38), float(0.72), hemi).add(key.mul(0.55)).add(rim.mul(rim).mul(0.28))
+  return baseColor.mul(shade).add(baseEmissive)
+}
+
 /**
  * Inline the Ride-view screen-space ellipse fade directly into an already-transparent node
  * material via a per-object uniform (`object.userData.rideFade`), eliminating cloned Ride-fade
@@ -251,6 +268,8 @@ export class RideVehicleLook {
   private readonly edgeClear = uniform(0)
   private readonly fadeState = new T.Vector3(1, 0, 0)
   private readonly fades = new Map<T.Material, T.Material>()
+  private readonly fadeKeys = new Map<string, T.Material>()
+  private readonly ownedFades = new Set<T.Material>()
   private readonly depths = new Map<T.Material, T.Material>()
   private readonly parts = new Map<T.Mesh, Part>()
   private readonly retireQueue: T.Object3D[] = []
@@ -278,8 +297,10 @@ export class RideVehicleLook {
       retire(...this.retireQueue)
       this.retireQueue.length = 0
     }
-    for (const fade of this.fades.values()) fade.dispose()
+    for (const fade of this.ownedFades) fade.dispose()
+    this.ownedFades.clear()
     this.fades.clear()
+    this.fadeKeys.clear()
     for (const depth of this.depths.values()) depth.dispose()
     this.depths.clear()
     this.depthKeys.clear()
@@ -302,8 +323,121 @@ export class RideVehicleLook {
     return original as T.Material & { curved?: boolean; curveBatch?: Parameters<typeof applyCurve>[1] }
   }
 
-  private fadeMaterial(original: T.Material): T.Material {
+  private static canUseLightweightFade(original: T.Material): boolean {
+    if (original.transparent || original.alphaTest > 0 || original.vertexColors) return false
+    if (original instanceof T.NodeMaterial && original.outputNode) return false
+    const std = original as Partial<T.MeshStandardMaterial>
+    if (std.map || std.alphaMap || std.emissiveMap) return false
+    return Boolean(
+      (original as T.MeshStandardMaterial).isMeshStandardMaterial ||
+      (original as T.MeshPhysicalMaterial).isMeshPhysicalMaterial ||
+      original.userData.mergedPalette ||
+      original.userData.sharedShowroom ||
+      mergedSurfaces.has(original),
+    )
+  }
+
+  private lightweightFadeMaterial(original: T.Material, source: T.Mesh): T.Material | null {
+    const hasSurfaceId = source.geometry.hasAttribute('surfaceId')
+    if (hasSurfaceId) {
+      const sources = showroomSourcesOf(source) ?? getPackedSources(source, original) ?? mergedSurfaces.get(original)
+      if (sources && sources.length > PALETTE_SLOTS) return null
+    }
+    const curve = RideVehicleLook.curveOf(original)
+    const curved = Boolean(curve.curved || curveParam.value > 0)
+    const posNode = original instanceof T.NodeMaterial ? original.positionNode : null
+    const kind = hasSurfaceId ? 'palette' : 'solid'
+    const key = `${kind}|${original.side}|${curved ? String(curve.curveBatch ?? '1') : '0'}|${this.posNodeKey(posNode)}`
+    const cached = this.fadeKeys.get(key)
+    if (cached) return cached
+
+    const basic = new T.MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      toneMapped: true,
+      side: original.side,
+    })
+    basic.name = hasSurfaceId ? 'ride-fade-palette' : 'ride-fade-solid'
+    basic.forceSinglePass = true
+    basic.userData.rideFadeShared = true
+    if (posNode) basic.positionNode = posNode
+    if (curved) applyCurve(basic, curve.curved ? curve.curveBatch : undefined)
+
+    if (hasSurfaceId) {
+      const mats = PALETTE_SLOTS / 4
+      const crMats = Array.from({ length: mats }, () => new T.Matrix4())
+      const emMats = Array.from({ length: mats }, () => new T.Matrix4())
+      const fill = (object: T.Object3D | null | undefined) => {
+        const binding = object ? fadeBindingOf.get(object) : undefined
+        const list = binding
+          ? (showroomSourcesOf(binding.source) ?? getPackedSources(binding.source, binding.original) ?? mergedSurfaces.get(binding.original))
+          : undefined
+        const count = list ? Math.min(list.length, PALETTE_SLOTS) : 0
+        if (count > 0) {
+          for (let i = 0; i < count; i++) {
+            const s = list![i]
+            const m = i >> 2, o = (i & 3) << 2
+            const cre = crMats[m].elements, eme = emMats[m].elements
+            cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b
+            cre[o + 3] = binding!.original.visible && s.visible ? s.opacity : 0
+            const ei = s.emissiveIntensity
+            eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei; eme[o + 3] = 0
+          }
+        } else if (binding) {
+          const s = binding.original as Partial<T.MeshStandardMaterial>
+          const cre = crMats[0].elements, eme = emMats[0].elements
+          cre[0] = s.color?.r ?? 1; cre[1] = s.color?.g ?? 1; cre[2] = s.color?.b ?? 1
+          cre[3] = binding.original.visible ? binding.original.opacity : 0
+          const ei = s.emissiveIntensity ?? 0
+          eme[0] = (s.emissive?.r ?? 0) * ei; eme[1] = (s.emissive?.g ?? 0) * ei; eme[2] = (s.emissive?.b ?? 0) * ei; eme[3] = 0
+        }
+        const start = count > 0 ? count : (binding ? 1 : 0)
+        for (let i = start; i < PALETTE_SLOTS; i++) {
+          const m = i >> 2, o = (i & 3) << 2
+          const cre = crMats[m].elements, eme = emMats[m].elements
+          cre[o] = 0; cre[o + 1] = 0; cre[o + 2] = 0; cre[o + 3] = 0
+          eme[o] = 0; eme[o + 1] = 0; eme[o + 2] = 0; eme[o + 3] = 0
+        }
+      }
+      const crU = crMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object }) => { fill(object); return mat } : () => mat))
+      const emU = emMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object }) => { fill(object); return mat } : () => mat))
+      const w = paletteWeights(attribute('surfaceId', 'float').round().toVar())
+      const cr = paletteSum(crU, w)
+      const em = paletteSum(emU, w)
+      basic.colorNode = shadeRideGhost(cr.xyz, em.xyz)
+      basic.opacityNode = cr.w.mul(this.visibleNode())
+    } else {
+      const colVec = new T.Vector4(1, 1, 1, 1)
+      const emVec = new T.Vector3(0, 0, 0)
+      const fill = (object: T.Object3D | null | undefined) => {
+        const binding = object ? fadeBindingOf.get(object) : undefined
+        const src = binding
+          ? (showroomSourcesOf(binding.source)?.[0] ?? getPackedSources(binding.source, binding.original)?.[0] ?? (binding.original as Partial<T.MeshStandardMaterial>))
+          : undefined
+        const visible = binding ? binding.original.visible && (src?.visible ?? true) : true
+        const alpha = visible ? (src?.opacity ?? binding?.original.opacity ?? 1) : 0
+        colVec.set(src?.color?.r ?? 1, src?.color?.g ?? 1, src?.color?.b ?? 1, alpha)
+        const ei = src?.emissiveIntensity ?? 0
+        emVec.set((src?.emissive?.r ?? 0) * ei, (src?.emissive?.g ?? 0) * ei, (src?.emissive?.b ?? 0) * ei)
+      }
+      const colU = uniform(colVec).onObjectUpdate(({ object }) => { fill(object); return colVec })
+      const emU = uniform(emVec).onObjectUpdate(() => emVec)
+      basic.colorNode = shadeRideGhost(colU.xyz, emU)
+      basic.opacityNode = colU.w.mul(this.visibleNode())
+    }
+
+    this.fadeKeys.set(key, basic)
+    this.ownedFades.add(basic)
+    return basic
+  }
+
+  private fadeMaterial(original: T.Material, source?: T.Mesh, multiMaterial = false): T.Material {
     if (original.userData.rideFadeInline === true) return original
+    if (source && !multiMaterial && RideVehicleLook.canUseLightweightFade(original)) {
+      const light = this.lightweightFadeMaterial(original, source)
+      if (light) return light
+    }
     let fade = this.fades.get(original)
     if (fade) return fade
     fade = original.clone()
@@ -327,6 +461,7 @@ export class RideVehicleLook {
       }
     }
     this.fades.set(original, fade)
+    this.ownedFades.add(fade)
     return fade
   }
 
@@ -382,10 +517,11 @@ export class RideVehicleLook {
       return depth
     }
     const curve = RideVehicleLook.curveOf(original)
+    const curved = Boolean(curve.curved || curveParam.value > 0)
     const posNode = original instanceof T.NodeMaterial ? original.positionNode : null
     const mask = RideVehicleLook.interiorBitmask(interior)
     const interiorKey = !interior?.size ? '0' : mask >= 0 ? 'mask' : [...interior].sort().join(',')
-    const key = `${original.side}|${curve.curved ? String(curve.curveBatch ?? '1') : '0'}|${interiorKey}|${this.posNodeKey(posNode)}`
+    const key = `${original.side}|${curved ? String(curve.curveBatch ?? '1') : '0'}|${interiorKey}|${this.posNodeKey(posNode)}`
     let depth = this.depthKeys.get(key)
     if (depth) return depth
     const basic = new T.MeshBasicNodeMaterial({
@@ -405,7 +541,7 @@ export class RideVehicleLook {
     basic.name = interior?.size ? 'ride-depth-interior' : 'ride-depth'
     basic.forceSinglePass = true
     if (posNode) basic.positionNode = posNode
-    if (curve.curved) applyCurve(basic, curve.curveBatch)
+    if (curved) applyCurve(basic, curve.curved ? curve.curveBatch : undefined)
     if (interior?.size) {
       if (mask >= 0) {
         const maskU = uniform(0).onObjectUpdate(({ object }) => (object?.userData.rideInteriorMask as number | undefined) ?? 0)
@@ -431,6 +567,8 @@ export class RideVehicleLook {
       const make = (color: number) => {
         const m = new T.Line2NodeMaterial({ color, linewidth: 1, transparent: true, depthWrite: false })
         m.forceSinglePass = true
+        // Match planet curve immediately so world-warmed and parked-warmed wires compile ONE pipeline (#151).
+        if (curveParam.value > 0) applyCurve(m)
         return m
       }
       this.wireMaterial = make(0xffffff)
@@ -538,10 +676,17 @@ export class RideVehicleLook {
 
   private addPart(source: T.Mesh, existingWire?: WireSlice): Part {
     const original = source.material
-    const fade = Array.isArray(original) ? original.map(m => this.fadeMaterial(m)) : this.fadeMaterial(original)
+    const fade = Array.isArray(original)
+      ? original.map(m => this.fadeMaterial(m, source, true))
+      : this.fadeMaterial(original, source, false)
     const warm = arrivalSilhouette(source, Array.isArray(fade) ? fade[0] : fade)
     warm.material = fade
     warm.userData = { ...source.userData, arrivalGhost: true }
+    if (!Array.isArray(original) && !Array.isArray(fade) && fade.userData.rideFadeShared === true) {
+      const binding = { source, original }
+      fadeBindingOf.set(source, binding)
+      fadeBindingOf.set(warm, binding)
+    }
     const inlineOnly = fade === original
     warm.castShadow = inlineOnly ? source.castShadow : false
     warm.receiveShadow = inlineOnly ? source.receiveShadow : false
@@ -730,7 +875,7 @@ export class RideVehicleLook {
         let hasInline = false
         for (let i = 0; i < originals.length; i++) {
           if (originals[i].userData.rideFadeInline === true) hasInline = true
-          if (copies[i] === originals[i]) continue
+          if (copies[i] === originals[i] || copies[i].userData.rideFadeShared === true) continue
           copies[i].visible = originals[i].visible
           copies[i].opacity = originals[i].opacity * (copies[i] instanceof T.NodeMaterial ? 1 : solid)
         }
