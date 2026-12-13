@@ -108,7 +108,7 @@ export function cleanChatText(raw: unknown): string | null {
 // collapsed). `whole` stems only match a whole word, so short stems do not mask innocent
 // words that contain them; `part` stems match anywhere inside a word.
 
-const WHOLE: readonly string[] = [
+export const MASKED_WORDS: readonly string[] = [
   'fag', 'fags', 'kike', 'kikes', 'spic', 'spics', 'chink', 'chinks', 'gok', 'goks', 'wetback', 'tranny', 'trannies',
   'nigger', 'niggers', 'nigga', 'niggas', 'niggaz', 'retard', 'retards', 'retarded', 'kys', 'coon', 'coons', 'paki', 'pakis', 'raghead', 'towelhead', 'rape', 'raped', 'rapist', 'rapists',
 ]
@@ -149,7 +149,7 @@ export function normalizeForFilter(word: string): string {
 
 // Stems compared after the same collapsing of repeats ("faggot" becomes "fagot").
 const collapse = (s: string) => normalizeForFilter(s)
-const WHOLE_SET = new Set(WHOLE.map(collapse))
+const WHOLE_SET = new Set(MASKED_WORDS.map(collapse))
 const PART_LIST = [...new Set(PART.map(collapse))]
 
 function badWord(norm: string): boolean {
@@ -214,6 +214,38 @@ export function filterChat(text: string): string {
 /** True when the filter would change this text. */
 export function chatFiltered(text: string): boolean {
   return filterChat(text) !== text
+}
+
+const NAME_FORMAT = /\p{Cf}/gu
+const NAME_SEPARATORS = /[_./\\-]+/gu
+
+/**
+ * Normalise a player name for word-filter checks (#249): strips invisible/zero-width format
+ * characters, replaces separator punctuation (`_`, `-`, `.`, `/`, `\`) with spaces, and
+ * collapses whitespace so separator-joined WHOLE words are checked individually without
+ * changing ordinary chat filtering.
+ */
+export function cleanNameForFilter(name: string): string {
+  return name.replace(INVISIBLE, '').replace(NAME_FORMAT, '').replace(NAME_SEPARATORS, ' ').replace(MULTI_SPACE, ' ').trim()
+}
+
+/** True when a player name contains a filtered word, including separator- or invisible-char-obfuscated forms. */
+export function nameFiltered(name: string): boolean {
+  const normalized = cleanNameForFilter(name)
+  if (chatFiltered(normalized)) return true
+  const stripped = name.replace(INVISIBLE, '').replace(NAME_FORMAT, '').replace(MULTI_SPACE, ' ').trim()
+  return stripped !== normalized && chatFiltered(stripped)
+}
+
+/** Mask a stored player name (e.g. banish list or saved race winner) when it contains a filtered word. */
+export function filterName(name: string): string {
+  const normalized = cleanNameForFilter(name)
+  const maskedNorm = filterChat(normalized)
+  if (maskedNorm !== normalized) return maskedNorm
+  const stripped = name.replace(INVISIBLE, '').replace(NAME_FORMAT, '').replace(MULTI_SPACE, ' ').trim()
+  const maskedStripped = filterChat(stripped)
+  if (maskedStripped !== stripped) return maskedStripped
+  return name.replace(/\s+/gu, ' ')
 }
 
 /**
