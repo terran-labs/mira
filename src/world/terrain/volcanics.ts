@@ -683,7 +683,8 @@ export class Volcanics implements System {
         add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
         this.hasStillMesh = true
       }
-      for (const c of data.caves ?? []) {
+      const caves = data.caves ?? []
+      for (const c of caves) {
         if (c.poolRadius > 0 && aboveSea(c.surfaceY)) {
           // Spring cave pools sit inside the carved rock chamber; omitting `lip` keeps the
           // entire interior surface flat at `c.surfaceY` to match `springCavePoolSurfaceAt` (#629).
@@ -691,7 +692,14 @@ export class Volcanics implements System {
           this.hasStillMesh = true
         }
       }
+      for (const { source: p } of lava.rivers) {
+        if (!p || !aboveSea(p.surface)) continue
+        if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
+        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
+        this.hasStillMesh = true
+      }
       const waterAt = receivingWater(lava, seaLevel)
+      const blendAt = receivingWater(lava, seaLevel, true)
       const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, seaLevel)
       // The lake and inland pools above sea level alone: what a river's mouth is carried on over (confluenceLine).
       const bodyAt = receivingWater({
@@ -710,13 +718,13 @@ export class Volcanics implements System {
         const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
         // Seated: the mouth runs on over the water it reaches and thins away there, and the
         // lake is still water for an overflow river's head (it is only draped past it).
-        const rawLine = seated ? confluenceLine(pieces.points, waterAt, bodyAt) : pieces.points
+        const rawLine = seated ? confluenceLine(pieces.points, blendAt, bodyAt) : pieces.points
         const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
         if (riverLine.length < 2) continue
         const ribbon = buildRiverSurface(
           ground, riverLine, r.width + 1.5,
           (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
-          seated ? { seat: seatLevel(r, waterAt), minY: seaLevel } : { minY: seaLevel },
+          seated ? { seat: seatLevel(r, blendAt), minY: seaLevel } : { minY: seaLevel },
         )
         clearCascadeBed(ribbon)
         // Seated, a river is drawn after the still water it runs onto, every frame from every
@@ -750,11 +758,18 @@ export class Volcanics implements System {
       add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
       this.hasStillMesh = true
     }
-    for (const c of data.caves ?? []) {
+    const hotCaves = data.caves ?? []
+    for (const c of hotCaves) {
       if (c.poolRadius > 0 && aboveHotSea(c.surfaceY)) {
         add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing * 1.5), still, true, stillSpacing * 1.5)
         this.hasStillMesh = true
       }
+    }
+    for (const { source: p } of lava.rivers) {
+      if (!p || !aboveHotSea(p.surface)) continue
+      if (hotCaves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
+      add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
+      this.hasStillMesh = true
     }
     // Seated, a lava river lies on the bed physics floats things on (ProceduralTerrain
     // .waterRivers, one line for both): thick lava hugs the slope all the way down, where water
@@ -762,11 +777,16 @@ export class Volcanics implements System {
     // cells are carved down to the lowest point of the channel crossing them, and tens of
     // metres above the bowl of the pool it ends in.
     const lines = seated ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
-    const stillAt = receivingWater(lava, data.settings.dry ? -Infinity : this.builtSea)
+    const stillAt = receivingWater(lava, data.settings.dry ? -Infinity : this.builtSea, true)
     // The banks' field: every river as it is drawn, and the lake and pools.
     const strips: BankStrip[] = []
     const discs: BankDisc[] = lava.pools.map(p => ({ x: p.x, z: p.z, radius: p.radius, surface: p.surface }))
     if (lava.lake) discs.push({ x: lava.lake.x, z: lava.lake.z, radius: lava.lake.radius, surface: lava.lake.surface })
+    for (const { source: p } of lava.rivers) {
+      if (!p || !aboveHotSea(p.surface)) continue
+      if (hotCaves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
+      discs.push({ x: p.x, z: p.z, radius: p.radius, surface: p.surface })
+    }
     for (const [ri, r] of lava.rivers.entries()) {
       if (r.points.length < 2) continue
       if (lines) {

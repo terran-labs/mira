@@ -1061,6 +1061,13 @@ export class ProceduralTerrain implements Terrain {
       if (b.maxX + pad > maxX) maxX = b.maxX + pad
       if (b.minZ - pad < minZ) minZ = b.minZ - pad
       if (b.maxZ + pad > maxZ) maxZ = b.maxZ + pad
+      const source = r.source
+      if (source) {
+        if (source.x - source.radius < minX) minX = source.x - source.radius
+        if (source.x + source.radius > maxX) maxX = source.x + source.radius
+        if (source.z - source.radius < minZ) minZ = source.z - source.radius
+        if (source.z + source.radius > maxZ) maxZ = source.z + source.radius
+      }
     }
     const caves = this.data.caves ?? []
     for (let i = 0; i < caves.length; i++) {

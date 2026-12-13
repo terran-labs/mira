@@ -7,6 +7,7 @@ import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { FORD_DEPTH } from '../../src/world/terrain/roads'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 
 const settings = defaultTerrainSettings()
 const SEEDS = [1, 2, 3, 4, 5, 99, 777, 12345]
@@ -51,11 +52,19 @@ describe('lava and vents', () => {
         // Every river rises on the volcano: below the rim road, or below a wrap of the spiral road.
         expect(Math.hypot(pts[0].x - v.x, pts[0].z - v.z)).toBeLessThan(v.radius * (1 + v.gentleStretch))
         for (let i = 1; i < pts.length; i++) expect(pts[i].y).toBeLessThanOrEqual(pts[i - 1].y)
-        for (const p of pts) {
+        const cave = r.source ? d.caves?.find(c => c.poolX === r.source!.x && c.poolZ === r.source!.z) : undefined
+        for (const [i, p] of pts.entries()) {
           // The lava sits in the ground: the channel bed is below the lava surface.
           expect(s.heightAt(p.x, p.z)).toBeLessThan(p.y)
+          // Connected headwater basins (#569) and interior cave pools (#629) clear the drivable road
+          // (cave pools clear ROAD_FLAT_HALF + 2 m inside the rock chamber; open sources clear the shoulder).
+          const clearance = r.source && i < 2 && p.y === r.source.surface
+            ? cave
+              ? (i === 0 ? ROAD_FLAT_HALF + 1.5 + r.source.radius : ROAD_FLAT_HALF + ROAD_SHOULDER)
+              : ROAD_FLAT_HALF + ROAD_SHOULDER + (i === 0 ? r.source.radius : r.width * 0.5)
+            : ROAD_CLEARANCE
           for (const road of d.roads) {
-            expect(distanceToPolyline(road.points, road.closed, p.x, p.z)).toBeGreaterThan(ROAD_CLEARANCE - 0.01)
+            expect(distanceToPolyline(road.points, road.closed, p.x, p.z), `seed ${seed}, point ${i}, ${road.kind}`).toBeGreaterThan(clearance - 0.01)
           }
         }
         const end = pts[pts.length - 1]
@@ -198,6 +207,8 @@ describe('lava and vents', () => {
       if (lake && (x - lake.x) ** 2 + (z - lake.z) ** 2 < lake.radius ** 2 && lake.surface > y) y = lake.surface
       for (const p of d.lava.pools) if ((x - p.x) ** 2 + (z - p.z) ** 2 < p.radius ** 2 && p.surface > y) y = p.surface
       for (const r of d.lava.rivers) {
+        const source = r.source
+        if (source && (x - source.x) ** 2 + (z - source.z) ** 2 < source.radius ** 2 && source.surface > y) y = source.surface
         const w = r.width * 0.5, w2 = w * w
         for (let i = 0; i + 1 < r.points.length; i++) {
           const a = r.points[i], c = r.points[i + 1]
@@ -235,6 +246,10 @@ describe('lava and vents', () => {
         const lake = d.lava.lake
         if (lake && (x - lake.x) ** 2 + (z - lake.z) ** 2 < lake.radius ** 2 && lake.surface > best) { fx = 0; fz = 0 }
         for (const p of d.lava.pools) if ((x - p.x) ** 2 + (z - p.z) ** 2 < p.radius ** 2 && p.surface > best) { fx = 0; fz = 0 }
+        for (const r of d.lava.rivers) {
+          const s = r.source
+          if (s && (x - s.x) ** 2 + (z - s.z) ** 2 < s.radius ** 2 && s.surface > best) { fx = 0; fz = 0 }
+        }
       }
       return { x: fx, z: fz }
     }

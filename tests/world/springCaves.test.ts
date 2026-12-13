@@ -45,7 +45,7 @@ describe('mountain spring caves (#132)', () => {
         expect(c.depthFront).toBeGreaterThan(2.0)
         expect(c.clearRadius).toBeGreaterThan(c.halfWidth)
         // Must sit at a non-overflow river source.
-        const matchingRiver = a.lava.rivers.find((r) => !r.overflow && Math.hypot(r.points[0].x - c.x, r.points[0].z - c.z) < 0.01)
+        const matchingRiver = a.lava.rivers.find((r) => !r.overflow && r.source?.x === c.poolX && r.source.z === c.poolZ)
         expect(matchingRiver).toBeTruthy()
       }
     }
