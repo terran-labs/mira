@@ -67,7 +67,80 @@ type N = any
 
 const TWO_PI = Math.PI * 2
 const INV_TWO_PI = 1 / TWO_PI
-const STATE_FLOATS = 34
+export const SKY_VIEW_STATE_FLOATS = 43
+
+/** Snapshot the live sky inputs that affect the 192x108 Sky-View LUT into `out` (length SKY_VIEW_STATE_FLOATS). */
+export function captureSkyViewState(
+  out: Float64Array,
+  sd: { x: number; y: number; z: number },
+  mieG: number,
+  gt: { x: number; y: number; z: number },
+  dt: { x: number; y: number; z: number },
+): void {
+  const gradeH = terminatorLive.on > 0 ? terminatorLive.skyGradeHeight : sd.y
+  const d = atmoLive.dust
+  out[0] = atmoLive.radius
+  out[1] = atmoLive.height
+  out[2] = atmoLive.altitude
+  out[3] = atmoLive.steps
+  out[4] = atmoLive.sunScale * atmoLive.glow
+  out[5] = atmoLive.planetAir
+  out[6] = atmoLive.groundRadius
+  out[7] = atmoLive.local
+  out[8] = atmoLive.tauR[0]
+  out[9] = atmoLive.tauR[1]
+  out[10] = atmoLive.tauR[2]
+  out[11] = atmoLive.tauM[0]
+  out[12] = atmoLive.tauM[1]
+  out[13] = atmoLive.tauM[2]
+  out[14] = sd.x
+  out[15] = sd.y
+  out[16] = sd.z
+  out[17] = mieG
+  out[18] = gt.x
+  out[19] = gt.y
+  out[20] = gt.z
+  out[21] = dt.x
+  out[22] = dt.y
+  out[23] = dt.z
+  out[24] = gradeH
+  out[25] = getAtmoLutVersion()
+  out[26] = d.on
+  out[27] = d.on > 0 ? d.broad[0] + d.forward[0] + d.ext[0] : 0
+  out[28] = d.on > 0 ? d.broad[1] + d.forward[1] + d.ext[1] : 0
+  out[29] = d.on > 0 ? d.broad[2] + d.forward[2] + d.ext[2] : 0
+  out[30] = d.on > 0 ? d.broadG : 0
+  out[31] = d.on > 0 ? d.forwardG : 0
+  out[32] = atmoLive.sunPath
+  out[33] = atmoLive.sunPathPin
+  out[34] = atmoLive.nightGlow[0]
+  out[35] = atmoLive.nightGlow[1]
+  out[36] = atmoLive.nightGlow[2]
+  out[37] = atmoLive.planetshine[0]
+  out[38] = atmoLive.planetshine[1]
+  out[39] = atmoLive.planetshine[2]
+  const psOn = out[37] + out[38] + out[39] > 0
+  out[40] = psOn ? atmoLive.planetshineDir[0] : 0
+  out[41] = psOn ? atmoLive.planetshineDir[1] : 0
+  out[42] = psOn ? atmoLive.planetshineDir[2] : 0
+}
+
+/** True when `s` is within sub-texel tolerance of `prev` so the cached Sky-View LUT can be reused. */
+export function skyViewStateMatches(s: Float64Array, prev: Float64Array): boolean {
+  for (let i = 0; i < SKY_VIEW_STATE_FLOATS; i++) {
+    if (s[i] === prev[i]) continue
+    const diff = Math.abs(s[i] - prev[i])
+    // Sub-texel continuous driving drift: 0.5 m (or 0.5%) altitude change is <0.07% of atmosphere height,
+    // 0.002 sun/planetshine-dir change is ~0.11 deg (1/16th of a 192-wide azimuth texel), and 0.15% scale/tint
+    // delta is below display perception. Immediate re-render still fires on slider drags, time jumps, or climbs.
+    if ((i === 2 || i === 6) && diff <= Math.max(0.5, Math.abs(prev[i]) * 0.005)) continue
+    if (i === 4 && diff <= Math.max(1e-4, Math.abs(prev[4]) * 0.0015)) continue
+    if ((i === 14 || i === 15 || i === 16 || i === 24 || (i >= 40 && i <= 42)) && diff <= 0.002) continue
+    if (i >= 18 && i <= 23 && diff <= 0.0015) continue
+    return false
+  }
+  return true
+}
 
 let _rendererState: unknown
 
@@ -78,7 +151,7 @@ export interface SkyViewLutInputs {
   readonly glowTint: N
   readonly duskTint: N
   readonly sunTerms: N
-  readonly gradePlanetarySky: (ray: AtmoRayVars, grade: N, glowTint: N, duskTint: N) => N
+  readonly gradePlanetarySky: (ray: AtmoRayVars, grade: N, glowTint: N, duskTint: N, viewDir?: N) => N
 }
 
 export class SkyViewLut {
@@ -94,8 +167,8 @@ export class SkyViewLut {
   private lastHorizonRg = NaN
   private readonly horizonDecodeU: N
   private readonly horizonEncodeU: N
-  private readonly lastState = new Float64Array(STATE_FLOATS)
-  private readonly curState = new Float64Array(STATE_FLOATS)
+  private readonly lastState = new Float64Array(SKY_VIEW_STATE_FLOATS)
+  private readonly curState = new Float64Array(SKY_VIEW_STATE_FLOATS)
   private valid = false
   private disposed = false
   readonly stats = { renders: 0, skips: 0 }
@@ -174,7 +247,7 @@ export class SkyViewLut {
         ground: float(0.0).toVar(),
       }
       atmoMarchNode(direction, sunDir, gU, ray, cosTheta, mieParams, false)
-      const graded = inputs.gradePlanetarySky(ray, sunTerms.x, glowTint, duskTint)
+      const graded = inputs.gradePlanetarySky(ray, sunTerms.x, glowTint, duskTint, direction)
       return vec4(graded, ray.column)
     })()
 
@@ -208,66 +281,11 @@ export class SkyViewLut {
     if (this.disposed || atmoLive.on < 0.5) return
 
     const s = this.curState
-    const sd = this.inputs.sunDirection.value
-    const gt = this.inputs.glowTint.value
-    const dt = this.inputs.duskTint.value
-    const gradeH = terminatorLive.on > 0 ? terminatorLive.skyGradeHeight : sd.y
-    const d = atmoLive.dust
-    s[0] = atmoLive.radius
-    s[1] = atmoLive.height
-    s[2] = atmoLive.altitude
-    s[3] = atmoLive.steps
-    s[4] = atmoLive.sunScale * atmoLive.glow
-    s[5] = atmoLive.planetAir
-    s[6] = atmoLive.groundRadius
-    s[7] = atmoLive.local
-    s[8] = atmoLive.tauR[0]
-    s[9] = atmoLive.tauR[1]
-    s[10] = atmoLive.tauR[2]
-    s[11] = atmoLive.tauM[0]
-    s[12] = atmoLive.tauM[1]
-    s[13] = atmoLive.tauM[2]
-    s[14] = sd.x
-    s[15] = sd.y
-    s[16] = sd.z
-    s[17] = this.inputs.mieDirectionalG.value
-    s[18] = gt.x
-    s[19] = gt.y
-    s[20] = gt.z
-    s[21] = dt.x
-    s[22] = dt.y
-    s[23] = dt.z
-    s[24] = gradeH
-    s[25] = getAtmoLutVersion()
-    s[26] = d.on
-    s[27] = d.on > 0 ? d.broad[0] + d.forward[0] + d.ext[0] : 0
-    s[28] = d.on > 0 ? d.broad[1] + d.forward[1] + d.ext[1] : 0
-    s[29] = d.on > 0 ? d.broad[2] + d.forward[2] + d.ext[2] : 0
-    s[30] = d.on > 0 ? d.broadG : 0
-    s[31] = d.on > 0 ? d.forwardG : 0
-    s[32] = atmoLive.sunPath
-    s[33] = atmoLive.sunPathPin
+    captureSkyViewState(s, this.inputs.sunDirection.value, this.inputs.mieDirectionalG.value, this.inputs.glowTint.value, this.inputs.duskTint.value)
 
-    if (this.valid) {
-      let same = true
-      const prev = this.lastState
-      for (let i = 0; i < STATE_FLOATS; i++) {
-        if (s[i] === prev[i]) continue
-        const diff = Math.abs(s[i] - prev[i])
-        // Sub-texel continuous driving drift: 0.5 m (or 0.5%) altitude change is <0.07% of atmosphere height,
-        // 0.002 sun-dir change is ~0.11 deg (1/16th of a 192-wide azimuth texel), and 0.15% scale/tint delta
-        // is below display perception. Immediate re-render still fires on time-of-day jumps or rapid climbs.
-        if ((i === 2 || i === 6) && diff <= Math.max(0.5, Math.abs(prev[i]) * 0.005)) continue
-        if (i === 4 && diff <= Math.max(1e-4, Math.abs(prev[4]) * 0.0015)) continue
-        if ((i === 14 || i === 15 || i === 16 || i === 24) && diff <= 0.002) continue
-        if (i >= 18 && i <= 23 && diff <= 0.0015) continue
-        same = false
-        break
-      }
-      if (same) {
-        this.stats.skips++
-        return
-      }
+    if (this.valid && skyViewStateMatches(s, this.lastState)) {
+      this.stats.skips++
+      return
     }
 
     const prevMrt = renderer.getMRT()

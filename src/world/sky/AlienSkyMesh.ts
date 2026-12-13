@@ -42,7 +42,7 @@ import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { AURORA_MIN_LEVEL, auroraLight, createAuroraUniforms, skyAuroraStyle } from './aurora'
-import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER, atmoLive } from './planetaryAtmo'
+import { ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_DEEP_PALE, ATMO_DUSK_COLUMN, ATMO_DUSK_WARMTH, ATMO_POWER, NIGHT_GLOW_SUN_SUPPRESS, atmoLive } from './planetaryAtmo'
 import { MARS_WISP, marsWispAlpha, marsWispPatch, MARS_GLOW_CLEAR_INNER, MARS_GLOW_CLEAR_OUTER, MARS_WISP_MAX_GAIN, MARS_WISP_OPACITY, MARS_WISP_SUN_INNER, MARS_WISP_SUN_OUTER, SUN_DISC_COS } from './marsSky'
 import { MARS_WIND } from '../terrain/marsRegolith'
 import { earthshineNode, iceHaloNode, lunarAureoleNode, twilightSkyNode } from './atmoOptics'
@@ -1294,21 +1294,25 @@ export class AlienSkyMesh extends Mesh {
         // ring sits within a few degrees of one heading, so the view direction alone left it uniform. The
         // camera is straight above the centre in the sky's frame (the view LUT's model), so the grazing
         // point's up is the part of +y square to the ray.
+        let dayCut: N = float(1)
         let towardDusk: N = float(1)
         if (viewDir) {
           const across = vec3(0.0, 1.0, 0.0).sub(viewDir.mul(viewDir.y)).toVar() as N
           const limbUp = across.div(max(length(across), 1e-4))
           // Full just past the terminator, a quarter opposite the sun, and nothing on the sunlit limb, where
           // the day halo is the light (at 8ff18947b the glow tinted the day halo green at the beta default).
+          // Ascending smoothstep bounds keep WGSL and GLSL strictly well defined across every GPU.
           const sunUp = dot(limbUp, this.sunDirection as N).toVar() as N
-          towardDusk = smoothstep(-0.7, 0.0, sunUp).mul(0.75).add(0.25).mul(smoothstep(0.35, 0.0, sunUp))
+          dayCut = float(1).sub(smoothstep(0.0, 0.35, sunUp)).toVar()
+          towardDusk = smoothstep(-0.7, 0.0, sunUp).mul(0.75).add(0.25).mul(dayCut)
         }
-        const glow = nightGlowU.mul(towardDusk).add(planetshineU.mul(lean)).toVar()
+        const glow = nightGlowU.mul(towardDusk).add(planetshineU.mul(lean).mul(dayCut)).toVar()
         const litLum = dot(lit, vec3(0.2126, 0.7152, 0.0722))
-        const glowLum = dot(glow, vec3(0.2126, 0.7152, 0.0722)).max(1e-6)
-        // Nothing where the day's own light in the air is as bright as the glow or brighter, so the
-        // sunlit halo keeps its hue (at 8ff18947b a ratio of 3 left it tinted green).
-        lit.addAssign(glow.mul(shape).mul(float(1).sub(smoothstep(glowLum.mul(0.25), glowLum, litLum))))
+        // Suppress against a fixed share of the sky's sunlit scale (independent of sky.nightGlow and
+        // towardDusk) so the night limb stays linear in the slider and never drops out opposite the sun,
+        // while handing over monotonically to the sunlit blue halo with zero sunlit tint (#607).
+        const dayRef = atmoU.light.x.mul(NIGHT_GLOW_SUN_SUPPRESS).max(1e-5)
+        lit.addAssign(glow.mul(shape).mul(float(1).sub(smoothstep(dayRef.mul(0.25), dayRef, litLum))))
       })
       const base = lit.add(ray.through.mul(0.1 * SKY_SCALE).add(vec3(...SKY_FLOOR)).mul(airLocal))
       return lowSunGraded(base, gradeIn, glowTintIn)
