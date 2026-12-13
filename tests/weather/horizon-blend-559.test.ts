@@ -14,10 +14,12 @@ import { aerialLive, aerialPerspective } from '../../src/world/sky/aerialPerspec
 import { hazeDepth, hazeNow } from '../../src/world/weather/fog'
 import {
   HORIZON_BALANCED_A,
+  TERRAIN_VEIL_RAYLEIGH_REF,
   WATER_HAZE_NEAR_SHIPPED,
   evalHorizonAerialVeil,
   horizonBlendState,
   horizonBlendWeight,
+  terrainVeilScale,
 } from '../../src/world/weather/horizonBlend'
 
 afterEach(() => {
@@ -96,5 +98,25 @@ describe('Balanced horizon blending (#559)', () => {
       expect(v).toBeLessThanOrEqual(last)
       last = v
     }
+  })
+
+  it('scales Balanced A terrain veil by aerialRayleigh so restrained worlds like Obsidian avoid purple washout (#666)', () => {
+    expect(terrainVeilScale(TERRAIN_VEIL_RAYLEIGH_REF)).toBe(1)
+    expect(terrainVeilScale(0.14)).toBeCloseTo(0.28, 6)
+    expect(terrainVeilScale(0)).toBe(0)
+
+    applyPlanet('desert', 1042, { source: 'preset' })
+    const desertState = horizonBlendState(1)
+    expect(desertState.terrainAerialDensity).toBeCloseTo(HORIZON_BALANCED_A.terrainAerialDensity, 10)
+    expect(desertState.terrainAerialCap).toBeCloseTo(HORIZON_BALANCED_A.terrainAerialCap, 10)
+
+    applyPlanet('obsidian', 17, { source: 'preset' })
+    const obsidianState = horizonBlendState(1)
+    expect(obsidianState.terrainAerialDensity).toBeCloseTo(HORIZON_BALANCED_A.terrainAerialDensity * 0.28, 10)
+    expect(obsidianState.terrainAerialCap).toBeCloseTo(HORIZON_BALANCED_A.terrainAerialCap * 0.28, 10)
+    const obsFar = evalHorizonAerialVeil(950, 250, 0, 1)
+    const desFar = evalHorizonAerialVeil(950, 250, 0, 1, 0, TERRAIN_VEIL_RAYLEIGH_REF)
+    expect(obsFar.veil).toBeLessThan(desFar.veil * 0.45)
+    expect(obsFar.veil).toBeLessThanOrEqual(obsidianState.terrainAerialCap)
   })
 })

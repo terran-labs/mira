@@ -34,6 +34,24 @@ describe('height fog', () => {
       updateFogLighting(0)
     }
   })
+
+  it('preserves dark-smoke night tint luminance on Obsidian without changing bright-tint worlds (#666)', () => {
+    try {
+      applyPlanet('alpine', 1, { source: 'preset' })
+      updateFogLighting(1)
+      const alpineMax = Math.max(fogLighting.scatter.x, fogLighting.scatter.y, fogLighting.scatter.z)
+      expect(alpineMax).toBeCloseTo(0.024, 6)
+
+      applyPlanet('obsidian', 1, { source: 'preset' })
+      updateFogLighting(1)
+      const obsMax = Math.max(fogLighting.scatter.x, fogLighting.scatter.y, fogLighting.scatter.z)
+      // Obsidian's dark slate-indigo smoke tint (max 0.48) stays restrained instead of re-normalizing to 1.0.
+      expect(obsMax).toBeCloseTo(0.024 * 0.48, 6)
+      expect(obsMax).toBeLessThan(alpineMax * 0.6)
+    } finally {
+      updateFogLighting(0)
+    }
+  })
   it('is thick at sea level and thin at the summit', () => {
     const h = { density: 0.0009, height: 90, sea: 0 }
     const low = hazeDepth(h, new Vector3(0, 2, 0), new Vector3(1000, 2, 0))
