@@ -156,6 +156,118 @@ describe('seabed colliders (issue #145)', () => {
     applyPlanet('volcanic', 1)
   })
 
+  it('streams benthic colliders around the player on demand, prunes distant hulls, wraps seams, and re-syncs chimney toggles (#151, #445)', () => {
+    // 1. Archipelago seed 17: 0 colliders at boot vs > 1,000 eager specs.
+    applyPlanet('archipelago', 17)
+    const data = sharedTerrain(17, currentTerrainSettings())
+    const layout = buildBenthicLayout(data, 0, 1)
+    expect(layout.colliders.length).toBeGreaterThan(500)
+    // Eager mode creates multiple convex hulls per formation (> 1,000 Rapier colliders).
+    const eagerHulls = layout.colliders.reduce((sum, c) => sum + buildReefShape(c.kind, layout.shapeSeed, layout.look).hulls.length, 0)
+    expect(eagerHulls).toBeGreaterThan(1000)
+
+    const world = createWorld(9.81)
+    const reef = new BenthicReef(new THREE.Scene(), world, new HeightSampler(data), undefined, true)
+    const getHeld = () => (reef as unknown as { colliders: (Held & { x: number; z: number; wx: number; wz: number })[] }).colliders
+    try {
+      expect(getHeld()).toHaveLength(0)
+      expect(world.colliders.len()).toBe(0)
+
+      // 2. Sync near a coralArch and a rockSpire: exact colliders stream in, total live colliders stay < 250.
+      const arch = layout.colliders.find(c => c.kind === BENTHIC_KIND.coralArch)!
+      const spire = layout.colliders.find(c => c.kind === BENTHIC_KIND.rockSpire)!
+      expect(arch).toBeDefined()
+      expect(spire).toBeDefined()
+
+      reef.syncColliders(arch.x, arch.z)
+      world.step()
+      const archLive = getHeld()
+      expect(archLive.length).toBeGreaterThan(0)
+      expect(archLive.length).toBeLessThan(250)
+      const archShape = buildReefShape(BENTHIC_KIND.coralArch, layout.shapeSeed, layout.look)
+      const archHeld = archLive.filter(h => h.x === arch.x && h.z === arch.z)
+      expect(archHeld).toHaveLength(archShape.hulls.length)
+      const archOwn = (col: RAPIER.Collider) => archHeld.some(h => h.collider.handle === col.handle)
+      expect(covered(world, archShape, arch, archOwn)).toBeGreaterThan(0.85)
+      // Open way through the coral arch remains clear.
+      expect(world.castRay(new RAPIER.Ray(toWorld(arch, 0, 2, -7), turn(arch, 0, 0, 1)), 14 * arch.girth, true, undefined, undefined, undefined, undefined, archOwn)).toBeNull()
+
+      // Move > 200 m away: old arch colliders are pruned and invalidated.
+      reef.syncColliders(arch.x + 260, arch.z)
+      expect(archHeld.every(h => !h.collider.isValid())).toBe(true)
+
+      // Sync near rockSpire: solid exterior coverage > 0.85 and bounded total count.
+      reef.syncColliders(spire.x, spire.z)
+      world.step()
+      const spireLive = getHeld()
+      expect(spireLive.length).toBeGreaterThan(0)
+      expect(spireLive.length).toBeLessThan(250)
+      const spireShape = buildReefShape(BENTHIC_KIND.rockSpire, layout.shapeSeed, layout.look)
+      const spireHeld = spireLive.filter(h => h.x === spire.x && h.z === spire.z)
+      expect(spireHeld).toHaveLength(spireShape.hulls.length)
+      const spireOwn = (col: RAPIER.Collider) => spireHeld.some(h => h.collider.handle === col.handle)
+      expect(covered(world, spireShape, spire, spireOwn)).toBeGreaterThan(0.85)
+
+      // 3. Toroidal seam wrap: pick a formation within 90 m of the -halfSize X edge and approach from +halfSize.
+      const half = data.size * 0.5
+      const seamCol = layout.colliders.find(c => c.x < -half + 90) ?? layout.colliders.find(c => c.x > half - 90)!
+      expect(seamCol).toBeDefined()
+      const pxAcross = seamCol.x < 0 ? half - 10 : -half + 10
+      reef.syncColliders(pxAcross, seamCol.z)
+      const seamHeld = getHeld().filter(h => h.x === seamCol.x && h.z === seamCol.z)
+      expect(seamHeld.length).toBeGreaterThan(0)
+      const expectedWx = seamCol.x < 0 ? seamCol.x + data.size : seamCol.x - data.size
+      expect(seamHeld[0].wx).toBeCloseTo(expectedWx, 5)
+      expect(seamHeld[0].collider.translation().x).toBeCloseTo(expectedWx, 3)
+
+      // 4. dispose() removes every active streamed collider cleanly.
+      const beforeDispose = [...getHeld()]
+      expect(beforeDispose.length).toBeGreaterThan(0)
+      reef.dispose()
+      expect(beforeDispose.every(h => !h.collider.isValid())).toBe(true)
+      expect(world.colliders.len()).toBe(0)
+    } finally {
+      if (world.colliders.len() > 0) reef.dispose()
+      world.free()
+    }
+
+    // 5. waterChimneyContact toggle 0 -> 1 in update() immediately re-materializes the streamed Alpine chimney shell.
+    const prevChimney = waterChimneyContact.value
+    applyPlanet('alpine', 373048)
+    const alpineData = sharedTerrain(373048, currentTerrainSettings())
+    const alpineWorld = createWorld(9.81)
+    waterChimneyContact.value = 0
+    const alpineReef = new BenthicReef(new THREE.Scene(), alpineWorld, new HeightSampler(alpineData), undefined, true)
+    const nearChimney = (p: { x: number; z: number }): boolean => Math.hypot(p.x - 781.9, p.z + 195.8) < 2
+    const heldAlpine = () => (alpineReef as unknown as { colliders: (Held & { x: number; z: number })[] }).colliders.filter(nearChimney)
+    try {
+      expect(alpineWorld.colliders.len()).toBe(0)
+      alpineReef.syncColliders(781.9, -195.8)
+      expect(heldAlpine()).toHaveLength(0)
+
+      waterChimneyContact.value = 1
+      alpineReef.update()
+      alpineWorld.step()
+      const alpineLayout = buildBenthicLayout(alpineData, 0, 1)
+      const c = alpineLayout.colliders.find(item => item.kind === BENTHIC_KIND.hydroChimney && nearChimney(item))!
+      const active = heldAlpine()
+      expect(active).toHaveLength(1)
+      const own = (col: RAPIER.Collider): boolean => col.handle === active[0].collider.handle
+      const shape = buildReefShape(c.kind, alpineLayout.shapeSeed, alpineLayout.look)
+      expect(covered(alpineWorld, shape, c, own)).toBeGreaterThan(0.95)
+      const ray = new RAPIER.Ray(toWorld(c, 0, shape.top + 1, 0), { x: 0, y: -1, z: 0 })
+      const hit = alpineWorld.castRay(ray, (shape.top + 1) * c.scale, true, undefined, undefined, undefined, undefined, own)
+      expect(hit).not.toBeNull()
+      expect(hit!.timeOfImpact).toBeGreaterThan(1.25 * c.scale)
+    } finally {
+      alpineReef.dispose()
+      expect(alpineWorld.colliders.len()).toBe(0)
+      alpineWorld.free()
+      waterChimneyContact.value = prevChimney
+      applyPlanet('volcanic', 1)
+    }
+  })
+
   it('makes every sunken structure solid where it is drawn, and leaves the starship tunnel, alien gate and nave open', () => {
     // Bugs this catches: a wreck with no collision, colliders left behind when the world
     // changes, and a drive-through design that cannot be driven through.

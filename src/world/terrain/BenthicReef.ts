@@ -37,7 +37,7 @@ import { CRYSTAL, crystalGlow, crystalOpacityNode, mineralGlow, polypGlow, wakeF
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
-import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldReefLayout, type BenthicLayout } from './benthic'
+import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldReefLayout, type BenthicCollider, type BenthicLayout } from './benthic'
 import { BED, REEF_KIND, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
 import { chassisGap } from './sceneryContact'
 import { shaftContact, type ShaftForce } from './seaShaft'
@@ -48,6 +48,21 @@ import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { defineParam } from '../../../shared/params'
 
 const PATCHES = 8
+/** Spatial-bucket collider streaming radii around player (px, pz), matching Trees/SeabedLife (#151, #445). */
+const STREAM_ACTIVATE_R = 120
+const STREAM_ACTIVATE_R_SQ = STREAM_ACTIVATE_R * STREAM_ACTIVATE_R
+const STREAM_PRUNE_R = 145
+const STREAM_PRUNE_R_SQ = STREAM_PRUNE_R * STREAM_PRUNE_R
+const STREAM_SYNC_STEP = 12
+
+interface HeldCollider {
+  collider: RAPIER.Collider
+  x: number
+  y: number
+  z: number
+  wx: number
+  wz: number
+}
 /** The families the reef draws. */
 type DrawnFamily = Exclude<ReefFamily, 'fungal'>
 /** What a patch is drawn in: a family's material, or the translucent crystal's (#314). */
@@ -703,9 +718,15 @@ export class BenthicReef implements System {
   private lastCullMargin = NaN
   private cullDirty = true
   private readonly unregisterPrePassSkip: () => void
-  private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number }[] = []
+  private colliders: HeldCollider[] = []
+  private colliderSpecs: readonly BenthicCollider[] = []
+  private colliderBuckets: (number[] | undefined)[] = []
+  private activeStreamed = new Map<number, HeldCollider[]>()
+  private scaledBuf = new Float32Array(256)
   private syncX = NaN
   private syncZ = NaN
+  private lastSyncX = NaN
+  private lastSyncZ = NaN
   private built = false
   private builtSea = NaN
   private builtSeaKind = -1
@@ -721,6 +742,7 @@ export class BenthicReef implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
+    private readonly streamColliders = false,
   ) {
     this.group.name = 'benthic-reef'
     this.group.matrixAutoUpdate = false
@@ -849,11 +871,42 @@ export class BenthicReef implements System {
       if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     }
     this.colliders = []
+    this.activeStreamed.clear()
+    this.colliderSpecs = []
+    this.colliderBuckets = []
     this.layout = null
-    this.syncX = NaN
-    this.syncZ = NaN
+    this.syncX = this.streamColliders ? Infinity : NaN
+    this.syncZ = this.streamColliders ? Infinity : NaN
     this.cullDirty = true
     this.count = 0
+  }
+
+  /** Instantiate Rapier convex hull or chimney shell collider(s) for one BenthicCollider spec at (wx, wz). */
+  private createSpecColliders(c: BenthicCollider, wx: number, wz: number, out: HeldCollider[]): void {
+    const half = c.yaw / 2
+    const rotation = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
+    const shape = this.shapeFor(c.kind)
+    const shell = this.chimneyContact ? shape.chimneyContact : undefined
+    const hulls = shell ? [shell.vertices] : shape.hulls
+    for (const hull of hulls) {
+      const len = hull.length
+      if (len > this.scaledBuf.length) this.scaledBuf = new Float32Array(len)
+      for (let k = 0; k < len; k += 3) {
+        this.scaledBuf[k] = hull[k] * c.girth
+        this.scaledBuf[k + 1] = hull[k + 1] * c.scale
+        this.scaledBuf[k + 2] = hull[k + 2] * c.girth
+      }
+      const vertices = this.scaledBuf.subarray(0, len)
+      const desc = shell
+        ? RAPIER.ColliderDesc.trimesh(vertices, shell.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+        : RAPIER.ColliderDesc.convexHull(vertices)
+      if (!desc) continue
+      desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+        .setFriction(0.6)
+        .setRotation(rotation)
+        .setTranslation(wx, c.y, wz)
+      out.push({ collider: this.world.createCollider(desc), x: c.x, y: c.y, z: c.z, wx, wz })
+    }
   }
 
   /**
@@ -1007,32 +1060,28 @@ export class BenthicReef implements System {
 
     // Solid formations share the draw transform. Chimney walls use a shell so their
     // mouths and gaps remain open. Other formations keep their separate convex wraps.
-    let scaledBuf = new Float32Array(256)
-    for (const c of layout.colliders) {
-      const half = c.yaw / 2
-      const rotation = { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }
-      const shape = this.shapeFor(c.kind)
-      const shell = this.chimneyContact ? shape.chimneyContact : undefined
-      const hulls = shell ? [shell.vertices] : shape.hulls
-      for (const hull of hulls) {
-        const len = hull.length
-        if (len > scaledBuf.length) scaledBuf = new Float32Array(len)
-        for (let k = 0; k < len; k += 3) {
-          scaledBuf[k] = hull[k] * c.girth
-          scaledBuf[k + 1] = hull[k + 1] * c.scale
-          scaledBuf[k + 2] = hull[k + 2] * c.girth
-        }
-        const vertices = scaledBuf.subarray(0, len)
-        const desc = shell
-          ? RAPIER.ColliderDesc.trimesh(vertices, shell.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
-          : RAPIER.ColliderDesc.convexHull(vertices)
-        if (!desc) continue
-        desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-          .setFriction(0.6)
-          .setRotation(rotation)
-          .setTranslation(c.x, c.y, c.z)
-        this.colliders.push({ collider: this.world.createCollider(desc), x: c.x, y: c.y, z: c.z, wx: c.x, wz: c.z })
-      }
+    // Index specs into PATCHES x PATCHES toroidal buckets; when streamColliders is enabled,
+    // colliders are materialized strictly within STREAM_ACTIVATE_R of the player instead of
+    // bloating boot CPU and the 60 Hz broadphase BVH with 4,000+ distant seabed hulls (#151, #445).
+    this.colliderSpecs = layout.colliders
+    const colBuckets: (number[] | undefined)[] = new Array(PATCHES * PATCHES)
+    for (let i = 0; i < layout.colliders.length; i++) {
+      const c = layout.colliders[i]
+      const bx = ((Math.floor((c.x + half) / cell) % PATCHES) + PATCHES) % PATCHES
+      const bz = ((Math.floor((c.z + half) / cell) % PATCHES) + PATCHES) % PATCHES
+      const bi = bz * PATCHES + bx
+      let bucket = colBuckets[bi]
+      if (!bucket) colBuckets[bi] = bucket = []
+      bucket.push(i)
+    }
+    this.colliderBuckets = colBuckets
+    if (!this.streamColliders) {
+      for (const c of layout.colliders) this.createSpecColliders(c, c.x, c.z, this.colliders)
+    } else {
+      this.activeStreamed.clear()
+      this.colliders.length = 0
+      this.syncX = Infinity
+      this.syncZ = Infinity
     }
     this.applyQuality(qLevel)
     markStaticCurveTree(this.group)
@@ -1078,25 +1127,100 @@ export class BenthicReef implements System {
     return this.precompileMeshes()
   }
 
-  /** Keep each collider on the tile image nearest the player (`keepSeam()`). */
+  /** Keep each collider on the tile image nearest the player (`keepSeam()`), streaming nearby specs when enabled. */
   syncColliders(px: number, pz: number): void {
-    // An image changes only for a formation half a world away, so a few metres of travel
-    // between checks leaves nothing near the player stale.
-    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
+    if (!this.streamColliders) {
+      // An image changes only for a formation half a world away, so a few metres of travel
+      // between checks leaves nothing near the player stale.
+      if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
+      this.syncX = px
+      this.syncZ = pz
+      for (let i = 0; i < this.colliders.length; i++) {
+        const c = this.colliders[i]
+        const relX = c.x - px, relZ = c.z - pz
+        const wx = relX >= -half && relX < half ? c.x : c.x - size * Math.floor(relX * invSize + 0.5)
+        const wz = relZ >= -half && relZ < half ? c.z : c.z - size * Math.floor(relZ * invSize + 0.5)
+        if (wx === c.wx && wz === c.wz) continue
+        c.wx = wx
+        c.wz = wz
+        if (c.collider.isValid()) {
+          this.colliderPos.x = wx; this.colliderPos.y = c.y; this.colliderPos.z = wz
+          c.collider.setTranslation(this.colliderPos)
+        }
+      }
+      return
+    }
+    this.lastSyncX = px
+    this.lastSyncZ = pz
+    if (Math.abs(px - this.syncX) < STREAM_SYNC_STEP && Math.abs(pz - this.syncZ) < STREAM_SYNC_STEP) return
     this.syncX = px
     this.syncZ = pz
-    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
-    for (let i = 0; i < this.colliders.length; i++) {
-      const c = this.colliders[i]
-      const relX = c.x - px, relZ = c.z - pz
-      const wx = relX >= -half && relX < half ? c.x : c.x - size * Math.floor(relX * invSize + 0.5)
-      const wz = relZ >= -half && relZ < half ? c.z : c.z - size * Math.floor(relZ * invSize + 0.5)
-      if (wx === c.wx && wz === c.wz) continue
-      c.wx = wx
-      c.wz = wz
-      if (c.collider.isValid()) {
-        this.colliderPos.x = wx; this.colliderPos.y = c.y; this.colliderPos.z = wz
-        c.collider.setTranslation(this.colliderPos)
+
+    let dirty = false
+    // 1. Prune active colliders outside STREAM_PRUNE_R and toroidal-wrap active colliders that stay in range.
+    for (const [idx, list] of this.activeStreamed) {
+      const spec = this.colliderSpecs[idx]
+      const relX = spec.x - px, relZ = spec.z - pz
+      const wx = relX >= -half && relX < half ? spec.x : spec.x - size * Math.floor(relX * invSize + 0.5)
+      const wz = relZ >= -half && relZ < half ? spec.z : spec.z - size * Math.floor(relZ * invSize + 0.5)
+      const dx = wx - px, dz = wz - pz
+      if (dx * dx + dz * dz > STREAM_PRUNE_R_SQ) {
+        for (let k = 0; k < list.length; k++) {
+          if (list[k].collider.isValid()) this.world.removeCollider(list[k].collider, true)
+        }
+        this.activeStreamed.delete(idx)
+        dirty = true
+      } else {
+        for (let k = 0; k < list.length; k++) {
+          const h = list[k]
+          if (wx === h.wx && wz === h.wz) continue
+          h.wx = wx
+          h.wz = wz
+          if (h.collider.isValid()) {
+            this.colliderPos.x = wx; this.colliderPos.y = h.y; this.colliderPos.z = wz
+            h.collider.setTranslation(this.colliderPos)
+          }
+        }
+      }
+    }
+
+    // 2. Activate specs inside overlapping toroidal buckets within STREAM_ACTIVATE_R.
+    if (this.colliderSpecs.length > 0 && this.colliderBuckets.length > 0) {
+      const cell = size / PATCHES
+      const ix0 = Math.floor((px - STREAM_ACTIVATE_R + half) / cell)
+      const ix1 = Math.min(Math.floor((px + STREAM_ACTIVATE_R + half) / cell), ix0 + PATCHES - 1)
+      const iz0 = Math.floor((pz - STREAM_ACTIVATE_R + half) / cell)
+      const iz1 = Math.min(Math.floor((pz + STREAM_ACTIVATE_R + half) / cell), iz0 + PATCHES - 1)
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const row = (((iz % PATCHES) + PATCHES) % PATCHES) * PATCHES
+        for (let ix = ix0; ix <= ix1; ix++) {
+          const bucket = this.colliderBuckets[row + (((ix % PATCHES) + PATCHES) % PATCHES)]
+          if (!bucket) continue
+          for (let j = 0; j < bucket.length; j++) {
+            const idx = bucket[j]
+            if (this.activeStreamed.has(idx)) continue
+            const spec = this.colliderSpecs[idx]
+            const relX = spec.x - px, relZ = spec.z - pz
+            const wx = relX >= -half && relX < half ? spec.x : spec.x - size * Math.floor(relX * invSize + 0.5)
+            const wz = relZ >= -half && relZ < half ? spec.z : spec.z - size * Math.floor(relZ * invSize + 0.5)
+            const dx = wx - px, dz = wz - pz
+            if (dx * dx + dz * dz > STREAM_ACTIVATE_R_SQ) continue
+            const list: HeldCollider[] = []
+            this.createSpecColliders(spec, wx, wz, list)
+            if (list.length > 0) {
+              this.activeStreamed.set(idx, list)
+              dirty = true
+            }
+          }
+        }
+      }
+    }
+
+    if (dirty) {
+      this.colliders.length = 0
+      for (const list of this.activeStreamed.values()) {
+        for (let k = 0; k < list.length; k++) this.colliders.push(list[k])
       }
     }
   }
@@ -1218,7 +1342,9 @@ export class BenthicReef implements System {
       kind !== this.builtSeaKind ||
       (!Object.is(sea, this.builtSea) && seaSettled())
     )) {
+      const hadSync = this.streamColliders && Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)
       this.rebuild()
+      if (hadSync) this.syncColliders(this.lastSyncX, this.lastSyncZ)
       return
     }
     const isMobile = resolvedQualityProfile() === 'mobile'
@@ -1325,6 +1451,8 @@ export class BenthicReef implements System {
 
   dispose(): void {
     this.clear()
+    this.lastSyncX = NaN
+    this.lastSyncZ = NaN
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)
     for (const g of this.geometries.values()) g.dispose()
