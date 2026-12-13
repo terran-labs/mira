@@ -179,13 +179,42 @@ export function orbitGlowScale(glow: number, altitude: number, height: number): 
 
 /**
  * The night-side glow at strength 1 where a sight line grazes deep air, as a share of the planet's own day
- * sky brightness (Environment multiplies by AtmoState.sunScale): 0.015 percent of the day limb. Solved, not
- * picked (#607, 12 December 2026): the frames of 8ff18947b at 0.8 percent were inverted through the AgX
- * tone curve to the glow's own light, which scales linearly with this share, and the share chosen so the
- * brightest night-limb pixel at the beta default lands near (45, 60, 55) on the display from orbit.
- * At 0.8 percent it was (190, 198, 169), which the tone curve turns cream whatever the colour.
+ * sky brightness (Environment multiplies by AtmoState.sunScale): 0.08 percent of the day limb. Solved
+ * analytically through Three.js r187 AgX (post.toneMap 1) and ACESFilmic (post.toneMap 0) plus orbital
+ * autoExposure (#607, 13 December 2026) with the fixed-reference sunlit suppression gate below: at beta
+ * default 0.5, terminator limb pixels land around AgX RGB (23, 67, 52) on Desert and (25, 70, 54) on
+ * Archipelago/Alpine (sat 0.64 to 0.66), fading to a soft tinted antisolar limb around (0, 21, 12); at max
+ * slider 3.0, terminator pixels rise to (98, 149, 130) to (116, 154, 127) across all worlds while staying
+ * cleanly saturated (AgX sat >= 0.25) and well below bloom threshold.
  */
-export const NIGHT_GLOW_BASE = 0.00015
+export const NIGHT_GLOW_BASE = 0.0008
+/**
+ * Fixed share of the sky's sunlit scale (`atmoU.light.x`) above which sunlit air suppresses the night-side
+ * glow (`1 - smoothstep(0.25 * ref, ref, litLum)`). Held independent of `sky.nightGlow` and `towardDusk`
+ * so the night limb stays linear in slider strength and never gets cut off at beta default or opposite the
+ * sun, while handing over monotonically to the sunlit day halo across the terminator with zero sunlit tint.
+ */
+export const NIGHT_GLOW_SUN_SUPPRESS = 0.0012
+
+/**
+ * Geometric terminator weight for the night-side limb glow, keyed on `sunUp = dot(limbUp, sunDir)`.
+ * Held fixed to the shipped curve: 0 on the sunlit arc (`sunUp >= 0.35`), 1 at the terminator (`sunUp = 0`),
+ * and 0.25 opposite the sun (`sunUp <= -0.7`). Uses ascending smoothstep bounds for strict WGSL/GLSL parity.
+ */
+export function nightGlowLimbWeight(sunUp: number): { dayCut: number; towardDusk: number } {
+  const dayCut = 1 - smoothstep(0, 0.35, sunUp)
+  const towardDusk = (smoothstep(-0.7, 0, sunUp) * 0.75 + 0.25) * dayCut
+  return { dayCut, towardDusk }
+}
+
+/**
+ * Fixed-reference sunlit-air suppression gate matching `AlienSkyMesh.ts`: 1 where the air's own sunlit
+ * luminance `litLum` is dim (`<= 0.25 * ref`), fading smoothly to 0 by `ref = max(1e-5, lightScale * NIGHT_GLOW_SUN_SUPPRESS)`.
+ */
+export function nightGlowSunGate(litLum: number, lightScale: number): number {
+  const ref = Math.max(1e-5, Math.max(0, lightScale) * NIGHT_GLOW_SUN_SUPPRESS)
+  return 1 - smoothstep(ref * 0.25, ref, Math.max(0, litLum))
+}
 /** Oxygen's green airglow line, the colour the upper air of an Earth-like world gives off by itself. */
 const AIRGLOW_OXYGEN: RGB = [0.15, 1, 0.45]
 /** Starlight scattered by the air: faint and a neutral blue. Its share of the night glow. */
