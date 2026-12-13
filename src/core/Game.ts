@@ -1690,6 +1690,7 @@ export class Game {
       }
     }
     const preparedLevels = new Set<QualityLevel>()
+    const preparedShades = new Set<number>()
     const bots = this.systems.find(system => system.drawReliefFleet)
     const effects = this.systems.find(system => system.drawReliefEffects)
     const gear = this.systems.find(system => system.drawCoveredGear)
@@ -1796,12 +1797,17 @@ export class Game {
         const level = lower as QualityLevel
         const preset = this.quality.renderPreset(level, true)
         const shade = Number(preset.value(vehicleShading.def.id))
+        // Uncovered Auto drops from Medium+ clamp gfx.vehicleShading to an already-warmed tier
+        // (QualityController.resolveVehicleShading, #408), and manual switches to Low run behind
+        // the quality veil. Skip compiling unused shade = 0 Low fleet pipelines during cold entry
+        // while still warming the lower level's PostChain (base/off) and world passes (#151).
+        const skipLowShade = entryLevel >= 2 && shade === 0
         const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
         const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
-        const drawVariants = () => (shade === 0 || shade === 1 || shade === 2)
+        const drawVariants = () => (!skipLowShade && (shade === 0 || shade === 1 || shade === 2))
           ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
-        // Medium entry already warms the parked Low models on WebGPU for later swaps.
-        const fleet = existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
+        // Medium entry only warms parked Low models on WebGPU when shade = 0 is actually warmed.
+        const fleet = !skipLowShade && existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
           ? this.systems.find(system => system.drawCoveredLowFleet) : undefined
         let submit = () => fleet?.drawCoveredLowFleet ? fleet.drawCoveredLowFleet(drawVariants) : drawVariants()
         if (entryLevel <= 3) {
@@ -1823,6 +1829,7 @@ export class Game {
           await chain.warmCovered({ yieldFrame, draw: level === 0 ? submit : () => withGear(submit) }, target)
         }
         preparedLevels.add(level)
+        if (!skipLowShade) preparedShades.add(shade)
       }
     }
     // Request and confirm these live scene pipelines before scenery or the parked fleet
@@ -2064,10 +2071,8 @@ export class Game {
     markPhase('final', phaseAt)
     await this.finishWorldFrame(signal, check, true)
     this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
-    for (const level of preparedLevels) {
-      this.rememberVehicleLevel(level)
-      this.quality?.markVehicleShadingWarmed?.(Number(presetFor(level)[vehicleShading.def.id]))
-    }
+    for (const level of preparedLevels) this.rememberVehicleLevel(level)
+    for (const shade of preparedShades) this.quality?.markVehicleShadingWarmed?.(shade)
   }
 
   private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<void> {
