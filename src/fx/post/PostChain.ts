@@ -3045,6 +3045,10 @@ export class PostChain {
     const flatMode = flatShaderSelected(this.isWebGPU(renderer), this.warmPreset?.level ?? this.host.quality.getQualityState?.().level ?? 2)
     const glass = this.glass && this.preparesGlass(renderer) && !debug
       ? this.glass.build(out, color, renderer, toneMap, velocity, temporalNode, scenePass, disposables, flatMode) : undefined
+    // Match Three's direct-render intermediate on plain base graphs, including parked ones.
+    if (tier === 'base' && !temporalOn && !spec.glassOnly && !glass && this.isWebGPU(renderer)) {
+      scenePass.renderTarget.texture.colorSpace = THREE.LinearSRGBColorSpace
+    }
     // Debug views: the raw occlusion or contact shadow buffers, white is unoccluded.
     const aoDebugTex: N = aoNode ? aoNode.getTextureNode() : (giFilteredRef && aoOn ? giFilteredRef : null)
     if (debug === 1 && aoDebugTex) out = vec4(vec3(aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
