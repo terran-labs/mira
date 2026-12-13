@@ -89,7 +89,7 @@ import { HillMarker } from '../modes/HillMarker'
 import { LocalRescue, StuckTimer, inStickyLiquid } from '../modes/Koth'
 import { attachVehicleEffects } from '../vehicles/effects'
 import { ServerClock } from './Clock'
-import { Connection, serverUrl } from './Connection'
+import { Connection, closePreconnectedSocket, preconnectRoomSocket, serverUrl } from './Connection'
 import { VehicleNameplates as NameTags, type NameplateInfo as TagInfo } from '../ui/nameplates/VehicleNameplates'
 import { terrainOcclusion } from '../ui/nameplates/terrain'
 import { planetDayLength } from '../world/sky/dayCycle'
@@ -984,15 +984,7 @@ export class NetClient implements System {
   }
 
   private wsUrl(): string {
-    const room = this.ctx.room
-    if (!isDefaultRoom(room)) return serverUrl(room)
-    const base = canonicalRoom(room)
-    const extra: Record<string, string> = { assign: '1' }
-    if (this.assignedRoom && this.assignedRoom !== this.refusedRoom && (this.assignedRoom === base || this.assignedRoom.startsWith(`${base}#`))) {
-      extra.prefer = this.assignedRoom
-    }
-    if (this.refusedRoom) extra.full = this.refusedRoom
-    return serverUrl(base, extra)
+    return roomWsUrl(this.ctx.room, this.assignedRoom, this.refusedRoom)
   }
 
   get connected(): boolean {
@@ -3413,6 +3405,36 @@ function playerName(): string {
 
 /** The running client, for UI code (a lock button, a colour picker) and automated checks. */
 export let net: NetClient | null = null
+
+function loadSavedPublicSeat(room: string): string | null {
+  if (!isDefaultRoom(room)) return null
+  const base = canonicalRoom(room)
+  try {
+    const saved = sessionStorage.getItem(`mira.publicSeat.${base}`)
+    return saved && (saved === base || saved.startsWith(`${base}#`)) ? saved : null
+  } catch {
+    return null
+  }
+}
+
+/** Build the room WebSocket URL shared by NetClient.wsUrl() and preconnectRoom() (#151). */
+export function roomWsUrl(room: string, assignedRoom: string | null = loadSavedPublicSeat(room), refusedRoom: string | null = null): string {
+  if (!isDefaultRoom(room)) return serverUrl(room)
+  const base = canonicalRoom(room)
+  const extra: Record<string, string> = { assign: '1' }
+  if (assignedRoom && assignedRoom !== refusedRoom && (assignedRoom === base || assignedRoom.startsWith(`${base}#`))) {
+    extra.prefer = assignedRoom
+  }
+  if (refusedRoom) extra.full = refusedRoom
+  return serverUrl(base, extra)
+}
+
+/** Start the room WebSocket handshake early after Play is clicked, overlapping the galaxy dive (#151). */
+export function preconnectRoom(room: string): boolean {
+  return preconnectRoomSocket(roomWsUrl(room))
+}
+
+export { closePreconnectedSocket }
 
 export function startNetworking(ctx: NetContext): NetClient {
   preferredName = ctx.name?.trim() ?? ''

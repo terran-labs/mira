@@ -299,6 +299,8 @@ export interface CinematicCamera {
 export class Shell implements System {
   readonly element = document.createElement('div')
   onPlay?: (entry?: { timeOfDay?: number; automatic?: boolean }) => void
+  onPreconnect?: (galaxyId: string) => void
+  onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
@@ -1702,14 +1704,14 @@ export class Shell implements System {
     for (const selector of ['.shell-hud', '.hud-navigation']) this.element.querySelector<HTMLElement>(selector)!.hidden = true
   }
   /** A room welcome may replace the selected planet. Compile against the settled world. */
-  private async waitForEntryWorld() {
+  private async waitForEntryWorld(rejoined = false) {
     // Kick off non-GPU entry fleet fetches (Cyber/Omega GLBs + tread modules) as soon as Play is
     // clicked so downloads overlap with room join and terrain readiness. Never runs in the lobby.
     this.game.prefetchEntryFleet?.()
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const joinBy = performance.now() + 8000
     const net = this.sessionNet()
-    if (this.leftWorld) net?.returnToWorld(true)
+    if (this.leftWorld && !rejoined) net?.returnToWorld(true)
     while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && performance.now() < joinBy) await frame()
     await frame()
     while (this.ground?.ready === false) await this.ground.whenReady?.()
@@ -1786,6 +1788,17 @@ export class Shell implements System {
     const skipping = new AbortController()
     let covered = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
+    // Overlap non-visual room WebSocket handshake (first Play) or rejoin (revisit) with the galaxy
+    // dive so roomWaitMs finishes while flying down; strictly after Play click, zero lobby traffic (#151).
+    let preconnected = false, rejoined = false
+    const targetPlanet = galaxyId.split('~')[0]
+    if (!this.started) {
+      this.onPreconnect?.(galaxyId)
+      preconnected = true
+    } else if (this.leftWorld && targetPlanet === currentPlanet().id && !this.canSwitchPublicPlanet(targetPlanet)) {
+      this.sessionNet?.()?.returnToWorld(true)
+      rejoined = true
+    }
     try {
       let skip = false
       // Listen from the next frame, so the tap that started the drop does not also end it.
@@ -1805,8 +1818,9 @@ export class Shell implements System {
       const ground = this.ground
       if (ground) ground.staged = true
       underLight?.(); lift()
+      preconnected = false
       const prepareStart = performance.now()
-      await this.waitForEntryWorld()
+      await this.waitForEntryWorld(rejoined)
       await this.warmEntryGraphics()
       try { performance.measure('mira:descent preparation', { start: prepareStart, end: performance.now() }) } catch { /* Older engines. */ }
       this.onPrepareWorldArrival?.()
@@ -1834,6 +1848,8 @@ export class Shell implements System {
       // Whatever happened on the way (a world that failed to build, say), never leave the
       // lobby inert, blurred or half faded: put everything back and let the player in.
       stopFollowingWorld?.(); skipping.abort()
+      if (preconnected) this.onCancelPreconnect?.()
+      if (rejoined && !covered && this.leftWorld) this.sessionNet?.()?.leaveWorld()
       if (covered && this.ground) this.ground.staged = false
       this.game.holdDraws = false
       if (!landed) { this.onCancelWorldArrival?.(); camera?.clearCinematicPose() }
