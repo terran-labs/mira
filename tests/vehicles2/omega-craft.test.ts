@@ -328,7 +328,7 @@ describe('the sky roof', () => {
     const byMat = new Map(built.map(m => [m.material, m]))
     expect(byMat.get(paint)!.receiveShadow).toBe(true)
     expect(byMat.get(trim)!.receiveShadow).toBe(true)
-    expect(byMat.get(lamp)!.receiveShadow).toBe(false)
+    expect(byMat.get(lamp)!.receiveShadow).toBe(true)
     expect(byMat.get(glow)!.receiveShadow).toBe(false)
     expect(byMat.get(canopy)!.receiveShadow).toBe(false)
     expect(byMat.get(glass)!.receiveShadow).toBe(false)
