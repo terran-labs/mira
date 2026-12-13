@@ -9,6 +9,76 @@ const CLOSE_HANDLER_FAILED = 4010
 
 type Handler = 'open' | 'text' | 'binary' | 'close' | 'failed'
 
+interface PreconnectedEntry {
+  readonly url: string
+  readonly ws: WebSocket
+  readonly buffered: (string | ArrayBuffer)[]
+  closed: boolean
+}
+
+let preconnectedSocket: PreconnectedEntry | null = null
+
+/**
+ * Open a room WebSocket early (after Play is clicked, overlapping the galaxy dive) and buffer
+ * any incoming frames in memory until `Connection.open()` adopts it under cover (#151).
+ */
+export function preconnectRoomSocket(url: string): boolean {
+  closePreconnectedSocket()
+  if (typeof WebSocket === 'undefined') return false
+  let ws: WebSocket
+  try {
+    ws = new WebSocket(url)
+  } catch {
+    return false
+  }
+  ws.binaryType = 'arraybuffer'
+  const entry: PreconnectedEntry = { url, ws, buffered: [], closed: false }
+  preconnectedSocket = entry
+  ws.onmessage = (e) => {
+    if (preconnectedSocket !== entry || entry.closed) return
+    const raw = e.data
+    if (typeof raw === 'string' || raw instanceof ArrayBuffer) entry.buffered.push(raw)
+  }
+  ws.onclose = () => {
+    entry.closed = true
+    entry.buffered.length = 0
+    if (preconnectedSocket === entry) preconnectedSocket = null
+  }
+  ws.onerror = () => {}
+  return true
+}
+
+/** Close and discard any unadopted preconnected room socket (cancel, abort, or test teardown). */
+export function closePreconnectedSocket(): void {
+  const entry = preconnectedSocket
+  preconnectedSocket = null
+  if (!entry || entry.closed) return
+  entry.closed = true
+  entry.buffered.length = 0
+  entry.ws.onopen = null
+  entry.ws.onmessage = null
+  entry.ws.onclose = null
+  entry.ws.onerror = null
+  try { entry.ws.close() } catch { /* already closing */ }
+}
+
+function takePreconnectedSocket(url: string): PreconnectedEntry | null {
+  const entry = preconnectedSocket
+  if (!entry) return null
+  preconnectedSocket = null
+  if (entry.closed || entry.url !== url || (entry.ws.readyState !== WebSocket.CONNECTING && entry.ws.readyState !== WebSocket.OPEN)) {
+    entry.closed = true
+    entry.buffered.length = 0
+    entry.ws.onopen = null
+    entry.ws.onmessage = null
+    entry.ws.onclose = null
+    entry.ws.onerror = null
+    try { entry.ws.close() } catch { /* already closing */ }
+    return null
+  }
+  return entry
+}
+
 /**
  * Reconnection never depends on a handler succeeding: the retry is scheduled before the close
  * handler runs, and every handler runs guarded. A handler that throws is reported with
@@ -121,34 +191,24 @@ export class Connection {
       try { previous.close() } catch { /* already closing */ }
     }
     this.state = 'connecting'
+    const targetUrl = typeof this.url === 'function' ? this.url() : this.url
+    const adopted = takePreconnectedSocket(targetUrl)
     let ws: WebSocket
-    try {
-      ws = new WebSocket(typeof this.url === 'function' ? this.url() : this.url)
-    } catch {
-      this.scheduleRetry()
-      return
-    }
-    ws.binaryType = 'arraybuffer'
-    this.ws = ws
-    ws.onopen = () => {
-      if (this.ws !== ws || this.stopped) return
-      this.state = 'open'
-      this.openedAt = this.lastRx = this.lastTx = performance.now()
-      if (this.opened) this.reconnects++
-      this.opened = true
-      this.failedInARow = 0
-      if (this.guard('open', () => this.onOpen())) {
-        this.backoff = 500
+    if (adopted) {
+      ws = adopted.ws
+    } else {
+      try {
+        ws = new WebSocket(targetUrl)
+      } catch {
+        this.scheduleRetry()
         return
       }
-      // Without its hello this socket is no use: close it, and the close retries with the
-      // backoff still growing, so a handler that keeps failing does not spin at 500 ms.
-      try { ws.close(CLOSE_HANDLER_FAILED, 'open handler failed') } catch { /* closing */ }
+      ws.binaryType = 'arraybuffer'
     }
-    ws.onmessage = (e) => {
+    this.ws = ws
+    const deliverMessage = (raw: unknown) => {
       if (this.ws !== ws || this.stopped) return
       this.lastRx = performance.now()
-      const raw = e.data
       if (typeof raw === 'string') {
         const start = longFrames.start()
         try { this.onText(raw) }
@@ -161,6 +221,24 @@ export class Connection {
         finally { longFrames.end('network.binary', start) }
       }
     }
+    const handleOpen = () => {
+      if (this.ws !== ws || this.stopped) return
+      this.state = 'open'
+      this.openedAt = this.lastRx = this.lastTx = performance.now()
+      if (this.opened) this.reconnects++
+      this.opened = true
+      this.failedInARow = 0
+      if (this.guard('open', () => this.onOpen())) {
+        this.backoff = 500
+        return true
+      }
+      // Without its hello this socket is no use: close it, and the close retries with the
+      // backoff still growing, so a handler that keeps failing does not spin at 500 ms.
+      try { ws.close(CLOSE_HANDLER_FAILED, 'open handler failed') } catch { /* closing */ }
+      return false
+    }
+    ws.onopen = () => { handleOpen() }
+    ws.onmessage = (e) => { deliverMessage(e.data) }
     ws.onclose = (e) => {
       if (this.ws !== ws) return
       this.ws = null
@@ -176,6 +254,12 @@ export class Connection {
     }
     // onclose always follows onerror, which is where we retry.
     ws.onerror = () => {}
+    if (adopted && ws.readyState === WebSocket.OPEN) {
+      if (handleOpen()) {
+        const queued = adopted.buffered.splice(0)
+        for (const raw of queued) deliverMessage(raw)
+      }
+    }
   }
 
   private scheduleRetry(): void {

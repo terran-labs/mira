@@ -48,7 +48,7 @@ import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
-import { botColors, startNetworking } from './net'
+import { botColors, closePreconnectedSocket, preconnectRoom, startNetworking } from './net'
 import { BOT_ID_BASE } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
@@ -732,6 +732,19 @@ async function main(): Promise<void> {
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
   shell.onCancelWorldArrival = () => materialize.cancel(slot.current)
   shell.onPlay = join
+  shell.onPreconnect = (galaxyId: string) => {
+    if (joined) return
+    const player = slot.current
+    // Vehicle swap reloads in join(); do not preconnect a socket that will be abandoned.
+    if (!query.has('vehicle') && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) return
+    const asked = shell.room || roomFromQuery(query)
+    // Saved worlds and seed-named links mint a fresh parallelRoomName() inside join().
+    if (isDefaultRoom(asked) && (shell.enteringSavedWorld || namesItsOwnWorld(query, worldSeed.value))) return
+    const planetId = galaxyId.split('~')[0] || currentPlanet().id
+    const target = joinRoom(asked, planetId)
+    preconnectRoom(target.room)
+  }
+  shell.onCancelPreconnect = () => { closePreconnectedSocket() }
   shell.onSwitchPublicWorld = (recipe: string, timeOfDay?: number): boolean => {
     if (!joined || !sessionNetwork || !isDefaultRoom(joinedRoom)) return false
     const next = joinRoom(DEFAULT_ROOM, recipe)
