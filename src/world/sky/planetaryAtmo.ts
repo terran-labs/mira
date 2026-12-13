@@ -61,6 +61,17 @@ export const EARTH_ATMO_RATIO = 6_371_000 / (RAYLEIGH_ZENITH_LENGTH / RAYLEIGH_S
  * smoothly back to 0 by the top of the air for orbit.
  */
 export const SUN_PATH_ALT_COMPRESS = 0.85
+/**
+ * Air-mass threshold above which Earth-path grazing multiple-scattering luminance recovery and
+ * gentle Chappuis-band green absorption engage (issue 649). Strictly above noon's ~1.0 to 1.5
+ * air-mass sun path so midday skies are identically untouched.
+ */
+export const SUN_PATH_MS_START = 2.0
+/** Multiple-scattering sunrise luminance recovery slope and log cap (issue 649). */
+export const SUN_PATH_MS_GAIN = 0.68
+export const SUN_PATH_MS_CAP = 1.40
+/** Gentle Chappuis-band ozone green absorption along grazing Earth-like sun paths on blue skies. */
+export const SUN_PATH_OZONE_G = 0.015
 
 /**
  * Effective planet radius over shell height for sunlight's optical path (issue 649, sky.atmoSunPath):
@@ -506,6 +517,44 @@ export function sampleAtmoSunLut(a: AtmoState, altitudeFrac: number, sunCos: num
   return sampleAtmoLut(a.sunPath > 0 && a.sunLut.ratio > 0 ? a.sunLut : a.lut, altitudeFrac, sunCos, out)
 }
 
+/**
+ * Energy-preserving warm Earth-path chromatic multiplier for volumetric cloud lighting at low sun
+ * (issue 649). Returns `[1, 1, 1]` whenever `sky.atmoSunPath <= 0` (production default) or at high
+ * sun (`lowSunGrade(sunY) === 0`, exact noon parity), so cloud undersides catch luminous amber-pink
+ * sunrise light without darkening or altering noon clouds.
+ */
+export function atmoSunPathCloudTint(a: AtmoState, sunY: number, altitude: number, out: RGB = [1, 1, 1]): RGB {
+  const grade = lowSunGrade(sunY)
+  if (!(a.sunPath > 0) || !(a.sunLut.ratio > 0) || !(grade > 0)) {
+    out[0] = 1; out[1] = 1; out[2] = 1
+    return out
+  }
+  const h = Math.max(altitude, ATMO_MIN_ALTITUDE)
+  const pin = sunPathPin(h, a.shape, a.sunPath)
+  const altFrac = (h / Math.max(1, a.shape.height)) * (1 - SUN_PATH_ALT_COMPRESS * pin)
+  const toSun = sampleAtmoLut(a.sunLut, altFrac, sunY, _cloudLut)
+  const exR = Math.max(0, toSun[0] - SUN_PATH_MS_START)
+  const blueSky = Math.max(0, a.tauR[2] - a.tauR[0]) / Math.max(a.tauR[2], 1e-6)
+  const ozG = exR * SUN_PATH_OZONE_G * blueSky
+  const tr0 = Math.exp(-(a.tauR[0] * toSun[0] + a.tauM[0] * toSun[1]))
+  const tr1 = Math.exp(-(a.tauR[1] * toSun[0] + a.tauM[1] * toSun[1] + ozG))
+  const tr2 = Math.exp(-(a.tauR[2] * toSun[0] + a.tauM[2] * toSun[1]))
+  const peak = Math.max(tr0, tr1, tr2, 1e-6)
+  const n0 = Math.max(0.18, tr0 / peak)
+  const n1 = Math.max(0.18, tr1 / peak)
+  const n2 = Math.max(0.18, tr2 / peak)
+  const lum = Math.max(1e-6, luminance([n0, n1, n2]))
+  const k = grade * Math.min(1, a.sunPath)
+  const c0 = Math.min(1.85, n0 / lum)
+  const c1 = Math.min(1.85, n1 / lum)
+  const c2 = Math.min(1.85, n2 / lum)
+  out[0] = 1 + (c0 - 1) * k
+  out[1] = 1 + (c1 - 1) * k
+  out[2] = 1 + (c2 - 1) * k
+  return out
+}
+const _cloudLut: [number, number] = [0, 0]
+
 interface AtmoCacheKey {
   radius: number; height: number; density: number; steps: number; sunPath: number
   rayleigh: number; turbidity: number; mieCoefficient: number; mieDirectionalG: number
@@ -641,6 +690,9 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
   const pin = useSunPath ? sunPathPin(h0, a.shape, a.sunPath) : 0
   const sunAltScale = 1 - SUN_PATH_ALT_COMPRESS * pin
   const sunLut = useSunPath ? a.sunLut : a.lut
+  const avgTauR = (tauR0 + tauR1 + tauR2) * (1 / 3)
+  const avgTauM = (tauM0 + tauM1 + tauM2) * (1 / 3)
+  const blueSky = Math.max(0, tauR2 - tauR0) / Math.max(tauR2, 1e-6)
   let colR = 0, colM = 0
   let light0 = 0, light1 = 0, light2 = 0
   for (let i = 0; i < n; i++) {
@@ -658,9 +710,16 @@ export function atmoMarch(dir: Vec3, sun: Vec3, altitude: number, a: AtmoState, 
     const midR = colR + 0.5 * dR + toSun[0], midM = colM + 0.5 * dM + toSun[1]
     // Issue 640: the step's light from the spread geometry (terminatorLive.lightSpread).
     const spread = terminatorLive.lightSpread
-    const lit = local ? localSunlight(spread < 0.9999 ? spreadSunHeight(dir[0] * t / pr, (rc + dir[1] * t) / pr, dir[2] * t / pr, sun, spread) : sunCos) : 1
+    let lit = local ? localSunlight(spread < 0.9999 ? spreadSunHeight(dir[0] * t / pr, (rc + dir[1] * t) / pr, dir[2] * t / pr, sun, spread) : sunCos) : 1
+    let ozG = 0
+    if (pin > 0 && lit > 0 && toSun[0] > SUN_PATH_MS_START) {
+      const exR = toSun[0] - SUN_PATH_MS_START
+      const exM = Math.max(0, toSun[1] - SUN_PATH_MS_START)
+      lit *= Math.exp(Math.min((exR * avgTauR + exM * avgTauM) * SUN_PATH_MS_GAIN, SUN_PATH_MS_CAP) * pin)
+      ozG = exR * SUN_PATH_OZONE_G * blueSky * pin
+    }
     light0 += (tauRP0 * dR + tauMP0 * dM) * Math.exp(-(tauR0 * midR + tauM0 * midM)) * lit
-    light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM)) * lit
+    light1 += (tauRP1 * dR + tauMP1 * dM) * Math.exp(-(tauR1 * midR + tauM1 * midM + ozG)) * lit
     light2 += (tauRP2 * dR + tauMP2 * dM) * Math.exp(-(tauR2 * midR + tauM2 * midM)) * lit
     colR += dR; colM += dM
   }

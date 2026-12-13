@@ -4,7 +4,7 @@ import { skyAtmoSunPath, skyPlanetaryAtmo, skyUpperDaylightFrom, skyUpperDayligh
 import { curveOffset, curveParam, curveRadius, updateCurve } from '../../src/world/curve'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import {
-  ATMO_COLUMN_MAX, ATMO_LUT_SIZE, EARTH_ATMO_RATIO, atmoLive, atmoMarch, atmoSunlight, atmoRadius, buildAtmoLut, createAtmoState, horizonDip, limbSine,
+  ATMO_COLUMN_MAX, ATMO_LUT_SIZE, EARTH_ATMO_RATIO, atmoLive, atmoMarch, atmoSunlight, atmoSunPathCloudTint, atmoRadius, buildAtmoLut, createAtmoState, horizonDip, limbSine,
   orbitFar, planetarySkyRadiance, sampleAtmoLut, sampleAtmoSunLut, sunPathPin, sunPathRatio, updateAtmoState, upperDaylightGain, upperDaylightLift, upperDaylightStars, airAt, daylightStarShare, zenithSkyShare, FLAT_WORLD_RADIUS,
 } from '../../src/world/sky/planetaryAtmo'
 import { horizonColors, luminance, skyRadiance, type Vec3 } from '../../src/world/sky/skyMath'
@@ -303,6 +303,7 @@ describe('Earth-like sun optical path (issue 649)', () => {
       expect(atmoMarch(dir, sun, altitude, zero.atmo)).toEqual(atmoMarch(dir, sun, altitude, base.atmo))
       expect(planetarySkyRadiance(dir, sun, altitude, zero.atmo, zero.sky)).toEqual(planetarySkyRadiance(dir, sun, altitude, base.atmo, base.sky))
     }
+    expect(atmoSunPathCloudTint(zero.atmo, Math.sin(2 * Math.PI / 180), 380)).toEqual([1, 1, 1])
   })
 
   it('reddens grazing sunrise rays while keeping small-planet geometry, view transmittance and midday intact', () => {
@@ -331,10 +332,24 @@ describe('Earth-like sun optical path (issue 649)', () => {
       const rb1 = c1[0] / Math.max(c1[2], 1e-9)
       expect(rbHalf, `${altitude} m half`).toBeGreaterThan(rb0)
       expect(rb1, `${altitude} m full`).toBeGreaterThan(rbHalf)
-      // Near the sunrise horizon red overtakes blue once the Earth-like sun optical path is on.
+      // Near the sunrise horizon red overtakes blue and stays luminous (not darkened to dark copper).
       const horizonWarm = planetarySkyRadiance(dir6, sun2, altitude, earth.atmo, earth.sky)
-      expect(horizonWarm[0], `${altitude} m 6 deg horizon R > B`).toBeGreaterThan(horizonWarm[2])
+      const horizonOff = planetarySkyRadiance(dir6, sun2, altitude, off.atmo, off.sky)
+      expect(horizonWarm[0], `${altitude} m 6 deg horizon R > G`).toBeGreaterThan(horizonWarm[1])
+      expect(horizonWarm[1], `${altitude} m 6 deg horizon G > B`).toBeGreaterThan(horizonWarm[2])
+      expect(luminance(horizonWarm), `${altitude} m 6 deg horizon luminous`).toBeGreaterThan(luminance(horizonOff) * 0.5)
     }
+
+    // Warm low-sun volumetric cloud tint: neutral [1, 1, 1] at noon and production default 0,
+    // luminous warm amber-peach (R > 1 > G > B, luminance ~ 1) at 2 deg sunrise.
+    expect(atmoSunPathCloudTint(earth.atmo, SUN[1], 380)).toEqual([1, 1, 1])
+    const cloudSunrise = atmoSunPathCloudTint(earth.atmo, sun2[1], 380)
+    expect(cloudSunrise[0]).toBeGreaterThan(1.2)
+    expect(cloudSunrise[0]).toBeGreaterThan(cloudSunrise[1])
+    expect(cloudSunrise[1]).toBeGreaterThan(cloudSunrise[2])
+    expect(cloudSunrise[2]).toBeLessThan(0.75)
+    expect(luminance(cloudSunrise)).toBeGreaterThan(0.85)
+    expect(luminance(cloudSunrise)).toBeLessThan(1.15)
 
     // Small-planet view geometry, horizon dip and view transmittance stay identical.
     for (const altitude of [30, 511]) {

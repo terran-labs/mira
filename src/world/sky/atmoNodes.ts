@@ -10,7 +10,7 @@
 import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import { Break, Fn, If, Loop, abs, acos, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
-import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, LOCAL_SUN, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, SUN_PATH_ALT_COMPRESS, atmoLive, type AtmoLut } from './planetaryAtmo'
+import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, LOCAL_SUN, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, SUN_PATH_ALT_COMPRESS, SUN_PATH_MS_CAP, SUN_PATH_MS_GAIN, SUN_PATH_MS_START, SUN_PATH_OZONE_G, atmoLive, type AtmoLut } from './planetaryAtmo'
 import { duskLiftU, lightSpreadU, spreadUp } from './terminatorNodes'
 import { CUTOFF_ANGLE } from './skyMath'
 import { terrainShadeCeiling } from '../weather/terrainShade'
@@ -391,6 +391,9 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const sunPathOn = (atmoU.sunPath.x as N).greaterThan(0.5)
       const sunPathPinU = atmoU.sunPath.y as N
       const sunPathAltScale = float(1.0).sub(sunPathPinU.mul(SUN_PATH_ALT_COMPRESS)).toVar() as N
+      const avgTauR = tauR.x.add(tauR.y).add(tauR.z).mul(1 / 3).toVar() as N
+      const avgTauM = negTauM.x.add(negTauM.y).add(negTauM.z).mul(-1 / 3).toVar() as N
+      const blueSky = max(float(0.0), tauR.z.sub(tauR.x)).div(max(tauR.z, float(1e-6))).toVar() as N
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
       const t = t0.add(ds.mul(0.5)).toVar() as N
@@ -471,7 +474,20 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
           })
           If(stepSun.greaterThan(1e-4), () => {
             const midR = colR.add(dR.mul(0.5)).add(toSun.x), midM = colM.add(dM.mul(0.5)).add(toSun.y)
-            light.addAssign(atmoScatterStepNode(midR, midM, dR, dM, stepSun, negTauR, negTauM, tauRPhase, tauMPhase))
+            If(sunPathOn, () => {
+              const msSun = float(stepSun).toVar() as N
+              const ozScale = float(1.0).toVar() as N
+              If(sunPathPinU.greaterThan(1e-4).and(toSun.x.greaterThan(SUN_PATH_MS_START)), () => {
+                const exR = toSun.x.sub(SUN_PATH_MS_START).toVar() as N
+                const exM = max(float(0.0), toSun.y.sub(SUN_PATH_MS_START))
+                msSun.mulAssign(exp(min(exR.mul(avgTauR).add(exM.mul(avgTauM)).mul(SUN_PATH_MS_GAIN), float(SUN_PATH_MS_CAP)).mul(sunPathPinU)))
+                ozScale.assign(exp(exR.mul(-SUN_PATH_OZONE_G).mul(blueSky).mul(sunPathPinU)))
+              })
+              const stepRgb = atmoScatterStepNode(midR, midM, dR, dM, msSun, negTauR, negTauM, tauRPhase, tauMPhase)
+              light.addAssign(vec3(stepRgb.x, stepRgb.y.mul(ozScale), stepRgb.z))
+            }).Else(() => {
+              light.addAssign(atmoScatterStepNode(midR, midM, dR, dM, stepSun, negTauR, negTauM, tauRPhase, tauMPhase))
+            })
           })
           sunDot.addAssign(sunDotStep)
         })

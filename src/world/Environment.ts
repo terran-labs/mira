@@ -42,7 +42,7 @@ import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } 
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
 import { writeIonoUniforms } from './sky/ionoNodes'
 import { aerialLive, updateAerialLive } from './sky/aerialPerspective'
-import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, airglowTint, atmoLive, daylightStarShare, nightGlowColour, orbitGlowScale, planetshineColour, planetshineWeight, upperDaylightLift, zenithSkyShare, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, sunPathPin, updateAtmoState, duskTint } from './sky/planetaryAtmo'
+import { ATMO_MIN_ALTITUDE, ATMO_POWER, airAt, airglowTint, atmoLive, atmoSunPathCloudTint, daylightStarShare, nightGlowColour, orbitGlowScale, planetshineColour, planetshineWeight, upperDaylightLift, zenithSkyShare, atmoDiscE, atmoRadius, atmoSunlight, createAtmoState, limbSine, orbitFar, planetarySkyRadiance, skyFloorHeight, skyGroundRadius, sunPathPin, updateAtmoState, duskTint } from './sky/planetaryAtmo'
 import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut, writeAtmoSunLut } from './sky/atmoNodes'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
@@ -711,6 +711,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   const marsSettings: MarsSkySettings = { warmth: 1, blueNoon: 0, blueLow: 0, tightness: 0.9, spread: 0.5 }
   const discShape: [number, number] = [0, 1]
   const cachedDuskTint: RGB = [0, 0, 0]
+  const cachedSunPathCloudTint: RGB = [1, 1, 1]
   let marsSky = false
   let marsStarsByDay = 1
   let daylightStarHold = 1
@@ -1444,6 +1445,12 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     const flatShare = FLAT_CLOUD_FILL * nightAmbientShare(nightClouds.value)
     ;(sky.cloudNightFill.value as THREE.Vector3).set(fillNight[0] * flatShare, fillNight[1] * flatShare, fillNight[2] * flatShare)
     cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight
+    // Route Earth-path sunrise transmittance into volumetric cloud lighting when sky.atmoSunPath > 0 (#649).
+    if (planetary && atmo.sunPath > 0) {
+      cloudSky.sunPathTint = atmoSunPathCloudTint(atmo, sun[1], atmoLive.cloudHeight, cachedSunPathCloudTint)
+    } else {
+      cloudSky.sunPathTint = undefined
+    }
 
     // Eye adaptation from the sky we just evaluated: no render target readback needed.
     // Uses the side horizon, not the mean, so the glow around a setting sun does not

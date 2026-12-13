@@ -45,6 +45,11 @@ export interface CloudSky {
    * ground under it (issue 434). Absent reads as none.
    */
   nightFill?: RGB
+  /**
+   * Warm Earth-path chromatic tint for low-sun cloud lighting when sky.atmoSunPath > 0 (issue 649).
+   * Absent on production default (0) and at high sun, leaving cloud colours unchanged.
+   */
+  sunPathTint?: RGB
 }
 
 /** Overhead light incident on a cloud top, including the diffuse auroral tint. */
