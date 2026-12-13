@@ -414,6 +414,14 @@ function leanInNormalsPrePass(material: T.Material): void {
   }
 }
 
+/** Active showroom refresh callbacks so covered entry can bind scene.environment before the first draw (#151). */
+const activeShowroomRefreshes = new Set<() => void>()
+
+/** Sync every attached showroom's sky envMap after scene.environment is bound under cover (#151). */
+export function syncShowroomEnvironment(): void {
+  for (const refresh of activeShowroomRefreshes) refresh()
+}
+
 /** Shared materials by signature, with how many vehicle tier sets hold each. */
 const pool = new Map<string, { material: T.Material; users: number }>()
 const pooled = new Map<T.Material, string>()
@@ -2593,9 +2601,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   // A first build that fails leaves nothing behind: no detail callback or settings listener for a
   // vehicle whose caller never got the disposer (use() has already given back what it took).
   try { refresh() } catch (error) { for (const detachHalf of detachHalves) detachHalf(); detach(); unsubscribe(); throw error }
+  activeShowroomRefreshes.add(refresh)
   coveredShading.set(root, useCoveredVariant)
   climbSets.set(root, climbStandIns)
   return () => {
+    activeShowroomRefreshes.delete(refresh)
     for (const detachHalf of detachHalves) detachHalf()
     for (const { mesh } of entries) forgetShowroomDraws(mesh)
     coveredShading.delete(root)
