@@ -182,8 +182,9 @@ export interface JetGearQuery {
 
 /**
  * Intelligent landing gear rule across hover and flight modes: stay stowed well above ground,
- * stay down while in ground contact, deploy near terrain or when a descending/forward trajectory
- * will intersect terrain within the lookahead horizon.
+ * stay down while in ground contact, deploy near terrain or when a shallow landing approach or
+ * hover descent will intersect terrain within the lookahead horizon. Steep high-speed flight
+ * dives (#661) suppress forward lookahead so aerobatic dives do not pop landing gear aloft.
  */
 export function shouldDeployJetGear(q: JetGearQuery): boolean {
   if (q.zorbed) return false
@@ -191,13 +192,23 @@ export function shouldDeployJetGear(q: JetGearQuery): boolean {
   const clearance = q.position.y - (q.groundY ?? q.terrain.heightAt(q.position.x, q.position.z))
   const deployH = Math.max(2.5 * q.size, q.deployHeight ?? jetGearDeployHeight.value)
   const retractH = deployH + 3
-  if (q.hoverMode || q.velocity.x * q.velocity.x + q.velocity.z * q.velocity.z <= 1225) {
+  const horizSq = q.velocity.x * q.velocity.x + q.velocity.z * q.velocity.z
+  const speedSq = horizSq + q.velocity.y * q.velocity.y
+  const sink = -q.velocity.y
+  const maxLandingSink = q.deployed ? 26 : 22
+  const maxGlideTanSq = q.deployed ? 0.38 : 0.30
+  // In flight mode, a fast steep dive (excessive vertical sink rate or downward glide path
+  // steeper than ~29 deg above 30 m/s) is aerobatic diving rather than a landing approach (#661).
+  const steepFlightDive = !q.hoverMode && (
+    sink > maxLandingSink ||
+    (speedSq > 900 && sink > 6 && sink * sink > horizSq * maxGlideTanSq)
+  )
+  if (q.hoverMode || (horizSq <= 1225 && !steepFlightDive)) {
     if (clearance <= (q.deployed ? retractH : deployH)) return true
-  } else {
+  } else if (!steepFlightDive) {
     if (clearance <= (q.deployed ? 4.5 * q.size : 3.5 * q.size) && q.velocity.y <= 1) return true
   }
-  if (q.velocity.y < -0.5 || clearance <= 45) {
-    const speedSq = q.velocity.x * q.velocity.x + q.velocity.y * q.velocity.y + q.velocity.z * q.velocity.z
+  if (!steepFlightDive && (q.velocity.y < -0.5 || clearance <= 45)) {
     if (speedSq > 0.25) {
       const horizon = (q.lookahead ?? jetGearLookahead.value) * (q.deployed ? 1.15 : 1)
       const margin = (q.deployed ? 2.5 : 1.8) * q.size

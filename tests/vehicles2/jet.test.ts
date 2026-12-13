@@ -129,6 +129,37 @@ describe('Jet hover and flight',()=>{
   expect(v.body.translation().y).toBeCloseTo(onGear,1)
   v.dispose();h.world.free()
  })
+ it('keeps landing gear stowed during steep high-speed dives while deploying on shallow approaches, hover descents, and ground contact (#661)',()=>{
+  const s=jetScale()
+  const flat={heightAt:()=>0}
+  // Cold open 18Z8 vertical/steep dive: vy = -70 m/s, ~85 m/s total speed, 150 m AGL -> stowed.
+  expect(shouldDeployJetGear({hoverMode:false,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:150,z:0},velocity:{x:0,y:-70,z:-48},terrain:flat})).toBe(false)
+  // Pure vertical dive at 150 m and 40 m AGL -> stowed.
+  expect(shouldDeployJetGear({hoverMode:false,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:150,z:0},velocity:{x:0,y:-70,z:0},terrain:flat})).toBe(false)
+  expect(shouldDeployJetGear({hoverMode:false,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:40,z:0},velocity:{x:0,y:-70,z:0},terrain:flat})).toBe(false)
+  // Steep 40-deg high-speed flight dive -> stowed.
+  expect(shouldDeployJetGear({hoverMode:false,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:60,z:0},velocity:{x:0,y:-35,z:-42},terrain:flat})).toBe(false)
+  // Normal shallow landing approach (flight mode) -> deployed early.
+  expect(shouldDeployJetGear({hoverMode:false,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:18,z:0},velocity:{x:0,y:-10,z:-45},terrain:flat})).toBe(true)
+  expect(shouldDeployJetGear({hoverMode:false,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:22,z:0},velocity:{x:0,y:-12,z:-40},terrain:flat})).toBe(true)
+  // Low-altitude terrain skim in flight mode -> deployed.
+  expect(shouldDeployJetGear({hoverMode:false,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:3.0*s,z:0},velocity:{x:0,y:-1,z:-50},terrain:flat})).toBe(true)
+  // Hover descent (even fast vertical sink) -> deployed.
+  expect(shouldDeployJetGear({hoverMode:true,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:16,z:0},velocity:{x:0,y:-12,z:0},terrain:flat})).toBe(true)
+  expect(shouldDeployJetGear({hoverMode:true,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:25,z:0},velocity:{x:0,y:-24,z:0},terrain:flat})).toBe(true)
+  // Ground contact always keeps gear deployed.
+  expect(shouldDeployJetGear({hoverMode:false,zorbed:false,gearContact:true,deployed:true,size:s,position:{x:0,y:1,z:0},velocity:{x:0,y:-30,z:-40},terrain:flat})).toBe(true)
+  // Simulated Jet instance diving steeply at 150 m AGL keeps gear stowed, then deploys when flared shallow near ground.
+  const h=harness();const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,180,0));v.isLocal=false
+  v.input.special=false
+  v.body.setLinvel({x:0,y:-70,z:-48},true)
+  h.step(v,30)
+  expect((v as unknown as {gearAmount:number}).gearAmount).toBeLessThan(.05)
+  v.teleport(new THREE.Vector3(0,18,0));v.body.setLinvel({x:0,y:-10,z:-40},true)
+  h.step(v,35)
+  expect((v as unknown as {gearAmount:number}).gearAmount).toBeGreaterThan(.3)
+  v.dispose();h.world.free()
+ })
  it('Q and E lift, lower and throttle the player\'s own jet, and no longer yaw it',holdOn(()=>{
   expect(JET_LIFT_KEYS).toBe(1)
   const keys=new Set<string>()
