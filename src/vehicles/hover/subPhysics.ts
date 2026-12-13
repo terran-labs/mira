@@ -131,6 +131,10 @@ const hullCells = profile.slice(1).flatMap((end, i) => {
   return [-halfWidth, halfWidth].map(x => ({ x, y, z, halfWidth, halfHeight, halfLength, volume }))
 })
 const hullVolume = hullCells.reduce((sum, cell) => sum + cell.volume, 0)
+// Trim the sealed hull's fully-submerged centre of buoyancy/drag onto the CoM so level W/S and
+// stationary E/Q heave stay dead-level while partial surface immersion keeps #565 breach pitch (#676).
+const hullCenterY = hullCells.reduce((sum, cell) => sum + cell.y * cell.volume, 0) / hullVolume
+const hullCenterZ = hullCells.reduce((sum, cell) => sum + cell.z * cell.volume, 0) / hullVolume
 
 export class HoverSubPhysics {
   private readonly point = new Vector3()
@@ -152,6 +156,9 @@ export class HoverSubPhysics {
     const bankShift = bank * hover.bank.value * DEG2RAD
     const grip = hover.grip.value
     const axial = hover.thrust.value / hover.topSpeed.value ** 2
+    // Stationary or reversing E/Q elevates purely vertically; moving forward + E/Q gently pitches nose up/down (#676).
+    const fwdSpeed = Math.max(0, velocity.dot(forward))
+    const movePitchShare = MathUtils.smoothstep(fwdSpeed, 1.5, 8.0)
     torque.set(0, 0, 0)
     total.set(0, 0, 0)
     let wet = 0
@@ -164,7 +171,7 @@ export class HoverSubPhysics {
       if (immersed === 0) continue
       // Centre of the immersed portion in the vertical projection of this cell.
       point.y -= span * (1 - immersed)
-      arm.copy(point).sub(com)
+      arm.copy(point).sub(com).addScaledVector(up, -hullCenterY).addScaledVector(forward, hullCenterZ)
       flow.crossVectors(spin, arm).add(velocity)
       flow.y -= terrain.liquidVerticalSpeedAt?.(point.x, point.z) ?? 0
       const along = flow.dot(forward)
@@ -174,34 +181,50 @@ export class HoverSubPhysics {
       force.copy(forward).multiplyScalar(-axial * along * Math.abs(along) - (input.brakes ? grip * along : 0))
       force.addScaledVector(right, -grip * flow.dot(right))
       force.addScaledVector(up, -grip * flow.dot(up))
-      // Full displacement balances the craft's weight. Pilot ballast changes net lift
-      // and redistributes lift fore and aft for pitch, and across the hull for bank.
-      const ballast = trim * (hover.ballast.value - hover.pitch.value * DEG2RAD * cell.z) + bankShift * cell.x
+      // Full displacement balances the craft's weight. Fore/aft pitch ballast acts only while moving
+      // forward; uniform vertical heave ballast is applied at CoM below for zero stationary pitch (#676).
+      const ballast = -trim * hover.pitch.value * DEG2RAD * movePitchShare * (cell.z - hullCenterZ) + bankShift * cell.x
       force.y += gravity * (1 + ballast) - hover.heaveDrag.value * flow.y
       force.multiplyScalar(wetMass)
       total.add(force)
       torque.add(moment.crossVectors(arm, force))
     }
 
+    // Pure vertical heave ballast through CoM so stationary or reversing E/Q ascends/descends level (#676).
+    if (trim !== 0 && wet > 0) {
+      total.y += gravity * trim * hover.ballast.value * mass * wet
+    }
+
     const throttle = input.brakes ? 0 : MathUtils.clamp(input.y, -.4, 1)
     if (throttle !== 0) {
       point.copy(position).addScaledVector(up, duct.y).addScaledVector(forward, -duct.z)
       const depth = waterSurface(terrain, point.x, point.z) - point.y
-      // Approximate the duct opening with the exhaust plume’s 24 cm vertical span.
+      // Approximate the duct opening with the exhaust plume's 24 cm vertical span so surface
+      // breaches still cut drive thrust (#565), while applying thrust through CoM for level W/S (#676).
       const driveWet = MathUtils.smoothstep(depth, -.12, .12)
       force.copy(forward).multiplyScalar(throttle * hover.thrust.value * mass * driveWet)
       total.add(force)
-      torque.add(moment.crossVectors(arm.copy(point).sub(com), force))
     }
 
-    // Steering authority comes from immersed hull area. Suppress bank correction as
-    // individual corners enter or leave so the first contact determines the roll.
+    // Steering and hydrodynamic keel-ballast authority scale with wet^2 so mid-air breaches
+    // (#565) carry pure momentum with zero artificial air torque, while water entry rolls an
+    // inverted hull briskly upright and holds W/S on a level plane (#676).
     const steering = wet * wet
-    // Fins and the upper body add rotational drag while flooded.
-    const pitchDamping = -spin.dot(right) * 5 * inertia.x * steering
+    const pitchRate = spin.dot(right)
+    const rollRate = spin.dot(forward)
+    const targetPitch = trim * Math.sin(hover.pitch.value * DEG2RAD) * movePitchShare
+    const uprightPitchAuth = MathUtils.clamp((up.y + 0.1) / 0.5, 0, 1)
+    const pitchRestore = MathUtils.clamp((targetPitch - forward.y) * 22, -30, 30) * uprightPitchAuth
+    const pitchTorque = (pitchRestore - pitchRate * 6.5) * inertia.x * steering
     const yaw = (-steer * hover.yaw.value * DEG2RAD - spin.dot(up)) * 5 * inertia.y * steering
-    const roll = -spin.dot(forward) * 5 * inertia.z * steering
-    torque.addScaledVector(right, pitchDamping).addScaledVector(up, yaw).addScaledVector(forward, roll)
+    const targetBank = up.y > 0.25 ? bank * hover.bank.value * DEG2RAD : 0
+    let rollErr = Math.atan2(right.y, up.y) - targetBank
+    if (up.y < -0.98 && Math.abs(right.y) < 0.05) rollErr = (rollRate < 0 ? -1 : 1) * Math.PI
+    const rollK = up.y < 0.25 ? 20 : 12
+    const rollD = up.y < 0.25 ? 4.8 : 5.5
+    const rollAccel = MathUtils.clamp(rollErr * rollK - rollRate * rollD, -36, 36)
+    const rollTorque = rollAccel * inertia.z * steering
+    torque.addScaledVector(right, pitchTorque).addScaledVector(up, yaw).addScaledVector(forward, rollTorque)
     body.addForce(total, true)
     body.addTorque(torque, true)
   }

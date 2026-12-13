@@ -61,17 +61,32 @@ describe('hovercraft surface crossing', () => {
     } finally { h.dispose() }
   })
 
-  it('gives the pilot opposite trim authority at rest while immersed', () => {
-    const torque = (trim: number) => {
+  it('gives pure vertical heave at rest and opposite pitch trim authority while moving', () => {
+    const atRest = (trim: number) => {
       const h = sea(-3)
       try {
+        h.v.input.z = trim
+        h.step(h.v)
+        return { fy: h.body.userForce().y, tx: h.body.userTorque().x }
+      } finally { h.dispose() }
+    }
+    const upRest = atRest(1), downRest = atRest(-1)
+    expect(upRest.fy).toBeGreaterThan(0)
+    expect(downRest.fy).toBeLessThan(0)
+    expect(Math.abs(upRest.tx)).toBeLessThan(1)
+    expect(Math.abs(downRest.tx)).toBeLessThan(1)
+
+    const moving = (trim: number) => {
+      const h = sea(-3)
+      try {
+        h.body.setLinvel({ x: 0, y: 0, z: -12 }, true)
         h.v.input.z = trim
         h.step(h.v)
         return h.body.userTorque().x
       } finally { h.dispose() }
     }
-    expect(torque(1)).toBeGreaterThan(0)
-    expect(torque(-1)).toBeLessThan(0)
+    expect(moving(1)).toBeGreaterThan(0)
+    expect(moving(-1)).toBeLessThan(0)
   })
 
   it('lets a bot sprint, breach and return to depth control using its real pilot', () => {

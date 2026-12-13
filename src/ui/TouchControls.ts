@@ -544,14 +544,23 @@ export class TouchControls {
     this.element.toggleAttribute('data-trim', hasTrim)
     document.documentElement.style.setProperty('--thumb-columns', hasTrim ? '3' : '2')
     const hideThrottle = kind !== 'jet' && !isOmega && !this.hoverSubActive
+    const isHoverSub = kind === 'hovercraft' && this.hoverSubActive
     for (let i = 0; i < this.throttleButtons.length; i++) {
       const btn = this.throttleButtons[i]
       btn.hidden = hideThrottle
       const up = btn.dataset.action === 'throttleUp'
       const label = btn.querySelector('.glass-press-label') ?? btn
-      label.textContent = isOmega ? (up ? 'CRAB R' : 'CRAB L') : (up ? 'THR +' : 'THR −')
-      if (isOmega) btn.setAttribute('aria-label', up ? 'Crab steer right' : 'Crab steer left')
-      else btn.removeAttribute('aria-label')
+      btn.classList.toggle('is-sub-arrow', isHoverSub)
+      if (isHoverSub) {
+        label.textContent = up ? '↑' : '↓'
+        btn.setAttribute('aria-label', up ? 'Surface' : 'Dive')
+      } else if (isOmega) {
+        label.textContent = up ? 'CRAB R' : 'CRAB L'
+        btn.setAttribute('aria-label', up ? 'Crab steer right' : 'Crab steer left')
+      } else {
+        label.textContent = up ? 'THR +' : 'THR −'
+        btn.removeAttribute('aria-label')
+      }
     }
     this.labelSpecial()
   }
