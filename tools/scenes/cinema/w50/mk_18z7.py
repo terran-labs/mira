@@ -78,20 +78,20 @@ def unit(v):
 # DEAD-CENTER (SIDE = 0.0 everywhere, zero offset to the right!).
 T = THROTTLE
 BACK = [
-    [0.0, 26.0], [T, 24.5], [T + 2.0, 18.0], [T + 3.2, 18.0], [T + 7.0, 24.5],
-    [22.0, 25.0], [END, 25.5],
+    [0.0, 22.5], [T, 21.5], [T + 2.0, 16.0], [T + 3.2, 16.0], [T + 7.0, 21.0],
+    [22.0, 21.0], [END, 20.5],
 ]
 UP = [
-    [0.0, 5.0], [T, 4.8], [T + 2.0, 4.2], [T + 3.2, 4.2], [18.0, 5.8],
-    [22.5, 7.5], [END, 8.0],
+    [0.0, 4.5], [T, 4.3], [T + 2.0, 3.8], [T + 3.2, 3.8], [18.0, 4.8],
+    [22.5, 5.2], [END, 5.5],
 ]
 HBACK = [[0.0, 0.0], [END, 0.0]]
-AHEAD = [[0.0, 20.0], [16.0, 18.0], [22.0, 16.0], [END, 18.0]]
-DOWN = [[0.0, 0.0], [5.0, 1.5], [14.0, 1.8], [20.0, 0.5], [END, 0.0]]
-TBW = float(os.environ.get('TBW', '0.42'))
+AHEAD = [[0.0, 18.0], [16.0, 16.0], [22.0, 15.0], [END, 16.0]]
+DOWN = [[0.0, -0.5], [4.5, 1.5], [13.0, 1.8], [19.5, 0.5], [END, 0.0]]
+TBW = float(os.environ.get('TBW', '0.40'))
 TBW_END = float(os.environ.get('TBW_END', '0.45'))
 TOBASE = [[0.0, 0.0], [22.5, 0.0], [25.5, TBW], [END, TBW_END]]
-FOCAL = [[0.0, 28.0], [T, 28.0], [T + 2.0, 31.0], [T + 3.2, 31.0], [T + 7.0, 28.0], [END, 28.0]]
+FOCAL = [[0.0, 31.0], [T, 31.0], [T + 2.0, 34.0], [T + 3.2, 34.0], [T + 7.0, 30.5], [END, 30.0]]
 
 STEP = 0.25
 SCR, off, aim = [], [], []
@@ -152,7 +152,7 @@ scene = {
               "1.6 s inverted hold, exact 370 deg corkscrew, gradual unroll, 6 s slow carve and 2.0 s wingtip trails on v26.12.1206."),
     "channel": "beta",
     "world": meta.get('world'),
-    "timeOfDay": 23,
+    "timeOfDay": 2.75,
     "resolution": "1920x1080",
     "fps": 24,
     "duration": END,
