@@ -69,7 +69,7 @@ import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
-import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, wheelZ, type OmegaBuild } from './omegaChassis'
+import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaMainCollider, omegaSkidWedges, omegaSpareCollider, wheelZ, type OmegaBuild } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
 import { loadOmegaGlb } from './omegaGlb'
@@ -221,6 +221,7 @@ export class Omega extends Vehicle {
   tyre: number
   lift: number
   private readonly chassis: RAPIER.Collider
+  private readonly spare: RAPIER.Collider
   private readonly massUnits: number
   private readonly comLocal: { x: number; y: number; z: number }
   /** Wheel and climb rays: a tyre's samples (or a pod's fore and aft) in slots 0 to 6, the climb probe in CLIMB_SLOT. */
@@ -286,11 +287,33 @@ export class Omega extends Vehicle {
     this.tyre = build.tyre * omegaTireScale.value
     this.lift = build.lift + omegaSuspensionLift.value
 
-    // One box for the body, from the sills to the roof. The wheels are rays, so the box never rests on the ground.
+    // Main hull (+1.02 m roof, -0.43 m breakover belly), bevelled front/rear bumper-skid wedges
+    // (-0.56 / -0.52 m), and tailgate spare-tyre carrier (issue 656). Wheels are rays, so the hull clears level ground.
     const extra = build.is6x6 ? OMEGA.stretch : 0
+    const mainSpec = omegaMainCollider(extra)
     this.chassis = game.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(OMEGA.width / 2 - 0.08, 0.7, OMEGA.length / 2 + extra / 2)
-        .setTranslation(0, 0.28, extra / 2)
+      RAPIER.ColliderDesc.cuboid(mainSpec.half[0], mainSpec.half[1], mainSpec.half[2])
+        .setTranslation(mainSpec.center[0], mainSpec.center[1], mainSpec.center[2])
+        .setDensity(0)
+        .setFriction(0.5)
+        .setRestitution(0.15)
+        .setCollisionGroups(Vehicle.chassisGroups()),
+      this.body,
+    )
+    for (const wedge of omegaSkidWedges(extra)) {
+      game.world.createCollider(
+        RAPIER.ColliderDesc.convexHull(wedge)!
+          .setDensity(0)
+          .setFriction(0.35)
+          .setRestitution(0.15)
+          .setCollisionGroups(Vehicle.chassisGroups()),
+        this.body,
+      )
+    }
+    const spareSpec = omegaSpareCollider(extra)
+    this.spare = game.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(spareSpec.half[0], spareSpec.half[1], spareSpec.half[2])
+        .setTranslation(spareSpec.center[0], spareSpec.center[1], spareSpec.center[2])
         .setDensity(0)
         .setFriction(0.5)
         .setRestitution(0.15)
