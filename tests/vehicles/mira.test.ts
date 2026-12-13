@@ -610,10 +610,14 @@ describe('MiraBuggy Shift brake vs airbrake', () => {
     const ground = await spawn()
     ground.b.input.y = 1
     ground.bed.run(2)
-    ground.b.input.y = 0
+    // Shift + throttle at speed engages rear handbrake drift; off-throttle Shift engages service braking (#550).
     ground.b.input.brakes = true
     ground.bed.run(0.1)
     expect(ground.b.handbraking).toBe(true)
     expect(ground.b.brakes).toBe(false)
+    ground.b.input.y = 0
+    ground.bed.run(0.1)
+    expect(ground.b.handbraking).toBe(false)
+    expect(ground.b.brakes).toBe(true)
   })
 })

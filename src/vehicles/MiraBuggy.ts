@@ -23,7 +23,7 @@ import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
-  buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyGrip,
+  buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyFrontBrakeBias, buggyGrip,
   buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax, buggyHandbrakeGrip, buggyHandbrakeStop, buggyHandbrakeEase, buggyCreepSpeed, buggyCreepSteerScale,
   buggyTraction, buggyTyreSize, buggyRoofGrip, buggyBodyGrip, buggySelfRightSpeed, buggySelfRightSpin,
 } from './buggyParams'
@@ -37,8 +37,8 @@ import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWh
 import { RayCaster } from './rayCast'
 import { zorbMorph } from './zorb'
 import {
-  AIR_GYRO_GRACE, airborneGyro, brushForce, createAirGyroState, frictionCircle, resetAirGyroState, stepAirGyroState,
-  type AirGyroInput, type AirGyroOut,
+  AIR_GYRO_GRACE, airborneGyro, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, resetAirGyroState, stepAirGyroState,
+  type AirGyroInput, type AirGyroOut, type BrakeSteerOut,
 } from './chassis/BrushDrivetrain'
 import { finStability, type FinOut, type FinState, type FinTune } from './chassis/ChassisStability'
 import { castWheelGround } from './chassis/WheelContact'
@@ -105,6 +105,7 @@ const WING_OPEN_SPEED = 12
 const WING_FOLD_TURNS = 3.5
 /** Vhicl prefab InputSmoothingFactor. */
 const INPUT_SMOOTHING = 10
+const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 }
 /** VhiclMe.AutoBrakeMaxVelocitySquared (component default; VhiclMe is added at runtime). */
 const AUTO_BRAKE_V2 = 1
 
@@ -468,9 +469,11 @@ export class MiraBuggy extends Vehicle {
   readonly inputRaw = new THREE.Vector4()
   /** Effective brake flag this step: the player's brakes or the idle auto brake. */
   brakes = false
-  /** Shift as a rear handbrake this step (buggy.handbrakeGrip): rear wheels locked, fronts driven. */
+  /** Shift + throttle as a rear handbrake this step (buggy.handbrakeGrip): rear wheels locked, fronts driven. */
   handbrake = false
   get handbraking(): boolean { return this.handbrake }
+  /** Off-throttle service braking for a person: rear brakes first, front keeps ABS steering (#550). */
+  private serviceBrake = false
   /** Slow-speed / stopped brake + throttle precision creep (issue 463). */
   creep = false
   get creeping(): boolean { return this.creep }
@@ -838,13 +841,15 @@ export class MiraBuggy extends Vehicle {
     const idle = raw.x === 0 && raw.y === 0 && raw.z === 0 && raw.w === 0
     // Next-gen replaces the auto brake with the drivetrain hold (see drivetrain()).
     this.shouldWingsBeOpen = this.chassis.wings && i.special
-    // Next-gen, for a person: above walking pace Shift is a rear handbrake; below it, holding
-    // Shift together with throttle enters precision creep (issue 463) instead of locking all four
-    // wheels, while Shift alone still stops and parks. Bots and Daydream keep the full brake.
+    // Next-gen, for a person: above walking pace Shift + throttle is a rear handbrake drift; below it,
+    // holding Shift together with throttle enters precision creep (issue 463); holding Shift alone
+    // enters rear-first ABS service braking (#550) so steering stays crisp without triggering handbraking.
     const humanNextGen = buggyNextGen.value && !this.shouldWingsBeOpen && !this.botDriven && !this.object.userData.autopilot
     const handbrakeGate = this.creep ? Math.max(buggyHandbrakeStop.value, buggyCreepSpeed.value + 1) : buggyHandbrakeStop.value
-    this.handbrake = i.brakes && humanNextGen && buggyHandbrakeGrip.value > 0 && horizSpeedSq > handbrakeGate * handbrakeGate
-    this.creep = i.brakes && !this.handbrake && humanNextGen && buggyCreepSpeed.value > 0 && Math.abs(raw.y) > THROTTLE_DEADZONE
+    const hasThrottle = Math.abs(raw.y) > THROTTLE_DEADZONE
+    this.handbrake = i.brakes && humanNextGen && buggyHandbrakeGrip.value > 0 && hasThrottle && horizSpeedSq > handbrakeGate * handbrakeGate
+    this.creep = i.brakes && !this.handbrake && humanNextGen && buggyCreepSpeed.value > 0 && hasThrottle
+    this.serviceBrake = i.brakes && humanNextGen && !this.handbrake && !this.creep
     this.brakes = (i.brakes && !this.handbrake && !this.creep) || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
     // Vhicl 266-270.
     this.inputSmoothed.lerp(raw, Math.min(1, dt * INPUT_SMOOTHING))
@@ -893,6 +898,7 @@ export class MiraBuggy extends Vehicle {
       this.isInverted = false
       this.brakes = false
       this.handbrake = false
+      this.serviceBrake = false
       this.creep = false
       this.stuckSteps = 0
       this.wheelsGrounded = 0
@@ -993,8 +999,11 @@ export class MiraBuggy extends Vehicle {
         s *= lerp(1, buggyRearSteerFast.value, rsFade)
       }
       this.steerRear = -Math.atan2(s, 1 - Math.abs(s))
-      // Precision creep (issue 463): tighten both front and opposing rear steer angles for tight docks and gaps.
-      if (nextGen && this.creep && buggyCreepSteerScale.value > 1) {
+      // Precision creep (issue 463) and stopped-on-brake full steering lock (#550): tighten both front
+      // and opposing rear steer angles for tight docks, gaps, and steering at a stop with brake held.
+      const creepRange = buggyCreepSpeed.value + 1
+      const brakeLock = this.serviceBrake && horizSpeedSq < creepRange * creepRange
+      if (nextGen && (this.creep || brakeLock) && buggyCreepSteerScale.value > 1) {
         const scale = buggyCreepSteerScale.value
         this.steerFront = THREE.MathUtils.clamp(this.steerFront * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
         this.steerRear = THREE.MathUtils.clamp(this.steerRear * scale, -CREEP_MAX_STEER, CREEP_MAX_STEER)
@@ -1197,6 +1206,7 @@ export class MiraBuggy extends Vehicle {
     const creepCurvature = this.creep && this.hubZ > 1e-4
       ? (Math.tan(this.steerFront) - Math.tan(this.steerRear)) / (2 * this.hubZ)
       : 0
+    const serviceBrakeMoving = this.serviceBrake && horizSpeedSq > HOLD_SPEED * HOLD_SPEED
     const podReach = (this.chassis.dualRayReach ?? 0) * this.tyreSize
     for (let i = 0; i < this.wheelCount; i++) {
       const worldOrigin = ub.transformPointLocal(this.origins[i], this.worldOrigins[i])
@@ -1259,7 +1269,7 @@ export class MiraBuggy extends Vehicle {
       }
 
       if (nextGen) {
-        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature)
+        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving)
         if (!inverted && load !== 0) ub.addForceAtPosition(this.v2.set(this.up.x * load, this.up.y * load, this.up.z * load), worldOrigin)
         continue
       }
@@ -1578,6 +1588,7 @@ export class MiraBuggy extends Vehicle {
     sideHold: number,
     handbrakeGrip: number,
     creepCurvature: number,
+    serviceBrakeMoving: boolean,
   ): number {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
@@ -1587,9 +1598,13 @@ export class MiraBuggy extends Vehicle {
     // Longitudinal slip acts on the body and the motor together; locked brakes make the motor
     // immovable. Mass terms follow the classic motor reaction (VB 323): dv = F dt / torque.
     const slipX = hv.x
-    // The handbrake loosens the rear wheels (2 and 3 on 4x4; tandem rear axles on 6x6 with a
-    // higher rear-grip floor so 4 rear wheels do not dump two-thirds of lateral stability at once).
-    const rearLoose = this.handbrake && !this.wheels[i].front
+    // Throttle-on handbrake drift loosens the rear wheels (2 and 3 on 4x4; tandem rear axles on
+    // 6x6 with a higher rear-grip floor so 4 rear wheels do not dump two-thirds of lateral stability at once).
+    // Off-throttle service braking (#550) brakes the rear axle first at full grip while keeping
+    // front ABS lateral steering priority so the vehicle both slows down and turns cleanly.
+    const isFront = this.wheels[i].front
+    const rearLoose = this.handbrake && !isFront
+    const serviceAbs = this.serviceBrake && serviceBrakeMoving
     const travelSq = slipX * slipX + hv.z * hv.z
     const fastTravel = travelSq > SIDE_SPEED_MIN * SIDE_SPEED_MIN
     // Skip Math.atan2 and Math.sqrt during normal driving where neither handbrake recovery nor >40 deg broadside runs.
@@ -1611,9 +1626,9 @@ export class MiraBuggy extends Vehicle {
       const scale = (1 + creepCurvature * o.x) * this.steerCos + (creepCurvature * -o.z) * this.steerSin
       wheelTarget = this.motorStep * THREE.MathUtils.clamp(scale, 0.1, 2.2)
     }
-    const slipZ = rearLoose ? hv.z * (1 - recovery) : hv.z - wheelTarget
+    const slipZ = rearLoose ? hv.z * (1 - recovery) : this.serviceBrake ? hv.z : hv.z - wheelTarget
     // Each wheel drives its share of the motor; all of them see the same motor speed this step.
-    const locked = rearLoose || this.brakes || this.creep || this.drive === 'regen' || this.drive === 'hold'
+    const locked = rearLoose || this.serviceBrake || this.brakes || this.creep || this.drive === 'regen' || this.drive === 'hold'
     const longMass = locked ? this.tyreMass : freeLongMass
     let fx: number, fz: number
     if (this.chassis === BUGGY_CHASSIS) {
@@ -1666,18 +1681,30 @@ export class MiraBuggy extends Vehicle {
     }
     // What the wheel is on: ice slides, wet shallows a little (surfaceGrip.ts).
     const cap = load === 0 ? 0 : mu * traction * load * gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z)
-    const fCircle = this.chassis === BUGGY_CHASSIS ? frictionCircle(fx, fz, cap) : (fx * fx + fz * fz > cap * cap ? cap / Math.hypot(fx, fz) : 1)
-    const sliding = fCircle < 1
-    this.sliding[i] = sliding
     // Regen is torque limited: past its force the wheel turns with the ground, not the motor.
-    const regenCap = this.drive === 'regen' && !this.brakes && !rearLoose ? this.regenForce * this.wheelShare : Infinity
-    if (sliding) {
-      // Saturated: the brush cannot wind up any further than the friction it can carry.
-      fx *= fCircle
-      fz *= fCircle
-      this.windX[i] *= fCircle
-      this.windZ[i] *= fCircle
+    const regenCap = this.drive === 'regen' && !this.brakes && !rearLoose && !this.serviceBrake ? this.regenForce * this.wheelShare : Infinity
+    let sliding: boolean
+    if (serviceAbs) {
+      const brakeShare = isFront ? buggyFrontBrakeBias.value : 1
+      const sideCap = isFront ? 0.74 : 0.64
+      lateralPriorityBrake(fx, fz, cap, brakeShare, sideCap, BRAKE_OUT)
+      fx = BRAKE_OUT.side
+      fz = BRAKE_OUT.along
+      this.windX[i] *= BRAKE_OUT.sideKeep
+      this.windZ[i] *= BRAKE_OUT.alongKeep
+      sliding = BRAKE_OUT.sideKeep < 1 || BRAKE_OUT.alongKeep < 1
+    } else {
+      const fCircle = this.chassis === BUGGY_CHASSIS ? frictionCircle(fx, fz, cap) : (fx * fx + fz * fz > cap * cap ? cap / Math.hypot(fx, fz) : 1)
+      sliding = fCircle < 1
+      if (sliding) {
+        // Saturated: the brush cannot wind up any further than the friction it can carry.
+        fx *= fCircle
+        fz *= fCircle
+        this.windX[i] *= fCircle
+        this.windZ[i] *= fCircle
+      }
     }
+    this.sliding[i] = sliding
     if (Math.abs(fz) > regenCap) {
       const f = regenCap / Math.abs(fz)
       fz *= f
@@ -1782,6 +1809,10 @@ export class MiraBuggy extends Vehicle {
    */
   private drivetrain(dt: number, y: number, vf: number): void {
     this.drive = this.driveMode(y, vf)
+    if (this.serviceBrake) {
+      this.motorSpeed = Math.abs(vf) > HOLD_SPEED ? vf * (1 - 0.18 * buggyFrontBrakeBias.value) : 0
+      return
+    }
     if (this.brakes) {
       this.motorSpeed = 0
       return
@@ -1992,6 +2023,7 @@ export class MiraBuggy extends Vehicle {
     super.teleport(this.v4.copy(position).setY(Math.max(position.y, floor)), heading)
     this.isInverted = false
     this.handbrake = false
+    this.serviceBrake = false
     this.creep = false
     this.stuckSteps = 0
     this.motorSpeed = this.motorStep = 0
