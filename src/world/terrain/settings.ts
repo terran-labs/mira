@@ -5,7 +5,7 @@
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
   alpineGranite, alpineIceLine, planetRouteStyles, macroShapes, massifStyle,
-  riverSeating, terrainCaves, worldArrivalCourt, worldSpaceBases,
+  riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 
@@ -169,6 +169,8 @@ export interface TerrainSettings {
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
+  /** 1: bank-contained waterways, vaulted spring caverns, and watershed river routing (#569). */
+  waterwaysV2?: number
   /** 1: caves are welded into their slopes and a prototype cavern is cut (previewParams.ts terrainCaves). */
   caves: number
   volcanoHeight: number
@@ -220,6 +222,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   alpineGranite,
   macroShapes,
   riverSeating,
+  waterwaysV2: terrainWaterwaysV2,
   caves: terrainCaves,
   volcanoHeight: terrainVolcanoHeight,
   volcanoRadius: terrainVolcanoRadius,
@@ -271,6 +274,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     alpineGranite: alpineGranite.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
+    waterwaysV2: terrainWaterwaysV2.def.default,
     caves: terrainCaves.def.default,
     volcanoHeight: terrainVolcanoHeight.def.default,
     volcanoRadius: terrainVolcanoRadius.def.default,
@@ -307,6 +311,7 @@ export function currentTerrainSettings(): TerrainSettings {
     alpineGranite: alpineGranite.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
+    waterwaysV2: terrainWaterwaysV2.value,
     caves: terrainCaves.value,
     volcanoHeight: terrainVolcanoHeight.value,
     volcanoRadius: terrainVolcanoRadius.value,

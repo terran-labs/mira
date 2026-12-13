@@ -13,6 +13,7 @@
 import { defineParam } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import { type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS } from './generate'
+import { hasSpringHeadwaterSupport } from './hydrology'
 import { findDrops, RIVER_LAVA_DEPTH, type LavaRiver } from './lava'
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { distanceToPolyline, normalize2, visitNearPolyline } from './raster'
@@ -81,6 +82,12 @@ export interface SpringCavePlacement {
   chamberHeight: number
   /** Radius of the hidden interior glowing spring pool (m). */
   poolRadius: number
+  /**
+   * Optional narrow recessed outlet stream half-width inside vaulted Pillar 2 caverns (#569).
+   * When present, the cavern has a two-tier floor with a central spring pool and dry drivable
+   * perimeter terrace; when absent (legacy v1), the full chamber floor is submerged.
+   */
+  outletHalfWidth?: number
   /** Rock side buttress thickness (m). */
   wallThick: number
   /** Rock roof thickness at crown (m). */
@@ -120,6 +127,16 @@ export function springCavePoolSurfaceAt(
     const dz = z - c.poolZ
     if (dx * dx + dz * dz < c.poolRadius * c.poolRadius) {
       y = c.surfaceY
+      continue
+    }
+    if (c.outletHalfWidth !== undefined && c.outletHalfWidth > 0) {
+      const mdx = x - c.x
+      const mdz = z - c.z
+      const lx = mdx * c.dirZ - mdz * c.dirX
+      const lz = mdx * c.dirX + mdz * c.dirZ
+      if (lz >= -c.poolCenterBack && lz <= c.depthFront && Math.abs(lx) <= c.outletHalfWidth) {
+        y = c.surfaceY
+      }
     }
   }
   return y
@@ -195,11 +212,13 @@ function connectSpring(data: TerrainData, river: LavaRiver, cave?: SpringCavePla
   }
   if (!hasConnector) return
   // Carve the submerged outlet connector downward only so interpolation cannot leave a dry sill at the mouth
-  // while leaving #629 cave chamber floors completely untouched.
-  const shoulder = channelHalf + data.cell
+  // while leaving #629 cave chamber floors (and #569 Pillar 2 dry perimeter walkways) completely untouched.
+  const outletHalf = cave?.outletHalfWidth ?? channelHalf
+  const shoulder = cave?.outletHalfWidth !== undefined ? Math.max(1.5, outletHalf - 0.4) : outletHalf + data.cell
+  const outerReach = cave?.outletHalfWidth !== undefined ? outletHalf + 1.4 : shoulder + data.cell
   const outletStart = { x: head.x + outX * radius * 0.45, z: head.z + outZ * radius * 0.45 }
-  visitNearPolyline(data, [outletStart, mouth], false, shoulder + data.cell, (i, d) => {
-    const blend = (1 - smoothstep(shoulder, shoulder + data.cell, d)) * clearOfShoulder(i)
+  visitNearPolyline(data, [outletStart, mouth], false, outerReach, (i, d) => {
+    const blend = (1 - smoothstep(shoulder, outerReach, d)) * clearOfShoulder(i)
     if (bed < heights[i]) heights[i] += (bed - heights[i]) * blend
   })
 }
@@ -215,6 +234,7 @@ export const springCavesPass: TerrainPass = {
     const half = data.size / 2
     const lake = data.lava.lake
     const hot = data.settings.kind === KIND_VOLCANIC
+    const v2 = Boolean(data.settings.waterwaysV2)
     const roadClear = ROAD_FLAT_HALF + ROAD_SHOULDER + 3
     const spawnClear = SPAWN_BLEND_RADIUS + 18
     const caves: SpringCavePlacement[] = []
@@ -230,24 +250,35 @@ export const springCavesPass: TerrainPass = {
       const next = rng(caveSeed)
 
       // Generous arch & interior secret chamber sized comfortably for Omega Leviathan.
-      const halfWidth = 5.6 + next() * 0.8
-      const archHeight = 6.2 + next() * 1.1
-      let poolCenterBack = 13.5 + next() * 3.5
-      let chamberRadius = 9.5 + next() * 2.2
-      const chamberHeight = Math.max(archHeight + 2.2, 8.8 + next() * 1.8)
-      const depthFront = 3.0 + next() * 1.2
-      const wallThick = 4.4 + next() * 1.2
-      const roofThick = 3.6 + next() * 1.0
+      // Under waterwaysV2 (#569 Pillar 2), open into a larger vaulted cavern with a smooth
+      // central spring pool surrounded by a wide dry rocky perimeter walkway.
+      const halfWidth = v2 ? 6.4 + next() * 1.4 : 5.6 + next() * 0.8
+      const archHeight = v2 ? 8.0 + next() * 1.8 : 6.2 + next() * 1.1
+      let poolCenterBack = v2 ? 20.0 + next() * 5.0 : 13.5 + next() * 3.5
+      let chamberRadius = v2 ? 15.5 + next() * 4.0 : 9.5 + next() * 2.2
+      const chamberHeight = v2
+        ? Math.max(archHeight + 3.2, 13.5 + next() * 2.5)
+        : Math.max(archHeight + 2.2, 8.8 + next() * 1.8)
+      const depthFront = v2 ? 3.5 + next() * 1.5 : 3.0 + next() * 1.2
+      const wallThick = v2 ? 4.8 + next() * 1.4 : 4.4 + next() * 1.2
+      const roofThick = v2 ? 4.2 + next() * 1.2 : 3.6 + next() * 1.0
+      const outletHalfWidth = v2 ? 2.6 + next() * 0.6 : undefined
 
       const floorY = p0.y - RIVER_LAVA_DEPTH
       const mouthGround = s.heightAt(p0.x, p0.z)
       const frontLipGround = s.heightAt(p0.x + dirX * depthFront, p0.z + dirZ * depthFront)
       if (floorY - mouthGround > MAX_SPRING_CAVE_MOUTH_HANG || floorY - frontLipGround > MAX_SPRING_CAVE_FRONT_HANG) continue
-      const backGround = s.heightAt(p0.x - dirX * 14, p0.z - dirZ * 14)
-      const frontGround = s.heightAt(p0.x + dirX * 12, p0.z + dirZ * 12)
-      if (backGround - floorY < 2.0 || backGround - frontGround < 2.5) continue
+      if (v2) {
+        if (!hasSpringHeadwaterSupport(s, p0.x, p0.z, dirX, dirZ, p0.y, chamberRadius, chamberHeight, poolCenterBack, halfWidth)) {
+          continue
+        }
+      } else {
+        const backGround = s.heightAt(p0.x - dirX * 14, p0.z - dirZ * 14)
+        const frontGround = s.heightAt(p0.x + dirX * 12, p0.z + dirZ * 12)
+        if (backGround - floorY < 2.0 || backGround - frontGround < 2.5) continue
+      }
 
-      if (half - Math.max(Math.abs(p0.x), Math.abs(p0.z)) < 56) continue
+      if (half - Math.max(Math.abs(p0.x), Math.abs(p0.z)) < (v2 ? 72 : 56)) continue
       if (lake) {
         const ldx = p0.x - lake.x, ldz = p0.z - lake.z, lr = lake.radius + 22
         if (ldx * ldx + ldz * ldz < lr * lr) continue
@@ -292,25 +323,30 @@ export const springCavesPass: TerrainPass = {
       let poolX = p0.x - dirX * poolCenterBack
       let poolZ = p0.z - dirZ * poolCenterBack
       if (!pointClearOfRoads(poolX, poolZ, roadClear + chamberRadius * 0.45)) {
-        poolCenterBack = 11.2
-        chamberRadius = 8.4
+        poolCenterBack = v2 ? 16.5 : 11.2
+        chamberRadius = v2 ? 13.5 : 8.4
         poolX = p0.x - dirX * poolCenterBack
         poolZ = p0.z - dirZ * poolCenterBack
       }
-      const depthBack = poolCenterBack + chamberRadius
-      // Extend the interior pool into the solid chamber rock wall (+0.8 m inside >= 3 m wall
-      // thickness) so every submerged chamber floor point has matching drawn water and liquid
-      // query (#629), while staying behind the cave mouth and clear of the road carriageway.
+      const depthBack = v2 ? poolCenterBack + chamberRadius + 3.0 : poolCenterBack + chamberRadius
       const roadPoolMargin = ROAD_FLAT_HALF + 2.0
-      const poolRadius = Math.max(
-        MIN_SPRING_CAVE_POOL_RADIUS,
-        Math.min(chamberRadius + 0.8, poolCenterBack - 0.5, minRoadDist(poolX, poolZ) - roadPoolMargin),
-      )
+      const poolRadius = v2
+        ? Math.max(
+          MIN_SPRING_CAVE_POOL_RADIUS,
+          Math.min(chamberRadius * 0.52, 10.2, poolCenterBack - 2.0, minRoadDist(poolX, poolZ) - roadPoolMargin),
+        )
+        : Math.max(
+          MIN_SPRING_CAVE_POOL_RADIUS,
+          // Extend the interior pool into the solid chamber rock wall (+0.8 m inside >= 3 m wall
+          // thickness) so every submerged chamber floor point has matching drawn water and liquid
+          // query (#629), while staying behind the cave mouth and clear of the road carriageway.
+          Math.min(chamberRadius + 0.8, poolCenterBack - 0.5, minRoadDist(poolX, poolZ) - roadPoolMargin),
+        )
 
       let nearCave = false
       for (let ci = 0; ci < caves.length; ci++) {
         const cdx = p0.x - caves[ci].x, cdz = p0.z - caves[ci].z
-        if (cdx * cdx + cdz * cdz < 900) { nearCave = true; break }
+        if (cdx * cdx + cdz * cdz < (v2 ? 1600 : 900)) { nearCave = true; break }
       }
       if (nearCave) continue
 
@@ -334,6 +370,7 @@ export const springCavesPass: TerrainPass = {
         chamberRadius,
         chamberHeight,
         poolRadius,
+        outletHalfWidth,
         wallThick,
         roofThick,
         clearRadius,
@@ -398,9 +435,42 @@ export const springCavesPass: TerrainPass = {
           const mask = rawMask * roadGuard
           if (mask <= 0) continue
 
-          // Only carve downward to `c.y` (`surfaceY - RIVER_LAVA_DEPTH`) so stream drape and vehicle safety never break.
-          const target = h[i] + (c.y - h[i]) * mask
-          if (target < h[i]) h[i] = target
+          if (c.outletHalfWidth !== undefined) {
+            // Pillar 2 two-tier vaulted cavern floor (#569):
+            // smooth central spring pool crossing `surfaceY` right at `poolRadius`, gentle ~14 deg
+            // shore ramp up to a dry drivable granite perimeter terrace (`surfaceY + 0.75 m`), and
+            // a narrow recessed outlet stream throat leading through the cave mouth.
+            const dryLedgeY = c.surfaceY + 0.75 + 0.16 * caveReliefNoise(lx * 0.18, 0, lz * 0.18, c.seed + 13)
+            let floorTarget = dryLedgeY
+            if (chamberDist <= c.poolRadius) {
+              const coreDepth = 2.6 - 1.0 * smoothstep(0, Math.max(1.5, c.poolRadius - 3.0), chamberDist)
+              const shoreT = smoothstep(Math.max(0.5, c.poolRadius - 3.0), c.poolRadius, chamberDist)
+              floorTarget = c.surfaceY - coreDepth * (1 - shoreT)
+            } else if (chamberDist < c.poolRadius + 3.0) {
+              const rampT = smoothstep(c.poolRadius, c.poolRadius + 3.0, chamberDist)
+              floorTarget = c.surfaceY + (dryLedgeY - c.surfaceY) * rampT
+            }
+            // Narrow recessed outlet stream channel from the central pool lip out through the mouth.
+            const throatX = 1 - smoothstep(c.outletHalfWidth * 0.8, c.outletHalfWidth + 1.5, absLx)
+            const throatZ =
+              smoothstep(-c.poolCenterBack, -c.poolCenterBack + c.poolRadius * 0.45, lz) *
+              (1 - smoothstep(c.depthFront + 0.6, c.depthFront + 2.4, lz))
+            const throat = throatX * throatZ
+            if (throat > 0) {
+              floorTarget += (c.y - floorTarget) * throat
+            }
+            const target = h[i] + (floorTarget - h[i]) * mask
+            if (target < h[i]) {
+              h[i] = target
+            } else if (rawMask > 0.65 && throat < 0.05 && chamberDist > c.poolRadius + 0.6 && target > h[i]) {
+              // Ensure both the interior perimeter ring and front entrance walkways stay cleanly above `surfaceY`.
+              h[i] = target
+            }
+          } else {
+            // Only carve downward to `c.y` (`surfaceY - RIVER_LAVA_DEPTH`) so stream drape and vehicle safety never break.
+            const target = h[i] + (c.y - h[i]) * mask
+            if (target < h[i]) h[i] = target
+          }
 
           const dark = 0.72 * mask
           if (dark > volcanic[i]) volcanic[i] = dark

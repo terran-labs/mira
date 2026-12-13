@@ -472,6 +472,18 @@ export const riverSeating = defineParam<number>({
 })
 
 /**
+ * Issue 569. First-principles waterways redesign: dual-bank river containment with tucked edges
+ * (zero open-air water slabs), enlarged vaulted spring caverns encircling a calm central spring
+ * pool with dry rocky shore ledges, and watershed/saddle-breaching routing into the sea or broad
+ * natural terminal lakes (zero dead-end box canyons). Production stays bit-for-bit unchanged (0)
+ * until signed off; beta enables it (1).
+ */
+export const terrainWaterwaysV2 = defineParam<number>({
+  id: 'terrain.waterwaysV2', label: 'Bank-seated waterways, vaulted spring caverns, and watershed routing (preview)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
+/**
  * Issue 288. The cave foundation: spring cave hoods and natural arch feet are welded into the
  * slope they stand on (ground-snapped skirts, the ground's own normals and shading at the join),
  * and rocky worlds get one prototype cavern cut into a hillside, with a tunnel and a chamber

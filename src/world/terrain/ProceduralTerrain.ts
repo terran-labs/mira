@@ -1144,7 +1144,7 @@ export class ProceduralTerrain implements Terrain {
     const sea = seaLevel()
     const seaKind = worldSeaKind.value as number
     const seaFrozen = waterSeaFrozen.value
-    const seated = Boolean(this.data.settings.riverSeating)
+    const seated = Boolean(this.data.settings.riverSeating) && !this.data.settings.waterwaysV2
     this.syncLiquidCacheState(sea, seaKind, seaFrozen, seated)
     const count = this.liquidCacheCount
     const cx = this.liquidCacheX, cz = this.liquidCacheZ
@@ -1187,7 +1187,7 @@ export class ProceduralTerrain implements Terrain {
     const sea = seaLevel()
     const seaKind = worldSeaKind.value as number
     const seaFrozen = waterSeaFrozen.value
-    const seated = Boolean(this.data.settings.riverSeating)
+    const seated = Boolean(this.data.settings.riverSeating) && !this.data.settings.waterwaysV2
     this.syncLiquidCacheState(sea, seaKind, seaFrozen, seated)
     const count = this.liquidCacheCount
     const cx = this.liquidCacheX, cz = this.liquidCacheZ

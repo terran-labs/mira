@@ -762,11 +762,12 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   const hasRiverAttrs = mode !== 'still'
   const confluence = hasRiverAttrs ? attribute<'vec2'>('confluence', 'vec2') : null
   const vertSettle: THREE.Node<'float'> = confluence ? confluence.x : float(0)
+  const vertChurn: THREE.Node<'float'> = hasRiverAttrs ? attribute<'float'>('churn', 'float') : float(0)
   const vWaterRiverA = (hasRiverAttrs
     ? vec4(attribute<'float'>('flowSpeed', 'float'), attribute<'float'>('slope', 'float'), confluence!.x, confluence!.y)
     : vec4(0, 0, 1, 1)).toVarying('vWaterRiverA')
   const vWaterRiverB = (hasRiverAttrs
-    ? vec4(attribute<'float'>('churn', 'float'), attribute<'float'>('edge', 'float'), uv().x, uv().y)
+    ? vec4(vertChurn, attribute<'float'>('edge', 'float'), uv().x, uv().y)
     : vec4(0, 0, 0, 0)).toVarying('vWaterRiverB')
   const vWaterSurfY = (hasRiverAttrs ? select(uIsSea, level, positionGeometry.y) : positionGeometry.y.add(level.mul(0))).toVarying('vWaterSurfY')
   const flowSpeed = vWaterRiverA.x
@@ -945,7 +946,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           })
           const detailScale = mix(mix(float(0.4), float(0.7), vertSettle), float(1), waterModeU.x)
           const rippleScale = mix(vertSettle, float(1), waterModeU.x)
-          const baseLift = sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal).toVar()
+          // Sheltered spring cave pools encode churn = -1 to damp swell lift into glassy calm (#569).
+          const calmLift = select(vertChurn.lessThan(-0.5), float(0.08), float(1))
+          const baseLift = sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal).mul(calmLift).toVar()
           const surfLift = float(0).toVar()
           If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
             const sShoal = smoothstep(0, 1, waterDepth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
@@ -1191,8 +1194,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     }
     // No steepening with distance: the old far-field boost (up to 2.6 times) printed the
     // swell's interference lattice to the horizon. The far sea reads by its sheen instead.
-    sx = sx.mul(shoalHere)
-    sz = sz.mul(shoalHere)
+    const calmSwell = select(churn.lessThan(-0.5), float(0.08), float(1))
+    sx = sx.mul(shoalHere).mul(calmSwell)
+    sz = sz.mul(shoalHere).mul(calmSwell)
+    crest = crest.mul(calmSwell)
   }
 
   const surfFrag = Fn(() => {
@@ -1277,8 +1282,9 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
         const fb = farBreak.min(1).toVar()
         const patch = patchAtWind(along.add(wLo.mul(85).add(wMid.mul(28)).mul(fb)), across.add(wLoB.mul(85).add(wMidB.mul(28)).mul(fb)), waterNoise3DFn as N).toVar()
         // Strong contrast between sheltered mirror lulls and wind-ruffled gust patches.
-        const chopShare = chop.mul(uStillScale).mul(float(0.35).add(patch.mul(0.65))).toVar()
-        const rippleShare = chop.mul(uStillScale).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toVar()
+        const calmChop = select(churn.lessThan(-0.5), float(0.14), float(1))
+        const chopShare = chop.mul(uStillScale).mul(calmChop).mul(float(0.35).add(patch.mul(0.65))).toVar()
+        const rippleShare = chop.mul(uStillScale).mul(calmChop).mul(rippleStrength).mul(float(0.18).add(patch.mul(0.82))).toVar()
         const hasChop = resolved(CHOP[0][0]).greaterThan(0.0001)
         const needShoreNoise = uIsRiver.not().or(settle.greaterThan(0.001)).and(faceDirection.greaterThan(0)).and(nearShoreBand)
         // Skip n1, n2, n3 3D noises and 8x cos() on distant sea pixels where all chop waves
@@ -1340,10 +1346,10 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
           cx.assign(cAlong.mul(seaWindDir.x).sub(cAcross.mul(seaWindDir.y)))
           cz.assign(cAlong.mul(seaWindDir.y).add(cAcross.mul(seaWindDir.x)))
           // A little noise in the slope near the camera, scaled down cleanly in calm air.
-          add(n1, n2, 3, near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(uStillScale), resolved(3))
+          add(n1, n2, 3, near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(uStillScale).mul(calmChop), resolved(3))
         }).Else(() => {
           lostDetail.addAssign(chopShare.mul(chopShare).mul(chopLostBase.x).add(rippleShare.mul(rippleShare).mul(chopLostBase.y)))
-          const noiseSlope = near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(uStillScale).toVar()
+          const noiseSlope = near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(uStillScale).mul(calmChop).toVar()
           lostDetail.addAssign(noiseSlope.mul(noiseSlope).mul(0.5))
         })
       })
@@ -1529,7 +1535,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
       const d = depth.toVar()
       If(faceDirection.greaterThan(0).and(settle.lessThan(0.998)).and(d.greaterThan(0.05)), () => {
         const froude = flowSpeed.mul(inverseSqrt(d.mul(9.81)))
-        const breaking = max(max(churn, hermite(steep, 0.3, 1.25).mul(0.85)), hermite(froude, 2, 0.5).mul(hermite(d, 0.15, 1 / 0.45)).mul(0.3))
+        const breaking = max(max(max(churn, float(0)), hermite(steep, 0.3, 1.25).mul(0.85)), hermite(froude, 2, 0.5).mul(hermite(d, 0.15, 1 / 0.45)).mul(0.3))
         const brk = breaking.mul(float(1).sub(settle)).toVar()
         If(brk.greaterThan(0.002), () => {
           const ridge = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); const r2 = r.mul(r).toVar(); return r2.mul(r2) }
@@ -1989,21 +1995,42 @@ export function buildRiverSurface(
     alongSurface?: boolean
     /** Floor elevation (ocean seaLevel): no river vertex or bank skirt drops below this (#518). */
     minY?: number
+    /**
+     * Bank-tucked river ribbon (#569): eliminates the 1.45 m floating vertical water skirt wall.
+     * Inner wet vertices sit flat at `p.y` while outer skirt vertices bury strictly inside raised
+     * terrain banks (`<= g - 0.30`) or drop underground with `edge = 0` so no water projects in air.
+     */
+    bankTucked?: boolean
+    /** Custom bank-tuck skirt width per side when `bankTucked` is enabled (default `1.25` m). */
+    skirt?: number
+    /** Optional per-point contained wet half-widths matching `points.length` (`bankTucked` mode). */
+    halfWidths?: readonly { left: number; right: number }[]
   } = {},
 ): THREE.BufferGeometry {
+  const bankTucked = Boolean(options.bankTucked)
+  const skirtW = bankTucked ? (options.skirt ?? 1.25) : RIVER_SKIRT
   // Columns across, as offsets from the centre line: about `step` apart, one on the centre line,
   // one on each edge of the river itself (the skirt starts there) and one at each outer edge.
-  const half = width / 2, inner = Math.max(0, half - RIVER_SKIRT)
+  const half = width / 2, inner = Math.max(0, half - skirtW)
   const offsets = [0]
   const n = Math.max(1, Math.round(inner / step))
   for (let k = 1; k <= n; k++) offsets.push((inner * k) / n)
   if (half > inner) offsets.push(half)
   const across = [...offsets.slice(1).reverse().map((o) => -o), ...offsets]
   const cols = across.length
+  const innerFracs = bankTucked
+    ? across.slice(1, cols - 1).map((o) => (inner > 1e-6 ? o / inner : 0))
+    : []
+  const hwSrc = bankTucked && options.halfWidths && options.halfWidths.length === points.length
+    ? options.halfWidths
+    : null
   // Resample along the path. Each cross-section lies square to its stretch, and at a joint along
   // the bisector of the two stretches, whatever the step: exactly as physics reads the river
   // (lava.ts riverStripAt), so the two agree across the width at every quality.
-  const path: { x: number; y: number; z: number; slope: number; dx: number; dz: number; blend: number; fade: number }[] = []
+  const path: {
+    x: number; y: number; z: number; slope: number; dx: number; dz: number; blend: number; fade: number
+    leftHalf: number; rightHalf: number
+  }[] = []
   const unit = (i: number) => {
     const a = points[i], b = points[i + 1], ux = b.x - a.x, uz = b.z - a.z, l = Math.sqrt(ux * ux + uz * uz)
     return l > 1e-9 ? [ux / l, uz / l] : null
@@ -2019,18 +2046,28 @@ export function buildRiverSurface(
     if (!here) continue
     let jx = here[0], jz = here[1]
     if (before) { const nx = before[0] + here[0], nz = before[1] + here[1], l = Math.sqrt(nx * nx + nz * nz); if (l > 1e-6) { jx = nx / l; jz = nz / l } }
-    const n = Math.max(1, Math.ceil(run / step))
-    for (let k = 0; k < n; k++) {
-      const t = k / n
+    const la = hwSrc ? hwSrc[i].left : inner
+    const lb = hwSrc ? hwSrc[i + 1].left : inner
+    const ra = hwSrc ? hwSrc[i].right : inner
+    const rb = hwSrc ? hwSrc[i + 1].right : inner
+    const segs = Math.max(1, Math.ceil(run / step))
+    for (let k = 0; k < segs; k++) {
+      const t = k / segs
       path.push({
         x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t, slope, dx: k === 0 ? jx : here[0], dz: k === 0 ? jz : here[1],
         blend: (a.blend ?? 0) + ((b.blend ?? 0) - (a.blend ?? 0)) * t, fade: (a.fade ?? 1) + ((b.fade ?? 1) - (a.fade ?? 1)) * t,
+        leftHalf: la + (lb - la) * t, rightHalf: ra + (rb - ra) * t,
       })
     }
     before = here
   }
   const last = points[points.length - 1]
-  path.push({ x: last.x, y: last.y, z: last.z, slope: path.length ? path[path.length - 1].slope : 0, dx: before?.[0] ?? 1, dz: before?.[1] ?? 0, blend: last.blend ?? 0, fade: last.fade ?? 1 })
+  const lastHw = hwSrc ? hwSrc[points.length - 1] : null
+  path.push({
+    x: last.x, y: last.y, z: last.z, slope: path.length ? path[path.length - 1].slope : 0,
+    dx: before?.[0] ?? 1, dz: before?.[1] ?? 0, blend: last.blend ?? 0, fade: last.fade ?? 1,
+    leftHalf: lastHw ? lastHw.left : inner, rightHalf: lastHw ? lastHw.right : inner,
+  })
 
   // Where the river breaks: the change of slope along it, over about RIVER_CHURN_RUN metres either
   // side. A lip (gentle into steep), the foot of a fall (steep into gentle) and a step in a
@@ -2091,21 +2128,60 @@ export function buildRiverSurface(
     const floorY = options.minY ?? -Infinity
     // A centre sample keeps bank heights from making the entire channel look like foam.
     for (let ci = 0; ci < cols; ci++) {
-      const offset = across[ci]
+      let offset: number
+      let isSkirt: boolean
+      if (bankTucked) {
+        if (ci === 0) {
+          offset = -(p.leftHalf + skirtW)
+          isSkirt = true
+        } else if (ci === cols - 1) {
+          offset = p.rightHalf + skirtW
+          isSkirt = true
+        } else {
+          const frac = innerFracs[ci - 1]
+          offset = frac < 0 ? frac * p.leftHalf : frac * p.rightHalf
+          isSkirt = false
+        }
+      } else {
+        offset = across[ci]
+        isSkirt = Math.abs(offset) > inner + 1e-6
+      }
       const x = Math.fround(p.x + sideX * offset)
       const z = Math.fround(p.z + sideZ * offset)
       const g = ground.heightAt(x, z)
-      // Across the river itself the water is level at its surface, as physics floats things on
-      // it (lavaSurfaceAt). Only the skirt beyond, on the banks, is laid on a bank lower than the
-      // water, so the edge spills over rather than floating past it.
       const absOff = Math.abs(offset)
-      const skirt = absOff > inner + 1e-6
       const seatY = seatFn ? seatFn(x, z) : -Infinity
-      // Seated, the liquid also sinks with a bank that falls away under it: it lies on the
-      // ground it has, never level in the air beside its channel.
-      const held = seatFn ? Math.min(p.y, Math.max(g + RIVER_DRAPE_DEPTH, seatY)) : p.y
-      // (The skirt too stays on still liquid it lies in: it does not dive to a lake's bed.)
-      let vy = skirt ? Math.min(held, Math.max(g + RIVER_EDGE_CLEARANCE, seatY)) : held
+      let vy: number
+      let edgeVal: number
+      if (bankTucked) {
+        if (!isSkirt) {
+          // Flat hydraulic water plane across the recessed channel (matching physics).
+          vy = p.y
+          const sideInner = offset < 0 ? p.leftHalf : p.rightHalf
+          edgeVal = Math.max(skirtW, sideInner + skirtW - absOff)
+        } else if (g >= p.y + 0.05) {
+          // Raised containing bank: keep the water plane dead-level straight into solid terrain
+          // so the GPU depth buffer slices a crisp horizontal shoreline with zero waterline dip.
+          vy = p.y
+          edgeVal = RIVER_SKIRT
+        } else if (seatY >= p.y - 0.15) {
+          // Confluence over receiving ocean, lake, or pool: lie flush and blend smoothly.
+          vy = Math.min(p.y, seatY)
+          edgeVal = 0
+        } else {
+          // Low flank or road crossing: bury beneath ground and fade alpha to 0 before edge.
+          vy = Math.min(p.y, g - 0.35)
+          edgeVal = 0
+        }
+      } else {
+        // Across the river itself the water is level at its surface, as physics floats things on
+        // it (lavaSurfaceAt). Only the skirt beyond, on the banks, is laid on a bank lower than the
+        // water, so the edge spills over rather than floating past it.
+        const held = seatFn ? Math.min(p.y, Math.max(g + RIVER_DRAPE_DEPTH, seatY)) : p.y
+        // (The skirt too stays on still liquid it lies in: it does not dive to a lake's bed.)
+        vy = isSkirt ? Math.min(held, Math.max(g + RIVER_EDGE_CLEARANCE, seatY)) : held
+        edgeVal = half - absOff
+      }
       // Never draw a river ribbon or bank skirt submerged below ocean sea level (#518).
       if (vy < floorY) vy = floorY
       const v3 = vi * 3, v2 = vi * 2
@@ -2118,7 +2194,7 @@ export function buildRiverSurface(
       speed[vi] = colSpeed
       slopes[vi] = slope
       churn[vi] = colChurn
-      edge[vi] = half - absOff
+      edge[vi] = edgeVal
       confluence[v2] = p.blend
       confluence[v2 + 1] = p.fade
       vi++
@@ -2162,7 +2238,7 @@ export function buildRiverSurface(
  * where on the rim: everywhere but where a river crosses it (falls.ts riverCrossing), whose bed
  * is under the surface by design and whose ribbon meets the disc there at its level.
  */
-export function buildStillSurface(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3, lip?: (x: number, z: number) => boolean): THREE.BufferGeometry {
+export function buildStillSurface(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3, lip?: (x: number, z: number) => boolean, calm = false): THREE.BufferGeometry {
   // Vertex count is about pi r^2 / s^2.
   const s = Math.max(spacing, Math.sqrt((Math.PI * radius * radius) / MAX_STILL_VERTICES))
   const rings = Math.max(2, Math.ceil(radius / s))
@@ -2211,7 +2287,9 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
   geometry.setAttribute('confluence', new THREE.BufferAttribute(confluence, 2))
   geometry.setAttribute('flowSpeed', new THREE.BufferAttribute(new Float32Array(vertCount), 1))
   geometry.setAttribute('slope', new THREE.BufferAttribute(new Float32Array(vertCount), 1))
-  geometry.setAttribute('churn', new THREE.BufferAttribute(new Float32Array(vertCount), 1))
+  const churn = new Float32Array(vertCount)
+  if (calm) churn.fill(-1)
+  geometry.setAttribute('churn', new THREE.BufferAttribute(churn, 1))
   geometry.setAttribute('edge', new THREE.BufferAttribute(edge, 1))
   geometry.setIndex(index)
   geometry.computeBoundingSphere()
