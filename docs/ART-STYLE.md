@@ -197,6 +197,8 @@ At blue hour, keep amber near the setting or rising sun and deepen the blue over
 
 On every planet, cool directional starlight reveals ridges, roads and crater walls at midnight. Sky fill keeps shaded slopes readable even when no moon is above the horizon. A visible moon or parent planet strengthens the relief, and an active aurora softly colours the ground below it (owner playtest, 5 December 2026, #334).
 
+The uniform starlight preview (`sky.starlightNight`, on by default in beta, 12 December 2026, #659) keeps night ground light steady across moon counts and blends twilight into starlight without a brightness reversal. Its gentle key does not cast shadows. Quiet aurora styles retain their contrast under the preview.
+
 On the airless Moon, stars stay crisp and steady above sunlit ground. At night, cool starlight reveals the crater slopes even with Alpine below the horizon. Alpine adds warmer planetshine when visible (owner playtest, 5 December 2026, #326).
 
 Shadow on the airless Moon is very dark and never black (owner direction, 9 December 2026, #510). A crater's shadowed floor and walls stay readable at every sun height, through the dusk before the night's starlight takes over, by a faint floor of cool starlight, the sunlit ground's light thrown into nearby shadow, and warmer planetshine while a body is in the sky. It is a floor, not fill light: shadows stay crisp and much darker than on a world with air, which is untouched. In beta (`light.airlessFloor`; tuned with `light.airlessStarlight`, `light.airlessBounce`, `light.planetshine`; `airlessFloor` in `src/world/sky/airlessLighting.ts`).
