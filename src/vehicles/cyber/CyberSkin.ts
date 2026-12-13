@@ -13,12 +13,13 @@
  *     tests can also call attachGlbAssets() directly with generated scenes and the shared track pod.
  */
 import * as T from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { BuggySkin } from '../skins/BuggySkin'
 import { markReducedShowroomDetail, setRole } from '../skins/showroom'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { stockDraws } from '../skins/stockDraws'
 import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
-import { detailLevel, mergedSurfaces, mergeStatic, registerVehicleDetail } from '../skins/mergeStatic'
+import { detailLevel, mergedMaterial, mergedSurfaces, mergeStatic, registerVehicleDetail } from '../skins/mergeStatic'
 import type { WheelSpec } from '../MiraBuggy'
 import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type PlumeShape, type PlumeWater, type ThrusterLook } from '../jetgen/JetPlume'
 import { params } from '../../../shared/params'
@@ -180,10 +181,116 @@ function buildFallbackBody(
 const RAW_STAINLESS = new T.Color(0xc8cfd6)
 const RAW_TONNEAU = new T.Color(0x282d34)
 
+interface CyberWheelTemplate {
+  spinRoles: readonly string[]
+  spinGeometry: T.BufferGeometry
+  caliperRole: string | null
+  caliperGeometry: T.BufferGeometry | null
+  /** Unmerged source CyberTyre geometries (already warmed by warmAlternateTreads, #592). */
+  tyreSources: readonly { geometry: T.BufferGeometry; local: T.Matrix4 | null }[]
+}
+
+const cyberWheelTemplates = new WeakMap<T.Object3D, CyberWheelTemplate | null>()
+
+function normalizeForMerge(source: T.BufferGeometry, local: T.Matrix4 | null, slot?: number): T.BufferGeometry {
+  const g = source.index ? source.toNonIndexed() : source.clone()
+  if (local) {
+    g.applyMatrix4(local)
+    if (local.determinant() < 0) {
+      for (const a of Object.values(g.attributes)) {
+        for (let i = 0; i < a.count; i += 3) {
+          for (let k = 0; k < a.itemSize; k++) {
+            const a1 = a.getComponent(i + 1, k), a2 = a.getComponent(i + 2, k)
+            a.setComponent(i + 1, k, a2)
+            a.setComponent(i + 2, k, a1)
+          }
+        }
+      }
+    }
+  }
+  for (const attr of Object.keys(g.attributes)) {
+    if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') g.deleteAttribute(attr)
+  }
+  if (!g.attributes.normal) g.computeVertexNormals()
+  const count = g.attributes.position.count
+  if (!g.attributes.uv) g.setAttribute('uv', new T.BufferAttribute(new Float32Array(count * 2), 2))
+  if (slot !== undefined) g.setAttribute('surfaceId', new T.BufferAttribute(new Float32Array(count).fill(slot), 1))
+  g.clearGroups()
+  return g
+}
+
+function getCyberWheelTemplate(wheelScene: T.Object3D, wheelNodes: readonly T.Object3D[], invWheel: T.Matrix4): CyberWheelTemplate | null {
+  if (cyberWheelTemplates.has(wheelScene)) return cyberWheelTemplates.get(wheelScene) ?? null
+  const mLocal = new T.Matrix4(), identity = new T.Matrix4()
+  const spinRaw: { role: string; geometry: T.BufferGeometry; local: T.Matrix4 | null }[] = []
+  const calRaw: { role: string; geometry: T.BufferGeometry; local: T.Matrix4 | null }[] = []
+  const tyreSources: { geometry: T.BufferGeometry; local: T.Matrix4 | null }[] = []
+  for (const srcNode of wheelNodes) {
+    srcNode.traverse(o => {
+      if (!(o instanceof T.Mesh)) return
+      const srcMat = Array.isArray(o.material) ? o.material[0] : o.material
+      const role = srcMat?.name ?? ''
+      mLocal.multiplyMatrices(invWheel, o.matrixWorld)
+      const local = mLocal.equals(identity) ? null : mLocal.clone()
+      const caliper = o.name === 'Wheel_Caliper' || srcNode.name === 'Wheel_Caliper'
+      if (caliper) calRaw.push({ role, geometry: o.geometry, local })
+      else {
+        spinRaw.push({ role, geometry: o.geometry, local })
+        if (role === 'CyberTyre') tyreSources.push({ geometry: o.geometry, local })
+      }
+    })
+  }
+  const distinctSpin: string[] = []
+  for (const p of spinRaw) if (!distinctSpin.includes(p.role)) distinctSpin.push(p.role)
+  // Cyber Wheel_Spin has 5 roles (tyre, alloy, recessed dark barrel liner, rotor, centre-cap cladding).
+  // Fold recessed CyberLiner into dark CyberAlloy when needed so all spin surfaces fit the 4-slot tyre4 palette
+  // in ONE InstancedMesh with zero new pipelines while keeping the centre cap trim-tintable (#445).
+  const foldLiner = distinctSpin.length > 4 && distinctSpin.includes('CyberLiner') && distinctSpin.includes('CyberAlloy')
+  const spinRoleOf = (role: string) => foldLiner && role === 'CyberLiner' ? 'CyberAlloy' : role
+  const packedSpin: string[] = []
+  for (const p of spinRaw) {
+    const r = spinRoleOf(p.role)
+    if (!packedSpin.includes(r)) packedSpin.push(r)
+  }
+  const tyreIdx = packedSpin.indexOf('CyberTyre')
+  if (tyreIdx < 0 || packedSpin.length === 0 || packedSpin.length > 4) {
+    cyberWheelTemplates.set(wheelScene, null)
+    return null
+  }
+  const spinRoles = ['CyberTyre', ...packedSpin.filter(r => r !== 'CyberTyre')]
+  const spinParts = spinRaw.map(p => normalizeForMerge(p.geometry, p.local, spinRoles.length > 1 ? spinRoles.indexOf(spinRoleOf(p.role)) : undefined))
+  const spinGeometry = spinParts.length === 1 ? spinParts[0] : mergeGeometries(spinParts, false)
+  if (spinParts.length > 1) for (const p of spinParts) p.dispose()
+  if (!spinGeometry) {
+    cyberWheelTemplates.set(wheelScene, null)
+    return null
+  }
+  spinGeometry.computeBoundingBox()
+  spinGeometry.computeBoundingSphere()
+
+  let caliperRole: string | null = null
+  let caliperGeometry: T.BufferGeometry | null = null
+  if (calRaw.length > 0 && calRaw.every(c => c.role === calRaw[0].role)) {
+    caliperRole = calRaw[0].role
+    const calParts = calRaw.map(p => normalizeForMerge(p.geometry, p.local))
+    const mergedCal = calParts.length === 1 ? calParts[0] : mergeGeometries(calParts, false)
+    if (calParts.length > 1) for (const p of calParts) p.dispose()
+    if (mergedCal) {
+      mergedCal.computeBoundingBox()
+      mergedCal.computeBoundingSphere()
+      caliperGeometry = mergedCal
+    }
+  }
+  const template: CyberWheelTemplate = { spinRoles, spinGeometry, caliperRole, caliperGeometry, tyreSources }
+  cyberWheelTemplates.set(wheelScene, template)
+  return template
+}
+
 /** Cloned wheel or track pod animation handles mounted from GLB or fallback geometry. */
 interface GlbWheelHandle {
   readonly root: T.Group
   readonly scaleNode: T.Group
+  readonly sideFlip?: T.Group
   readonly spinner: T.Object3D | null
   readonly flipped: boolean
   readonly baseRadiusScale: number
@@ -193,6 +300,8 @@ interface GlbWheelHandle {
   readonly fallbackTrack?: NonNullable<BuiltWheelCorner['trackAnim']>
   /** The wheel's drawn tyre meshes, kept at mounting (the showroom swaps their materials later). None on a track pod. */
   readonly tyres?: readonly T.Mesh[]
+  /** Source tyre geometries for batched InstancedMesh wheels (reusing warmAlternateTreads convex hulls, #592). */
+  readonly tyreSources?: readonly { geometry: T.BufferGeometry; local: T.Matrix4 | null }[]
 }
 
 export class CyberSkin implements BuggySkin {
@@ -252,6 +361,9 @@ export class CyberSkin implements BuggySkin {
   private lod2 = new T.Group()
   private readonly wheelsGroup = new T.Group()
   private readonly wheelHandles: GlbWheelHandle[] = []
+  private batchedSpin: T.InstancedMesh | null = null
+  private batchedCaliper: T.InstancedMesh | null = null
+  private readonly batchedMat = new T.Matrix4()
   private readonly cleatDummy = new T.Object3D()
   private readonly owned: T.BufferGeometry[] = []
   private readonly config: number
@@ -380,7 +492,12 @@ export class CyberSkin implements BuggySkin {
         if (o instanceof T.Mesh && mergedSurfaces.has(o.material)) o.material.dispose()
       })
     }
-    this.wheelsGroup.traverse(o => { if (o instanceof T.InstancedMesh) o.dispose() })
+    this.wheelsGroup.traverse(o => {
+      if (o instanceof T.Mesh && mergedSurfaces.has(o.material)) o.material.dispose()
+      if (o instanceof T.InstancedMesh) o.dispose()
+    })
+    this.batchedSpin = null
+    this.batchedCaliper = null
     this.body.clear()
     this.lod1.clear()
     this.lod2.clear()
@@ -529,9 +646,11 @@ export class CyberSkin implements BuggySkin {
     const invWheel = (legacyWheelRoot ?? wheelScene).matrixWorld.clone().invert()
     const mLocal = new T.Matrix4(), identity = new T.Matrix4()
 
-    for (let i = 0; i < this.layout.length; i++) {
-      const side = this.layout[i].side
-      if (wKind === 'track') {
+    const template = wKind === 'track' ? null : getCyberWheelTemplate(wheelScene, wheelNodes, invWheel)
+
+    if (wKind === 'track') {
+      for (let i = 0; i < this.layout.length; i++) {
+        const side = this.layout[i].side
         const pod = mountTrackPodCorner({
           podScene: wheelScene,
           side,
@@ -550,7 +669,58 @@ export class CyberSkin implements BuggySkin {
           baseRadiusScale: pod.baseRadiusScale, baseWidthScale: pod.baseWidthScale,
           trackRock: pod.rock, trackPod: pod, tyres: [...pod.belts],
         })
-      } else {
+      }
+    } else if (template) {
+      // Batch all 4 or 6 sculpted wheel spins into ONE InstancedMesh hitting the existing tyre4 pipeline
+      // (tyre at slot 0, <= 4 surfaces) and all calipers into ONE non-shadow InstancedMesh (#445).
+      for (let i = 0; i < this.layout.length; i++) {
+        const side = this.layout[i].side
+        const root = new T.Group()
+        root.name = `cyber-wheel-${i}`
+        const scaleNode = new T.Group()
+        const sideFlip = new T.Group()
+        if (side < 0) sideFlip.rotation.y = Math.PI
+        const spinner = new T.Group()
+        spinner.name = `cyber-wheel-pivot-${i}`
+        sideFlip.add(spinner)
+        scaleNode.add(sideFlip)
+        root.add(scaleNode)
+        this.wheelsGroup.add(root)
+        this.wheelHandles.push({
+          root, scaleNode, sideFlip, spinner, flipped: side < 0, baseRadiusScale, baseWidthScale,
+          tyreSources: template.tyreSources,
+        })
+      }
+      const spinMats = template.spinRoles.map(role => this.mapGlbMaterial(role))
+      const spinMat = spinMats.length > 1 ? mergedMaterial(spinMats) : spinMats[0]
+      const spinGeo = retainVehicleGeometry(template.spinGeometry)
+      this.owned.push(spinGeo)
+      const spinMesh = new T.InstancedMesh(spinGeo, spinMat, this.layout.length)
+      spinMesh.name = 'cyber-wheel:spin'
+      spinMesh.castShadow = spinMesh.receiveShadow = true
+      spinMesh.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 6.0)
+      const batchedHolder = new T.Group()
+      batchedHolder.name = 'cyber-batched-wheels'
+      const spinGroup = new T.Group()
+      spinGroup.name = 'cyber-wheel-spin'
+      spinGroup.add(spinMesh)
+      batchedHolder.add(spinGroup)
+      this.batchedSpin = spinMesh
+      if (template.caliperGeometry && template.caliperRole) {
+        const calGeo = retainVehicleGeometry(template.caliperGeometry)
+        this.owned.push(calGeo)
+        const calMesh = new T.InstancedMesh(calGeo, this.mapGlbMaterial(template.caliperRole), this.layout.length)
+        calMesh.name = 'Wheel_Caliper'
+        calMesh.castShadow = false
+        calMesh.receiveShadow = true
+        calMesh.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 6.0)
+        batchedHolder.add(calMesh)
+        this.batchedCaliper = calMesh
+      }
+      this.wheelsGroup.add(batchedHolder)
+    } else {
+      for (let i = 0; i < this.layout.length; i++) {
+        const side = this.layout[i].side
         const root = new T.Group()
         root.name = `cyber-wheel-${i}`
         const scaleNode = new T.Group()
@@ -570,7 +740,8 @@ export class CyberSkin implements BuggySkin {
             const caliper = o.name === 'Wheel_Caliper' || srcNode.name === 'Wheel_Caliper'
             const mesh = caliper ? new T.Mesh(geo, mat) : new T.InstancedMesh(geo, mat, 1)
             mesh.name = o.name
-            mesh.castShadow = mesh.receiveShadow = true
+            mesh.castShadow = !caliper
+            mesh.receiveShadow = true
             if (mat === this.tyre && !caliper) tyres.push(mesh)
             if (caliper) sideFlip.add(mesh)
             else spinner.add(mesh)
@@ -580,7 +751,7 @@ export class CyberSkin implements BuggySkin {
         scaleNode.add(sideFlip)
         root.add(scaleNode)
         this.wheelsGroup.add(root)
-        this.wheelHandles.push({ root, scaleNode, spinner, flipped: side < 0, baseRadiusScale, baseWidthScale, tyres })
+        this.wheelHandles.push({ root, scaleNode, sideFlip, spinner, flipped: side < 0, baseRadiusScale, baseWidthScale, tyres })
       }
     }
 
@@ -642,6 +813,7 @@ export class CyberSkin implements BuggySkin {
   private warmTread(): void {
     for (const h of this.wheelHandles) {
       for (const mesh of h.tyres ?? []) treadPoints(mesh.geometry)
+      for (const src of h.tyreSources ?? []) treadPoints(src.geometry)
       if (h.fallbackTrack) {
         treadPoints(h.fallbackTrack.belt.geometry)
         treadPoints(h.fallbackTrack.cleats.geometry)
@@ -710,10 +882,31 @@ export class CyberSkin implements BuggySkin {
     })
   }
 
+  private updateBatchedWheel(index: number): void {
+    const h = this.wheelHandles[index]
+    if (!h?.sideFlip || (!this.batchedSpin && !this.batchedCaliper)) return
+    h.root.updateMatrix()
+    h.scaleNode.updateMatrix()
+    h.sideFlip.updateMatrix()
+    this.batchedMat.multiplyMatrices(h.root.matrix, h.scaleNode.matrix).multiply(h.sideFlip.matrix)
+    if (this.batchedCaliper) {
+      this.batchedCaliper.setMatrixAt(index, this.batchedMat)
+      this.batchedCaliper.instanceMatrix.needsUpdate = true
+    }
+    if (this.batchedSpin && h.spinner) {
+      h.spinner.updateMatrix()
+      this.batchedMat.multiply(h.spinner.matrix)
+      this.batchedSpin.setMatrixAt(index, this.batchedMat)
+      this.batchedSpin.instanceMatrix.needsUpdate = true
+    }
+  }
+
   private applyTyreScales(): void {
     const [rScale, wScale] = this.lastTyreScale
-    for (const h of this.wheelHandles) {
+    for (let i = 0; i < this.wheelHandles.length; i++) {
+      const h = this.wheelHandles[i]
       h.scaleNode.scale.set(h.baseWidthScale * wScale, h.baseRadiusScale * rScale, h.baseRadiusScale * rScale)
+      this.updateBatchedWheel(i)
     }
   }
 
@@ -724,7 +917,8 @@ export class CyberSkin implements BuggySkin {
       root.traverse(o => {
         if (!(o instanceof T.Mesh)) return
         const g = o.geometry
-        n += (g.index ? g.index.count : g.attributes.position.count) / 3
+        const tris = (g.index ? g.index.count : g.attributes.position.count) / 3
+        n += (o === this.batchedSpin || o === this.batchedCaliper) ? tris * (o as T.InstancedMesh).count : tris
       })
     }
     countRoot(this.body)
@@ -768,6 +962,16 @@ export class CyberSkin implements BuggySkin {
     let reach = -Infinity
     for (const mesh of h.tyres ?? []) {
       if (meshToHubMatrix(mesh, h.root, this.reachMatrix)) reach = Math.max(reach, reachOf(treadPoints(mesh.geometry), normal, this.reachMatrix))
+    }
+    if (h.tyreSources?.length && h.sideFlip && h.spinner) {
+      h.scaleNode.updateMatrix()
+      h.sideFlip.updateMatrix()
+      h.spinner.updateMatrix()
+      this.reachMatrix.multiplyMatrices(h.scaleNode.matrix, h.sideFlip.matrix).multiply(h.spinner.matrix)
+      for (const src of h.tyreSources) {
+        const m = src.local ? this.cleatReachMatrix.multiplyMatrices(this.reachMatrix, src.local) : this.reachMatrix
+        reach = Math.max(reach, reachOf(treadPoints(src.geometry), normal, m))
+      }
     }
     const anim = h.fallbackTrack
     if (anim) {
@@ -813,6 +1017,7 @@ export class CyberSkin implements BuggySkin {
       updateTrackPodScroll(h.trackPod, -spinAngle * this.wheelRadius, this.wheelRadius)
     } else if (h.spinner) {
       h.spinner.rotation.x = h.flipped ? -spinAngle : spinAngle
+      this.updateBatchedWheel(index)
     }
   }
 
