@@ -31,6 +31,8 @@ export interface MotionUniforms {
   nearFade: N
   /** Longest smear, as a fraction of the screen. */
   maxBlur: N
+  /** Optional per-frame 2D IGN offset so motion jitter never locks to screen glass (#667). */
+  ditherOffset?: N
 }
 
 /** Taps along the motion. Jittered per pixel, so 10 read as a smooth smear. */
@@ -87,7 +89,7 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
           If(len2.greaterThan(u.maxBlur.mul(u.maxBlur)), () => {
             motion.mulAssign(u.maxBlur.mul(inverseSqrt(len2)))
           })
-          const j = interleavedGradientNoise(screenCoordinate)
+          const j = interleavedGradientNoise(u.ditherOffset ? screenCoordinate.add(u.ditherOffset) : screenCoordinate)
           const step = motion.mul(INV_MOTION_TAPS).toVar()
           const sampleUv = uvN.sub(step.mul(j.sub(HALF_MOTION_TAPS))).toVar()
           const acc = vec3(c).toVar()

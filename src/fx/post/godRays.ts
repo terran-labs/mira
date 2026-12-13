@@ -480,14 +480,14 @@ export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
  * `spread` radians either way in an order that differs per pixel, so a beam is feathered
  * across its width as well as along it.
  */
-export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeight: N, taps: number, aspect: N, invAspect: N, spread: N | null, inCone: N | null = null): N {
+export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeight: N, taps: number, aspect: N, invAspect: N, spread: N | null, inCone: N | null = null, ditherOffset: N | null = null): N {
   return Fn(() => {
     const out = vec4(0, 0, 0, 1).toVar()
     const run = () => {
       const p = uv().toVar()
       const toSun = sunUv.sub(p).toVar()
       const step = toSun.mul(stepShare).toVar()
-      const noise = interleavedGradientNoise(screenCoordinate)
+      const noise = interleavedGradientNoise(ditherOffset ? screenCoordinate.add(ditherOffset) : screenCoordinate)
       const sum = vec3(0).toVar()
       const w = float(1).toVar()
       if (spread) {

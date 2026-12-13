@@ -22,6 +22,15 @@ export class PreparedGTAONode extends GTAONode {
     renderer: NodeBuilder['renderer']; reversedDepth: boolean; context: SharedContext
     samples: number; depth: GTAONode['depthNode']; normal: GTAONode['normalNode']
   }
+  private _warmed = false
+  covered: () => boolean = () => false
+
+  override updateBefore(frame: Parameters<GTAONode['updateBefore']>[0]): boolean | undefined {
+    // Skip raw GTAO pass once warmed when AO is suppressed (e.g., submerged in lava or post.ao 0, #667).
+    if (this._warmed && !this.covered() && this.scale.value <= 0.001) return undefined
+    this._warmed = true
+    return super.updateBefore(frame)
+  }
 
   override setup(builder: NodeBuilder) {
     const renderer = builder.renderer, shared = quadContext(builder), prior = this._prepared

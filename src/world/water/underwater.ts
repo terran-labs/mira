@@ -25,7 +25,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, cameraPosition, cameraWorldMatrix, exp, faceDirection, float, inverseSqrt, max, min, mix, output, positionView, positionWorld,
-  fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
+  renderGroup, select, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
@@ -60,10 +60,9 @@ export const waterUnderVisibility = defineParam({ id: 'water.underVisibility', l
 /** Caustics and light shafts under water. 0 turns both off. */
 export const waterCaustics = defineParam({ id: 'water.caustics', label: 'Caustics and light shafts', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
-/** Stable subpixel grain shared by the sea fog and the open water behind it. */
+/** Scattered water radiance shared by the sea fog and the open water behind it (#667: no static screen-locked grit). */
 export function scatteredWater(tint: T.Node<'vec3'>, shafts: T.Node<'float'>) {
-  const noise = fract(fract(screenCoordinate.xy.dot(vec2(0.06711056, 0.00583715))).mul(52.9829189)).sub(0.5)
-  return tint.mul(shafts.add(1).add(noise.mul(0.012)))
+  return tint.mul(shafts.add(1))
 }
 
 // Post effects run after scene fog. Share its eased amount by camera so they can fade
