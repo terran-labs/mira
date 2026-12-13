@@ -917,12 +917,32 @@ function kelpMorph(full: KelpBuild, plain: KelpBuild): KelpMorph {
       continue
     }
     // No arrays are made in here: this runs once at world start, on the main thread, for
-    // nine thousand vertices.
+    // nine thousand vertices. Precompute per-triangle AABBs to skip distant triangles before
+    // nearestWeights(); boxD2 >= best is exact because a triangle lies inside its AABB.
     const P = plain.pos, C = plain.col, N = plain.nor
+    const r0 = range[0], r1 = range[1]
+    const triCount = (r1 - r0) / 3
+    const boxes = new Float32Array(triCount * 6)
+    for (let ti = 0, t = r0; t < r1; ti += 6, t += 3) {
+      const o = t * 3
+      const ax = P[o], ay = P[o + 1], az = P[o + 2]
+      const bx = P[o + 3], by = P[o + 4], bz = P[o + 5]
+      const cx = P[o + 6], cy = P[o + 7], cz = P[o + 8]
+      boxes[ti] = ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx)
+      boxes[ti + 1] = ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx)
+      boxes[ti + 2] = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy)
+      boxes[ti + 3] = ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy)
+      boxes[ti + 4] = az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz)
+      boxes[ti + 5] = az > bz ? (az > cz ? az : cz) : (bz > cz ? bz : cz)
+    }
     for (let i = from; i < end; i++) {
       const px = to[i * 3], py = to[i * 3 + 1], pz = to[i * 3 + 2]
-      let best = Infinity, w0 = 1, w1 = 0, w2 = 0, bt = range[0]
-      for (let t = range[0]; t < range[1]; t += 3) {
+      let best = Infinity, w0 = 1, w1 = 0, w2 = 0, bt = r0
+      for (let ti = 0, t = r0; t < r1; ti += 6, t += 3) {
+        const bx = px < boxes[ti] ? boxes[ti] - px : px > boxes[ti + 1] ? px - boxes[ti + 1] : 0
+        const by = py < boxes[ti + 2] ? boxes[ti + 2] - py : py > boxes[ti + 3] ? py - boxes[ti + 3] : 0
+        const bz = pz < boxes[ti + 4] ? boxes[ti + 4] - pz : pz > boxes[ti + 5] ? pz - boxes[ti + 5] : 0
+        if (bx * bx + by * by + bz * bz >= best) continue
         nearestWeights(px, py, pz, P, t, weights)
         const o = t * 3
         const dx = P[o] * weights[0] + P[o + 3] * weights[1] + P[o + 6] * weights[2] - px
@@ -1042,14 +1062,18 @@ function floraIndexed(shape: IndexedBase): FloraPacked {
   return packed
 }
 
-/** Kelp in its two forms, each with its way to the plain one. */
+let cachedKelpForms: { plain: KelpForm; full: KelpForm } | null = null
+
+/** Kelp in its two forms, each with its way to the plain one (immutable, cached once per session). */
 export function buildKelpForms(): { plain: KelpForm; full: KelpForm } {
+  if (cachedKelpForms) return cachedKelpForms
   const plain = buildKelpBase(false), full = buildKelpBase(true)
   const none = (): Float32Array => new Float32Array(plain.pos.length)
-  return {
+  cachedKelpForms = {
     plain: { pos: plain.pos, nor: plain.nor, col: plain.col, surf: plain.surf, morph: { pos: none(), nor: none(), col: none() } },
     full: { pos: full.pos, nor: full.nor, col: full.col, surf: full.surf, morph: kelpMorph(full, plain) },
   }
+  return cachedKelpForms
 }
 
 /** Eight radiating curved seagrass blades (~24 triangles total) rooted at -0.08 m. */
