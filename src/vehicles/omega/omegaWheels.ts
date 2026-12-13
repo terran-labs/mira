@@ -19,7 +19,9 @@
  * one instanced draw a material. Track pods keep the shapes here, whose belt runs link by link.
  */
 import * as T from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
+import { mergedMaterial, mergedSurfaces } from '../skins/mergeStatic'
 import { meshToHubMatrix, treadPoints, treadReach } from '../skins/treadReach'
 import { Batch, craftMaterial, disposeCraft } from './craftKit'
 import { OMEGA, OMEGA_COLOURS } from './omegaBody'
@@ -31,7 +33,7 @@ import {
 } from '../trackPod'
 
 interface WheelSurface {
-  role: string
+  roles: readonly string[]
   geometry: T.BufferGeometry
 }
 
@@ -59,12 +61,45 @@ function wheelSurfaces(node: T.Object3D, width: number, fitWidth: boolean): Whee
     const measured = box.max.x - box.min.x
     if (measured > 1e-4) axialScale = OMEGA.wheelWidth / measured
   }
-  const surfaces: WheelSurface[] = []
+  const raw: { role: string; geometry: T.BufferGeometry }[] = []
   for (const mesh of baked.children) {
-    if (mesh instanceof T.Mesh) surfaces.push({
+    if (mesh instanceof T.Mesh) raw.push({
       role: mesh.material.name,
       geometry: mesh.geometry.scale(axialScale, radialScale, radialScale),
     })
+  }
+  // Merge <= 4 wheel surfaces with 'tyre' sorted to slot 0 into one surfaceId-packed geometry
+  // so sculpted Omega wheels draw in ONE InstancedMesh hitting the existing tyre4 pipeline (#445).
+  const distinctRoles: string[] = []
+  for (const entry of raw) if (!distinctRoles.includes(entry.role)) distinctRoles.push(entry.role)
+  const tyreIdx = distinctRoles.indexOf('tyre')
+  let surfaces: WheelSurface[] = []
+  if (tyreIdx >= 0 && distinctRoles.length >= 2 && distinctRoles.length <= 4) {
+    const orderedRoles = ['tyre', ...distinctRoles.filter(r => r !== 'tyre')]
+    const parts = raw.map(entry => {
+      const slot = orderedRoles.indexOf(entry.role)
+      const g = entry.geometry.index ? entry.geometry.toNonIndexed() : entry.geometry.clone()
+      for (const attr of Object.keys(g.attributes)) {
+        if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') g.deleteAttribute(attr)
+      }
+      if (!g.attributes.normal) g.computeVertexNormals()
+      const count = g.attributes.position.count
+      if (!g.attributes.uv) g.setAttribute('uv', new T.BufferAttribute(new Float32Array(count * 2), 2))
+      g.setAttribute('surfaceId', new T.BufferAttribute(new Float32Array(count).fill(slot), 1))
+      g.clearGroups()
+      return g
+    })
+    const merged = mergeGeometries(parts, false)
+    for (const p of parts) p.dispose()
+    if (merged) {
+      merged.computeBoundingBox()
+      merged.computeBoundingSphere()
+      for (const entry of raw) entry.geometry.dispose()
+      surfaces = [{ roles: orderedRoles, geometry: merged }]
+    }
+  }
+  if (surfaces.length === 0) {
+    surfaces = raw.map(({ role, geometry }) => ({ roles: [role], geometry }))
   }
   if (!variants) wheelTemplates.set(node, variants = new Map())
   variants.set(key, surfaces)
@@ -361,15 +396,24 @@ export class OmegaWheels {
     for (const mesh of this.meshes) {
       mesh.removeFromParent()
       releaseVehicleGeometry(mesh.geometry)
-      if (!keepSharedMaterials) {
-        for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        if (!keepSharedMaterials || mergedSurfaces.has(m)) m.dispose()
       }
       mesh.dispose()
     }
     this.meshes.length = 0
-    for (const { geometry, role } of surfaces) {
-      const mesh = new T.InstancedMesh(retainVehicleGeometry(geometry), map(role), this.count)
-      mesh.name = `${this.object.name}:${role}`
+    for (const { geometry, roles } of surfaces) {
+      let material: T.Material
+      if (roles.length > 1) {
+        const mapped = roles.map(r => map(r))
+        material = mapped.every(m => m instanceof T.MeshStandardMaterial)
+          ? mergedMaterial(mapped as T.MeshStandardMaterial[])
+          : mapped[0]
+      } else {
+        material = map(roles[0])
+      }
+      const mesh = new T.InstancedMesh(retainVehicleGeometry(geometry), material, this.count)
+      mesh.name = roles.length > 1 ? `${this.object.name}:wheel` : `${this.object.name}:${roles[0]}`
       mesh.castShadow = mesh.receiveShadow = true
       mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)
       this.meshes.push(mesh)
