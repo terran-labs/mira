@@ -1703,6 +1703,9 @@ export class Shell implements System {
   }
   /** A room welcome may replace the selected planet. Compile against the settled world. */
   private async waitForEntryWorld() {
+    // Kick off non-GPU entry fleet fetches (Cyber/Omega GLBs + tread modules) as soon as Play is
+    // clicked so downloads overlap with room join and terrain readiness. Never runs in the lobby.
+    this.game.prefetchEntryFleet?.()
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const joinBy = performance.now() + 8000
     const net = this.sessionNet()

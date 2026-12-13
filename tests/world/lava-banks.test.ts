@@ -9,7 +9,8 @@ import {
   bankAllowsPlant, bankAt, bankLookNow, bankMarginNow, bankSample, bankStyleNow,
 } from '../../src/world/terrain/lavaBanks'
 import { type BankGround, bankContact, plantBankStones, rockShareNow } from '../../src/world/terrain/LavaBankRocks'
-import { EMBER_MAX, emberAt, emberShareNow, emberSites } from '../../src/world/terrain/LavaBankEmbers'
+import { EMBER_MAX, LavaBankEmbers, emberAt, emberShareNow, emberSites } from '../../src/world/terrain/LavaBankEmbers'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { createLavaMaterial } from '../../src/fx/material'
 
 // A river 8 m wide running east along z = 0 at height 10, and a pool of radius 6 at (0, 60).
@@ -373,5 +374,25 @@ describe('embers and fumes', () => {
     expect(emberShareNow().embers).toBeCloseTo(0.5, 6)
     params.set(lavaBankStyle.def.id, 2)
     expect(emberShareNow().fumes).toBeLessThan(emberShareNow().embers)
+  })
+
+  it('shares one shader material and quad geometry across embers and fumes, selecting mode per object', () => {
+    const parent = new Object3D()
+    const fx = new LavaBankEmbers(parent)
+    try {
+      expect(fx.embers.material).toBe(fx.fumes.material)
+      expect(fx.embers.geometry).toBe(fx.fumes.geometry)
+      const isFume = fx.embers.material.userData.lavaFumeUniform as { value: number; update(frame: unknown): void }
+      isFume.update({ object: fx.embers })
+      expect(isFume.value).toBe(0)
+      isFume.update({ object: fx.fumes })
+      expect(isFume.value).toBe(1)
+      for (const [lang, Builder] of [['wgsl', WGSLNodeBuilder], ['glsl', GLSLNodeBuilder]] as const) {
+        const { vertex, fragment } = buildStages(fx.embers, Builder)
+        expect(shaderScopeErrors(vertex, fragment, lang), `LavaBankEmbers (${lang})`).toEqual([])
+      }
+    } finally {
+      fx.dispose()
+    }
   })
 })

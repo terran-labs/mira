@@ -138,10 +138,10 @@ export function emberAt(age: number, seed: number, out: { x: number; y: number; 
 }
 
 export class LavaBankEmbers {
-  private readonly emberMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
-  private readonly fumeMaterial = new THREE.MeshBasicNodeMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
-  readonly embers = new THREE.InstancedMesh(new THREE.PlaneGeometry(), this.emberMaterial, EMBER_MAX)
-  readonly fumes = new THREE.InstancedMesh(new THREE.PlaneGeometry(), this.fumeMaterial, FUME_MAX)
+  private readonly material = new THREE.MeshBasicNodeMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })
+  private readonly quad = new THREE.PlaneGeometry()
+  readonly embers = new THREE.InstancedMesh(this.quad, this.material, EMBER_MAX)
+  readonly fumes = new THREE.InstancedMesh(this.quad, this.material, FUME_MAX)
   private readonly fumeClock = uniform(0)
   private sites: EmberSite[] = []
   private sitedX = NaN
@@ -152,58 +152,61 @@ export class LavaBankEmbers {
   private readonly at = { x: 0, y: 0, z: 0, light: 0 }
 
   constructor(parent: THREE.Object3D) {
-    this.emberMaterial.name = 'Lava bank embers'
-    this.emberMaterial.opacityNode = Fn(() => {
-      const out = float(0).toVar()
-      const local = (uv() as N).sub(0.5).toVar()
-      const d2 = local.dot(local).toVar()
-      // Nothing outside the inscribed circle: the corners cost a compare.
-      If(d2.lessThan(0.25), () => {
-        const d = d2.sqrt().mul(2).toVar()
-        const core = float(0).toVar()
-        // Core vanishes past d = 0.22 (d2 = 0.0121): skip core Hermite on 95% of the ember halo.
-        If(d2.lessThan(0.0121), () => {
-          const tc = d.mul(INV_EMBER_CORE).toVar()
-          core.assign(float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2)))))
-        })
-        const fade = float(1).sub(d).toVar()
-        out.assign(core.add(fade.mul(fade).mul(fade).mul(0.22)))
-      })
-      return out
-    })()
-    this.fumeMaterial.name = 'Lava bank fumes'
+    this.material.name = 'Lava bank embers and fumes'
+    const isFume = uniform(0).onObjectUpdate(({ object }) => (object?.userData.lavaFume ? 1 : 0))
+    this.material.userData.lavaFumeUniform = isFume
     const vFumeSeed = float(instanceIndex).mul(7.31).toVarying('vFumeSeed')
-    this.fumeMaterial.opacityNode = Fn(() => {
+    this.material.opacityNode = Fn(() => {
       const out = float(0).toVar()
-      const q = (uv() as N).sub(0.5).mul(2).toVar()
-      // A wide low envelope, soft on every side, with drifting noise inside it: gas, not a disc.
-      const ax = q.x.abs().toVar(), ay = q.y.abs().toVar()
-      const envX = float(1).toVar()
-      If(ax.greaterThan(0.15), () => {
-        const tx = clamp(ax.sub(0.15).mul(INV_FUME_X), 0, 1).toVar()
-        envX.assign(float(1).sub(tx.mul(tx).mul(float(3).sub(tx.mul(2)))))
-      })
-      If(envX.greaterThan(0.002), () => {
-        const envY = float(1).toVar()
-        If(ay.greaterThan(0.1), () => {
-          const ty = clamp(ay.sub(0.1).mul(INV_FUME_Y), 0, 1).toVar()
-          envY.assign(float(1).sub(ty.mul(ty).mul(float(3).sub(ty.mul(2)))))
+      If(isFume.greaterThan(0.5), () => {
+        const q = (uv() as N).sub(0.5).mul(2).toVar()
+        // A wide low envelope, soft on every side, with drifting noise inside it: gas, not a disc.
+        const ax = q.x.abs().toVar(), ay = q.y.abs().toVar()
+        const envX = float(1).toVar()
+        If(ax.greaterThan(0.15), () => {
+          const tx = clamp(ax.sub(0.15).mul(INV_FUME_X), 0, 1).toVar()
+          envX.assign(float(1).sub(tx.mul(tx).mul(float(3).sub(tx.mul(2)))))
         })
-        const envelope = envX.mul(envY).toVar()
-        If(envelope.greaterThan(0.002), () => {
-          const n = mx_noise_float(vec3(q.x.mul(1.6).add(vFumeSeed), q.y.mul(2.4).sub(this.fumeClock.mul(0.35)), this.fumeClock.mul(0.12).add(vFumeSeed.mul(0.37)))).mul(0.5).add(0.5).toVar()
-          If(n.greaterThan(0.25), () => {
-            const nf = float(1).toVar()
-            If(n.lessThan(0.85), () => {
-              const tn = clamp(n.sub(0.25).mul(INV_FUME_N), 0, 1).toVar()
-              nf.assign(tn.mul(tn).mul(float(3).sub(tn.mul(2))))
+        If(envX.greaterThan(0.002), () => {
+          const envY = float(1).toVar()
+          If(ay.greaterThan(0.1), () => {
+            const ty = clamp(ay.sub(0.1).mul(INV_FUME_Y), 0, 1).toVar()
+            envY.assign(float(1).sub(ty.mul(ty).mul(float(3).sub(ty.mul(2)))))
+          })
+          const envelope = envX.mul(envY).toVar()
+          If(envelope.greaterThan(0.002), () => {
+            const n = mx_noise_float(vec3(q.x.mul(1.6).add(vFumeSeed), q.y.mul(2.4).sub(this.fumeClock.mul(0.35)), this.fumeClock.mul(0.12).add(vFumeSeed.mul(0.37)))).mul(0.5).add(0.5).toVar()
+            If(n.greaterThan(0.25), () => {
+              const nf = float(1).toVar()
+              If(n.lessThan(0.85), () => {
+                const tn = clamp(n.sub(0.25).mul(INV_FUME_N), 0, 1).toVar()
+                nf.assign(tn.mul(tn).mul(float(3).sub(tn.mul(2))))
+              })
+              out.assign(envelope.mul(envelope).mul(nf))
             })
-            out.assign(envelope.mul(envelope).mul(nf))
           })
         })
+      }).Else(() => {
+        const local = (uv() as N).sub(0.5).toVar()
+        const d2 = local.dot(local).toVar()
+        // Nothing outside the inscribed circle: the corners cost a compare.
+        If(d2.lessThan(0.25), () => {
+          const d = d2.sqrt().mul(2).toVar()
+          const core = float(0).toVar()
+          // Core vanishes past d = 0.22 (d2 = 0.0121): skip core Hermite on 95% of the ember halo.
+          If(d2.lessThan(0.0121), () => {
+            const tc = d.mul(INV_EMBER_CORE).toVar()
+            core.assign(float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2)))))
+          })
+          const fade = float(1).sub(d).toVar()
+          out.assign(core.add(fade.mul(fade).mul(fade).mul(0.22)))
+        })
       })
       return out
     })()
+    applyCurve(this.material)
+    this.embers.userData.lavaFume = false
+    this.fumes.userData.lavaFume = true
     for (const mesh of [this.embers, this.fumes]) {
       mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
       mesh.setColorAt(0, this.colour.setRGB(0, 0, 0))
@@ -211,7 +214,6 @@ export class LavaBankEmbers {
       mesh.frustumCulled = false
       mesh.count = 0
       mesh.visible = false
-      applyCurve(mesh.material as THREE.Material)
       registerAcrossWater(mesh, 'above')
       parent.add(mesh)
     }
@@ -343,10 +345,9 @@ export class LavaBankEmbers {
     for (const mesh of [this.embers, this.fumes]) {
       unregisterAcrossWater(mesh)
       mesh.parent?.remove(mesh)
-      mesh.geometry.dispose()
       mesh.dispose()
     }
-    this.emberMaterial.dispose()
-    this.fumeMaterial.dispose()
+    this.quad.dispose()
+    this.material.dispose()
   }
 }

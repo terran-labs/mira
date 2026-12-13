@@ -4,7 +4,7 @@ import { recordEntryWarmIssue } from '../core/diagnostics'
 import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game } from '../core/Game'
 import { coverPose } from '../core/coveredFleet'
-import { warmAlternateTreads } from './treadWarm'
+import { prefetchAlternateTreadModules, warmAlternateTreads } from './treadWarm'
 import type { Terrain } from '../world/Terrain'
 import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
@@ -175,6 +175,7 @@ export function createVehicleSwapper(
   const warmStats = { pending: true, current: null as string | null, get active() { return slot.current } }
   game.scene.userData.playerVehicleCache = warmStats
   let warming: Promise<void> | null = null
+  let treadsWarmed = false
 
   const entryWarmEntries = (): { kind: VehicleKind; config: number }[] => {
     // Warm the active morph first, and only config 0 per kind (plus the player's own active config
@@ -251,13 +252,6 @@ export function createVehicleSwapper(
           recordEntryWarmIssue('Player vehicle warm-up failed')
           console.warn('Covered vehicle warm draw failed', kind, config, error)
         }
-      }
-      if (disposed) return
-      // The alternate builds' tyre contact points, so the first one in play finds them ready (issue 592).
-      try {
-        await warmAlternateTreads(kinds, label => warm.yieldFrame(label))
-      } catch (error) {
-        console.warn('Covered tyre warm-up failed', error)
       }
     } finally {
       warmStats.current = null
@@ -372,10 +366,20 @@ export function createVehicleSwapper(
     },
     prefetchEntryFleet() {
       if (disposed) return
-      // Start GLB downloads for cyber and omega config 0 in parallel with world shader discovery.
+      // Start GLB downloads for cyber and omega config 0 and alternate tread modules in parallel with entry prep.
       for (const kind of ['cyber', 'omega'] as const) {
         if (kinds.includes(kind) && !cache.has(cacheKey(kind, 0))) ensureParkedVehicle(kind, 0)
       }
+      prefetchAlternateTreadModules(kinds)
+    },
+    async warmCpuDuringBatch(yieldFrame) {
+      if (disposed || treadsWarmed) return
+      // The alternate builds' tyre contact points (pure CPU ConvexHull, issue 592), overlapped with async shader compilation.
+      await warmAlternateTreads(kinds, async label => {
+        if (disposed) return
+        await yieldFrame(label)
+      })
+      if (!disposed) treadsWarmed = true
     },
     warmEntryFleet: prepareFleet,
     warmCovered: prepareFleet,

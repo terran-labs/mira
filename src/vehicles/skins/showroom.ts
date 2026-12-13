@@ -1028,11 +1028,10 @@ const trackFadeFn = Fn(([fwPhase]: [N]) => {
  * crown, 0 in the deep valley), `sidewall` (1 on Kevlar belt sidewalls, 0 on tread face),
  * `kevlar` (sidewall woven contrast), and `fade` (1 close up, 0 at distance).
  */
-function trackHeight(scroll: N, width: number): { height: N; raised: N; sidewall: N; kevlar: N; fade: N } {
-  const { pitch, depth, chevron } = TRACK_LUGS
+function trackHeight(scroll: N, sweep: N): { height: N; raised: N; sidewall: N; kevlar: N; fade: N } {
+  const { pitch, depth } = TRACK_LUGS
   const across = clamp(uv().x, 0, 1).toVar(), along = uv().y.sub(scroll).toVar()
   // Lug phase: the arms sweep back from the centre line by the chevron angle.
-  const sweep = width * Math.tan(chevron * Math.PI / 180)
   const phase = along.add(abs(across.sub(.5)).mul(sweep)).mul(1 / pitch).toVar()
   // The relief lives in the beveled lug walls, so it fades smoothly before aliasing.
   const fwPhase = fwidth(phase).toVar()
@@ -1153,6 +1152,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   if (!merged && roles[0] === 'glow') return buildGlow(sources[0], accent)
   const hasCoat = sources.some((source, i) => {
     const role = roles[i]
+    if (tier >= 2 && isMetallicPaint(source, role)) return true
     const own = source instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
     const coatVal = own ? (source instanceof T.MeshPhysicalMaterial ? source.clearcoat : 0) : LOOK[role].coat
     return coatVal > 0
@@ -1201,9 +1201,9 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   let paletteMetalMask: N | null = null
   if (useMergedPalette) {
     // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh (and eligible single-surface
-    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, hasMetallic, flaky).
-    // Hex scales (sc.x == 0) are zero-cost runtime-guarded per slot, so flat noScales parts
-    // (Wheel_Caliper, Cyber/Omega bodies, wheel rotors) and scaled parts share one pipeline.
+    // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, flaky).
+    // Hex scales (sc.x == 0) and metallic flop (ct.w == 0) are zero-cost runtime-guarded per slot, so flat
+    // noScales parts, metallic paint (Omega), and non-metallic bodies share one pipeline.
     material.userData.mergedPalette = true
     const MATS = MERGED_PALETTE_SLOTS / 4
     const crMats = Array.from({ length: MATS }, () => new T.Matrix4())
@@ -1252,7 +1252,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     metalness = em.w
     coat = ct.x
     coatRoughness = ct.y
-    if (hasMetallic) paletteMetalMask = ct.w
+    if (physical) paletteMetalMask = ct.w
     const sc: N = paletteSum(scMats.map(mat => uniform(mat).onObjectUpdate(() => mat)), w)
     // Slot layout: cell, 1 / cell, relief, unused (it held the scale lean until #503).
     const field = scaleField(sc.x, sc.y, sc.z, posFwSq!, null)
@@ -1319,9 +1319,13 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         const scroll: N = instancedScroll
           ? mod(attribute<'float'>('trackScroll', 'float'), TRACK_LUGS.pitch)
           : uniform(0).onObjectUpdate(({ object }) => wrapTrackScroll(Number(object?.userData.trackScroll ?? 0)))
+        const tanChevron = Math.tan(TRACK_LUGS.chevron * Math.PI / 180)
+        const trackSweepFor = (s: Standard | undefined) => Number(s?.userData.trackWidth ?? TRACK_LUGS.width) * tanChevron
+        const sweep: N = perObjectFloat(trackSweepFor(source), paint => trackSweepFor(paint.sources[i]))
         material.userData.trackScrollNode = scroll
+        material.userData.trackSweepNode = sweep
         material.userData.instancedScroll = instancedScroll
-        track = trackHeight(scroll, Number(source.userData.trackWidth ?? TRACK_LUGS.width))
+        track = trackHeight(scroll, sweep)
         heights.set('track', track.height)
       }
       height = height.add(track.height.mul(mask))
@@ -1390,7 +1394,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // surfaces trade the etched lacquer's single response for a broad metallic base lobe under a
   // mirror-sharp coat, and deepen toward grazing angles. Any player colour: the flop squares it,
   // which darkens and saturates whatever hue it is.
-  const metalMask: N | null = paletteMetalMask ?? (tier >= 2 ? sources.reduce<N | null>((acc, src, i) => isMetallicPaint(src, roles[i]) ? (acc ? acc.add(masks[i]) : masks[i]) : acc, null) : null)
+  const metalMask: N | null = paletteMetalMask ?? (!useMergedPalette && tier >= 2 ? sources.reduce<N | null>((acc, src, i) => isMetallicPaint(src, roles[i]) ? (acc ? acc.add(masks[i]) : masks[i]) : acc, null) : null)
   if (metalMask) {
     // Only boost material-wide envMapIntensity when the entire material is metallic paint;
     // merged multi-surface palettes keep matte trim, dark alloy, and rubber at 1.0x (#549/#551).
@@ -1972,19 +1976,18 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
   }
   const roles = sources.map(m => roleOf(m, meshName))
   if (merged && tier > 0 && canUseMergedPalette(sources, roles, accent)) {
-    let hasCoat = false, hasMetallic = false
+    let hasCoat = false
     for (let i = 0; i < sources.length; i++) {
       const m = sources[i], role = roles[i]
       const own = m instanceof T.MeshPhysicalMaterial || role === 'trim' || role === 'lamp'
       // Touch roughness/metalness so broken getters fail before sharing, matching unmerged path.
       void m.roughness; void m.metalness
       const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[role].coat
-      if (effCoat > 0) hasCoat = true
-      if (tier >= 2 && isMetallicPaint(m, role)) hasMetallic = true
+      if (effCoat > 0 || (tier >= 2 && isMetallicPaint(m, role))) hasCoat = true
     }
     const m = sources[0]
     return [
-      tier, `merged${MERGED_PALETTE_SLOTS}`, tier >= 2 && hasCoat ? 'p' : 's', hasMetallic ? 'mp' : '',
+      tier, `merged${MERGED_PALETTE_SLOTS}`, tier >= 2 && hasCoat ? 'p' : 's',
       tier === 3 && roles.some(role => role === 'paint' || role === 'accent') ? 'fl' : '',
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
@@ -2008,12 +2011,12 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
       return [
         lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '',
-        role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
+        role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
       ].join(':')
     }
     return [
       role, m.userData.noScales === true ? 'nosc' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '', effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
-      m.userData.accentMask === true ? 'mask' : '', m.userData.trackWidth ?? '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
+      m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
     ].join(':')
   })
   return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ...surfaces].join('|')

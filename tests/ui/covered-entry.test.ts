@@ -544,3 +544,102 @@ it('paces confirmation draws with GPU drains and caps relief pre-warming at ther
   // GPU queue drains between confirmation draws instead of stacking back-to-back submits.
   expect(gpuDone.mock.calls.length).toBeGreaterThanOrEqual(2)
 })
+
+it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graphics pipelines, and finishes before entry resolves', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const scene = new Scene()
+  const labels: string[] = []
+  let releasePipeline!: () => void
+  let pipelineResolved = false
+  const pipelinePromise = new Promise<void>(resolve => {
+    releasePipeline = () => { pipelineResolved = true; resolve() }
+  })
+  let cpuStartedWhilePipelinePending = false
+  let cpuFinished = false
+  let releaseCpu!: () => void
+  const cpuHold = new Promise<void>(resolve => { releaseCpu = resolve })
+  const backend = {
+    device: { queue: { onSubmittedWorkDone: async () => {} } },
+    createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+      promises?.push(pipelinePromise)
+    },
+    draw: vi.fn(),
+  }
+  const postChain = {
+    render: vi.fn(() => { backend.createRenderPipeline({ object: {}, scene, pipeline: {}, geometry: {} }, null) }),
+  }
+  const system: System = {
+    warmCpuDuringBatch: async yieldFrame => {
+      cpuStartedWhilePipelinePending = !pipelineResolved
+      await yieldFrame('Warming Cyber tyres')
+      await cpuHold
+      cpuFinished = true
+    },
+  }
+  const game = Object.assign(Object.create(Game.prototype), {
+    systems: [system],
+    scene,
+    backend: 'webgpu',
+    postChain,
+    quality: { governor: { level: 3, auto: false, levelPinned: true } },
+    renderer: {
+      render: vi.fn(),
+      _nodes: { nodeFrame: { frameId: 0 } },
+      backend,
+    },
+  })
+  let entryResolved = false
+  const entryRun = game.precompile((label?: string) => { if (label) labels.push(label) }).then(() => { entryResolved = true })
+  await vi.advanceTimersByTimeAsync(20)
+  // Both batch.ready() and warmCpuDuringBatch are running concurrently, and the label moved to Compiling graphics pipelines.
+  expect(labels).toContain('Compiling graphics pipelines')
+  expect(cpuStartedWhilePipelinePending).toBe(true)
+  expect(entryResolved).toBe(false)
+  // Even after GPU pipelines finish, warmEntry must wait for CPU tread hulls before revealing play.
+  releasePipeline()
+  await vi.advanceTimersByTimeAsync(20)
+  expect(cpuFinished).toBe(false)
+  expect(entryResolved).toBe(false)
+  releaseCpu()
+  await vi.advanceTimersByTimeAsync(200)
+  await entryRun
+  expect(cpuFinished).toBe(true)
+  expect(entryResolved).toBe(true)
+})
+
+it('still completes warmCpuDuringBatch before entry resolves on WebGL2 with no CoveredPipelines batch', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  let cpuFinished = false
+  const labels: string[] = []
+  const system: System = {
+    warmCpuDuringBatch: async yieldFrame => {
+      await yieldFrame('Warming Cyber tyres')
+      cpuFinished = true
+    },
+  }
+  const game = Object.assign(Object.create(Game.prototype), {
+    systems: [system],
+    scene: new Scene(),
+    backend: 'webgl',
+    quality: { governor: { level: 2, auto: false, levelPinned: true } },
+    renderer: { render: vi.fn(), backend: {} },
+  })
+  const run = game.precompile((label?: string) => { if (label) labels.push(label) })
+  await vi.runAllTimersAsync()
+  await run
+  expect(cpuFinished).toBe(true)
+  expect(labels).toContain('Warming Cyber tyres')
+})
+
+it('kicks off prefetchEntryFleet when Play enters waitForEntryWorld', async () => {
+  const { shell } = flight()
+  const prefetchEntryFleet = vi.fn()
+  Object.assign(shell.game, { prefetchEntryFleet })
+  Object.assign(shell, { sessionNet: () => null })
+  const waiting = Shell.prototype['waitForEntryWorld'].call(shell)
+  expect(prefetchEntryFleet).toHaveBeenCalledOnce()
+  await vi.runAllTimersAsync()
+  await waiting
+})

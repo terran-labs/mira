@@ -105,6 +105,7 @@ describe('#538 two-pass vertical beam-down materialize and X-ray solidify scan',
 
     const materials = new ArrivalMaterials()
     expect(materials.ghost.side).toBe(THREE.DoubleSide)
+    expect(materials.ghost.forceSinglePass).toBe(true)
     expect(materials.ghost.transparent).toBe(true)
     expect(materials.ghost.depthWrite).toBe(false)
 
