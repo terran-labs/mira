@@ -2003,18 +2003,37 @@ export class Game {
       discover = true
       this.prefetchEntryFleet()
       const worldStart = performance.now()
-      // Pre-dispatch the shed/relief PostChain graph right after drawPriority() (even when levelPinned
-      // via ?gfx=N) using an empty-scene pass so ONLY PostChain's own base/shed resolve quad compiles
-      // in parallel with worldDiscovery without compiling scene meshes (e.g. Cockpit force field)
-      // under base post or shifting world discovery into Post (#151).
+      // Pre-dispatch every distinct shed and relief PostChain graph right after drawPriority()
+      // (including lower relief levels on unpinned Auto alongside shed) using an empty-scene pass
+      // so ONLY PostChain's own resolve quads compile in parallel with worldDiscovery without
+      // compiling scene meshes (e.g. Cockpit force field) under base post (#151).
       const chain = this.postChain, governor = this.quality?.governor
       if (chain?.warmCovered && governor?.auto) {
-        const full = this.quality.renderPreset(governor.level, true)
-        const shed = this.quality.renderPreset(governor.level, true, true)
-        const preTarget = chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)
-          ? shed
-          : (!governor.levelPinned && governor.level >= 2 ? this.quality.renderPreset((governor.level - 1) as QualityLevel, true) : null)
-        if (preTarget) {
+        const entryLevel = governor.level
+        const full = this.quality.renderPreset(entryLevel, true)
+        const shed = this.quality.renderPreset(entryLevel, true, true)
+        const seen = new Set<string>()
+        const fullKey = chain.coveredVariantKey?.(full)
+        if (fullKey) seen.add(fullKey)
+        const preTargets: (typeof full)[] = []
+        const addPreTarget = (preset: typeof full) => {
+          const key = chain.coveredVariantKey?.(preset)
+          if (!key || key === 'off' || seen.has(key)) return
+          seen.add(key)
+          preTargets.push(preset)
+        }
+        addPreTarget(shed)
+        if (!governor.levelPinned && entryLevel >= 2) {
+          const mobile = deviceClassSync() !== 'desktop'
+          const severeThermal = (thermalStatus() ?? 0) >= 3
+          const lowest = entryLevel > 3 || severeThermal || mobile ? Math.max(0, entryLevel - 1) : 0
+          for (let lower = entryLevel - 1; lower >= lowest; lower--) {
+            const preset = this.quality.renderPreset(lower as QualityLevel, true)
+            addPreTarget(preset)
+            addPreTarget({ ...preset, shed: true })
+          }
+        }
+        if (preTargets.length > 0) {
           const drawPostOnly = () => {
             check()
             const omit: THREE.Object3D[] = []
@@ -2039,7 +2058,11 @@ export class Game {
               for (let i = 0; i < omit.length; i++) omit[i].layers.mask = layerMasks[i]
             }
           }
-          await chain.warmCovered({ yieldFrame, draw: drawPostOnly }, preTarget)
+          for (const target of preTargets) {
+            check()
+            if (!this.quality) break
+            await chain.warmCovered({ yieldFrame, draw: drawPostOnly }, target)
+          }
         }
       }
       // Dispatch primary visible world (terrain, water, sky, visible reefs, player Buggy) first,

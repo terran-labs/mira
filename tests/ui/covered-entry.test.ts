@@ -941,21 +941,82 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
   await vi.runAllTimersAsync()
   await run
 
-  // Discovery order: shed/relief PostChain pre-dispatch (empty scene) -> primary world -> nearFleet -> hidden world FX -> lower relief PostChain -> smallSystem -> farFleet.
+  // Discovery order: shed + lower-relief PostChain pre-dispatch (empty scene) -> primary world -> nearFleet -> hidden world FX -> warmAlternates -> smallSystem -> farFleet.
   expect(preTargetSceneMask).toBe(0)
   expect(nearMesh.layers.mask).toBe(1)
   const idxPreShed = events.indexOf('post:3:s')
+  const idxPreLower = events.indexOf('post:2:f')
   const idxWorld = events.indexOf('world')
   const idxNear = events.indexOf('nearFleet')
   const idxHiddenFx = events.indexOf('hiddenWorldFx')
-  const idxPostLower = events.indexOf('post:2:f')
+  const idxPostLowerAlternate = events.indexOf('post:2:f', idxHiddenFx)
   const idxSmall = events.indexOf('smallSystem')
   const idxFar = events.indexOf('farFleet')
   expect(idxPreShed).toBe(0)
+  expect(idxPreLower).toBeGreaterThan(idxPreShed)
+  expect(idxPreLower).toBeLessThan(idxNear)
   expect(idxWorld).toBeGreaterThan(idxPreShed)
   expect(idxNear).toBeGreaterThan(idxWorld)
   expect(idxHiddenFx).toBeGreaterThan(idxNear)
-  expect(idxPostLower).toBeGreaterThan(idxHiddenFx)
-  expect(idxSmall).toBeGreaterThan(idxPostLower)
+  expect(idxPostLowerAlternate).toBeGreaterThan(idxHiddenFx)
+  expect(idxSmall).toBeGreaterThan(idxPostLowerAlternate)
   expect(idxFar).toBeGreaterThan(idxSmall)
+})
+
+it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto when keys are distinct (#151)', async () => {
+  vi.useFakeTimers()
+  const events: string[] = []
+  const scene = new Scene()
+  const mesh = new Mesh()
+  scene.add(mesh)
+  const backend = {
+    device: { queue: { onSubmittedWorkDone: async () => {} } },
+    createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+      promises?.push(Promise.resolve())
+    },
+    draw: vi.fn(),
+  }
+  const postChain = {
+    render: vi.fn(() => {
+      backend.createRenderPipeline({ object: mesh, scene, pipeline: {}, geometry: mesh.geometry }, null)
+    }),
+    coveredVariantKey: (preset: { level: number; shed?: boolean }) =>
+      preset.level === 0 ? 'off' : `${preset.level}:${preset.shed ? 's' : 'f'}`,
+    warmCovered: async (warm: CoveredWarm, preset: { level: number; shed?: boolean }) => {
+      events.push(`post:${preset.level}:${preset.shed ? 's' : 'f'}`)
+      await warm.yieldFrame('Preparing post effects')
+      warm.draw()
+    },
+  }
+  const fleet = {
+    warmInLobby: true,
+    async warmEntryFleet() { events.push('nearFleet') },
+  }
+  const game = Object.assign(Object.create(Game.prototype), {
+    systems: [fleet],
+    scene,
+    backend: 'webgpu',
+    postChain,
+    confirmedVehicleLooks: () => new Set<string>(),
+    drawVehicleLook: vi.fn(() => true),
+    quality: {
+      governor: { level: 2, auto: true, levelPinned: false },
+      renderPreset: (level: number, _base?: boolean, shed?: boolean) => ({ level, shed: !!shed, value: () => 2 }),
+      markVehicleShadingWarmed: vi.fn(),
+    },
+    renderer: {
+      render: vi.fn(),
+      _nodes: { nodeFrame: { frameId: 0 } },
+      backend,
+    },
+  })
+  const run = game.precompile()
+  await vi.runAllTimersAsync()
+  await run
+
+  const idxNear = events.indexOf('nearFleet')
+  const preEvents = events.slice(0, idxNear)
+  expect(preEvents).toContain('post:2:s')
+  expect(preEvents).toContain('post:1:f')
+  expect(preEvents).not.toContain('post:0:f')
 })

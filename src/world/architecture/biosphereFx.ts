@@ -57,6 +57,8 @@ export function createSpaceBaseSolidMaterial(
     side: THREE.DoubleSide,
   })
   mat.name = 'space-base-solid'
+  // Share the existing FrontSide Sun cascade depth pipeline instead of compiling a separate DoubleSide shadow shader (#151).
+  mat.shadowSide = THREE.FrontSide
   mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.84)
   const baseCol = attribute('color', 'vec3')
@@ -86,6 +88,7 @@ export function createGeodesicGlassMaterial(
     side: THREE.DoubleSide,
   })
   mat.name = 'space-base-glass'
+  mat.forceSinglePass = true
   mat.userData.leanFog = 'fx'
   const ndv = clamp(abs(dot(normalView.normalize(), positionViewDirection.normalize())), 0.0, 1.0)
   const fresnel = pow(float(1.0).sub(ndv), 2.4)

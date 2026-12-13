@@ -18,7 +18,9 @@
  *     and graphics-quality scaling without touching physics colliders or adding shaders.
  */
 import * as THREE from 'three/webgpu'
+import { uniform } from 'three/tsl'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { createGeodesicGlassMaterial, createSpaceBaseSolidMaterial } from '../../src/world/architecture/biosphereFx'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
@@ -551,5 +553,20 @@ describe('Space Bases airtight geodesic domes, upward colliders, railings & mult
       }
     }
     applyPlanet('volcanic', 1)
+  })
+
+  it('keeps space-base-glass single-pass and space-base-solid on FrontSide shadows to avoid duplicate pipelines (#151)', () => {
+    const clock = uniform(0)
+    const tint = uniform(new THREE.Color(0x88ccff))
+    const solid = createSpaceBaseSolidMaterial(clock)
+    const glass = createGeodesicGlassMaterial(tint, clock)
+    try {
+      expect(solid.side).toBe(THREE.DoubleSide)
+      expect(solid.shadowSide).toBe(THREE.FrontSide)
+      expect(glass.forceSinglePass).toBe(true)
+    } finally {
+      solid.dispose()
+      glass.dispose()
+    }
   })
 })
