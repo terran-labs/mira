@@ -204,6 +204,10 @@ export interface NetContext {
   onJoinStatus?(message: string): void
   /** Each welcome into the room (first entry and every rejoin). */
   onWelcome?(): void
+  /** Restore a valid in-play reload pose before publishing the first position. */
+  restoreArrivalPose?(offline?: boolean): boolean
+  /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
+  onFreshArrival?(): void
   /** The host changed: the new host's id, the previous host's and why (newer rooms say). Once per change. */
   onHostChange?(id: number, from?: number, reason?: 'left' | 'away' | 'ejected'): void
   /** This player was ejected (or turned away as banished) from this world: the UI takes them to the lobby. */
@@ -444,6 +448,7 @@ export class NetClient implements System {
   private sessionDrops = 0
   private sessionRejoins = 0
   private everWelcomed = false
+  private arrivalSpawnNeeded = true
   private readonly spotNormal = new THREE.Vector3()
   private pendingPadStack: {
     pad: THREE.Vector3
@@ -859,10 +864,37 @@ export class NetClient implements System {
     this.unsentWorld.clear()
   }
 
-  returnToWorld(): void {
-    if (!this.outsideWorld) return
-    this.outsideWorld = false
-    this.conn.open()
+  returnToWorld(spawn = false): void {
+    if (spawn && (this.outsideWorld || this.localAfterFull)) this.arrivalSpawnNeeded = true
+    if (this.outsideWorld) {
+      this.outsideWorld = false
+      this.conn.open()
+    } else if (spawn && this.localAfterFull) {
+      this.localAfterFull = false
+      this.joinStatus = ''
+      this.refusedRoom = null
+      this.overflowRetries = 0
+      this.busyRetries = 0
+      this.uiDirty = true
+      this.conn.open()
+    }
+  }
+
+  get arrivalPlacementPending(): boolean { return this.arrivalSpawnNeeded || this.pendingPadStack !== null }
+
+  /** Finish before the lobby reveals play, including a room that could not answer in time. */
+  finishArrivalPlacement(): void {
+    if (this.arrivalSpawnNeeded) {
+      if (this.connected) this.placeArrivalAfterWelcome()
+      else {
+        this.arrivalSpawnNeeded = false
+        if (!this.ctx.restoreArrivalPose?.(true)) {
+          this.ctx.onFreshArrival?.()
+          seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
+        }
+      }
+    }
+    if (this.pendingPadStack) this.finishPadStack()
   }
 
   /**
@@ -888,6 +920,7 @@ export class NetClient implements System {
     this.hitAt.clear()
     this.welcomed = false
     this.everWelcomed = false
+    this.arrivalSpawnNeeded = true
     this.pendingPadStack = null
     this.helloSent = false
     this.welcomedAt = -Infinity
@@ -1283,6 +1316,10 @@ export class NetClient implements System {
     else this.rescue.release()
     this.cordHint()
     if (!this.connected) return
+    if (this.arrivalSpawnNeeded) {
+      if (this.ctx.terrain.ready === false) return
+      this.placeArrivalAfterWelcome()
+    }
     if (this.pendingPadStack) {
       if (performance.now() >= this.pendingPadStack.deadline) {
         this.finishPadStack()
@@ -2379,7 +2416,7 @@ export class NetClient implements System {
   }
 
   private sendHeartbeat(): void {
-    if (!this.connected) return
+    if (!this.connected || this.arrivalSpawnNeeded) return
     if (this.pendingPadStack) {
       if (performance.now() < this.pendingPadStack.deadline) return
       this.finishPadStack()
@@ -2434,6 +2471,41 @@ export class NetClient implements System {
     const fallback = reseatPosition(pad.position, this.ctx.terrain, this.ctx.player.restHeight())
     this.ctx.player.teleport(fallback, pad.heading)
     return fallback
+  }
+
+  private placeArrivalAfterWelcome(): void {
+    this.arrivalSpawnNeeded = false
+    if (this.ctx.restoreArrivalPose?.(false)) return
+    this.ctx.onFreshArrival?.()
+    const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
+    const occupants: MaterializationOccupant[] = []
+    for (const [id, r] of this.remotes) {
+      if (!this.shown(id)) continue
+      const p = r.vehicle.body.translation()
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
+      occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
+    }
+    for (const b of this.bots?.vehicles ?? []) {
+      const p = b.body.translation()
+      if (Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)) {
+        occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
+      }
+    }
+    const expected = new Set<number>()
+    for (const p of this.players.values()) {
+      if (p.id !== this.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
+    }
+    const placed = this.placePlayerAtMaterialization(pad, occupants)
+    if (expected.size > 0) {
+      this.pendingPadStack = {
+        pad: pad.position.clone(),
+        heading: pad.heading,
+        expected,
+        seen: new Set(),
+        occupants,
+        deadline: performance.now() + 250,
+      }
+    } else this.ctx.audio?.play('materialize', placed)
   }
 
   private finishPadStack(): void {
@@ -2558,45 +2630,12 @@ export class NetClient implements System {
         this.raceBridge.update()
         this.botKinds.clear()
         this.bounds.slot = msg.slot
-        if (!this.everWelcomed) {
-          // Enter at the planet's designated materialization point, moving aside if occupied.
-          const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
-          const occupants: MaterializationOccupant[] = []
-          for (const [id, r] of this.remotes) {
-            if (!this.shown(id)) continue
-            const p = r.vehicle.body.translation()
-            if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
-            occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
-          }
-          for (const b of this.bots?.vehicles ?? []) {
-            const p = b.body.translation()
-            if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
-            occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
-          }
-          const expected = new Set<number>()
-          for (const p of msg.players) {
-            if (p.id !== msg.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
-          }
-          if (expected.size > 0) {
-            this.placePlayerAtMaterialization(pad, occupants)
-            this.pendingPadStack = {
-              pad: pad.position.clone(),
-              heading: pad.heading,
-              expected,
-              seen: new Set(),
-              occupants,
-              deadline: performance.now() + 250,
-            }
-          } else {
-            const placed = this.placePlayerAtMaterialization(pad, occupants)
-            this.ctx.audio?.play('materialize', placed)
-          }
-        }
+        if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false) this.placeArrivalAfterWelcome()
         this.everWelcomed = true
         this.resendUnsent()
         // Announce our pose immediately (paused heartbeat if hidden/paused, else live state)
         // so players already in the room see us without waiting for a throttled background timer.
-        if (!this.pendingPadStack) {
+        if (!this.arrivalPlacementPending) {
           if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
             this.sendHeartbeat()
           } else {
