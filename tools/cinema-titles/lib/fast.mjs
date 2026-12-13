@@ -71,7 +71,10 @@ export async function renderSegments({ name, items, grid, width, height, fps, du
     if (parts.every((p) => existsSync(join(outDir, p.file)))) s.parts = parts
   }
   const todo = segments.filter((s) => !s.parts)
-  const K = Math.max(1, Math.min(tiles, Math.floor(MAX_COLUMN / height)))
+  // At 4K (>=2160 wide), Chromium drops unrasterized tiles on giant stacked multi-iframe viewports (e.g. 3840x15120),
+  // causing alternating blank frames (label flashing). Force K=1 at >=2160 wide so every frame renders on a single viewport.
+  const effectiveTiles = width >= 2160 ? 1 : tiles
+  const K = Math.max(1, Math.min(effectiveTiles, Math.floor(MAX_COLUMN / height)))
   log(`${width}x${height}: ${segments.length} segments, ${segments.length - todo.length} already on disk, ${todo.length} to render`)
   let shots = 0, drawn = 0
 
@@ -153,7 +156,15 @@ export async function renderSegments({ name, items, grid, width, height, fps, du
           const { part, b } = task, [x, y, w, h] = part.rect
           await page.evaluate(([cx, cy, cw, ch, n]) => window.crop(cx, cy, cw, ch, n), [x, y, w, h, part.k])
           // Panes past the part's end, in its last screenshot, are posed before the cut: empty, and never written.
-          await Promise.all(panes.slice(0, part.k).map((f, n) => { const i = b * part.k + n; return f.evaluate(([t, which]) => { window.poseLayer(t, which) }, [i < part.frames ? (part.s.first + part.first + i) / fps : -1, part.layer]) }))
+          // Wait two animation frames inside each child iframe and one on the host page so layout and GPU rasterization finish before captureScreenshot.
+          await Promise.all(panes.slice(0, part.k).map((f, n) => {
+            const i = b * part.k + n
+            return f.evaluate(([t, which]) => {
+              window.poseLayer(t, which)
+              return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+            }, [i < part.frames ? (part.s.first + part.first + i) / fps : -1, part.layer])
+          }))
+          await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)))
           lap('pose')
           const shot = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, clip: { x: 0, y: 0, width: w, height: h * part.k, scale: 1 } })
           shots++; drawn += w * h * part.k
