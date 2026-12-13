@@ -389,7 +389,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
 }
 
 function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide})
+  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
   m.fog = false
   m.lights = false
   const y = positionWorld.y
@@ -439,7 +439,7 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
         })
         resolveMask.assign(mix(still, sweep, vGhost.x))
         unresolved.assign(resolveMask.mul(rel).mul(xrayMask))
-        // Use normalViewGeometry with abs(dot(...)) so DoubleSide back and front passes compile one shared shader.
+        // Use normalViewGeometry with abs(dot(...)) so front and back faces shade identically in one pass.
         const rBase = float(1).sub(abs(dot(normalViewGeometry, positionViewDirection))).clamp(0.0001, 1).toVar()
         edge.assign(rBase.pow(1.55).mul(xrayMask))
       })

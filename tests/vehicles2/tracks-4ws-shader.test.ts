@@ -71,6 +71,44 @@ describe('Procedural 3D Kevlar chevron track tread shader', () => {
       params.set(vehicleShading.def.id, prevTier)
     }
   })
+
+  it('shares one track showroom material across different track widths with per-object chevron sweep', () => {
+    const prevTier = vehicleShading.value
+    const decorate = Object.assign(() => {}, { decorationId: 'test-track-width-share' })
+    const tanChevron = Math.tan(TRACK_LUGS.chevron * Math.PI / 180)
+    try {
+      for (const tier of [1, 2, 3] as const) {
+        params.set(vehicleShading.def.id, tier)
+        const geo = new THREE.BoxGeometry(0.54, 0.05, 1.65)
+        const podMat = setRole(new THREE.MeshStandardMaterial({ color: 0x17191d, roughness: 0.90, metalness: 0.02, name: 'pod-belt' }), 'track')
+        podMat.userData.trackWidth = TRACK_POD_HALF_WIDTH * 2
+        const tankMat = setRole(new THREE.MeshStandardMaterial({ color: 0x17191d, roughness: 0.90, metalness: 0.02, name: 'tank-belt' }), 'track')
+        tankMat.userData.trackWidth = 0.93
+        const podRoot = new THREE.Group(), tankRoot = new THREE.Group()
+        const podMesh = new THREE.Mesh(geo, podMat), tankMesh = new THREE.Mesh(geo, tankMat)
+        podRoot.add(podMesh); tankRoot.add(tankMesh)
+
+        const disposePod = applyShowroom(podRoot, decorate)
+        const disposeTank = applyShowroom(tankRoot, decorate)
+        try {
+          expect(tankMesh.material).toBe(podMesh.material)
+          const sweepNode = (podMesh.material as THREE.Material).userData.trackSweepNode as { value: number; update(frame: unknown): void }
+          sweepNode.update({ object: podMesh })
+          expect(sweepNode.value).toBeCloseTo(TRACK_POD_HALF_WIDTH * 2 * tanChevron, 6)
+          sweepNode.update({ object: tankMesh })
+          expect(sweepNode.value).toBeCloseTo(0.93 * tanChevron, 6)
+        } finally {
+          disposeTank()
+          disposePod()
+          geo.dispose()
+          podMat.dispose()
+          tankMat.dispose()
+        }
+      }
+    } finally {
+      params.set(vehicleShading.def.id, prevTier)
+    }
+  })
 })
 
 describe('Shared track pod mounting across Cyber and Omega', () => {

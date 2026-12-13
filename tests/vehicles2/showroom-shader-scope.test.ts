@@ -70,25 +70,74 @@ describe('showroom shaders compile as whole stages', () => {
   }
 })
 
-describe('metallic clear coat paint (issue 532)', () => {
-  const fragmentOf = (mesh: T.Mesh, root: T.Group) => {
-    const dispose = applyShowroom(root, () => {})
-    try { return buildStages(mesh, T.WGSLNodeBuilder).fragment } finally { dispose() }
+describe('metallic clear coat paint (issue 532) and merged16|p unification (issue 151)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const firstMatrixFor = (node: any, object: T.Object3D): T.Matrix4 | undefined => {
+    let found: T.Matrix4 | undefined
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    node?.traverse((n: any) => {
+      if (n.updateType === 'object' && typeof n.update === 'function') n.update({ object })
+      if (!found && n.value instanceof T.Matrix4) found = n.value
+    })
+    return found
   }
-  it('draws a tagged paint surface with its own layered shader from the clear coat tier up, only when switched on', () => {
-    params.set(vehicleShading.def.id, 2)
-    const shade = () => {
-      const a = new T.Group(), plain = part('paint'); a.add(plain)
-      const b = new T.Group(), tagged = metallic(); b.add(tagged)
-      return { plain: fragmentOf(plain, a), tagged: fragmentOf(tagged, b), material: () => tagged.material }
+
+  it('shares one merged16|p material and shader across metallic and non-metallic vehicles while gating flop per object', () => {
+    const decorate = Object.assign(() => {}, { decorationId: 'test-metallic-share' })
+    for (const tier of [2, 3] as const) {
+      params.set(vehicleShading.def.id, tier)
+      const check = (metallicOn: boolean) => {
+        params.set('paint.metallicClearcoat', metallicOn ? 1 : 0)
+        const a = new T.Group(), plain = part('paint'); a.add(plain)
+        const b = new T.Group(), tagged = metallic(); b.add(tagged)
+        const bodyA = new T.Group(); bodyA.add(part('paint'), part('frame')); mergeStatic(bodyA, true)
+        const bodyB = new T.Group(); bodyB.add(metallic(), part('frame')); mergeStatic(bodyB, true)
+        const mergedPlain = bodyA.children[0] as T.Mesh
+        const mergedTagged = bodyB.children[0] as T.Mesh
+        const dA = applyShowroom(a, decorate), dB = applyShowroom(b, decorate)
+        const dMA = applyShowroom(bodyA, decorate), dMB = applyShowroom(bodyB, decorate)
+        try {
+          // Single-surface and merged bodies (metallic Omega and non-metallic Buggy/Jet) share one merged16|p material.
+          expect(tagged.material).toBe(plain.material)
+          expect(mergedPlain.material).toBe(plain.material)
+          expect(mergedTagged.material).toBe(plain.material)
+          const mat = plain.material as unknown as T.MeshPhysicalNodeMaterial
+          expect(mat.userData.mergedPalette).toBe(true)
+
+          const plainWgsl = buildStages(plain, T.WGSLNodeBuilder).fragment
+          const taggedWgsl = buildStages(tagged, T.WGSLNodeBuilder).fragment
+          expect(taggedWgsl).toBe(plainWgsl)
+          expect(shaderScopeErrors(buildStages(plain, T.WGSLNodeBuilder).vertex, plainWgsl, 'wgsl')).toEqual([])
+
+          // Trigger palette fill for plain, then read slot 0 channels: metallic flop mask (ct.w) is always 0.
+          const plainCr = firstMatrixFor(mat.roughnessNode, plain)!
+          const plainEm = firstMatrixFor(mat.metalnessNode, plain)!
+          const plainCt = firstMatrixFor(mat.clearcoatNode, plain)!
+          expect(plainCt.elements[3]).toBe(0)
+          expect(plainCr.elements[3]).toBeCloseTo(0.34, 5)
+          expect(plainEm.elements[3]).toBeCloseTo(0.72, 5)
+
+          // Trigger palette fill for tagged on the exact same shared material.
+          const taggedCr = firstMatrixFor(mat.roughnessNode, tagged)!
+          const taggedEm = firstMatrixFor(mat.metalnessNode, tagged)!
+          const taggedCt = firstMatrixFor(mat.clearcoatNode, tagged)!
+          if (metallicOn) {
+            expect(taggedCt.elements[3]).toBe(1)
+            expect(taggedCt.elements[0]).toBe(1)
+            expect(taggedCt.elements[1]).toBeCloseTo(0.025, 5)
+            expect(taggedCr.elements[3]).toBeCloseTo(0.42, 5)
+            expect(taggedEm.elements[3]).toBeCloseTo(0.82, 5)
+          } else {
+            expect(taggedCt.elements[3]).toBe(0)
+            expect(taggedCr.elements[3]).toBeCloseTo(0.34, 5)
+            expect(taggedEm.elements[3]).toBeCloseTo(0.72, 5)
+          }
+          return plainWgsl
+        } finally { dA(); dB(); dMA(); dMB() }
+      }
+      const offWgsl = check(false)
+      const onWgsl = check(true)
+      expect(onWgsl).toBe(offWgsl)
     }
-    params.set('paint.metallicClearcoat', 0)
-    const off = shade()
-    expect(off.tagged).toBe(off.plain)
-    params.set('paint.metallicClearcoat', 1)
-    const on = shade()
-    expect(on.tagged).not.toBe(on.plain)
-    // An untagged vehicle's paint is not touched by the switch.
-    expect(on.plain).toBe(off.plain)
   })
 })
