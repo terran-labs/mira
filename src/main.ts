@@ -94,7 +94,7 @@ async function main(): Promise<void> {
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-  const { saved } = applyStartWorld(query, navigation?.type === 'reload' ? sessionStore() : null, navigator.webdriver ? () => 1 : randomSeed)
+  const { saved } = applyStartWorld(query, navigation?.type === 'reload' && !query.has('forge') ? sessionStore() : null, navigator.webdriver ? () => 1 : randomSeed)
   // Keep the original entry/resume URL until all startup consumers have read it.
   const lobbyAddress = new LobbyAddress(location, history)
   // Launch analytics (src/net/analytics.ts): crashes and physics download health, bounded per
@@ -547,7 +547,7 @@ async function main(): Promise<void> {
     joined = true
     // A public join goes to this planet's own public room, which starts as the planet's canonical
     // world (core/publicWorlds.ts); an occupied room's own world still replaces it on welcome.
-    const freshTime = !saved && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
+    const freshTime = !(entry?.automatic && saved) && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
     const target = joinRoom(asked, currentPlanet().id)
     joinedRoom = target.room
     let appliedPreset = false
@@ -598,7 +598,8 @@ async function main(): Promise<void> {
       // networking has already started). Any other status is shown as it is.
       onJoinStatus: message => { if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, []) },
       onWelcome: () => universes.onWelcome(),
-      restoreArrivalPose: () => !preparedArrival && sessionResume?.restoreOnEntry() === true,
+      restoreArrivalPose: offline => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true,
+      onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
       // off until the player turns it on. The switches are field diagnostics, read once.
       voiceSwitches: voiceSwitches(query),
@@ -721,7 +722,8 @@ async function main(): Promise<void> {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
     preparedArrival = true
-    if (first && (sessionResume?.restoreOnEntry() || sessionResume?.canRestore())) return
+    if (first && sessionResume?.restoreOnEntry(true)) return
+    sessionResume?.retire()
     const pad = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
     void materialize.begin(slot.current, { stagedArrival: true, hover: 0, heading: pad.heading })
   }

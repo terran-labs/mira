@@ -4484,7 +4484,11 @@ export class Shell implements System {
       : `You can return in ${seconds >= 3600 ? `${formatInt(Math.round(seconds / 3600))} hours` : `${formatInt(Math.max(1, Math.round(seconds / 60)))} minutes`}.`
     this.playerPanel?.close(false)
     this.showRoomNotice(`You were ejected from this world by ${by}. ${when}`, [])
-    if (this.started) void this.ascent()
+    if (this.started) {
+      this.leftWorld = true
+      this.onLeaveWorld?.()
+      void this.ascent()
+    }
   }
   /** Who is in the room, as names are shown (main.ts). */
   setPlayerRoster(roster: PlayerRoster): void {

@@ -205,7 +205,9 @@ export interface NetContext {
   /** Each welcome into the room (first entry and every rejoin). */
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
-  restoreArrivalPose?(): boolean
+  restoreArrivalPose?(offline?: boolean): boolean
+  /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
+  onFreshArrival?(): void
   /** The host changed: the new host's id, the previous host's and why (newer rooms say). Once per change. */
   onHostChange?(id: number, from?: number, reason?: 'left' | 'away' | 'ejected'): void
   /** This player was ejected (or turned away as banished) from this world: the UI takes them to the lobby. */
@@ -864,9 +866,18 @@ export class NetClient implements System {
 
   returnToWorld(spawn = false): void {
     if (spawn && (this.outsideWorld || this.localAfterFull)) this.arrivalSpawnNeeded = true
-    if (!this.outsideWorld) return
-    this.outsideWorld = false
-    this.conn.open()
+    if (this.outsideWorld) {
+      this.outsideWorld = false
+      this.conn.open()
+    } else if (spawn && this.localAfterFull) {
+      this.localAfterFull = false
+      this.joinStatus = ''
+      this.refusedRoom = null
+      this.overflowRetries = 0
+      this.busyRetries = 0
+      this.uiDirty = true
+      this.conn.open()
+    }
   }
 
   get arrivalPlacementPending(): boolean { return this.arrivalSpawnNeeded || this.pendingPadStack !== null }
@@ -877,7 +888,10 @@ export class NetClient implements System {
       if (this.connected) this.placeArrivalAfterWelcome()
       else {
         this.arrivalSpawnNeeded = false
-        seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
+        if (!this.ctx.restoreArrivalPose?.(true)) {
+          this.ctx.onFreshArrival?.()
+          seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
+        }
       }
     }
     if (this.pendingPadStack) this.finishPadStack()
@@ -2461,7 +2475,8 @@ export class NetClient implements System {
 
   private placeArrivalAfterWelcome(): void {
     this.arrivalSpawnNeeded = false
-    if (this.ctx.restoreArrivalPose?.()) return
+    if (this.ctx.restoreArrivalPose?.(false)) return
+    this.ctx.onFreshArrival?.()
     const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {

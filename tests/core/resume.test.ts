@@ -113,4 +113,59 @@ describe('resume validation', () => {
     } finally { session.dispose() }
   })
 
+  it('never fires a delayed pose restore after retire() even when the room connects later', () => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const s = saved(), writes: string[] = [], teleport = vi.fn(), toast = vi.fn()
+    const network = { connected: false, isHost: true, setProfile: vi.fn() }
+    const terrain = { size: 100, heightAt: () => 10, ready: false }
+    const player = {
+      kind: 'buggy', spawnSlot: 0, colors: s.colors, wingsOpen: false, teleport,
+      body: { setRotation: vi.fn(), setLinvel: vi.fn(), setAngvel: vi.fn() },
+      postPhysics: vi.fn(), input: { special: false }, setColors: vi.fn(), getState: () => s,
+    }
+    const session = new ResumeSession({
+      game: { input: { state: { special: false } } }, player, terrain, room: 'lobby', saved: s,
+      network, storage: { setItem: (_k: string, v: string) => writes.push(v) }, toast,
+    } as any)
+    try {
+      expect(session.restoreOnEntry(true)).toBe(false)
+      session.retire()
+      expect(session.canRestore()).toBe(false)
+      terrain.ready = true
+      network.connected = true
+      expect(session.restoreOnEntry(false)).toBe(false)
+      session.update(2)
+      expect(teleport).not.toHaveBeenCalled()
+      expect(toast).not.toHaveBeenCalled()
+      expect(writes).toHaveLength(1)
+    } finally { session.dispose() }
+  })
+
+  it('restores a saved pose submerged in liquid during an offline reload without re-restoring on reconnect', () => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const s = { ...saved(), p: [10, 12, 20] }
+    const teleport = vi.fn(), rotation = vi.fn(), linear = vi.fn(), toast = vi.fn()
+    const network = { connected: false, isHost: false, setProfile: vi.fn() }
+    const terrain = { size: 100, heightAt: () => 5, liquidHeightAt: () => 25, ready: true }
+    const player = {
+      kind: 'buggy', spawnSlot: 0, colors: s.colors, wingsOpen: false, teleport,
+      body: { setRotation: rotation, setLinvel: linear, setAngvel: vi.fn() },
+      postPhysics: vi.fn(), input: { special: false }, setColors: vi.fn(), getState: () => s,
+    }
+    const session = new ResumeSession({
+      game: { input: { state: { special: false } } }, player, terrain, room: 'lobby', saved: s,
+      network, storage: { setItem: vi.fn() }, toast,
+    } as any)
+    try {
+      expect(session.restoreOnEntry(false)).toBe(false)
+      expect(session.restoreOnEntry(true)).toBe(true)
+      expect(teleport).toHaveBeenCalledTimes(1)
+      expect(teleport.mock.calls[0][0].toArray()).toEqual([10, 12, 20])
+      network.connected = true
+      session.update(0.1)
+      expect(teleport).toHaveBeenCalledTimes(1)
+      expect(toast).toHaveBeenCalledOnce()
+    } finally { session.dispose() }
+  })
+
 })

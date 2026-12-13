@@ -157,6 +157,20 @@ it('waits for the room to finish choosing a spot before revealing a deliberate r
   expect(ready).toHaveBeenCalledOnce()
 })
 
+it('retires saved pose and marks leftWorld on ejection so returning spawns fresh', () => {
+  const { shell } = flight()
+  const onLeaveWorld = vi.fn(), ascent = vi.fn(async () => {}), showRoomNotice = vi.fn(), close = vi.fn()
+  Object.assign(shell, {
+    started: true, leftWorld: false, onLeaveWorld, ascent, showRoomNotice,
+    playerPanel: { close },
+  })
+  Shell.prototype.ejected.call(shell, 'Host', 'none', null)
+  expect(shell.leftWorld).toBe(true)
+  expect(onLeaveWorld).toHaveBeenCalledOnce()
+  expect(ascent).toHaveBeenCalledOnce()
+  expect(showRoomNotice).toHaveBeenCalledWith('You were ejected from this world by Host. You can go back in any time.', [])
+})
+
 it('holds audio across a direct join without changing when terrain preparation begins', async () => {
   const { shell } = flight()
   let holds = 0

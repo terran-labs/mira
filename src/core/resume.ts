@@ -144,19 +144,23 @@ export class ResumeSession implements System {
     const saved = o.saved
     return !this.settled && resumesHere(saved, this.currentRoom(), o.player.kind) && safeResumePosition(saved, o.terrain)
   }
-  /** The covered entry and game loop share the same once-only restore. */
-  restoreOnEntry(): boolean {
+  private snapshotInitialWorld(): void {
     const o = this.options
-    if (this.settled) return this.restored
-    if ((o.network && !o.network.connected) || o.terrain.ready === false) return false
-    const restore = this.canRestore()
-    this.settled = true
     // Keep preview choices applied before listeners saw the room or link.
     if (!o.network || o.network.isHost) for (const { def, value } of params.all()) {
       if (def.scope === 'world' && def.betaDefault !== undefined && (value !== def.default || def.id in this.world)) {
         this.world[def.id] = value
       }
     }
+  }
+  /** The covered entry and game loop share the same once-only restore. */
+  restoreOnEntry(offline = false): boolean {
+    const o = this.options
+    if (this.settled) return this.restored
+    if ((!offline && o.network && !o.network.connected) || o.terrain.ready === false) return false
+    const restore = this.canRestore()
+    this.settled = true
+    this.snapshotInitialWorld()
     const s = o.saved
     if (s && restore) {
       o.player.teleport(new Vector3(...s.p))
@@ -176,6 +180,13 @@ export class ResumeSession implements System {
       this.restored = true
     }
     return this.restored
+  }
+  /** Abandon any pending pose restore once arrival has committed to a fresh spawn. */
+  retire(): void {
+    if (this.settled) return
+    this.settled = true
+    this.restored = false
+    this.snapshotInitialWorld()
   }
   update(dt: number): void {
     if (!this.settled) {
