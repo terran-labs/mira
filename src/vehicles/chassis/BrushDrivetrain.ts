@@ -91,6 +91,78 @@ export function torqueSplit(total: number, front: readonly boolean[], bias: numb
   return out
 }
 
+/** Continuous seconds with zero wheels grounded (ECU contact confirmation) before airborne gyro spools (#570). */
+export const AIR_GYRO_GRACE = 0.18
+/** Seconds over which the unloaded drivetrain spools from 0 to full gyro torque after grace (#570). */
+export const AIR_GYRO_SPOOL = 0.3
+/** Seconds over which the unloaded drivetrain spool decays when throttle/brake are released in midair (#570). */
+export const AIR_GYRO_DECAY = 0.25
+/** Alias retained for callers referencing the spin-up ramp duration (#570). */
+export const AIR_GYRO_RAMP = AIR_GYRO_SPOOL
+
+export interface AirGyroState {
+  /** Continuous seconds with zero wheels grounded (resets immediately on any wheel contact). */
+  airTime: number
+  /** Normalized unloaded drivetrain spin-up state, 0 to 1 (resets immediately on any wheel contact). */
+  spool: number
+}
+
+export function createAirGyroState(): AirGyroState {
+  return { airTime: 0, spool: 0 }
+}
+
+export function resetAirGyroState(state: AirGyroState): void {
+  state.airTime = 0
+  state.spool = 0
+}
+
+/**
+ * Smooth 0..1 engagement envelope for airborne wheel gyro from continuous `airTime` (seconds with
+ * zero wheels grounded). Stays strictly 0 across transient bump and crest unloading so full-throttle
+ * bumps never pop nose-up wheelies, then ramps smoothly over `AIR_GYRO_SPOOL` on real jumps (#570).
+ */
+export function airGyroWeight(airTime: number, grace = AIR_GYRO_GRACE, ramp = AIR_GYRO_SPOOL): number {
+  if (!Number.isFinite(airTime) || airTime <= grace) return 0
+  if (!(ramp > 0)) return 1
+  const t = Math.min(1, (airTime - grace) / ramp)
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * Advance the shared traction-control ECU and unloaded drivetrain spin-up envelope for one step (#570).
+ * Strict `grounded === 0` contract: if `airborne` is false (even one wheel touching ground), both
+ * `airTime` and `spool` reset to 0 immediately. Once continuous airtime clears `AIR_GYRO_GRACE`,
+ * active pitch demand spools the unloaded drivetrain smoothly over `AIR_GYRO_SPOOL` (and coasts
+ * down over `AIR_GYRO_DECAY` when released). Returns the smooth 0..1 drivetrain spool weight.
+ */
+export function stepAirGyroState(
+  state: AirGyroState,
+  airborne: boolean,
+  dt: number,
+  commanding: boolean,
+  grace = AIR_GYRO_GRACE,
+  spoolTime = AIR_GYRO_SPOOL,
+  decayTime = AIR_GYRO_DECAY,
+): number {
+  if (!airborne || !(dt > 0) || !Number.isFinite(dt)) {
+    state.airTime = 0
+    state.spool = 0
+    return 0
+  }
+  state.airTime += dt
+  if (state.airTime <= grace) {
+    state.spool = 0
+    return 0
+  }
+  if (commanding) {
+    state.spool = spoolTime > 0 ? Math.min(1, state.spool + dt / spoolTime) : 1
+  } else {
+    state.spool = decayTime > 0 ? Math.max(0, state.spool - dt / decayTime) : 0
+  }
+  const s = state.spool
+  return s * s * (3 - 2 * s)
+}
+
 export interface AirGyroInput {
   /** Throttle, -1 to 1 (reverse counts as the brake). */
   throttle: number
@@ -100,6 +172,15 @@ export interface AirGyroInput {
   steerRate: number
   /** The front wheels' spin rate, rad/s (forward positive). */
   wheelSpin: number
+  /** Optional front steer angle, rad (positive left), for sustained mid-air 4WS roll control. */
+  steerAngle?: number
+  /** Optional continuous airborne time, seconds (0 on ground). Gates output via airGyroWeight. */
+  airTime?: number
+  /** Optional drivetrain spin-up charge, 0 to 1, from stepAirGyroState (progressive torque envelope). */
+  spool?: number
+  /** Optional current body pitch and roll angular rates (rad/s) for soft rate ceiling (`maxRate`). */
+  pitchRate?: number
+  rollRate?: number
 }
 export interface AirGyroOut {
   /** Angular accelerations in the body's frame, rad/s^2: about +X (nose up), +Y (left) and +Z (roll left). */
@@ -109,21 +190,60 @@ export interface AirGyroOut {
 }
 
 /**
- * The body's angular acceleration from its wheels while airborne (#513). `strength` is the pitch
- * a full throttle gives, rad/s^2 (0 off). The brake pitches the nose down as hard. Steering
- * spinning wheels precesses the body into a roll, up to half `strength`, in the direction that
- * leans it into the turn being steered. Everything is smooth in its inputs, so a tap is a nudge.
+ * The body's angular acceleration from its wheels while airborne (#513, #570). `strength` is the
+ * pitch a full throttle gives, rad/s^2 (0 off). The brake pitches the nose down as hard. Steering
+ * spinning wheels rolls the body into the turn: via steer-rate precession by default, or sustained
+ * 4WS steer-angle authority when `steerAngle` and `rollStrength` are supplied. When `airTime` and
+ * `spool` are provided from `stepAirGyroState`, output stays 0 through `AIR_GYRO_GRACE` and builds
+ * progressively along the smooth drivetrain spin-up envelope instead of snapping on frame 1.
  */
-export function airborneGyro(input: AirGyroInput, strength: number, out: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }): AirGyroOut {
+export function airborneGyro(
+  input: AirGyroInput,
+  strength: number,
+  out: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 },
+  rollStrength?: number,
+  maxRate?: number,
+): AirGyroOut {
   out.pitch = 0; out.yaw = 0; out.roll = 0
-  if (!(strength > 0)) return out
+  const airWeight = input.airTime !== undefined ? airGyroWeight(input.airTime) : 1
+  const pitchGain = Number.isFinite(strength) && strength > 0 ? strength : 0
+  const rollGain = rollStrength !== undefined ? (Number.isFinite(rollStrength) && rollStrength > 0 ? rollStrength : 0) : 0
+  if (airWeight <= 0 || (pitchGain <= 0 && rollGain <= 0)) return out
+  const hasSpool = input.spool !== undefined
+  const spoolRaw = hasSpool && Number.isFinite(input.spool) ? Math.max(0, Math.min(1, input.spool!)) : 0
+  const spoolSmooth = spoolRaw * spoolRaw * (3 - 2 * spoolRaw)
+  const pitchWeight = hasSpool ? spoolSmooth : airWeight
+  const cap = maxRate !== undefined && Number.isFinite(maxRate) && maxRate > 0 ? maxRate : Infinity
   const t = Math.max(-1, Math.min(1, Number.isFinite(input.throttle) ? input.throttle : 0))
   // Spinning the wheels up turns the body the other way: forward throttle lifts the nose. The
   // brake stops wheels that were spinning forward, which drops the nose; reverse does the same.
-  out.pitch = input.brakes ? -strength : t * strength
-  // Precession: steering a spinning wheel tips the body. Saturates smoothly with tanh.
-  const spin = Number.isFinite(input.wheelSpin) ? input.wheelSpin : 0, rate = Number.isFinite(input.steerRate) ? input.steerRate : 0
-  out.roll = 0.5 * strength * Math.tanh(rate * Math.tanh(spin / 20) / 2)
+  if (pitchGain > 0 && pitchWeight > 0) {
+    const rawPitch = (input.brakes ? -pitchGain : t * pitchGain) * pitchWeight
+    if (Math.abs(rawPitch) > 1e-6) {
+      const pr = Number.isFinite(input.pitchRate) ? input.pitchRate! : 0
+      const taper = Number.isFinite(cap) && pr * rawPitch > 0 ? Math.max(0, 1 - Math.abs(pr) / cap) : 1
+      out.pitch = rawPitch * taper
+    }
+  }
+  const spin = Number.isFinite(input.wheelSpin) ? input.wheelSpin : 0
+  if (input.steerAngle !== undefined && rollGain > 0) {
+    const angle = Number.isFinite(input.steerAngle) ? input.steerAngle : 0
+    // Roll precession couples smoothly to wheel spin and drivetrain spool across the airborne ramp.
+    const spinLevel = Math.min(1.5, Math.abs(spin) / 35 + 0.5 * spoolSmooth)
+    if (Math.abs(angle) > 1e-4 && spinLevel > 1e-4) {
+      const spinFactor = Math.min(1.25, 0.35 + 0.65 * spinLevel)
+      const rawRoll = Math.sin(angle) * Math.SQRT2 * rollGain * spinFactor * airWeight
+      const rr = Number.isFinite(input.rollRate) ? input.rollRate! : 0
+      const taper = Number.isFinite(cap) && rr * rawRoll > 0 ? Math.max(0, 1 - Math.abs(rr) / cap) : 1
+      out.roll = rawRoll * taper
+    }
+  } else if (pitchGain > 0) {
+    // Precession: steering a spinning wheel tips the body, coupled smoothly to wheel spin and spool.
+    const rate = Number.isFinite(input.steerRate) ? input.steerRate : 0
+    const spinSign = spin !== 0 ? Math.sign(spin) : (t !== 0 ? Math.sign(t) : 1)
+    const effectiveSpin = spin + spinSign * spoolSmooth * 15
+    out.roll = 0.5 * pitchGain * Math.tanh(rate * Math.tanh(effectiveSpin / 20) / 2) * airWeight
+  }
   return out
 }
 

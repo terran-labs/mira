@@ -20,6 +20,7 @@ import { drawPlayerVehicleWarm } from './PlayerVehicleWarm'
 import { Hovercraft } from './Hovercraft'
 import { hoverSubMode } from '../../shared/previewParams'
 import { MiraBuggy } from './MiraBuggy'
+import { Cyber } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { seabedFloor } from './effects/Materialize'
 
@@ -231,7 +232,7 @@ export function createVehicleSwapper(
         warmStats.current = key
         const vehicle = ensureParkedVehicle(kind, config)
         if (!vehicle) continue
-        if (vehicle instanceof MiraBuggy) {
+        if (vehicle instanceof MiraBuggy || vehicle instanceof Cyber) {
           const body = vehicle.waitForCoveredBody()
           if (!(await (warm.wait ? warm.wait(body) : body))) continue
         } else if (vehicle instanceof Omega) {
@@ -355,6 +356,7 @@ export function createVehicleSwapper(
       // must also have a pipeline for Minimal's direct-to-canvas target.
       const player = slot.current
       if (player instanceof MiraBuggy) player.drawCoveredMotorSparks(draw)
+      else if (player instanceof Cyber) player.drawCoveredParts(draw)
       else if (player instanceof Hovercraft) player.drawCoveredSub(draw)
       else draw()
     },

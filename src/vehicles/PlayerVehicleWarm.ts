@@ -3,6 +3,7 @@ import type { CoveredWarm, Game } from '../core/Game'
 import { Jet } from './Jet'
 import { Hovercraft } from './Hovercraft'
 import { MiraBuggy } from './MiraBuggy'
+import { Cyber } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
 import { drawCoveredShowroom } from './skins/showroom'
@@ -21,6 +22,7 @@ export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehi
       vehicle.drawCoveredSub(() => drawCoveredShowroom(vehicle.object, game.scene, game.camera, draw))
     }
     else if (vehicle instanceof MiraBuggy) vehicle.drawCoveredMotorSparks(() => vehicle.drawCoveredWings(parked, () => vehicle.drawCoveredParts(draw)))
+    else if (vehicle instanceof Cyber) vehicle.drawCoveredParts(() => drawCoveredShowroom(vehicle.object, game.scene, game.camera, draw))
     else if (vehicle instanceof Omega) vehicle.drawCoveredGear(() => drawCoveredShowroom(vehicle.object, game.scene, game.camera, draw))
     else if (vehicle instanceof Rey) vehicle.drawCoveredParts(() => drawCoveredShowroom(vehicle.object, game.scene, game.camera, draw))
     else draw()
