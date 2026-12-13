@@ -360,6 +360,7 @@ export class Volcanics implements System {
   private readonly newStill = this.newRiver
   /** The height field under every water surface, rebuilt with the terrain. */
   private bed: WaterBed | null = null
+  private bedSource: { data: TerrainData; heights: Float32Array } | null = null
   private builtGravity = worldGravity.value
   /** Quality level the clipmap and the lake, pool and river meshes were built for. */
   private bodyLevel = -1
@@ -509,20 +510,16 @@ export class Volcanics implements System {
     return this.sampler.data.settings.kind === KIND_VOLCANIC
   }
 
-  /** Throw away and rebuild everything for the terrain data the sampler now holds. */
-  rebuild(): void {
-    this.clear()
-    const data: TerrainData = this.sampler.data
-    const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
+  private groundFor(data: TerrainData, qualityOnly: boolean): WaterBed {
+    // Heights are immutable between explicit rebuilds. Staged regeneration can replace
+    // the sampler's data before it reaches the water rebuild.
+    const source = this.bedSource
+    if (qualityOnly && this.bed && this.minGroundGrid && source?.data === data && source.heights === data.heights &&
+        this.bed.size === data.size && this.bed.texture.image.width === data.resolution - 1 &&
+        seaSettled() && Object.is(this.bed.reference, seaLevel())) return this.bed
 
-    this.builtGravity = worldGravity.value
-    this.builtRiverSpeed = waterRiverMaxSpeed.value
-    const palette = paletteFor(data.settings.look)
-    this.fallMaterial.color.set(palette.seaShallow)
-    this.bed?.texture.dispose()
-    this.builtSea = seaLevel()
-    this.bed = buildBedTexture(data, this.builtSea)
-    // Build conservative 64x64 cell-minimum height grid so clipmap rings wholly buried under land skip draws.
+    const bed = buildBedTexture(data, seaLevel())
+    // Conservative cell minima let clipmap rings wholly buried under land skip draws.
     const nCells = this.minGroundCells
     const grid = this.minGroundGrid ?? (this.minGroundGrid = new Float32Array(nCells * nCells))
     grid.fill(Infinity)
@@ -548,6 +545,27 @@ export class Volcanics implements System {
         grid[row + gx] = minH
       }
     }
+    this.bed?.texture.dispose()
+    this.bedSource = { data, heights }
+    return bed
+  }
+
+  /** Explicit rebuilds always replace the ground, even if the sampler is unchanged. */
+  rebuild(): void {
+    this.rebuildSurfaces(false)
+  }
+
+  private rebuildSurfaces(qualityOnly: boolean): void {
+    this.clear()
+    const data: TerrainData = this.sampler.data
+    const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
+
+    this.builtGravity = worldGravity.value
+    this.builtRiverSpeed = waterRiverMaxSpeed.value
+    const palette = paletteFor(data.settings.look)
+    this.fallMaterial.color.set(palette.seaShallow)
+    this.bed = this.groundFor(data, qualityOnly)
+    this.builtSea = this.bed.reference
     for (const w of [this.newSea, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
     this.ambient.setBed(this.bed)
     // Every surface shows the shared field for its body (liquidWaves.ts): what floats and what is
@@ -937,7 +955,8 @@ export class Volcanics implements System {
     // Gravity, river speed and a settled sea level are baked into the rivers and pools; the
     // clipmap's layout follows the quality level.
     if (worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
-      (!Object.is(level, this.builtSea) && seaSettled()) || Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuild()
+      (!Object.is(level, this.builtSea) && seaSettled())) this.rebuild()
+    else if (Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuildSurfaces(true)
   }
 
   prepareWorldDraw(): void {
@@ -1114,6 +1133,8 @@ export class Volcanics implements System {
     this.geyser.dispose()
     this.fallMaterial.dispose()
     this.bed?.texture.dispose()
+    this.bed = null
+    this.bedSource = null
     this.emitters.dispose()
     this.ambient.dispose()
     this.banks.dispose()
