@@ -28,6 +28,24 @@ export const SURF_GROUP_OMEGA_RATIO = 1 / 6
 export const SURF_SHOAL_MIN = 3.0
 export const SURF_SHOAL_MAX = 7.5
 export const SURF_SHOAL_INV_SPAN = 1 / (SURF_SHOAL_MAX - SURF_SHOAL_MIN)
+/**
+ * Clipmap cell-step fade for 50 m wavelength surf breaks (#599).
+ * At cellStep <= 8 m, a 50 m primary wave spans >= 6.25 vertices (>= 3.125 for the 25 m 2nd
+ * harmonic), keeping outer-bay breakers cleanly sculpted out to 256 m on Desktop Medium..Ultra
+ * and 128 m on Mobile High before smoothly fading out ahead of the 16 m outer ring Nyquist limit.
+ */
+export const SURF_CELL_FADE_MIN = 8.5
+export const SURF_CELL_FADE_MAX = 13.5
+/** Fragment-level surf normal, wall-tint, and crest-foam fade distance (metres from camera). */
+export const SURF_VIS_FADE_MIN = 220
+export const SURF_VIS_FADE_MAX = 380
+/** Minimum settled sea-level shift (metres) that triggers surf-break re-placement (matches world.lavaAltitude step 0.5). */
+export const SURF_SEA_RESYNC_STEP = 0.5
+
+/** True when a settled sea-level change warrants re-placing surf breaks against updated bathymetry. */
+export function shouldResyncSurfBreaks(settled: boolean, sea: number, prevSea: number): boolean {
+  return settled && Number.isFinite(sea) && Math.abs(sea - prevSea) >= SURF_SEA_RESYNC_STEP
+}
 
 const TAU = Math.PI * 2
 const TWO_ALPHA = SURF_HARMONIC_ALPHA
@@ -485,7 +503,7 @@ export function evalSurfVertexHeight(
     if (r2 >= 1) continue
 
     const lenU = Math.min(1, Math.max(0, (b.wavelength - c3) * invCell2))
-    const cellKeep = lenU * lenU * (3 - 2 * lenU) * (1 - smoothstepJS(2.0, 5.5, safeCell))
+    const cellKeep = lenU * lenU * (3 - 2 * lenU) * (1 - smoothstepJS(SURF_CELL_FADE_MIN, SURF_CELL_FADE_MAX, safeCell))
     if (!(cellKeep > 0)) continue
 
     const tMask = 1 - r2

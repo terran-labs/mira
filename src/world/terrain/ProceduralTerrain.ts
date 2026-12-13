@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { params, worldSeed } from '../../../shared/params'
-import { seaLevel, seaLevelSpeed, snapSeaLevel } from '../seaLevel'
+import { seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { longFrames } from '../../core/longFrames'
 import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
@@ -46,7 +46,7 @@ import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
 import { seaWaves, setWaterClock } from '../water/seaWaves'
 import { configureLiquidWaves, liquidWaveOffset, liquidWaveSlope, liquidWaveSpeed, type LiquidBody } from '../water/liquidWaves'
-import { getActiveSurfBreaks, placeSurfBreaks, setActiveSurfBreaks, surfBreaksActive, type SurfBreak } from '../../../shared/water/surfBreaks'
+import { ARCHIPELAGO_LOOK, getActiveSurfBreaks, placeSurfBreaks, setActiveSurfBreaks, shouldResyncSurfBreaks, surfBreaksActive, type SurfBreak } from '../../../shared/water/surfBreaks'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { type TerrainData, generateTerrain } from './generate'
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
@@ -258,6 +258,7 @@ export class ProceduralTerrain implements Terrain {
         this.look.setSea(seaLevel())
         // Both materials use the same rolling road texture.
         this.clip?.look.setSea(seaLevel())
+        this.maybeResyncSurfBreaks()
         if (!this.skyMesh || this.skyMesh.parent !== game.scene) {
           this.skyMesh = null
           for (const o of game.scene.children) {
@@ -985,16 +986,28 @@ export class ProceduralTerrain implements Terrain {
   }
 
   surfBreaks(): readonly SurfBreak[] {
+    this.maybeResyncSurfBreaks()
     if (!surfBreaksActive(waterSeaFrozen.value, (worldSeaKind.value as number) === 0)) return EMPTY_SURF_BREAKS
     return this.activeSurfBreaks
   }
 
+  private maybeResyncSurfBreaks(): void {
+    if (this.data.settings.look !== ARCHIPELAGO_LOOK || this.data.settings.dry > 0) return
+    if (shouldResyncSurfBreaks(seaSettled(), seaLevel(), this.surfBreaksSea)) {
+      this.syncSurfBreaks(this.data)
+    }
+  }
+
   private syncSurfBreaks(data: TerrainData): void {
-    this.activeSurfBreaks = placeSurfBreaks(data, 0)
+    const rawSea = seaLevel()
+    const sea = Number.isFinite(rawSea) ? rawSea : 0
+    this.surfBreaksSea = sea
+    this.activeSurfBreaks = placeSurfBreaks(data, sea)
     setActiveSurfBreaks(this.activeSurfBreaks, data.size)
   }
 
   private activeSurfBreaks: SurfBreak[] = []
+  private surfBreaksSea = 0
   private readonly liquidSlopeScratch = { sx: 0, sz: 0 }
   private restSurface = 0
   private restGround = 0

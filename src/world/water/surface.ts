@@ -27,7 +27,10 @@ import {
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
 import { worldGravity } from '../../../shared/params'
-import { MAX_SURF_BREAKS, SURF_GROUP_K_RATIO, SURF_HARMONIC_ALPHA, SURF_HARMONIC_R, packSurfUniformFrame } from '../../../shared/water/surfBreaks'
+import {
+  MAX_SURF_BREAKS, SURF_CELL_FADE_MAX, SURF_CELL_FADE_MIN, SURF_GROUP_K_RATIO, SURF_HARMONIC_ALPHA,
+  SURF_HARMONIC_R, SURF_VIS_FADE_MAX, SURF_VIS_FADE_MIN, packSurfUniformFrame,
+} from '../../../shared/water/surfBreaks'
 import {
   CHOP, WARP, chop, chopPhase0, chopPhase1, chopWeight0, chopWeight1, currentSeaDetailSnapshot, detailHeight, detailOn,
   gustBandsAt, patchAtWind, patchiness, seaFoamPhase, seaNoiseTime, seaSeedOffset, seaWindDir, seaWindStrength, visual,
@@ -949,7 +952,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
                   const uEnv = float(0.5).add(float(0.5).mul(sin(sDir.z.mul(SURF_GROUP_K_RATIO).mul(along).add(sPhase.y))))
                   const sEnv = float(0.4).add(float(0.6).mul(uEnv.mul(uEnv)))
                   const wv = sin(theta).sub(sin(theta.mul(2).add(SURF_HARMONIC_ALPHA)).mul(SURF_HARMONIC_R))
-                  const surfCellFade = float(1).sub(smoothstep(2.0, 5.5, cellStep))
+                  const surfCellFade = float(1).sub(smoothstep(SURF_CELL_FADE_MIN, SURF_CELL_FADE_MAX, cellStep))
                   surfLift.addAssign(sPhase.z.mul(hermite(sDir.w, c3, invCell2)).mul(surfCellFade).mul(mask).mul(sEnv).mul(wv))
                 })
               })
@@ -1178,7 +1181,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
     const out = vec4(0, 0, 0, 0).toVar()
     If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
       const sShoal = smoothstep(0, 1, depth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
-      const surfVisFade = float(1).sub(smoothstep(75, 165, dist)).toVar()
+      const surfVisFade = float(1).sub(smoothstep(SURF_VIS_FADE_MIN, SURF_VIS_FADE_MAX, dist)).toVar()
       If(sShoal.greaterThan(0.0001).and(surfVisFade.greaterThan(0.001)), () => {
         const invTile = surfWorld.y, tile = surfWorld.x
         const sX = float(0).toVar(), sZ = float(0).toVar(), sC = float(0).toVar(), sF = float(0).toVar()
