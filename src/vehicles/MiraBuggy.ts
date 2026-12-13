@@ -1276,7 +1276,7 @@ export class MiraBuggy extends Vehicle {
     if (this.landedThisStep) this.landingImpact = Math.max(0, -lv.y)
 
     if (nextGen && !this.shouldWingsBeOpen && !this.isInverted) this.aero(dt, mass, myVelocity, grounded, vl.x, yawRate, smoothed.x, pos, crabbing ? 0 : handbrakeEase)
-    const gyroAirborne = grounded === 0 && !this.areWingsOpen && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
+    const gyroAirborne = grounded === 0 && !this.creep && !this.areWingsOpen && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
     const gyroCommand = this.brakes || this.handbrake || Math.abs(smoothed.y) > THROTTLE_DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
     if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
@@ -1715,21 +1715,22 @@ export class MiraBuggy extends Vehicle {
     // The fin and the stability damper exist to catch slides; the handbrake eases them (buggy.handbrakeEase).
     const fin = buggyFin.value * handbrakeEase
     if (this.chassis === BUGGY_CHASSIS) {
+      const finZ = FIN_Z * (this.hubZ / WHEEL_POS.z)
       if (fin > 0 && speed > 1 && (grounded > 0 || buggyFinAir.value)) {
         BUGGY_FIN_TUNE.finCoeff = FIN; BUGGY_FIN_TUNE.yawStability = 0
         BUGGY_FIN_TUNE.aeroMax = AERO_SPEED_MAX; BUGGY_FIN_TUNE.assistFrom = ASSIST_SPEED_MIN; BUGGY_FIN_TUNE.assistTo = ASSIST_SPEED_FULL
         BUGGY_FIN_STATE.sideSpeed = side; BUGGY_FIN_STATE.yawRate = yawRate; BUGGY_FIN_STATE.speed = speed
-        BUGGY_FIN_STATE.finZ = FIN_Z; BUGGY_FIN_STATE.steer = absSteer; BUGGY_FIN_STATE.strength = fin
+        BUGGY_FIN_STATE.finZ = finZ; BUGGY_FIN_STATE.steer = absSteer; BUGGY_FIN_STATE.strength = fin
         BUGGY_FIN_STATE.mass = mass; BUGGY_FIN_STATE.yawInertia = 1
         const fOut = finStability(BUGGY_FIN_STATE, BUGGY_FIN_TUNE, BUGGY_FIN_OUT)
         const right = this.v2.set(ub.r00 * fOut.side, ub.r10 * fOut.side, ub.r20 * fOut.side)
-        ub.addForceAtPosition(right, this.v1.set(pos.x + ub.r02 * FIN_Z, pos.y + ub.r12 * FIN_Z, pos.z + ub.r22 * FIN_Z))
+        ub.addForceAtPosition(right, this.v1.set(pos.x + ub.r02 * finZ, pos.y + ub.r12 * finZ, pos.z + ub.r22 * finZ))
       }
       if (grounded >= 2 && speed > ASSIST_SPEED_MIN && absSteer < 1 && buggyStability.value > 0 && handbrakeEase > 0) {
         BUGGY_FIN_TUNE.finCoeff = 0; BUGGY_FIN_TUNE.yawStability = buggyStability.value
         BUGGY_FIN_TUNE.aeroMax = AERO_SPEED_MAX; BUGGY_FIN_TUNE.assistFrom = ASSIST_SPEED_MIN; BUGGY_FIN_TUNE.assistTo = ASSIST_SPEED_FULL
         BUGGY_FIN_STATE.sideSpeed = side; BUGGY_FIN_STATE.yawRate = yawRate; BUGGY_FIN_STATE.speed = speed
-        BUGGY_FIN_STATE.finZ = FIN_Z; BUGGY_FIN_STATE.steer = absSteer; BUGGY_FIN_STATE.strength = handbrakeEase
+        BUGGY_FIN_STATE.finZ = finZ; BUGGY_FIN_STATE.steer = absSteer; BUGGY_FIN_STATE.strength = handbrakeEase
         BUGGY_FIN_STATE.mass = mass; BUGGY_FIN_STATE.yawInertia = 1
         const yOut = finStability(BUGGY_FIN_STATE, BUGGY_FIN_TUNE, BUGGY_FIN_OUT)
         if (yOut.yawTorque !== 0) {

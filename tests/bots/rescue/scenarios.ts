@@ -97,8 +97,10 @@ export function trial(scenario: Scenario, seed: number, limit = 60, selfTry = 4,
   if (scenario === 'notch') {
     params.set('buggy.fin', 0)
     params.set('buggy.roofGrip', 0.6)
-    // A trench 3.2 m deep and 3.2 m wide across the z axis, steep walls.
-    height = (x, z) => -3.2 * Math.max(0, 1 - Math.abs(z) / 1.6) ** 0.6 * Math.min(1, Math.max(0, (14 - Math.abs(x)) / 3))
+    // A trench 3.35 m deep and 3.2 m wide across the z axis, steep walls.
+    // Deepened slightly from 3.2 m after #570 silenced tick-1 bump-gyro kicks during brief wheel
+    // unloads, which otherwise let the buggy back out of the shallower 3.2 m notch on its own.
+    height = (x, z) => -3.35 * Math.max(0, 1 - Math.abs(z) / 1.6) ** 0.6 * Math.min(1, Math.max(0, (14 - Math.abs(x)) / 3))
     stuckAt = new Vector3(0, 0.5, -0.4); stuckHeading = 0; kind = 'wedged'
     pull = { x: 0, z: 1 } // back out the way it came in (it drove in from +z, heading -z)
   } else if (scenario === 'flipped') {
