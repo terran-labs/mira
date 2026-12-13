@@ -10,6 +10,7 @@
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { Cyber } from '../../src/vehicles/cyber/Cyber'
 import { Jet } from '../../src/vehicles/Jet'
 import { Hovercraft } from '../../src/vehicles/Hovercraft'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -135,7 +136,7 @@ export function entry(kind: Kind, basin: Basin, speed: number, seconds = 40): Ru
   advance(run, 0.5)
   run.trace.length = 0
   v.body.setLinvel({ x: 0, y: 0, z: -speed }, true)
-  if (v instanceof MiraBuggy) v.motorSpeed = speed
+  if (v instanceof MiraBuggy || v instanceof Cyber) v.motorSpeed = speed
   throttle(v, kind)
   // Stop on dry land beyond either shore: a hard bank can turn it round.
   let wet = false

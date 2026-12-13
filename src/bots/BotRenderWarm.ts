@@ -8,6 +8,7 @@ import { canonicalVehicleKind, createVehicle, isVehicleAvailable, VEHICLE_KINDS,
 import { Jet } from '../vehicles/Jet'
 import { Hovercraft } from '../vehicles/Hovercraft'
 import { MiraBuggy } from '../vehicles/MiraBuggy'
+import { Cyber } from '../vehicles/cyber/Cyber'
 import { Omega } from '../vehicles/omega/Omega'
 import { Vehicle, vehicleDetail } from '../vehicles/Vehicle'
 import { DETAIL_HYSTERESIS, detailDistances } from '../vehicles/skins/mergeStatic'
@@ -206,7 +207,7 @@ export class BotRenderWarm {
           this.reserve.set(kind, vehicle)
         }
         try {
-          if (vehicle instanceof MiraBuggy && !vehicle.bodyReady) {
+          if ((vehicle instanceof MiraBuggy || vehicle instanceof Cyber) && !vehicle.bodyReady) {
             const body = vehicle.waitForCoveredBody()
             const ready = await (warm.wait ? warm.wait(body) : body)
             if (!current()) break
@@ -300,6 +301,7 @@ export class BotRenderWarm {
         else if (vehicle instanceof Omega) vehicle.drawCoveredGear(record)
         else drawCoveredShowroom(vehicle.object, this.game.scene, camera, () => {
           if (look === near && vehicle instanceof MiraBuggy) vehicle.drawCoveredStandIn(() => vehicle.drawCoveredMotorSparks(draw))
+          else if (look === near && vehicle instanceof Cyber) vehicle.drawCoveredParts(draw)
           else draw()
         })
       } else if (vehicle instanceof Hovercraft) vehicle.drawCoveredSub(draw)

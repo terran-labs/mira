@@ -11,10 +11,13 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_SUSPENSION, effectiveBumpY, equivalentDistance, fenderHubCap, nearestContact, springRates, suspensionLoad, tyreProbe,
 } from '../../src/vehicles/chassis/WheelSuspension'
-import { DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER, airborneGyro, rollAssist, brushForce, frictionCircle, motorForce, shoulderCatch, torqueSplit } from '../../src/vehicles/chassis/BrushDrivetrain'
+import {
+  AIR_GYRO_DECAY, AIR_GYRO_GRACE, AIR_GYRO_SPOOL, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER,
+  airGyroWeight, airborneGyro, createAirGyroState, rollAssist, brushForce, frictionCircle, motorForce, shoulderCatch, stepAirGyroState, torqueSplit,
+} from '../../src/vehicles/chassis/BrushDrivetrain'
 import { LEGACY_TURN_SHARE, gripAuthorityAt, steerRig, wheelYaw, type SteerLimits } from '../../src/vehicles/chassis/SteeringRig'
 import { DEFAULT_THRUSTERS, ThrusterPack } from '../../src/vehicles/chassis/ThrusterPack'
-import { finStability, finYawDecay, reliefArm } from '../../src/vehicles/chassis/ChassisStability'
+import { DEFAULT_MAGLEV_ATTITUDE, finStability, finYawDecay, maglevPadBias, maglevRollTorque, reliefArm } from '../../src/vehicles/chassis/ChassisStability'
 import { omegaFinCoeff, omegaSteerFloor, omegaTurnShare } from '../../shared/omegaParams'
 
 const RAD = Math.PI / 180
@@ -113,6 +116,73 @@ describe('BrushDrivetrain', () => {
     expect(airborneGyro({ throttle: 1, brakes: false, steerRate: 1, wheelSpin: 1 }, 0)).toEqual({ pitch: 0, yaw: 0, roll: 0 })
     const bad = airborneGyro({ throttle: NaN, brakes: false, steerRate: NaN, wheelSpin: Infinity }, 1.5)
     expect([bad.pitch, bad.roll, bad.yaw].every(Number.isFinite)).toBe(true)
+  })
+
+  it('airborneGyro ECU gate stays silent during brief bump unloading, spools progressively on real jumps, and resets immediately on contact (#570)', () => {
+    expect(airGyroWeight(0)).toBe(0)
+    expect(airGyroWeight(AIR_GYRO_GRACE)).toBe(0)
+    expect(airGyroWeight(AIR_GYRO_GRACE + AIR_GYRO_SPOOL * 0.5)).toBeGreaterThan(0)
+    expect(airGyroWeight(AIR_GYRO_GRACE + AIR_GYRO_SPOOL * 0.5)).toBeLessThan(1)
+    expect(airGyroWeight(AIR_GYRO_GRACE + AIR_GYRO_SPOOL)).toBe(1)
+    expect(airGyroWeight(NaN)).toBe(0)
+
+    // ECU + drivetrain spin-up envelope: strictly 0 during grace, gentle early build (no frame-1 snap),
+    // full spool after AIR_GYRO_SPOOL, smooth coast-down on release, and instant reset on any wheel contact.
+    const state = createAirGyroState()
+    const dt = 1 / 60
+    const graceSteps = Math.floor(AIR_GYRO_GRACE / dt)
+    for (let i = 0; i < graceSteps; i++) {
+      expect(stepAirGyroState(state, true, dt, true)).toBe(0)
+    }
+    expect(state.spool).toBe(0)
+
+    // First active tick after grace: torque eases in gently instead of snapping to full strength.
+    const firstActive = stepAirGyroState(state, true, dt, true)
+    expect(firstActive).toBeGreaterThan(0)
+    expect(firstActive).toBeLessThan(0.05)
+
+    // Continue spooling across AIR_GYRO_SPOOL: builds monotonically to 1.
+    let prev = firstActive
+    for (let i = 0; i < Math.ceil(AIR_GYRO_SPOOL / dt) + 2; i++) {
+      const w = stepAirGyroState(state, true, dt, true)
+      expect(w).toBeGreaterThanOrEqual(prev)
+      prev = w
+    }
+    expect(prev).toBeCloseTo(1, 6)
+
+    // Releasing throttle midair spools down smoothly over AIR_GYRO_DECAY.
+    const afterRelease = stepAirGyroState(state, true, dt * 4, false)
+    expect(afterRelease).toBeLessThan(1)
+    expect(afterRelease).toBeGreaterThan(0)
+    for (let i = 0; i < Math.ceil(AIR_GYRO_DECAY / dt) + 2; i++) stepAirGyroState(state, true, dt, false)
+    expect(state.spool).toBe(0)
+
+    // Any wheel contact (airborne = false) resets BOTH airTime and spool to 0 immediately.
+    stepAirGyroState(state, true, AIR_GYRO_SPOOL, true)
+    expect(state.airTime).toBeGreaterThan(AIR_GYRO_GRACE)
+    expect(state.spool).toBeGreaterThan(0)
+    expect(stepAirGyroState(state, false, dt, true)).toBe(0)
+    expect(state.airTime).toBe(0)
+    expect(state.spool).toBe(0)
+
+    // Within grace window: zero pitch/roll torque under full throttle and full steering.
+    const brief = airborneGyro({ throttle: 1, brakes: false, steerRate: 2, steerAngle: 0.7, wheelSpin: 50, airTime: AIR_GYRO_GRACE * 0.8, spool: 0 }, 4.8, undefined, 5.2, 4.2)
+    expect(brief).toEqual({ pitch: 0, yaw: 0, roll: 0 })
+
+    // Early spin-up vs full spool: pitch builds progressively, and stationary unspooled wheels produce zero roll.
+    const early = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: AIR_GYRO_GRACE + 0.04, spool: 0.15 }, 4.8, undefined, 5.2, 4.2)
+    const full = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: AIR_GYRO_GRACE + AIR_GYRO_SPOOL + 0.1, spool: 1 }, 4.8, undefined, 5.2, 4.2)
+    expect(early.pitch).toBeGreaterThan(0)
+    expect(early.pitch).toBeLessThan(full.pitch * 0.25)
+    expect(full.pitch).toBeGreaterThan(1)
+    expect(full.roll).toBeGreaterThan(1)
+
+    const stoppedWheels = airborneGyro({ throttle: 0, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 0, airTime: 1, spool: 0 }, 4.8, undefined, 5.2, 4.2)
+    expect(stoppedWheels.roll).toBe(0)
+
+    const capped = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: 1, spool: 1, pitchRate: 5, rollRate: 5 }, 4.8, undefined, 5.2, 4.2)
+    expect(capped.pitch).toBe(0)
+    expect(capped.roll).toBe(0)
   })
 })
 
@@ -266,5 +336,47 @@ describe('ChassisStability', () => {
     const below = reliefArm(1, -1, 0, 0, 1, 0, 0.78, { x: 0, y: 0, z: 0 })
     expect(below.y).toBeCloseTo(-0.22, 9)
     expect(reliefArm(1, 1, 0, 0, 1, 0, 0.78, { x: 0, y: 0, z: 0 }).y).toBe(1)
+  })
+
+  it('maglevPadBias shifts fore/aft and left/right repulsor bias with throttle, brakes, steering and strafe (#570)', () => {
+    const off = maglevPadBias({ throttle: 1, braking: 0, speedShare: 0, turnRoll: 1, strafeRight: 1, strafeFwd: 0, feel: 0 })
+    expect(off).toEqual({ pitchBias: 0, rollBias: 0, frontGlow: 0, leftGlow: 0 })
+
+    const launch = maglevPadBias({ throttle: 1, braking: 0, speedShare: 0, turnRoll: 0, strafeRight: 0, strafeFwd: 0, feel: 1 })
+    const cruise = maglevPadBias({ throttle: 1, braking: 0, speedShare: 1, turnRoll: 0, strafeRight: 0, strafeFwd: 0, feel: 1 })
+    const brake = maglevPadBias({ throttle: 0, braking: 1, speedShare: 0.3, turnRoll: 0, strafeRight: 0, strafeFwd: 0, feel: 1 })
+    expect(launch.pitchBias).toBeGreaterThan(cruise.pitchBias)
+    expect(cruise.pitchBias).toBeGreaterThan(0)
+    expect(brake.pitchBias).toBeLessThan(0)
+    expect(launch.frontGlow).toBeGreaterThan(0)
+    expect(brake.frontGlow).toBeLessThan(0)
+
+    const rightTurn = maglevPadBias({ throttle: 0, braking: 0, speedShare: 0.2, turnRoll: 1, strafeRight: 0, strafeFwd: 0, feel: 1 })
+    const leftTurn = maglevPadBias({ throttle: 0, braking: 0, speedShare: 0.2, turnRoll: -1, strafeRight: 0, strafeFwd: 0, feel: 1 })
+    const rightStrafe = maglevPadBias({ throttle: 0, braking: 0, speedShare: 0, turnRoll: 0, strafeRight: 1, strafeFwd: 0, feel: 1 })
+    expect(rightTurn.rollBias).toBeGreaterThan(0)
+    expect(leftTurn.rollBias).toBeCloseTo(-rightTurn.rollBias, 9)
+    expect(rightStrafe.rollBias).toBeGreaterThan(0)
+    expect(rightStrafe.leftGlow).toBeGreaterThan(0)
+  })
+
+  it('maglevRollTorque banks into turns and strafe, enforces progressive soft-stop, scales with gravity, and stays finite (#570)', () => {
+    const base = {
+      turnRoll: 1, turnEnabled: 1, strafeRight: 0, lateralGripForce: 80, strafeForce: 0,
+      bankRad: 0, rollRate: 0, rollInertia: 7.5, authority: 1, gravityScale: 1, driveScale: 1, feel: 1,
+    }
+    const rightT = maglevRollTorque(base)
+    const strafeT = maglevRollTorque({ ...base, turnRoll: 0, turnEnabled: 0, lateralGripForce: 0, strafeRight: 1, strafeForce: 90 })
+    const moonT = maglevRollTorque({ ...base, gravityScale: 1.62 / 9.81, driveScale: 1 })
+    const pastStopT = maglevRollTorque({ ...base, bankRad: DEFAULT_MAGLEV_ATTITUDE.maxBankRad + 0.08, rollRate: 0.5 })
+    expect(rightT).toBeGreaterThan(0)
+    expect(strafeT).toBeGreaterThan(0)
+    expect(moonT).toBeGreaterThan(0)
+    expect(moonT).toBeLessThan(rightT * 0.25)
+    // Past maxBankRad, soft-stop opposes further outward roll.
+    expect(pastStopT).toBeLessThan(0)
+    for (const v of [NaN, Infinity, -Infinity]) {
+      expect(Number.isFinite(maglevRollTorque({ ...base, turnRoll: v, bankRad: v, rollRate: v }))).toBe(true)
+    }
   })
 })
