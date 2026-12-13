@@ -32,4 +32,10 @@ export async function warmAlternateTreads(kinds: readonly string[], yieldFrame: 
     }
     await yieldFrame('Warming Omega tyres')
   }
+  if (kinds.includes('cyber') || kinds.includes('omega')) {
+    // Shared industrial track pod belt (issue 639): warmed once for both Cyber Tracks and Omega Tracks.
+    const { stockTrackPod } = await import('./tracks/stockTrackPod')
+    warmTyres(stockTrackPod(), mesh => mesh.name === 'Track_Belt')
+    await yieldFrame('Warming track pods')
+  }
 }

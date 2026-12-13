@@ -1,18 +1,19 @@
 /**
- * Every drawn tyre stands on the ground it is drawn on (issue 592). The bug this catches: a
- * vehicle's tyres drawn sunk into a slope or floating above it (the Cyber's front pair stood
- * 50 mm clear of a launch ramp on v26.12.1104, because nothing seated its drawn wheels).
+ * Every drawn tyre and track pod stands on the ground it is drawn on (issues 592, 639). The bug
+ * this catches: a vehicle's tyres or track pods drawn sunk into a slope or floating above it (the
+ * Cyber's front pair stood 50 mm clear of a launch ramp on v26.12.1104, and tracked builds were
+ * previously exempted from drawn seating).
  *
- * Every registered kind and configuration is read from the registry, so a new wheeled vehicle is
- * held here without anyone listing it. Each build says whether it seats drawn tyres
- * (Vehicle.seatsDrawnTyres). Every build that reports wheels to the liquid effects
- * (Vehicle.getWaterWheels) and draws tyres must seat them; track pods are not seated yet.
+ * Every registered kind and configuration is read from the registry, so a new wheeled or tracked
+ * vehicle is held here without anyone listing it. Each build says whether it seats its drawn
+ * running gear (Vehicle.seatsDrawnTyres). Every build that reports wheels to the liquid effects
+ * (Vehicle.getWaterWheels) and draws tyres or track belts must seat them.
  *
  * Each build is parked, brakes held, on a plane tilted in grade and roll, at two steer angles and
- * after rolling to a second spin phase. Then it is drawn as the game draws it (update, then
- * prepareWorldDraw), and the lowest drawn tyre vertex under each grounded wheel must lie on the
- * plane to within a millimetre. Headless, the Cyber draws its generated stand-in tyres, not the
- * stock model the browser loads; the browser measurement on the issue covers that.
+ * after rolling to a second spin/belt phase. Then it is drawn as the game draws it (update, then
+ * prepareWorldDraw), and the lowest drawn tyre or track vertex under each grounded corner must lie
+ * on the plane to within a millimetre. Mounted shared industrial track pods (stockTrackPod) are
+ * also parked and verified directly for both Omega Tracks and Cyber Tracks.
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -27,9 +28,14 @@ import { harness } from './harness'
 import { treadPoints, treadReach, treadStats } from '../../src/vehicles/skins/treadReach'
 import { warmAlternateTreads } from '../../src/vehicles/treadWarm'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
+import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
+import type { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
+import { Omega } from '../../src/vehicles/omega/Omega'
 import { OmegaWheels } from '../../src/vehicles/omega/omegaWheels'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
+import { stockTrackPod } from '../../src/vehicles/tracks/stockTrackPod'
+import { mountTrackPodCorner } from '../../src/vehicles/trackPod'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -56,20 +62,22 @@ function drawsSurface(root: THREE.Object3D, role: 'tyre' | 'track'): boolean {
   return found
 }
 
-/** The drawn tyre meshes at full detail: visible all the way up, with a tyre surface. */
-function drawnTyres(root: THREE.Object3D): THREE.Mesh[] {
+/** The drawn tyre or track belt meshes at full detail: visible all the way up. */
+function drawnContacts(root: THREE.Object3D): THREE.Mesh[] {
   const out: THREE.Mesh[] = []
-  root.traverseVisible(o => { if (o instanceof THREE.Mesh && isRole(o.material, o.name, 'tyre')) out.push(o) })
+  root.traverseVisible(o => {
+    if (o instanceof THREE.Mesh && (isRole(o.material, o.name, 'tyre') || isRole(o.material, o.name, 'track'))) out.push(o)
+  })
   return out
 }
 
-/** Lowest drawn tyre vertex over the plane, per wheel: each vertex goes to the nearest wheel hub. */
+/** Lowest drawn tyre or track vertex over the plane, per wheel/pod: each vertex goes to the nearest hub. */
 function clearances(v: Vehicle): number[] {
   v.object.updateMatrixWorld(true)
   const hubs = v.getWaterWheels().map(w => new THREE.Vector3(w.x, w.y, w.z).applyMatrix4(v.object.matrixWorld))
   const low = hubs.map(() => Infinity)
   const point = new THREE.Vector3(), instance = new THREE.Matrix4(), toWorld = new THREE.Matrix4()
-  for (const mesh of drawnTyres(v.object)) {
+  for (const mesh of drawnContacts(v.object)) {
     const position = mesh.geometry.attributes.position
     const count = mesh instanceof THREE.InstancedMesh ? mesh.count : 1
     for (let k = 0; k < count; k++) {
@@ -86,7 +94,12 @@ function clearances(v: Vehicle): number[] {
   return low
 }
 
-async function park(build: (typeof BUILDS)[number], steer: number, roll: number) {
+async function park(
+  build: (typeof BUILDS)[number],
+  steer: number,
+  roll: number,
+  mount?: (v: Seated) => Promise<void>,
+) {
   const h = harness(9.81, false)
   h.world.createCollider(RAPIER.ColliderDesc.cuboid(500, .5, 500).setTranslation(-UP.x * .5, -UP.y * .5, -UP.z * .5)
     .setRotation(TILT).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
@@ -94,6 +107,7 @@ async function park(build: (typeof BUILDS)[number], steer: number, roll: number)
   const v = createVehicle(h.game, h.terrain, build.kind, new THREE.Vector3(0, 1.6, 0), 0, build.config, true) as Seated
   // The skin is generated in code: ready on the next turn.
   await new Promise(resolve => setTimeout(resolve, 0))
+  if (mount) await mount(v)
   if (roll) { v.input.y = 1; h.step(v, roll) }
   v.input.y = 0
   v.input.x = steer
@@ -104,21 +118,62 @@ async function park(build: (typeof BUILDS)[number], steer: number, roll: number)
   return v
 }
 
-describe('drawn tyres stand on the drawn ground (issue 592)', () => {
+describe('drawn tyres and track pods stand on the drawn ground (issues 592, 639)', () => {
   it.each(BUILDS)('$name', async build => {
     const probe = await park(build, 0, 0)
     if (!probe.getWaterWheels().length) return
-    // A build that draws tyres and no track pods must seat them, so seating that quietly switched
-    // itself off on a tyred build fails here rather than going unmeasured.
-    const tyred = drawsSurface(probe.object, 'tyre') && !drawsSurface(probe.object, 'track')
-    if (!probe.seatsDrawnTyres()) return expect(tyred, `${build.name} draws tyres it does not seat`).toBe(false)
-    expect(drawnTyres(probe.object).length, `${build.name} seats tyres it does not draw`).toBeGreaterThan(0)
+    // Every build that draws tyres or track belts must seat them, so seating that quietly switched
+    // itself off on a wheeled or tracked build fails here rather than going unmeasured.
+    const groundedSurface = drawsSurface(probe.object, 'tyre') || drawsSurface(probe.object, 'track')
+    if (!probe.seatsDrawnTyres()) return expect(groundedSurface, `${build.name} draws tyres or tracks it does not seat`).toBe(false)
+    expect(drawnContacts(probe.object).length, `${build.name} seats running gear it does not draw`).toBeGreaterThan(0)
     for (const [steer, roll] of [[0, 0], [1, 0], [0, 7]] as const) {
       const v = steer || roll ? await park(build, steer, roll) : probe
       const low = clearances(v)
       for (let i = 0; i < low.length; i++) {
-        expect(Number.isFinite(low[i]), `${build.name} wheel ${i} draws no tyre`).toBe(true)
+        expect(Number.isFinite(low[i]), `${build.name} wheel ${i} draws no tyre or belt`).toBe(true)
         expect(Math.abs(low[i]), `${build.name} wheel ${i}, steer ${steer}, rolled ${roll} steps: ${(low[i] * 1000).toFixed(1)} mm`).toBeLessThan(.001)
+      }
+    }
+  })
+
+  it('mounted shared track pods (stockTrackPod) seat within 1 mm on Omega Tracks and Cyber Tracks (issue 639)', async () => {
+    const pod = stockTrackPod()
+    const [omegaBase, omegaDelta] = await loadOmegaShape(2)
+    const [cyberBody] = await loadCyberShape(CYBER_CONFIG.tracks)
+    const nose = new THREE.Vector3(), hitch = new THREE.Vector3()
+
+    for (const entry of [
+      {
+        build: { kind: 'omega' as const, config: 2, name: 'omega Tracks (stockTrackPod)' },
+        mount: async (v: Seated) => { (v as Omega).mountSculpted(omegaBase, pod, omegaDelta) },
+      },
+      {
+        build: { kind: 'cyber' as const, config: CYBER_CONFIG.tracks, name: 'cyber Tracks (stockTrackPod)' },
+        mount: async (v: Seated) => { (v as unknown as { skin: CyberSkin }).skin.attachGlbAssets(cyberBody, pod) },
+      },
+    ]) {
+      for (const [steer, roll] of [[0, 0], [1, 0], [0, 7]] as const) {
+        const v = await park(entry.build, steer, roll, entry.mount)
+        expect(v.seatsDrawnTyres(), `${entry.build.name} must report seated`).toBe(true)
+        const waterWheels = v.getWaterWheels()
+        expect(waterWheels.length, `${entry.build.name} water wheels`).toBe(4)
+        for (const w of waterWheels) {
+          expect(Number.isFinite(w.x) && Number.isFinite(w.y) && Number.isFinite(w.z)).toBe(true)
+          expect(w.radius).toBeGreaterThan(0.2)
+          expect(w.width).toBeGreaterThan(0.1)
+        }
+        v.noseLocal(nose); v.towHitchLocal(hitch)
+        expect(Number.isFinite(nose.x) && Number.isFinite(nose.y) && Number.isFinite(nose.z)).toBe(true)
+        expect(Number.isFinite(hitch.x) && Number.isFinite(hitch.y) && Number.isFinite(hitch.z)).toBe(true)
+        expect(nose.z).toBeLessThan(0)
+        expect(hitch.z).toBeGreaterThan(0)
+
+        const low = clearances(v)
+        for (let i = 0; i < low.length; i++) {
+          expect(Number.isFinite(low[i]), `${entry.build.name} pod ${i} draws no belt`).toBe(true)
+          expect(Math.abs(low[i]), `${entry.build.name} pod ${i}, steer ${steer}, rolled ${roll}: ${(low[i] * 1000).toFixed(2)} mm`).toBeLessThan(.001)
+        }
       }
     }
   })
@@ -176,14 +231,21 @@ describe('a tyre reduced to its contact points reaches as far as the whole tyre 
       for (const mesh of gear.meshes) check(`omega ${build.id} ${mesh.name}`, mesh.geometry)
     }
   })
+
+  it('Shared industrial track pod belt (stockTrackPod, issue 639)', () => {
+    const pod = stockTrackPod()
+    const belt = pod.getObjectByName('Track_Belt') as THREE.Mesh
+    expect(belt?.isMesh).toBe(true)
+    check('stockTrackPod Track_Belt', belt.geometry)
+  })
 })
 
 /**
- * The loading cover finds every alternate build's tyre hull (treadWarm.ts). The bug this catches: a
- * Behemoth, Leviathan or 6x6 that works out its hull the first time it appears in play, a hitch the
- * owner's rule (a longer load beats any hitch in play) forbids.
+ * The loading cover finds every alternate build's tyre and track-belt hull (treadWarm.ts). The bug
+ * this catches: a Behemoth, Leviathan, 6x6 or Tracks build that works out its hull the first time
+ * it appears in play, a hitch the owner's rule (a longer load beats any hitch in play) forbids.
  */
-describe('the loading cover prepares every alternate build\'s tyres (issue 592)', () => {
+describe('the loading cover prepares every alternate build\'s tyres and track pods (issues 592, 639)', () => {
   it('mounting an alternate build in play finds no new hull to work out', async () => {
     await warmAlternateTreads(['cyber', 'omega'], async () => {})
     const before = treadStats.hulls
@@ -201,6 +263,14 @@ describe('the loading cover prepares every alternate build\'s tyres (issue 592)'
       const node = delta?.getObjectByName('omega-wheel') ?? base.getObjectByName('omega-wheel')
       new OmegaWheels(build.gear, build.wheels.length).adoptGlb(node!, build.width, () => new THREE.MeshStandardMaterial())
     }
+    const pod = stockTrackPod()
+    new OmegaWheels('tracks', 4).adoptTrackPodGlb(pod, () => new THREE.MeshStandardMaterial())
+    const owned: THREE.BufferGeometry[] = []
+    const cyberPod = mountTrackPodCorner({
+      podScene: pod, side: 1, targetRadius: 0.45, namePrefix: 'warm-check',
+      mapMaterial: () => new THREE.MeshStandardMaterial(), owned,
+    })
+    for (const belt of cyberPod.belts) treadPoints(belt.geometry)
     expect(treadStats.hulls - before).toBe(0)
   })
 })

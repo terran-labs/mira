@@ -175,8 +175,8 @@ export abstract class Vehicle implements System {
    */
   getWaterWheels(): readonly WaterWheel[] { return NO_WATER_WHEELS }
   /**
-   * True when this build seats its drawn tyres on the drawn ground before each draw (issue 592,
-   * prepareWorldDraw): wheels drawn as tyres, once its drawing is ready. Track pods are not seated yet.
+   * True when this build seats its drawn tyres or track pods on the drawn ground before each draw
+   * (issues 592, 639, prepareWorldDraw), once its drawing is ready.
    */
   seatsDrawnTyres(): boolean { return false }
   /**

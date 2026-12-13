@@ -20,7 +20,7 @@
  */
 import * as T from 'three/webgpu'
 import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
-import { treadPoints, treadReach } from '../skins/treadReach'
+import { meshToHubMatrix, treadPoints, treadReach } from '../skins/treadReach'
 import { Batch, craftMaterial, disposeCraft } from './craftKit'
 import { OMEGA, OMEGA_COLOURS } from './omegaBody'
 import type { OmegaRunningGear } from './omegaChassis'
@@ -164,16 +164,44 @@ export class OmegaWheels {
     if (this.seatsTyres) for (const mesh of this.meshes) treadPoints(mesh.geometry)
   }
 
-  /** True when this running gear is tyres, which the vehicle seats on the drawn ground (issue 592). Track pods are not. */
-  get seatsTyres(): boolean { return this.gear !== 'tracks' }
+  /** True when this running gear seats its drawn tyres or track pods on the drawn ground (issues 592, 639). */
+  get seatsTyres(): boolean { return true }
 
   /**
-   * How far wheel's drawn assembly reaches from its hub along `-normal` (the support plane's
-   * normal in the body's frame) at this steer, spin, size and width, read from the drawn
-   * geometry itself, as `set` would place it (issue 592). Null for track pods.
+   * How far wheel or track pod `index`'s drawn contact geometry reaches from its hub along
+   * `-normal` (the support plane's normal in the body's frame) at this steer, spin (rock angle for
+   * a pod), size, width and belt run, read from the drawn geometry itself, as `set` would place it
+   * (issues 592, 639).
    */
-  treadReach(normal: T.Vector3, x: number, steer: number, spin: number, size: number, width: number): number | null {
-    if (!this.seatsTyres) return null
+  treadReach(index: number, normal: T.Vector3, x: number, steer: number, spin: number, size: number, width: number, run = 0): number | null {
+    if (this.glbPods.length > 0) {
+      const pod = this.glbPods[index]
+      if (!pod || pod.belts.length === 0) return null
+      pod.root.rotation.y = steer
+      pod.scaleNode.scale.set(pod.baseWidthScale * width, pod.baseRadiusScale * size, pod.baseRadiusScale * size)
+      pod.rock.rotation.x = spin
+      let reach = -Infinity
+      for (const belt of pod.belts) {
+        if (meshToHubMatrix(belt, pod.root, this.matrix)) {
+          reach = Math.max(reach, treadReach(treadPoints(belt.geometry), normal, this.matrix))
+        }
+      }
+      return Number.isFinite(reach) ? reach : null
+    }
+    if (this.gear === 'tracks') {
+      const belt = this.meshes[0]
+      if (!belt) return null
+      this.euler.set(spin, steer, 0)
+      this.matrix.compose(this.place.set(0, 0, 0), this.turn.setFromEuler(this.euler), this.size.set(width, size, size))
+      const points = treadPoints(belt.geometry)
+      let reach = -Infinity
+      for (let k = 0; k < BELT_LINKS; k++) {
+        const at = beltAt(k * LINK - run / size, this.beltPlace)
+        this.link.compose(this.place.set(0, at.y, at.z), this.linkTurn.setFromAxisAngle(OmegaWheels.X, at.turn), OmegaWheels.ONE).premultiply(this.matrix)
+        reach = Math.max(reach, treadReach(points, normal, this.link))
+      }
+      return Number.isFinite(reach) ? reach : null
+    }
     if (this.mirrored && x > 0) this.euler.set(-spin, steer + Math.PI, 0)
     else this.euler.set(spin, steer, 0)
     this.matrix.compose(this.place.set(0, 0, 0), this.turn.setFromEuler(this.euler), this.size.set(width, size, size))
@@ -315,6 +343,7 @@ export class OmegaWheels {
       this.glbPods.push(pod)
       this.object.add(pod.root)
     }
+    for (const pod of this.glbPods) for (const belt of pod.belts) treadPoints(belt.geometry)
     for (let i = 0; i < this.count; i++) this.set(i, 0, 0, 0, 0, 0, 1, 1, 0)
   }
 
