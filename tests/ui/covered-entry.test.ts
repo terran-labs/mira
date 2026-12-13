@@ -870,3 +870,92 @@ it('skips unused shade=0 Low fleet warming during Medium+ cold entry while keepi
     params.set(vehicleShading.def.id, prevShade)
   }
 })
+
+it('dispatches WebGPU relief PostChain discovery ahead of small systems and distant fleet poses (LJF #151)', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const events: string[] = []
+  let preTargetSceneMask = -1
+  const scene = new Scene()
+  const nearMesh = new Mesh()
+  const farMesh = new Mesh()
+  scene.add(nearMesh, farMesh)
+  const backend = {
+    device: { queue: { onSubmittedWorkDone: async () => {} } },
+    createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+      promises?.push(Promise.resolve())
+    },
+    draw: vi.fn(),
+  }
+  const postChain = {
+    render: vi.fn(() => {
+      if (preTargetSceneMask === -1) preTargetSceneMask = nearMesh.layers.mask
+      events.push('world')
+      backend.createRenderPipeline({ object: nearMesh, scene, pipeline: {}, geometry: nearMesh.geometry }, null)
+    }),
+    coveredVariantKey: (preset: { level: number; shed?: boolean }) => `${preset.level}:${preset.shed ? 's' : 'f'}`,
+    warmCovered: async (warm: CoveredWarm, preset: { level: number; shed?: boolean }) => {
+      events.push(`post:${preset.level}:${preset.shed ? 's' : 'f'}`)
+      await warm.yieldFrame('Preparing post effects')
+      warm.draw()
+    },
+  }
+  const fleetSystem = {
+    warmInLobby: true,
+    async warmEntryFleet(warm: CoveredWarm) {
+      events.push('nearFleet')
+      warm.stage?.({ key: 'near:1', owner: nearMesh, expose: draw => draw('buggy', nearMesh, 'near:1') })
+    },
+    async warmCovered(warm: CoveredWarm) {
+      events.push('farFleet')
+      warm.stage?.({ key: 'far:1', owner: farMesh, expose: draw => draw('buggy', farMesh, 'far:1') })
+    },
+  }
+  const smallSystem = {
+    *precompileMeshes() {
+      events.push('hiddenWorldFx')
+    },
+    async warmCovered() {
+      events.push('smallSystem')
+    },
+  }
+  const game = Object.assign(Object.create(Game.prototype), {
+    systems: [fleetSystem, smallSystem],
+    scene,
+    backend: 'webgpu',
+    postChain,
+    confirmedVehicleLooks: () => new Set<string>(),
+    drawVehicleLook: vi.fn(() => true),
+    quality: {
+      governor: { level: 3, auto: true, levelPinned: false },
+      renderPreset: (level: number, _base?: boolean, shed?: boolean) => ({ level, shed: !!shed, value: () => 2 }),
+      markVehicleShadingWarmed: vi.fn(),
+    },
+    renderer: {
+      render: vi.fn(),
+      _nodes: { nodeFrame: { frameId: 0 } },
+      backend,
+    },
+  })
+  const run = game.precompile()
+  await vi.runAllTimersAsync()
+  await run
+
+  // Discovery order: shed/relief PostChain pre-dispatch (empty scene) -> primary world -> nearFleet -> hidden world FX -> lower relief PostChain -> smallSystem -> farFleet.
+  expect(preTargetSceneMask).toBe(0)
+  expect(nearMesh.layers.mask).toBe(1)
+  const idxPreShed = events.indexOf('post:3:s')
+  const idxWorld = events.indexOf('world')
+  const idxNear = events.indexOf('nearFleet')
+  const idxHiddenFx = events.indexOf('hiddenWorldFx')
+  const idxPostLower = events.indexOf('post:2:f')
+  const idxSmall = events.indexOf('smallSystem')
+  const idxFar = events.indexOf('farFleet')
+  expect(idxPreShed).toBe(0)
+  expect(idxWorld).toBeGreaterThan(idxPreShed)
+  expect(idxNear).toBeGreaterThan(idxWorld)
+  expect(idxHiddenFx).toBeGreaterThan(idxNear)
+  expect(idxPostLower).toBeGreaterThan(idxHiddenFx)
+  expect(idxSmall).toBeGreaterThan(idxPostLower)
+  expect(idxFar).toBeGreaterThan(idxSmall)
+})

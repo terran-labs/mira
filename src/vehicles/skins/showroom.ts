@@ -339,6 +339,15 @@ function programTier(tier: 1 | 2 | 3): 1 | 2 | 3 {
 }
 /** For tests: whether `mesh` draws its flakes and colour flip (1) or not (0), as its vehicle wears its tier now. */
 export function showroomFlakesOn(mesh: T.Object3D): number { return paintFor(mesh)?.look?.flakes ?? 1 }
+/** Read-only lookup of source standard materials bound to `mesh` by applyShowroom (used by RideVehicleLook lightweight fade). */
+export function showroomSourcesOf(object: T.Object3D): readonly Standard[] | undefined {
+  let paint = paintOf.get(object)
+  if (!paint) {
+    const geometry = (object as Partial<T.Mesh>).geometry
+    paint = geometry ? paintOfGeometry.get(geometry) : undefined
+  }
+  return paint?.sources
+}
 /** By mesh, not userData: Object3D.clone copies userData through JSON. */
 const paintOf = new WeakMap<T.Object3D, Paint>()
 /**
@@ -1137,6 +1146,29 @@ function canUseMergedPalette(sources: readonly Standard[], roles: readonly Surfa
   return true
 }
 
+const TYRE_PALETTE_SLOTS = 4
+/**
+ * Compact 4-slot tyre+rim palette: slot 0 is always 'tyre' (full procedural tyre bump shader),
+ * slots 1..3 hold optional non-tyre rim/chrome/frame surfaces. Unifies Buggy's merged [tyre, chrome]
+ * wheel and Omega's single-material 'tyre' wheel into ONE shared material and GPU pipeline (#151).
+ */
+function canUseTyrePalette(sources: readonly Standard[], roles: readonly SurfaceRole[], accent: T.Color | null): boolean {
+  if (sources.length === 0 || sources.length > TYRE_PALETTE_SLOTS) return false
+  if (roles[0] !== 'tyre') return false
+  for (let i = 0; i < sources.length; i++) {
+    const r = roles[i]
+    if (r === 'track' || r === 'canopy' || r === 'glass' || r === 'glow') return false
+    if (i > 0 && r === 'tyre') return false
+    if (r === 'paint' && sources[i].userData.accentMask === true && accent) return false
+    const m = sources[i]
+    if (m.transparent || m.flatShading) return false
+    const own = m instanceof T.MeshPhysicalMaterial || r === 'trim' || r === 'lamp'
+    const effCoat = own ? (m instanceof T.MeshPhysicalMaterial ? m.clearcoat : 0) : LOOK[r].coat
+    if (effCoat > 0 || isMetallicPaint(m, r)) return false
+  }
+  return true
+}
+
 /**
  * Build the material a mesh uses at a tier above 0. `sources` are the materials the mesh was
  * authored with: one, or several packed into a single draw by `mergeStatic`, selected per
@@ -1184,7 +1216,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     })
   }
   const useMergedPalette = merged && canUseMergedPalette(sources, roles, accent)
-  const hasScale = useMergedPalette || sources.some((s, i) => scaleCellOf(s, roles[i]) > 0)
+  const useTyrePalette = !useMergedPalette && merged && canUseTyrePalette(sources, roles, accent)
+  const hasScale = useMergedPalette || useTyrePalette || sources.some((s, i) => scaleCellOf(s, roles[i]) > 0)
   // Flakes and the colour flip are drawn on paint and accent only. A surface with neither (glass,
   // tyres, chrome) builds at tier 3 exactly the shader it builds at tier 2, without the flake code
   // it could never run: the same shader, so the same pixels to the bit, where code that is never
@@ -1264,6 +1297,58 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     roughness = cr.w.add(field.rough)
     heights.set('palette', height)
     scales.set('palette', { height, lit, fade: float(1), rough: field.rough })
+  } else if (useTyrePalette) {
+    // Fixed 4-slot mat4 tyre+rim palette: slot 0 runs the unified procedural tyre tread bump shader
+    // (tyreBumpScale = 1.0, Option A Hybrid #451), while slots 1..3 hold optional rim/chrome/frame
+    // materials with zero-cost scaleField gating so Buggy [tyre, chrome] and Omega [tyre] share ONE pipeline (#151).
+    material.userData.tyrePalette = true
+    const crMat = new T.Matrix4()
+    const emMat = new T.Matrix4()
+    const scMat = new T.Matrix4()
+    const fill = (object: T.Object3D | null | undefined) => {
+      const list = (object ? paintFor(object)?.sources : undefined) ?? sources
+      const meta = surfaceMetaFor(list, object?.name || meshName)
+      const count = Math.min(list.length, TYRE_PALETTE_SLOTS)
+      const cre = crMat.elements, eme = emMat.elements, sce = scMat.elements
+      for (let i = 0; i < count; i++) {
+        const s = list[i], md = meta[i], lk = md.look
+        const o = i << 2
+        cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b
+        cre[o + 3] = md.own ? s.roughness : lk.roughness
+        const ei = s.emissiveIntensity
+        eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei
+        eme[o + 3] = md.own ? s.metalness : lk.metalness
+        sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = 0
+      }
+      for (let i = count; i < TYRE_PALETTE_SLOTS; i++) {
+        const o = i << 2
+        cre[o] = 0; cre[o + 1] = 0; cre[o + 2] = 0; cre[o + 3] = .5
+        eme[o] = 0; eme[o + 1] = 0; eme[o + 2] = 0; eme[o + 3] = 0
+        sce[o] = 0; sce[o + 1] = 0; sce[o + 2] = 0; sce[o + 3] = 0
+      }
+    }
+    const crU = uniform(crMat).onObjectUpdate(({ object }) => { fill(object); return crMat })
+    const emU = uniform(emMat).onObjectUpdate(({ object }) => { fill(object); return emMat })
+    const scU = uniform(scMat).onObjectUpdate(() => scMat)
+    const w = vec4(
+      id!.equal(0).select(1, 0),
+      id!.equal(1).select(1, 0),
+      id!.equal(2).select(1, 0),
+      id!.equal(3).select(1, 0),
+    ).toVar()
+    const cr = crU.mul(w).toVar(), em = emU.mul(w).toVar(), sc = scU.mul(w).toVar()
+    color = cr.xyz
+    hasEmission = true
+    emission = em.xyz
+    metalness = em.w
+    const tyreH = tyreHeight(w.x)
+    const field = scaleField(sc.x, sc.y, sc.z, posFwSq!, null)
+    height = tyreH.mul(w.x).add(field.height)
+    lit = field.lit
+    roughness = cr.w.add(field.rough)
+    heights.set('tyre', tyreH)
+    heights.set('palette', field.height)
+    scales.set('palette', { height: field.height, lit, fade: float(1), rough: field.rough })
   } else {
   sources.forEach((source, i) => {
     const role = roles[i], look = LOOK[role]
@@ -1999,6 +2084,16 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
     ].join('|')
   }
+  if (merged && tier > 0 && canUseTyrePalette(sources, roles, accent)) {
+    for (let i = 0; i < sources.length; i++) { void sources[i].roughness; void sources[i].metalness }
+    const m = sources[0]
+    return [
+      tier, `tyre${TYRE_PALETTE_SLOTS}`, 's',
+      instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
+      decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
+      m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
+    ].join('|')
+  }
   const surfaces = sources.map((m, i) => {
     // A single glow or canopy surface (the hovercraft sets its glow's intensity from the throttle
     // every frame) is built without its emissive intensity: leave it out, or craft share only at
@@ -2143,7 +2238,17 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         // across both merged bodies (<= PALETTE_SLOTS) and unmerged plain parts so they share one
         // NodeBuilder build across the entire fleet.
         const packedSource = mergedSurfaces.get(e.source)
-        const singlePalette = !packedSource && tier > 0 && !stator && canUseSinglePalette(e.source, roleOf(e.source, e.mesh.name), e.mesh, own, accent, instanced)
+        const singleRole = !packedSource ? roleOf(e.source, e.mesh.name) : null
+        const singleTyre = Boolean(
+          !packedSource && tier > 0 && !stator && singleRole === 'tyre' && !instanced
+          && !(e.mesh as Partial<T.InstancedMesh>).instanceColor
+          && (!own || standardEmission.has(own))
+          && canUseTyrePalette([e.source], ['tyre'], accent)
+          && e.mesh.geometry?.getAttribute('position'),
+        )
+        const singlePalette = !packedSource && tier > 0 && !stator && (
+          canUseSinglePalette(e.source, singleRole!, e.mesh, own, accent, instanced) || singleTyre
+        )
         if (singlePalette) ensureZeroSurfaceId(e.mesh.geometry)
         const shared = instanced ? instancedCache : singlePalette ? paletteCache : cache
         const delegatedToSharedPalette = sharePlainPacked && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
@@ -2175,7 +2280,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
       if (owner) for (const { mesh, source } of entries) {
         const surfaces = mergedSurfaces.get(source) ?? [source]
         const drawn = mesh.material as T.Material
-        addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true || drawn.userData.mergedPalette === true, mesh)
+        addWetSurface(drawn, owner, surfaces.map(s => wetDarkening(roleOf(s, mesh.name), s.roughness)), mergedSurfaces.has(source) || drawn.userData.paletteDrawn === true || drawn.userData.mergedPalette === true || drawn.userData.tyrePalette === true, mesh)
       }
       // Last, over the decorated and wet graphs: each new showroom material, once (leanInNormalsPrePass).
       if (tier > 0) for (const { mesh } of entries) leanInNormalsPrePass(mesh.material as T.Material)

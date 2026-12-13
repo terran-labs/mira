@@ -246,7 +246,7 @@ export function createVehicleSwapper(
           await (warm.wait ? warm.wait(body) : body)
         }
         if (disposed) return
-        await warm.yieldFrame(`Warming ${kind}`)
+        if (!warm.stage) await warm.yieldFrame(`Warming ${kind}`)
         if (disposed) return
         try {
           const model = vehicle

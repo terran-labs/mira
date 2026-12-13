@@ -591,4 +591,96 @@ describe('ride vehicle visibility (issue 653)', () => {
       sharedMat.dispose()
     }
   })
+
+  it('uses lightweight shared ride-fade shaders and unified curved Line2NodeMaterial across vehicles (#151)', () => {
+    const pbrA = new MeshPhysicalNodeMaterial({ color: 0x336699, clearcoat: 1 })
+    const pbrB = new MeshStandardNodeMaterial({ color: 0x993333, roughness: 0.4 })
+    const pbrC = new MeshStandardNodeMaterial({ color: 0x228844, roughness: 0.6 })
+    const dsMat = new MeshStandardNodeMaterial({ color: 0xaa8822, side: DoubleSide })
+
+    const palGeoA = new BoxGeometry().toNonIndexed()
+    const palGeoB = new BoxGeometry().toNonIndexed()
+    palGeoA.setAttribute('surfaceId', new BufferAttribute(new Float32Array(palGeoA.attributes.position.count).fill(0), 1))
+    palGeoB.setAttribute('surfaceId', new BufferAttribute(new Float32Array(palGeoB.attributes.position.count).fill(1), 1))
+
+    const palMeshA = new Mesh(palGeoA, pbrA)
+    const palMeshB = new Mesh(palGeoB, pbrB)
+    const solidMeshA = new Mesh(new BoxGeometry(), pbrB)
+    const solidMeshB = new InstancedMesh(new BoxGeometry(), pbrC, 2)
+    const dsMesh = new Mesh(new BoxGeometry(), dsMat)
+    const root1 = new Group().add(palMeshA, palMeshB, solidMeshA, solidMeshB, dsMesh)
+
+    const palGeo2 = new BoxGeometry().toNonIndexed()
+    palGeo2.setAttribute('surfaceId', new BufferAttribute(new Float32Array(palGeo2.attributes.position.count).fill(0), 1))
+    const palMesh2 = new Mesh(palGeo2, pbrA)
+    const solidMesh2 = new Mesh(new BoxGeometry(), pbrC)
+    const root2 = new Group().add(palMesh2, solidMesh2)
+
+    const look1 = new RideVehicleLook()
+    const look2 = new RideVehicleLook()
+    look1.select({ object: root1, colors: { accent: 0x9bcaff, body: 0x112231 } })
+    look2.select({ object: root2, colors: { accent: 0xffaa44, body: 0x221111 } })
+    try {
+      look1.apply(60)
+      look2.apply(60)
+
+      // Palette meshes share one lightweight MeshBasicNodeMaterial; solid opaque meshes share another.
+      expect(palMeshA.material).toBeInstanceOf(MeshBasicNodeMaterial)
+      expect(palMeshA.material).toBe(palMeshB.material)
+      expect((palMeshA.material as Material).name).toBe('ride-fade-palette')
+      expect(solidMeshA.material).toBeInstanceOf(MeshBasicNodeMaterial)
+      expect(solidMeshA.material).toBe(solidMeshB.material)
+      expect((solidMeshA.material as Material).name).toBe('ride-fade-solid')
+      expect(dsMesh.material).toBeInstanceOf(MeshBasicNodeMaterial)
+      expect(dsMesh.material).not.toBe(solidMeshA.material)
+      expect((dsMesh.material as Material).side).toBe(DoubleSide)
+
+      // Wire/halo Line2NodeMaterial apply planet curve immediately so world-warmed and parked-warmed match.
+      const wires1 = root1.children.filter((o): o is LineSegments2 => o instanceof LineSegments2)
+      const wires2 = root2.children.filter((o): o is LineSegments2 => o instanceof LineSegments2)
+      expect(wires1).toHaveLength(2)
+      expect(wires2).toHaveLength(2)
+      for (const w of [...wires1, ...wires2]) {
+        expect((w.material as Material & { curved?: boolean }).curved).toBe(true)
+      }
+
+      // Separate RideVehicleLook instances emit byte-for-byte identical compact WGSL and valid GLSL.
+      const pal1Wgsl = buildStages(palMeshA, WGSLNodeBuilder)
+      const pal2Wgsl = buildStages(palMesh2, WGSLNodeBuilder)
+      const sol1Wgsl = buildStages(solidMeshA, WGSLNodeBuilder)
+      const sol2Wgsl = buildStages(solidMesh2, WGSLNodeBuilder)
+      const instWgsl = buildStages(solidMeshB, WGSLNodeBuilder)
+      expect(pal1Wgsl.vertex).toBe(pal2Wgsl.vertex)
+      expect(pal1Wgsl.fragment).toBe(pal2Wgsl.fragment)
+      expect(sol1Wgsl.vertex).toBe(sol2Wgsl.vertex)
+      expect(sol1Wgsl.fragment).toBe(sol2Wgsl.fragment)
+      expect(pal1Wgsl.fragment.length).toBeLessThan(12_000)
+      expect(sol1Wgsl.fragment.length).toBeLessThan(10_000)
+      for (const [label, st] of [['ride-fade-palette', pal1Wgsl], ['ride-fade-solid', sol1Wgsl], ['ride-fade-inst', instWgsl]] as const) {
+        expect(shaderScopeErrors(st.vertex, st.fragment, 'wgsl'), `${label} (wgsl)`).toEqual([])
+      }
+      for (const [label, m] of [['ride-fade-palette', palMeshA], ['ride-fade-solid', solidMeshA], ['ride-fade-inst', solidMeshB]] as const) {
+        const st = buildStages(m, GLSLNodeBuilder)
+        expect(shaderScopeErrors(st.vertex, st.fragment, 'glsl'), `${label} (glsl)`).toEqual([])
+      }
+
+      // Disposing look1 disposes each shared fade material exactly once and leaves originals untouched.
+      const palFade = palMeshA.material as Material
+      const solFade = solidMeshA.material as Material
+      let palDisposes = 0, solDisposes = 0, origDisposes = 0
+      palFade.addEventListener('dispose', () => { palDisposes++ })
+      solFade.addEventListener('dispose', () => { solDisposes++ })
+      pbrA.addEventListener('dispose', () => { origDisposes++ })
+      look1.dispose()
+      expect(palDisposes).toBe(1)
+      expect(solDisposes).toBe(1)
+      expect(origDisposes).toBe(0)
+    } finally {
+      look1.dispose()
+      look2.dispose()
+      palGeoA.dispose(); palGeoB.dispose(); palGeo2.dispose()
+      solidMeshA.geometry.dispose(); solidMeshB.geometry.dispose(); solidMesh2.geometry.dispose(); dsMesh.geometry.dispose()
+      pbrA.dispose(); pbrB.dispose(); pbrC.dispose(); dsMat.dispose()
+    }
+  })
 })

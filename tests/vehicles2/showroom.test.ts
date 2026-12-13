@@ -8,6 +8,7 @@ import {graphicsLevel,vehicleShading} from '../../src/core/quality'
 import {DETAIL_HYSTERESIS,detailDistances,detailLevel,mergeStatic,mergedSurfaces,paintFar,vehicleDetailNear} from '../../src/vehicles/skins/mergeStatic'
 import {presetCell,type QualityLevel} from '../../src/core/quality'
 import {TRACK_LUGS,showroomShare,showroomWarm,applyShowroom,drawCoveredShowroom,drawCoveredShowroomVariant,markReducedShowroomDetail,paintCanopy,paintCoatTexture,paintFlakes,paintGloss,paintScaleDepth,paintScaleSize,paintSeamWidth,paintSeams,roleOf,setRole,showroomFlakesOn,wrapTrackScroll} from '../../src/vehicles/skins/showroom'
+import {shaderScopeErrors} from '../lib/shaderScope'
 
 const box=()=>new T.BoxGeometry(1,1,1)
 const std=(name:string,color=0x336699)=>{const m=new T.MeshStandardMaterial({color});m.name=name;return m}
@@ -763,5 +764,66 @@ describe('showroom vehicle shading',()=>{
   const a=make(),b=make()
   expect(b.mesh.material).not.toBe(a.mesh.material)
   a.dispose();b.dispose()
+ })
+ it('unifies Buggy merged [tyre, chrome] and Omega single tyre InstancedMesh into one shared tyre4 pipeline (#151)',()=>{
+  params.set(vehicleShading.def.id,2)
+  // Buggy wheel: merged [tyre, chrome] InstancedMesh with surfaceId.
+  const buggyOwner=new T.Group(),buggyRoot=new T.Group()
+  buggyOwner.add(buggyRoot);buggyOwner.userData.vehicleHeat=createLiquidState()
+  const buggyTyre=setRole(std('Tyre',0x181a1f),'tyre')
+  const buggyChrome=setRole(std('Chrome',0xd0d6de),'chrome')
+  const buggySrc=new T.Group()
+  buggySrc.add(new T.Mesh(box(),buggyTyre),new T.Mesh(box(),buggyChrome))
+  mergeStatic(buggySrc,true)
+  const buggyMerged=buggySrc.children[0] as T.Mesh
+  const buggyWheels=new T.InstancedMesh(buggyMerged.geometry,buggyMerged.material,4)
+  buggyRoot.add(buggyWheels)
+  const disposeBuggy=applyShowroom(buggyRoot,lavaOnly)
+
+  // Omega wheel: single-material 'tyre' InstancedMesh without initial surfaceId.
+  const omegaOwner=new T.Group(),omegaRoot=new T.Group()
+  omegaOwner.add(omegaRoot);omegaOwner.userData.vehicleHeat=createLiquidState()
+  const omegaTyre=setRole(std('tyre',0x121212),'tyre')
+  const omegaWheels=new T.InstancedMesh(box(),omegaTyre,4)
+  omegaRoot.add(omegaWheels)
+  const disposeOmega=applyShowroom(omegaRoot,lavaOnly)
+
+  try{
+   expect((buggyWheels.material as T.Material).userData.tyrePalette).toBe(true)
+   expect(omegaWheels.material).toBe(buggyWheels.material)
+   expect(omegaWheels.geometry.hasAttribute('surfaceId')).toBe(true)
+   expect(buggyWheels.geometry.hasAttribute('surfaceId')).toBe(true)
+
+   // Each wheel reads its own per-object slot colours when drawn.
+   const buggyMats=drawnFor((buggyWheels.material as T.MeshStandardNodeMaterial).colorNode,buggyWheels).filter((v):v is T.Matrix4=>v instanceof T.Matrix4)
+   expect(new T.Color(buggyMats[0].elements[0],buggyMats[0].elements[1],buggyMats[0].elements[2]).getHex()).toBe(buggyTyre.color.getHex())
+   expect(new T.Color(buggyMats[0].elements[4],buggyMats[0].elements[5],buggyMats[0].elements[6]).getHex()).toBe(buggyChrome.color.getHex())
+   const omegaMats=drawnFor((omegaWheels.material as unknown as T.MeshStandardNodeMaterial).colorNode,omegaWheels).filter((v):v is T.Matrix4=>v instanceof T.Matrix4)
+   expect(new T.Color(omegaMats[0].elements[0],omegaMats[0].elements[1],omegaMats[0].elements[2]).getHex()).toBe(omegaTyre.color.getHex())
+
+   // Both compile byte-for-byte identical WGSL (f16 & f32) and GLSL with zero scope errors.
+   const build=(mesh:T.Mesh,Builder:typeof T.WGSLNodeBuilder|typeof T.GLSLNodeBuilder,f16:boolean)=>{
+    const renderer=new T.WebGPURenderer({canvas:{} as HTMLCanvasElement})
+    Object.assign(renderer,{_bindings:undefined})
+    renderer.hasFeature=(name:string)=>f16&&name==='shader-f16'
+    const sun=new T.DirectionalLight(),scene=new T.Scene().add(mesh,sun)
+    const b=new Builder(mesh,renderer) as unknown as {camera:T.Camera;scene:T.Scene;lightsNode:T.LightsNode;build():void;vertexShader:string;fragmentShader:string}
+    b.camera=new T.PerspectiveCamera();b.scene=scene;b.lightsNode=new T.LightsNode().setLights([sun])
+    b.build()
+    return {vertex:b.vertexShader,fragment:b.fragmentShader}
+   }
+   for(const [lang,Builder,f16] of [['wgsl',T.WGSLNodeBuilder,true],['wgsl',T.WGSLNodeBuilder,false],['glsl',T.GLSLNodeBuilder,false]] as const){
+    const bStage=build(buggyWheels,Builder,f16)
+    const oStage=build(omegaWheels,Builder,f16)
+    expect(shaderScopeErrors(bStage.vertex,bStage.fragment,lang),`buggy tyre4 (${lang} f16=${f16})`).toEqual([])
+    expect(shaderScopeErrors(oStage.vertex,oStage.fragment,lang),`omega tyre4 (${lang} f16=${f16})`).toEqual([])
+    expect(oStage.vertex).toBe(bStage.vertex)
+    expect(oStage.fragment).toBe(bStage.fragment)
+   }
+  }finally{
+   disposeOmega();disposeBuggy()
+   buggyWheels.geometry.dispose();omegaWheels.geometry.dispose()
+   buggyTyre.dispose();buggyChrome.dispose();omegaTyre.dispose()
+  }
  })
 })

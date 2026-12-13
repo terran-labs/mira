@@ -3,7 +3,7 @@
 Companion to `docs/ART-STYLE.md`: that guide says what a thing should look like, this one says
 what it may cost. Every agent adding or changing a mesh, material, effect or pass follows both.
 
-Last reviewed: 2026-12-04. How this document is kept true is in section 10.
+Last reviewed: 2026-12-13. How this document is kept true is in section 10.
 
 This document states only what has been measured, what the code enforces, and what the owner
 has decided. Each entry says which. Anything not yet settled is left out until it is. The
@@ -14,15 +14,20 @@ rules they point at.
 ## Reference devices, and what has not been measured
 
 - **Phone: Galaxy Z Fold8** (Snapdragon, Adreno 8xx, 120 Hz, 7.6 inch inner display), in
-  Chrome 158 and in the Mira app, at the clocks it sustains after a minute of play. Every phone
-  number in this document is from it (`docs/research/fold-frame-rate.md`, 3 to 4 December 2026).
+  Chrome 158 and in the Mira app, at the clocks it sustains after a minute of play. The Fold8
+  tables in sections 1 and 2 are from it (`docs/research/fold-frame-rate.md`, 3 to 4 December 2026).
+- **Phone: Pixel 11 Pro** (`grizzly`, Tensor G5 / PowerVR, 120 Hz), in `cc.mira.beta` WebView
+  and Android Chrome, measured across `v26.12.1300` through `v26.12.1304` (12 to 13 December 2026,
+  issues `#445`, `#408`, `#151`). Sustained High Auto: 59.3 fps with 0% sheds at 69.8% render scale
+  (`523x1170`); Open Ocean 57 to 68 fps, Underwater 64.1 fps, Volcanic 67 to 72 fps, Space Bases
+  68.3 fps. Cool cold entry `entryPrecompileMs` dropped below 5 s (4.84 s on `v26.12.1304` plus
+  the `#151` sub-5 s pack, 102 native WebGPU render pipelines before further particle and chimney
+  trimming).
 - **Desktop: not measured beyond noise.** The one desktop table (`tests/core/quality.md`, a
   shared and loaded Mac, 14 November 2026) found only the full resolution range above the
   spread between passes. A desktop claim needs a quiet machine and `tools/quality-frame-cost.mjs`
   or `tools/perf-baseline.mjs`.
 - **iPhone and WebKit: not measured.** Nothing here says what a frame costs there.
-- **A second Android device: not measured.** The thermal hold and drop statuses in section 3 are
-  this phone's.
 
 ## 1. What a frame has
 
@@ -449,6 +454,36 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   Cyber selection is gated to authenticated admins, with remote visibility in shared rooms.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
+- **PowerVR Tensor G5 mobile shader and culling rules (13 December 2026, `#445`, `#151`):**
+  - Mobile water uses a unified ~43 KB compile-time `f16` `MeshBasicNodeMaterial` tier
+    (`src/world/water/mobileSea.ts`) across `'sea'`, `'river'`, and `'still'` modes instead of
+    the ~126 KB desktop `MeshStandardNodeMaterial`. Keep existing `If(...)` CFG boundaries in
+    `src/world/water/surface.ts` intact so PowerVR LLVM does not hit a register-chunk occupancy
+    cliff (`tests/water/mobile-sea-tier.test.ts`).
+  - Underwater cameras keep frustum culling enabled, cap underwater draw distance to Beer-Lambert
+    extinction from `water.clarity`, halve mobile kelp full-detail reach, and disable mobile CSM
+    `receiveShadow` on swaying seabed flora, benthic reefs, and hydrothermal chimneys
+    (`SeabedLife.ts`, `BenthicReef.ts`, `thermalVents.ts`; held by `tests/world/seabed-life.test.ts`
+    and `tests/world/benthic.test.ts`).
+  - On 120 Hz Android displays, `FramePacer` uses integer vsync-divider pacing driven by rAF
+    timestamps (`src/core/Game.ts`), `MiraNative.thermalHeadroom` caches finite readings for 11 s
+    to stay clear of Android's 10 s OS rate limit (`src/core/thermal.ts`), and High Auto recovers
+    render sharpness once frame headroom returns (`src/core/quality.ts`).
+- **Zero-stall Auto downgrade latches (13 December 2026, `#408`):** WebGPU base post stays in
+  `LinearSRGBColorSpace` and single-sample (`samples: 0`), headlights stay attached once enabled
+  in a session (zeroing intensity when muted), and uncovered Auto drops preserve compiled CSM
+  cascade counts and already-warmed `gfx.vehicleShading` tiers (`PostChain.ts`, `Environment.ts`,
+  `quality.ts`, `vehicles/effects/index.ts`; WebGL 2 covered builds down to 25; held by
+  `tests/core/auto-drop-zero-stall.test.ts`).
+- **Cold-entry pipeline hygiene (13 December 2026, `#151`):** the playable fleet keeps zero
+  opaque `DoubleSide` showroom materials (closed `FrontSide` shells on `GeckoDriver` cape and
+  `NextJet` petals), uses lightweight shared `ride-depth` and `ride-fade-palette` shaders with a
+  single unified curved `Line2NodeMaterial` (`rideVisibility.ts`), unifies `tyre4`, pools additive
+  and unfogged `ParticleBatch` `SpriteNodeMaterial`s (`ParticleBatch.ts`, `sprites.ts`), gates
+  non-admin entry warming on `isVehicleSelectable`, warms the `preTarget` post graph on an empty
+  scene, and dispatches primary visible world then near fleet ahead of hidden secondary FX so Dawn
+  compiles the tail in parallel (`0` late Ride or swap pipelines, `< 5 s` cool `entryPrecompileMs`
+  on Pixel 11 Pro).
 
 ## 7. Bytes shipped and the first frame
 

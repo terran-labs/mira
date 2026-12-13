@@ -244,8 +244,8 @@ export class OmegaBody {
     // The cargo floor behind the cabin, where the roof panels are stowed, and the gate.
     b.box(paint, [OMEGA.width - 0.2, 0.5, 0.07], [0, belt - 0.2, rear - 0.04])
     b.box(paint, [OMEGA.width - 0.24, belt + 0.02 - sill, 0.06], [0, (belt + sill) / 2, cabinRear + 0.02])
-    // The spare: a full-size wheel on the gate.
-    this.wheel(b, tyre, steel, trim, 0, 0.12, rear + OMEGA.wheelWidth / 2 + 0.02, true)
+    // The spare: a full-size wheel on the gate (uses lodTyre so the static merged body stays on merged16|p, #151).
+    this.wheel(b, lodTyre, steel, trim, 0, 0.12, rear + OMEGA.wheelWidth / 2 + 0.02, true)
     // Tail lamps: an upright bar each side with a short return at its top and its foot.
     for (const side of [-1, 1]) {
       const x = side * (half - 0.2)
@@ -449,6 +449,9 @@ export class OmegaBody {
     const rearShiftZ = this.is6x6 ? OMEGA_6X6_REAR_SHIFT_Z : 0
     const gloss = this.glbMaterial('gloss')!
     const map = (name: string) => this.glbMaterial(name) ?? gloss
+    // Static tailgate spare tyre uses lodTyre so Omega's merged body reuses pooled merged16|p while
+    // rolling wheels keep full procedural tyre bump via glbMaterial('tyre') (#151).
+    const bodyMap = (name: string) => name === 'tyre' ? this.lodTyre : map(name)
     const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber])
     const shade = (root: T.Object3D, on: boolean) => root.traverse(o => {
       if (o instanceof T.Mesh) {
@@ -459,9 +462,9 @@ export class OmegaBody {
     })
 
     const body = stockDraws(baseScene, nodes.body, `body:${rearShiftZ}`, this.palette!, () => {
-      const parts = bakeGlbNode(nodes.body, map, 'omega-body')
-      if (nodes.sharedFront) parts.add(bakeGlbNode(nodes.sharedFront, map, 'omega-shared-front'))
-      if (nodes.sharedRear) parts.add(bakeGlbNode(nodes.sharedRear, map, 'omega-shared-rear', rearShiftZ))
+      const parts = bakeGlbNode(nodes.body, bodyMap, 'omega-body')
+      if (nodes.sharedFront) parts.add(bakeGlbNode(nodes.sharedFront, bodyMap, 'omega-shared-front'))
+      if (nodes.sharedRear) parts.add(bakeGlbNode(nodes.sharedRear, bodyMap, 'omega-shared-rear', rearShiftZ))
       shade(parts, true)
       mergeStatic(parts, true)
       return parts

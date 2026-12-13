@@ -200,7 +200,7 @@ export class BotRenderWarm {
         if (!current()) break
         let vehicle = this.reserve.get(kind)
         if (!vehicle) {
-          await warm.yieldFrame(`Bot ${kind} setup`)
+          if (!warm.stage) await warm.yieldFrame(`Bot ${kind} setup`)
           if (!current()) break
           vehicle = this.takeParked(kind) ?? createVehicle(this.game, this.terrain, kind, this.game.camera.position)
           vehicle.isLocal = false

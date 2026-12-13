@@ -169,11 +169,12 @@ export class Fireworks {
   private rebuild(): void {
     this.level = Math.max(0, Math.min(2, Number(graphicsLevel.value)))
     this.narrow = narrowScreen()
+    const octaves = this.level === 0 ? 1 : 2
     if (this.stars) {
       this.stars.resetCapacity(MAX_BURSTS * (PER_BURST[this.starLevel] + GLITTER[this.starLevel]))
       this.dayStars.resetCapacity(MAX_BURSTS * PER_BURST[this.starLevel])
-      this.flash.resetCapacity(MAX_BURSTS * 2)
-      this.smoke.resetCapacity(MAX_BURSTS * SMOKE[this.smokeLevel], this.level === 0 ? 1 : 2)
+      this.flash.resetCapacity(MAX_BURSTS * 2, octaves)
+      this.smoke.resetCapacity(MAX_BURSTS * SMOKE[this.smokeLevel], octaves)
       this.anyEnd = this.dayStarsEnd = this.smokeEnd = -Infinity
       this.glow.build(this.level)
       return
@@ -187,8 +188,8 @@ export class Fireworks {
     this.dayStars.maxLength.value = 14; this.dayStars.clock.value = this.clock
     this.game.scene.add(this.dayStars.mesh)
     // Fog off, as for the stars: a burst high and far would otherwise fade into the sky colour.
-    this.flash = new ParticleBatch(MAX_BURSTS * 2, flashSprite, true, 1, { fog: false })
-    this.smoke = new ParticleBatch(MAX_BURSTS * SMOKE[this.smokeLevel], dustSprite, false, this.level === 0 ? 1 : 2, { fog: false })
+    this.flash = new ParticleBatch(MAX_BURSTS * 2, flashSprite, true, octaves, { fog: false })
+    this.smoke = new ParticleBatch(MAX_BURSTS * SMOKE[this.smokeLevel], dustSprite, false, octaves, { fog: false })
     this.flash.clock.value = this.smoke.clock.value = this.clock
     this.game.scene.add(this.flash.mesh, this.smoke.mesh)
     this.glow.build(this.level)

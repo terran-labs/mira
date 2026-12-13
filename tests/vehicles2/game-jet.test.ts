@@ -279,6 +279,17 @@ describe('Mk2 moving parts and thrusters', () => {
     expect(batches.length).toBeGreaterThanOrEqual(3)
     // Every batch holds hull, trim or metal parts (never glow or glass), which receive shadows.
     expect(batches.filter(b => !b.receiveShadow).map(b => b.name)).toEqual([])
+    // Exhaust petals and collars use closed FrontSide shells on shared chrome: zero opaque DoubleSide materials (#151).
+    const opaqueDoubleSided: string[] = []
+    for (const root of [jet.near.object, jet.medium(0).object]) {
+      root.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+          if (!m.transparent && m.side === THREE.DoubleSide) opaqueDoubleSided.push(o.name || m.name)
+        }
+      })
+    }
+    expect(opaqueDoubleSided).toEqual([])
     jet.dispose()
   })
 

@@ -93,6 +93,76 @@ export interface PooledSpriteMeta {
   readonly param: number
 }
 
+/**
+ * Shared pooled additive sprite shader covering exhaust glow (0), materialize cloud (1),
+ * green/red plasma bursts (2/3), and gear/firework flashes (4). Because every ParticleBatch
+ * draw call has a dynamically uniform `kindNode`, all 5 additive batches compile into one
+ * WebGPU pipeline with zero warp divergence and identical per-pixel output (#151).
+ */
+function buildAdditiveFxSprite(kindNode: N): Sprite {
+  return (p, seed, age, octaves, _life, pLen) => {
+    const dist = (pLen ?? p.length()).toVar()
+    const out = Fn(() => {
+      const res = vec4(0, 0, 0, 0).toVar()
+      If(kindNode.greaterThan(3.5), () => {
+        // 4: gear/firework flash (zero fractal noise calls).
+        const core = float(0).toVar()
+        If(dist.lessThan(0.16), () => {
+          const ct = dist.mul(1 / 0.16).toVar()
+          core.assign(float(1).sub(ct.mul(ct).mul(float(3).sub(ct.mul(2)))))
+        })
+        const invR = float(1).sub(dist).toVar()
+        const halo = invR.mul(invR).mul(invR)
+        const bright = core.mul(2.5).add(1)
+        res.assign(vec4(bright, bright, bright, core.add(halo.mul(0.6)).clamp(0, 1)))
+      }).ElseIf(kindNode.lessThan(1.5), () => {
+        // 0: exhaust glow, 1: materialize cloud (both share diminish = 0.5 fractal call).
+        const isCloud = kindNode.greaterThan(0.5)
+        const freq = isCloud.select(float(1.6), float(1.8))
+        const shift = isCloud.select(float(17), float(29))
+        const rate = isCloud.select(float(1.4), float(2.2))
+        const n = fastFractal3(vec3(p.mul(freq).add(seed.mul(shift)), age.mul(rate)), octaves, 2, .5).toVar()
+        If(isCloud, () => {
+          const r = dist.add(n.mul(.25)).clamp(0, 1).toVar()
+          const bodyBase = float(1).sub(r).toVar(), body = bodyBase.mul(bodyBase)
+          const rgb = vec3(.55, .75, 1).toVar()
+          If(r.lessThan(0.5), () => {
+            const ct = float(0.5).sub(r).mul(2).toVar()
+            rgb.assign(mix(vec3(.55, .75, 1), vec3(1, 1, 1), ct.mul(ct).mul(float(3).sub(ct.mul(2)))))
+          })
+          res.assign(vec4(rgb, body.mul(n.mul(.5).add(.8).clamp(.3, 1.3)).mul(.45)))
+        }).Else(() => {
+          const r = dist.add(n.mul(.22)).clamp(0, 1).toVar()
+          const bodyBase = float(1).sub(r).toVar(), body = bodyBase.mul(bodyBase.sqrt())
+          const core = float(0).toVar()
+          If(r.lessThan(0.35), () => { core.assign(invHermite(r, 0, 1 / 0.35)) })
+          const rgb = mix(vec3(.42, .09, .85), vec3(1, .85, 1), core.mul(.6))
+          res.assign(vec4(rgb, body.mul(n.mul(.6).add(.9).clamp(.4, 1.3)).mul(.16)))
+        })
+      }).Else(() => {
+        // 2: green plasma, 3: red plasma.
+        const n = fastFractal3(vec3(p.mul(2.6).add(seed.mul(53)), age.mul(1.6)), octaves, 2, .55).toVar()
+        const pIn = dist.add(n.mul(.32)).toVar()
+        const rgb = vec3(0, 0, 0).toVar()
+        If(pIn.lessThan(0.92), () => {
+          const hBase = float(1).toVar()
+          If(pIn.greaterThan(0.05), () => { hBase.assign(invHermite(pIn, 0.05, 1 / 0.87)) })
+          const heat = hBase.mul(n.mul(.35).add(1)).toVar()
+          const main = heat.mul(1.7).clamp(0, 1), white = heat.mul(heat).mul(heat).mul(1.15).clamp(0, 1).toVar()
+          rgb.assign(kindNode.greaterThan(2.5).select(vec3(main, white, white.mul(.92)), vec3(white.mul(.95), main, white)))
+        })
+        res.assign(vec4(rgb, float(1)))
+      })
+      return res
+    })().toVar()
+    return { rgb: out.xyz, alpha: out.w }
+  }
+}
+
+export function additiveFxPoolMeta(param: number): PooledSpriteMeta {
+  return { key: 'additive-fx', makeBase: buildAdditiveFxSprite, param }
+}
+
 function buildPlasmaSprite(redness: N): Sprite {
   const tint = (main: N, white: N): N => redness.greaterThan(.5).select(vec3(main, white, white.mul(.92)), vec3(white.mul(.95), main, white))
   return (p, seed, age, octaves, _life, pLen) => {
@@ -134,10 +204,9 @@ function buildPlasmaSprite(redness: N): Sprite {
 }
 
 export function plasmaSprite(red: boolean): Sprite {
-  // Which channel carries the colour, as a value and not a literal, so the red and the green
-  // batches share one material and shader. A select, not a mix: it returns either side bit for bit.
+  // Pools with glow, materialize cloud, and impact/firework flash via per-object kind uniform (#151).
   const sprite = buildPlasmaSprite(uniform(red ? 1 : 0)) as Sprite & { pooledSprite?: PooledSpriteMeta }
-  sprite.pooledSprite = { key: 'plasma', makeBase: buildPlasmaSprite, param: red ? 1 : 0 }
+  sprite.pooledSprite = additiveFxPoolMeta(red ? 3 : 2)
   return sprite
 }
 
@@ -146,7 +215,7 @@ export function plasmaSprite(red: boolean): Sprite {
  * alpha never above about .1, now with a soft round body and a small hot core. Mean coverage
  * matches the old image's .028, so additive exhaust is no brighter overall than it was.
  */
-export const glowSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
+export const glowSprite: Sprite & { pooledSprite?: PooledSpriteMeta } = (p, seed, age, octaves, _life, pLen) => {
   if (pLen) {
     const out = Fn(() => {
       const n = fastFractal3(vec3(p.mul(1.8).add(seed.mul(29)), age.mul(2.2)), octaves, 2, .5).toVar()
@@ -176,6 +245,7 @@ export const glowSprite: Sprite = (p, seed, age, octaves, _life, pLen) => {
   })().toVar()
   return { rgb: out.xyz, alpha: out.w }
 }
+glowSprite.pooledSprite = additiveFxPoolMeta(0)
 
 /**
  * Tyre mark pattern across a ribbon quad. `u` runs across the mark, `v` along it (0 to 1 over

@@ -68,6 +68,8 @@ interface ParticleBatchState {
   readonly clock: { value: number }
   readonly opacity: { value: number }
   readonly spriteParam: number
+  /** Per-batch fog weight (1 fogged, 0 unfogged for high-altitude fireworks), read by Underwater fogNode (#151). */
+  readonly fogScale: number
   /** Vertex-stage motion constants: (lift, drag, drag > 0 ? 1/drag : 0, wander). */
   readonly motionA: T.Vector4
   /** Vertex-stage shape constants: (streak, aspect). */
@@ -75,7 +77,7 @@ interface ParticleBatchState {
 }
 
 const DEFAULT_PARTICLE_BATCH_STATE: ParticleBatchState = {
-  clock: { value: 0 }, opacity: { value: 1 }, spriteParam: 0,
+  clock: { value: 0 }, opacity: { value: 1 }, spriteParam: 0, fogScale: 1,
   motionA: new T.Vector4(0, 0, 0, 0), motionB: new T.Vector2(0, 1),
 }
 const spriteIds = new WeakMap<Sprite, number>()
@@ -98,7 +100,6 @@ function readBatchState(object: T.Object3D | null | undefined): ParticleBatchSta
 function buildPooledParticleMaterial(
   sprite: Sprite,
   additive: boolean,
-  fog: boolean,
   count: number,
   hasStreak: boolean,
   fire: boolean,
@@ -151,7 +152,13 @@ function buildPooledParticleMaterial(
     return v
   })().toVar() : null
   const m = new T.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: additive ? T.AdditiveBlending : T.NormalBlending })
-  m.fog = fire ? false : fog
+  // Non-fire batches always compile with scene fog enabled and gate haze per object via
+  // `userData.fogScaleNode` (read by Underwater's lightweight FX fogNode) so unfogged fireworks
+  // smoke/flash batches share the exact compiled pipeline with fogged dust/additive FX (#151).
+  m.fog = fire ? false : true
+  if (!fire) {
+    m.userData.fogScaleNode = uniform(1).onObjectUpdate(({ object }) => readBatchState(object).fogScale)
+  }
   // Vertex work only: see vertexStage.ts (the fragment stage builds a zero for the curve's unread copy).
   m.positionNode = vertexStageOnly(positionNode, vec3(0))
   // Evaluate waterHalfWeight only on live particle vertices (skipping 10 wave sines on dead
@@ -290,14 +297,15 @@ export class ParticleBatch {
     const {lift=0,drag=0,wander=0,streak=0,aspect=1,fire=false,fog=true}=motion
     this.lift=lift;this.drag=drag
     const meta = (sprite as Sprite & { pooledSprite?: PooledSpriteMeta }).pooledSprite
+    const effectiveFog = fire ? false : fog
     this.batchState = {
       clock: this.clock, opacity: this.opacity, spriteParam: meta?.param ?? 0,
+      fogScale: effectiveFog ? 1 : 0,
       motionA: new T.Vector4(lift, drag, drag > 0 ? 1 / drag : 0, wander),
       motionB: new T.Vector2(streak, aspect),
     }
-    const effectiveFog = fire ? false : fog
     const hasStreak = streak > 0
-    const baseKey = `${spriteId(sprite)}|${additive ? 1 : 0}|${effectiveFog ? 1 : 0}|${hasStreak ? 1 : 0}|${fire ? 1 : 0}`
+    const baseKey = `${spriteId(sprite)}|${additive ? 1 : 0}|${hasStreak ? 1 : 0}|${fire ? 1 : 0}`
     // One pooled material per (batch shape, noise octave count), so identical batches (e.g.
     // EffectWorld.dust + ImpactFx.debris, green + red plasma, embers + crustSparks) build one
     // shader and pipeline while each octave level keeps its own compiled pipeline across transitions.
@@ -309,7 +317,7 @@ export class ParticleBatch {
       const key = `${baseKey}|${count}`
       let entry = sharedParticleMaterials.get(key)
       if (!entry) {
-        entry = { material: buildPooledParticleMaterial(sprite, additive, effectiveFog, count, hasStreak, fire), refs: 0 }
+        entry = { material: buildPooledParticleMaterial(sprite, additive, count, hasStreak, fire), refs: 0 }
         sharedParticleMaterials.set(key, entry)
       }
       entry.refs++
