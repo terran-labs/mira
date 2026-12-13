@@ -694,11 +694,11 @@ fn waterRoughnessF16(
 `)
 
 export function createWaterSurface(mode: WaterMode): WaterSurface {
-  if (mode === 'sea' && resolvedQualityProfile() === 'mobile') {
-    return createMobileSeaSurface({
+  if (resolvedQualityProfile() === 'mobile') {
+    return createMobileSeaSurface(mode, {
       hermite, invHermite, waterPath, callWaterOpacity, waterNoise3DFn,
       callChopSlot, swellSlotF16, waterUndersideF16, waterBodyLiftedF16,
-      chopLostBase, configureWaterBlending, filteredRoughness,
+      chopLostBase, configureWaterBlending, filteredRoughness, riverSkirt: RIVER_SKIRT,
     })
   }
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws

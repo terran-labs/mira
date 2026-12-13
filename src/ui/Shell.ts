@@ -1778,6 +1778,9 @@ export class Shell implements System {
     const releaseAudio = this.audio.holdLoadingAudio({ descentSeconds: seen > 0 ? DESCENT_AUDIO_QUICK : DESCENT_AUDIO_FIRST })
     this.game.holdDraws = true
     this.dropping = true; root.classList.add('is-descending'); this.overlay.inert = true
+    // Overlap non-GPU entry fleet fetches (Omega/Cyber GLBs + tread modules) with the galaxy dive.
+    // Runs strictly after Play is clicked, never in the lobby.
+    this.game.prefetchEntryFleet?.()
     const skipping = new AbortController()
     let covered = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
@@ -1819,12 +1822,8 @@ export class Shell implements System {
       const started = performance.now()
       // The vehicle starts to materialize while the camera is still on its way in (materialize.arrivalLead, issue 423).
       await new Promise<void>((resolve, reject) => { const step = () => { try { const t = skip || length === 0 ? 1 : Math.min(1, (performance.now() - started) / length); (pose = this.descentPose())(t); if (!revealed && t < 1) { const lead = arrivalLeadDue(t, length, materializeArrivalLead.value); if (lead >= 0) { revealed = true; releaseAudio(); this.onWorldArrival?.(lead) } } if (t < 1) requestAnimationFrame(step); else resolve() } catch (error) { reject(error) } }; step() })
-      // The camera eases along the path a little behind it: let it settle into the follow
-      // camera's place, then hand over with a blend (an instant cut where that is not offered).
-      const end = this.descentEnd
-      const settleBy = performance.now() + 1200
-      while (view && end && !skip && view.position.distanceTo(end) >= 0.15 && performance.now() < settleBy) await frame()
-      if (camera) (camera.clearCinematicPose as (blendSeconds?: number) => void).call(camera, skip ? 0 : 0.8)
+      // Hand over smoothly to the follow camera as soon as the aerial dive finishes (#151).
+      if (camera) (camera.clearCinematicPose as (blendSeconds?: number) => void).call(camera, skip ? 0 : 0.9)
       landed = true
     } catch (error) {
       console.warn('World descent failed', error)
@@ -1953,7 +1952,6 @@ export class Shell implements System {
   onWorldArrival?: (lead?: number) => void
   arrivalVehicle?: () => { x: number; z: number; heading: number; altitude: number }
   private descentTop?: Vector3
-  private descentEnd?: Vector3
   /**
    * The descent's camera path over where the player is now: t from 0 (520 m up, looking down
    * at the spawn point) to 1 (where the follow camera sits: behind the vehicle by its arm,
@@ -1963,11 +1961,11 @@ export class Shell implements System {
   private descentPose(): (t: number) => void {
     const live = this.arrivalVehicle?.(), ground = this.ground, camera = this.cinematic
     const self = live ?? this.self
-    if (!self || !camera) { this.descentTop = this.descentEnd = undefined; return () => {} }
+    if (!self || !camera) { this.descentTop = undefined; return () => {} }
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
       arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value })
-    this.descentTop = path.top; this.descentEnd = path.end
+    this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()
     return t => {
       // The field of view goes from about the galaxy's (64 degrees) to the follow camera's own.

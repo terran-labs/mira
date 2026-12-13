@@ -783,6 +783,29 @@ it('kicks off prefetchEntryFleet when Play enters waitForEntryWorld', async () =
   await waiting
 })
 
+it('starts prefetchEntryFleet at descent start and hands straight to clearCinematicPose(0.9) without a 1.2 s settle stall (#151)', async () => {
+  const { shell, galaxy } = flight()
+  const prefetchEntryFleet = vi.fn()
+  const clearCinematicPose = vi.fn()
+  const camera = { position: { copy: vi.fn(), distanceTo: () => 50 } }
+  Object.assign(shell.game, { prefetchEntryFleet, camera })
+  Object.assign(shell, { cinematic: { setCinematicPose: vi.fn(), clearCinematicPose } })
+  const build = vi.fn(() => { shell.started = true })
+  const arriving = shell.descent('desert', build)
+  expect(prefetchEntryFleet).toHaveBeenCalledOnce()
+  expect(build).not.toHaveBeenCalled()
+  expect(galaxy.setSurfaceWorld).not.toHaveBeenCalled()
+  expect(shell.descentPose).not.toHaveBeenCalled()
+  galaxy.flightDone = true
+  galaxy.afterDiveDraw()
+  await vi.advanceTimersByTimeAsync(16)
+  expect(build).toHaveBeenCalledOnce()
+  // Advance strictly through the 2400 ms aerial dive + a single rAF margin (well below 2400 + 1200 ms).
+  await vi.advanceTimersByTimeAsync(2500)
+  await arriving
+  expect(clearCinematicPose).toHaveBeenCalledWith(0.9)
+})
+
 it('skips unused shade=0 Low fleet warming during Medium+ cold entry while keeping Low PostChain warm (#151)', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
