@@ -110,7 +110,8 @@ import { RemoteArrivals } from './arrivals'
 import { TintTransition, type TintPair } from '../vehicles/tints'
 import { onRescue } from '../core/rescueLog'
 import { helloCreatorField } from '../core/creatorKey'
-import { setCreatorSession } from '../vehicles/available'
+import { hasCreatorAccess, setCreatorSession } from '../vehicles/available'
+import { effectiveMapLayers, LANDMARK_DEFAULT_COLORS, shouldShowLandmark, type LandmarkKind, type MapLayerVisibility } from '../../shared/mapParams'
 import { grappleGroundHeight } from '../weapons/bungee/drape'
 
 /** The slice of GameAudio (src/audio) networking uses. */
@@ -270,6 +271,8 @@ export interface MapMarker {
   color: string
   accent?: string
   kind?: 'person' | 'bot' | 'zone' | 'flare' | 'landmark' | 'surf'
+  /** Landmark subtype for 3-tier vector iconography and layer filtering (#557). */
+  landmark?: LandmarkKind
   /** A flare's remaining life, 1 new to 0 gone. */
   fade?: number
   zorbed?: boolean
@@ -501,6 +504,7 @@ export class NetClient implements System {
   private velHistCount = 0
   private zoneTimer = 0
   private mapTimer = 0
+  private readonly mapLayersScratch: MapLayerVisibility = { show: true, bases: true, landmarks: true, minorFeatures: true, players: true }
   /** Seconds until the status lines, match state and name tag text are next rebuilt. */
   private uiTimer = 0
   /** Something those show has changed (a room message, an event): rebuild on the next frame. */
@@ -1439,23 +1443,27 @@ export class NetClient implements System {
 
   private mapMarkers(): MapMarker[] {
     const list: MapMarker[] = []
+    const layers = effectiveMapLayers(hasCreatorAccess(), this.mapLayersScratch)
+    if (!layers.show) return list
     const now = this.ctx.game.time
     for (let i = this.flares.length - 1; i >= 0; i--) if (this.flares[i].until <= now) this.flares.splice(i, 1)
     for (const f of this.flares) if (f.from <= now) list.push({ x: f.x, z: f.z, heading: 0, color: f.color, kind: 'flare', fade: 1 - (now - f.from) / Math.max(0.01, f.until - f.from) })
     const it = this.game.mode === MODE_TAG ? this.game.it : 0
     // Colour is identity: each vehicle's own paint, as '#rrggbb' (Vehicle.setColors normalizes it).
-    const add = (id: number, vehicle: Vehicle): void => {
-      const p = vehicle.object.position
-      const q = vehicle.object.quaternion
-      // Heading from the forward (-Z) axis: atan2(-fx, -fz).
-      const fx = -2 * (q.x * q.z + q.w * q.y)
-      const fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
-      list.push({ x: p.x, z: p.z, heading: Math.atan2(-fx, -fz), color: vehicle.colors.body, accent: vehicle.colors.accent, kind: isBotId(id) ? 'bot' : 'person', zorbed: vehicle.zorbed, it: Boolean(it) && id === it })
-    }
-    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle)
-    // The bots this client simulates (the host's, or everyone's offline) are not remotes.
-    if (this.bots && !this.bots.remote) {
-      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (!this.remotes.has(id)) add(id, bot)
+    if (layers.players) {
+      const add = (id: number, vehicle: Vehicle): void => {
+        const p = vehicle.object.position
+        const q = vehicle.object.quaternion
+        // Heading from the forward (-Z) axis: atan2(-fx, -fz).
+        const fx = -2 * (q.x * q.z + q.w * q.y)
+        const fz = -(1 - 2 * (q.x * q.x + q.y * q.y))
+        list.push({ x: p.x, z: p.z, heading: Math.atan2(-fx, -fz), color: vehicle.colors.body, accent: vehicle.colors.accent, kind: isBotId(id) ? 'bot' : 'person', zorbed: vehicle.zorbed, it: Boolean(it) && id === it })
+      }
+      for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle)
+      // The bots this client simulates (the host's, or everyone's offline) are not remotes.
+      if (this.bots && !this.bots.remote) {
+        for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (!this.remotes.has(id)) add(id, bot)
+      }
     }
     const zone = this.mode === MODE_KOTH ? this.zone : null
     if (zone) {
@@ -1463,20 +1471,33 @@ export class NetClient implements System {
       const color = k.contested ? '#bf26ff' : k.holder === this.id ? '#1aff40' : k.holder ? '#ff1f0d' : '#ffb814'
       list.push({ x: zone.x, z: zone.z, heading: 0, color, kind: 'zone' })
     }
-    if (this.players.get(this.id)?.role === 'creator') {
+    // Landmarks are default-on for all players (#557), filtered by the host's world layer controls
+    // (with full visibility when the local session has authenticated full-visibility access).
+    if (layers.bases || layers.landmarks || layers.minorFeatures) {
       const landmarks = this.ctx.terrain.landmarks?.()
       if (landmarks) {
         for (let i = 0; i < landmarks.length; i++) {
           const lm = landmarks[i]
-          list.push({ x: lm.x, z: lm.z, heading: 0, color: lm.color ?? '#f4d35e', kind: 'landmark' })
+          if (!shouldShowLandmark(lm.kind, layers)) continue
+          const subtype: LandmarkKind = lm.kind ?? 'monument'
+          list.push({
+            x: lm.x,
+            z: lm.z,
+            heading: lm.heading ?? 0,
+            color: lm.color ?? LANDMARK_DEFAULT_COLORS[subtype],
+            kind: 'landmark',
+            landmark: subtype,
+          })
         }
       }
     }
-    const surfBreaks = this.ctx.terrain.surfBreaks?.()
-    if (surfBreaks) {
-      for (let i = 0; i < surfBreaks.length; i++) {
-        const sb = surfBreaks[i]
-        list.push({ x: sb.cx, z: sb.cz, heading: Math.atan2(-sb.ux, -sb.uz), color: '#4ef2e8', kind: 'surf' })
+    if (layers.minorFeatures) {
+      const surfBreaks = this.ctx.terrain.surfBreaks?.()
+      if (surfBreaks) {
+        for (let i = 0; i < surfBreaks.length; i++) {
+          const sb = surfBreaks[i]
+          list.push({ x: sb.cx, z: sb.cz, heading: Math.atan2(-sb.ux, -sb.uz), color: '#4ef2e8', kind: 'surf' })
+        }
       }
     }
     return list
@@ -2620,6 +2641,7 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
+        this.mapTimer = 0
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
         try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
@@ -2680,6 +2702,7 @@ export class NetClient implements System {
       case 'param':
         longFrames.event('network.param')
         params.set(msg.id, msg.value, 'remote')
+        if (msg.id.startsWith('map.')) this.mapTimer = 0
         if (msg.from === 0) this.event(`Shared sliders are locked by the host`)
         break
       case 'fire':
@@ -2754,6 +2777,7 @@ export class NetClient implements System {
         // Defaults for whatever the server does not know, then the room's values.
         applyRoomWorld(msg.params)
         this.zoneTimer = 0
+        this.mapTimer = 0
         this.onGame({ type: 'game', game: msg.game })
         this.event(msg.reason === 'host' ? `${this.nameOf(msg.from)} reset the world to defaults`
           : msg.reason === 'join' ? 'A new player brought their world' : 'The room was idle: world reset to defaults')

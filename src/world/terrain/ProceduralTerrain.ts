@@ -16,7 +16,9 @@ import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
-import type { FloraPick, SpawnPoint, Terrain, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
+import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
+import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
+import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainCollider } from './collider'
 import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
@@ -203,6 +205,13 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleCaves = false
   private staticObstacleArchs = false
   private staticObstacleMarsRocks = false
+  private landmarksCache: TerrainLandmark[] = []
+  private landmarksVer = -1
+  private landmarksArches = false
+  private landmarksCaves = false
+  private landmarksArchs = false
+  private landmarksGrottosRef: readonly unknown[] | null = null
+  private landmarksSunkenRef: readonly unknown[] | null = null
 
   constructor(private readonly game: Game, private seed: number) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
@@ -1353,11 +1362,70 @@ export class ProceduralTerrain implements Terrain {
     }
   }
 
-  landmarks(): readonly { x: number; z: number; color?: string }[] {
+  landmarks(): readonly TerrainLandmark[] {
+    const archesOn = Boolean(worldArches.value)
+    const cavesOn = Boolean(worldSpringCaves.value)
+    const archsOn = Boolean(worldArchitecture.value)
+    const sunkenSites = this.sunken.sites()
+    const grottoSites = this.grottos.grottoSites()
+    if (
+      this.version === this.landmarksVer
+      && archesOn === this.landmarksArches
+      && cavesOn === this.landmarksCaves
+      && archsOn === this.landmarksArchs
+      && sunkenSites === this.landmarksSunkenRef
+      && grottoSites === this.landmarksGrottosRef
+    ) return this.landmarksCache
+    const out: TerrainLandmark[] = []
+    // Tier 1: Major Space Bases and Arabian Nights Desert Sanctuaries.
+    if (this.data.spaceBases) {
+      for (const sb of this.data.spaceBases) {
+        const isSanctuary = (DESERT_SANCTUARY_IDS as readonly string[]).includes(sb.archetype)
+        const kind = isSanctuary ? 'sanctuary' : 'base'
+        out.push({ x: sb.x, z: sb.z, kind, color: LANDMARK_DEFAULT_COLORS[kind] })
+      }
+    }
+    // Tier 2: Major exploration landmarks (monument, arches, sunken wrecks, elder groves, caverns & spring caves).
     const m = this.data.monument
-    const bases = (this.data.spaceBases ?? []).map(sb => ({ x: sb.x, z: sb.z, color: '#5ef2ff' }))
-    // The monument in the map's default gold, space bases in utopian cyan, then sunken structures.
-    return [...(m ? [{ x: m.x, z: m.z }] : []), ...bases, ...this.sunken.sites()]
+    if (m) out.push({ x: m.x, z: m.z, kind: 'monument', color: LANDMARK_DEFAULT_COLORS.monument })
+    if (archesOn && this.data.arches) {
+      for (const a of this.data.arches) out.push({ x: a.x, z: a.z, kind: 'monument', color: '#f0c96e' })
+    }
+    for (const s of sunkenSites) out.push(s)
+    for (const g of grottoSites) {
+      out.push({ x: g.x, z: g.z, kind: 'grove', color: LANDMARK_DEFAULT_COLORS.grove })
+    }
+    if (this.data.caverns) {
+      for (const c of this.data.caverns) out.push({ x: c.x, z: c.z, kind: 'cavern', color: LANDMARK_DEFAULT_COLORS.cavern })
+    }
+    if (cavesOn && this.data.caves) {
+      for (const c of this.data.caves) out.push({ x: c.x, z: c.z, kind: 'cavern', color: '#b494ff' })
+    }
+    // Tier 3: Minor local features (hot spring pools and launch ramps / minor monolith sites).
+    for (const p of this.data.lava.pools) {
+      if (p.hotSpring) out.push({ x: p.x, z: p.z, kind: 'spring', color: LANDMARK_DEFAULT_COLORS.spring })
+    }
+    if (archsOn && this.data.architectures) {
+      for (const a of this.data.architectures) {
+        const isRamp = a.kind === 'launch-ramp' || a.kind === 'spine-ramp' || a.kind === 'split-kickers'
+        const kind = isRamp ? 'ramp' : 'minor'
+        out.push({
+          x: a.x,
+          z: a.z,
+          kind,
+          heading: Math.atan2(-a.dirX, -a.dirZ),
+          color: LANDMARK_DEFAULT_COLORS[kind],
+        })
+      }
+    }
+    this.landmarksCache = out
+    this.landmarksVer = this.version
+    this.landmarksArches = archesOn
+    this.landmarksCaves = cavesOn
+    this.landmarksArchs = archsOn
+    this.landmarksSunkenRef = sunkenSites
+    this.landmarksGrottosRef = grottoSites
+    return out
   }
 
   staticObstacles(): readonly TerrainStaticObstacle[] {

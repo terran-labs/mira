@@ -362,9 +362,11 @@ export class SunkenStructures implements System {
     this.drawDistance = Math.max(200, metres)
   }
 
-  /** Where the wrecks are, for the creator's map arrows. Empty unless this world has a sea of water. */
-  sites(): readonly { x: number; z: number; color: string }[] {
-    return this.placed.map(p => ({ x: p.site.x, z: p.site.z, color: SUNKEN_MARKER_COLOR }))
+  private cachedSites: readonly { x: number; z: number; color: string; kind: 'shipwreck' }[] = []
+
+  /** Where the sunken wrecks are, for Tier 2 minimap exploration markers. Empty unless this world has a sea of water. */
+  sites(): readonly { x: number; z: number; color: string; kind: 'shipwreck' }[] {
+    return this.cachedSites
   }
 
   private clear(): void {
@@ -381,6 +383,7 @@ export class SunkenStructures implements System {
       for (const c of p.colliders) if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     }
     this.placed = []
+    this.cachedSites = []
   }
 
   private syncX = NaN
@@ -470,6 +473,7 @@ export class SunkenStructures implements System {
         deepMaxSq: deepMax * deepMax, beamMaxSq: beamMax * beamMax,
       })
     }
+    this.cachedSites = this.placed.map(p => ({ x: p.site.x, z: p.site.z, color: SUNKEN_MARKER_COLOR, kind: 'shipwreck' as const }))
     markStaticCurveTree(this.group)
     this.place()
   }

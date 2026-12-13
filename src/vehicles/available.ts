@@ -31,10 +31,15 @@ export function setCreatorSession(isCreator: boolean | null): void {
   try { globalThis.dispatchEvent?.(new Event(VEHICLE_ACCESS_EVENT)) } catch { /* no window */ }
 }
 
-/** Whether the local player currently has admin access to early-access trucks in the switcher. */
-export function hasCreatorTruckAccess(): boolean {
+/** Whether the local player currently holds an authenticated admin/creator session. */
+export function hasCreatorAccess(): boolean {
   if (roomCreatorRole !== null) return roomCreatorRole
   return creatorKey() !== null
+}
+
+/** Whether the local player currently has admin access to early-access trucks in the switcher. */
+export function hasCreatorTruckAccess(): boolean {
+  return hasCreatorAccess()
 }
 
 /**

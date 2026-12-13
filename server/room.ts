@@ -18,6 +18,7 @@ import { botManagement, canModerate, type Moderator, type RoomKind } from '../sh
 import { cleanDeviceLabel, cleanDeviceModel } from '../shared/device'
 import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
 import '../shared/previewParams'
+import '../shared/mapParams'
 import '../shared/omegaParams'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
