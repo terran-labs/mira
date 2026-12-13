@@ -599,6 +599,10 @@ export interface TerrainMaterial {
   setCoverShade(fn: ((at: GroundNode, col: GroundNode) => GroundNode) | null): void
   setDetail(share: number): void
   drawCoveredMinimal(draw: () => void): void
+  /** True when the active world biome carries snow (snowHeight < 10000). */
+  readonly hasSnow: boolean
+  /** Subscribe to biome snow flag transitions (for dependent materials such as cave-rock). */
+  onSnowChange(listener: () => void): () => void
   dispose(): void
 }
 
@@ -1972,6 +1976,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   let geologyOn = uGeology.value > 0
   let biomeSnow = false
+  const snowListeners = new Set<() => void>()
   let biomeLava = false
   let biomeSeam = false
   let biomeAlpine = false
@@ -2307,7 +2312,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }
   }
-  material.customProgramCacheKey = () => (biomeSnow ? 'terrain-sss' : 'terrain')
+  material.customProgramCacheKey = () => `${biomeSnow ? 'terrain-sss' : 'terrain'}${clipmap?.hasMicro?.() ? ':micro' : ''}`
+  const stopMicroEnable = clipmap?.onMicroEnable?.(() => { material.needsUpdate = true }) ?? null
   applyLightingModel()
 
   const shoreGlow = Fn(() => {
@@ -2862,6 +2868,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextSparkle = c.sparkle > 0
       const nextMars = Math.round(look) === LOOK_MARS
       if (nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow || nextAlpine !== biomeAlpine || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle || nextMars !== biomeMars) {
+        const snowChanged = nextSnow !== biomeSnow
         biomeLava = nextLava
         biomeSeam = nextSeam
         biomeSnow = nextSnow
@@ -2870,6 +2877,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         biomeSparkle = nextSparkle
         biomeMars = nextMars
         rebuild()
+        if (snowChanged) {
+          for (const fn of snowListeners) fn()
+        }
       }
     },
     setRoads(roads, worldSize, spawns = []) {
@@ -2899,17 +2909,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const mid = mx_noise_float(at.mul(0.09)).toVar()
       const slope = float(1).sub(normalY).toVar()
       const grit = float(0).toVar()
-      const needSnow = snowLine.lessThan(10000).and(slope.lessThan(0.5))
-      If(wantGround.or(needSnow), () => {
-        grit.assign(mx_noise_float(at.mul(0.7)))
-      })
-      const snow = float(0).toVar()
-      If(needSnow, () => {
-        const sIn = at.y.add(big.mul(22)).add(mid.mul(6)).add(huge.mul(16).add(grit.mul(3)).mul(uBlend)).toVar()
-        If(sIn.greaterThan(uSnowParams.x), () => {
-          snow.assign(smoothstep(uSnowParams.x, uSnowHi.x, sIn).mul(float(1).sub(smoothstep(0.22, 0.5, slope))))
+      const snow = biomeSnow ? float(0).toVar() : null
+      if (biomeSnow) {
+        const needSnow = snowLine.lessThan(10000).and(slope.lessThan(0.5))
+        If(wantGround.or(needSnow), () => {
+          grit.assign(mx_noise_float(at.mul(0.7)))
         })
-      })
+        If(needSnow, () => {
+          const sIn = at.y.add(big.mul(22)).add(mid.mul(6)).add(huge.mul(16).add(grit.mul(3)).mul(uBlend)).toVar()
+          If(sIn.greaterThan(uSnowParams.x), () => {
+            snow!.assign(smoothstep(uSnowParams.x, uSnowHi.x, sIn).mul(float(1).sub(smoothstep(0.22, 0.5, slope))))
+          })
+        })
+      } else {
+        If(wantGround, () => {
+          grit.assign(mx_noise_float(at.mul(0.7)))
+        })
+      }
 
       const cliff = float(1).toVar()
       const rockInit = vec3(0).toVar()
@@ -2992,7 +3008,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             })
           })
           col.mulAssign(float(1).sub(glow.mul(rm).mul(0.28)))
-          col.assign(mix(col, snowColour, snow))
+          if (snow) col.assign(mix(col, snowColour, snow))
           If(isRock, () => { rockOut.assign(col) }).Else(() => { groundOut.assign(col) })
         })
       })
@@ -3053,9 +3069,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       sunDir.value.copy(dir).normalize()
       sunDaylight.value = daylight
     },
+    get hasSnow() { return biomeSnow },
+    onSnowChange(listener) {
+      snowListeners.add(listener)
+      return () => { snowListeners.delete(listener) }
+    },
     dispose() {
       stopMaterialSettings()
       stopRoadStyle()
+      stopMicroEnable?.()
+      snowListeners.clear()
       if (!sharedRoadField) roadField.dispose()
       material.dispose()
     },
