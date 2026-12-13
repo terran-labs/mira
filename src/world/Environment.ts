@@ -703,6 +703,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   const hc = horizonColors(sun, P.currentSkyParams())
   /** The planetary atmosphere's own horizon, for the fog and haze as the camera leaves the ground. */
   const hcAtmo = horizonColors(sun, P.currentSkyParams())
+  const hcAtmoWarm = horizonColors(sun, P.currentSkyParams())
+  const cachedMidAtmoWarm: RGB = [0, 0, 0]
   // The planetary atmosphere (sky.planetaryAtmo): its table and per sky numbers, kept current
   // below, and its sky as seen from the ground, for the fog's colours once the camera has climbed.
   const atmo = createAtmoState()
@@ -718,7 +720,14 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   let terrainLookForSky = params.get('terrain.look')
   let atmoTable = 0
   let atmoSunTable = 0
-  const groundSky: typeof skyRadiance = (dir, sunDir, p, out) => planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
+  const groundSkyBase: typeof skyRadiance = (dir, sunDir, p, out) => {
+    if (!(atmo.sunPath > 0)) return planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
+    const saved = atmo.sunPath
+    atmo.sunPath = 0
+    try { return planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out) }
+    finally { atmo.sunPath = saved }
+  }
+  const groundSkyWarm: typeof skyRadiance = (dir, sunDir, p, out) => planetarySkyRadiance(dir, sunDir, ATMO_GROUND_EYE, atmo, p, out)
   // Day and night on the round planet (sky/terminator.ts): scratch for the light each sun height has.
   const hcKey = horizonColors(sun, P.currentSkyParams())
   const keySun: Vec3 = [0, 1, 0], keyRgb: RGB = [0, 0, 0]
@@ -1504,6 +1513,11 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     // the haze it always has; as the camera climbs out of the air they become the planetary
     // sky's own, so the planet's edge melts into the rim of air drawn round it.
     const leftAir = planetary ? 1 - atmoLive.air : 0
+    // Ease Earth-path ground fog warmth out with sunPathPin as the camera leaves the air (0 in orbit,
+    // 1 below half the shell) so orbital ocean fog stays clean blue-slate while ground/glide keep warmth (#649).
+    const groundWarmMix = planetary && atmo.sunPath > 0
+      ? Math.min(1, atmoLive.sunPathPin / Math.max(1e-6, sunPathPin(ATMO_GROUND_EYE, atmo.shape, atmo.sunPath)))
+      : 0
     let t: RGB, a: RGB, s: RGB
     if (leftAir > 0) {
       const atmoSame = sunSpSame &&
@@ -1516,13 +1530,17 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
         midAtmoValid = false
       }
       if (!hcAtmoValid) {
-        horizonColors(sun, sp, hcAtmo, groundSky)
+        horizonColors(sun, sp, hcAtmo, groundSkyBase)
+        if (atmo.sunPath > 0) horizonColors(sun, sp, hcAtmoWarm, groundSkyWarm)
         hcAtmoValid = true
       }
       for (let i = 0; i < 3; i++) {
-        hc.toward[i] = hcCached.toward[i] + (hcAtmo.toward[i] - hcCached.toward[i]) * leftAir
-        hc.away[i] = hcCached.away[i] + (hcAtmo.away[i] - hcCached.away[i]) * leftAir
-        hc.side[i] = hcCached.side[i] + (hcAtmo.side[i] - hcCached.side[i]) * leftAir
+        const atmoT = groundWarmMix > 0 ? hcAtmo.toward[i] + (hcAtmoWarm.toward[i] - hcAtmo.toward[i]) * groundWarmMix : hcAtmo.toward[i]
+        const atmoA = groundWarmMix > 0 ? hcAtmo.away[i] + (hcAtmoWarm.away[i] - hcAtmo.away[i]) * groundWarmMix : hcAtmo.away[i]
+        const atmoS = groundWarmMix > 0 ? hcAtmo.side[i] + (hcAtmoWarm.side[i] - hcAtmo.side[i]) * groundWarmMix : hcAtmo.side[i]
+        hc.toward[i] = hcCached.toward[i] + (atmoT - hcCached.toward[i]) * leftAir
+        hc.away[i] = hcCached.away[i] + (atmoA - hcCached.away[i]) * leftAir
+        hc.side[i] = hcCached.side[i] + (atmoS - hcCached.side[i]) * leftAir
       }
       t = capRGB(sanitizeRGB(hc.toward, 1e3), FOG_MAX)
       a = capRGB(sanitizeRGB(hc.away, 1e3), FOG_MAX)
@@ -1561,10 +1579,14 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       const mid = midRgbScratch
       if (leftAir > 0) {
         if (!midAtmoValid || midDirScratch[0] !== midAtmoX || midDirScratch[2] !== midAtmoZ) {
-          capRGB(sanitizeRGB(groundSky(midDirScratch, sun, sp, cachedMidAtmo), 1e3), FOG_MAX)
+          capRGB(sanitizeRGB(groundSkyBase(midDirScratch, sun, sp, cachedMidAtmo), 1e3), FOG_MAX)
+          if (atmo.sunPath > 0) capRGB(sanitizeRGB(groundSkyWarm(midDirScratch, sun, sp, cachedMidAtmoWarm), 1e3), FOG_MAX)
           midAtmoX = midDirScratch[0]; midAtmoZ = midDirScratch[2]; midAtmoValid = true
         }
-        for (let i = 0; i < 3; i++) mid[i] += (cachedMidAtmo[i] - mid[i]) * leftAir
+        for (let i = 0; i < 3; i++) {
+          const midAtmo = groundWarmMix > 0 ? cachedMidAtmo[i] + (cachedMidAtmoWarm[i] - cachedMidAtmo[i]) * groundWarmMix : cachedMidAtmo[i]
+          mid[i] += (midAtmo - mid[i]) * leftAir
+        }
       }
       hz.mid.value.set(mid[0], mid[1], mid[2]).add(fogLighting.scatter)
       const camAbove = Math.max(0, game.camera.position.y - h.sea)

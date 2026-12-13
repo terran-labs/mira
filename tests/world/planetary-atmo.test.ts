@@ -10,6 +10,7 @@ import {
 import { horizonColors, luminance, skyRadiance, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
 import { AERIAL_HEIGHT, aerialHeightNow } from '../../src/world/weather/fog'
+import { aerialLive, aerialPerspective, updateAerialLive } from '../../src/world/sky/aerialPerspective'
 
 it('preserves ground depth precision and keeps the globe in range on a high climb', () => {
   const base = 20000, shell = 720, altitude = base * 2
@@ -364,6 +365,25 @@ describe('Earth-like sun optical path (issue 649)', () => {
         expect(rEarth.through[1]).toBeCloseTo(rOff.through[1], 9)
         expect(rEarth.through[2]).toBeCloseTo(rOff.through[2], 9)
       }
+    }
+
+    // Above the atmosphere (2 km and 8 km orbit), aerial perspective eases back to the small-planet
+    // optical path (exact sp=0 parity) so the orbital ocean never turns brown, while ground/glide stay warm.
+    const air0 = { ...aerialLive, tauR: [0, 0, 0] as [number, number, number], tauM: [0, 0, 0] as [number, number, number], warm: [0, 0, 0] as [number, number, number], ambient: [0, 0, 0] as [number, number, number] }
+    const air1 = { ...aerialLive, tauR: [0, 0, 0] as [number, number, number], tauM: [0, 0, 0] as [number, number, number], warm: [0, 0, 0] as [number, number, number], ambient: [0, 0, 0] as [number, number, number] }
+    updateAerialLive(off.atmo, off.sky, sun2[1], 100, true, 1, 1, true, air0)
+    updateAerialLive(earth.atmo, earth.sky, sun2[1], 100, true, 1, 1, true, air1)
+    expect(air1.sunColR).toBeGreaterThan(air0.sunColR * 3)
+    for (const orbAlt of [720, 2000, 8000]) {
+      updateAerialLive(off.atmo, off.sky, sun2[1], orbAlt, true, 1, 1, true, air0)
+      updateAerialLive(earth.atmo, earth.sky, sun2[1], orbAlt, true, 1, 1, true, air1)
+      expect(air1.sunColR, `orbit ${orbAlt} m sunColR`).toBeCloseTo(air0.sunColR, 9)
+      expect(air1.sunColM, `orbit ${orbAlt} m sunColM`).toBeCloseTo(air0.sunColM, 9)
+      const res0 = aerialPerspective(air0, 0, orbAlt, 0, 1, 1)
+      const res1 = aerialPerspective(air1, 0, orbAlt, 0, 1, 1)
+      expect(res1.light[0] / res1.light[2], `orbit ${orbAlt} m R/B`).toBeCloseTo(res0.light[0] / res0.light[2], 3)
+      expect(res1.light[1] / res1.light[2], `orbit ${orbAlt} m G/B`).toBeCloseTo(res0.light[1] / res0.light[2], 3)
+      expect(luminance(res1.light) / luminance(res0.light), `orbit ${orbAlt} m lum`).toBeCloseTo(1, 0)
     }
 
     // Midday overhead brightness stays calibrated; pin eases smoothly to 0 in orbit; all values finite.
