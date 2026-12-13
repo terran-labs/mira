@@ -1724,10 +1724,11 @@ export class Game {
     }
     const warmCurrentWorld = async () => {
       if (discover) {
-        // On WebGPU, discovery issues non-blocking createRenderPipelineAsync calls without GPU
+        // With an async pipeline batch (WebGPU createRenderPipelineAsync or WebGL 2
+        // KHR_parallel_shader_compile), discovery issues non-blocking compilation calls without GPU
         // draws, so one sweep dispatches the heaviest world shaders (water, terrain, reefs, caves)
         // immediately instead of slicing across 6 redundant scene traversals.
-        if (this.backend === 'webgpu') {
+        if (batch) {
           await yieldFrame('Preparing world')
           withArrivals(() => draw(undefined, 'entry'))
           return
@@ -1749,7 +1750,7 @@ export class Game {
           withArrivals(() => draw(undefined, 'entry', undefined, groups.filter(other => other !== group).flat()))
         }
       } else {
-        const passes = this.backend === 'webgpu' && batch ? 1 : 2
+        const passes = batch ? 1 : 2
         for (let i = 0; i < passes; i++) {
           await yieldFrame('Preparing world')
           withArrivals(() => draw(undefined, 'entry'))
@@ -1847,9 +1848,9 @@ export class Game {
           if (!skipLowShade) preparedShades.add(shade)
         }
       }
-      // Longest-Job-First WebGPU discovery: dispatch heavy lower-level relief PostChain + world
-      // passes ahead of smaller non-lobby system warms so Dawn compiles them in parallel (#151).
-      if (discover && this.backend === 'webgpu') {
+      // Longest-Job-First async discovery: dispatch heavy lower-level relief PostChain + world
+      // passes ahead of smaller non-lobby system warms so the driver compiles them in parallel (#151).
+      if (discover && batch) {
         await warmReliefLevels()
         await warmRemainingSystems()
       } else {
