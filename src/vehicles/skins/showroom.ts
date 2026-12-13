@@ -1163,6 +1163,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const first = sources[0]
   material.name = `${first.name || meshName} showroom ${tier}`
   material.side = first.side; material.transparent = first.transparent; material.opacity = first.opacity
+  material.forceSinglePass = first.forceSinglePass
   // Faceted panels are a property of the surface, not a look: carried into every tier.
   material.flatShading = first.flatShading
   const id = merged ? attribute<'float'>('surfaceId', 'float').round().toVar() : null
@@ -2014,12 +2015,12 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
       return [
         lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '',
-        role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
+        role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
       ].join(':')
     }
     return [
       role, m.userData.noScales === true ? 'nosc' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '', effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
-      m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
+      m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
     ].join(':')
   })
   return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ...surfaces].join('|')

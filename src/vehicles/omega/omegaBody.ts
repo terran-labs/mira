@@ -151,7 +151,7 @@ export class OmegaBody {
     // Dark automotive glass, as the Cyber's is (the owner's standard for these trucks: real reflective glass, no
     // force-field honeycomb). The 'glass' role is the canopy's honeycomb shader, so this is plain trim marked as glass.
     const glass = this.glass = craftMaterial('trim', 0x030508, { roughness: 0.04, metalness: 0.16, opacity: 0.86, doubleSided: true }); glass.name = 'glass'
-    glass.depthWrite = false; glass.userData.glass = true
+    glass.depthWrite = false; glass.forceSinglePass = true; glass.userData.glass = true
     const lamp = craftMaterial('lamp', OMEGA_COLOURS.lamp, { glow: OMEGA_COLOURS.lamp, glowStrength: HEAD_DRL }); lamp.name = 'lamp'
     // Headlamps and the lit letters share one light, the tail lamps another: `setLights` sets each (their emissive
     // colour carries the strength, which a merged draw follows live; skins/mergeStatic.ts).
@@ -445,7 +445,13 @@ export class OmegaBody {
     const gloss = this.glbMaterial('gloss')!
     const map = (name: string) => this.glbMaterial(name) ?? gloss
     const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber])
-    const shade = (root: T.Object3D, on: boolean) => root.traverse(o => { if (o instanceof T.Mesh) o.castShadow = o.receiveShadow = on && !unlit.has(o.material as T.Material) })
+    const shade = (root: T.Object3D, on: boolean) => root.traverse(o => {
+      if (o instanceof T.Mesh) {
+        const lit = !unlit.has(o.material as T.Material)
+        o.castShadow = on && lit
+        o.receiveShadow = lit
+      }
+    })
 
     const body = stockDraws(baseScene, nodes.body, `body:${rearShiftZ}`, this.palette!, () => {
       const parts = bakeGlbNode(nodes.body, map, 'omega-body')
@@ -512,9 +518,6 @@ export class OmegaBody {
       const part = stockDraws(baseScene, node, `lod${level}`, this.palette!, () => {
         const group = bakeGlbNode(node, map, 'omega-lod')
         shade(group, level === 1)
-        if (level === 2) group.traverse(o => {
-          if (o instanceof T.Mesh && !unlit.has(o.material as T.Material)) o.receiveShadow = true
-        })
         mergeStatic(group, true)
         return group
       })

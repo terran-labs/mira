@@ -277,4 +277,39 @@ describe('Omega sculpted meshes mounted', () => {
     }
     for (const bad of [NaN, -3, 7]) expect(Object.values(omegaGlassPose(bad)).every(Number.isFinite)).toBe(true)
   })
+
+  it('keeps Omega glass forceSinglePass and LOD2 opaque receiveShadow parity (#151)', async () => {
+    const [base] = await loadOmegaShape(0)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+    try {
+      truck.mountSculpted(base)
+      let glassCount = 0
+      truck.craft.object.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return
+        const m = o.material as THREE.Material
+        if (m.userData.glass) {
+          glassCount++
+          expect(m.forceSinglePass, m.name).toBe(true)
+        }
+      })
+      expect(glassCount).toBeGreaterThan(0)
+
+      const lod2 = truck.craft.object.getObjectByName('omega-lod2')
+      expect(lod2).toBeDefined()
+      let opaqueLod2 = 0
+      lod2!.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return
+        const m = o.material as THREE.Material
+        if (!m.transparent && m.name !== 'head' && m.name !== 'tail' && m.name !== 'amber') {
+          opaqueLod2++
+          expect(o.castShadow).toBe(false)
+          expect(o.receiveShadow).toBe(true)
+        }
+      })
+      expect(opaqueLod2).toBeGreaterThan(0)
+    } finally {
+      truck.dispose()
+    }
+  })
 })
