@@ -22,3 +22,7 @@ The camera aligns to the bound vehicle in flight when wings are open or kind is 
 Terrain avoidance samples the complete arm at intervals no larger than 0.25 metres for the default arm, then clamps the final point above terrain. This works with the shared height interface and requires no collider query. It cannot detect overhangs or arbitrary prop meshes. Lobby alignment, loading fades, underwater post-processing and a far-plane override remain with their owning systems.
 
 A closer reference capture sets `camera.distance` to 2; this is a comparison, not a claim about Mira defaults. The incoming larger Mira model should be judged with the default distance and 80-degree FOV first.
+
+## Scripted paths
+
+`ChaseCamera.playPath` (src/core/CameraPath.ts, issue 535) takes keyframed shots for capture mode and applies each frame's pose exactly, with no easing, no director and no arm or clearance logic of the chase camera. It outranks every cinematic pose and the descent while it plays. Its clock is `Game.time` blended by the render alpha, the same time the vehicles are drawn at. Ground and liquid safety are the path's own options, on by default, and can be turned off for underwater and through-surface moves. `setCinematicPose`, used by the lobby tour and the descent, is unchanged. Format: `tools/scenes/cinema/README.md`. Tests: `tests/core/camera-path.test.ts`.

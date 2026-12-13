@@ -97,6 +97,15 @@ function finish(): void {
   for (const l of settled) l()
 }
 
+/**
+ * Check for the end of the glide after `ms` of wall time, and again every 100 ms until it has
+ * ended on the glide's clock. In play the first check finds it over; under a capture's clock
+ * (core/clock.ts), which runs slower than the wall, the glide is still going and is looked at again.
+ */
+function armSettle(ms: number): void {
+  settleTimer = setTimeout(() => { if (!seaSettled()) armSettle(100) }, ms)
+}
+
 /** Start gliding from wherever the sea is now to a new level. */
 function retarget(level: number): void {
   const t = clock()
@@ -105,7 +114,7 @@ function retarget(level: number): void {
   target = level; start = t; cachedT = NaN
   moving = from !== target || fromSpeed !== 0
   clearTimeout(settleTimer)
-  if (moving) settleTimer = setTimeout(() => seaSettled(), GLIDE_SECONDS * 1000 + 20)
+  if (moving) armSettle(GLIDE_SECONDS * 1000 + 20)
 }
 
 params.onChange((id, value) => { if (id === worldLavaAltitude.def.id) retarget(Number(value)) })
