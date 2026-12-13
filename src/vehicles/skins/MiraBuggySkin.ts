@@ -18,6 +18,7 @@ import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
+import { applyInlineRideFade } from '../effects/rideVisibility'
 import { positionWorld } from 'three/tsl'
 import { attribute, clamp, dot, float, length, min, normalView, positionViewDirection, sin, time, uniform, vec2 } from 'three/tsl'
 import {mergeStatic,mergedMaterial,mergedSurfaces,registerVehicleDetail,detailLevel} from './mergeStatic'
@@ -490,6 +491,7 @@ function getSharedWingMaterials(
   energy.colorNode = wingEnergyCol.mul(res.x).add(wingExp.mul(res.y))
   energy.opacityNode = res.z
   fadeGlowWithWater(energy, 'additive')
+  applyInlineRideFade(energy, 'additive')
   energy.userData.sharedWingMaterial = true
 
   const tint = new THREE.MeshBasicNodeMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false })
@@ -499,6 +501,7 @@ function getSharedWingMaterials(
   tint.colorNode = wingTintCol
   tint.opacityNode = wingTintAlpha(waterHalfWeight(positionWorld, 'auto'), field.contact)
   fadeGlowWithWater(tint, 'alpha')
+  applyInlineRideFade(tint, 'alpha')
   tint.userData.sharedWingMaterial = true
 
   const pair = { energy, tint }

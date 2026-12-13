@@ -4,7 +4,7 @@ import { vec4 } from 'three/tsl'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { params } from '../../shared/params'
-import { DEPTH_ORDER, FADE_ORDER, HALO_ORDER, HALO_WIDTH, RideVehicleLook, RideVisibilityPreference, WIRE_ORDER, WIRE_WIDTH, featureEdges, markRideInterior, rideCentreClear, rideEdgeClear, rideVehicleVisibility, rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
+import { DEPTH_ORDER, FADE_ORDER, HALO_ORDER, HALO_WIDTH, RIDE_FADE_NONE, RideVehicleLook, RideVisibilityPreference, WIRE_ORDER, WIRE_WIDTH, applyInlineRideFade, featureEdges, markRideInterior, rideCentreClear, rideEdgeClear, rideVehicleVisibility, rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
 import { rideAuthoredMaterials } from '../../src/vehicles/effects/arrivalLook'
 import { GLARE_ORDER } from '../../src/vehicles/effects/headlampOptics'
 import { HoverBody } from '../../src/vehicles/hover/HoverBody'
@@ -531,6 +531,51 @@ describe('ride vehicle visibility (issue 653)', () => {
       meshPlain.geometry.dispose()
       pbrA.dispose()
       pbrB.dispose()
+    }
+  })
+
+  it('reuses rideFadeInline transparent materials without cloning and isolates per-object fade across vehicles (#151)', () => {
+    const sharedMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
+    sharedMat.forceSinglePass = true
+    sharedMat.outputNode = vec4(1, 0.5, 0.25, 0.8)
+    applyInlineRideFade(sharedMat, 'premultiplied')
+    expect(sharedMat.userData.rideFadeInline).toBe(true)
+
+    let disposed = 0
+    sharedMat.addEventListener('dispose', () => { disposed++ })
+
+    const localMesh = new Mesh(new BoxGeometry(), sharedMat)
+    const remoteMesh = new Mesh(new BoxGeometry(), sharedMat)
+    const localRoot = new Group().add(localMesh)
+    const look = new RideVehicleLook()
+    look.select({ object: localRoot, colors: { accent: 0x9bcaff, body: 0x112231 } })
+    try {
+      params.set(rideCentreClear.def.id, 70)
+      params.set(rideEdgeClear.def.id, 10)
+      look.apply(60)
+      // Same shared material instance (zero Ride-fade clone pipeline).
+      expect(localMesh.material).toBe(sharedMat)
+      expect(remoteMesh.material).toBe(sharedMat)
+      // Local mesh gets the active fade state; remote mesh stays untouched (reads RIDE_FADE_NONE).
+      expect(localMesh.userData.rideFade).toMatchObject({ x: 0.6, y: 0.7, z: 0.1 })
+      expect(remoteMesh.userData.rideFade).toBeUndefined()
+      expect(RIDE_FADE_NONE).toMatchObject({ x: 1, y: 0, z: 0 })
+
+      for (const [lang, Builder] of [['wgsl', WGSLNodeBuilder], ['glsl', GLSLNodeBuilder]] as const) {
+        const st = buildStages(localMesh, Builder)
+        expect(shaderScopeErrors(st.vertex, st.fragment, lang), `rideFadeInline (${lang})`).toEqual([])
+      }
+
+      look.restore()
+      expect(localMesh.userData.rideFade).toBeUndefined()
+      // Switching targets or disposing RideVehicleLook must never dispose the shared authored material.
+      look.select(undefined)
+      look.dispose()
+      expect(disposed).toBe(0)
+    } finally {
+      localMesh.geometry.dispose()
+      remoteMesh.geometry.dispose()
+      sharedMat.dispose()
     }
   })
 })

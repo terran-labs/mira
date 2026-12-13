@@ -208,10 +208,41 @@ export const WIRE_WIDTH = 1.4, HALO_WIDTH = 3.6
  */
 export const DEPTH_ORDER = 13, FADE_ORDER = 13.5, HALO_ORDER = 14, WIRE_ORDER = 14.5
 
+/** Default per-object ride fade state: 100% solid, 0% vignette clear. */
+export const RIDE_FADE_NONE = new T.Vector3(1, 0, 0)
+
+/**
+ * Inline the Ride-view screen-space ellipse fade directly into an already-transparent node
+ * material via a per-object uniform (`object.userData.rideFade`), eliminating cloned Ride-fade
+ * pipelines while keeping remote vehicles sharing the material completely unaffected (#151).
+ */
+export function applyInlineRideFade<M extends T.NodeMaterial>(material: M, blend: 'alpha' | 'premultiplied' | 'additive'): M {
+  if (material.userData.rideFadeInline === true) return material
+  const rf = uniform(new T.Vector3(1, 0, 0)).onObjectUpdate(({ object }) =>
+    (object?.userData.rideFade as T.Vector3 | undefined) ?? RIDE_FADE_NONE,
+  )
+  const r = length(screenUV.sub(.5).mul(vec2(2, 2))).min(1)
+  const clear = mix(rf.y, rf.z, smoothstep(0, 1, r))
+  const visible = rf.x.mul(float(1).sub(clear))
+  const base = material.outputNode as T.Node<'vec4'> | null
+  if (base) {
+    const premul = blend === 'premultiplied' || blend === 'additive'
+    material.outputNode = premul
+      ? vec4(base.xyz.mul(visible), base.w.mul(visible))
+      : vec4(base.xyz, base.w.mul(visible))
+  } else {
+    const opacity = material.opacityNode as T.Node<'float'> | null
+    material.opacityNode = float(opacity ?? materialOpacity).mul(visible)
+  }
+  material.userData.rideFadeInline = true
+  return material
+}
+
 export class RideVehicleLook {
   private readonly alpha = uniform(1)
   private readonly centreClear = uniform(0)
   private readonly edgeClear = uniform(0)
+  private readonly fadeState = new T.Vector3(1, 0, 0)
   private readonly fades = new Map<T.Material, T.Material>()
   private readonly depths = new Map<T.Material, T.Material>()
   private readonly parts = new Map<T.Mesh, Part>()
@@ -265,6 +296,7 @@ export class RideVehicleLook {
   }
 
   private fadeMaterial(original: T.Material): T.Material {
+    if (original.userData.rideFadeInline === true) return original
     let fade = this.fades.get(original)
     if (fade) return fade
     fade = original.clone()
@@ -658,6 +690,7 @@ export class RideVehicleLook {
     this.applied = true
     const { solid, wire } = rideVisibilityMix(percent)
     this.alpha.value = solid
+    this.fadeState.set(solid, centre, edge)
     // Fittings other systems draw on this vehicle (the effects lane's physical headlamps and lamp
     // glows) read this, so nothing solid hangs in a faded view (issue 653).
     this.target.object.userData.rideSolid = solid
@@ -685,10 +718,14 @@ export class RideVehicleLook {
       if (solid > 0) {
         const originals = Array.isArray(original) ? original : [original]
         const copies = Array.isArray(fade) ? fade : [fade]
+        let hasInline = false
         for (let i = 0; i < originals.length; i++) {
+          if (originals[i].userData.rideFadeInline === true) hasInline = true
+          if (copies[i] === originals[i]) continue
           copies[i].visible = originals[i].visible
           copies[i].opacity = originals[i].opacity * (copies[i] instanceof T.NodeMaterial ? 1 : solid)
         }
+        if (hasInline) source.userData.rideFade = this.fadeState
         this.restoreLayers(part)
         if (depth && part.savedOrder === undefined) {
           part.savedOrder = source.renderOrder
@@ -697,6 +734,7 @@ export class RideVehicleLook {
         source.material = fade
         rideAuthoredMaterials.set(source, original)
       } else {
+        delete source.userData.rideFade
         source.material = original
         rideAuthoredMaterials.delete(source)
         this.restoreOrder(part)
@@ -722,6 +760,7 @@ export class RideVehicleLook {
   private restorePart(part: Part): void {
     this.restoreLayers(part)
     this.restoreOrder(part)
+    delete part.source.userData.rideFade
     if (part.source.material === part.fade) part.source.material = part.original
     rideAuthoredMaterials.delete(part.source)
     if (part.depth) part.depth.visible = false

@@ -41,6 +41,7 @@ import { heatOwner } from './lavaGlow'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
+import { applyInlineRideFade } from '../effects/rideVisibility'
 import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
@@ -1863,7 +1864,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   material.colorNode = canopyTint.mul(strength).mul(exteriorBloom)
   material.opacityNode = clamp(strength.mul(CANOPY_COVER), 0, .6).mul(select(isOutside, float(1), float(.2)))
   // Unfogged (premultiplied): light and cover dim with the water as the hull does (issue 501).
-  return fadeGlowWithWater(material, 'premultiplied')
+  return applyInlineRideFade(fadeGlowWithWater(material, 'premultiplied'), 'premultiplied')
 }
 /** Size of one cell of the canopy lattice, in metres. */
 const CANOPY_CELL = .11
@@ -2331,6 +2332,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
             tint.forceSinglePass = true
             // Split at the waterline per pixel (issue 507), as the other tiers' canopies are.
             if (split) weighWaterHalf(tint)
+            applyInlineRideFade(tint, 'alpha')
             tint.userData.sharedShowroom = true
             pool.set(key, { material: tint, users: 1 })
             pooled.set(tint, key)
