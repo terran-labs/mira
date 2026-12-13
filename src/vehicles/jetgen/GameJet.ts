@@ -2,9 +2,9 @@ import * as THREE from 'three/webgpu'
 import { MK2_EYE, MK2_FITTINGS, SHIPPED_JET } from './shipped'
 import { JetPlume } from './JetPlume'
 import { NextJet } from './NextJet'
-import { buildJetSilhouette, jetSilhouetteGeometry, jetSilhouettePaint } from './JetSilhouette'
+import { jetSilhouetteGeometry, jetSilhouettePaint } from './JetSilhouette'
 import { featureEdges } from '../effects/rideVisibility'
-import { dressSilhouette } from '../skins/sharedPlain'
+import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
 import { jetScale } from './size'
@@ -46,8 +46,9 @@ export class GameJet {
   readonly plume = new JetPlume(MK2_FITTINGS)
   private nearModel?: NextJet
   private readonly mediumModels: [NextJet | undefined, NextJet | undefined] = [undefined, undefined]
-  private farModel?: ReturnType<typeof buildJetSilhouette>
+  private farModel?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshStandardNodeMaterial>
   private readonly farPaint = jetSilhouettePaint()
+  private detachFar?: () => void
   private level: Level = 0
   private lastShownLevel = -1
   private lastShownPose = -1
@@ -116,13 +117,17 @@ export class GameJet {
   }
 
   /** Far outline: one opaque draw. Built on first use. */
-  get far(): ReturnType<typeof buildJetSilhouette> {
+  get far(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial | THREE.MeshStandardNodeMaterial> {
     if (!this.farModel) {
       this.farPaint.color.set(this.body)
-      this.farModel = buildJetSilhouette(this.farPaint)
-      this.farModel.visible = false
+      const mesh = new THREE.Mesh(jetSilhouetteGeometry(false), this.farPaint)
+      mesh.name = 'jet-silhouette'
+      mesh.receiveShadow = true
+      mesh.visible = false
+      markReducedShowroomDetail(mesh)
+      this.farModel = mesh
       this.object.add(this.farModel)
-      if (this.attached) dressSilhouette(this.farModel, this.farPaint)
+      if (this.attached) this.detachFar = applySharedPlainShowroom(this.farModel)
     }
     return this.farModel
   }
@@ -146,7 +151,7 @@ export class GameJet {
     this.nearModel?.showroom()
     this.mediumModels[0]?.showroom()
     this.mediumModels[1]?.showroom()
-    if (this.farModel) dressSilhouette(this.farModel, this.farPaint)
+    if (this.farModel && !this.detachFar) this.detachFar = applySharedPlainShowroom(this.farModel)
     this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => this.setLevel(detailLevel(distance, remote, this.level)))
   }
 
@@ -299,6 +304,7 @@ export class GameJet {
     this.nearModel?.dispose()
     this.mediumModels[0]?.dispose()
     this.mediumModels[1]?.dispose()
-    this.farModel?.material.dispose(); this.farPaint.dispose()
+    this.detachFar?.(); this.detachFar = undefined
+    this.farPaint.dispose()
   }
 }

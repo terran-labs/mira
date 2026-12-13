@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { abs, attribute, float, length, materialOpacity, mix, screenUV, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
+import { Fn, abs, attribute, exp2, float, length, materialOpacity, mix, mod, screenUV, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { mergedSurfaces } from '../skins/mergeStatic'
@@ -195,6 +195,8 @@ interface Part {
   solidLayers?: number
   /** Original renderOrder of an opaque part before ride-fade moved it to FADE_ORDER. */
   savedOrder?: number
+  /** Original [castShadow, receiveShadow] before non-inline ride-fade disabled shadows (#151). */
+  savedShadows?: [boolean, boolean]
 }
 
 /** Wire widths in CSS pixels: the bright line and the dark halo under it. */
@@ -208,10 +210,46 @@ export const WIRE_WIDTH = 1.4, HALO_WIDTH = 3.6
  */
 export const DEPTH_ORDER = 13, FADE_ORDER = 13.5, HALO_ORDER = 14, WIRE_ORDER = 14.5
 
+/** Default per-object ride fade state: 100% solid, 0% vignette clear. */
+export const RIDE_FADE_NONE = new T.Vector3(1, 0, 0)
+
+/**
+ * Inline the Ride-view screen-space ellipse fade directly into an already-transparent node
+ * material via a per-object uniform (`object.userData.rideFade`), eliminating cloned Ride-fade
+ * pipelines while keeping remote vehicles sharing the material completely unaffected (#151).
+ */
+export function applyInlineRideFade<M extends T.NodeMaterial>(material: M, blend: 'alpha' | 'premultiplied' | 'additive'): M {
+  if (material.userData.rideFadeInline === true) return material
+  const rf = uniform(new T.Vector3(1, 0, 0)).onObjectUpdate(({ object }) =>
+    (object?.userData.rideFade as T.Vector3 | undefined) ?? RIDE_FADE_NONE,
+  )
+  const visibleNode = () => {
+    const r = length(screenUV.sub(.5).mul(vec2(2, 2))).min(1)
+    const clear = mix(rf.y, rf.z, smoothstep(0, 1, r))
+    return rf.x.mul(float(1).sub(clear))
+  }
+  const base = material.outputNode as T.Node<'vec4'> | null
+  if (base) {
+    const premul = blend === 'premultiplied' || blend === 'additive'
+    // Wrap in Fn and cache vec4(base).toVar() so base (e.g. fadeGlowWithWater) evaluates once.
+    material.outputNode = Fn(() => {
+      const c = vec4(base).toVar()
+      const vis = visibleNode().toVar()
+      return premul ? vec4(c.xyz.mul(vis), c.w.mul(vis)) : vec4(c.xyz, c.w.mul(vis))
+    })()
+  } else {
+    const opacity = material.opacityNode as T.Node<'float'> | null
+    material.opacityNode = float(opacity ?? materialOpacity).mul(visibleNode())
+  }
+  material.userData.rideFadeInline = true
+  return material
+}
+
 export class RideVehicleLook {
   private readonly alpha = uniform(1)
   private readonly centreClear = uniform(0)
   private readonly edgeClear = uniform(0)
+  private readonly fadeState = new T.Vector3(1, 0, 0)
   private readonly fades = new Map<T.Material, T.Material>()
   private readonly depths = new Map<T.Material, T.Material>()
   private readonly parts = new Map<T.Mesh, Part>()
@@ -265,6 +303,7 @@ export class RideVehicleLook {
   }
 
   private fadeMaterial(original: T.Material): T.Material {
+    if (original.userData.rideFadeInline === true) return original
     let fade = this.fades.get(original)
     if (fade) return fade
     fade = original.clone()
@@ -292,38 +331,98 @@ export class RideVehicleLook {
   }
 
   /**
-   * The same surface writing depth only, with the same vertex transform, so its depth matches exactly.
-   * A merged body's cabin surfaces (`interior`, by surfaceId) write none: from the seat the cabin
-   * stands between the driver and the shell, and its depth would hide the shell's outline.
+   * Lightweight depth-only material with the same vertex transform, so its depth matches exactly
+   * without compiling a cloned PBR showroom fragment shader whose colour output is discarded (#151).
+   * A merged body's cabin surfaces (`interior`, by surfaceId) write none via a shared per-object
+   * bitmask uniform: from the seat the cabin stands between the driver and the shell.
    */
   private readonly depthKeys = new Map<string, T.Material>()
+  private readonly posNodeIds = new WeakMap<object, number>()
+  private nextPosNodeId = 1
+  private posNodeKey(node: unknown): number {
+    if (!node || typeof node !== 'object') return 0
+    let id = this.posNodeIds.get(node)
+    if (id === undefined) { id = this.nextPosNodeId++; this.posNodeIds.set(node, id) }
+    return id
+  }
+  private static interiorBitmask(interior?: Set<number>): number {
+    if (!interior?.size) return 0
+    let mask = 0
+    for (const id of interior) {
+      if (!Number.isInteger(id) || id < 0 || id >= 24) return -1
+      mask |= 1 << id
+    }
+    return mask
+  }
   private depthMaterial(original: T.Material, interior?: Set<number>): T.Material {
-    const key = interior?.size ? original.uuid + ':' + [...interior].sort().join(',') : original.uuid
+    // Cutout materials with alphaTest > 0 keep a clone so alpha-tested silhouettes remain exact.
+    if (original.alphaTest > 0) {
+      const key = 'cutout:' + (interior?.size ? original.uuid + ':' + [...interior].sort().join(',') : original.uuid)
+      let depth = this.depthKeys.get(key)
+      if (depth) return depth
+      depth = original.clone()
+      depth.colorWrite = false
+      depth.depthWrite = true
+      depth.polygonOffset = true
+      depth.polygonOffsetFactor = 1
+      depth.polygonOffsetUnits = 1
+      depth.transparent = true
+      depth.forceSinglePass = true
+      const curve = RideVehicleLook.curveOf(original)
+      if (curve.curved) applyCurve(depth, curve.curveBatch)
+      if (interior?.size && depth instanceof T.NodeMaterial) {
+        const surface = attribute('surfaceId', 'float')
+        let keep: T.Node<'float'> = float(1)
+        for (const id of interior) keep = keep.mul(step(.5, abs(surface.sub(id))))
+        const prevOpacity = depth.opacityNode as T.Node<'float'> | null
+        depth.opacityNode = prevOpacity ? prevOpacity.mul(keep) : keep
+      }
+      this.depthKeys.set(key, depth)
+      this.depths.set(depth, depth)
+      return depth
+    }
+    const curve = RideVehicleLook.curveOf(original)
+    const posNode = original instanceof T.NodeMaterial ? original.positionNode : null
+    const mask = RideVehicleLook.interiorBitmask(interior)
+    const interiorKey = !interior?.size ? '0' : mask >= 0 ? 'mask' : [...interior].sort().join(',')
+    const key = `${original.side}|${curve.curved ? String(curve.curveBatch ?? '1') : '0'}|${interiorKey}|${this.posNodeKey(posNode)}`
     let depth = this.depthKeys.get(key)
     if (depth) return depth
-    depth = original.clone()
-    depth.colorWrite = false
-    depth.depthWrite = true
-    // A hair behind the surface it stands for, so the faded surface and the wire on its edges pass
-    // the depth test against it reliably, while anything farther still fails.
-    depth.polygonOffset = true
-    depth.polygonOffsetFactor = 1
-    depth.polygonOffsetUnits = 1
-    // In the transparent queue, so it is drawn after the world it must not hide.
-    depth.transparent = true
-    depth.forceSinglePass = true
-    const curve = RideVehicleLook.curveOf(original)
-    if (curve.curved) applyCurve(depth, curve.curveBatch)
-    if (interior?.size && depth instanceof T.NodeMaterial) {
-      const surface = attribute('surfaceId', 'float')
-      let keep: T.Node<'float'> = float(1)
-      for (const id of interior) keep = keep.mul(step(.5, abs(surface.sub(id))))
-      depth.opacityNode = keep
-      depth.alphaTest = .5
+    const basic = new T.MeshBasicNodeMaterial({
+      colorWrite: false,
+      depthWrite: true,
+      // In the transparent queue, so it is drawn after the world it must not hide.
+      transparent: true,
+      fog: false,
+      toneMapped: false,
+      // A hair behind the surface it stands for, so the faded surface and the wire on its edges pass
+      // the depth test against it reliably, while anything farther still fails.
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+      side: original.side,
+    })
+    basic.name = interior?.size ? 'ride-depth-interior' : 'ride-depth'
+    basic.forceSinglePass = true
+    if (posNode) basic.positionNode = posNode
+    if (curve.curved) applyCurve(basic, curve.curveBatch)
+    if (interior?.size) {
+      if (mask >= 0) {
+        const maskU = uniform(0).onObjectUpdate(({ object }) => (object?.userData.rideInteriorMask as number | undefined) ?? 0)
+        const sid = attribute('surfaceId', 'float').round()
+        const bit = mod(maskU.mul(exp2(sid.negate())).floor(), 2)
+        basic.opacityNode = float(1).sub(bit)
+      } else {
+        const surface = attribute('surfaceId', 'float')
+        let keep: T.Node<'float'> = float(1)
+        for (const id of interior) keep = keep.mul(step(.5, abs(surface.sub(id))))
+        basic.opacityNode = keep
+      }
+      basic.alphaTest = .5
     }
-    this.depthKeys.set(key, depth)
-    this.depths.set(depth, depth)
-    return depth
+    this.depthKeys.set(key, basic)
+    this.depths.set(basic, basic)
+    return basic
   }
 
   /** The two line materials every part shares: a bright accent line over a thin dark halo, a fixed width on screen. */
@@ -443,6 +542,9 @@ export class RideVehicleLook {
     const warm = arrivalSilhouette(source, Array.isArray(fade) ? fade[0] : fade)
     warm.material = fade
     warm.userData = { ...source.userData, arrivalGhost: true }
+    const inlineOnly = fade === original
+    warm.castShadow = inlineOnly ? source.castShadow : false
+    warm.receiveShadow = inlineOnly ? source.receiveShadow : false
     warm.visible = false
     warm.frustumCulled = false
     source.add(warm)
@@ -453,9 +555,10 @@ export class RideVehicleLook {
     // A cabin part writes no depth (see depthMaterial); a merged body leaves out its cabin surfaces.
     if (source.userData.rideInterior) return part
     const interior = source.geometry.userData.rideInteriorSurfaces as Set<number> | undefined
+    const mask = RideVehicleLook.interiorBitmask(interior)
     const depth = arrivalSilhouette(source, this.depthMaterial(entries[0], interior))
     depth.material = Array.isArray(original) ? original.map(m => this.depthMaterial(m, interior)) : this.depthMaterial(original, interior)
-    depth.userData = { arrivalGhost: true }
+    depth.userData = mask > 0 ? { arrivalGhost: true, rideInteriorMask: mask } : { arrivalGhost: true }
     depth.visible = false
     depth.frustumCulled = false
     depth.renderOrder = DEPTH_ORDER
@@ -549,7 +652,7 @@ export class RideVehicleLook {
     this.refresh()
     const restore: (() => void)[] = []
     try {
-      for (const { source, warm, depth } of this.parts.values()) {
+      for (const { source, original, fade, warm, depth } of this.parts.values()) {
         // drawLobbyLook temporarily includes the far water half of a split plume.
         if (!source.layers.mask || (!source.visible && !source.userData.waterFarHalf)) continue
         const mask = warm.layers.mask
@@ -563,9 +666,10 @@ export class RideVehicleLook {
           warm.visible = visible
           if (depth) depth.visible = depthVisible!
         })
+        const inlineOnly = fade === original
         warm.layers.mask = source.layers.mask
-        warm.castShadow = source.castShadow
-        warm.receiveShadow = source.receiveShadow
+        warm.castShadow = inlineOnly ? source.castShadow : false
+        warm.receiveShadow = inlineOnly ? source.receiveShadow : false
         warm.renderOrder = source.renderOrder
         warm.visible = true
         if (depth) depth.visible = true
@@ -595,6 +699,7 @@ export class RideVehicleLook {
     this.applied = true
     const { solid, wire } = rideVisibilityMix(percent)
     this.alpha.value = solid
+    this.fadeState.set(solid, centre, edge)
     // Fittings other systems draw on this vehicle (the effects lane's physical headlamps and lamp
     // glows) read this, so nothing solid hangs in a faded view (issue 653).
     this.target.object.userData.rideSolid = solid
@@ -622,11 +727,20 @@ export class RideVehicleLook {
       if (solid > 0) {
         const originals = Array.isArray(original) ? original : [original]
         const copies = Array.isArray(fade) ? fade : [fade]
+        let hasInline = false
         for (let i = 0; i < originals.length; i++) {
+          if (originals[i].userData.rideFadeInline === true) hasInline = true
+          if (copies[i] === originals[i]) continue
           copies[i].visible = originals[i].visible
           copies[i].opacity = originals[i].opacity * (copies[i] instanceof T.NodeMaterial ? 1 : solid)
         }
+        if (hasInline) source.userData.rideFade = this.fadeState
         this.restoreLayers(part)
+        if (fade !== original) {
+          if (!part.savedShadows) part.savedShadows = [source.castShadow, source.receiveShadow]
+          source.castShadow = false
+          source.receiveShadow = false
+        }
         if (depth && part.savedOrder === undefined) {
           part.savedOrder = source.renderOrder
           source.renderOrder = FADE_ORDER
@@ -634,8 +748,10 @@ export class RideVehicleLook {
         source.material = fade
         rideAuthoredMaterials.set(source, original)
       } else {
+        delete source.userData.rideFade
         source.material = original
         rideAuthoredMaterials.delete(source)
+        this.restoreShadows(part)
         this.restoreOrder(part)
         // A layer mask hides this draw while keeping its depth, wire children and transforms live.
         if (part.solidLayers === undefined || source.layers.mask !== 0) part.solidLayers = source.layers.mask
@@ -658,10 +774,19 @@ export class RideVehicleLook {
 
   private restorePart(part: Part): void {
     this.restoreLayers(part)
+    this.restoreShadows(part)
     this.restoreOrder(part)
+    delete part.source.userData.rideFade
     if (part.source.material === part.fade) part.source.material = part.original
     rideAuthoredMaterials.delete(part.source)
     if (part.depth) part.depth.visible = false
+  }
+
+  private restoreShadows(part: Part): void {
+    if (!part.savedShadows) return
+    part.source.castShadow = part.savedShadows[0]
+    part.source.receiveShadow = part.savedShadows[1]
+    part.savedShadows = undefined
   }
 
   private restoreOrder(part: Part): void {

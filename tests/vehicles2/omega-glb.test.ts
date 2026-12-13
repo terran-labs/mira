@@ -277,4 +277,64 @@ describe('Omega sculpted meshes mounted', () => {
     }
     for (const bad of [NaN, -3, 7]) expect(Object.values(omegaGlassPose(bad)).every(Number.isFinite)).toBe(true)
   })
+
+  it('keeps Omega glass forceSinglePass and LOD2 opaque receiveShadow parity (#151)', async () => {
+    const [base] = await loadOmegaShape(0)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+    try {
+      // Box roof glass (before sculpted mount) also carries forceSinglePass so roof-glass merges.
+      const boxTruck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+      try {
+        let roofGlass = 0
+        boxTruck.craft.roof.object.traverse(o => {
+          if (o instanceof THREE.Mesh && (o.material as THREE.Material).userData.glass) {
+            roofGlass++
+            expect((o.material as THREE.Material).forceSinglePass).toBe(true)
+          }
+        })
+        expect(roofGlass).toBeGreaterThan(0)
+      } finally {
+        boxTruck.dispose()
+      }
+
+      truck.mountSculpted(base)
+      let glassCount = 0
+      truck.craft.object.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return
+        const m = o.material as THREE.Material
+        if (m.userData.glass) {
+          glassCount++
+          expect(m.forceSinglePass, m.name).toBe(true)
+        }
+      })
+      expect(glassCount).toBeGreaterThan(0)
+
+      const lod1 = truck.craft.object.getObjectByName('omega-lod1')
+      const lod2 = truck.craft.object.getObjectByName('omega-lod2')
+      expect(lod1).toBeDefined()
+      expect(lod2).toBeDefined()
+      // Distant LOD1/LOD2 merged bodies reuse the pooled merged16|p showroom pipeline (no 'tyre' role).
+      for (const lod of [lod1!, lod2!]) {
+        lod.traverse(o => {
+          if (!(o instanceof THREE.Mesh)) return
+          const m = o.material as THREE.Material
+          expect(m.name).not.toContain('tyre')
+        })
+      }
+      let opaqueLod2 = 0
+      lod2!.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return
+        const m = o.material as THREE.Material
+        if (!m.transparent && m.name !== 'head' && m.name !== 'tail' && m.name !== 'amber') {
+          opaqueLod2++
+          expect(o.castShadow).toBe(false)
+          expect(o.receiveShadow).toBe(true)
+        }
+      })
+      expect(opaqueLod2).toBeGreaterThan(0)
+    } finally {
+      truck.dispose()
+    }
+  })
 })

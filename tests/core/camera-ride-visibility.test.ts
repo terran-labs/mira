@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BoxGeometry, BufferAttribute, CustomBlending, Group, InstancedMesh, type InterleavedBufferAttribute, type Line2NodeMaterial, type Material, Matrix4, Mesh, MeshBasicNodeMaterial, OneFactor, SphereGeometry } from 'three/webgpu'
+import { BoxGeometry, BufferAttribute, CustomBlending, DoubleSide, GLSLNodeBuilder, Group, InstancedMesh, type InterleavedBufferAttribute, type Line2NodeMaterial, type Material, Matrix4, Mesh, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, OneFactor, SphereGeometry, WGSLNodeBuilder } from 'three/webgpu'
 import { vec4 } from 'three/tsl'
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { params } from '../../shared/params'
-import { DEPTH_ORDER, FADE_ORDER, HALO_ORDER, HALO_WIDTH, RideVehicleLook, RideVisibilityPreference, WIRE_ORDER, WIRE_WIDTH, featureEdges, markRideInterior, rideCentreClear, rideEdgeClear, rideVehicleVisibility, rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
+import { DEPTH_ORDER, FADE_ORDER, HALO_ORDER, HALO_WIDTH, RIDE_FADE_NONE, RideVehicleLook, RideVisibilityPreference, WIRE_ORDER, WIRE_WIDTH, applyInlineRideFade, featureEdges, markRideInterior, rideCentreClear, rideEdgeClear, rideVehicleVisibility, rideVisibilityMix } from '../../src/vehicles/effects/rideVisibility'
 import { rideAuthoredMaterials } from '../../src/vehicles/effects/arrivalLook'
 import { GLARE_ORDER } from '../../src/vehicles/effects/headlampOptics'
 import { HoverBody } from '../../src/vehicles/hover/HoverBody'
@@ -455,5 +456,139 @@ describe('ride vehicle visibility (issue 653)', () => {
     })
     expect(tankTrimMarked).toBe(true)
     tank.dispose()
+  })
+
+  it('uses lightweight shared ride-depth materials and matches source shadow flags on warm copies (#151)', () => {
+    const pbrA = new MeshPhysicalNodeMaterial({ color: 0x336699, clearcoat: 1 })
+    const pbrB = new MeshStandardNodeMaterial({ color: 0x993333, roughness: 0.4 })
+    const geoA = new BoxGeometry().toNonIndexed()
+    const geoB = new BoxGeometry().toNonIndexed()
+    const idsA = new Float32Array(geoA.attributes.position.count).fill(0)
+    const idsB = new Float32Array(geoB.attributes.position.count).fill(2)
+    geoA.setAttribute('surfaceId', new BufferAttribute(idsA, 1))
+    geoB.setAttribute('surfaceId', new BufferAttribute(idsB, 1))
+    geoA.userData.rideInteriorSurfaces = new Set([1])
+    geoB.userData.rideInteriorSurfaces = new Set([2, 4])
+
+    const meshA = new Mesh(geoA, pbrA)
+    const meshB = new Mesh(geoB, pbrB)
+    const meshPlain = new Mesh(new BoxGeometry(), pbrB)
+    meshA.castShadow = true; meshA.receiveShadow = true
+    meshB.castShadow = false; meshB.receiveShadow = true
+    meshPlain.castShadow = true; meshPlain.receiveShadow = false
+    const object = new Group().add(meshA, meshB, meshPlain)
+    const look = new RideVehicleLook()
+    look.select({ object, colors: { accent: 0x9bcaff, body: 0x112231 } })
+    try {
+      const precompiled = [...look.precompileMeshes()]
+      const depthOf = (m: Mesh) => m.children.find(o => (o as Mesh).material && ((o as Mesh).material as Material).colorWrite === false) as Mesh
+      const warmOf = (m: Mesh) => m.children.find(o => (o as Mesh).material && ((o as Mesh).material as Material).colorWrite !== false) as Mesh
+
+      // Non-inline fade warm copies stay out of CSM shadow passes; live apply() matches by
+      // temporarily disabling source shadows and restore() puts original flags back (#151).
+      expect(warmOf(meshA).castShadow).toBe(false)
+      expect(warmOf(meshA).receiveShadow).toBe(false)
+      expect(warmOf(meshB).castShadow).toBe(false)
+      expect(warmOf(meshB).receiveShadow).toBe(false)
+      expect(warmOf(meshPlain).castShadow).toBe(false)
+      expect(warmOf(meshPlain).receiveShadow).toBe(false)
+      look.apply(60)
+      expect(meshA.castShadow).toBe(false)
+      expect(meshA.receiveShadow).toBe(false)
+      expect(meshB.receiveShadow).toBe(false)
+      expect(meshPlain.castShadow).toBe(false)
+      look.restore()
+      expect(meshA.castShadow).toBe(true)
+      expect(meshA.receiveShadow).toBe(true)
+      expect(meshB.castShadow).toBe(false)
+      expect(meshB.receiveShadow).toBe(true)
+      expect(meshPlain.castShadow).toBe(true)
+      expect(meshPlain.receiveShadow).toBe(false)
+      expect(precompiled.length).toBeGreaterThan(0)
+
+      // Different PBR materials and interior sets share lightweight MeshBasicNodeMaterial ride-depth shaders.
+      const depthA = depthOf(meshA)
+      const depthB = depthOf(meshB)
+      const depthPlain = depthOf(meshPlain)
+      expect(depthA.material).toBeInstanceOf(MeshBasicNodeMaterial)
+      expect(depthA.material).toBe(depthB.material)
+      expect((depthA.material as Material).name).toBe('ride-depth-interior')
+      expect(depthA.userData.rideInteriorMask).toBe(1 << 1)
+      expect(depthB.userData.rideInteriorMask).toBe((1 << 2) | (1 << 4))
+      expect(depthPlain.material).toBeInstanceOf(MeshBasicNodeMaterial)
+      expect((depthPlain.material as Material).name).toBe('ride-depth')
+
+      for (const [lang, Builder] of [['wgsl', WGSLNodeBuilder], ['glsl', GLSLNodeBuilder]] as const) {
+        for (const d of [depthA, depthPlain]) {
+          const st = buildStages(d, Builder)
+          expect(shaderScopeErrors(st.vertex, st.fragment, lang), `${(d.material as Material).name} (${lang})`).toEqual([])
+        }
+      }
+      // Verify ride-depth WGSL is genuinely lightweight (not a cloned 70 KB PBR shader).
+      const plainWgsl = buildStages(depthPlain, WGSLNodeBuilder)
+      expect(plainWgsl.fragment.length).toBeLessThan(8_000)
+
+      // DoubleSide gets its own cached depth material.
+      const dsMat = new MeshStandardNodeMaterial({ side: DoubleSide })
+      const dsMesh = new Mesh(new BoxGeometry(), dsMat)
+      object.add(dsMesh)
+      look.apply(75)
+      expect(depthOf(dsMesh).material).not.toBe(depthPlain.material)
+      expect((depthOf(dsMesh).material as Material).side).toBe(DoubleSide)
+      dsMesh.geometry.dispose()
+      dsMat.dispose()
+    } finally {
+      look.dispose()
+      geoA.dispose()
+      geoB.dispose()
+      meshPlain.geometry.dispose()
+      pbrA.dispose()
+      pbrB.dispose()
+    }
+  })
+
+  it('reuses rideFadeInline transparent materials without cloning and isolates per-object fade across vehicles (#151)', () => {
+    const sharedMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
+    sharedMat.forceSinglePass = true
+    sharedMat.outputNode = vec4(1, 0.5, 0.25, 0.8)
+    applyInlineRideFade(sharedMat, 'premultiplied')
+    expect(sharedMat.userData.rideFadeInline).toBe(true)
+
+    let disposed = 0
+    sharedMat.addEventListener('dispose', () => { disposed++ })
+
+    const localMesh = new Mesh(new BoxGeometry(), sharedMat)
+    const remoteMesh = new Mesh(new BoxGeometry(), sharedMat)
+    const localRoot = new Group().add(localMesh)
+    const look = new RideVehicleLook()
+    look.select({ object: localRoot, colors: { accent: 0x9bcaff, body: 0x112231 } })
+    try {
+      params.set(rideCentreClear.def.id, 70)
+      params.set(rideEdgeClear.def.id, 10)
+      look.apply(60)
+      // Same shared material instance (zero Ride-fade clone pipeline).
+      expect(localMesh.material).toBe(sharedMat)
+      expect(remoteMesh.material).toBe(sharedMat)
+      // Local mesh gets the active fade state; remote mesh stays untouched (reads RIDE_FADE_NONE).
+      expect(localMesh.userData.rideFade).toMatchObject({ x: 0.6, y: 0.7, z: 0.1 })
+      expect(remoteMesh.userData.rideFade).toBeUndefined()
+      expect(RIDE_FADE_NONE).toMatchObject({ x: 1, y: 0, z: 0 })
+
+      for (const [lang, Builder] of [['wgsl', WGSLNodeBuilder], ['glsl', GLSLNodeBuilder]] as const) {
+        const st = buildStages(localMesh, Builder)
+        expect(shaderScopeErrors(st.vertex, st.fragment, lang), `rideFadeInline (${lang})`).toEqual([])
+      }
+
+      look.restore()
+      expect(localMesh.userData.rideFade).toBeUndefined()
+      // Switching targets or disposing RideVehicleLook must never dispose the shared authored material.
+      look.select(undefined)
+      look.dispose()
+      expect(disposed).toBe(0)
+    } finally {
+      localMesh.geometry.dispose()
+      remoteMesh.geometry.dispose()
+      sharedMat.dispose()
+    }
   })
 })

@@ -100,7 +100,7 @@ it('draws a far faced copy with the same shader, reading the part it copies', ()
   } finally { dispose() }
 })
 
-it('draws the distant silhouettes, dressed once attached, with the plain parts\' shader and the player\'s colour', () => {
+it('draws the distant silhouettes, dressed once attached, with the plain parts\' shader at shading 0 and pooled merged showroom at shading >= 1', () => {
   params.set(vehicleShading.def.id, 0)
   const part = craft()
   const hover = new HoverBody(LOWWING_SPEC, 2, true), jet = new GameJet()
@@ -110,16 +110,24 @@ it('draws the distant silhouettes, dressed once attached, with the plain parts\'
     part.at(5, false)
     hover.showroom()
     jet.far; jet.attach()
+    a.at(200, true); b.at(200, true)
     hover.setColors(0x123456, 0x654321); jet.setColors('#abcdef', '#fedcba')
-    const outlines = [hover.object.children[0] as Drawn, jet.far]
+    const outlines = [hover.object.children[0] as Drawn, jet.far as unknown as Drawn]
     for (const outline of outlines) {
       expect(outline.receiveShadow).toBe(true)
       expect(outline.material.userData.nightReadable).toBe(true)
       expect(outline.material.userData.lavaGlow).toBe(true)
       expect(wgsl(outline)).toBe(wgsl(part.fin))
     }
-    expect(outlines[0].material.color.getHex()).toBe(0x123456)
-    expect(outlines[1].material.color.getHexString()).toBe('abcdef')
+    expect(getPackedSources(outlines[0])?.[0].color.getHex()).toBe(0x123456)
+    expect(getPackedSources(outlines[1])?.[0].color.getHexString()).toBe('abcdef')
+
+    // At shading >= 1, distant silhouettes stay on the compiled merged showroom pipeline (#151).
+    params.set(vehicleShading.def.id, 2)
+    a.at(200, true); b.at(200, true)
+    for (const outline of outlines) {
+      expect(outline.material.userData.mergedPalette).toBe(true)
+    }
   } finally { part.dispose(); hover.dispose(); jet.dispose() }
 })
 

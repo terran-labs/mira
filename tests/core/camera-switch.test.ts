@@ -120,7 +120,8 @@ it('keeps the parked Ride fixtures for the first switch without exposing them af
       expect(hidden.visible || hidden.children.some(o => o.visible)).toBe(false)
       fade = source.children.find(o => o instanceof InstancedMesh && !Array.isArray(o.material) && o.material.colorWrite) as InstancedMesh
       depth = source.children.find(o => o instanceof InstancedMesh && !Array.isArray(o.material) && !o.material.colorWrite) as InstancedMesh
-      expect(fade.visible && depth.visible && fade.castShadow && fade.receiveShadow).toBe(true)
+      expect(fade.visible && depth.visible).toBe(true)
+      expect(fade.castShadow || fade.receiveShadow).toBe(false)
       expect(fade.layers.mask).toBe(source.layers.mask)
       expect(depth.castShadow || depth.receiveShadow).toBe(false)
       expect(lines()).toHaveLength(2)

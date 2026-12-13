@@ -41,6 +41,7 @@ import { heatOwner } from './lavaGlow'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
+import { applyInlineRideFade } from '../effects/rideVisibility'
 import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
@@ -1163,6 +1164,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const first = sources[0]
   material.name = `${first.name || meshName} showroom ${tier}`
   material.side = first.side; material.transparent = first.transparent; material.opacity = first.opacity
+  material.forceSinglePass = first.forceSinglePass
   // Faceted panels are a property of the surface, not a look: carried into every tier.
   material.flatShading = first.flatShading
   const id = merged ? attribute<'float'>('surfaceId', 'float').round().toVar() : null
@@ -1862,7 +1864,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   material.colorNode = canopyTint.mul(strength).mul(exteriorBloom)
   material.opacityNode = clamp(strength.mul(CANOPY_COVER), 0, .6).mul(select(isOutside, float(1), float(.2)))
   // Unfogged (premultiplied): light and cover dim with the water as the hull does (issue 501).
-  return fadeGlowWithWater(material, 'premultiplied')
+  return applyInlineRideFade(fadeGlowWithWater(material, 'premultiplied'), 'premultiplied')
 }
 /** Size of one cell of the canopy lattice, in metres. */
 const CANOPY_CELL = .11
@@ -2014,12 +2016,12 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       const flakeKey = tier === 3 && (role === 'paint' || role === 'accent') ? 'fl' : ''
       return [
         lookKey, flakeKey, effCoat > 0 ? 'p' : 's', Number(intensity) > 0 ? 'e' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '',
-        role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
+        role === 'paint' && m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
       ].join(':')
     }
     return [
       role, m.userData.noScales === true ? 'nosc' : '', tier >= 2 && isMetallicPaint(m, role) ? 'mp' : '', effCoat > 0 ? `p${effCoat}/${effCoatRough}` : 's', effRough, effMetal, intensity,
-      m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '',
+      m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
     ].join(':')
   })
   return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ...surfaces].join('|')
@@ -2330,6 +2332,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
             tint.forceSinglePass = true
             // Split at the waterline per pixel (issue 507), as the other tiers' canopies are.
             if (split) weighWaterHalf(tint)
+            applyInlineRideFade(tint, 'alpha')
             tint.userData.sharedShowroom = true
             pool.set(key, { material: tint, users: 1 })
             pooled.set(tint, key)
@@ -2370,7 +2373,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     const scene = sceneOf()
     if (!scene || !remote || reducedDetail.has(root)) return []
     const shade = Math.max(0, Math.min(2, Math.round(vehicleShading.value))) as 0 | 1 | 2
-    const wanted = [...new Set<0 | 1 | 2>([0, shade])].filter(tier => tier !== current)
+    const wanted = shade === current ? [] : [shade]
     if (!wanted.length) return []
     const displayed = entries.map(({ mesh }) => mesh.material), displayedTier = current
     const made: T.Mesh[] = [], seen = new Set<string>()
@@ -2452,15 +2455,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     // under load. A value the player set by hand is honoured as it is.
     let tier = Math.max(0, Math.min(3, Math.round(vehicleShading.value))) as ShadingTier
     far = paintFar(distance, remote, far)
-    if (remote) tier = far ? 0 : Math.min(tier, 2) as ShadingTier
-    // A reduced model (markReducedShowroomDetail) waits for its first distance in plain paint. A jet
-    // builds a gear pose's medium model from Jet.update, after the frame's detail callbacks, so its
-    // first refresh had no distance (0, not yet known remote) and dressed it in the closest tier:
-    // that frame built the tier's shader in play for a model 140 m away that then went straight
-    // back to plain (the 'Merged static surfaces showroom 2' stall on a Galaxy Z Fold8). A reduced
-    // model is only shown beyond the near distance, where plain paint applies anyway. Once placed
-    // it follows its distance as before; a model with no vehicle (a viewer) is never held.
-    if (!placed && owned && reducedDetail.has(root)) tier = 0
+    // Keep distant remote and reduced-detail models on the already-compiled showroom tier (<= 2,
+    // flakes off) when vehicleShading >= 1: scaleFadeFn already fades micro-patterns past ~15 m,
+    // avoiding compiling separate tier-0 plain palette/canopy/glass tail pipelines (#151).
+    if (remote) tier = Math.min(tier, 2) as ShadingTier
+    if (!placed && owned && reducedDetail.has(root)) tier = Math.min(tier, 2) as ShadingTier
     use(tier)
     if (tier === 0) faceForward(remote && far)
     const scene = sceneOf()

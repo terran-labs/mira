@@ -85,9 +85,7 @@ describe('showroom vehicle shading',()=>{
   expect(hasDrawnColor(drawnFor(built.colorNode,body),paint.color)).toBe(true)
   dispose()
  })
- it('keeps a reduced detail model plain until its first distance, so a late gear pose builds no close tier in play',()=>{
-  // A jet builds a gear pose's medium model after the frame's detail callbacks: its first
-  // refresh has no distance yet. The model is only shown where plain paint applies anyway.
+ it('keeps a reduced detail model on the already-compiled showroom tier when vehicleShading >= 1 and plain at tier 0 (#151)',()=>{
   params.set(vehicleShading.def.id,3)
   const owner=new T.Group(),root=new T.Group(),paint=setRole(std('Body'),'paint'),body=new T.Mesh(box(),paint)
   root.add(body);owner.add(root)
@@ -95,15 +93,18 @@ describe('showroom vehicle shading',()=>{
   owner.userData.registerVehicleDetail=(fn:typeof detail)=>{detail=fn;return()=>{}}
   markReducedShowroomDetail(root)
   const dispose=applyShowroom(root,()=>{})
-  expect(body.material).toBe(paint)
-  // Placed far away: still plain. Placed close: it follows its distance as before.
-  detail(140,true,3)
-  expect(body.material).toBe(paint)
-  detail(8,true,3)
+  // Never compiles a separate tier-0 plain pipeline while vehicleShading >= 1.
   expect(body.material).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
+  const tier2=body.material
+  detail(140,true,3)
+  expect(body.material).toBe(tier2)
+  detail(8,true,3)
+  expect(body.material).toBe(tier2)
+  params.set(vehicleShading.def.id,0)
+  expect(body.material).toBe(paint)
   dispose()
  })
- it('drops remote vehicles to plain materials at distance, with hysteresis, and never gives them flakes',()=>{
+ it('keeps remote vehicles on the compiled showroom tier without flakes when vehicleShading >= 1, and plain at tier 0 (#151)',()=>{
   params.set(vehicleShading.def.id,3)
   const owner=new T.Group(),root=new T.Group();owner.add(root)
   let detail:(distance:number,remote:boolean,level:number)=>void=()=>{}
@@ -112,17 +113,18 @@ describe('showroom vehicle shading',()=>{
   const dispose=applyShowroom(root,()=>{})
   const local=body.material
   expect(showroomFlakesOn(body)).toBe(1)
-  // Near, a remote vehicle wears the tier 2 look: with tier 3 in play that is tier 3's material
-  // with this vehicle's flakes and colour flip switched off (showroom.ts programTier).
+  // Near and far remote vehicles share the compiled tier-2 look with flakes switched off.
   detail(10,true,2);const near=body.material
   expect(near).toBe(local);expect(near).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
   expect(showroomFlakesOn(body)).toBe(0)
-  // Distances from the registry: plain past the paint distance and its slack, back inside it.
   const {paint:at}=detailDistances(),out=at*(1+DETAIL_HYSTERESIS)
-  detail(out*1.01,true,2);expect(body.material).toBe(paint)
-  detail(at*1.01,true,2);expect(body.material).toBe(paint)
+  detail(out*1.01,true,2);expect(body.material).toBe(near);expect(showroomFlakesOn(body)).toBe(0)
+  detail(at*1.01,true,2);expect(body.material).toBe(near)
   detail(at*.99,true,2);expect(body.material).toBe(near)
   detail(200,false,2);expect(body.material).toBe(local);expect(showroomFlakesOn(body)).toBe(1)
+  // Manual plain tier (vehicleShading === 0) still switches cleanly to plain paint.
+  params.set(vehicleShading.def.id,0)
+  expect(body.material).toBe(paint)
   dispose()
  })
  it('warms a far vehicle\'s close-up materials on proxies, in turn, so arriving only swaps references',()=>{
@@ -147,7 +149,7 @@ describe('showroom vehicle shading',()=>{
   try {
    // Both far. The first to ask takes the turn; the other waits and builds nothing.
    a.tick(80);b.tick(80)
-   expect(a.body.material,'still plain while far').toBe(a.paint)
+   expect(a.body.material,'compiled showroom tier while far').toBeInstanceOf(T.MeshPhysicalNodeMaterial)
    expect(a.proxies()?.length).toBe(2);expect(b.proxies()).toBeUndefined()
    const [bodyProxy,wheelProxy]=a.proxies()!,near=bodyProxy.material
    expect(near).toBeInstanceOf(T.MeshPhysicalNodeMaterial);expect(bodyProxy.geometry).toBe(a.body.geometry)
@@ -283,10 +285,12 @@ describe('showroom vehicle shading',()=>{
   const dispose = applyShowroom(root, () => {})
   try {
    tick(80, true, 2)
-   expect(body.material).toBe(paint)
+   expect(body.material).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
    expect(scene.children.some(o => o.name === 'Showroom warm')).toBe(false)
    tick(8, true, 2)
    expect(body.material).toBeInstanceOf(T.MeshPhysicalNodeMaterial)
+   params.set(vehicleShading.def.id, 0)
+   expect(body.material).toBe(paint)
   } finally { dispose() }
  })
  it('gives a new set the sky map as it is built, so first use does not ask for a recompile',()=>{

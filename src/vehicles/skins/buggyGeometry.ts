@@ -105,7 +105,11 @@ export function distantBuggyBody(body: THREE.Color, accent: THREE.Color, far: bo
         setRole(new THREE.MeshStandardMaterial({ color: 0x660000, emissive: 0x990000 }), 'lamp'))
     }
   } else {
-    const rubber = setRole(new THREE.MeshStandardMaterial({ color: 0x171b20 }), 'tyre')
+    // Distant LOD2 wheels (> 30–60 m away) where tyre tread bump is sub-pixel: tag as trim with
+    // noScales so farBody merges into the shared merged16|p showroom pipeline instead of compiling
+    // a dedicated unpooled tyre-bump variant (#151).
+    const rubber = setRole(new THREE.MeshStandardMaterial({ color: 0x171b20, roughness: 0.92 }), 'trim')
+    rubber.userData.noScales = true
     for (const x of [-1.1, 1.1]) for (const z of [-1.3, 1.3]) {
       add(new THREE.CylinderGeometry(.52, .52, .49, 6).rotateZ(Math.PI / 2).translate(x, -.2, z), rubber)
     }
