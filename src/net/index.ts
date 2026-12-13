@@ -73,6 +73,7 @@ import { botGameOptions } from './bots'
 import { BotRamReporter } from './botRams'
 import { RamContacts, type RamWorld } from './ramContacts'
 import { botManagement, canModerate, type ModerationReason, type RoomKind } from '../../shared/moderation'
+import type { ReportReasonId, ReportResult, ReportStatus } from '../../shared/report'
 import { deviceLabelSync, deviceModel } from '../core/device'
 import { localStore } from '../core/safeStorage'
 import { CLOSE_EJECTED, type BanishChoice, type BotTraits, type BotTraitsPatch } from '../../shared/protocol'
@@ -357,6 +358,10 @@ export class NetClient implements System {
   private readonly botChargeAim = new Map<number, ChargeAimReporter>()
   /** The room relays charge aims (its welcome says so); an older room is told nothing. */
   private roomChargeAim = false
+  /** The room accepts player reports (its welcome announced `canReport: true`). */
+  private roomCanReport = false
+  /** Pending report-result callbacks keyed by target player id. */
+  private readonly pendingReports = new Map<number, { resolve: (result: ReportResult) => void; timer: ReturnType<typeof setTimeout> }[]>()
   readonly pesters: Pesters
   /** Which remote vehicles a round world lets this frame skip (roundCull.ts). */
   private readonly remoteCull = new RoundCull()
@@ -854,6 +859,8 @@ export class NetClient implements System {
   private resumeAfterPageHide = false
 
   private closeRoom(): void {
+    this.roomCanReport = false
+    this.clearPendingReports('failed')
     try { this.send({ type: 'leave' }) }
     finally { this.conn.close() }
   }
@@ -2607,6 +2614,8 @@ export class NetClient implements System {
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
+        this.roomCanReport = msg.canReport === true
+        this.uiDirty = true
         this.chargeAim.reset()
         this.botChargeAim.clear()
         this.localAfterFull = false
@@ -2804,6 +2813,16 @@ export class NetClient implements System {
       case 'banish-refused':
         this.ctx.onBanishRefused?.()
         break
+      case 'report-result': {
+        const list = this.pendingReports.get(msg.id)
+        if (list?.length) {
+          const entry = list.shift()!
+          if (!list.length) this.pendingReports.delete(msg.id)
+          clearTimeout(entry.timer)
+          entry.resolve({ ok: msg.ok, status: msg.status, ...(msg.wait !== undefined ? { wait: msg.wait } : {}) })
+        }
+        break
+      }
       case 'error':
         if (msg.message === 'busy') break
         if (msg.message === 'room is full') {
@@ -2843,6 +2862,41 @@ export class NetClient implements System {
   muteForEveryone(id: number, muted: boolean): void { this.send({ type: 'mute', id, muted }) }
   /** Eject a player, kept out of this world for `banish`, or remove a bot. */
   eject(id: number, banish: BanishChoice = 'none'): void { this.send({ type: 'eject', id, banish }) }
+  /** True when this room accepts player reports (server advertised `canReport: true`). */
+  get canReport(): boolean { return this.connected && this.roomCanReport }
+  /** Report another person in this room (#249). Returns immediately when reporting is unavailable. */
+  reportPlayer(id: number, reason: ReportReasonId, note?: string): Promise<ReportResult> {
+    if (!this.canReport) return Promise.resolve({ ok: false, status: 'unavailable' })
+    const trimmed = typeof note === 'string' ? note.trim() : ''
+    return new Promise<ReportResult>(resolve => {
+      const entry = {
+        resolve,
+        timer: setTimeout(() => {
+          const list = this.pendingReports.get(id)
+          if (list) {
+            const at = list.indexOf(entry)
+            if (at >= 0) list.splice(at, 1)
+            if (!list.length) this.pendingReports.delete(id)
+          }
+          resolve({ ok: false, status: 'failed' })
+        }, 15_000),
+      }
+      const list = this.pendingReports.get(id) ?? []
+      list.push(entry)
+      this.pendingReports.set(id, list)
+      this.send({ type: 'report', id, reason, ...(trimmed ? { note: trimmed } : {}) })
+    })
+  }
+  private clearPendingReports(status: ReportStatus): void {
+    if (!this.pendingReports) return
+    for (const list of this.pendingReports.values()) {
+      for (const entry of list) {
+        clearTimeout(entry.timer)
+        entry.resolve({ ok: false, status })
+      }
+    }
+    this.pendingReports.clear()
+  }
   /** Set traits (0..1) or drop overrides (null: back to the bot's nature, PlayerInfo.nature). */
   setBotTraits(bot: number, traits: BotTraitsPatch): void { this.send({ type: 'bot-traits', bot, traits }) }
   /** Host only: switch a bot's vehicle kind in place and replicate to the room. */
@@ -3025,6 +3079,8 @@ export class NetClient implements System {
     // had lost its GPU once threw from disposing a remote vehicle); the first error is thrown
     // on afterwards, for the Connection to report. Reconnecting never waits on any of this.
     this.welcomed = false
+    this.roomCanReport = false
+    this.clearPendingReports('failed')
     this.clock.reset()
     this.pingsSent = 0
     let failed = false

@@ -74,7 +74,7 @@ import {
 // ids pass through with a basic type check instead.
 import { MIN_CLOSING, SHOVE_SHARE, cleanShove } from '../src/net/shove'
 import { wrapDistance } from '../shared/wrap'
-import { logEvent, roomTag } from './log'
+import { logError, logEvent, roomTag } from './log'
 import { KeyFailures, cleanKeyHash, cleanRole, isReservedName, keyMatches, parseReservedNames, stripBadgeLookalikes } from './creator'
 import { TERRAIN_PARAM_IDS } from '../src/world/terrain/settings'
 import { sunDayLength } from '../src/world/sky/dayParams'
@@ -96,6 +96,11 @@ import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
 import { RoomVoice } from './voice'
 import type { VoiceProvider } from './voiceProvider'
+import { cleanReportReason } from '../shared/report'
+import {
+  REPORT_ROOM_BURST, REPORT_ROOM_REFILL_S, REPORT_SENDER_BURST, REPORT_SENDER_REFILL_S,
+  type PlayerReportPayload, type ReportSender,
+} from './report'
 
 /** One connection, as the room sees it. */
 export interface Peer {
@@ -131,6 +136,11 @@ export interface RoomOptions {
   voice?: VoiceProvider | null
   /** Register asynchronous work (SFU/TURN calls) so a Durable Object keeps it alive across teardown. */
   track?: (p: Promise<unknown>) => void
+  /**
+   * Optional player report dispatcher (server/report.ts), wired only when `PLAYER_REPORT_EMAIL` is
+   * bound. Absent/null keeps reporting hidden (`canReport` omitted from welcome).
+   */
+  reportPlayer?: ReportSender | null
 }
 
 /** What a Durable Object stores to survive hibernation. */
@@ -412,6 +422,10 @@ export class Room {
   private readonly pending = new Map<Peer, number>()
   private readonly players = new Map<Peer, Player>()
   private readonly voice: RoomVoice
+  private readonly trackTask?: (p: Promise<unknown>) => void
+  private readonly reportSender: ReportSender | null
+  private readonly reportRoomBucket: ChatBucket
+  private readonly reportSenderBuckets = new Map<string, { bucket: ChatBucket; at: number }>()
   /** Vehicles the host simulates, by bot id. */
   private readonly bots = new Map<number, Player>()
   private readonly values = new Map<string, ParamWireValue>()
@@ -456,7 +470,10 @@ export class Room {
     this.banished = new BanishList(opts.banishes, this.now)
     this.onBanishes = opts.onBanishes
     this.analytics = opts.analytics
+    this.trackTask = opts.track
     this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track)
+    this.reportSender = opts.reportPlayer ?? null
+    this.reportRoomBucket = new ChatBucket(REPORT_ROOM_BURST, REPORT_ROOM_REFILL_S, this.now())
     this.maxPlayers = opts.maxPlayers ?? MAX_ROOM_PLAYERS
     this.onPersist = opts.onPersist
     this.creatorHash = cleanKeyHash(opts.creatorKeySha256)
@@ -632,6 +649,9 @@ export class Room {
         break
       case 'eject':
         this.onEject(peer, player, msg.id, msg.banish)
+        break
+      case 'report':
+        this.onReport(peer, player, msg.id, msg.reason, msg.note)
         break
       case 'bot-traits':
         this.onBotTraits(player, msg.bot, msg.traits)
@@ -1333,6 +1353,7 @@ export class Room {
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
       ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
       ...(this.voice.configured ? { voice: true as const } : {}),
+      ...(this.reportSender ? { canReport: true as const } : {}),
     }
     const text = JSON.stringify(welcome)
     if (largeWelcome || text.length <= MAX_JSON_BYTES) peer.send(text)
@@ -2277,6 +2298,84 @@ export class Room {
     this.leaving = 'ejected'
     try { if (targetPeer) this.leave(targetPeer, target) } finally { this.leaving = null }
     targetPeer?.close(CLOSE_EJECTED, 'ejected')
+  }
+
+  private reportSenderBucket(actor: Player, now: number): ChatBucket {
+    const key = actor.aid ? `a:${actor.aid}` : actor.token ? `t:${actor.token}` : `id:${actor.info.id}`
+    const existing = this.reportSenderBuckets.get(key)
+    if (existing) { existing.at = now; return existing.bucket }
+    if (this.reportSenderBuckets.size >= 128) {
+      const staleMs = REPORT_SENDER_BURST * REPORT_SENDER_REFILL_S * 1000
+      for (const [k, entry] of this.reportSenderBuckets) {
+        if (now - entry.at >= staleMs) this.reportSenderBuckets.delete(k)
+      }
+      if (this.reportSenderBuckets.size >= 128) {
+        const oldest = this.reportSenderBuckets.keys().next().value
+        if (oldest !== undefined) this.reportSenderBuckets.delete(oldest)
+      }
+    }
+    const bucket = new ChatBucket(REPORT_SENDER_BURST, REPORT_SENDER_REFILL_S, now)
+    this.reportSenderBuckets.set(key, { bucket, at: now })
+    return bucket
+  }
+
+  /**
+   * Player report (#249 Part 2): dark-gated on `this.reportSender`. Validates target and reason,
+   * enforces both per-sender and per-room rate limits before consuming either bucket, and emails
+   * only display names, room, UTC time, and sanitized short reason.
+   */
+  private onReport(peer: Peer, actor: Player, id: unknown, rawReason: unknown, rawNote: unknown): void {
+    const targetId = typeof id === 'number' && Number.isInteger(id) ? id : 0
+    if (!this.reportSender) {
+      this.sendTo(peer, { type: 'report-result', id: targetId, ok: false, status: 'unavailable' })
+      return
+    }
+    if (actor.info.bot || targetId <= 0 || targetId === actor.info.id || isBotId(targetId)) {
+      this.sendTo(peer, { type: 'report-result', id: targetId, ok: false, status: 'invalid' })
+      return
+    }
+    const target = this.byId(targetId)
+    if (!target || target.info.bot) {
+      this.sendTo(peer, { type: 'report-result', id: targetId, ok: false, status: 'invalid' })
+      return
+    }
+    const cleaned = cleanReportReason(rawReason, rawNote)
+    if (!cleaned) {
+      this.sendTo(peer, { type: 'report-result', id: targetId, ok: false, status: 'invalid' })
+      return
+    }
+    const now = this.now()
+    const senderBucket = this.reportSenderBucket(actor, now)
+    const senderWait = senderBucket.wait(now)
+    const roomWait = this.reportRoomBucket.wait(now)
+    if (senderWait > 0 || roomWait > 0) {
+      this.sendTo(peer, {
+        type: 'report-result', id: targetId, ok: false, status: 'rate',
+        wait: Math.max(1, Math.ceil(Math.max(senderWait, roomWait))),
+      })
+      return
+    }
+    senderBucket.take(now)
+    this.reportRoomBucket.take(now)
+    const payload: PlayerReportPayload = {
+      reporterName: actor.info.name,
+      reportedName: target.info.name,
+      room: this.name,
+      atMs: now,
+      reason: cleaned.summary,
+    }
+    const sender = this.reportSender
+    const task = Promise.resolve()
+      .then(() => sender(payload))
+      .then(() => {
+        logEvent('player_report', { room: this.tag, actor: actor.info.id, target: targetId, reason: cleaned.id, ok: true })
+        if (this.players.has(peer)) this.sendTo(peer, { type: 'report-result', id: targetId, ok: true, status: 'sent' })
+      })
+      .catch((error) => {
+        logError('error', error, { where: 'player_report', room: this.tag })
+        if (this.players.has(peer)) this.sendTo(peer, { type: 'report-result', id: targetId, ok: false, status: 'failed' })
+      })
+    this.trackTask?.(task)
   }
 
   /** The host's own values for a bot's personality, as it announces the bot (each 0..1). */

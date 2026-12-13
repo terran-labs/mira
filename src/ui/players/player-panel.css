@@ -82,6 +82,17 @@ html[data-glass-material] .mira-shell.exploration-ui .player-panel button.pp-tog
 .mira-shell .player-panel button.pp-toggle[aria-pressed="true"] { background: var(--s3-on-fill, #ececec); color: var(--s3-on-ink, #141416); border-color: transparent; }
 .mira-shell .player-panel button:disabled { opacity: .45; cursor: default; }
 .mira-shell .player-panel .pp-eject-go { min-width: 96px; }
+.mira-shell .player-panel .pp-report-go { min-width: 96px; }
+.mira-shell .player-panel .pp-report-form { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.mira-shell .player-panel .pp-report-form[hidden] { display: none; }
+.mira-shell .player-panel .pp-report-reasons { display: flex; flex-wrap: wrap; gap: 6px; }
+.mira-shell .player-panel .pp-report-reason { flex: 0 1 auto; min-height: 28px; padding: 3px 10px; font-size: 11.5px; }
+.mira-shell .player-panel .pp-report-note { box-sizing: border-box; width: 100%; min-height: 32px; padding: 6px 10px; border: 1px solid var(--s3-line, rgb(255 255 255 / .24)); border-radius: 8px; background: rgb(0 0 0 / .24); color: var(--s3-ink, #fff); font: inherit; font-size: 12px; }
+.mira-shell .player-panel .pp-report-note::placeholder { color: var(--s3-dim, #a9b0bd); }
+.mira-shell .player-panel .pp-report-disclosure { margin-top: 0; }
+.mira-shell .player-panel .pp-report-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.mira-shell .player-panel .pp-report-status[hidden] { display: none; }
+.mira-shell .player-panel .pp-report-status[data-status="sent"] { color: var(--s3-ink, #fff); }
 .mira-shell .player-panel .pp-trait { display: grid; grid-template-columns: minmax(0, 1fr) auto var(--reset-slot, 24px); align-items: center; column-gap: 8px; margin-top: 14px; }
 .mira-shell .player-panel .pp-trait label { font: 500 13px/1.3 system-ui, sans-serif; letter-spacing: 0; }
 .mira-shell .player-panel .pp-trait output { color: var(--s3-dim, #a9b0bd); font-variant-numeric: tabular-nums; font-size: 12px; }
@@ -96,6 +107,9 @@ html[data-glass-material] .mira-shell.exploration-ui .player-panel button.pp-tog
 .mira-shell .world-inspector.is-under-sheet { visibility: hidden; }
 .mira-shell .player-panel.is-sheet .pp-close { width: 44px; height: 44px; padding: 12px; margin: -12px -14px 0 0; }
 .mira-shell .player-panel.is-sheet .pp-trait input { height: 36px; }
+.mira-shell .player-panel.is-sheet .pp-report-note { font-size: 16px; min-height: 40px; }
+html[data-glass-material] .mira-shell.exploration-ui .player-panel.is-sheet button.panel-action.pp-report-reason:not([hidden]),
+.mira-shell .player-panel.is-sheet .pp-report-reason { height: auto; min-height: 36px; }
 
 /* ---- The eject dialog: the Leave-world card (exploration.css) with Banish for ---- */
 .mira-shell .exit-confirm.eject-confirm { z-index: 61; }
