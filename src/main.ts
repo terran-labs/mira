@@ -62,7 +62,7 @@ import { readVehicleChoice, saveVehicleChoice, tintFor, type VehicleChoice } fro
 import { type VehicleKind, createVehicle } from './vehicles'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { capturePlayerSwap, createVehicleSwapper } from './vehicles/swap'
-import { Materialize } from './vehicles/effects/Materialize'
+import { Materialize, worldEntryMaterializeOptions } from './vehicles/effects/Materialize'
 import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
@@ -726,8 +726,7 @@ async function main(): Promise<void> {
     preparedArrival = true
     if (first && sessionResume?.restoreOnEntry(true)) return
     sessionResume?.retire()
-    const pad = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
-    void materialize.begin(slot.current, { stagedArrival: true, hover: 0, heading: pad.heading })
+    void materialize.begin(slot.current, worldEntryMaterializeOptions())
   }
   shell.onWorldArrival = (lead?: number) => materialize.revealArrival(slot.current, lead)
   shell.onCancelWorldArrival = () => materialize.cancel(slot.current)
