@@ -82,4 +82,5 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.nightGlow': 'A faint glow in the air on the planet\'s night side, seen from high up or in orbit, strongest at the edge: the upper air\'s own glow, starlight scattered by the air, and light from neighbouring worlds. It fades into the day side\'s glow without a seam. 0 turns it off. The night sky from the ground does not change.',
   'sky.nightGlowHue': 'The colour of the night-side glow. -1 takes it from the planet\'s own air: the faint green glow of the upper air, leaned toward the colour of its sky. 0 to 360 picks a hue instead: 0 red, 60 yellow, 120 green, 170 teal, 240 blue, 300 purple.',
   'sky.nightGlowPlanetshine': 'How much light from neighbouring worlds and moons adds to the night-side glow. A big, brightly lit neighbour above the horizon brightens and tints its side of the planet\'s edge. 0 leaves only the air\'s own glow and starlight.',
+  'terrain.volcanicAccentBands': 'On Volcanic worlds, draws the violet mineral accent along broken seams in the rock beds instead of broad patches on steep faces. 0 keeps the broad patch look; 1 follows the rock beds.',
 }
