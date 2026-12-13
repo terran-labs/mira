@@ -14,8 +14,10 @@ import { PerspectiveCamera } from 'three/webgpu'
 import { LEVELS, presetFor, type QualityLevel } from '../../src/core/quality'
 import { FroxelFogNode } from '../../src/fx/post/froxelFog'
 import {
-  FROXEL_BLEND, FROXEL_FAR, FROXEL_HANDOFF, FROXEL_LAMPS, FROXEL_NEAR, atlasCell, atlasUv, froxelBlend, froxelCoordinate, froxelDistance,
-  froxelFade, froxelGrid, lampShare, sliceSpan, type FroxelLamp,
+  FROXEL_BLEND, FROXEL_FAR, FROXEL_HANDOFF, FROXEL_LAMPS, FROXEL_LAMP_DENSITY_CAP, FROXEL_LAMP_EMISSION_CAP,
+  FROXEL_LAMP_EYE_FADE_FAR, FROXEL_LAMP_EYE_FADE_NEAR, FROXEL_NEAR, LAMP_REACH_SCALE, atlasCell, atlasUv, froxelBlend,
+  froxelCoordinate, froxelDistance, froxelFade, froxelGrid, froxelLampEmission, froxelLampEyeFade, froxelLampMistDensity,
+  froxelLampSoftCap, lampShare, sliceSpan, type FroxelLamp,
 } from '../../src/fx/post/froxelGrid'
 import { addFroxelLamp, beginFroxelLamps, froxelLampsNow } from '../../src/fx/post/froxelLamps'
 import * as P from '../../src/fx/post/params'
@@ -204,5 +206,117 @@ describe('which levels build it', () => {
     } finally {
       node.dispose()
     }
+  })
+})
+
+describe('headlight mist saturation and white-out bounds (#673)', () => {
+  const defaultGain = P.postFroxelLampGain.def.default
+  const defaultForward = P.postFroxelLampForward.def.default
+  const slope30 = Math.tan(Math.PI / 6)
+
+  function integrateRay(
+    lamps: readonly FroxelLamp[],
+    cam: readonly [number, number, number],
+    dir: readonly [number, number, number],
+    maxDist: number,
+    sigma: number,
+    gain = defaultGain,
+    forward = defaultForward,
+  ): { r: number; g: number; b: number; lum: number } {
+    const steps = 120
+    const step = (maxDist - FROXEL_NEAR) / steps
+    let r = 0, g = 0, b = 0, through = 1
+    const sample = { r: 0, g: 0, b: 0 }
+    for (let i = 0; i < steps; i++) {
+      const d = FROXEL_NEAR + (i + 0.5) * step
+      froxelLampEmission(lamps, cam[0] + dir[0] * d, cam[1] + dir[1] * d, cam[2] + dir[2] * d, cam[0], cam[1], cam[2], sigma, gain, forward, sample)
+      const transmit = Math.exp(-sigma * step)
+      const effLen = sigma * step < 0.001 ? step : (1 - transmit) / sigma
+      r += sample.r * through * effLen
+      g += sample.g * through * effLen
+      b += sample.b * through * effLen
+      through *= transmit
+    }
+    return { r, g, b, lum: r * 0.2126 + g * 0.7152 + b * 0.0722 }
+  }
+
+  it('saturates mist density so dense fog bank pockets cannot cause white-out surges', () => {
+    expect(froxelLampMistDensity(0)).toBe(0)
+    expect(froxelLampMistDensity(-0.01)).toBe(0)
+    expect(froxelLampMistDensity(Number.NaN)).toBe(0)
+    // Light mist stays near-linear so clear-to-hazy variation remains readable.
+    expect(froxelLampMistDensity(0.0002)).toBeGreaterThan(0.00018)
+    expect(froxelLampMistDensity(0.0002)).toBeLessThan(0.0002)
+    // Monotonic and strictly bounded below the cap even in extreme coastal/valley fog pockets.
+    let prev = 0
+    for (const s of [0.0005, 0.002, 0.004, 0.008, 0.016, 0.05, 1.0]) {
+      const d = froxelLampMistDensity(s)
+      expect(d).toBeGreaterThanOrEqual(prev)
+      expect(d).toBeLessThanOrEqual(FROXEL_LAMP_DENSITY_CAP)
+      prev = d
+    }
+    // Jumping from ordinary night haze (0.004/m) into a peak fog bank (0.016/m) stays gentle.
+    expect(froxelLampMistDensity(0.016) / froxelLampMistDensity(0.004)).toBeLessThan(1.3)
+  })
+
+  it('eases beams out near the camera lens while leaving chase-view beams at full strength', () => {
+    expect(froxelLampEyeFade(0)).toBe(0)
+    expect(froxelLampEyeFade(FROXEL_NEAR)).toBe(0)
+    expect(froxelLampEyeFade(FROXEL_LAMP_EYE_FADE_NEAR)).toBe(0)
+    expect(froxelLampEyeFade(Number.NaN)).toBe(0)
+    let prev = 0
+    for (let d = FROXEL_LAMP_EYE_FADE_NEAR; d <= FROXEL_LAMP_EYE_FADE_FAR; d += 0.5) {
+      const f = froxelLampEyeFade(d)
+      expect(f).toBeGreaterThanOrEqual(prev)
+      expect(f).toBeLessThanOrEqual(1)
+      prev = f
+    }
+    expect(froxelLampEyeFade(FROXEL_LAMP_EYE_FADE_FAR)).toBe(1)
+    expect(froxelLampEyeFade(12)).toBe(1)
+  })
+
+  it('soft-caps summed cell radiance while preserving warm headlight hue', () => {
+    const capped = froxelLampSoftCap(100, 90, 60)
+    const lum = capped.r * 0.2126 + capped.g * 0.7152 + capped.b * 0.0722
+    expect(lum).toBeLessThan(FROXEL_LAMP_EMISSION_CAP)
+    expect(lum).toBeGreaterThan(FROXEL_LAMP_EMISSION_CAP * 0.99)
+    expect(capped.g / capped.r).toBeCloseTo(0.9, 6)
+    expect(capped.b / capped.r).toBeCloseTo(0.6, 6)
+    expect(froxelLampSoftCap(-5, Number.NaN, 0)).toEqual({ r: 0, g: 0, b: 0 })
+  })
+
+  it('keeps own night beams visible without glare and bounds head-on oncoming vehicles below white-out', () => {
+    const omegaReach = 55 * LAMP_REACH_SCALE
+    // Own Omega viewed from chase camera 9 m behind, looking slightly ahead along the road.
+    const ownOmega: FroxelLamp[] = [
+      { x: -0.84, y: 1.15, z: 0, dx: 0, dy: -0.12, dz: -0.993, reach: omegaReach, slope: slope30, r: 1, g: 0.996, b: 0.875 },
+      { x: 0.84, y: 1.15, z: 0, dx: 0, dy: -0.12, dz: -0.993, reach: omegaReach, slope: slope30, r: 1, g: 0.996, b: 0.875 },
+    ]
+    const ownHaze = integrateRay(ownOmega, [0, 3.2, 9], [0, -0.16, -0.987], 35, 0.005)
+    expect(ownHaze.lum).toBeGreaterThan(0.05)
+    expect(ownHaze.lum).toBeLessThan(0.45)
+
+    // Clear air and zero gain stay strictly dark.
+    expect(integrateRay(ownOmega, [0, 3.2, 9], [0, -0.16, -0.987], 35, 0).lum).toBe(0)
+    expect(integrateRay(ownOmega, [0, 3.2, 9], [0, -0.16, -0.987], 35, 0.005, 0).lum).toBe(0)
+
+    // Oncoming vehicle shining straight at the camera from 20 m away in night haze, plus an extreme
+    // 8-lamp pileup inside a dense fog bank pocket (0.016/m): neither can white out the viewport.
+    const oncomingTwo: FroxelLamp[] = [
+      { x: -0.84, y: 1.15, z: -20, dx: 0, dy: 0, dz: 1, reach: omegaReach, slope: slope30, r: 1, g: 0.996, b: 0.875 },
+      { x: 0.84, y: 1.15, z: -20, dx: 0, dy: 0, dz: 1, reach: omegaReach, slope: slope30, r: 1, g: 0.996, b: 0.875 },
+    ]
+    const oncomingPileup: FroxelLamp[] = Array.from({ length: FROXEL_LAMPS }, (_, i) => ({
+      x: (i % 2 === 0 ? -0.8 : 0.8), y: 1.15, z: -20 - Math.floor(i / 2) * 2,
+      dx: 0, dy: 0, dz: 1, reach: omegaReach, slope: slope30, r: 1, g: 0.996, b: 0.875,
+    }))
+    // Nothing injected right in front of the camera lens inside 1.5 m.
+    expect(froxelLampEmission(oncomingTwo, 0, 1.15, -1.0, 0, 1.15, 0, 0.016, defaultGain, defaultForward).r).toBe(0)
+
+    const headOn = integrateRay(oncomingTwo, [0, 1.15, 0], [0, 0, -1], 20, 0.006)
+    const pileupInBank = integrateRay(oncomingPileup, [0, 1.15, 0], [0, 0, -1], 20, 0.016)
+    expect(headOn.lum).toBeGreaterThan(0.05)
+    expect(headOn.lum).toBeLessThan(0.45)
+    expect(pileupInBank.lum).toBeLessThan(0.55)
   })
 })
