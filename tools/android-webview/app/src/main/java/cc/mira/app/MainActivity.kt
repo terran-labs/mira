@@ -19,6 +19,7 @@ import android.os.Message
 import android.os.PerformanceHintManager
 import android.os.Process
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.MediaStore
 import java.io.File
 import android.util.Base64
@@ -57,6 +58,9 @@ class MainActivity : Activity() {
     private val reportWorker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val reportScript by lazy { resources.openRawResource(R.raw.report_bridge).bufferedReader().use { it.readText() } }
+    @Volatile private var requestedRate: Float = 0f
+    private val thermalHeadroomLock = Any()
+    private val thermalHeadroomCache = HashMap<Int, Pair<Float, Long>>()
 
     private var frameHints: PerformanceHintManager.Session? = null
     private var hintTargetNs = 0L
@@ -104,12 +108,58 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
-    /** Read-only telemetry. Android injects this interface into every document frame. */
+    private fun cachedThermalHeadroom(seconds: Int): Float {
+        val clamped = seconds.coerceIn(0, 60)
+        val now = SystemClock.elapsedRealtime()
+        synchronized(thermalHeadroomLock) {
+            val cached = thermalHeadroomCache[clamped]
+            if (cached != null && now - cached.second < THERMAL_HEADROOM_CACHE_MS) {
+                return cached.first
+            }
+        }
+        val value = power?.getThermalHeadroom(clamped) ?: Float.NaN
+        if (value.isFinite()) {
+            synchronized(thermalHeadroomLock) {
+                thermalHeadroomCache[clamped] = value to now
+            }
+        }
+        return value
+    }
+
+    private fun applyRequestedFrameRate(hz: Float) {
+        val clamped = if (hz.isFinite() && hz > 0f) hz.coerceIn(24f, 240f) else 0f
+        requestedRate = clamped
+        // Modes at the current resolution only: the fastest mode overall can be a smaller one.
+        val now = display?.mode
+        val modes = display?.supportedModes.orEmpty().filter {
+            now == null || (it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight)
+        }
+        val mode = if (clamped > 0f) modes.minByOrNull { kotlin.math.abs(it.refreshRate - clamped) }
+            else modes.maxByOrNull { it.refreshRate }
+        if (mode != null) {
+            window.attributes = window.attributes.apply {
+                preferredDisplayModeId = mode.modeId
+                preferredRefreshRate = mode.refreshRate
+            }
+            Log.i(TAG, "asked for mode ${mode.modeId} at ${mode.refreshRate} Hz of ${modes.joinToString { "${it.modeId}:${it.refreshRate}" }}")
+        } else if (clamped > 0f) {
+            window.attributes = window.attributes.apply { preferredRefreshRate = clamped }
+        }
+        if (Build.VERSION.SDK_INT >= 35 && ::web.isInitialized) {
+            web.setRequestedFrameRate(if (clamped > 0f) clamped else View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+        }
+    }
+
+    /** Read-only telemetry and display frame-rate hint. Android injects this interface into every document frame. */
     inner class MiraNative {
         /** Android's thermal status: 0 none, 1 light, 2 moderate, 3 severe, 4 critical, 5 emergency, 6 shutdown. */
         @JavascriptInterface fun thermalStatus(): Int = power?.currentThermalStatus ?: 0
         /** Forecast headroom in `seconds`: 1.0 is where throttling starts; NaN where the device cannot say. */
-        @JavascriptInterface fun thermalHeadroom(seconds: Int): Float = power?.getThermalHeadroom(seconds.coerceIn(0, 60)) ?: Float.NaN
+        @JavascriptInterface fun thermalHeadroom(seconds: Int): Float = cachedThermalHeadroom(seconds)
+        /** Hint SurfaceFlinger to target `hz` (60 when capped, 120 when uncapped). */
+        @JavascriptInterface fun setFrameRate(hz: Float) {
+            main.post { applyRequestedFrameRate(hz) }
+        }
         /** The display's current refresh rate in Hz, to compare with what the page measures. */
         @JavascriptInterface fun displayRefreshRate(): Float = display?.refreshRate ?: 0f
         /** Game Mode the system runs us in: 0 unsupported, 1 standard, 2 performance, 3 battery, 4 custom. */
@@ -284,13 +334,17 @@ class MainActivity : Activity() {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         power = getSystemService(PowerManager::class.java)
-        val wanted = intent.getFloatExtra("rate", 0f)
+        val initialRate = intent.getFloatExtra("rate", 0f)
+        requestedRate = if (initialRate.isFinite() && initialRate > 0f) initialRate.coerceIn(24f, 240f) else 0f
         // WebView sets its own frame-rate vote (the High category, 90 to 120 Hz) on every draw on
         // Android 15 and later; voting again right after its draw makes the explicit rate stick.
         web = object : WebView(this) {
             override fun onDraw(canvas: android.graphics.Canvas) {
                 super.onDraw(canvas)
-                if (Build.VERSION.SDK_INT >= 35) setRequestedFrameRate(if (wanted > 0) wanted else 120f)
+                if (Build.VERSION.SDK_INT >= 35) {
+                    val rate = requestedRate
+                    setRequestedFrameRate(if (rate > 0f) rate else 120f)
+                }
             }
         }
         web.settings.javaScriptEnabled = true
@@ -422,22 +476,14 @@ class MainActivity : Activity() {
             it.hide(WindowInsets.Type.systemBars())
             it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        // Modes at the current resolution only: the fastest mode overall can be a smaller one.
-        val now = display?.mode
-        val modes = display?.supportedModes.orEmpty().filter { now == null || (it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight) }
-        val mode = if (wanted > 0) modes.minByOrNull { kotlin.math.abs(it.refreshRate - wanted) } else modes.maxByOrNull { it.refreshRate }
-        if (mode != null) {
-            window.attributes = window.attributes.apply { preferredDisplayModeId = mode.modeId; preferredRefreshRate = mode.refreshRate }
-            Log.i(TAG, "asked for mode ${mode.modeId} at ${mode.refreshRate} Hz of ${modes.joinToString { "${it.modeId}:${it.refreshRate}" }}")
-        }
-        if (Build.VERSION.SDK_INT >= 35) web.setRequestedFrameRate(if (wanted > 0) wanted else View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+        applyRequestedFrameRate(requestedRate)
         // --ez sustained true: the clocks the device can hold indefinitely, instead of bursting and throttling.
         val sustained = intent.getBooleanExtra("sustained", false)
         if (sustained && power?.isSustainedPerformanceModeSupported == true) window.setSustainedPerformanceMode(true)
         Log.i(TAG, "sustained supported=${power?.isSustainedPerformanceModeSupported} requested=$sustained gameMode=${MiraNative().gameMode()}")
         // Thermal status to the page as it changes; the page reads the current one through the bridge.
         thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
-            Log.i(TAG, "thermal status $status headroom ${power?.getThermalHeadroom(10)}")
+            Log.i(TAG, "thermal status $status headroom ${cachedThermalHeadroom(10)}")
             web.evaluateJavascript("window.dispatchEvent(new CustomEvent('mira:thermal', { detail: { status: $status } }))", null)
         }
         thermalListener?.let { power?.addThermalStatusListener(mainExecutor, it) }
@@ -445,6 +491,14 @@ class MainActivity : Activity() {
         val log = object : Runnable { override fun run() { Log.i(TAG, "display ${display?.refreshRate} Hz mode ${display?.mode?.modeId} thermal ${power?.currentThermalStatus}"); web.postDelayed(this, 5000) } }
         web.postDelayed(log, 2000)
         web.loadUrl("https://${BuildConfig.HOST}/")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.hasExtra("rate")) {
+            applyRequestedFrameRate(intent.getFloatExtra("rate", 0f))
+        }
     }
 
     private fun navigateBack() {
@@ -500,6 +554,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val TAG = "Mira"
+        private const val THERMAL_HEADROOM_CACHE_MS = 11_000L
         private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
     }
 }

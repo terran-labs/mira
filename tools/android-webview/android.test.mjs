@@ -52,6 +52,25 @@ test('MainActivity supports file pickers, external browser tabs, and MediaStore 
   assert.match(manifest, /ShotClipboardProvider[^>]+android:exported="false"[^>]+android:grantUriPermissions="true"/)
 })
 
+test('MainActivity uses singleTask launch mode, caches finite thermalHeadroom, and exposes setFrameRate', () => {
+  const manifest = readFileSync(new URL('./app/src/main/AndroidManifest.xml', import.meta.url), 'utf8')
+  assert.match(manifest, /<activity[^>]+android:name="cc\.mira\.app\.MainActivity"[^>]+android:launchMode="singleTask"/)
+  const mainActivity = readFileSync(new URL('./app/src/main/java/cc/mira/app/MainActivity.kt', import.meta.url), 'utf8')
+  for (const required of [
+    'override fun onNewIntent(intent: Intent)',
+    'setIntent(intent)',
+    'THERMAL_HEADROOM_CACHE_MS = 11_000L',
+    'cachedThermalHeadroom',
+    'value.isFinite()',
+    '@JavascriptInterface fun setFrameRate(hz: Float)',
+    'applyRequestedFrameRate',
+    'preferredRefreshRate',
+    'setRequestedFrameRate',
+  ]) {
+    assert.ok(mainActivity.includes(required), `MainActivity.kt missing ${required}`)
+  }
+})
+
 test('the top-level report bridge uses the transferred port and resolves each native result once', async () => {
   const script = readFileSync(new URL('./app/src/main/res/raw/report_bridge.js', import.meta.url), 'utf8')
   const listeners = new Map()
