@@ -460,7 +460,10 @@ if [ -n "$DRY" ]; then
   grep -iE "Total Upload|gzip|bindings|ROOMS|ASSETS" "$LOG-check.log" || true
   PORT="${RELEASE_DRY_PORT:-8795}"
   PROXY_PORT=$((PORT + 1))
-  (cd "$DEST" && exec node "$WRANGLER" dev --local --port "$PORT" --ip 127.0.0.1) >"$LOG-dev.log" 2>&1 &
+  # Serve the frozen copy with all file watchers disabled (#265): wrangler dev --local watches
+  # dist/ unconditionally and false macOS FSEvents notifications on dist/assets/*.js.map reload
+  # workerd and drop every live WebSocket with close code 1006 mid-smoke.
+  (cd "$DEST" && exec node "$REPO/tools/dry-run-server.mjs" --dir "$DEST" --port "$PORT" --ip 127.0.0.1) >"$LOG-dev.log" 2>&1 &
   PIDS="$PIDS $!"
   wait_http "http://127.0.0.1:$PORT/" 90 || { tail -30 "$LOG-dev.log"; fail "wrangler dev did not start"; }
   URL="http://127.0.0.1:$PORT/"
@@ -579,7 +582,7 @@ else
     # Prove the failure path without Cloudflare: print the deploy, serve the frozen copy here.
     echo "STUB: (cd $DEST && wrangler deploy $UPDATE_MODE --tag release-$N --message \"$MILESTONE $COMMIT: $NOTE\")"
     PORT="${RELEASE_DRY_PORT:-8795}"
-    (cd "$DEST" && exec node "$WRANGLER" dev --local --port "$PORT" --ip 127.0.0.1) >"$LOG-dev.log" 2>&1 &
+    (cd "$DEST" && exec node "$REPO/tools/dry-run-server.mjs" --dir "$DEST" --port "$PORT" --ip 127.0.0.1) >"$LOG-dev.log" 2>&1 &
     PIDS="$PIDS $!"
     printf 'https://stub.invalid.workers.dev\nCurrent Version ID: stub\n' >"$LOG-deploy.log"
   fi
