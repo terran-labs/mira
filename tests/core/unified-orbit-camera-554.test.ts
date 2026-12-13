@@ -442,4 +442,20 @@ describe('unified smart orbit camera and tight aim framing (#554)', () => {
     chase.dispose()
     caveWorld.free()
   })
+
+  it('lifts cleanly out of flat ground when aiming steeply upward instead of pulling inside the rear chassis', () => {
+    const flatTerrain = { heightAt: () => 0 }
+    // Vehicle pivot at y = 2.0, camera pitched steeply upward so desired.y dips 3.3 m below pivot (-1.3 m underground).
+    const pivot = new THREE.Vector3(0, 2.0, 0)
+    const desired = new THREE.Vector3(0, -1.3, 5.8)
+    const lift = smartArmLift(flatTerrain, null, pivot, desired, 0.8, 2.2)
+    // Must recover all the way to ground + clearance (0.8 m -> lift = 2.1 m), not saturate underground.
+    expect(desired.y + lift).toBeGreaterThanOrEqual(0.79)
+
+    // Still caps obstacle lift above pivot on a rising cliff (desired.y >= pivot.y).
+    const cliffTerrain = { heightAt: (_x: number, z: number) => Math.max(0, z * 1.2) }
+    const levelDesired = new THREE.Vector3(0, 2.0, 8.0)
+    const cliffLift = smartArmLift(cliffTerrain, null, pivot, levelDesired, 0.8, 2.2)
+    expect(cliffLift).toBeLessThanOrEqual(2.2)
+  })
 })

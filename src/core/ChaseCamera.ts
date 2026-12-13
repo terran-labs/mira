@@ -612,12 +612,14 @@ export function smartArmLift(
   excludeBody?: RAPIER.RigidBody,
 ): number {
   if (!(maxCap > 0) || !Number.isFinite(maxCap)) return 0
+  const downDip = Math.max(0, pivot.y - desired.y)
+  const liftBudget = Math.min(10, maxCap + downDip)
   const viewHeight = terrain.viewHeightAt
   const groundAt = (px: number, py: number, pz: number) =>
     viewHeight ? viewHeight.call(terrain, px, pz, py) : terrain.heightAt(px, pz)
   const endGround = groundAt(desired.x, desired.y, desired.z)
   const endProbeY = Number.isFinite(endGround) ? Math.max(desired.y, endGround + 0.15) : desired.y
-  const endSpan = Math.max(1.0, desired.y + maxCap + 0.8 - endProbeY)
+  const endSpan = Math.max(1.0, desired.y + liftBudget + 0.8 - endProbeY)
   const endCeil = castCeilingClearance(world, desired.x, endProbeY, desired.z, endSpan, excludeBody)
   const endHeadroom = Number.isFinite(endCeil) ? Math.max(0, endProbeY + endCeil - desired.y - 0.5) : Infinity
 
@@ -626,18 +628,20 @@ export function smartArmLift(
   const midZ = (pivot.z + desired.z) * 0.5
   const midGround = groundAt(midX, midY, midZ)
   const midProbeY = Number.isFinite(midGround) ? Math.max(midY, midGround + 0.15) : midY
-  const midSpan = Math.max(1.0, midY + maxCap + 0.8 - midProbeY)
+  const midSpan = Math.max(1.0, midY + liftBudget + 0.8 - midProbeY)
   const midCeil = castCeilingClearance(world, midX, midProbeY, midZ, midSpan, excludeBody)
   const midHeadroom = Number.isFinite(midCeil) ? Math.max(0, midProbeY + midCeil - midY - 0.5) : Infinity
 
-  const effectiveCap = Math.min(maxCap, endHeadroom, midHeadroom)
+  const effectiveCap = Math.min(liftBudget, endHeadroom, midHeadroom)
   if (effectiveCap <= 1e-3) return 0
-  const rawNeed = armLift(terrain, pivot, desired, clearance, Math.max(maxCap * 3, 6), from, subLava, true)
+  const rawNeed = armLift(terrain, pivot, desired, clearance, Math.max(liftBudget * 2, 10), from, subLava, true)
   if (!(rawNeed > 0)) return 0
-  const linearKnee = effectiveCap * 0.65
+  // Lifting out of flat ground while pitched upward (up to downDip) stays 1:1 so the camera never
+  // pulls inside the vehicle's rear chassis; soft saturation applies only to obstacle lift above pivot.
+  const linearKnee = Math.min(effectiveCap, downDip + Math.max(0, effectiveCap - downDip) * 0.65)
   if (rawNeed <= linearKnee) return rawNeed
   const excess = rawNeed - linearKnee
-  const softSpan = Math.max(0.25, effectiveCap * 0.6)
+  const softSpan = Math.max(0.25, Math.max(0, effectiveCap - downDip) * 0.6)
   return linearKnee + (effectiveCap - linearKnee) * (1 - Math.exp(-excess / softSpan))
 }
 
@@ -921,7 +925,8 @@ export class ChaseCamera implements System {
     camera.position.lerpVectors(this.pivot, this.desired, this.arm)
     const floor = ringHeight(this.terrain, camera.position.x, camera.position.z, 1.2, subLava, unified ? camera.position.y : undefined) + clearance
     if (camera.position.y < floor) {
-      this.lift = unified ? Math.min(camMaxArmLift.value, this.lift + floor - camera.position.y) : this.lift + floor - camera.position.y
+      const pauseLiftBudget = Math.min(10, camMaxArmLift.value + Math.max(0, this.pivot.y - this.desired.y))
+      this.lift = unified ? Math.min(pauseLiftBudget, this.lift + floor - camera.position.y) : this.lift + floor - camera.position.y
       camera.position.y = floor
       if (clipCameraAgainstWorld(this.game.world, this.pivot, camera.position, 0.35, this.worldClipOut, vehicle?.body)) {
         camera.position.copy(this.worldClipOut)
@@ -1477,12 +1482,13 @@ export class ChaseCamera implements System {
         const ground = ringHeight(this.terrain, sx, sz, 1.2 - close * 0.5, subLava, unified ? this.desired.y : undefined)
         let swingCap = 10
         if (unified) {
+          const swingBudget = Math.min(10, maxLiftCap + Math.max(0, this.pivot.y - this.desired.y))
           const swingGround = this.terrain.viewHeightAt ? this.terrain.viewHeightAt(sx, sz, this.desired.y) : this.terrain.heightAt(sx, sz)
           const swingProbeY = Number.isFinite(swingGround) ? Math.max(this.desired.y, swingGround + 0.15) : this.desired.y
-          const swingSpan = Math.max(1.0, this.desired.y + maxLiftCap + 0.8 - swingProbeY)
+          const swingSpan = Math.max(1.0, this.desired.y + swingBudget + 0.8 - swingProbeY)
           const swingCeil = castCeilingClearance(this.game.world, sx, swingProbeY, sz, swingSpan, vehicle?.body)
           const swingHeadroom = Number.isFinite(swingCeil) ? Math.max(0, swingProbeY + swingCeil - this.desired.y - 0.5) : Infinity
-          swingCap = Math.min(maxLiftCap, swingHeadroom)
+          swingCap = Math.min(swingBudget, swingHeadroom)
         }
         wanted = Math.max(wanted, Math.min(swingCap, ground + clearance - this.desired.y))
       }
@@ -1558,7 +1564,8 @@ export class ChaseCamera implements System {
       const floor = floorSurface + clearance
       if (camera.position.y < floor) {
         const liftAdd = (1 - close) * (floor - camera.position.y)
-        this.lift = unified ? Math.min(camMaxArmLift.value, this.lift + liftAdd) : this.lift + liftAdd
+        const floorLiftBudget = Math.min(10, camMaxArmLift.value + Math.max(0, this.pivot.y - (this.desired.y - this.lift)))
+        this.lift = unified ? Math.min(floorLiftBudget, this.lift + liftAdd) : this.lift + liftAdd
         camera.position.y = floor
         if ((worldClipped || unified) && mode !== 4) {
           const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35))
