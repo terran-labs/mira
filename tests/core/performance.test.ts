@@ -12,13 +12,26 @@ describe('eligible performance history',()=>{
   expect(Object.isFrozen(h.history)).toBe(true);expect(Object.isFrozen(h.history[0])).toBe(true)
  })
  it('requires warmup and sustained slow play; recovered windows clear the offer',()=>{
-  const h=new PerformanceHistory();feed(h,9);expect(h.recommendation).toBeNull()
+  const h=new PerformanceHistory();feed(h,14);expect(h.recommendation).toBeNull()
   feed(h,1);expect(h.recommendation).toMatchObject({level:2,targetLevel:1,observedFps:20})
   feed(h,2,16);expect(h.recommendation).toBeNull()
  })
+ it('does not prompt in the 40s-50s and triggers only at sustained <=36 FPS p50 for 15 s (#553)',()=>{
+  const cruising=new PerformanceHistory()
+  feed(cruising,30,21.5) // ~46.5 FPS steady: must never nag
+  expect(cruising.recommendation).toBeNull()
+  const spiky=new PerformanceHistory()
+  for(let i=0;i<1600;i++)spiky.sample(metrics(i%8===0?38:21),true,q()) // ~43 FPS avg, spiky p90, p50=21ms (~47.6 FPS)
+  expect(spiky.recommendation).toBeNull()
+  const slow=new PerformanceHistory()
+  feed(slow,14,28.5) // ~35.1 FPS p50: not yet 15 s
+  expect(slow.recommendation).toBeNull()
+  feed(slow,2,28.5) // >= 15 s sustained <=36 FPS p50 -> triggers offer
+  expect(slow.recommendation).toMatchObject({level:2,targetLevel:1})
+ })
  it('excludes hidden/menu/loading and interrupted samples and breaks consecutive evidence',()=>{
   for(const interrupted of [false,true]){
-   const h=new PerformanceHistory();feed(h,9)
+   const h=new PerformanceHistory();feed(h,14)
    h.sample(metrics(interrupted?1001:50),interrupted,q())
    feed(h,1);expect(h.recommendation).toBeNull();expect(h.history.every(p=>p.p95Ms<1000)).toBe(true)
   }
@@ -41,7 +54,7 @@ describe('eligible performance history',()=>{
   const h=new PerformanceHistory();feed(h,20);h.ignore();feed(h,60);expect(h.recommendation).toBeNull()
   feed(h,60,50,{...q(),auto:true});expect(h.recommendation).toBeNull()
   const minimum=new PerformanceHistory();feed(minimum,60,100,q(0));expect(minimum.recommendation).toBeNull()
-  const changed=new PerformanceHistory();feed(changed,16);feed(changed,1,50,q(1));expect(changed.recommendation).toBeNull()
+  const changed=new PerformanceHistory();feed(changed,20);feed(changed,1,50,q(1));expect(changed.recommendation).toBeNull()
  })
  it('lets the existing automatic governor shed before recommending a whole tier',()=>{
   const g=new QualityGovernor({level:2,auto:true,devicePixelRatio:2}),h=new PerformanceHistory()
