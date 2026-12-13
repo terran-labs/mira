@@ -10,7 +10,8 @@ import { jetScale } from './size'
 import { defineParam } from '../../../shared/params'
 import { jetNacelleVector, jetVectorEase } from './JetPlume'
 import { criticalEase, type Eased } from '../damp'
-import { jetTailFold } from '../../../shared/previewParams'
+import { fxLuminousEnergy, jetTailFold } from '../../../shared/previewParams'
+import { pickEnergyTint } from '../effects/energyTint'
 
 /**
  * How far the moving parts swing at full stick, as a multiple of the original's 20 degrees
@@ -276,7 +277,7 @@ export class GameJet {
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
     this.body = body; this.accent = accent
     if (trim !== undefined) this.trim = trim
-    this.plume.setColor(accent)
+    this.plume.setColor(fxLuminousEnergy.value > 0 ? pickEnergyTint(accent, [body, this.trim]) : accent)
     this.nearModel?.setColors(body, accent, this.trim)
     this.mediumModels[0]?.setColors(body, accent, this.trim)
     this.mediumModels[1]?.setColors(body, accent, this.trim)

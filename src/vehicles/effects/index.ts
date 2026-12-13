@@ -1,6 +1,6 @@
 import { headlightLevel } from '../../world/headlightDaylight'
 import { params } from '../../../shared/params'
-import { lightTwilightReadability, rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
+import { fxLuminousEnergy, lightTwilightReadability, rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
@@ -954,7 +954,8 @@ class VehicleEffects {
     const raw=v.body.linvel(),speed=Math.sqrt(raw.x*raw.x+raw.y*raw.y+raw.z*raw.z)
     rawVelocity.set(raw.x,raw.y,raw.z)
     this.throttle=T.MathUtils.lerp(this.throttle,Math.max(0,v.kind==='hovercraft'?v.input.y:v.input.z),Math.min(1,dt*10))
-    if(v.colors.accent!==this.lastAccent){this.lastAccent=v.colors.accent;this.color.set(v.colors.accent)}
+    const trailAccent = fxLuminousEnergy.value > 0 ? v.energyTint() : v.colors.accent
+    if(trailAccent!==this.lastAccent){this.lastAccent=trailAccent;this.color.set(trailAccent)}
     const braking=Boolean(v.input.brakes)
     this.lastTailBraking=braking
     // Keep the light list stable so switching headlights does not rebuild terrain shaders.
@@ -1164,7 +1165,8 @@ class VehicleEffects {
       const lay=this.trailTimer>=TRAIL_INTERVAL/rateScale
       if(lay)this.trailTimer=0
       const alpha=TRAIL_ALPHA*this.trailStrength
-      trailColor.copy(this.color).multiplyScalar(2)
+      const trailGain = 2 + 0.65 * Math.min(1, Math.max(0, Number(fxLuminousEnergy.value) || 0))
+      trailColor.copy(this.color).multiplyScalar(trailGain)
       for(let i=0;i<2;i++){
         const prev=this.previousTips[i]
         if(this.buggy){

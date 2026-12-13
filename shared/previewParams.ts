@@ -1349,3 +1349,15 @@ export const lightTwilightReadability = defineParam<number>({
   id: 'light.twilightReadability', label: 'Twilight vehicle readability and dusk headlights (preview)',
   group: 'Light', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
 })
+
+/**
+ * Issue 558. Luminous energy FX and force fields: scores a vehicle's full [accent, body, trim]
+ * palette to choose the brightest chromatic hue, lifts dark or dull palettes to a glowing energy
+ * floor (falling back to electric cyan when achromatic), wires the tint consistently into Zorbs,
+ * force fields, wingtip trails, thruster plumes, and materialization FX, and adds selective HDR
+ * rim bloom. Production keeps 0 (shipped #541 behaviour); beta previews at 1.
+ */
+export const fxLuminousEnergy = defineParam<number>({
+  id: 'fx.luminousEnergy', label: 'Luminous energy FX and force fields (preview)',
+  group: 'Vehicle looks', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})

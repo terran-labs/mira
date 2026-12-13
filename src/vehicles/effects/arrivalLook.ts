@@ -29,6 +29,8 @@ import type {Terrain} from '../../world/Terrain'
 import {Fn,If,abs,clamp,dot,exp,float,fract,mix,normalView,normalViewGeometry,positionLocal,positionViewDirection,positionWorld,renderGroup,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import { fastFractal3 } from './fastFractal'
 import {hotExposureNode} from '../skins/hotExposure'
+import {luminousEnergyNode, pickEnergyTint} from './energyTint'
+import {fxLuminousEnergy} from '../../../shared/previewParams'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import { retire } from '../../core/retire'
 import { materializeBeamDown, materializeScanIn, materializeXray, materializeXrayGlow, materializeXrayGrid, solidifyProgress, xrayScanInProgress } from './materializeParams'
@@ -123,7 +125,7 @@ const DEFAULT_XRAY_FRONT = new T.Vector2(0, 0)
 function flashMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({transparent: true, blending: T.AdditiveBlending, depthWrite: false})
   m.fog = false
-  m.colorNode = u.accent.mul(hotExposureNode())
+  m.colorNode = u.accent.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25)))
   const flashP = uv().mul(2).sub(1)
   const flashOp: N = Fn(() => {
     const out = float(0).toVar()
@@ -221,7 +223,7 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
     u.release.greaterThan(0).select(live2, 0),
     day,
   ).toVarying('vArrVolA')
-  const vVolGain: N = u.strength.mul(hotExposureNode()).toVarying('vArrVolGain')
+  const vVolGain: N = u.strength.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25))).toVarying('vArrVolGain')
   // Merge cloud/churn, core, shell, and tint into one strength-guarded Fn so faded arrival volumes skip all noise and pow work.
   const volOut: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -299,14 +301,14 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     mix(float(.5), u.release.mul(1.05), u.motion.sub(.25).mul(1 / .75).clamp(0, 1)),
     day,
   ).toVarying('vArrGndA')
-  const vGndGain: N = u.strength.mul(hotExposureNode()).toVarying('vArrGndGain')
+  const vGndGain: N = u.strength.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25))).toVarying('vArrGndGain')
   // Skip sqrt, pow(1.6), and release ring exp() on the 21.5% outer corners (r >= 1), during gather, and when faded out.
   const gndOut: N = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     const r2 = rSq.toVar()
     If(r2.lessThan(1.0).and(u.strength.greaterThan(0.001)), () => {
       const r = r2.sqrt().toVar()
-      const pool = float(1).sub(r).clamp(0, 1).pow(1.6).mul(vGndA.x).toVar()
+      const pool = float(1).sub(r).clamp(1e-5, 1).pow(1.6).mul(vGndA.x).toVar()
       const ring = float(0).toVar()
       If(vGndA.y.greaterThan(0.001), () => {
         const dr = r.sub(vGndA.z).mul(20).toVar()
@@ -337,7 +339,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const vBeam: N = vec4(
     u.progress.mul(.6).add(.15).add(flash),
     daylight().mul(u.far),
-    u.strength.mul(hotExposureNode()),
+    u.strength.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25))),
     clamp(u.strength, 0, 1),
   ).toVarying('vArrBeam')
   const level = vBeam.x, day = vBeam.y
@@ -347,13 +349,13 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
     If(v.lessThan(0.999).and(vBeam.w.greaterThan(0.001)).and(level.greaterThan(0.001)), () => {
       const facing: N = abs(dot(normalView, positionViewDirection)).toVar()
       const f2 = facing.mul(facing).toVar()
-      const fade = float(1).sub(v).pow(1.2)
+      const fade = float(1).sub(v).clamp(1e-5, 1).pow(1.2)
       const col = vec3(0).toVar()
       const op = float(0).toVar()
       const fadeLevel = fade.mul(level).toVar()
       const lit = f2.mul(fadeLevel).toVar()
       If(day.greaterThan(0.001), () => {
-        lit.assign(mix(f2, facing.pow(.6), day).mul(fadeLevel))
+        lit.assign(mix(f2, facing.max(1e-5).pow(.6), day).mul(fadeLevel))
         // Rim rises [0.15, 0.45] and falls [0.45, 0.8] without overlapping; skip outside (0.15, 0.8).
         const rim = float(0).toVar()
         If(facing.greaterThan(0.15).and(facing.lessThan(0.8)), () => {
@@ -615,7 +617,7 @@ export class ArrivalLook {
     yield* this.silhouetteWarmMeshes
   }
 
-  start(vehicle: {object: T.Object3D; colors: {body: T.ColorRepresentation; accent: T.ColorRepresentation}}, reducedMotion: boolean, departing = false, concealed = false): void {
+  start(vehicle: {object: T.Object3D; colors: {body: T.ColorRepresentation; accent: T.ColorRepresentation; trim?: T.ColorRepresentation}; energyTint?: () => string}, reducedMotion: boolean, departing = false, concealed = false): void {
     this.detachGhosts()
     this.sampledReach = 0
     this.active = true
@@ -625,7 +627,10 @@ export class ArrivalLook {
     this.state.progress = 0
     this.state.xrayFront.set(0, 0)
     this.state.motion = reducedMotion ? .25 : 1
-    this.state.accent.set(vehicle.colors.accent)
+    const arrivalAccent = fxLuminousEnergy.value > 0
+      ? (vehicle.energyTint ? vehicle.energyTint() : pickEnergyTint(vehicle.colors.accent, [vehicle.colors.body, vehicle.colors.trim]))
+      : vehicle.colors.accent
+    this.state.accent.set(arrivalAccent)
     this.state.body.set(vehicle.colors.body)
     this.object.visible = true
     this.gatheringBeforeScan = concealed
