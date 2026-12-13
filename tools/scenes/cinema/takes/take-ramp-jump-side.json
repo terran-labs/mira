@@ -1,0 +1,39 @@
+{
+  "name": "take-ramp-jump-side",
+  "about": "Takes demo (issue 619): replays a take of take-ramp-jump.json from a wide camera across the landing strip, 40 m off the ramp (scene 17f's second angle, held from the first frame). Everything but the camera comes from the take: node tools/cinema.mjs --scene this.json --replay <take-ramp-jump ... .take.json.gz>.",
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": 994.0,
+          "z": 236.0,
+          "up": 3.0
+        },
+        "aim": [
+          0,
+          1.0,
+          0
+        ],
+        "fov": 50,
+        "ease": "inOut"
+      },
+      {
+        "t": 9.5,
+        "position": {
+          "x": 996.0,
+          "z": 246.0,
+          "up": 3.4
+        },
+        "aim": [
+          0,
+          0.8,
+          0
+        ],
+        "fov": 46
+      }
+    ]
+  }
+}
