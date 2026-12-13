@@ -7,7 +7,7 @@
  *   applyWeatherQuery(location.search)   // optional: ?weather=0.5 sets storminess
  */
 import { params } from '../../../shared/params'
-import { auroraFrequency, cometFrequency, storminess } from './params'
+import { auroraFrequency, cometFrequency, storminess, sunDogFrequency } from './params'
 
 export * from './params'
 export * from './wind'
@@ -17,8 +17,8 @@ export { WeatherSystem, type WindVehicle } from './WeatherSystem'
 
 /**
  * Applies weather URL overrides for testing and diagnostics:
- * `?weather=<0..1>` sets storminess, `?aurora=<0..1>` sets aurora rarity, and
- * `?comet=<0..1>` sets comet rarity.
+ * `?weather=<0..1>` sets storminess, `?aurora=<0..1>` sets aurora rarity,
+ * `?comet=<0..1>` sets comet rarity, and `?sundogs=<0..1>` sets Sun Dog rarity.
  */
 export function applyWeatherQuery(search: string): void {
   const query = new URLSearchParams(search)
@@ -31,4 +31,5 @@ export function applyWeatherQuery(search: string): void {
   applyNumber('weather', storminess.def.id, 0.5)
   applyNumber('aurora', auroraFrequency.def.id, 1)
   applyNumber('comet', cometFrequency.def.id, 1)
+  applyNumber('sundogs', sunDogFrequency.def.id, 1)
 }
