@@ -28,6 +28,7 @@ import { LavaBankRocks } from './LavaBankRocks'
 import { LavaBankEmbers } from './LavaBankEmbers'
 import { applyCurve, horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen, SEA_ICE_FRICTION } from './seaIce'
@@ -561,6 +562,7 @@ export class Volcanics implements System {
         grid[row + gx] = minH
       }
     }
+    setWaterSplitBed(null)
     this.bed?.texture.dispose()
     this.bedSource = { data, heights }
     return bed
@@ -583,6 +585,7 @@ export class Volcanics implements System {
     this.bed = this.groundFor(data, qualityOnly)
     this.builtSea = this.bed.reference
     for (const w of [this.newSea, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
+    setWaterSplitBed(this.bed)
     this.ambient.setBed(this.bed)
     // Every surface shows the shared field for its body (liquidWaves.ts): what floats and what is
     // drawn are the same surface. Lava has one field everywhere.
@@ -1159,6 +1162,7 @@ export class Volcanics implements System {
     this.mist.clear()
     this.geyser.dispose()
     this.fallMaterial.dispose()
+    setWaterSplitBed(null)
     this.bed?.texture.dispose()
     this.bed = null
     this.bedSource = null
