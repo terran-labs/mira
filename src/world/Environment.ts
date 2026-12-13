@@ -1,4 +1,6 @@
 import { daylightToHeadlights } from './headlightDaylight'
+import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
+import { lightTwilightReadability } from '../../shared/previewParams'
 /**
  * Seam: sky, sun, shadows and fog. Nothing is baked: everything follows one sun direction.
  *
@@ -20,7 +22,7 @@ import { flashSwitches } from '../core/flashSwitches'
 import { params, sunNightSkyFill } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
-import { SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
+import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
@@ -1475,6 +1477,9 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     // both at their defaults leave this exactly as before.
     // light.position is unit sunDirection/lightDirection * 500, so its normalized y is direct.
     applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y)
+    const twilightBoost = lightTwilightReadability.value
+    reflections.setGroundBounce(hemi.groundColor, twilightBoost > 0 ? IBL_GROUND_BOUNCE_GAIN * twilightBoost : 0)
+    updateShowroomLightUniforms(lightDirection, sunColor, hemi.color, Math.max(low, night))
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
     hemi.intensity = 1
@@ -1554,7 +1559,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     } else {
       cloudSky.sunPathTint = undefined
     }
-    scene.userData.headlightLevel = daylightToHeadlights(sun[1], sunColor, hemi.color, liveExposure)
+    scene.userData.headlightLevel = daylightToHeadlights(sun[1], sunColor, hemi.color, liveExposure, twilightBoost)
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure) * marsStarsByDay
     if (planetary) {
