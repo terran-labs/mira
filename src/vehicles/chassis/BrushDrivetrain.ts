@@ -91,6 +91,23 @@ export function torqueSplit(total: number, front: readonly boolean[], bias: numb
   return out
 }
 
+/** Continuous seconds with zero wheels grounded before airborne wheel gyro engages (#570). */
+export const AIR_GYRO_GRACE = 0.2
+/** Seconds over which airborne wheel gyro eases smoothly from 0 to full authority after grace (#570). */
+export const AIR_GYRO_RAMP = 0.12
+
+/**
+ * Smooth 0..1 engagement weight for airborne wheel gyro from continuous `airTime` (seconds with
+ * zero wheels grounded). Stays strictly 0 across transient bump and crest unloading so full-throttle
+ * bumps never pop nose-up wheelies, then ramps smoothly in on real jumps (#570).
+ */
+export function airGyroWeight(airTime: number, grace = AIR_GYRO_GRACE, ramp = AIR_GYRO_RAMP): number {
+  if (!Number.isFinite(airTime) || airTime <= grace) return 0
+  if (!(ramp > 0)) return 1
+  const t = Math.min(1, (airTime - grace) / ramp)
+  return t * t * (3 - 2 * t)
+}
+
 export interface AirGyroInput {
   /** Throttle, -1 to 1 (reverse counts as the brake). */
   throttle: number
@@ -100,6 +117,13 @@ export interface AirGyroInput {
   steerRate: number
   /** The front wheels' spin rate, rad/s (forward positive). */
   wheelSpin: number
+  /** Optional front steer angle, rad (positive left), for sustained mid-air 4WS roll control. */
+  steerAngle?: number
+  /** Optional continuous airborne time, seconds (0 on ground). Gates output via airGyroWeight. */
+  airTime?: number
+  /** Optional current body pitch and roll angular rates (rad/s) for soft rate ceiling (`maxRate`). */
+  pitchRate?: number
+  rollRate?: number
 }
 export interface AirGyroOut {
   /** Angular accelerations in the body's frame, rad/s^2: about +X (nose up), +Y (left) and +Z (roll left). */
@@ -109,21 +133,51 @@ export interface AirGyroOut {
 }
 
 /**
- * The body's angular acceleration from its wheels while airborne (#513). `strength` is the pitch
- * a full throttle gives, rad/s^2 (0 off). The brake pitches the nose down as hard. Steering
- * spinning wheels precesses the body into a roll, up to half `strength`, in the direction that
- * leans it into the turn being steered. Everything is smooth in its inputs, so a tap is a nudge.
+ * The body's angular acceleration from its wheels while airborne (#513, #570). `strength` is the
+ * pitch a full throttle gives, rad/s^2 (0 off). The brake pitches the nose down as hard. Steering
+ * spinning wheels rolls the body into the turn: via steer-rate precession by default, or sustained
+ * 4WS steer-angle authority when `steerAngle` and `rollStrength` are supplied. When `airTime` is
+ * provided, output stays 0 through `AIR_GYRO_GRACE` and ramps smoothly over `AIR_GYRO_RAMP`.
  */
-export function airborneGyro(input: AirGyroInput, strength: number, out: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }): AirGyroOut {
+export function airborneGyro(
+  input: AirGyroInput,
+  strength: number,
+  out: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 },
+  rollStrength?: number,
+  maxRate?: number,
+): AirGyroOut {
   out.pitch = 0; out.yaw = 0; out.roll = 0
-  if (!(strength > 0)) return out
+  const weight = input.airTime !== undefined ? airGyroWeight(input.airTime) : 1
+  const pitchGain = Number.isFinite(strength) && strength > 0 ? strength : 0
+  const rollGain = rollStrength !== undefined ? (Number.isFinite(rollStrength) && rollStrength > 0 ? rollStrength : 0) : 0
+  if (weight <= 0 || (pitchGain <= 0 && rollGain <= 0)) return out
+  const cap = maxRate !== undefined && Number.isFinite(maxRate) && maxRate > 0 ? maxRate : Infinity
   const t = Math.max(-1, Math.min(1, Number.isFinite(input.throttle) ? input.throttle : 0))
   // Spinning the wheels up turns the body the other way: forward throttle lifts the nose. The
   // brake stops wheels that were spinning forward, which drops the nose; reverse does the same.
-  out.pitch = input.brakes ? -strength : t * strength
-  // Precession: steering a spinning wheel tips the body. Saturates smoothly with tanh.
-  const spin = Number.isFinite(input.wheelSpin) ? input.wheelSpin : 0, rate = Number.isFinite(input.steerRate) ? input.steerRate : 0
-  out.roll = 0.5 * strength * Math.tanh(rate * Math.tanh(spin / 20) / 2)
+  if (pitchGain > 0) {
+    const rawPitch = (input.brakes ? -pitchGain : t * pitchGain) * weight
+    if (Math.abs(rawPitch) > 1e-6) {
+      const pr = Number.isFinite(input.pitchRate) ? input.pitchRate! : 0
+      const taper = Number.isFinite(cap) && pr * rawPitch > 0 ? Math.max(0, 1 - Math.abs(pr) / cap) : 1
+      out.pitch = rawPitch * taper
+    }
+  }
+  const spin = Number.isFinite(input.wheelSpin) ? input.wheelSpin : 0
+  if (input.steerAngle !== undefined && rollGain > 0) {
+    const angle = Number.isFinite(input.steerAngle) ? input.steerAngle : 0
+    if (Math.abs(angle) > 1e-4) {
+      const spinFactor = 0.5 + 0.5 * Math.min(1.5, Math.abs(spin) / 35)
+      const rawRoll = Math.sin(angle) * Math.SQRT2 * rollGain * spinFactor * weight
+      const rr = Number.isFinite(input.rollRate) ? input.rollRate! : 0
+      const taper = Number.isFinite(cap) && rr * rawRoll > 0 ? Math.max(0, 1 - Math.abs(rr) / cap) : 1
+      out.roll = rawRoll * taper
+    }
+  } else if (pitchGain > 0) {
+    // Precession: steering a spinning wheel tips the body. Saturates smoothly with tanh.
+    const rate = Number.isFinite(input.steerRate) ? input.steerRate : 0
+    out.roll = 0.5 * pitchGain * Math.tanh(rate * Math.tanh(spin / 20) / 2) * weight
+  }
   return out
 }
 

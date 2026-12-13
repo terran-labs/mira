@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_SUSPENSION, effectiveBumpY, equivalentDistance, fenderHubCap, nearestContact, springRates, suspensionLoad, tyreProbe,
 } from '../../src/vehicles/chassis/WheelSuspension'
-import { DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER, airborneGyro, rollAssist, brushForce, frictionCircle, motorForce, shoulderCatch, torqueSplit } from '../../src/vehicles/chassis/BrushDrivetrain'
+import { AIR_GYRO_GRACE, AIR_GYRO_RAMP, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER, airGyroWeight, airborneGyro, rollAssist, brushForce, frictionCircle, motorForce, shoulderCatch, torqueSplit } from '../../src/vehicles/chassis/BrushDrivetrain'
 import { LEGACY_TURN_SHARE, gripAuthorityAt, steerRig, wheelYaw, type SteerLimits } from '../../src/vehicles/chassis/SteeringRig'
 import { DEFAULT_THRUSTERS, ThrusterPack } from '../../src/vehicles/chassis/ThrusterPack'
 import { finStability, finYawDecay, reliefArm } from '../../src/vehicles/chassis/ChassisStability'
@@ -113,6 +113,28 @@ describe('BrushDrivetrain', () => {
     expect(airborneGyro({ throttle: 1, brakes: false, steerRate: 1, wheelSpin: 1 }, 0)).toEqual({ pitch: 0, yaw: 0, roll: 0 })
     const bad = airborneGyro({ throttle: NaN, brakes: false, steerRate: NaN, wheelSpin: Infinity }, 1.5)
     expect([bad.pitch, bad.roll, bad.yaw].every(Number.isFinite)).toBe(true)
+  })
+
+  it('airborneGyro stays silent during brief bump unloading (< AIR_GYRO_GRACE) and ramps smoothly on real jumps (#570)', () => {
+    expect(airGyroWeight(0)).toBe(0)
+    expect(airGyroWeight(AIR_GYRO_GRACE)).toBe(0)
+    expect(airGyroWeight(AIR_GYRO_GRACE + AIR_GYRO_RAMP * 0.5)).toBeGreaterThan(0)
+    expect(airGyroWeight(AIR_GYRO_GRACE + AIR_GYRO_RAMP * 0.5)).toBeLessThan(1)
+    expect(airGyroWeight(AIR_GYRO_GRACE + AIR_GYRO_RAMP)).toBe(1)
+    expect(airGyroWeight(NaN)).toBe(0)
+
+    // Within grace window: zero pitch/roll torque under full throttle and full steering.
+    const brief = airborneGyro({ throttle: 1, brakes: false, steerRate: 2, steerAngle: 0.7, wheelSpin: 50, airTime: AIR_GYRO_GRACE * 0.8 }, 4.8, undefined, 5.2, 4.2)
+    expect(brief).toEqual({ pitch: 0, yaw: 0, roll: 0 })
+
+    // Past grace + ramp: full pitch & roll authority, capped cleanly at maxRate.
+    const jump = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: AIR_GYRO_GRACE + AIR_GYRO_RAMP + 0.1 }, 4.8, undefined, 5.2, 4.2)
+    expect(jump.pitch).toBeGreaterThan(1)
+    expect(jump.roll).toBeGreaterThan(1)
+
+    const capped = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: 1, pitchRate: 5, rollRate: 5 }, 4.8, undefined, 5.2, 4.2)
+    expect(capped.pitch).toBe(0)
+    expect(capped.roll).toBe(0)
   })
 })
 

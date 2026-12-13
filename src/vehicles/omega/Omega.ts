@@ -233,6 +233,8 @@ export class Omega extends Vehicle {
   private get yawInertia(): number { return this.inertia.y }
   /** 0 on the ground, rising to omega.airSteerReach in the air: how far the wheels reach for full lock (#513). */
   airReach = 0
+  /** Continuous airborne time (seconds) for the shared airborneGyro grace window (#570). */
+  private airTime = 0
   /** The shoulders' drive this step, force units: how hard the tyres bite while the truck is on its side. */
   shoulderBite = 0
   private shoulderEase = 0
@@ -967,19 +969,28 @@ export class Omega extends Vehicle {
       tx += ary * ffz - arz * ffy; ty += arz * ffx - arx * ffz; tz += arx * ffy - ary * ffx
       tx += r01 * fin.yawTorque; ty += r11 * fin.yawTorque; tz += r21 * fin.yawTorque
     }
-    // In the air the wheels' motors turn the body the other way (#513, chassis airborneGyro):
+    // In the air the wheels' motors turn the body the other way (#513, #570, chassis airborneGyro):
     // throttle lifts the nose, the brake drops it, steering spinning fronts rolls it a little.
-    // Not while lying in the dirt working its way upright (the shoulders and the roll assist have it): that is not flight.
-    if (grounded === 0 && omegaAirGyro.value > 0 && this.shoulderEase === 0 && this.rollState.charge === 0) {
-      GYRO_IN.throttle = rawThrottle !== 0 ? rawThrottle : throttle
-      GYRO_IN.brakes = brakes
-      GYRO_IN.steerRate = (this.steer[0] - this.lastSteer[0]) / dt
-      GYRO_IN.wheelSpin = pods ? 0 : -(this.spin[0] - this.lastSpin[0]) / dt
-      const g = airborneGyro(GYRO_IN, omegaAirGyro.value, GYRO_OUT)
-      const ix = this.inertia.x * g.pitch, iy = this.inertia.y * g.yaw, iz = this.inertia.z * g.roll
-      tx += r00 * ix + r01 * iy + r02 * iz
-      ty += r10 * ix + r11 * iy + r12 * iz
-      tz += r20 * ix + r21 * iy + r22 * iz
+    // Gated by continuous airborne time (AIR_GYRO_GRACE) so brief bump unloading never pops wheelies,
+    // and never active while lying in the dirt working its way upright (shoulders / roll assist have it).
+    if (grounded === 0 && !inLiquid && this.shoulderEase === 0 && this.rollState.charge === 0) {
+      this.airTime += dt
+      if (omegaAirGyro.value > 0) {
+        GYRO_IN.throttle = rawThrottle !== 0 ? rawThrottle : throttle
+        GYRO_IN.brakes = brakes
+        GYRO_IN.steerRate = (this.steer[0] - this.lastSteer[0]) / dt
+        GYRO_IN.wheelSpin = pods ? 0 : -(this.spin[0] - this.lastSpin[0]) / dt
+        GYRO_IN.airTime = this.airTime
+        const g = airborneGyro(GYRO_IN, omegaAirGyro.value, GYRO_OUT)
+        if (g.pitch !== 0 || g.yaw !== 0 || g.roll !== 0) {
+          const ix = this.inertia.x * g.pitch, iy = this.inertia.y * g.yaw, iz = this.inertia.z * g.roll
+          tx += r00 * ix + r01 * iy + r02 * iz
+          ty += r10 * ix + r11 * iy + r12 * iz
+          tz += r20 * ix + r21 * iy + r22 * iz
+        }
+      }
+    } else {
+      this.airTime = 0
     }
     if (fx !== 0 || fy !== 0 || fz !== 0) b.addForce(FORCE.set(fx, fy, fz), true)
     if (tx !== 0 || ty !== 0 || tz !== 0) b.addTorque(TORQUE.set(tx, ty, tz), true)
@@ -1047,6 +1058,7 @@ export class Omega extends Vehicle {
     this.creep = false
     this.followPast = 0
     this.airReach = 0
+    this.airTime = 0
     this.sealAhead = false
     this.rollState.charge = 0; this.rollState.t = 0; this.rollCharge = 0
     this.windS.fill(0); this.windF.fill(0)

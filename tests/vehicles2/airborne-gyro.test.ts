@@ -5,6 +5,7 @@ import { FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
 import { emptyInput } from '../../src/core/Input'
 import type { Game } from '../../src/core/Game'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { AIR_GYRO_GRACE } from '../../src/vehicles/chassis/BrushDrivetrain'
 import type { Terrain } from '../../src/world/Terrain'
 
 beforeAll(initPhysics)
@@ -31,11 +32,24 @@ function makeAirborneBuggy(vx = 0, vy = 0, vz = 0, motorSpeed = 20) {
   return { world, buggy }
 }
 
-describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513)', () => {
-  it('pitches nose UP on forward throttle and nose DOWN on braking/reverse while airborne', () => {
+describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513, #570)', () => {
+  it('stays silent during brief crest unloading (< AIR_GYRO_GRACE) so bumps never pop wheelies (#570)', () => {
+    const { world, buggy } = makeAirborneBuggy(0, 0, -25, 25)
+    buggy.input.y = 1
+    // makeAirborneBuggy primes 1 step; stay strictly within AIR_GYRO_GRACE (< 0.20 s total).
+    const graceSteps = Math.max(1, Math.floor(AIR_GYRO_GRACE / FIXED_DT) - 2)
+    for (let i = 0; i < graceSteps; i++) {
+      buggy.fixedUpdate(FIXED_DT)
+      world.step()
+    }
+    expect(buggy.wheelsGrounded).toBe(0)
+    expect(Math.abs(buggy.body.angvel().x)).toBeLessThan(1e-4)
+  })
+
+  it('pitches nose UP on forward throttle and nose DOWN on braking/reverse on real jumps', () => {
     const { world: wUp, buggy: bUp } = makeAirborneBuggy(0, 0, -20, 15)
     bUp.input.y = 1
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 36; i++) {
       bUp.fixedUpdate(FIXED_DT)
       wUp.step()
     }
@@ -47,7 +61,7 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513)',
 
     const { world: wBrake, buggy: bBrake } = makeAirborneBuggy(0, 0, -20, 22)
     bBrake.input.brakes = true
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 36; i++) {
       bBrake.fixedUpdate(FIXED_DT)
       wBrake.step()
     }
@@ -58,7 +72,7 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513)',
 
     const { world: wRev, buggy: bRev } = makeAirborneBuggy(0, 0, -20, 10)
     bRev.input.y = -1
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 36; i++) {
       bRev.fixedUpdate(FIXED_DT)
       wRev.step()
     }
@@ -68,7 +82,7 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513)',
   it('unlocks max-reach 4WS at high speed while airborne and rolls left/right smoothly', () => {
     const { world: wRight, buggy: bRight } = makeAirborneBuggy(0, 0, -35, 30)
     bRight.input.x = 1
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 36; i++) {
       bRight.fixedUpdate(FIXED_DT)
       wRight.step()
     }
@@ -84,7 +98,7 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513)',
 
     const { world: wLeft, buggy: bLeft } = makeAirborneBuggy(0, 0, -35, 30)
     bLeft.input.x = -1
-    for (let i = 0; i < 25; i++) {
+    for (let i = 0; i < 36; i++) {
       bLeft.fixedUpdate(FIXED_DT)
       wLeft.step()
     }
