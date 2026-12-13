@@ -477,18 +477,21 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   `tests/core/auto-drop-zero-stall.test.ts`).
 - **Cold-entry pipeline hygiene (13 December 2026, `#151`):** the playable fleet keeps zero
   opaque `DoubleSide` showroom materials (closed `FrontSide` shells on `GeckoDriver` cape and
-  `NextJet` petals), uses lightweight shared `ride-depth` and `ride-fade-palette` shaders with a
-  single unified curved `Line2NodeMaterial` (`rideVisibility.ts`), unifies `tyre4`, pools additive
+  `NextJet` petals), unifies `tyre4`, pools additive
   and unfogged `ParticleBatch` `SpriteNodeMaterial`s (`ParticleBatch.ts`, `sprites.ts`), gates
   non-admin entry warming on `isVehicleSelectable`, warms the `preTarget` post graph on an empty
   scene, and dispatches primary visible world then near fleet ahead of hidden secondary FX so Dawn
   compiles the tail in parallel (`0` late Ride or swap pipelines, `< 5 s` cool `entryPrecompileMs`
   on Pixel 11 Pro).
-  Wave 14 binds the showroom environment before its first draw, draws the nearby Ride outlines
-  without fog, and opts selected effects, underwater meshes and vehicle materials into a lighter
+  Wave 14 binds the showroom environment before its first draw and opts selected effects,
+  underwater meshes and vehicle materials into a lighter
   air path. Horizon terrain, caves, monuments and Space Bases retain the full fog evaluation.
   Cave rock rebuilds for the active biome, while persistent ground helpers retain all biome paths
   (#151, 13 December 2026).
+- **Ride hull fade (#653, 13 December 2026):** At full opacity the hull stays in the world pass.
+  During a fade, the local hull uses its existing opaque materials in a separate colour and depth
+  target. `rideHullOverlay.ts` composites that layer once and reads the hull mask to trace its outer
+  contour. This replaces the mesh wireframe draw. The reference phone cost has not been measured.
 
 ## 7. Bytes shipped and the first frame
 

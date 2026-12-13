@@ -1,6 +1,6 @@
 # Orchestrator state
 
-Production release verified on 13 December 2026 at 12:42 PM PST. The lane notes below are from the previous state record.
+Production release verified on 13 December 2026 at 3:33 PM PST. The lane notes below are from the previous state record.
 
 ## Authority
 
@@ -13,7 +13,7 @@ for two minutes). A failed live check rolls back by itself; then stop and report
 
 ## Production
 
-Mira v26.12.1308 has served https://mira.cc/ since 12:42 PM PST on 13 December 2026. Release 3428 promoted frozen beta `20261213-115153-34081b6e0` on the owner's approval, “The 1308 release is looking excellent. You are authorized to promote this to production as well.” Source commit `34081b6e0a40461bda30dd47a80d03accc1671ff` and Worker version `09059a34-7bfa-4058-879e-976b858369f7`. All seven production gates passed, both public addresses passed seven smoke checks each, and the frozen version was verified in R2. The previous production release was v26.12.1105.
+Mira v26.12.1309 has served https://mira.cc/ since 3:33 PM PST on 13 December 2026. Release 3429 promoted frozen beta `20261213-143818-9af2301c0` on the owner's approval, “Excellent. Promote 1309 to production.” Source commit `9af2301c0fd97da55a6cfd43e771f69f24e50b06` and Worker version `de8c8b66-a43a-4184-982c-a293e8329ea3`. All seven production gates passed, both public addresses passed seven smoke checks each, and the frozen version was verified in R2. The previous production release was v26.12.1308.
 
 Previous state record: v26.11.3006 (release-3006, promoted from beta 20261130-093707-59f0c555 on the owner's approval of 30 November for this batch: "Once you've truly implemented and tested everything, then yes, you are authorized for a new production promotion." Now spent. Everything since 2807 across 26 betas, including underwater headlights and grapples, buggy water and roof grip, lobby twins and overflow rooms (off by default), universe lifecycle, 12-vehicle cap, touch gear switcher, Zorb lights and minimap dots, water emergence splash, scroll header rules, wet lens drops off, jet thrust-vectored loops and hover momentum, accent thrust, dramatic tunable ripples and ripple-carried wakes, soft shoreline, nested World panel, steady stars), source 59f0c555,
 frozen copy 20261130-093707-59f0c555, Worker version 419f8347, at https://mira.cc/ since 30 November 10:10 PST. Betas 2900 to 3005 were folded in.
