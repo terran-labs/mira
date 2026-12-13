@@ -58,12 +58,13 @@ import { longFrames } from '../../core/longFrames'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, abs, sin, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
-  builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
+  builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, reference, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { fastBloom } from './FastBloomNode'
 import { sunProbeCloudOpen } from './sunGlare'
 import { PreparedGTAONode } from './PreparedGTAONode'
+import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
 import { contactShadow, type ContactShadowNode } from './ContactShadowNode'
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
@@ -502,6 +503,7 @@ interface Built {
   fogVolume: N | null
   /** Ambient occlusion and contact shadow nodes, for their live settings. */
   aoNode: N | null
+  aoFilterNode: BilateralAONode | null
   sssNode: N | null
   giNode: N | null
   temporalNode: N | null
@@ -519,6 +521,8 @@ interface Built {
 export class PostChain {
   private built: Built | null = null
   private readonly standby = new Map<string, Built>()
+  private ditherFrame = 0
+  private readonly ditherScratch = { x: 0, y: 0 }
   private readonly shedKeys = new Map<QualityLevel, string>()
   private readonly presetKeys = new Map<QualityLevel, string>()
   private lastPruneLevel: QualityLevel | undefined
@@ -623,6 +627,7 @@ export class PostChain {
     grain: uniform(0.35),
     sharpen: uniform(0),
     seed: uniform(0),
+    ditherOffset: uniform(new THREE.Vector2()),
     heat: uniform(0.6),
     time: uniform(0),
     // Camera, for rebuilding positions from depth (three's camera nodes describe the post
@@ -997,22 +1002,33 @@ export class PostChain {
     u.vignette.value = P.postVignette.value
     u.grain.value = P.postGrain.value
     u.seed.value = (u.seed.value + 61.7) % 4096
+    const ditherFrame = this.ditherFrame++
+    const dOff = temporalDitherOffset(ditherFrame, this.ditherScratch)
+    ;(u.ditherOffset.value as THREE.Vector2).set(dOff.x, dOff.y)
     const b = this.built!
+    setTemporalDitherActive(Boolean(b.temporalNode && effects), ditherFrame)
     if (this.updateCloudPasses(b)) this.hasPrev = false
     this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
-    if (b.aoNode) { b.aoNode.radius.value = P.postAORadius.value; b.aoNode.scale.value = P.postAO.value * fade }
+    // Read camera liquid medium before AO/GI/heat updates so submerged lava suppresses raw AO and air shimmer (#667).
+    const lens = cameraMediumFor(camera)
+    if (lens?.kind) this.lensInLava = lens.kind === 'lava'
+    const submergedNow = cover === null ? underwaterAmountForCamera(camera) : cover === 'above' ? 0 : 1
+    const activeLiquidKind: 'water' | 'lava' | null = lens?.kind ?? (submergedNow > 0 ? (this.lensInLava ? 'lava' : 'water') : null)
+    const aoLiquidFade = submergedAoFactor(activeLiquidKind, submergedNow, lens?.depth ?? 0)
+    const aoStrength = P.postAO.value * fade * aoLiquidFade
+    if (b.aoNode) { b.aoNode.radius.value = P.postAORadius.value; b.aoNode.scale.value = aoStrength }
     if (b.giNode) {
       b.giNode.radius.value = P.postGIRadius.value
       b.giNode.giIntensity.value = P.postGI.value * fade
       // SSGINode already computes hemisphere AO in the same raymarch pass; drive its aoIntensity
       // directly instead of running a duplicate GTAONode pass on Ultra.
-      b.giNode.aoIntensity.value = P.postAO.value * fade
+      b.giNode.aoIntensity.value = aoStrength
     }
     // Contact shadows fade in with the sun's height: at a low sun the long cascaded shadows
     // carry the scene. Below it the strength is zero and the march is skipped (issue 488).
     const sunUp = smooth01(0.25, 0.45, this.sun.sunDirection.y)
     const contactStrength = P.postContact.value * fade * sunUp
-    u.aoActive.value = b.aoNode && P.postAO.value * fade > 0.001 ? 1 : 0
+    u.aoActive.value = b.aoNode && aoStrength > 0.001 ? 1 : 0
     u.contactActive.value = b.sssNode && contactStrength > 0.001 ? 1 : 0
     if (b.sssNode) {
       const n = b.sssNode as ContactShadowNode
@@ -1023,27 +1039,25 @@ export class PostChain {
       n.thickness.value = P.postContactThickness.value
       n.normalBias.value = P.postContactBias.value
     }
-    // Heat shimmer only rises above glowing lava: zero on non-volcanic water/ice/dry worlds
-    // to skip a full-res HDR texture fetch and three sines per screen pixel every frame.
+    // Heat shimmer only rises in air above glowing lava: zero on non-volcanic worlds and strictly
+    // zero while the camera lens is submerged in molten lava (#667).
     const seaKindParam = this.seaKindParam ?? (this.seaKindParam = params.get('world.seaKind'))
     const seaKindVal = seaKindParam?.value
     const hasLava = kindVal === undefined || Number(kindVal) === 0 || Number(seaKindVal ?? 1) === 0
     // (A lava bank look may ask for more of it, lavaBanks.ts: a uniform, 1 with lava.bankStyle off.)
-    u.heat.value = hasLava ? P.postHeat.value * fade * bankShimmerNow() : 0
+    u.heat.value = P.postHeat.value * fade * bankShimmerNow() * heatShimmerFactor(hasLava, activeLiquidKind, submergedNow, cover)
     // Murk focus: water's own, as far as the lens is in it. With the lens at a surface the
     // composite decides per pixel (screenMedium), so the whole-lens share is all or nothing.
     // The lens's liquid is remembered through the eased crossing, when its kind is already null.
-    const lens = cameraMediumFor(camera)
-    if (lens?.kind) this.lensInLava = lens.kind === 'lava'
-    const inWater = this.lensInLava ? 0 : cover === null ? underwaterAmountForCamera(camera) : cover === 'above' ? 0 : 1
+    const inWater = this.lensInLava ? 0 : submergedNow
     const focusAmount = spec.focusOn ? P.postUnderwaterFocus.value * fade * inWater : 0
     u.optics.value = effects ? submergedOptics(lens?.kind, lens?.depth ?? 0) * underwaterOptics.value * fade : 0
     u.focus.value = focusAmount
     // The shared atlas applies the lens mask at each output pixel, including a split waterline.
     u.fog.value = spec.froxelSun && cover !== 'under' ? fade : 0
     if (spec.fogSteps > 0 && air > 0) {
-      const submerged = cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0
-      u.fog.value = volumetricFogAmount(1, fade, submerged)
+      const fogSubmerged = cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0
+      u.fog.value = volumetricFogAmount(1, fade, fogSubmerged)
     }
     u.focusSplit.value = cover === 'split' ? 1 : 0
     const focusNear = P.postUnderwaterFocusNear.value
@@ -1515,7 +1529,8 @@ export class PostChain {
   }
 
   private disposeGraph(graph: Built): void {
-    if (graph.aoNode && this.sharedAoTexNode.value === graph.aoNode.getTextureNode().value) {
+    const aoBound = graph.aoFilterNode?.getTextureNode().value ?? graph.aoNode?.getTextureNode().value
+    if (aoBound && this.sharedAoTexNode.value === aoBound) {
       this.sharedAoTexNode.value = SHED_AO_WHITE_TEX
     }
     if (graph.sssNode && this.sharedContactTexNode.value === graph.sssNode.getTextureNode().value) {
@@ -1775,6 +1790,7 @@ export class PostChain {
     // Keep prepass lighting separate and disabled: otherwise the normals pass updates the
     // sun's shadow maps before the beauty pass and can poison the nearest cascade.
     let aoNode: N = null
+    let aoFilterNode: BilateralAONode | null = null
     let sssNode: N = null
     let giNode: N = null
     let contactTex: N = null
@@ -1861,11 +1877,16 @@ export class PostChain {
       giNode.stepCount.value = 6
       const filter = denoise(giNode.getGINode(), sourceDepth, normals, camera)
       filter.radius.value = 3
+      const camNear = reference('near', 'float', camera)
+      const camFar = reference('far', 'float', camera)
       const filtered: N = rtt(
-        vec4((filter as N).rgb, aoOn ? giNode.getAONode().sample(uv()).r : float(1)),
+        vec4(
+          (filter as N).rgb,
+          aoOn ? bilateralAoSample(giNode.getAONode(), sourceDepth, normals, camNear, camFar, u.invScreenSize) : float(1),
+        ),
         null,
         null,
-        { resolutionScale: 0.5, type: THREE.HalfFloatType, depthBuffer: false },
+        { resolutionScale: 0.5, type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false },
       )
       disposables.push(giNode, filter, filtered)
       giFilteredRef = filtered
@@ -1898,10 +1919,14 @@ export class PostChain {
       }
     } else if (aoOn || aoStub || light || contactStubLight) {
       if (aoOn) {
-        aoNode = new PreparedGTAONode(prePass!.getTextureNode('depth'), normals, camera)
+        const preDepth = prePass!.getTextureNode('depth')
+        aoNode = new PreparedGTAONode(preDepth, normals, camera)
         aoNode.resolutionScale = 0.5
         aoNode.samples.value = 8
-        disposables.push(aoNode)
+        aoNode.useTemporalFiltering = !!temporalNode
+        aoNode.covered = () => this.covered
+        aoFilterNode = new BilateralAONode(texture(aoNode.getTextureNode().value), preDepth, normals, camera, u.invScreenSize, u.aoActive, () => this.covered)
+        disposables.push(aoNode, aoFilterNode)
       }
       if (light) {
         // Our own march (ContactShadowNode.ts, issue 488): three's stock SSSNode speckled open
@@ -1977,13 +2002,14 @@ export class PostChain {
         const origSetup = (scenePass as N).setup.bind(scenePass)
         ;(scenePass as N).setup = (builder: N) => {
           if (aoNode) aoNode.build(builder)
+          if (aoFilterNode) aoFilterNode.build(builder)
           if (sssNode) sssNode.build(builder)
           return origSetup(builder)
         }
       }
       const origSceneUpdate = scenePass.updateBefore.bind(scenePass)
       scenePass.updateBefore = (frame: N) => {
-        this.sharedAoTexNode.value = aoNode ? aoNode.getTextureNode().value : SHED_AO_WHITE_TEX
+        this.sharedAoTexNode.value = aoFilterNode ? aoFilterNode.getTextureNode().value : (aoNode ? aoNode.getTextureNode().value : SHED_AO_WHITE_TEX)
         this.sharedContactTexNode.value = sssNode ? sssNode.getTextureNode().value : SHED_CONTACT_WHITE_TEX
         return origSceneUpdate(frame)
       }
@@ -2058,7 +2084,7 @@ export class PostChain {
           })
         }
       })
-      const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, prevClipFromView: u.prevClipFromView, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax }) : color.sample(p).rgb).toVar()
+      const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, prevClipFromView: u.prevClipFromView, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax, ditherOffset: u.ditherOffset }) : color.sample(p).rgb).toVar()
       return c
     })
     interface HdrPixelCtx {
@@ -2693,7 +2719,7 @@ export class PostChain {
       // Guard each 12-tap loop to a generous cone around the sun (56.6 deg for pass 1, 51.7 deg for pass 2)
       // because godRayShade only reads within 45 deg and all taps march toward the sun.
       const raysFirst: N = shaftRework
-        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null, dot(skyDirectionVarying('vGodRayBlur1Dir'), this.burst.sun).greaterThan(0.55)), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null, dot(skyDirectionVarying('vGodRayBlur1Dir'), this.burst.sun).greaterThan(0.55), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
         : null
       if (raysFirst) { disposables.push(raysFirst); raysFirstRef = raysFirst }
       // How open the way to the sun is, judged near the sun: the march averages the mask's
@@ -2704,7 +2730,7 @@ export class PostChain {
         const delta = p.sub(u.sunUv).toVar()
         const kStep = u.shaftLength.mul(1 / taps).toVar()
         const step = delta.mul(kStep.negate()).toVar()
-        const dither = interleavedGradientNoise(screenCoordinate).toVar()
+        const dither = interleavedGradientNoise(screenCoordinate.add(u.ditherOffset)).toVar()
         p.addAssign(step.mul(dither))
         // Distance to the sun shrinks linearly along the straight march (post.shaftLength <= 1),
         // so exp(-fromSun / shaftReach) advances as a geometric progression (1 sqrt + 2 exp vs 24 each).
@@ -2735,7 +2761,7 @@ export class PostChain {
         return vec4(open.mul(open), edged, 0, 1)
       })
       const raysTex: N = shaftRework
-        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z, dot(skyDirectionVarying('vGodRayBlur2Dir'), this.burst.sun).greaterThan(0.62)), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z, dot(skyDirectionVarying('vGodRayBlur2Dir'), this.burst.sun).greaterThan(0.62), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
         : rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, depthBuffer: false })
       disposables.push(raysTex)
       raysRef = raysTex
@@ -3089,17 +3115,18 @@ export class PostChain {
     })
 
     const display: N = spec.glassOnly ? mapped : graded()
-    // Transpose the second sample to decorrelate the two spatial gradients.
-    const a = interleavedGradientNoise(screenCoordinate)
-    const b = interleavedGradientNoise(screenCoordinate.yx.add(vec2(17, 59)))
+    // Frame-varying 1-LSB TPDF dither: transpose the second sample to decorrelate gradients without locking to screen glass (#667).
+    const ditherCoord = screenCoordinate.add(u.ditherOffset).toVar()
+    const a = interleavedGradientNoise(ditherCoord)
+    const b = interleavedGradientNoise(ditherCoord.yx.add(vec2(17, 59)))
     // Both mapped and graded() emit alpha 1.0; avoid evaluating display twice via display.rgb + display.a.
     let out: N = vec4(display.rgb.add(a.sub(b).mul(1 / 255)), float(1))
     const flatMode = flatShaderSelected(this.isWebGPU(renderer), this.warmPreset?.level ?? this.host.quality.getQualityState?.().level ?? 2)
     const glass = this.glass && this.preparesGlass(renderer) && !debug
       ? this.glass.build(out, color, renderer, toneMap, velocity, temporalNode, scenePass, disposables, flatMode) : undefined
-    // Debug views: the raw occlusion or contact shadow buffers, white is unoccluded.
-    const aoDebugTex: N = aoNode ? aoNode.getTextureNode() : (giFilteredRef && aoOn ? giFilteredRef : null)
-    if (debug === 1 && aoDebugTex) out = vec4(vec3(aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
+    // Debug views: the denoised occlusion or contact shadow buffers, white is unoccluded.
+    const aoDebugTex: N = aoFilterNode ? aoFilterNode.getTextureNode() : (aoNode ? aoNode.getTextureNode() : (giFilteredRef && aoOn ? giFilteredRef : null))
+    if (debug === 1 && aoDebugTex) out = vec4(vec3(aoFilterNode || aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
     // 4 to 9 are the contact march's own diagnostics (ContactShadowNode CONTACT_DEBUG), seen the same way.
     if ((debug === 2 || debug >= 4) && contactTex) out = vec4(vec3(contactTex), 1)
     if (debug === 3 && raysRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
@@ -3115,7 +3142,7 @@ export class PostChain {
     }
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets([...disposables, ...(glass?.blur?.passes ?? [])]), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, aoFilterNode, sssNode, giNode, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
   }
 }
 

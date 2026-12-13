@@ -73,6 +73,7 @@ import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
 import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
 import { qualityLevel, resolvedQualityProfile } from '../core/quality'
+import { currentTemporalDitherOffset } from '../fx/post/aoFilter'
 import { worldSeed } from '../../shared/params'
 
 /** Share of an aurora's light that reaches the ground as sky light: about a third of the moon's. */
@@ -235,11 +236,14 @@ const shadowFilterUniforms = new WeakMap<THREE.LightShadow, {
   radius: N
   radiusScaled: N
   radiusScaledVec: THREE.Vector2
+  ditherOffset: N
+  ditherOffsetVec: THREE.Vector2
 }>()
 const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLayer }: { depthTexture: THREE.DepthTexture; shadowCoord: N; shadow: THREE.LightShadow; depthLayer: N }, builder: N) => {
   let u = shadowFilterUniforms.get(shadow)
   if (!u) {
     const radiusScaledVec = new THREE.Vector2()
+    const ditherOffsetVec = new THREE.Vector2()
     u = {
       mapSize: reference('mapSize', 'vec2', shadow).setGroup(renderGroup),
       radius: reference('radius', 'float', shadow).setGroup(renderGroup),
@@ -249,10 +253,15 @@ const loopedPcfShadowFilter = Fn(({ depthTexture, shadowCoord, shadow, depthLaye
         const my = Math.max(1, shadow.mapSize.height)
         return radiusScaledVec.set(shadow.radius / mx, shadow.radius / my)
       }),
+      ditherOffsetVec,
+      ditherOffset: uniform(ditherOffsetVec).setGroup(renderGroup).onRenderUpdate(() => {
+        currentTemporalDitherOffset(ditherOffsetVec)
+        return ditherOffsetVec
+      }),
     }
     shadowFilterUniforms.set(shadow, u)
   }
-  const phi = interleavedGradientNoise(screenCoordinate.xy).mul(6.28318530718).toVar()
+  const phi = interleavedGradientNoise(screenCoordinate.xy.add(u.ditherOffset)).mul(6.28318530718).toVar()
   const sum = float(0).toVar()
   const isArray = Boolean((depthTexture as unknown as { isArrayTexture?: boolean }).isArrayTexture)
   const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
