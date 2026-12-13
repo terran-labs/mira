@@ -5,7 +5,7 @@ import { BodyState } from './bodyState'
 import { CYBER_REST_HEIGHT } from './cyber/params'
 import { REY_REST_HEIGHT } from './rey/params'
 import { VehicleMatrixWalk } from './matrixWalk'
-import { monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
+import { fxLuminousEnergy, monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { sanctuaryVisit } from '../world/terrain/sanctuaryVisit'
 import { COCKPIT_BELOW_EYE, clearCockpit, muzzleLocal, setCockpit } from '../weapons/cockpit'
@@ -280,11 +280,13 @@ export abstract class Vehicle implements System {
   /** Body, accent and trim colours, kept here so networking can replicate them. */
   readonly colors = { body: '#1768b4', accent: '#49e6ff', trim: DEFAULT_TRIM }
 
+  private lastLuminousEnergy = fxLuminousEnergy.value
   /**
    * Tint the vehicle. Subclasses apply it to their visuals in `applyColors`. `trim` is the third
    * colour (issue 529): trim, intakes and cockpit shells; left out, the vehicle keeps its own.
    */
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
+    this.lastLuminousEnergy = fxLuminousEnergy.value
     this.liveColors.body.set(body); this.liveColors.accent.set(accent)
     if (trim !== undefined) this.liveColors.trim.set(trim)
     this.colors.body = `#${this.liveColors.body.getHexString()}`
@@ -1079,6 +1081,12 @@ export abstract class Vehicle implements System {
     }
     if (!this.isLocal || this.remoteShadowOff) {
       this.applyRemoteShadow(!this.isLocal && !vehicleDetail.holdNear && shadowFar(distance, true, this.remoteShadowOff))
+    }
+    const luminous = fxLuminousEnergy.value
+    if (luminous !== this.lastLuminousEnergy) {
+      this.lastLuminousEnergy = luminous
+      this.liveColors.accent.set(this.energyTint())
+      this.applyColors()
     }
     this.updateZorbShield(dt,distance)
   }

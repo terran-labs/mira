@@ -33,6 +33,7 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
 import { hotExposureNode } from './hotExposure'
+import { luminousEnergyNode } from '../effects/energyTint'
 import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
 import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
@@ -1721,7 +1722,7 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
           If(fpSq.lessThan(.49), () => {
             const latticeFade = float(1).toVar()
             If(fpSq.greaterThan(.09), () => { latticeFade.assign(invHermite(fpSq.sqrt(), .3, 2.5)) })
-            const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(w4.x.add(w4.y).add(w4.z))).toVar()
+            const n = abs(normalLocal).toVar(), n2 = n.mul(n).toVar(), w4 = n2.mul(n2).toVar(), w = w4.mul(float(1).div(max(w4.x.add(w4.y).add(w4.z), float(1e-5)))).toVar()
             const p = positionLocal.mul(invCanopyCell).toVar()
             const edge = float(0).toVar()
             If(w.x.greaterThan(0.001), () => { edge.addAssign(hexCell(p.zy).x.mul(w.x)) })
@@ -1747,7 +1748,9 @@ function buildCanopy(source: Standard, tier: 1 | 2 | 3, accent: T.Color | null):
   material.blendSrcAlpha = T.OneFactor; material.blendDstAlpha = T.OneMinusSrcAlphaFactor
   // Not dimmed with the night exposure as the wings and thrusters are: the canopy is faint to
   // begin with, and that dimming (measured at 0.15 at 23:00) removed it altogether.
-  material.colorNode = canopyTint.mul(strength)
+  // Exterior rim gets a subtle HDR bloom boost when fx.luminousEnergy is enabled (#558); cockpit inside stays unchanged.
+  const exteriorBloom = select(isOutside, float(1).add(luminousEnergyNode().mul(0.3)), float(1))
+  material.colorNode = canopyTint.mul(strength).mul(exteriorBloom)
   material.opacityNode = clamp(strength.mul(CANOPY_COVER), 0, .6).mul(select(isOutside, float(1), float(.2)))
   // Unfogged (premultiplied): light and cover dim with the water as the hull does (issue 501).
   return fadeGlowWithWater(material, 'premultiplied')

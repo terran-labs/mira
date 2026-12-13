@@ -7,6 +7,8 @@ import { defineParam, params } from '../../../shared/params'
 import { retire } from '../../core/retire'
 import { applyCurve } from '../../world/curve'
 import { arrivalSilhouette, rideAuthoredMaterials } from './arrivalLook'
+import { pickEnergyTint } from './energyTint'
+import { fxLuminousEnergy } from '../../../shared/previewParams'
 
 export const rideVehicleVisibility = defineParam<number>({
   id: 'camera.rideVehicleVisibility', label: 'Ride vehicle visibility (%)', group: 'Camera',
@@ -166,7 +168,7 @@ export function featureEdges(geometry: T.BufferGeometry, angle = FEATURE_ANGLE):
 }
 
 type MaterialSet = T.Material | T.Material[]
-type RideTarget = { object: T.Object3D; colors: { accent: T.ColorRepresentation; body: T.ColorRepresentation } }
+type RideTarget = { object: T.Object3D; colors: { accent: T.ColorRepresentation; body: T.ColorRepresentation; trim?: T.ColorRepresentation }; energyTint?: () => string }
 /** A part's share of the vehicle's one wire: its feature edges, once per instance. */
 interface WireSlice {
   edges: T.BufferAttribute
@@ -532,7 +534,12 @@ export class RideVehicleLook {
     this.edgeClear.value = edge
     if (this.wireMaterial && this.haloMaterial) {
       // Line2NodeMaterial already divides viewport by screenDPR, so linewidth is in CSS pixels directly.
-      this.wireMaterial.color.set(this.target.colors.accent).lerp(WHITE, .3)
+      const wireAccent = fxLuminousEnergy.value > 0
+        ? (this.target.energyTint
+          ? this.target.energyTint()
+          : pickEnergyTint(this.target.colors.accent, [this.target.colors.body, this.target.colors.trim]))
+        : this.target.colors.accent
+      this.wireMaterial.color.set(wireAccent).lerp(WHITE, .3)
       this.wireMaterial.opacity = wire
       this.wireMaterial.linewidth = WIRE_WIDTH
       this.haloMaterial.opacity = wire * .55

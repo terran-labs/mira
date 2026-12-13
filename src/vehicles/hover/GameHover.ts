@@ -7,7 +7,8 @@ import { LOWWING, LOWWING_EYE } from './lowwing'
 import { JetPlume, createPlumeGeometry, shareable } from '../jetgen/JetPlume'
 import { resolvedQualityProfile } from '../../core/quality'
 import { defineParam } from '../../../shared/params'
-import { hoverSubMode, hoverSubMorphTime } from '../../../shared/previewParams'
+import { fxLuminousEnergy, hoverSubMode, hoverSubMorphTime } from '../../../shared/previewParams'
+import { pickEnergyTint } from '../effects/energyTint'
 import { criticalEase as ease } from '../damp'
 import { stage } from './Torpedo'
 
@@ -347,7 +348,7 @@ export class GameHover {
   setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
     for (const h of this.levels) h.setColors(body, accent, trim)
     this.subLevels?.forEach(h => h.setColors(body, accent, trim))
-    this.plume.setColor(accent)
+    this.plume.setColor(fxLuminousEnergy.value > 0 ? pickEnergyTint(accent, [body, trim]) : accent)
   }
 
   dispose(): void {

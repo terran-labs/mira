@@ -13,7 +13,7 @@ import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness, headlightDrl } from '../effects/headlights'
 import { headlightCones } from '../effects/cones'
-import { pickEnergyColor } from '../effects/energyTint'
+import { luminousEnergyNode, pickEnergyColor } from '../effects/energyTint'
 import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
@@ -480,7 +480,7 @@ function getSharedWingMaterials(
     return out
   })
   const wingExp = hotExposureNode()
-  const wingEnergyCol = energyColor.mul(wingExp)
+  const wingEnergyCol = energyColor.mul(wingExp).mul(float(1).add(luminousEnergyNode().mul(0.45)))
   const wingTintCol = energyColor.mul(.55).mul(wingExp)
   const energy = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
   energy.name = 'buggy-wing-energy'

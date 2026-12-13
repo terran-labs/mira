@@ -62,6 +62,7 @@ import {effectNoise} from './index'
 import {ParticleBatch} from './ParticleBatch'
 import type {Sprite} from './sprites'
 import {materializeArcs,materializeBrightness,materializeCloudSize,materializeFirework,materializeHold,materializeHover,materializeMovingSpeed,materializeScanIn,materializeXray,solidifyProgress} from './materializeParams'
+import {fxLuminousEnergy} from '../../../shared/previewParams'
 import {ArrivalLook, ArrivalMaterials} from './arrivalLook'
 import {registerAcrossWater,unregisterAcrossWater} from '../../world/water/acrossSurface'
 
@@ -598,7 +599,8 @@ export class Materialize implements System {
 
   /** The vehicle's body and accent colours, linear, into the scratch colours. */
   private colorsOf(vehicle:Vehicle):void {
-    bodyTint.set(vehicle.colors.body);accentTint.set(vehicle.colors.accent)
+    bodyTint.set(vehicle.colors.body)
+    accentTint.set(fxLuminousEnergy.value > 0 ? vehicle.energyTint() : vehicle.colors.accent)
   }
 
   dispose():void {

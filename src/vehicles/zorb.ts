@@ -65,6 +65,7 @@ import { applyWaterForces, planingFactor, skipFactors, waterSinking } from './bu
 import { type SkipContact, type SkipForce, planingSpeed, skipForce, skipShare, surfaceNormal } from './skip'
 import { type LiquidState, lavaCoolingTime, lavaViscosity, liquidKind } from './lava'
 import { hotExposureNode } from './skins/hotExposure'
+import { luminousEnergyNode } from './effects/energyTint'
 import { hexCell } from './skins/showroom'
 import { attachWaterHalf, waterHalfWeight } from '../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../world/water/glowSight'
@@ -1357,9 +1358,11 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
           })
         })
         const ramp = facingRamp().toVar()
+        const luminous = luminousEnergyNode()
+        const rimGlow = ramp.mul(ramp).mul(0.28).mul(luminous)
         If(isCheap.greaterThan(0.5), () => {
           // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
-          out.assign(vec2(ramp.mul(0.45).add(patch.mul(0.35)).add(tetherPatch.mul(0.55)).mul(alpha), wHalf))
+          out.assign(vec2(ramp.mul(0.45).add(rimGlow.mul(0.85)).add(patch.mul(0.35)).add(tetherPatch.mul(0.55)).mul(alpha), wHalf))
         }).Else(() => {
           // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
           // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
@@ -1372,7 +1375,7 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
           const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
           // Where the ball meets the ground or an Energy Grapple tether, the ridges brighten into an energy field.
           const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(0.9).add(0.55)))
-          out.assign(vec2(marble.mul(ramp).add(totalPatch).mul(alpha), wHalf))
+          out.assign(vec2(marble.mul(ramp).add(rimGlow).add(totalPatch).mul(alpha), wHalf))
         })
       })
     })
@@ -1394,8 +1397,8 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
-  // Tint * SHIELD_GAIN * hotExposure is constant across the whole sphere: evaluate once per vertex.
-  const vZorbColor = tint.mul(SHIELD_GAIN).mul(hotExposureNode()).toVarying('vZorbCol')
+  // Tint * SHIELD_GAIN * luminous HDR bloom lift * hotExposure is constant across the whole sphere: evaluate once per vertex.
+  const vZorbColor = tint.mul(SHIELD_GAIN).mul(float(1).add(luminousEnergyNode().mul(0.85))).mul(hotExposureNode()).toVarying('vZorbCol')
   material.colorNode = vZorbColor.mul(strength).mul(w)
   material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(w)
   material.name = 'zorb-shield' + (half === 'far' ? '-beyond-water' : '')
@@ -1611,7 +1614,7 @@ function morphMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMateri
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
-  const vMorphGain = hotExposureNode().mul(SHIELD_GAIN).toVarying('vZorbMorphGain')
+  const vMorphGain = hotExposureNode().mul(SHIELD_GAIN).mul(float(1).add(luminousEnergyNode().mul(0.35))).toVarying('vZorbMorphGain')
   // The front itself runs toward white, like the rim of a wing.
   material.colorNode = mix(tint, vec3(1), clamp(hot.mul(0.4), 0, 0.4)).mul(strength).mul(vMorphGain).mul(weight)
   material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(weight)
