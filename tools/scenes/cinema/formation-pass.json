@@ -1,0 +1,130 @@
+{
+  "name": "formation pass",
+  "about": "Three jets in a vee run along the main island's north coast at about 36 m, past a camera 120 m out to sea and a little above them, with the shore hills behind the formation.",
+  "world": {
+    "planet": "archipelago",
+    "seed": 7,
+    "params": {
+      "sun.dayLength": 0,
+      "sun.timeOfDay": 15.7
+    }
+  },
+  "duration": 9,
+  "camera": {
+    "type": "track",
+    "subject": 0,
+    "keys": [
+      {
+        "t": 0,
+        "position": {
+          "x": -140,
+          "z": 270,
+          "up": 48
+        },
+        "aim": [
+          0,
+          0,
+          0
+        ],
+        "fov": 28
+      },
+      {
+        "t": 9,
+        "position": {
+          "x": -70,
+          "z": 266,
+          "up": 54
+        },
+        "aim": [
+          0,
+          0,
+          0
+        ],
+        "fov": 24
+      }
+    ]
+  },
+  "bots": {
+    "bots": 3,
+    "kinds": [
+      "jet",
+      "jet",
+      "jet"
+    ],
+    "end": 9,
+    "cues": [
+      {
+        "t": 0,
+        "bot": [
+          0,
+          1,
+          2
+        ],
+        "place": [
+          {
+            "at": [
+              -330,
+              36,
+              150
+            ],
+            "heading": -90,
+            "speed": 45
+          },
+          {
+            "at": [
+              -344,
+              36,
+              164
+            ],
+            "heading": -90,
+            "speed": 45
+          },
+          {
+            "at": [
+              -344,
+              36,
+              136
+            ],
+            "heading": -90,
+            "speed": 45
+          }
+        ]
+      },
+      {
+        "t": 0,
+        "bot": 0,
+        "do": "waypoints",
+        "speed": 45,
+        "altitude": 40,
+        "points": [
+          [
+            -100,
+            36,
+            150
+          ],
+          [
+            100,
+            36,
+            150
+          ],
+          [
+            300,
+            36,
+            150
+          ]
+        ]
+      },
+      {
+        "t": 0,
+        "bot": [
+          1,
+          2
+        ],
+        "do": "formation",
+        "leader": 0,
+        "shape": "vee",
+        "spacing": 14
+      }
+    ]
+  }
+}

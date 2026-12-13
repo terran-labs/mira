@@ -210,7 +210,7 @@ export class BotPacer {
    * only when they measurably cost frame time; see `costly`.
    */
   shed(have: number, byPlayer = false, now = this.now): boolean {
-    if (have <= 0) return false
+    if (have <= 0 || this.captureHold) return false
     this.allowed = have - 1; this.measuring = null
     this.holdAfterRemoval(now)
     // The player's own choice of fewer bots holds for the session: headroom does not undo it.
@@ -218,6 +218,12 @@ export class BotPacer {
     if (this.level !== null) this.comfort.set(this.level, this.allowed)
     return true
   }
+
+  /**
+   * A capture is filming (BotManager.setCapture): the governor may not shed these bots or count
+   * them as costly, and the picture is relieved some other way. Never set in ordinary play.
+   */
+  captureHold = false
 
   /** The governor sees headroom: allow one more, up to what was wanted. True when that changes anything. */
   climb(have: number, wanted: number, now = this.now): boolean {
@@ -247,7 +253,7 @@ export class BotPacer {
    * slow before it, and the level then remembered carrying none for the session.
    */
   costly(have: number, targetMs: number): boolean {
-    if (have <= 0) return false
+    if (have <= 0 || this.captureHold) return false
     let total = 0
     for (let i = 1; i <= have; i++) total += this.marginal.get(i) ?? 0
     return total >= targetMs * 0.1
