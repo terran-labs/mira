@@ -481,6 +481,8 @@ The WebGL 2 path has no asynchronous request and draws as before.
 
 Cold entry overlaps tread hull preparation with fleet prefetch and staging, then joins that work before it needs the vehicle draw (#151, 12 December 2026).
 
+The next cold entry update defers helper passes through covered pipeline discovery and skips shader branches and vehicle warm paths the selected level does not use (#151, 13 December 2026).
+
 ## 8. Measuring
 
 Owner's decision, 14 November 2026 (`AGENTS.md`): measure before claiming a win, in bytes
