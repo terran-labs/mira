@@ -322,4 +322,65 @@ describe('seabed colliders (issue #145)', () => {
     }
     applyPlanet('volcanic', 1)
   })
+
+  it('streams sunken structure colliders around the player on demand and prunes distant wrecks cleanly (#151, #445)', () => {
+    applyPlanet('archipelago', 4)
+    const data = sharedTerrain(4, currentTerrainSettings())
+    const sites = buildSunkenLayout(data, 0)
+    const eagerHulls = sites.reduce((sum, site) => sum + buildSunkenShape(site).hulls.length, 0)
+    expect(eagerHulls).toBeGreaterThan(100)
+
+    const starshipIdx = sites.findIndex(s => s.kind === SUNKEN_KIND.starship)
+    expect(starshipIdx).toBeGreaterThanOrEqual(0)
+    const wreck = sites[starshipIdx]
+
+    const world = createWorld(9.81)
+    const system = new SunkenStructures(new THREE.Scene(), world, new HeightSampler(data), undefined, true)
+    const placed = (system as unknown as { placed: { colliders: Held[] }[] }).placed
+    try {
+      // 1. Zero eager colliders at boot vs > 100 in eager mode.
+      expect(world.colliders.len()).toBe(0)
+      expect(placed.every(p => p.colliders.length === 0)).toBe(true)
+
+      // 2. Sync at the starship wreck: exact hull colliders stream in, exterior coverage > 0.85, rear tunnel open.
+      system.syncColliders(wreck.x, wreck.z)
+      world.step()
+      const wreckCols = [...placed[starshipIdx].colliders]
+      const shape = buildSunkenShape(wreck)
+      expect(wreckCols).toHaveLength(shape.hulls.length)
+      expect(world.colliders.len()).toBeGreaterThanOrEqual(shape.hulls.length)
+      const handles = new Set(wreckCols.map(h => h.collider.handle))
+      const own = (col: RAPIER.Collider): boolean => handles.has(col.handle)
+      const p: Placement = {
+        x: wreck.x, y: wreck.y, z: wreck.z, scale: wreck.scale, girth: wreck.scale,
+        yaw: Math.atan2(wreck.dirX, wreck.dirZ),
+      }
+      expect(covered(world, shape, p, own)).toBeGreaterThan(0.85)
+      const t = starshipRearTunnel(wreck)
+      const start = {
+        x: t.center[0] - t.along[0] * 11,
+        y: t.center[1] - t.along[1] * 11,
+        z: t.center[2] - t.along[2] * 11,
+      }
+      const ray = new RAPIER.Ray(toWorld(p, start.x, start.y, start.z), turn(p, t.along[0], t.along[1], t.along[2]))
+      expect(world.castRay(ray, 22 * wreck.scale, true, undefined, undefined, undefined, undefined, own)).toBeNull()
+
+      // 3. Move > 320 m away from every site (or > 320 m from this starship): starship colliders prune cleanly.
+      system.syncColliders(wreck.x + 350, wreck.z)
+      expect(placed[starshipIdx].colliders).toHaveLength(0)
+      expect(wreckCols.every(h => !h.collider.isValid())).toBe(true)
+
+      // 4. Re-enter and dispose: zero leaked Rapier handles.
+      system.syncColliders(wreck.x, wreck.z)
+      expect(placed[starshipIdx].colliders.length).toBeGreaterThan(0)
+      const active = placed.flatMap(entry => entry.colliders)
+      system.dispose()
+      expect(active.every(h => !h.collider.isValid())).toBe(true)
+      expect(world.colliders.len()).toBe(0)
+    } finally {
+      if (world.colliders.len() > 0) system.dispose()
+      world.free()
+      applyPlanet('volcanic', 1)
+    }
+  })
 })
