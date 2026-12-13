@@ -232,12 +232,12 @@ export interface YawCommandTune {
 }
 
 export const DEFAULT_YAW_COMMAND: Readonly<YawCommandTune> = {
-  accelRate: 3.2,
-  decelRate: 4.2,
-  reverseRate: 5.8,
-  brakeAccelRate: 5.4,
-  brakeDecelRate: 6.2,
-  brakeReverseRate: 8.5,
+  accelRate: 3.4,
+  decelRate: 5.5,
+  reverseRate: 8.0,
+  brakeAccelRate: 13.5,
+  brakeDecelRate: 18.0,
+  brakeReverseRate: 20.0,
 }
 
 /**

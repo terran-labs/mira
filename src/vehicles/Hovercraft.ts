@@ -115,8 +115,8 @@ export const hoverJumpCooldown = defineParam({id:'hover.jumpCooldown',label:'Mag
 /** Yaw rate the rudders settle at with full steering, in degrees per second. */
 export const hoverTurnRate = defineParam({id:'hover.turnRate',label:'Turn rate (deg/s)',group:'Hovercraft',scope:'world',default:100,min:20,max:180,step:1})
 /** Tracking gain and acceleration cap bringing hull yaw smoothly onto the ramped yaw command (#676). */
-const YAW_TRACK = 6.5
-const YAW_ACCEL_MAX = 22
+const YAW_TRACK = 11
+const YAW_ACCEL_MAX = 34
 /**
  * The lean into a turn (issue 409; hover.turnBank, hover.brakeTurnBank). The most bank ever asked
  * for, whatever the settings (degrees); the spring that takes the hull there and its damping
@@ -299,6 +299,7 @@ export class Hovercraft extends Vehicle {
   get airTransitionBlend(): number { return this.airBlend }
   private airTime = 0
   private yawCmd = 0
+  private yawBrakeRelease = false
   private lastRevEngage = 0
   private lastFrontGlow = 0
   private lastLeftGlow = 0
@@ -567,7 +568,7 @@ export class Hovercraft extends Vehicle {
     const forces=this.padForces
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
     // Inside a zorb ball the craft rides passively: the ball carries it.
-    if(this.zorbed){this.airBlend=0;this.wasZorbed=true;this.wheelsGrounded=0;this.airTime=0;this.yawCmd=0;this.lastRevEngage=0;this.lastFrontGlow=0;this.lastLeftGlow=0;this.landingFlare=0;forces.fill(0);return}
+    if(this.zorbed){this.airBlend=0;this.wasZorbed=true;this.wheelsGrounded=0;this.airTime=0;this.yawCmd=0;this.yawBrakeRelease=false;this.lastRevEngage=0;this.lastFrontGlow=0;this.lastLeftGlow=0;this.landingFlare=0;forces.fill(0);return}
     if (!this.specialSynced || this.wasZorbed) {
       this.lastSpecial = this.input.special
       this.specialSynced = true
@@ -621,6 +622,7 @@ export class Hovercraft extends Vehicle {
         this.airBlend = 0
         this.airTime = 0
         this.yawCmd = 0
+        this.yawBrakeRelease = false
         this.lastRevEngage = 0
         this.lastFrontGlow = 0
         this.lastLeftGlow = 0
@@ -964,7 +966,14 @@ export class Hovercraft extends Vehicle {
     const yawRateNow=w.dot(up)
     const normalRate=Math.max(0,hoverTurnRate.value*Math.PI/180)
     const targetYaw=-this.input.x*normalRate*boost
-    this.yawCmd=stepYawCommand(this.yawCmd,targetYaw,this.input.brakes,dt,DEFAULT_YAW_COMMAND)
+    // Carry brake-decel arrest through the release tail of a brake-turn so high-speed drift taps
+    // stop cleanly without overshooting (#473), while plain steering keeps its silky release glide (#676).
+    const steeringActive = Math.abs(this.input.x) > 0.05
+    if (this.input.brakes && steeringActive) this.yawBrakeRelease = true
+    else if (!this.input.brakes && steeringActive) this.yawBrakeRelease = false
+    const brakeRamp = this.input.brakes || this.yawBrakeRelease
+    this.yawCmd=stepYawCommand(this.yawCmd,targetYaw,brakeRamp,dt,DEFAULT_YAW_COMMAND)
+    if (Math.abs(this.yawCmd) < 0.05 && !this.input.brakes) this.yawBrakeRelease = false
     const yaw=THREE.MathUtils.clamp((this.yawCmd-yawRateNow)*YAW_TRACK,-YAW_ACCEL_MAX,YAW_ACCEL_MAX)*I.y
     // Continuous gyro damper: smoothly blended across cushion, mid-air flight, and landing alignment.
     const damper = hoverStabiliser.value * env.damperScale
@@ -1173,6 +1182,7 @@ export class Hovercraft extends Vehicle {
     this.airBlend = 0
     this.airTime = 0
     this.yawCmd = 0
+    this.yawBrakeRelease = false
     this.lastRevEngage = 0
     this.lastFrontGlow = 0
     this.lastLeftGlow = 0
