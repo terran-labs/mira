@@ -349,7 +349,9 @@ export class Trees implements System {
     useRoughEnvironment(this.material)
     this.group.name = 'trees'
     this.material.name = 'trees'
+    this.material.userData.leanFog = 'fx'
     this.glow.name = 'tree-crystals'
+    this.glow.userData.leanFog = 'fx'
     this.group.matrixAutoUpdate = false
     this.group.matrixWorldAutoUpdate = false
     applyCurve(this.material, 'instance')

@@ -165,6 +165,8 @@ export function sharedArchitecturalSolidMaterial(scene: THREE.Scene): {
  */
 export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniforms & { archMode?: THREE.UniformNode<'float', number> } = {}): THREE.MeshStandardNodeMaterial {
   const solid = new THREE.MeshStandardNodeMaterial()
+  solid.name = 'architectural-solid'
+  solid.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(solid, 0.84)
   const archMode = opts.archMode ?? uniform(opts.mode ?? 0)
   const isPadOn = archMode.greaterThan(0.5).and(archMode.lessThan(1.5))

@@ -455,6 +455,7 @@ export class SpringCaves implements System {
       roughness: 0.92,
       metalness: 0,
     })
+    mat.userData.leanFog = 'underwater'
     const ao = attribute<'float'>('caveAO', 'float')
     const volcanic = attribute<'float'>('volcanic', 'float')
     mat.colorNode = look
