@@ -1,0 +1,136 @@
+import { beforeAll, describe, expect, it } from 'vitest'
+import { Scene } from 'three/webgpu'
+import { worldArrivalCourt, worldSpaceBases } from '../../shared/previewParams'
+import { RAPIER } from '../../src/core/physics'
+import { isParallelRoom } from '../../src/net/parallel'
+import { roomFromQuery } from '../../src/core/roomAddress'
+import {
+  SPACE_BASE_DESIGNS,
+  SPACE_BASE_DESIGN_IDS,
+  SPACE_BASE_VEHICLE_IDS,
+  parseSpaceBasesState,
+  spaceBaseSpawnPose,
+  spaceBaseWorldPlaytestURL,
+} from '../../src/dev/theLab/spaceBasesState'
+import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
+import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
+import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
+import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS } from '../../src/world/architecture/grammar'
+import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planets'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+
+beforeAll(() => RAPIER.init())
+
+describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
+  it('defaults Space Bases and Arrival Court OFF in active worlds (both production and beta) and restores them when opted in', () => {
+    expect(worldSpaceBases.def.default).toBe(0)
+    expect(worldSpaceBases.def.betaDefault).toBe(0)
+    expect(worldArrivalCourt.def.default).toBe(0)
+    expect(worldArrivalCourt.def.betaDefault).toBe(0)
+
+    const recipe = PLANETS.find(p => p.id === 'alpine')!
+    const activeDefaultSettings = {
+      ...settingsForRecipe(recipe),
+      spaceBases: worldSpaceBases.def.betaDefault ?? worldSpaceBases.def.default,
+      arrivalCourt: worldArrivalCourt.def.betaDefault ?? worldArrivalCourt.def.default,
+    }
+    const offData = generateTerrain(42, activeDefaultSettings)
+    expect(offData.spaceBases ?? []).toEqual([])
+
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const scene = new Scene()
+    const sampler = new HeightSampler(offData)
+    const bases = new SpaceBaseSystem(scene, world, sampler)
+    try {
+      expect(bases.drawCallCount()).toBe(0)
+      expect(world.colliders.len()).toBe(0)
+      expect(scene.getObjectByName('arrival-court')).toBeUndefined()
+
+      // Opting back in restores both secondary stations and Arrival Court cleanly.
+      const onData = generateTerrain(42, { ...activeDefaultSettings, spaceBases: 1, arrivalCourt: 1 })
+      expect((onData.spaceBases ?? []).length).toBeGreaterThanOrEqual(1)
+      const onSampler = new HeightSampler(onData)
+      const onBases = new SpaceBaseSystem(new Scene(), world, onSampler)
+      try {
+        expect(onBases.drawCallCount()).toBeGreaterThan(0)
+        expect(world.colliders.len()).toBe((onData.spaceBases ?? []).length + 1)
+      } finally {
+        onBases.dispose()
+      }
+    } finally {
+      bases.dispose()
+      world.free()
+    }
+  })
+
+  it('covers all 8 Space Base designs and all 6 fleet vehicles with valid geometry, colliders, and clear apron spawn poses', () => {
+    expect(SPACE_BASE_DESIGNS).toHaveLength(8)
+    expect(SPACE_BASE_DESIGN_IDS).toContain('arrival-court')
+    for (const id of BASE_ARCHETYPE_IDS) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
+    for (const id of DESERT_SANCTUARY_IDS) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
+    expect([...SPACE_BASE_VEHICLE_IDS]).toEqual(['buggy', 'omega', 'cyber', 'hovercraft', 'jet', 'rey'])
+
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    try {
+      for (const design of SPACE_BASE_DESIGNS) {
+        const plan =
+          design.id === 'arrival-court'
+            ? buildArrivalCourtPlan(4, 42, () => 0)
+            : generateWorldSpaceBase(design.id, design.group === 'Desert Sanctuary' ? 2 : 5, 42)
+        const built = buildSpaceBaseGeometry(plan, 1, true, () => 0)
+        expect(built.triangleCount, design.id).toBeGreaterThan(0)
+        const collider = attachSpaceBaseCollider(world, built, { x: 0, y: 0, z: 0 }, 0)
+        expect(collider.isValid(), design.id).toBe(true)
+        world.removeCollider(collider, true)
+
+        const spawn = spaceBaseSpawnPose(plan, design.id)
+        expect(Number.isFinite(spawn.x) && Number.isFinite(spawn.z) && Number.isFinite(spawn.heading), design.id).toBe(true)
+        expect(spawn.y).toBe(0)
+      }
+    } finally {
+      world.free()
+    }
+  })
+
+  it('parses and sanitizes workbench query state and builds a private full-world playtest link with Space Bases opted in', () => {
+    expect(parseSpaceBasesState(new URLSearchParams())).toEqual({
+      archetype: 'arrival-court',
+      biome: 'alpine',
+      seed: 42,
+      vehicle: 'buggy',
+      mode: 'preview',
+      lod: 0,
+      lighting: 'day',
+    })
+
+    const parsed = parseSpaceBasesState(new URLSearchParams(
+      'archetype=celestial-onion-citadel&biome=mire&seed=123&vehicle=rey&mode=drive&lod=2&lighting=night',
+    ))
+    expect(parsed).toEqual({
+      archetype: 'celestial-onion-citadel',
+      biome: 'swamp',
+      seed: 123,
+      vehicle: 'rey',
+      mode: 'drive',
+      lod: 2,
+      lighting: 'night',
+    })
+
+    const entry = new URL('https://beta.mira.cc/v/26.12.1307/assets/creation-build/lab.html?room=secret&webgl=1&gfx=3')
+    const url = spaceBaseWorldPlaytestURL(parsed, entry)
+    expect(url.origin).toBe('https://beta.mira.cc')
+    expect(url.pathname).toBe('/')
+    expect(url.searchParams.get('autoplay')).toBe('1')
+    expect(url.searchParams.get('vehicle')).toBe('rey')
+    expect(url.searchParams.get('v')).toBe('26.12.1307')
+    expect(url.searchParams.get('webgl')).toBe('1')
+    expect(url.searchParams.get('gfx')).toBe('3')
+    expect(url.searchParams.get('world')).toContain('swamp.123~')
+    expect(url.searchParams.get('world')).toContain('world.spaceBases=1')
+    expect(url.searchParams.get('world')).toContain('world.arrivalCourt=1')
+    expect(isParallelRoom(roomFromQuery(url.searchParams))).toBe(true)
+  })
+})

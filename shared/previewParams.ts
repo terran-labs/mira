@@ -1312,14 +1312,15 @@ export const skyMarsCirrusScale = defineParam<number>({
 })
 
 /**
- * Issue 542 (Phase 2). Seed-driven procedural sci-fi space bases with connected multi-structure
- * elevated decks, guard railings, Buckminster Fuller geodesic domes, and living biosphere
- * greenhouse domes (ferns, succulents, swirling interior mist, fluttering butterflies).
+ * Issue 542 (Phase 2), paused in active worlds by #665 (owner previewable and drivable in Solar Lab).
+ * Seed-driven procedural sci-fi space bases with connected multi-structure elevated decks, guard
+ * railings, Buckminster Fuller geodesic domes, and living biosphere greenhouse domes (ferns,
+ * succulents, swirling interior mist, fluttering butterflies).
  * World-scoped so host and guest share identical placements and terrain plinth grading.
  */
 export const worldSpaceBases = defineParam<number>({
   id: 'world.spaceBases', label: 'Procedural sci-fi space bases and biosphere domes (preview)',
-  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 0, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -1335,10 +1336,10 @@ export const weatherHorizonBlend = defineParam<number>({
   group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 
-/** Build the connected court around the primary arrival pad without moving the pad. */
+/** Build the connected court around the primary arrival pad without moving the pad (paused in active worlds by #665). */
 export const worldArrivalCourt = defineParam<number>({
   id: 'world.arrivalCourt', label: 'Connected arrival base (preview)',
-  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 0, min: 0, max: 1, step: 1,
 })
 
 /**
