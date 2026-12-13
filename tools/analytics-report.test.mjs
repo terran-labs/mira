@@ -1,7 +1,7 @@
 // tools/analytics-report.mjs. Each test names the bug it catches.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { eventSql, main, sinceSql, summarize } from './analytics-report.mjs'
+import { eventSql, format, main, sinceSql, summarize } from './analytics-report.mjs'
 
 // Bug: counting rows instead of weighting by _sample_interval, which undercounts once
 // Analytics Engine samples.
@@ -84,4 +84,38 @@ test('devices and rendering: weighted shares, model families, median frame time 
   assert.deepEqual(d.features, [['f32f', 10, 1], ['ts', 10, 1]])
   assert.deepEqual(d.frameByFamily[0], ['apple: Apple M2', 8, 10])
   assert.ok(d.memory.rows.some(([k]) => k.startsWith('not reported')))
+})
+
+// Bug (#583): campaign arrivals unjoined, unweighted by _sample_interval, inflated by multi-session
+// players, falsely joined on empty aid, leaked into Health, or breaking legacy rows without arrive.
+test('campaigns join arrive and session_start on aid with sample weighting and handle legacy rows', () => {
+  const a = 'a'.repeat(32), b = 'b'.repeat(32), c = 'c'.repeat(32), d = 'd'.repeat(32)
+  const r = summarize({
+    client: [
+      { kind: 'arrive', ref: 'ep1', aid: a, si: 1 }, // arrived & played two sessions -> counts once
+      { kind: 'arrive', ref: 'ep1', aid: b, si: 1 }, // arrived & bounced in lobby
+      { kind: 'arrive', ref: 'ep1', aid: c, si: 10 }, // sampled arrival & played -> weight 10
+      { kind: 'arrive', ref: 'ep1', aid: '', si: 2 }, // no aid -> arrived 2, never falsely joined
+      { kind: 'ws_fail', aid: a, si: 3 }, // real health event stays in Health
+    ],
+    session_start: [
+      { timestamp: '2026-12-12 10:00:00', si: 1, aid: a, ref: 'ep1' },
+      { timestamp: '2026-12-12 10:10:00', si: 1, aid: a, ref: 'ep1' },
+      { timestamp: '2026-12-12 10:05:00', si: 10, aid: c, ref: 'ep1' },
+      { timestamp: '2026-12-12 10:05:00', si: 1, aid: '', ref: 'ep1' },
+      { timestamp: '2026-12-12 09:00:00', si: 4, aid: d, ref: 'legacy-link' }, // pre-#583 row with no arrive
+    ],
+  })
+  assert.deepEqual(r.campaigns, [
+    { ref: 'ep1', arrived: 14, played: 11, sessions: 13, rate: 11 / 14 },
+    { ref: 'legacy-link', arrived: 0, played: 0, sessions: 4, rate: null },
+  ])
+  // 'arrive' stays out of Health; real health events remain.
+  assert.equal(r.health.find(([k]) => k === 'arrive'), undefined)
+  assert.deepEqual(r.health.find(([k]) => k === 'ws_fail'), ['ws_fail', 3])
+  // Formatted output shows arrived, played, conversion rate, and legacy rows cleanly.
+  const text = format(r, 'since 24h, production')
+  assert.match(text, /Campaigns \(\?ref=, arrived -> played\):/)
+  assert.match(text, /ep1\s+arrived 14, played 11 \(79%\)/)
+  assert.match(text, /legacy-link\s+arrived 0, played 0 \(n\/a, 4 sessions\)/)
 })

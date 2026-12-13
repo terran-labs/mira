@@ -38,6 +38,33 @@ describe('anonymous id and campaign tag', () => {
     expect(entryRef('', memory() as unknown as Storage)).toBe('')
   })
 
+  // Bug (#583): campaign arrivals uncounted, double-counted on reload, or fired on untagged/malformed visits.
+  it('sends one arrive event per tagged tab, none on reload, and none when untagged or malformed', () => {
+    const sent: { body: Record<string, unknown>; key: string }[] = []
+    setReportTransport((body, key) => { sent.push({ body: JSON.parse(body), key }) })
+
+    // Fresh tab on /?ref=test-tag sends exactly one arrive event carrying the cleaned tag.
+    const tab = memory()
+    expect(entryRef('?ref=Test-Tag', tab as unknown as Storage)).toBe('test-tag')
+    expect(sent).toHaveLength(1)
+    expect(sent[0].body.type).toBe('event')
+    expect(sent[0].body.kind).toBe('arrive')
+    expect(sent[0].body.ref).toBe('test-tag')
+
+    // Reload of the same tab (cleaned bar or re-passed ?ref=) sends no second arrive event.
+    expect(entryRef('', tab as unknown as Storage)).toBe('test-tag')
+    expect(entryRef('?ref=test-tag', tab as unknown as Storage)).toBe('test-tag')
+    expect(entryRef('?ref=other', tab as unknown as Storage)).toBe('test-tag')
+    expect(sent).toHaveLength(1)
+
+    // Untagged visit and malformed tags send nothing.
+    expect(entryRef('', memory() as unknown as Storage)).toBe('')
+    for (const bad of ['?ref=https://evil.example/', '?ref=<script>', '?ref=' + 'x'.repeat(25), '?ref=a%20b']) {
+      expect(entryRef(bad, memory() as unknown as Storage)).toBe('')
+    }
+    expect(sent).toHaveLength(1)
+  })
+
   // Bug: ?ref= left in the bar, carried by an invite, or changing the room.
   it('removes ?ref= from the address bar and from what a reload or invite uses', () => {
     let href = 'https://mira.cc/?ref=email&room=friends&v=26.11.2500'

@@ -23,6 +23,7 @@ export const CRASHES_PER_PAGE = 5
 export const EVENTS_PER_PAGE = 10
 const AID_KEY = 'mira.aid'
 const REF_KEY = 'mira.ref'
+const REF_ARRIVED_KEY = 'mira.ref.arrived'
 
 const AID_RE = /^[0-9a-f]{32}$/
 const REF_RE = /^[a-z0-9-]{1,24}$/
@@ -67,17 +68,36 @@ export function cleanRef(raw: string | null | undefined): string {
 }
 
 /** The tab's campaign tag: the entry address's ?ref= the first time, kept for the tab. */
+let arrivedNoStorage = false
 export function entryRef(search: string = typeof location === 'undefined' ? '' : location.search, store: Storage | null = safeSession()): string {
   try {
     const kept = store?.getItem(REF_KEY)
     if (kept !== null && kept !== undefined) return cleanRef(kept)
     const ref = cleanRef(new URLSearchParams(search).get('ref'))
     store?.setItem(REF_KEY, ref)
+    if (ref) {
+      if (store) {
+        if (store.getItem(REF_ARRIVED_KEY) !== '1') {
+          store.setItem(REF_ARRIVED_KEY, '1')
+          reportEvent('arrive', 0, ref)
+        }
+      } else if (!arrivedNoStorage) {
+        arrivedNoStorage = true
+        reportEvent('arrive', 0, ref)
+      }
+    }
     return ref
-  } catch { return cleanRef(new URLSearchParams(search).get('ref')) }
+  } catch {
+    const ref = cleanRef(new URLSearchParams(search).get('ref'))
+    if (ref && !arrivedNoStorage) {
+      arrivedNoStorage = true
+      reportEvent('arrive', 0, ref)
+    }
+    return ref
+  }
 }
-// Read at module load, before the lobby cleans the bar.
-const REF = entryRef()
+// Populated at module load below once the report transport is initialized, before the lobby cleans the bar.
+let REF = ''
 
 /** Phone, tablet or desktop: the one rule, in src/core/device.ts (shared with the players card's labels). */
 export { deviceClass }
@@ -102,7 +122,7 @@ export function clientFacts(backend: 'webgpu' | 'webgl' | string | undefined): {
 // ---------------------------------------------------------------------------------------------
 // Reports to /e
 
-export type ClientEvent = 'physics_retry' | 'physics_fail' | 'ws_fail'
+export type ClientEvent = 'arrive' | 'physics_retry' | 'physics_fail' | 'ws_fail'
 export type CrashKind = 'device_lost' | 'error' | 'rejection' | 'physics_wasm' | 'ws_connect'
 
 /** What the game can say about where it is, read when a report is made. Never throws out. */
@@ -123,7 +143,7 @@ let send: Send = (body, key) => {
   } catch { /* never affects play */ }
 }
 /** Tests: replace the transport and reset the per-page counts. */
-export function setReportTransport(fn: Send): void { send = fn; crashes = 0; events = 0; stacksSent.clear() }
+export function setReportTransport(fn: Send): void { send = fn; crashes = 0; events = 0; arrivedNoStorage = false; stacksSent.clear() }
 
 function readContext(): ReportContext {
   try { return context() } catch { return {} }
@@ -133,15 +153,23 @@ function base(c: ReportContext): { key: string; body: Record<string, unknown> } 
   return { key: facts.aid || PAGE_KEY, body: { ...facts, ...(c.recipe ? { recipe: c.recipe } : {}) } }
 }
 
-/** A health event (bounded per page). */
-export function reportEvent(kind: ClientEvent, attempt = 0): void {
+/** A health or tagged-arrival event (bounded per page). */
+export function reportEvent(kind: ClientEvent, attempt = 0, ref?: string): void {
   try {
     if (events >= EVENTS_PER_PAGE) return
     events++
     const { key, body } = base(readContext())
+    if (ref !== undefined) {
+      const tag = cleanRef(ref)
+      if (tag) body.ref = tag
+      else delete body.ref
+    }
     send(JSON.stringify({ ...body, type: 'event', kind, attempt }), key)
   } catch { /* never affects play */ }
 }
+
+// Read the tab's campaign tag once at module load, before the lobby cleans the bar (#583).
+REF = entryRef()
 
 /** 32-bit FNV-1a of `text`, 8 hex characters. */
 export function stackHash(text: string): string {
