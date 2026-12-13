@@ -5,7 +5,7 @@ import { FroxelFogNode } from '../../src/fx/post/froxelFog'
 import { froxelGrid } from '../../src/fx/post/froxelGrid'
 import { FroxelSun, froxelTurnCut, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
 import { cloudShade } from '../../src/world/weather/cloudShadow'
-import { henyeyGreenstein, FOG_HAZE_GLOW } from '../../src/fx/post/volumetricFog'
+import { henyeyGreenstein, FOG_HAZE_GLOW, fogSunShaftShare } from '../../src/fx/post/volumetricFog'
 import type { TerrainShade } from '../../src/world/weather/terrainShade'
 
 function sunlight(): FroxelSunInputs {
@@ -33,20 +33,47 @@ it('retains registered history on translation and rejects it across fast camera 
   for (const angle of [-0.5, 0.5]) expect(froxelTurnCut(old.clone().multiply(new Matrix4().makeRotationX(angle)), view)).toBe(true)
 })
 
-it('refreshes terrain visibility for the live moon without cascades and suppresses all density in vacuum', () => {
+it('matches fogSunShaftShare across night, twilight and daylight while preserving night mist and vacuum suppression', () => {
   const inputs = sunlight(), refresh = vi.fn(), moon = new Vector3(0.5, 0.8, 0)
   inputs.source = { ...inputs.source, lightDirection: moon, terrainShade: { refresh } as unknown as TerrainShade }
-  inputs.source.sunDirection.y = -1
   const model = new FroxelSun(inputs)
   try {
+    // Deep night (#603): directional shafts drop to exact 0 even when lightDirection is high
+    // (starlightNight NIGHT_SKY_DIR or overhead moon), while mist stays active for headlights.
+    for (const sunY of [-1, -0.787, -0.2]) {
+      inputs.source.sunDirection.y = sunY
+      model.update(1)
+      expect(fogSunShaftShare(sunY, moon.y)).toBe(0)
+      expect(model['sunlight'].value.length()).toBe(0)
+      expect(model.mist.value).toBeGreaterThan(0)
+      expect(model['sky'].value.length()).toBeGreaterThan(0)
+    }
+    expect(refresh).not.toHaveBeenCalled()
+
+    // Twilight (-0.1): smooth non-zero shaft share refreshes terrain visibility.
+    inputs.source.sunDirection.y = -0.1
     model.update(1)
+    const twilightShare = fogSunShaftShare(-0.1, moon.y)
+    expect(twilightShare).toBeGreaterThan(0)
+    expect(twilightShare).toBeLessThan(1)
+    expect(refresh).toHaveBeenCalledTimes(1)
     expect(refresh).toHaveBeenCalledWith(moon)
-    expect(model['sunlight'].value.length()).toBeGreaterThan(0)
-    expect(model['sky'].value.length()).toBeGreaterThan(0)
+    const twilightLen = model['sunlight'].value.length()
+    expect(twilightLen).toBeGreaterThan(0)
+
+    // Daylight: full strength (1.0), strictly brighter than twilight.
+    inputs.source.sunDirection.set(0, 0.5, 0)
+    moon.set(0, 0.5, 0)
+    model.update(1)
+    expect(fogSunShaftShare(0.5, 0.5)).toBe(1)
+    expect(model['sunlight'].value.length()).toBeCloseTo(twilightLen / twilightShare, 6)
+    expect(refresh).toHaveBeenCalledTimes(2)
+
+    // Vacuum: zero mist, zero weather slope, no terrain shade refresh.
     model.update(0)
     expect(model.mist.value).toBe(0)
     expect(model.weatherSlope.value).toBe(0)
-    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(refresh).toHaveBeenCalledTimes(2)
   } finally { model.dispose() }
 })
 
