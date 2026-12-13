@@ -10,7 +10,7 @@ function hoverDriveHelp(): string {
 export function vehicleHelp(kind: VehicleKind, hoverSub = false): string[] {
   // Lift-off first: on the ground W only tips the nose, and the throttle is what flies.
   if (kind === 'jet') return ['Hold E to lift off and climb · Q: come down', 'W / S: nose down / up · A / D: bank', 'Space: switch hover and flight · in flight E / Q: more / less thrust', 'Shift: brake · X: zorb ball (Space hops)']
-  if (kind === 'hovercraft' && hoverSub) return [hoverDriveHelp(), 'Space: switch to sub near water, hop elsewhere', 'In sub mode E / Q: climb / dive · Space: switch to hover', 'Shift: brake · X: zorb ball (Space hops)']
+  if (kind === 'hovercraft' && hoverSub) return [hoverDriveHelp(), 'Space: switch to sub near water, hop elsewhere', 'In sub mode E / Q: surface / dive · Space: switch to hover', 'Shift: brake · X: zorb ball (Space hops)']
   if (kind === 'hovercraft') return [hoverDriveHelp(), 'Shift: brake · Space: maglev hop · X: zorb ball (Space hops)']
   // The Cyber truck has cold-gas thrusters (except 6x6 Leviathan) and no wings.
   if (kind === 'cyber') return ['W / S or arrows: drive · A / D: steer', 'Space: thrusters pop up · W + Space: boost', 'In the air: Space lifts · W / S pitch · Q / E roll · A / D yaw', 'Shift: brake · X: zorb ball (Space hops) · L or click: Plasma Tag']
@@ -42,7 +42,7 @@ export const gearTouchHelp = [
 export const chatHelp = 'Y: Chat · Enter: send · Esc: close'
 export const cameraHelp = ['Click: capture the mouse, then move it to look round · Esc: release', 'C: chase, ride, orbit, stationary, roam · Right click: ride', 'Wheel or + / −: distance · F: scope · Z: pause', 'I: interface full, driving or hidden · Esc: back to full']
 export function touchHelp(kind: VehicleKind, hoverSub = false): string {
-  if (kind === 'hovercraft' && hoverSub) return 'Left thumb: thrust, reverse and turn. MODE: switch to sub near water or back to hover. HOP: maglev jump. In sub mode, THR + climbs and THR − dives.'
+  if (kind === 'hovercraft' && hoverSub) return 'Left thumb: thrust, reverse and turn. MODE: switch to sub near water or back to hover. HOP: maglev jump. In sub mode, ↑ surfaces and ↓ dives.'
   if (kind === 'cyber') return 'Left thumb: drive and steer. Hold THRUST: thrusters (with the stick forward, a boost; in the air, the stick pitches and yaws). BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).'
   if (kind === 'omega') return 'Left thumb: drive and steer. CRAB L / CRAB R: diagonal crab steer. ROOF: take off or put back the 4-panel roof. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).'
   if (kind === 'rey') return 'Left thumb: walk, run, or carve on your hoverboard. BOARD: toggle energy hoverboard. BRAKE: jump, ollie, or glide off cliffs. Grapple a Hovercraft to wakeboard. ZORB: ride in a ball (HOP bounces it).'

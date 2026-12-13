@@ -16,7 +16,10 @@ import { headsIntoWater, HoverSubPhysics, waterSurface } from './hover/subPhysic
 import { RayCaster } from './rayCast'
 import { BodyWriter } from './bodyWrite'
 import {
-  DEFAULT_MAGLEV_ATTITUDE, maglevPadBias, maglevRollTorque,
+  DEFAULT_HOVER_TRANSITION, DEFAULT_MAGLEV_ATTITUDE, DEFAULT_YAW_COMMAND,
+  hoverAirTarget, hoverTransitionEnvelope, maglevPadBias, maglevRollTorque,
+  maglevSpeedPitchTrim, stepHoverAirBlend, stepYawCommand,
+  type HoverTransitionInput, type HoverTransitionOut,
   type MaglevPadBiasInput, type MaglevPadBiasOut, type MaglevRollTorqueInput,
 } from './chassis/ChassisStability'
 import { castWheelGround } from './chassis/WheelContact'
@@ -110,9 +113,10 @@ export const hoverJumpSpeed = defineParam({id:'hover.jumpSpeed',label:'Maglev ju
 /** Minimum seconds between Space maglev jumps. */
 export const hoverJumpCooldown = defineParam({id:'hover.jumpCooldown',label:'Maglev jump cooldown (s)',group:'Hovercraft',scope:'world',default:.8,min:.1,max:3,step:.05})
 /** Yaw rate the rudders settle at with full steering, in degrees per second. */
-export const hoverTurnRate = defineParam({id:'hover.turnRate',label:'Turn rate (deg/s)',group:'Hovercraft',scope:'world',default:70,min:20,max:140,step:1})
-/** How fast the rudders bring the yaw rate to what the steering asks, per second. */
-const YAW_RESPONSE = 4
+export const hoverTurnRate = defineParam({id:'hover.turnRate',label:'Turn rate (deg/s)',group:'Hovercraft',scope:'world',default:100,min:20,max:180,step:1})
+/** Tracking gain and acceleration cap bringing hull yaw smoothly onto the ramped yaw command (#676). */
+const YAW_TRACK = 11
+const YAW_ACCEL_MAX = 34
 /**
  * The lean into a turn (issue 409; hover.turnBank, hover.brakeTurnBank). The most bank ever asked
  * for, whatever the settings (degrees); the spring that takes the hull there and its damping
@@ -159,7 +163,17 @@ const HOVER_ROLL_IN: MaglevRollTorqueInput = {
   turnRoll: 0, turnEnabled: 0, strafeRight: 0, lateralGripForce: 0, strafeForce: 0,
   bankRad: 0, rollRate: 0, rollInertia: 1, authority: 0, gravityScale: 1, driveScale: 1, feel: 0,
 }
-export const hoverBrakeTurnBoost = defineParam({ id: 'hover.brakeTurnBoost', label: 'Brake steering multiplier', group: 'Hovercraft', scope: 'world', default: 2.1, min: 1, max: 4, step: .1 })
+const HOVER_TRANSITION_IN: HoverTransitionInput = {
+  clearance: 0, cushion: 1, airBlend: 0, airTime: 0, vy: 0, tImpact: Infinity,
+  leadTime: 1.5, rootScale: 1, landingAssist: 1, stunts: 1, controlDemand: 0, maglevFeel: 0, inLiquid: false,
+}
+const HOVER_TRANSITION_OUT: HoverTransitionOut = {
+  groundAuthority: 1, airControl: 0, airRateScale: DEFAULT_HOVER_TRANSITION.airRateFloor, airControlGain: 0,
+  damperScale: 1, finArmScale: 1, lowAirGuard: 0,
+  descentLevel: 0, passiveLevel: 0, levelStrength: 0,
+  levelStiffness: 0, levelDamping: 0, levelLimit: 0,
+}
+export const hoverBrakeTurnBoost = defineParam({ id: 'hover.brakeTurnBoost', label: 'Brake steering multiplier', group: 'Hovercraft', scope: 'world', default: 1.75, min: 1, max: 4, step: .05 })
 const hoverBrakeGripScale = defineParam({ id: 'hover.brakeGripScale', label: 'Sideways grip at full brake steer', group: 'Hovercraft', scope: 'world', default: .48, min: 0, max: 1, step: .05 })
 // Start just behind the pad so a slope that crossed it this step still has a front face.
 const PAD_RAY_BIAS = .45
@@ -174,7 +188,7 @@ export const hoverGripLimit = defineParam({id:'hover.gripLimit',label:'Sideways 
 const HOVER_HANDLING = ['hover.turnRate', 'hover.grip', 'hover.gripLimit', 'hover.thrust', 'hover.topSpeed', 'hover.brakeForce']
 export const HOVER_PRESETS = definePresets('Hovercraft', [
   defaultPreset(HOVER_HANDLING, 'Default', 'Carves through corners, about 400 km/h on the flat (a little above the buggy), and climbs what its thrust can.'),
-  { name: 'Gentle', description: 'Slower turns, more slide, gentler thrust and brakes.', values: { 'hover.turnRate': 46, 'hover.grip': 1.5, 'hover.gripLimit': .6, 'hover.thrust': 38, 'hover.topSpeed': 80, 'hover.brakeForce': 48 } },
+  { name: 'Gentle', description: 'Slower turns, more slide, gentler thrust and brakes.', values: { 'hover.turnRate': 64, 'hover.grip': 1.5, 'hover.gripLimit': .6, 'hover.thrust': 38, 'hover.topSpeed': 80, 'hover.brakeForce': 48 } },
 ])
 
 /**
@@ -280,8 +294,12 @@ export class Hovercraft extends Vehicle {
   private jumpFlare = 0
   private jumpSeq = 0
   private remoteJumpWait = 0
-  private cliffFlight = false
+  private airBlend = 0
+  /** Current temporally smoothed ground-to-air transition factor (0 ground effect, 1 high air). */
+  get airTransitionBlend(): number { return this.airBlend }
   private airTime = 0
+  private yawCmd = 0
+  private yawBrakeRelease = false
   private lastRevEngage = 0
   private lastFrontGlow = 0
   private lastLeftGlow = 0
@@ -363,6 +381,8 @@ export class Hovercraft extends Vehicle {
   private readonly avgNormal=new THREE.Vector3()
   private readonly backDir=new THREE.Vector3()
   private readonly targetNormal=new THREE.Vector3()
+  private readonly groundNormal=new THREE.Vector3(0,1,0)
+  private readonly passiveNormal=new THREE.Vector3(0,1,0)
   private readonly alignAxis=new THREE.Vector3()
   private readonly wPerp=new THREE.Vector3()
   private readonly padPoints=[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()]
@@ -548,7 +568,7 @@ export class Hovercraft extends Vehicle {
     const forces=this.padForces
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
     // Inside a zorb ball the craft rides passively: the ball carries it.
-    if(this.zorbed){this.cliffFlight=false;this.wasZorbed=true;this.wheelsGrounded=0;this.airTime=0;this.lastRevEngage=0;this.lastFrontGlow=0;this.lastLeftGlow=0;this.landingFlare=0;forces.fill(0);return}
+    if(this.zorbed){this.airBlend=0;this.wasZorbed=true;this.wheelsGrounded=0;this.airTime=0;this.yawCmd=0;this.yawBrakeRelease=false;this.lastRevEngage=0;this.lastFrontGlow=0;this.lastLeftGlow=0;this.landingFlare=0;forces.fill(0);return}
     if (!this.specialSynced || this.wasZorbed) {
       this.lastSpecial = this.input.special
       this.specialSynced = true
@@ -599,8 +619,10 @@ export class Hovercraft extends Vehicle {
         }
         forces.fill(0)
         this.wheelsGrounded = 0
-        this.cliffFlight = false
+        this.airBlend = 0
         this.airTime = 0
+        this.yawCmd = 0
+        this.yawBrakeRelease = false
         this.lastRevEngage = 0
         this.lastFrontGlow = 0
         this.lastLeftGlow = 0
@@ -656,14 +678,18 @@ export class Hovercraft extends Vehicle {
     }
     HOVER_PAD_BIAS_IN.throttle = creeping || this.input.brakes ? 0 : throttle
     HOVER_PAD_BIAS_IN.braking = !creeping && this.input.brakes && along > .5 ? THREE.MathUtils.clamp((along - .5) / 3.5, 0, 1) : 0
-    HOVER_PAD_BIAS_IN.speedShare = THREE.MathUtils.clamp(speed / Math.max(1, hoverTopSpeedParam.value), 0, 1)
+    HOVER_PAD_BIAS_IN.speedShare = along > 0 ? THREE.MathUtils.clamp(along / Math.max(1, hoverTopSpeedParam.value), 0, 1) : 0
     HOVER_PAD_BIAS_IN.turnRoll = turnRoll
     HOVER_PAD_BIAS_IN.strafeRight = localStrafeRight
     HOVER_PAD_BIAS_IN.strafeFwd = localStrafeFwd
     HOVER_PAD_BIAS_IN.feel = maglevFeel * padUpH
     const padBias = maglevPadBias(HOVER_PAD_BIAS_IN, DEFAULT_MAGLEV_ATTITUDE, HOVER_PAD_BIAS_OUT)
+    // Even when hover.maglevFeel is 0 (production baseline), keep a gentle speed-forward cruise trim (#676).
+    const baseForwardPitch = maglevFeel === 0 && !creeping && !this.input.brakes
+      ? -maglevSpeedPitchTrim(HOVER_PAD_BIAS_IN.speedShare, throttle) * 0.2 * padUpH
+      : 0
     // The pads: each pushes off the surface under it, at its own position.
-    let total=0,grounded=0
+    let total=0,grounded=0,minPadGap=Infinity
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
     const avgNormal=this.avgNormal.set(0,0,0)
     const com=b.worldCom()
@@ -681,6 +707,7 @@ export class Hovercraft extends Vehicle {
         pos.z+right.z*pad.x+up.z*pad.y-forward.z*pad.z,
       )
       const gap=this.gapAlong(at,down),n=this.hitNormal
+      if(gap<minPadGap)minPadGap=gap
       const rx=at.x-com.x,ry=at.y-com.y,rz=at.z-com.z
       const vpx=v.x+(w.y*rz-w.z*ry),vpy=v.y+(w.z*rx-w.x*rz),vpz=v.z+(w.x*ry-w.y*rx)
       const liquidRise=this.hitLiquid?(this.terrain.liquidVerticalSpeedAt?.(this.hitX,this.hitZ)??0):0
@@ -701,7 +728,7 @@ export class Hovercraft extends Vehicle {
         if(i<2)rawForce=Math.min(maxPadForce,rawForce*(1+revTilt*revEngage))
         else rawForce*=Math.max(.15,1-revTilt*revEngage)
       }
-      const pBias = hasRevTilt ? 0 : padBias.pitchBias
+      const pBias = hasRevTilt ? 0 : (maglevFeel > 0 ? padBias.pitchBias : baseForwardPitch)
       if (rawForce > 0 && (pBias !== 0 || padBias.rollBias !== 0)) {
         const frontSign = pad.z < 0 ? 1 : -1
         const leftSign = pad.x < 0 ? 1 : -1
@@ -750,57 +777,87 @@ export class Hovercraft extends Vehicle {
     }else{
       this.lastRevEngage=0
     }
-    // Airborne height and descent normal-leveling prediction (free cliff tumble high up, normal-aligned landing near impact).
-    // alt is only consumed while airborne (grounded === 0); skip heightAt + liquidHeightAt during grounded driving.
-    this.airTime=grounded===0?this.airTime+dt:0
-    let alt=0
-    if(grounded===0){
-      alt=this.verticalGap(pos.x,pos.y,pos.z)
+    // Continuous ground-effect to airborne transition (#664): smooth clearance + temporal blend
+    // across gyro damping, auto-leveling, and throttle/steering rotation authority.
+    const inLiquid = this.liquidState.wasImmersed || this.liquidState.lavaDepth > 0 || this.liquidState.hullWet > 0 || this.liquidState.hull.mean > 0
+    if (inLiquid) this.airTime = 0
+    else if (cushion < .15) this.airTime += dt
+    else this.airTime = Math.max(0, this.airTime - dt * (1 + 4 * cushion))
+    let alt: number
+    if (grounded >= 3 && cushion >= .98 && this.airBlend === 0) {
+      alt = Number.isFinite(minPadGap) ? minPadGap : 0
+      this.groundNormal.copy(avgNormal)
+    } else {
+      alt = this.verticalGap(pos.x, pos.y, pos.z, this.groundNormal)
     }
-    if (grounded || !hoverStunts.value) this.cliffFlight = false
-    else if (alt > 8 && this.airTime >= .15) this.cliffFlight = true
-    const stunt = this.cliffFlight
-    let levelEngage=0,alignAngle=0
-    if(grounded===0&&hoverLandingAssist.value>0&&this.airTime>=.25&&v.y<-1.5*rootScale&&alt>.5){
-      const lead=hoverLandingLead.value*(stunt ? .5 : 1)/rootScale
-      const maxLook=lead*1.4
-      let tImpact=Math.min(maxLook,(v.y+Math.sqrt(v.y*v.y+2*g*alt))/g)
-      let lx = 0, lz = 0
+    const airTarget = hoverAirTarget(alt, cushion, inLiquid, DEFAULT_HOVER_TRANSITION)
+    this.airBlend = inLiquid ? 0 : stepHoverAirBlend(this.airBlend, airTarget, dt, DEFAULT_HOVER_TRANSITION)
+    const lead = (hoverLandingLead.value * DEFAULT_HOVER_TRANSITION.leadScale) / rootScale
+    let tImpact = Infinity, lx = pos.x, lz = pos.z
+    if (!inLiquid && hoverLandingAssist.value > 0 && cushion < .85 && v.y < -.4 * rootScale && alt > DEFAULT_HOVER_TRANSITION.roofClearLo) {
+      const maxLook = lead * 1.4
+      tImpact = Math.min(maxLook, (v.y + Math.sqrt(v.y * v.y + 2 * g * alt)) / g)
       for (let k = 0; k < 2; k++) {
         lx = pos.x + v.x * tImpact; lz = pos.z + v.z * tImpact
-        const altL = this.verticalGap(lx,pos.y,lz)
+        const altL = this.verticalGap(lx, pos.y, lz)
         tImpact = Math.min(maxLook, (v.y + Math.sqrt(v.y * v.y + 2 * g * altL)) / g)
       }
       lx = pos.x + v.x * tImpact; lz = pos.z + v.z * tImpact
-      const proxSpan=lead*(stunt ? .18 : .75)
-      const proxRaw=lead-tImpact
-      let proximity=0
-      if(proxRaw>=proxSpan)proximity=1
-      else if(proxRaw>0){const u=proxRaw/proxSpan;proximity=u*u*(3-2*u)}
-      const dv=-v.y,dLo=1.5*rootScale,dHi=5*rootScale
-      let downBlend=0
-      if(dv>=dHi)downBlend=1
-      else if(dv>dLo){const u=(dv-dLo)/(dHi-dLo);downBlend=u*u*(3-2*u)}
-      levelEngage=proximity*downBlend*hoverLandingAssist.value
-      if(levelEngage>0){
-        this.verticalGap(lx,pos.y,lz,this.targetNormal)
-        if(this.targetNormal.lengthSq()>1e-6)this.targetNormal.normalize()
-        else this.targetNormal.set(0,1,0)
-        if(this.targetNormal.y<.55){
-          const horiz=Math.sqrt(this.targetNormal.x*this.targetNormal.x+this.targetNormal.z*this.targetNormal.z)
-          if(horiz<1e-4)this.targetNormal.set(0,1,0)
-          else{this.targetNormal.y=horiz*TARGET_NORMAL_Y_RATIO;this.targetNormal.normalize()}
-        }
-        const dot=THREE.MathUtils.clamp(up.dot(this.targetNormal),-1,1)
-        alignAngle=Math.acos(dot)
-        this.alignAxis.crossVectors(up,this.targetNormal)
-        if(this.alignAxis.lengthSq()>1e-6)this.alignAxis.normalize()
-        else if(dot<0){
-          this.wPerp.copy(w).addScaledVector(up,-w.dot(up))
-          if(this.wPerp.lengthSq()>1e-4)this.alignAxis.copy(this.wPerp).normalize()
-          else this.alignAxis.copy(forward)
-        }else alignAngle=0
+    }
+    HOVER_TRANSITION_IN.clearance = alt
+    HOVER_TRANSITION_IN.cushion = cushion
+    HOVER_TRANSITION_IN.airBlend = this.airBlend
+    HOVER_TRANSITION_IN.airTime = this.airTime
+    HOVER_TRANSITION_IN.vy = v.y
+    HOVER_TRANSITION_IN.tImpact = tImpact
+    HOVER_TRANSITION_IN.leadTime = lead
+    HOVER_TRANSITION_IN.rootScale = rootScale
+    HOVER_TRANSITION_IN.landingAssist = hoverLandingAssist.value
+    HOVER_TRANSITION_IN.stunts = hoverStunts.value
+    HOVER_TRANSITION_IN.controlDemand = Math.max(Math.abs(this.input.y), Math.abs(this.input.x))
+    HOVER_TRANSITION_IN.maglevFeel = maglevFeel
+    HOVER_TRANSITION_IN.inLiquid = inLiquid
+    const env = hoverTransitionEnvelope(HOVER_TRANSITION_IN, DEFAULT_HOVER_TRANSITION, HOVER_TRANSITION_OUT)
+    let alignAngle = 0
+    if (env.levelStrength > 0) {
+      if (this.groundNormal.lengthSq() > 1e-6) this.groundNormal.normalize()
+      else this.groundNormal.set(0, 1, 0)
+      if (this.groundNormal.y < .55) {
+        const horiz = Math.sqrt(this.groundNormal.x * this.groundNormal.x + this.groundNormal.z * this.groundNormal.z)
+        if (horiz < 1e-4) this.groundNormal.set(0, 1, 0)
+        else { this.groundNormal.y = horiz * TARGET_NORMAL_Y_RATIO; this.groundNormal.normalize() }
       }
+      this.passiveNormal.set(
+        this.groundNormal.x * (1 - this.airBlend),
+        this.groundNormal.y * (1 - this.airBlend) + this.airBlend,
+        this.groundNormal.z * (1 - this.airBlend),
+      )
+      if (this.passiveNormal.lengthSq() > 1e-6) this.passiveNormal.normalize()
+      else this.passiveNormal.set(0, 1, 0)
+      if (env.descentLevel > 0) {
+        this.verticalGap(lx, pos.y, lz, this.targetNormal)
+        if (this.targetNormal.lengthSq() > 1e-6) this.targetNormal.normalize()
+        else this.targetNormal.set(0, 1, 0)
+        if (this.targetNormal.y < .55) {
+          const horiz = Math.sqrt(this.targetNormal.x * this.targetNormal.x + this.targetNormal.z * this.targetNormal.z)
+          if (horiz < 1e-4) this.targetNormal.set(0, 1, 0)
+          else { this.targetNormal.y = horiz * TARGET_NORMAL_Y_RATIO; this.targetNormal.normalize() }
+        }
+        this.targetNormal.lerp(this.passiveNormal, 1 - env.descentLevel)
+        if (this.targetNormal.lengthSq() > 1e-6) this.targetNormal.normalize()
+        else this.targetNormal.set(0, 1, 0)
+      } else {
+        this.targetNormal.copy(this.passiveNormal)
+      }
+      const dot = THREE.MathUtils.clamp(up.dot(this.targetNormal), -1, 1)
+      alignAngle = Math.acos(dot)
+      this.alignAxis.crossVectors(up, this.targetNormal)
+      if (this.alignAxis.lengthSq() > 1e-6) this.alignAxis.normalize()
+      else if (dot < 0) {
+        this.wPerp.copy(w).addScaledVector(up, -w.dot(up))
+        if (this.wPerp.lengthSq() > 1e-4) this.alignAxis.copy(this.wPerp).normalize()
+        else this.alignAxis.copy(forward)
+      } else alignAngle = 0
     }
     // Sideways grip: the field holds the hull against sliding sideways, up to a share of what the
     // pads push; maglevRollTorque converts a bounded share into off-CoM roll into the pull.
@@ -840,14 +897,7 @@ export class Hovercraft extends Vehicle {
     // mass and behind it by the fin arm, so it turns the nose into the airflow like a dart's fins
     // (higher, it trims the nose well above its path and flips it backward off a cliff).
     // Full thrust balances it at the top speed.
-    // Stay stable over short crests. Clearance opens up stunt authority over a cliff.
-    let freeAir = 0
-    if (stunt && alt > 3 && levelEngage < 1) {
-      let fa = 1
-      if (alt < 6) { const u = (alt - 3) * (1 / 3); fa = u * u * (3 - 2 * u) }
-      freeAir = fa * (1 - levelEngage)
-    }
-    const finArm=(1-.9*freeAir)*hoverFinArm.value*Math.max(0,1-Math.min(1,levelEngage))
+    const finArm = hoverFinArm.value * env.finArmScale
     if(speed>0){
       const dk=-hoverDragCoefficient()*scale*speed
       const dfx=v.x*dk,dfy=v.y*dk,dfz=v.z*dk
@@ -887,7 +937,8 @@ export class Hovercraft extends Vehicle {
       ductSupport=rearSupport
       ductForce=-hoverBrakeForce.value*scale*rev*THREE.MathUtils.clamp(along*0.5,0,1)
     }else if(this.input.y>0){
-      ductSupport=frontSupport
+      // Keep the forward nose-down duct moment active across wave crests while the cushion still carries the hull (#676).
+      ductSupport=Math.max(frontSupport,cushion*0.75)
       ductForce=hoverThrust.value*scale*Math.min(1,this.input.y)
     }
     if(ductForce!==0){
@@ -913,22 +964,26 @@ export class Hovercraft extends Vehicle {
       boost = THREE.MathUtils.lerp(boost, 1.0, ease * speedMix * 0.85)
     }
     const yawRateNow=w.dot(up)
-    const normalRate=hoverTurnRate.value*Math.PI/180
-    const releaseArrest=!this.input.brakes && Math.abs(this.input.x)<.05 && Math.abs(yawRateNow)>normalRate*1.05
-      ? Math.min(hoverBrakeTurnBoost.value, 1 + (Math.abs(yawRateNow) - normalRate) * 1.2)
-      : 1
-    const yaw=(-this.input.x*normalRate*boost-yawRateNow)*YAW_RESPONSE*Math.max(boost, releaseArrest)*I.y
-    // The gyro damper: pitch and roll rates only, relaxed on cushion with hover.maglevFeel and high in cliff falls.
-    const cushionRelax = total > 0 && maglevFeel > 0 ? THREE.MathUtils.lerp(1, .55, Math.min(1, maglevFeel)) : 1
-    const effectiveDamper=hoverStabiliser.value*cushionRelax*(stunt ? 1-.92*freeAir : grounded===0 && alt>11 && levelEngage<.15 ? .4 : 1)
-    const damper=effectiveDamper*Math.max(0,1-Math.min(1,levelEngage))
-    const pitchRate=w.dot(right),rollRate=w.dot(forward)
-    let pitchT=-pitchRate*damper*I.x
-    let rollT=-rollRate*damper*I.z
-    if (maglevFeel > 0 && total > 0 && up.y > .6 && levelEngage < 1 && freeAir < 1) {
+    const normalRate=Math.max(0,hoverTurnRate.value*Math.PI/180)
+    const targetYaw=-this.input.x*normalRate*boost
+    // Carry brake-decel arrest through the release tail of a brake-turn so high-speed drift taps
+    // stop cleanly without overshooting (#473), while plain steering keeps its silky release glide (#676).
+    const steeringActive = Math.abs(this.input.x) > 0.05
+    if (this.input.brakes && steeringActive) this.yawBrakeRelease = true
+    else if (!this.input.brakes && steeringActive) this.yawBrakeRelease = false
+    const brakeRamp = this.input.brakes || this.yawBrakeRelease
+    this.yawCmd=stepYawCommand(this.yawCmd,targetYaw,brakeRamp,dt,DEFAULT_YAW_COMMAND)
+    if (Math.abs(this.yawCmd) < 0.05 && !this.input.brakes) this.yawBrakeRelease = false
+    const yaw=THREE.MathUtils.clamp((this.yawCmd-yawRateNow)*YAW_TRACK,-YAW_ACCEL_MAX,YAW_ACCEL_MAX)*I.y
+    // Continuous gyro damper: smoothly blended across cushion, mid-air flight, and landing alignment.
+    const damper = hoverStabiliser.value * env.damperScale
+    const pitchRate = w.dot(right), rollRate = w.dot(forward)
+    let pitchT = -pitchRate * damper * I.x
+    let rollT = -rollRate * damper * I.z
+    if (maglevFeel > 0 && total > 0 && up.y > .6 && env.groundAuthority > 0) {
       let upH = 1
       if (up.y < .85) { const u = (up.y - .6) * 4; upH = u * u * (3 - 2 * u) }
-      const hold = cushion * upH * (1 - levelEngage) * (1 - freeAir)
+      const hold = env.groundAuthority * upH
       if (hold > 0) {
         const rn = right.dot(avgNormal)
         const has = -Math.asin(rn < -1 ? -1 : rn > 1 ? 1 : rn)
@@ -946,54 +1001,72 @@ export class Hovercraft extends Vehicle {
         HOVER_ROLL_IN.feel = maglevFeel
         rollT += maglevRollTorque(HOVER_ROLL_IN, DEFAULT_MAGLEV_ATTITUDE)
       }
-    } else if((hoverTurnBank.value>0||hoverBrakeTurnBank.value>0)&&total>0&&up.y>.6&&levelEngage<1&&freeAir<1){
+    } else if ((hoverTurnBank.value > 0 || hoverBrakeTurnBank.value > 0) && total > 0 && up.y > .6 && env.groundAuthority > 0) {
       // Legacy scripted bank spring when hover.maglevFeel is 0.
-      const turning=this.input.brakes?1:Math.min(1,Math.abs(this.input.x)*(1/.15))
-      if(turning>0){
-        const rate=Math.max(1e-3,hoverTurnRate.value*Math.PI/180)
-        const want=hoverBankTarget(this.input.x,-w.dot(up)/rate,this.input.brakes,hoverTurnBank.value,hoverBrakeTurnBank.value,hoverBrakeTurnBoost.value)*THREE.MathUtils.DEG2RAD
-        const asked=Math.min(1,Math.abs(want)/BANK_ASKED)*turning
-        if(asked>0){
-          let upH=1
-          if(up.y<.85){const u=(up.y-.6)*4;upH=u*u*(3-2*u)}
-          const hold=cushion*upH*(1-levelEngage)*(1-freeAir)
-          if(hold>0){
+      const turning = this.input.brakes ? 1 : Math.min(1, Math.abs(this.input.x) * (1 / .15))
+      if (turning > 0) {
+        const rate = Math.max(1e-3, hoverTurnRate.value * Math.PI / 180)
+        const want = hoverBankTarget(this.input.x, -w.dot(up) / rate, this.input.brakes, hoverTurnBank.value, hoverBrakeTurnBank.value, hoverBrakeTurnBoost.value) * THREE.MathUtils.DEG2RAD
+        const asked = Math.min(1, Math.abs(want) / BANK_ASKED) * turning
+        if (asked > 0) {
+          let upH = 1
+          if (up.y < .85) { const u = (up.y - .6) * 4; upH = u * u * (3 - 2 * u) }
+          const hold = env.groundAuthority * upH
+          if (hold > 0) {
             // The bank it has, from the ground under the pads: right side down is positive.
-            const rn=right.dot(avgNormal)
-            const has=-Math.asin(rn<-1?-1:rn>1?1:rn)
-            let accel=THREE.MathUtils.clamp(BANK_STIFFNESS*(want-has)-BANK_DAMPING*rollRate,-BANK_ACCEL_MOST,BANK_ACCEL_MOST)
-            if(Math.abs(has)>BANK_STOP&&accel*has>0)accel=0
-            rollT+=accel*hold*asked*I.z
+            const rn = right.dot(avgNormal)
+            const has = -Math.asin(rn < -1 ? -1 : rn > 1 ? 1 : rn)
+            let accel = THREE.MathUtils.clamp(BANK_STIFFNESS * (want - has) - BANK_DAMPING * rollRate, -BANK_ACCEL_MOST, BANK_ACCEL_MOST)
+            if (Math.abs(has) > BANK_STOP && accel * has > 0) accel = 0
+            rollT += accel * hold * asked * I.z
           }
         }
       }
     }
-    if (freeAir > 0) {
-      const pitch = -this.input.y * hoverAirPitch.value * THREE.MathUtils.DEG2RAD
-      const roll = this.input.x * hoverAirRoll.value * THREE.MathUtils.DEG2RAD
-      pitchT += (pitch-pitchRate) * Math.abs(this.input.y) * 8 * freeAir * I.x
-      rollT += (roll-rollRate) * Math.abs(this.input.x) * 8 * freeAir * I.z
+    if (env.airControlGain > 0) {
+      const pitch = -this.input.y * hoverAirPitch.value * THREE.MathUtils.DEG2RAD * env.airRateScale
+      const roll = this.input.x * hoverAirRoll.value * THREE.MathUtils.DEG2RAD * env.airRateScale
+      pitchT += (pitch - pitchRate) * Math.abs(this.input.y) * env.airControlGain * I.x
+      rollT += (roll - rollRate) * Math.abs(this.input.x) * env.airControlGain * I.z
     }
-    if(grounded===0&&hoverAirPitchGuard.value>0&&up.y>.2&&alt<15&&freeAir<1){
-      let lowAir=1-freeAir
-      if(alt>9){const u=(alt-9)*(1/6);lowAir*=1-u*u*(3-2*u)}
-      if(lowAir>0){
-        const guardScale=hoverAirPitchGuard.value*lowAir*I.x
-        if(pitchRate<0)pitchT+=-pitchRate*3.8*guardScale
-        if(forward.y<-.17)pitchT+=(-.17-forward.y)*7*guardScale
+    if (hoverAirPitchGuard.value > 0 && up.y > .15 && env.lowAirGuard > 0) {
+      let upGuard = 1
+      if (up.y < .4) { const u = (up.y - .15) * 4; upGuard = u * u * (3 - 2 * u) }
+      const guardScale = hoverAirPitchGuard.value * env.lowAirGuard * upGuard * I.x
+      if (pitchRate < 0) pitchT += -pitchRate * 3.8 * guardScale
+      if (forward.y < -.17) pitchT += (-.17 - forward.y) * 7 * guardScale
+      // Symmetric high-speed nose-up pitch-back damper over wave crests and rough bumps (#676).
+      if (speed > 25) {
+        if (pitchRate > 0) pitchT += -pitchRate * 3.0 * guardScale
+        if (forward.y > .14) pitchT -= (forward.y - .14) * 6.0 * guardScale
       }
     }
-    if(levelEngage>0){
-      const errPitch=this.alignAxis.dot(right)*alignAngle
-      const errRoll=this.alignAxis.dot(forward)*alignAngle
-      const stiffness=stunt ? 320 : 56, damping=stunt ? 34 : 13.5, limit=stunt ? 180 : 35
-      const alphaPitch=THREE.MathUtils.clamp(stiffness*errPitch-damping*pitchRate,-limit,limit)*levelEngage
-      const alphaRoll=THREE.MathUtils.clamp(stiffness*errRoll-damping*rollRate,-limit,limit)*levelEngage
-      pitchT+=alphaPitch*I.x
-      rollT+=alphaRoll*I.z
-      this.landingFlare=THREE.MathUtils.clamp(levelEngage*Math.min(1.5,alignAngle*1.2+Math.sqrt(pitchRate*pitchRate+rollRate*rollRate)*.2),0,1.5)
-    }else{
-      this.landingFlare=Math.max(0,this.landingFlare-dt*4)
+    // Physical water-keel roll-righting torque when capsized or steeply rolled in water (#676):
+    // strictly hydrodynamic torque (zero teleports, never fires on dry land or in lava).
+    if (!this.wingsOpen && this.liquidState.lavaDepth === 0 && up.y < 0.6) {
+      const waterY = waterSurface(this.terrain, pos.x, pos.z)
+      if (Number.isFinite(waterY)) {
+        const subDepth = waterY - pos.y
+        const waterImmerse = THREE.MathUtils.clamp((subDepth + 0.35) / 0.85, 0, 1)
+        if (waterImmerse > 0) {
+          let keelErr = Math.atan2(right.y, up.y)
+          if (up.y < -0.98 && Math.abs(right.y) < 0.05) keelErr = (rollRate < 0 ? -1 : 1) * Math.PI
+          const keelAccel = THREE.MathUtils.clamp(keelErr * 16 - rollRate * 4.5, -28, 28)
+          rollT += keelAccel * waterImmerse * I.z
+        }
+      }
+    }
+    if (env.levelStrength > 0) {
+      const errPitch = this.alignAxis.dot(right) * alignAngle
+      const errRoll = this.alignAxis.dot(forward) * alignAngle
+      const alphaPitch = THREE.MathUtils.clamp(env.levelStiffness * errPitch - env.levelDamping * pitchRate, -env.levelLimit, env.levelLimit)
+      const alphaRoll = THREE.MathUtils.clamp(env.levelStiffness * errRoll - env.levelDamping * rollRate, -env.levelLimit, env.levelLimit)
+      pitchT += alphaPitch * I.x
+      rollT += alphaRoll * I.z
+      const flareDrive = (env.descentLevel + .25 * env.passiveLevel) * Math.min(2, Math.max(0, hoverLandingAssist.value))
+      this.landingFlare = THREE.MathUtils.clamp(flareDrive * Math.min(1.5, alignAngle * 1.2 + Math.sqrt(pitchRate * pitchRate + rollRate * rollRate) * .2), 0, 1.5)
+    } else {
+      this.landingFlare = Math.max(0, this.landingFlare - dt * 4)
     }
     this.writer.addTorque(this.f.set(
       up.x*yaw+right.x*pitchT+forward.x*rollT+sumTx,
@@ -1106,8 +1179,10 @@ export class Hovercraft extends Vehicle {
     this.remoteSpecialSynced = false
     this.jumpCooldown = 0
     this.jumpFlare = 0
-    this.cliffFlight = false
+    this.airBlend = 0
     this.airTime = 0
+    this.yawCmd = 0
+    this.yawBrakeRelease = false
     this.lastRevEngage = 0
     this.lastFrontGlow = 0
     this.lastLeftGlow = 0

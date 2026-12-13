@@ -92,6 +92,8 @@ export function finYawDecay(tune: FinTune, speed: number, finZ: number, mass: nu
 export interface MaglevAttitudeTune {
   /** Fore/aft pad force bias at full launch throttle (lifts nose / squats stern). */
   throttlePitchBias: number
+  /** Progressive nose-down forward cruise pitch bias at high speed (optional for non-hover callers like Rey). */
+  speedPitchBias?: number
   /** Fore/aft pad force bias under active forward braking (dips nose / loads stern pads). */
   brakePitchBias: number
   /** Left/right pad force bias per unit turn-roll authority (boosts outer pads into a turn). */
@@ -114,7 +116,8 @@ export interface MaglevAttitudeTune {
 }
 
 export const DEFAULT_MAGLEV_ATTITUDE: Readonly<MaglevAttitudeTune> = {
-  throttlePitchBias: 0.42,
+  throttlePitchBias: 0.34,
+  speedPitchBias: 0.16,
   brakePitchBias: 0.48,
   rollPadBias: 0.36,
   strafePadBias: 0.36,
@@ -157,6 +160,29 @@ export interface MaglevPadBiasOut {
 
 const clampVal = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v)
 
+function smoothstep(lo: number, hi: number, x: number): number {
+  if (!Number.isFinite(x)) return 0
+  if (lo === hi) return x >= hi ? 1 : 0
+  const u = clampVal((x - lo) / (hi - lo), 0, 1)
+  return u * u * (3 - 2 * u)
+}
+
+/**
+ * Progressive nose-down forward cruise pad trim as forward speed builds (#676), keeping high-speed
+ * runs (~200 km/h and above) pitched slightly forward instead of leaning backward.
+ */
+export function maglevSpeedPitchTrim(
+  speedShare: number,
+  throttle: number,
+  speedPitchBias = DEFAULT_MAGLEV_ATTITUDE.speedPitchBias ?? 0.16,
+): number {
+  const sp = Number.isFinite(speedShare) ? clampVal(speedShare, 0, 1) : 0
+  const th = Number.isFinite(throttle) ? clampVal(throttle, 0, 1) : 0
+  const bias = Number.isFinite(speedPitchBias) && speedPitchBias > 0 ? speedPitchBias : 0
+  if (bias <= 0 || sp <= 0.12) return 0
+  return bias * smoothstep(0.12, 0.58, sp) * (0.55 + 0.45 * th)
+}
+
 /**
  * Pure-math differential repulsor-pad bias for one physics step (zero allocations).
  * Preserves net vertical cushion lift across symmetric pads while tilting the hull physically
@@ -178,15 +204,69 @@ export function maglevPadBias(
   const turnRoll = Number.isFinite(input.turnRoll) ? clampVal(input.turnRoll, -3, 3) : 0
   const strafeR = Number.isFinite(input.strafeRight) ? clampVal(input.strafeRight, -1, 1) : 0
   const strafeF = Number.isFinite(input.strafeFwd) ? clampVal(input.strafeFwd, -1, 1) : 0
-  // Surge hardest on launch/acceleration and settle smoothly as drag balances thrust near top speed.
-  const launchSurge = 1 - 0.55 * speedShare
-  const rawPitch = (throttle * tune.throttlePitchBias * launchSurge - braking * tune.brakePitchBias + strafeF * tune.strafePadBias * 0.65) * feel
+  // Brief nose-up squat on low-speed launch, transitioning cleanly to slight nose-down forward cruise pitch (#676).
+  const launchSurge = 1 - smoothstep(0.06, 0.24, speedShare)
+  const cruiseForward = maglevSpeedPitchTrim(speedShare, throttle, tune.speedPitchBias ?? 0)
+  const rawPitch = (throttle * tune.throttlePitchBias * launchSurge - cruiseForward - braking * tune.brakePitchBias + strafeF * tune.strafePadBias * 0.65) * feel
   const rawRoll = (turnRoll * tune.rollPadBias + strafeR * tune.strafePadBias) * feel
   out.pitchBias = clampVal(rawPitch, -0.55, 0.55)
   out.rollBias = clampVal(rawRoll, -0.65, 0.65)
   out.frontGlow = out.pitchBias * 0.75
   out.leftGlow = out.rollBias * 0.85
   return out
+}
+
+export interface YawCommandTune {
+  /** Plain yaw ramp-up acceleration (rad/s^2). */
+  accelRate: number
+  /** Plain yaw release deceleration toward zero (rad/s^2). */
+  decelRate: number
+  /** Plain yaw reversal acceleration when steering opposes current spin (rad/s^2). */
+  reverseRate: number
+  /** Brake-turn yaw ramp-up acceleration (rad/s^2). */
+  brakeAccelRate: number
+  /** Brake-turn yaw release deceleration toward zero (rad/s^2). */
+  brakeDecelRate: number
+  /** Brake-turn yaw reversal acceleration when steering opposes current spin (rad/s^2). */
+  brakeReverseRate: number
+}
+
+export const DEFAULT_YAW_COMMAND: Readonly<YawCommandTune> = {
+  accelRate: 3.4,
+  decelRate: 5.5,
+  reverseRate: 8.0,
+  brakeAccelRate: 13.5,
+  brakeDecelRate: 18.0,
+  brakeReverseRate: 20.0,
+}
+
+/**
+ * Pure-math yaw rate command ramp with asymmetric acceleration, release deceleration, and
+ * reversal authority so turning winds up and winds down smoothly rather than snapping (#676).
+ */
+export function stepYawCommand(
+  current: number,
+  target: number,
+  brakes: boolean,
+  dt: number,
+  tune: YawCommandTune = DEFAULT_YAW_COMMAND,
+): number {
+  const cur = Number.isFinite(current) ? current : 0
+  const tgt = Number.isFinite(target) ? target : 0
+  if (!Number.isFinite(dt) || dt <= 0) return cur
+  const diff = tgt - cur
+  if (Math.abs(diff) < 1e-6) return tgt
+  let rate: number
+  if (Math.abs(tgt) < 1e-4 || (Math.sign(tgt) === Math.sign(cur) && Math.abs(tgt) < Math.abs(cur))) {
+    rate = brakes ? tune.brakeDecelRate : tune.decelRate
+  } else if (cur !== 0 && Math.sign(tgt) !== Math.sign(cur)) {
+    rate = brakes ? tune.brakeReverseRate : tune.reverseRate
+  } else {
+    rate = brakes ? tune.brakeAccelRate : tune.accelRate
+  }
+  const maxStep = Math.max(0, rate) * dt
+  if (Math.abs(diff) <= maxStep) return tgt
+  return cur + Math.sign(diff) * maxStep
 }
 
 export interface MaglevRollTorqueInput {
@@ -259,4 +339,259 @@ export function maglevRollTorque(
   }
   const totalAccel = clampVal(driveAccel + stopAccel, -tune.maxRollAccel, tune.maxRollAccel)
   return totalAccel * I * auth
+}
+
+/**
+ * Tuning for a hovercraft's continuous ground-effect to airborne transition (#664):
+ * replaces binary grounded/cliffFlight latches and last-second horizontal snaps with
+ * smooth altitude and temporal blending across gyro damping, auto-leveling, and input rotations.
+ */
+export interface HoverTransitionTune {
+  /** Clearance (m) where airborne transition begins (above ~0.87 m hover height) and completes. */
+  altAirLo: number
+  altAirHi: number
+  /** Cushion fraction band over which ground-effect fades smoothly into free-air transition. */
+  cushionLo: number
+  cushionHi: number
+  /** Share of airTarget driven by cushion loss vs altitude clearance (0 to 1). */
+  cushionWeight: number
+  /** First-order smoothing time constants (s) for airBlend rising (takeoff/cliff) and falling (landing). */
+  airBlendTauUp: number
+  airBlendTauDown: number
+  /** Clearance band (m) before any airborne leveling or air control acts (prevents roof-flipping on ground). */
+  roofClearLo: number
+  roofClearHi: number
+  /** Altitude band (m) over which near-ground proximity leveling bridges out of the cushion. */
+  nearGroundLo: number
+  nearGroundHi: number
+  /** Exponent shaping airborne pitch/roll input authority across airBlend (gentler on low crest hops). */
+  airControlPower: number
+  /** Minimum share of full air pitch/roll target rate at onset of airControl (smoothly ramps to 1). */
+  airRateFloor: number
+  /** Angular-rate tracking gain (1/s) for airborne pitch/roll inputs at full airControl. */
+  airControlGain: number
+  /** Mid-air gyro damper floor when neutral (hands-off) vs actively commanding pitch/roll. */
+  neutralAirDamper: number
+  activeAirDamper: number
+  /** Multiplier on hover.landingLead and ramp span share for gradual descent leveling. */
+  leadScale: number
+  proxSpanShare: number
+  /** Gentle passive leveling vs composed descent leveling stiffness (1/s^2), damping (1/s), and accel cap (rad/s^2). */
+  passiveStiffness: number
+  passiveDamping: number
+  passiveLimit: number
+  descentStiffness: number
+  descentDamping: number
+  descentLimit: number
+}
+
+export const DEFAULT_HOVER_TRANSITION: Readonly<HoverTransitionTune> = {
+  altAirLo: 1.35,
+  altAirHi: 11.0,
+  cushionLo: 0.05,
+  cushionHi: 0.90,
+  cushionWeight: 0.20,
+  airBlendTauUp: 0.28,
+  airBlendTauDown: 0.22,
+  roofClearLo: 1.22,
+  roofClearHi: 2.0,
+  nearGroundLo: 2.0,
+  nearGroundHi: 12.0,
+  airControlPower: 1.5,
+  airRateFloor: 0.30,
+  airControlGain: 6.5,
+  neutralAirDamper: 0.55,
+  activeAirDamper: 0.28,
+  leadScale: 1.25,
+  proxSpanShare: 0.80,
+  passiveStiffness: 16,
+  passiveDamping: 7.5,
+  passiveLimit: 14,
+  descentStiffness: 58,
+  descentDamping: 16,
+  descentLimit: 42,
+}
+
+/**
+ * Pure steady-state airborne blend target (0 in full ground effect, 1 in high free air).
+ * Combines pad cushion unloading and vertical clearance continuously so there is no dead zone
+ * above pad range and no cliff jump at an arbitrary altitude. Returns 0 while submerged or
+ * resting on the hull roof below `tune.roofClearLo`.
+ */
+export function hoverAirTarget(
+  clearance: number,
+  cushion: number,
+  inLiquid = false,
+  tune: HoverTransitionTune = DEFAULT_HOVER_TRANSITION,
+): number {
+  if (inLiquid) return 0
+  const c = Number.isFinite(clearance) ? Math.max(0, clearance) : 0
+  const cush = Number.isFinite(cushion) ? clampVal(cushion, 0, 1) : 0
+  const roofClear = smoothstep(tune.roofClearLo, tune.roofClearHi, c)
+  if (roofClear <= 0) return 0
+  const groundFactor = smoothstep(tune.cushionLo, tune.cushionHi, cush)
+  const altAir = smoothstep(tune.altAirLo, tune.altAirHi, c)
+  const raw = tune.cushionWeight * (1 - groundFactor) + (1 - tune.cushionWeight) * altAir
+  return clampVal(raw * roofClear, 0, 1)
+}
+
+/**
+ * First-order temporal smoothing for `airBlend` so sudden terrain drops (like driving off a sheer
+ * cliff edge) blend smoothly over ~0.3 s rather than causing a 1-frame torque cliff.
+ */
+export function stepHoverAirBlend(
+  current: number,
+  target: number,
+  dt: number,
+  tune: HoverTransitionTune = DEFAULT_HOVER_TRANSITION,
+): number {
+  const cur = Number.isFinite(current) ? clampVal(current, 0, 1) : 0
+  const tgt = Number.isFinite(target) ? clampVal(target, 0, 1) : 0
+  if (!(dt > 0) || !Number.isFinite(dt)) return cur
+  const tau = tgt > cur ? tune.airBlendTauUp : tune.airBlendTauDown
+  if (!(tau > 0)) return tgt
+  const alpha = 1 - Math.exp(-dt / tau)
+  const next = cur + (tgt - cur) * alpha
+  return Math.abs(next - tgt) < 1e-4 ? tgt : clampVal(next, 0, 1)
+}
+
+export interface HoverTransitionInput {
+  /** Vertical clearance above terrain or liquid (m). */
+  clearance: number
+  /** Normalized pad cushion support, 0 to 1. */
+  cushion: number
+  /** Temporally smoothed ground-to-air blend factor, 0 (ground effect) to 1 (high air). */
+  airBlend: number
+  /** Continuous time since cushion thinned (s). */
+  airTime: number
+  /** Vertical velocity (m/s, negative falling). */
+  vy: number
+  /** Predicted seconds to impact along ballistic trajectory (Infinity if rising or high). */
+  tImpact: number
+  /** Effective descent leveling lead time (s), already scaled by gravity rootScale. */
+  leadTime: number
+  /** World gravity root scale (sqrt(g / 9.81)). */
+  rootScale: number
+  /** Strength parameter hover.landingAssist (0 off, 1 default, up to 2). */
+  landingAssist: number
+  /** Whether hover.stunts air attitude control is enabled (0 or 1). */
+  stunts: number
+  /** Magnitude of player pitch/roll input max(|input.y|, |input.x|), 0 to 1. */
+  controlDemand: number
+  /** hover.maglevFeel value (0 off, 1 beta default). */
+  maglevFeel: number
+  /** True when hull is submerged in water or lava (suppresses airborne leveling/stunt control). */
+  inLiquid: boolean
+}
+
+export interface HoverTransitionOut {
+  /** Smooth ground-effect authority multiplier for maglevRollTorque / bank spring (0 to 1). */
+  groundAuthority: number
+  /** Smooth airborne pitch/roll input authority (0 to 1). */
+  airControl: number
+  /** Smooth scale on target airborne pitch/roll rate (airRateFloor to 1). */
+  airRateScale: number
+  /** Smooth angular-rate tracking gain (1/s) for airborne pitch/roll inputs. */
+  airControlGain: number
+  /** Smooth multiplier on hover.stabiliser gyro damper. */
+  damperScale: number
+  /** Smooth multiplier on hover.finArm aerodynamic weathervane arm (0 to 1). */
+  finArmScale: number
+  /** Smooth multiplier on hover.airPitchGuard low-altitude nose-down guard (0 to 1). */
+  lowAirGuard: number
+  /** Gradual descent landing-leveler engagement (0 to 1, before landingAssist multiplier). */
+  descentLevel: number
+  /** Gentle near-ground + neutral mid-air passive horizon-leveler engagement (0 to 1). */
+  passiveLevel: number
+  /** Combined auto-leveler blend strength (0 to 2, scaled by landingAssist). */
+  levelStrength: number
+  /** Effective auto-leveler spring stiffness (1/s^2), damping (1/s), and accel cap (rad/s^2). */
+  levelStiffness: number
+  levelDamping: number
+  levelLimit: number
+}
+
+/**
+ * Pure, zero-allocation ground-to-air transition envelope for Hovercraft (#664).
+ * Every output is a continuous smoothstep/convex combination with zero binary mode cliffs:
+ *  - Auto-leveling eases smoothly out of ground effect, maintains gentle calm horizon stability
+ *    when hands-off in mid-air (yielding smoothly to active stunt pitch/roll), and ramps gradually
+ *    into descent landing alignment over a wide lead window with bounded angular acceleration.
+ *  - Throttle and steering rotation authority hands off smoothly from ground cushion to air
+ *    control without a mid-altitude dead zone or single-tick jump.
+ */
+export function hoverTransitionEnvelope(
+  input: HoverTransitionInput,
+  tune: HoverTransitionTune = DEFAULT_HOVER_TRANSITION,
+  out: HoverTransitionOut = {
+    groundAuthority: 1, airControl: 0, airRateScale: tune.airRateFloor, airControlGain: 0,
+    damperScale: 1, finArmScale: 1, lowAirGuard: 0,
+    descentLevel: 0, passiveLevel: 0, levelStrength: 0,
+    levelStiffness: 0, levelDamping: 0, levelLimit: 0,
+  },
+): HoverTransitionOut {
+  const c = Number.isFinite(input.clearance) ? Math.max(0, input.clearance) : 0
+  const cush = Number.isFinite(input.cushion) ? clampVal(input.cushion, 0, 1) : 0
+  const air = input.inLiquid ? 0 : (Number.isFinite(input.airBlend) ? clampVal(input.airBlend, 0, 1) : 0)
+  const airTime = Number.isFinite(input.airTime) ? Math.max(0, input.airTime) : 0
+  const vy = Number.isFinite(input.vy) ? input.vy : 0
+  const rootScale = Number.isFinite(input.rootScale) && input.rootScale > 0 ? input.rootScale : 1
+  const assist = input.inLiquid ? 0 : (Number.isFinite(input.landingAssist) ? clampVal(input.landingAssist, 0, 2) : 0)
+  const stuntsOn = !input.inLiquid && Number.isFinite(input.stunts) && input.stunts > 0 ? clampVal(input.stunts, 0, 1) : 0
+  const demand = Number.isFinite(input.controlDemand) ? clampVal(input.controlDemand, 0, 1) : 0
+  const maglevFeel = Number.isFinite(input.maglevFeel) && input.maglevFeel > 0 ? clampVal(input.maglevFeel, 0, 2) : 0
+
+  const roofClear = input.inLiquid ? 0 : smoothstep(tune.roofClearLo, tune.roofClearHi, c)
+  const padFade = (1 - smoothstep(0.05, 0.85, cush)) * roofClear
+  const controlYield = stuntsOn * smoothstep(0.15, 0.65, demand)
+
+  let descentLevel = 0
+  if (assist > 0 && padFade > 0 && vy < -0.4 * rootScale && Number.isFinite(input.tImpact) && input.leadTime > 0) {
+    const proxSpan = Math.max(1e-3, input.leadTime * tune.proxSpanShare)
+    const timeProx = smoothstep(0, proxSpan, input.leadTime - input.tImpact)
+    const downBlend = smoothstep(0.4 * rootScale, 4.5 * rootScale, -vy)
+    const airRamp = smoothstep(0.05, 0.35, airTime)
+    descentLevel = timeProx * downBlend * airRamp * padFade
+  }
+
+  let passiveLevel = 0
+  if (assist > 0 && padFade > 0) {
+    const nearGround = (1 - smoothstep(tune.nearGroundLo, tune.nearGroundHi, c)) * (1 - 0.70 * controlYield * air)
+    const midAirCalm = air * (1 - controlYield)
+    passiveLevel = clampVal(0.55 * nearGround + 0.45 * midAirCalm, 0, 0.65) * padFade * (1 - descentLevel)
+  }
+
+  const levelStrength = clampVal(descentLevel + passiveLevel, 0, 1) * assist
+  const levelStiffness = (tune.passiveStiffness * passiveLevel + tune.descentStiffness * descentLevel) * assist
+  const levelDamping = (tune.passiveDamping * passiveLevel + tune.descentDamping * descentLevel) * assist
+  const levelLimit = (tune.passiveLimit * passiveLevel + tune.descentLimit * descentLevel) * assist
+
+  const airControl = stuntsOn * Math.pow(air, tune.airControlPower) * (1 - descentLevel) * roofClear
+  const airRateScale = tune.airRateFloor + (1 - tune.airRateFloor) * airControl
+  const airControlGain = tune.airControlGain * airControl
+  const groundAuthority = cush * (1 - air) * (1 - descentLevel)
+
+  const cushionRelax = 1 + (0.55 - 1) * clampVal(maglevFeel, 0, 1) * cush
+  const airDampFloor = tune.neutralAirDamper + (tune.activeAirDamper - tune.neutralAirDamper) * controlYield
+  const airDamper = 1 + (airDampFloor - 1) * air * (1 - descentLevel)
+  const levelDampShare = clampVal(descentLevel + 0.45 * passiveLevel, 0, 1)
+  const damperScale = cushionRelax * airDamper * (1 - levelDampShare)
+
+  const finArmScale = (1 - 0.72 * air * controlYield) * (1 - 0.65 * descentLevel)
+  const lowAirGuard = padFade * (1 - smoothstep(6, 15, c)) * (1 - airControl)
+
+  out.groundAuthority = groundAuthority
+  out.airControl = airControl
+  out.airRateScale = airRateScale
+  out.airControlGain = airControlGain
+  out.damperScale = damperScale
+  out.finArmScale = finArmScale
+  out.lowAirGuard = lowAirGuard
+  out.descentLevel = descentLevel
+  out.passiveLevel = passiveLevel
+  out.levelStrength = levelStrength
+  out.levelStiffness = levelStiffness
+  out.levelDamping = levelDamping
+  out.levelLimit = levelLimit
+  return out
 }

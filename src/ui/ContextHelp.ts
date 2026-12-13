@@ -74,6 +74,7 @@ const CAPS_ESC = ['Esc'] as const
 const CAPS_V = ['V'] as const
 const CAPS_EMPTY: readonly string[] = []
 const CAPS_EQ = [UP, DOWN] as const
+const CAPS_ARROWS = ['↑', '↓'] as const
 const CAPS_THR = ['THR +', 'THR −'] as const
 const CAPS_DOWN_S = ['↓', 'S'] as const
 const CAPS_STICK_DOWN = ['Stick ↓'] as const
@@ -143,7 +144,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_FLIP : CAPS_U, text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
   if (s.kind === 'hovercraft' && !s.zorbed && s.subMode) {
     out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 31, caps: s.touch ? CAPS_MODE : CAPS_SPACE, text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })
-    if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 32, caps: s.touch ? CAPS_THR : CAPS_EQ, text: 'Climb / dive' })
+    if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 32, caps: s.touch ? CAPS_ARROWS : CAPS_EQ, text: 'Surface / dive' })
   }
   if (hasFly) {
     for (let i = 0; i < out.length; i++) {
@@ -154,6 +155,8 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.performed?.size) {
     for (let i = 0; i < out.length; i++) {
       const row = out[i]
+      // Keep the desktop submerged Surface / dive key hint visible directly above Esc Unlock controls (#676).
+      if (row.id === 'hovercraft.trim' && !s.touch) continue
       const action = pilotingAction(row.id, s.flight)
       if (action && s.performed.has(action)) out[i] = { ...row, learned: true }
     }
