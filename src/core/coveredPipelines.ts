@@ -34,7 +34,7 @@ export function registerCoveredPassNode(node: object | null | undefined) {
   }
 }
 
-interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string } & object; pipeline: object; geometry: object; scene: object }
+interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string; type?: string } & object; pipeline: object; geometry: object; scene: object }
 interface CoveredBackend {
   device?: GPUDevice
   parallel?: unknown
@@ -94,10 +94,11 @@ export class CoveredPipelines {
         // Three skips backend.draw while an asynchronous pipeline is pending. A cold
         // entry can therefore request the entire scene without issuing a single draw.
         batch.needsConfirmation = true
-        // Changing targets can retire these post pipelines before Three polls their
-        // links on the next frame. Finish the WebGL link while it still owns the program.
+        // A target change or replacement of a Ride wire render object can retire
+        // the WebGL program before Three polls its link on the next frame.
         const name = object.material?.name
-        if (backend.parallel && !backend.device && (name === 'RTT' || name === 'TAAU.resolve' || name === 'GTAO' || name === 'SSS' || name === 'SSGI'))
+        if (backend.parallel && !backend.device && (object.material?.type === 'Line2NodeMaterial' ||
+          name === 'RTT' || name === 'TAAU.resolve' || name === 'GTAO' || name === 'SSS' || name === 'SSGI'))
           return create.call(this, object, null)
         return create.call(this, object, promises ?? requests)
       }
