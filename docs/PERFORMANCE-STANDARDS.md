@@ -314,6 +314,10 @@ also controls the width of this blend and the
 largest permitted outer cell. Setting a cap extends the outer grid at its final spacing
 to the world's wrap boundary. The shipped clipmap setting uses a radius of 32 with no cap.
 
+The orbital outline ease (#607) lowers relief on distant land toward the sphere in the
+existing terrain draw. Static scenery and the terrain shadow ceiling follow the same
+drawn height. Local ground and physics retain their own heights.
+
 <!-- generated:terrainRings (from shared/terrainLod.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Radius (cells) | Reach at 2 m spacing | Centre triangles | Triangles per surrounding ring |
 |---:|---:|---:|---:|
