@@ -99,12 +99,40 @@ export function omegaBuild(config: number): OmegaBuild {
 export const wheelZ = (wheel: WheelSpec): number => -OMEGA_HUB_Z * wheel.axle
 
 /**
- * Omega main chassis cuboid (issue 656): exact symmetric box (`x +/-1.02`, `y [-0.42, +1.02]`,
- * `z [-2.50, +2.50 + extra]`). Preserves the exact side-wall width (for side-lying stability,
- * shoulder catch and roll assist across all four builds) and -0.42 m centre breakover belly (for
- * sharp 25-degree crests), while raising the roof to +1.02 m. Dedicated front/rear bumper-skid
- * wedges (`omegaSkidWedges`) and the rear spare carrier (`omegaSpareCollider`) protect the lower
- * bumpers, skids and tailgate spare on kerbs and walls.
+ * Omega main chassis contact hull vertices (issues 578, 656): 12 vertices forming three rings
+ * matched to the drawn body (`omegaBody.ts`):
+ *  - sill ring (`x +/-1.02`, `y -0.42`, `z [-2.50, +2.50 + extra]`): exact breakover belly;
+ *  - upper shoulder/belt ring (`x +/-1.02`, `y +0.91`, `z [-2.50, +2.50 + extra]`): continuous
+ *    flat side face from sill to rail so side-lying driver recovery stays balanced on all builds;
+ *  - cab roof ring (`x +/-0.985`, `y +1.025`, `z [-0.98, +1.95 + extra]`): ends at the windscreen
+ *    and rear header so empty air above the hood and cargo bay cannot hold the truck flat on ledges.
+ */
+export function omegaContactHull(extra = 0): Float32Array {
+  const front = -2.5
+  const rear = 2.5 + extra
+  const roof = 1.025
+  const side = 1.02
+  const out = new Float32Array(12 * 3)
+  let o = 0
+  for (const [width, y, first, last] of [
+    [side, -0.42, front, rear],
+    [side, 0.91, front, rear],
+    [0.985, roof, front + 1.52, rear - 0.55],
+  ] as const) {
+    out[o++] = -width; out[o++] = y; out[o++] = first
+    out[o++] = width; out[o++] = y; out[o++] = first
+    out[o++] = -width; out[o++] = y; out[o++] = last
+    out[o++] = width; out[o++] = y; out[o++] = last
+  }
+  return out
+}
+
+/**
+ * Omega main chassis AABB envelope / fallback cuboid (issue 656): exact symmetric box
+ * (`x +/-1.02`, `y [-0.42, +1.02]`, `z [-2.50, +2.50 + extra]`). Preserves the side-wall width
+ * and -0.42 m centre breakover belly; used as fallback if `omegaContactHull` cannot build.
+ * Dedicated front/rear bumper-skid wedges (`omegaSkidWedges`) and the rear spare carrier
+ * (`omegaSpareCollider`) protect the lower bumpers, skids and tailgate spare on kerbs and walls.
  */
 export function omegaMainCollider(extra = 0): { half: readonly [number, number, number]; center: readonly [number, number, number] } {
   return {

@@ -71,7 +71,7 @@ import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
 import { rideAuthoredMaterials } from '../effects/arrivalLook'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
-import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaMainCollider, omegaSkidWedges, omegaSpareCollider, wheelZ, type OmegaBuild } from './omegaChassis'
+import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaContactHull, omegaMainCollider, omegaSkidWedges, omegaSpareCollider, wheelZ, type OmegaBuild } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
 import { loadOmegaGlb } from './omegaGlb'
@@ -336,15 +336,19 @@ export class Omega extends Vehicle {
     this.tyre = build.tyre * omegaTireScale.value
     this.lift = build.lift + omegaSuspensionLift.value
 
-    // Main hull (+1.02 m roof, -0.43 m breakover belly), bevelled front/rear bumper-skid wedges
-    // (-0.56 / -0.52 m), and tailgate spare-tyre carrier (issue 656). Wheels are rays, so the hull clears level ground.
+    // Shaped main hull (issues 578, 656: +1.025 m cab roof, continuous flat sides from -0.42 m sill
+    // to +0.91 m rail), bevelled front/rear bumper-skid wedges (-0.56 / -0.52 m), and tailgate
+    // spare-tyre carrier. Every collider has density 0; mass/CoM/inertia come solely from
+    // setAdditionalMassProperties below. Min friction combine lets dry rock grip while ice keeps 0.06.
     const extra = build.is6x6 ? OMEGA.stretch : 0
     const mainSpec = omegaMainCollider(extra)
     this.chassis = game.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(mainSpec.half[0], mainSpec.half[1], mainSpec.half[2])
-        .setTranslation(mainSpec.center[0], mainSpec.center[1], mainSpec.center[2])
+      (RAPIER.ColliderDesc.convexHull(omegaContactHull(extra)) ??
+        RAPIER.ColliderDesc.cuboid(mainSpec.half[0], mainSpec.half[1], mainSpec.half[2])
+          .setTranslation(mainSpec.center[0], mainSpec.center[1], mainSpec.center[2]))
         .setDensity(0)
-        .setFriction(0.5)
+        .setFriction(1)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
         .setRestitution(0.15)
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
@@ -354,6 +358,7 @@ export class Omega extends Vehicle {
         RAPIER.ColliderDesc.convexHull(wedge)!
           .setDensity(0)
           .setFriction(0.35)
+          .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
           .setRestitution(0.15)
           .setCollisionGroups(Vehicle.chassisGroups()),
         this.body,
@@ -364,7 +369,8 @@ export class Omega extends Vehicle {
       RAPIER.ColliderDesc.cuboid(spareSpec.half[0], spareSpec.half[1], spareSpec.half[2])
         .setTranslation(spareSpec.center[0], spareSpec.center[1], spareSpec.center[2])
         .setDensity(0)
-        .setFriction(0.5)
+        .setFriction(1)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
         .setRestitution(0.15)
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
