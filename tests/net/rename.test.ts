@@ -4,7 +4,9 @@
  * else about the player.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import { MASKED_WORDS } from '../../shared/chat'
+import { MASKED_WORDS, filterName, nameFiltered } from '../../shared/chat'
+import { BanishList } from '../../server/banish'
+import { sha256Hex } from '../../server/log'
 import { type Peer, Room } from '../../server/room'
 import { PROTOCOL_VERSION, RENAME_INTERVAL_MS, type PlayerInfo, type ServerMessage } from '../../shared/protocol'
 import { knownPlayers } from './known-players'
@@ -111,4 +113,102 @@ it('keeps chat-filtered names out of welcomes, joins and rename broadcasts', () 
   clock += RENAME_INTERVAL_MS
   send(sender.peer, { type: 'profile', name: blocked.toUpperCase() })
   expect(roster(viewer.peer)?.name).toBe(`Player ${sender.id}`)
+})
+
+describe('name filter bypass hardening (#249)', () => {
+  const CREATOR_KEY = 'CreatorTestKey0123456789abcdefgh'
+  const CREATOR_HASH = sha256Hex(CREATOR_KEY)
+
+  it('blocks separator-joined and invisible-character obfuscated whole words while allowing legitimate punctuation', () => {
+    const word = MASKED_WORDS[0]
+    const splitMid = `${word.slice(0, 1)}\u200b${word.slice(1)}`
+    const softHyphen = `${word.slice(0, 1)}\u00ad${word.slice(1)}`
+    const obfuscated = [
+      `x_${word}`,
+      `pro-${word}`,
+      `hi.${word}`,
+      `a/${word}`,
+      `a\\${word}`,
+      `${word}_99`,
+      splitMid,
+      softHyphen,
+      `x\u200b_\u200b${word}`,
+      `pro-\ufeff${word}`,
+    ]
+    for (const candidate of obfuscated) {
+      expect(nameFiltered(candidate)).toBe(true)
+      const joined = join(candidate)
+      expect(joined.peer.last('welcome')!.players.find(p => p.id === joined.id)?.name).toBe(`Player ${joined.id}`)
+      room.disconnect(joined.peer)
+    }
+
+    // Legitimate player names with underscores, hyphens, dots and slashes still pass cleanly.
+    const cleanNames = ['sky_rider', 'pro-driver.99', 'a/b-c_1', 'pro_grape']
+    for (const good of cleanNames) {
+      expect(nameFiltered(good)).toBe(false)
+      const joined = join(good)
+      expect(joined.peer.last('welcome')!.players.find(p => p.id === joined.id)?.name).toBe(good)
+      room.disconnect(joined.peer)
+    }
+  })
+
+  it('enforces the name filter for authenticated creators too', () => {
+    room = new Room('test', { now: () => clock, creatorKeySha256: CREATOR_HASH, reservedNames: 'Admin' })
+    const viewer = join('Observer')
+    const word = MASKED_WORDS[0]
+    // Creator cannot bypass the filter at hello, even with a separator-obfuscated name.
+    const creator = join(`x_${word}`, { creator: CREATOR_KEY })
+    const welcomeSelf = creator.peer.last('welcome')!.players.find(p => p.id === creator.id)!
+    expect(welcomeSelf.role).toBe('creator')
+    expect(welcomeSelf.name).toBe(`Player ${creator.id}`)
+    // Creator can take a reserved name, then still gets blocked on a filtered rename.
+    send(creator.peer, { type: 'profile', name: 'Admin' })
+    expect(roster(viewer.peer)?.name).toBe('Admin')
+    clock += RENAME_INTERVAL_MS
+    send(creator.peer, { type: 'profile', name: `pro-${word}` })
+    expect(roster(viewer.peer)?.name).toBe(`Player ${creator.id}`)
+  })
+
+  it('filters stored rosters on restore, adopt and rejoin, and masks BanishList.list() entries', () => {
+    const word = MASKED_WORDS[0]
+    const clean = join('Pilot', { resume: SECRET })
+    const snap = room.snapshot()
+    expect(snap.roster?.length).toBeGreaterThan(0)
+    // Simulate a legacy saved roster containing an obfuscated disallowed name before filtering existed.
+    const legacySnap = {
+      ...snap,
+      roster: (snap.roster ?? []).map(entry => entry.info.id === clean.id
+        ? { ...entry, info: { ...entry.info, name: `x_${word}` } }
+        : entry),
+    }
+
+    // Restored roster + rejoin with resume secret scrubs the disallowed name.
+    const restored = new Room('test', { now: () => clock })
+    restored.restore(legacySnap)
+    const backPeer = new FakePeer()
+    restored.connect(backPeer)
+    restored.receive(backPeer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: `pro-${word}`, params: {}, resume: SECRET }))
+    expect(backPeer.last('welcome')!.players.find(p => p.id === clean.id)?.name).toBe(`Player ${clean.id}`)
+
+    // Direct hibernation adopt also scrubs a disallowed name from an older socket attachment.
+    const adoptedRoom = new Room('test', { now: () => clock })
+    const adoptedPeer = new FakePeer()
+    const info = room.info(clean.peer)!
+    adoptedRoom.adopt(adoptedPeer, { ...info, name: `hi.${word}` }, SECRET)
+    expect(adoptedRoom.info(adoptedPeer)?.name).toBe(`Player ${clean.id}`)
+
+    // BanishList.list() masks obfuscated disallowed names while preserving legitimate punctuation.
+    const banishes = new BanishList([
+      { ref: 'b1', aid: 'a1', name: `x_${word}`, until: null },
+      { ref: 'b2', aid: 'a2', name: `${word.slice(0, 1)}\u200b${word.slice(1)}`, until: null },
+      { ref: 'b3', aid: 'a3', name: 'sky_rider', until: null },
+    ], () => clock)
+    const listed = banishes.list()
+    expect(listed.find(b => b.ref === 'b1')?.name).not.toContain(word)
+    expect(listed.find(b => b.ref === 'b1')?.name).toContain('*')
+    expect(listed.find(b => b.ref === 'b2')?.name).not.toContain(word)
+    expect(listed.find(b => b.ref === 'b2')?.name).toContain('*')
+    expect(listed.find(b => b.ref === 'b3')?.name).toBe('sky_rider')
+    expect(filterName('pro-driver.99')).toBe('pro-driver.99')
+  })
 })

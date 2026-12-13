@@ -206,6 +206,38 @@ export function chatFiltered(text: string): boolean {
   return filterChat(text) !== text
 }
 
+const NAME_FORMAT = /\p{Cf}/gu
+const NAME_SEPARATORS = /[_./\\-]+/gu
+
+/**
+ * Normalise a player name for word-filter checks (#249): strips invisible/zero-width format
+ * characters, replaces separator punctuation (`_`, `-`, `.`, `/`, `\`) with spaces, and
+ * collapses whitespace so separator-joined WHOLE words are checked individually without
+ * changing ordinary chat filtering.
+ */
+export function cleanNameForFilter(name: string): string {
+  return name.replace(INVISIBLE, '').replace(NAME_FORMAT, '').replace(NAME_SEPARATORS, ' ').replace(MULTI_SPACE, ' ').trim()
+}
+
+/** True when a player name contains a filtered word, including separator- or invisible-char-obfuscated forms. */
+export function nameFiltered(name: string): boolean {
+  const normalized = cleanNameForFilter(name)
+  if (chatFiltered(normalized)) return true
+  const stripped = name.replace(INVISIBLE, '').replace(NAME_FORMAT, '').replace(MULTI_SPACE, ' ').trim()
+  return stripped !== normalized && chatFiltered(stripped)
+}
+
+/** Mask a stored player name (e.g. banish list or saved race winner) when it contains a filtered word. */
+export function filterName(name: string): string {
+  const normalized = cleanNameForFilter(name)
+  const maskedNorm = filterChat(normalized)
+  if (maskedNorm !== normalized) return maskedNorm
+  const stripped = name.replace(INVISIBLE, '').replace(NAME_FORMAT, '').replace(MULTI_SPACE, ' ').trim()
+  const maskedStripped = filterChat(stripped)
+  if (maskedStripped !== stripped) return maskedStripped
+  return name.replace(/\s+/gu, ' ')
+}
+
 /**
  * A token bucket: `burst` lines at once, then one per `refill` seconds. Time is milliseconds
  * from whatever clock the caller uses.
