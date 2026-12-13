@@ -548,7 +548,7 @@ export class CyberSkin implements BuggySkin {
         this.wheelHandles.push({
           root: pod.root, scaleNode: pod.scaleNode, spinner: pod.sprocket, flipped: pod.flipped,
           baseRadiusScale: pod.baseRadiusScale, baseWidthScale: pod.baseWidthScale,
-          trackRock: pod.rock, trackPod: pod,
+          trackRock: pod.rock, trackPod: pod, tyres: [...pod.belts],
         })
       } else {
         const root = new T.Group()
@@ -638,9 +638,15 @@ export class CyberSkin implements BuggySkin {
     this.registerDetail()
   }
 
-  /** Find each tyre's contact points now, at mounting, not on the first seated frame (issue 592). */
+  /** Find each tyre or track belt's contact points now, at mounting, not on the first seated frame (issues 592, 639). */
   private warmTread(): void {
-    for (const h of this.wheelHandles) for (const mesh of h.tyres ?? []) treadPoints(mesh.geometry)
+    for (const h of this.wheelHandles) {
+      for (const mesh of h.tyres ?? []) treadPoints(mesh.geometry)
+      if (h.fallbackTrack) {
+        treadPoints(h.fallbackTrack.belt.geometry)
+        treadPoints(h.fallbackTrack.cleats.geometry)
+      }
+    }
   }
 
   /** The drawn hub's rest height over the drawing's ground (cyber_build.py BUILDS `hub`). */
@@ -748,17 +754,34 @@ export class CyberSkin implements BuggySkin {
   }
 
   /**
-   * The drawn tyre's reach from its hub toward the support plane (issue 592), read from the tyre
-   * meshes this skin mounted, at their current steer, spin and size. Null on a track pod, and while
-   * the wheels are not drawn at full detail (the far levels draw plain wheels at rest).
+   * The drawn tyre or track pod's reach from its hub toward the support plane (issues 592, 639),
+   * read from the tyre or track belt meshes this skin mounted, at their current steer, rock pitch,
+   * spin and size. Null while the wheels are not drawn at full detail (the far levels draw plain
+   * wheels at rest).
    */
   private readonly reachMatrix = new T.Matrix4()
+  private readonly cleatInstanceMatrix = new T.Matrix4()
+  private readonly cleatReachMatrix = new T.Matrix4()
   treadReach(index: number, normal: T.Vector3): number | null {
     const h = this.wheelHandles[index]
-    if (!h?.tyres?.length || !this.wheelsGroup.visible) return null
+    if (!h || !this.wheelsGroup.visible) return null
     let reach = -Infinity
-    for (const mesh of h.tyres) {
+    for (const mesh of h.tyres ?? []) {
       if (meshToHubMatrix(mesh, h.root, this.reachMatrix)) reach = Math.max(reach, reachOf(treadPoints(mesh.geometry), normal, this.reachMatrix))
+    }
+    const anim = h.fallbackTrack
+    if (anim) {
+      if (meshToHubMatrix(anim.belt, h.root, this.reachMatrix)) {
+        reach = Math.max(reach, reachOf(treadPoints(anim.belt.geometry), normal, this.reachMatrix))
+      }
+      if (meshToHubMatrix(anim.cleats, h.root, this.reachMatrix)) {
+        const points = treadPoints(anim.cleats.geometry)
+        const arr = anim.cleats.instanceMatrix.array
+        for (let c = 0; c < anim.cleatCount; c++) {
+          this.cleatReachMatrix.multiplyMatrices(this.reachMatrix, this.cleatInstanceMatrix.fromArray(arr, c * 16))
+          reach = Math.max(reach, reachOf(points, normal, this.cleatReachMatrix))
+        }
+      }
     }
     return Number.isFinite(reach) ? reach : null
   }

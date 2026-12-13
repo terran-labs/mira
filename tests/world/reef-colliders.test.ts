@@ -11,7 +11,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { SUNKEN_KIND, buildSunkenLayout, buildSunkenShape, starshipRearTunnel } from '../../src/world/terrain/sunkenStructures'
 import { sharedTerrain } from './sharedTerrain'
-import { waterPlantWake } from '../../shared/previewParams'
+import { waterChimneyContact, waterPlantWake } from '../../shared/previewParams'
 // Issue 465's preview on, as the beta has it: what these hold is its behaviour.
 waterPlantWake.value = 1
 
@@ -56,6 +56,41 @@ function covered(world: RAPIER.World, shape: SolidMesh, p: Placement, own: (c: R
 }
 
 describe('seabed colliders (issue #145)', () => {
+  it('gives the reported Alpine chimney solid walls without capping its mouth (#566)', () => {
+    const previous = waterChimneyContact.value
+    applyPlanet('alpine', 373048)
+    const data = sharedTerrain(373048, currentTerrainSettings())
+    const world = createWorld(9.81)
+    waterChimneyContact.value = 0
+    const reef = new BenthicReef(new THREE.Scene(), world, new HeightSampler(data))
+    const near = (p: { x: number; z: number }): boolean => Math.hypot(p.x - 781.9, p.z + 195.8) < 2
+    const held = () => (reef as unknown as { colliders: (Held & { x: number; z: number })[] }).colliders.filter(near)
+    try {
+      expect(held()).toHaveLength(0)
+      waterChimneyContact.value = 1
+      reef.update()
+      world.step()
+      const layout = buildBenthicLayout(data, 0, 1)
+      const c = layout.colliders.find(item => item.kind === BENTHIC_KIND.hydroChimney && near(item))!
+      expect(c).toBeDefined()
+      expect(c.scale).toBeLessThan(1)
+      const active = held()
+      expect(active).toHaveLength(1)
+      const own = (col: RAPIER.Collider): boolean => col.handle === active[0].collider.handle
+      const shape = buildReefShape(c.kind, layout.shapeSeed, layout.look)
+      expect(covered(world, shape, c, own)).toBeGreaterThan(0.95)
+      const ray = new RAPIER.Ray(toWorld(c, 0, shape.top + 1, 0), { x: 0, y: -1, z: 0 })
+      const hit = world.castRay(ray, (shape.top + 1) * c.scale, true, undefined, undefined, undefined, undefined, own)
+      expect(hit).not.toBeNull()
+      expect(hit!.timeOfImpact).toBeGreaterThan(1.25 * c.scale)
+    } finally {
+      reef.dispose()
+      world.free()
+      waterChimneyContact.value = previous
+      applyPlanet('volcanic', 1)
+    }
+  })
+
   it('makes spires, arches and tall corals solid from outside, and leaves the way through an arch open', () => {
     // Bugs this catches: driving inside a coral spire or tube stand (#145), a collider that
     // does not sit where its formation is drawn, and an arch whose gap is walled up.

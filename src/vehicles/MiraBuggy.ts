@@ -1201,16 +1201,24 @@ export class MiraBuggy extends Vehicle {
     for (let i = 0; i < this.wheelCount; i++) {
       const worldOrigin = ub.transformPointLocal(this.origins[i], this.worldOrigins[i])
       let hit = this.raycast(worldOrigin, this.down, rayLength)
+      let hitOx = worldOrigin.x, hitOy = worldOrigin.y, hitOz = worldOrigin.z
       if (podReach > 0) {
         // Dual-ray track pod ground sampling: cast fore & aft under the triangular pod and take the
-        // higher ground so tracks bridge ruts/bumps smoothly like Omega Tracks.
+        // higher ground so tracks bridge ruts/bumps smoothly like Omega Tracks. Track the winning
+        // ray's origin so `hitPoint` (`wheelEffects[i].point`) lies on the true ground plane (#639).
         const fx = -ub.r02 * podReach, fy = -ub.r12 * podReach, fz = -ub.r22 * podReach
         const foreOrigin = this.v1.set(worldOrigin.x + fx, worldOrigin.y + fy, worldOrigin.z + fz)
         const foreHit = this.raycast(foreOrigin, this.down, rayLength, 1)
         const aftOrigin = this.v2.set(worldOrigin.x - fx, worldOrigin.y - fy, worldOrigin.z - fz)
         const aftHit = this.raycast(aftOrigin, this.down, rayLength, 2)
-        if (foreHit && (!hit || foreHit.timeOfImpact < hit.timeOfImpact)) hit = foreHit
-        if (aftHit && (!hit || aftHit.timeOfImpact < hit.timeOfImpact)) hit = aftHit
+        if (foreHit && (!hit || foreHit.timeOfImpact < hit.timeOfImpact)) {
+          hit = foreHit
+          hitOx = foreOrigin.x; hitOy = foreOrigin.y; hitOz = foreOrigin.z
+        }
+        if (aftHit && (!hit || aftHit.timeOfImpact < hit.timeOfImpact)) {
+          hit = aftHit
+          hitOx = aftOrigin.x; hitOy = aftOrigin.y; hitOz = aftOrigin.z
+        }
       }
       const eff = this.wheelEffects[i]
       if (!hit) {
@@ -1228,9 +1236,9 @@ export class MiraBuggy extends Vehicle {
       this.hitCompress[i] = 1 - (toi - this.tyreExtra) * invSpringLength
       this.totalSuspensionCompression += this.hitCompress[i]
       this.hitPoint.set(
-        worldOrigin.x + this.down.x * toi,
-        worldOrigin.y + this.down.y * toi,
-        worldOrigin.z + this.down.z * toi,
+        hitOx + this.down.x * toi,
+        hitOy + this.down.y * toi,
+        hitOz + this.down.z * toi,
       )
 
       const pv = this.mountVelocity(i, ub.velocityAtPoint(worldOrigin, this.v3))
@@ -2140,10 +2148,10 @@ export class MiraBuggy extends Vehicle {
   }
 
   /**
-   * Seat each grounded drawn wheel on the drawn ground just before the world draws (issue 592):
-   * render only, along the wheel's own suspension axis, with the reach of the tyre the skin draws
-   * (BuggySkin.treadReach). A skin that seats nothing, or a wheel it says is not a tyre (a track
-   * pod), keeps the suspension's placement from update().
+   * Seat each grounded drawn wheel or track pod on the drawn ground just before the world draws
+   * (issues 592, 639): render only, along the wheel's own suspension axis, with the reach of the
+   * tyre or track belt the skin draws (BuggySkin.treadReach). A skin that seats nothing keeps the
+   * suspension's placement from update().
    */
   private static readonly UP = new THREE.Vector3(0, 1, 0)
   override seatsDrawnTyres(): boolean {

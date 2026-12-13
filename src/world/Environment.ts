@@ -36,7 +36,8 @@ import { bindDayClock, currentDeclination, currentHour, dayNow, surfaceObserver 
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
-import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
+import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
+import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, starlightAmbientFill, starlightKeyColor } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
@@ -72,10 +73,6 @@ import { worldSeed } from '../../shared/params'
 
 /** Share of an aurora's light that reaches the ground as sky light: about a third of the moon's. */
 const AURORA_SKYLIGHT = 0.032
-const NIGHT_SKY_DIR_LEN = Math.hypot(0.58, 0.48, -0.66)
-const NIGHT_SKY_DIR_X = 0.58 / NIGHT_SKY_DIR_LEN
-const NIGHT_SKY_DIR_Y = 0.48 / NIGHT_SKY_DIR_LEN
-const NIGHT_SKY_DIR_Z = -0.66 / NIGHT_SKY_DIR_LEN
 /** Polar aurora [horizonRGB, crestRGB] pairs indexed by `terrain.look`. */
 const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [number, number, number]][] = [
   [[0.18, 0.96, 0.56], [0.95, 0.24, 0.42]], // 0 volcanic
@@ -740,6 +737,10 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   let ambientKeyTurn = 0, ambientKeysReady = false
   const cachedAmbientRaw = new Float64Array(AMBIENT_HEIGHTS.length)
   let lastAmbBx = NaN, lastAmbBz = NaN, lastAmbVal = NaN, lastAmbStar = NaN, lastAmbMoon = NaN, lastAmbFill = NaN, lastAmbBright = NaN, lastAmbAir = NaN, lastAmbCel = false
+  let lastAmbStarlight = false, lastAmbStarBright = NaN, lastAmbExp = NaN, lastAmbAutoExp = NaN
+  const starKeyScratch: RGB = [0, 0, 0], starAmbScratch: RGB = [0, 0, 0]
+  const directScratch: RGB = [0, 0, 0], natHemiScratch: RGB = [0, 0, 0]
+  const keyAvgScratch: RGB = [0, 0, 0], keyDirectScratch: RGB = [0, 0, 0]
   let lastHzTintR = NaN, lastHzTintG = NaN, lastHzTintB = NaN
   let cachedHzNormR = 1, cachedHzNormG = 1, cachedHzNormB = 1
   let reflectionElapsed = 0
@@ -794,7 +795,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
     f.setting = weatherCloudShadows.value
     f.lightY = lightDirection.y
-    f.handover = lightHandover(sunDirection.y)
+    f.handover = skyStarlightNight.value > 0 && moonAmount(sunDirection.y) > 0 ? 0 : lightHandover(sunDirection.y)
     f.light.x = lightDirection.x; f.light.y = lightDirection.y; f.light.z = lightDirection.z
     f.cover = Math.min(1, clouds.coverage * strata.cumulus)
     f.planetCover = clouds.coverage
@@ -1181,6 +1182,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     const ionoOn = planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
     // The old curtains have no pole of their own; in the shell their sheets run across its bearing.
     if (!confluence && ionoOn && aurora.style === 0) turnPole(dt)
+    const starlightOn = skyStarlightNight.value > 0
     if (confluence) {
       const activity = skyAuroraActivity.value < 0
         ? spaceWeather(now, worldSeed.value, auroraFrequency.value) : skyAuroraActivity.value
@@ -1203,7 +1205,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       const out = aurora.drawn && auroraTonight(worldSeed.value, auroraNight, auroraFrequency.value) ? 1 : 0
       // A night's aurora comes and goes over about ten seconds, never between two frames.
       auroraOut += (out - auroraOut) * Math.min(1, dt * 0.1)
-      auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(moon, sky.cloudCoverage.value)
+      auroraLit = night * P.skyAurora.value * (AURORA_STYLE_STRENGTH[aurora.style] ?? 1) * airVis * auroraOut * auroraWeatherFade(starlightOn ? 0 : moon, sky.cloudCoverage.value)
       sky.aurora.gate.value = auroraLit
       if (auroraLit > 0 || !Number.isFinite(poleHeading)) {
         const ah = skyAuroraHeight.value
@@ -1239,10 +1241,15 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     sky.syncShaderFeatures()
     sky.position.copy(game.camera.position)
 
-    // Direct light: the sun until it stops lighting the sky, then the moon opposite it.
+    // Direct light: the sun until it stops lighting the sky, then either uniform starlight (#659)
+    // or the moon opposite/in the sky.
+    const starBrightness = skyStarlightBrightness.value
     const vacuumStarlight = moon * (1 - airVis) * P.sunStarlight.value
     const skyFill = celestial ? moon * airVis * sunNightSkyFill.value : 0
     const starlight = vacuumStarlight + skyFill
+    const nightRefExp = starlightOn
+      ? P.skyExposure.value * autoExposure(cachedNightSky, P.skyAutoExposure.value) * (1 + 5 * (1 - airVis) * P.sunStarlight.value)
+      : 1
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
     if (moon <= 0) {
       if (!sunlightValid) {
@@ -1252,6 +1259,13 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       const k = P.sunIntensity.value
       sunColor.setRGB(cachedSunlight[0] * k, cachedSunlight[1] * k, cachedSunlight[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
+    } else if (starlightOn) {
+      // Uniform shadowless starlight key from a fixed angle (NIGHT_SKY_DIR): zero moon lottery
+      // across planets while preserving crisp 3D relief on terrain, clouds and vehicles (#659).
+      lightDirection.set(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)
+      starlightKeyColor(moon, starBrightness, nightRefExp, sunNightSkyFill.value, starKeyScratch)
+      sunColor.setRGB(starKeyScratch[0], starKeyScratch[1], starKeyScratch[2], THREE.LinearSRGBColorSpace)
+      light.position.copy(lightDirection).multiplyScalar(500)
     } else {
       const k = moon * P.sunMoonIntensity.value * (celestial ? brightest : 1) * (2 - airVis)
       if (celestial) {
@@ -1314,21 +1328,27 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       // eye that has adapted to it. An eye in daylight has not: seen from the day side, the night
       // side takes a quarter of that. In the camera's own night it is the night's light in full.
       const nightScale = skyTerminatorNight.value * (0.25 + 0.75 * smoothstep(0.1, -0.2, sun[1]))
-      const fullFill = celestial ? airVis * sunNightSkyFill.value : 0
-      const fullStar = (1 - airVis) * P.sunStarlight.value + fullFill
-      const nk = P.sunMoonIntensity.value * (celestial ? brightest : 1) * (2 - airVis)
-      nightDirScratch.copy(sunDirection).multiplyScalar(-1)
-      if (celestial) {
+      if (starlightOn) {
         nightDirScratch.set(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)
-        if (moonDirection) {
-          nightDirScratch.multiplyScalar(fullFill)
-          nightDirScratch.x += nk * moonDirection[0]; nightDirScratch.y += nk * moonDirection[1]; nightDirScratch.z += nk * moonDirection[2]
-          if (nightDirScratch.lengthSq() > 0) nightDirScratch.normalize()
-          else nightDirScratch.set(moonDirection[0], moonDirection[1], moonDirection[2])
+        starlightKeyColor(1, starBrightness, nightRefExp, sunNightSkyFill.value, starKeyScratch)
+        nightColorScratch.setRGB(starKeyScratch[0], starKeyScratch[1], starKeyScratch[2], THREE.LinearSRGBColorSpace)
+      } else {
+        const fullFill = celestial ? airVis * sunNightSkyFill.value : 0
+        const fullStar = (1 - airVis) * P.sunStarlight.value + fullFill
+        const nk = P.sunMoonIntensity.value * (celestial ? brightest : 1) * (2 - airVis)
+        nightDirScratch.copy(sunDirection).multiplyScalar(-1)
+        if (celestial) {
+          nightDirScratch.set(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)
+          if (moonDirection) {
+            nightDirScratch.multiplyScalar(fullFill)
+            nightDirScratch.x += nk * moonDirection[0]; nightDirScratch.y += nk * moonDirection[1]; nightDirScratch.z += nk * moonDirection[2]
+            if (nightDirScratch.lengthSq() > 0) nightDirScratch.normalize()
+            else nightDirScratch.set(moonDirection[0], moonDirection[1], moonDirection[2])
+          }
         }
+        const fullParent = celestial && moonDirection ? (1 - airVis) * nk : 0
+        nightColorScratch.setRGB(MOON_TINT[0] * nk + 0.36 * fullParent + 0.52 * fullStar, MOON_TINT[1] * nk + 0.15 * fullParent + 0.68 * fullStar, MOON_TINT[2] * nk + fullStar, THREE.LinearSRGBColorSpace)
       }
-      const fullParent = celestial && moonDirection ? (1 - airVis) * nk : 0
-      nightColorScratch.setRGB(MOON_TINT[0] * nk + 0.36 * fullParent + 0.52 * fullStar, MOON_TINT[1] * nk + 0.15 * fullParent + 0.68 * fullStar, MOON_TINT[2] * nk + fullStar, THREE.LinearSRGBColorSpace)
       tl.night[0] = nightDirScratch.x; tl.night[1] = nightDirScratch.y; tl.night[2] = nightDirScratch.z
       tl.nightLight[0] = nightColorScratch.r * nightScale; tl.nightLight[1] = nightColorScratch.g * nightScale; tl.nightLight[2] = nightColorScratch.b * nightScale
       tl.sunClearance = limbClearance(sun[1], atmoLive.altitude, atmo.shape.radius)
@@ -1379,88 +1399,12 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       if (hl > 1e-6) { const invHl = 1 / hl; cachedSunXzX = sun[0] * invHl; cachedSunXzZ = sun[2] * invHl }
     }
     const amb = Math.PI * P.sunAmbient.value
-    const moonAmb = nightAmbient(starlight, moon, P.sunMoonIntensity.value, celestial ? brightest : 1)
     const z = hcZenithSan
     const m = hcMeanSan
+    const towardSan = hcTowardSan
     // Low sun fill: the sky light takes some of the horizon's glow (see LOW_SUN_FILL).
     const low = lowSunGrade(sun[1])
     const fill = low * LOW_SUN_FILL * amb
-    // Under an aurora the sky's light takes a trace of its colour, so snow and water do too.
-    // Inside the aurora's shell its light is all round the vehicle, so the trace is stronger.
-    const auroraSkylight = auroraLit * AURORA_SKYLIGHT, ga = sky.auroraColorA.value
-    const glow = auroraSkylight * (1 + IONO_INSIDE_SKYLIGHT * ionoDepth)
-    hemi.color.setRGB(
-      z[0] * amb + m[0] * fill + MOON_TINT[0] * moonAmb + ga.x * glow, z[1] * amb + m[1] * fill + MOON_TINT[1] * moonAmb + ga.y * glow, z[2] * amb + m[2] * fill + MOON_TINT[2] * moonAmb + ga.z * glow,
-      THREE.LinearSRGBColorSpace,
-    )
-    skyGround.setRGB(m[0] * amb * 0.5, m[1] * amb * 0.5, m[2] * amb * 0.5, THREE.LinearSRGBColorSpace)
-    skyGround.r += skyFill * MOON_TINT[0] * 0.25
-    skyGround.g += skyFill * MOON_TINT[1] * 0.25
-    skyGround.b += skyFill * MOON_TINT[2] * 0.25
-    // Without air nothing lights a shadow: a floor of starlight, regolith bounce and the light
-    // of a body in the sky keeps it very dark but never black (#510, light.airlessFloor).
-    addAirlessFloor(hemi.color, skyGround, airVis, sun[1], sunColor, moon, celestial ? brightest : 0)
-    // Warm bounce off the ground and the sky reflection strength (src/world/lightRig.ts);
-    // both at their defaults leave this exactly as before.
-    // light.position is unit sunDirection/lightDirection * 500, so its normalized y is direct.
-    applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y)
-    // Written only when the slider moves, so the underwater look can still set its own.
-    if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
-    hemi.intensity = 1
-    horizonColor.setRGB(m[0], m[1], m[2], THREE.LinearSRGBColorSpace)
-    if (terminator) {
-      // The sky light's luminance at three sun heights, by the sums above. Cached while sky
-      // parameters, sun bearing, and ambient sliders are unchanged; otherwise updated one a frame.
-      const tl = terminatorLive
-      const starP = P.sunStarlight.value, moonP = P.sunMoonIntensity.value, fillP = sunNightSkyFill.value
-      const ambKeyDirty = !ambientKeysReady || !spSame || termBx !== lastAmbBx || termBz !== lastAmbBz
-        || amb !== lastAmbVal || starP !== lastAmbStar || moonP !== lastAmbMoon || fillP !== lastAmbFill
-        || brightest !== lastAmbBright || airVis !== lastAmbAir || celestial !== lastAmbCel || airlessFloorChanged()
-      if (ambKeyDirty) {
-        lastAmbBx = termBx; lastAmbBz = termBz; lastAmbVal = amb; lastAmbStar = starP
-        lastAmbMoon = moonP; lastAmbFill = fillP; lastAmbBright = brightest; lastAmbAir = airVis; lastAmbCel = celestial
-        for (let n = ambientKeysReady ? 1 : AMBIENT_HEIGHTS.length; n > 0; n--) {
-          const i = ambientKeyTurn++ % AMBIENT_HEIGHTS.length
-          const y = AMBIENT_HEIGHTS[i], c = AMBIENT_COS[i]
-          keySun[0] = termBx * c; keySun[1] = y; keySun[2] = termBz * c
-          horizonColors(keySun, sp, hcKey)
-          const kz = sanitizeRGB(hcKey.zenith, 50), km = sanitizeRGB(hcKey.mean, 50)
-          const keyMoon = moonAmount(y), keyFill = lowSunGrade(y) * LOW_SUN_FILL * amb
-          const keyStar = keyMoon * (1 - airVis) * starP + (celestial ? keyMoon * airVis * fillP : 0)
-          const keyAmb = nightAmbient(keyStar, keyMoon, moonP, celestial ? brightest : 1)
-          for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill + MOON_TINT[j] * keyAmb
-          cachedAmbientRaw[i] = luminance(keyRgb) + airlessFloorKey(airVis, y, P.sunIntensity.value * sunE(y) / sunE(1), keyMoon, celestial ? brightest : 0)
-        }
-        ambientKeysReady = true
-      }
-      tl.ambientKeys[0] = cachedAmbientRaw[0] * skyTerminatorNight.value * (0.25 + 0.75 * smoothstep(0.1, -0.2, sun[1]))
-      for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = cachedAmbientRaw[i]
-      keyRgb[0] = hemi.color.r; keyRgb[1] = hemi.color.g; keyRgb[2] = hemi.color.b
-      tl.camAmbient = luminance(keyRgb)
-    } else ambientKeysReady = false
-    // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
-    cloudSky.params = sp
-    cloudSky.intensity = P.sunIntensity.value
-    syncCloudShadow()
-    const towardSan = hcTowardSan
-    for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
-    // What lights the land at night lights the cloud tops too (issue 434): the hemisphere light's own
-    // colour and half its ground bounce, as radiance, by the night's share. Nothing by day.
-    const fillNight = cloudSky.nightFill ?? (cloudSky.nightFill = [0, 0, 0])
-    fillNight[0] = night * (hemi.color.r + 0.5 * hemi.groundColor.r) * (1 / Math.PI)
-    fillNight[1] = night * (hemi.color.g + 0.5 * hemi.groundColor.g) * (1 / Math.PI)
-    fillNight[2] = night * (hemi.color.b + 0.5 * hemi.groundColor.b) * (1 / Math.PI)
-    // The flat layer takes the same fill, by the share of the sky's light a night cloud takes (cloudLook.ts).
-    const flatShare = FLAT_CLOUD_FILL * nightAmbientShare(nightClouds.value)
-    ;(sky.cloudNightFill.value as THREE.Vector3).set(fillNight[0] * flatShare, fillNight[1] * flatShare, fillNight[2] * flatShare)
-    cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight
-    // Route Earth-path sunrise transmittance into volumetric cloud lighting when sky.atmoSunPath > 0 (#649).
-    if (planetary && atmo.sunPath > 0) {
-      cloudSky.sunPathTint = atmoSunPathCloudTint(atmo, sun[1], atmoLive.cloudHeight, cachedSunPathCloudTint)
-    } else {
-      cloudSky.sunPathTint = undefined
-    }
-
     // Eye adaptation from the sky we just evaluated: no render target readback needed.
     // Uses the side horizon, not the mean, so the glow around a setting sun does not
     // darken the whole scene.
@@ -1484,9 +1428,133 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     const target = Math.log(autoExposure(luminance(avgSky), P.skyAutoExposure.value) * (1 + 5 * vacuumStarlight))
     adapted = Number.isNaN(adapted) ? target : adapted + (target - adapted) * Math.min(1, dt * 2)
     const expAdapted = Math.exp(adapted)
-    game.renderer.toneMappingExposure = P.skyExposure.value * expAdapted
-    sky.starExposure.value = game.renderer.toneMappingExposure
-    scene.userData.headlightLevel = daylightToHeadlights(sun[1], sunColor, hemi.color, game.renderer.toneMappingExposure)
+    const liveExposure = P.skyExposure.value * expAdapted
+    game.renderer.toneMappingExposure = liveExposure
+    sky.starExposure.value = liveExposure
+    // Under an aurora the sky's light takes a trace of its colour, so snow and water do too.
+    // Inside the aurora's shell its light is all round the vehicle, so the trace is stronger.
+    const auroraSkylight = auroraLit * AURORA_SKYLIGHT, ga = sky.auroraColorA.value
+    const glow = auroraSkylight * (1 + IONO_INSIDE_SKYLIGHT * ionoDepth)
+    if (starlightOn) {
+      // Uniform twilight-to-starlight hemisphere fill (#659): catches the ground before the
+      // -2.6 deg directional handover and eases smoothly into steady starry night.
+      const directY = moon <= 0 ? Math.max(0, sunDirection.y) : NIGHT_SKY_DIR_Y
+      directScratch[0] = sunColor.r; directScratch[1] = sunColor.g; directScratch[2] = sunColor.b
+      natHemiScratch[0] = z[0] * amb + m[0] * fill
+      natHemiScratch[1] = z[1] * amb + m[1] * fill
+      natHemiScratch[2] = z[2] * amb + m[2] * fill
+      const naturalExposed = liveExposure * (luminance(directScratch) * directY + luminance(natHemiScratch))
+      starlightAmbientFill(sun[1], airVis, starBrightness, liveExposure, naturalExposed, sunNightSkyFill.value, starAmbScratch)
+      hemi.color.setRGB(
+        natHemiScratch[0] + starAmbScratch[0] + ga.x * glow,
+        natHemiScratch[1] + starAmbScratch[1] + ga.y * glow,
+        natHemiScratch[2] + starAmbScratch[2] + ga.z * glow,
+        THREE.LinearSRGBColorSpace,
+      )
+      skyGround.setRGB(
+        m[0] * amb * 0.5 + starAmbScratch[0] * 0.30,
+        m[1] * amb * 0.5 + starAmbScratch[1] * 0.30,
+        m[2] * amb * 0.5 + starAmbScratch[2] * 0.30,
+        THREE.LinearSRGBColorSpace,
+      )
+    } else {
+      const moonAmb = nightAmbient(starlight, moon, P.sunMoonIntensity.value, celestial ? brightest : 1)
+      hemi.color.setRGB(
+        z[0] * amb + m[0] * fill + MOON_TINT[0] * moonAmb + ga.x * glow, z[1] * amb + m[1] * fill + MOON_TINT[1] * moonAmb + ga.y * glow, z[2] * amb + m[2] * fill + MOON_TINT[2] * moonAmb + ga.z * glow,
+        THREE.LinearSRGBColorSpace,
+      )
+      skyGround.setRGB(m[0] * amb * 0.5, m[1] * amb * 0.5, m[2] * amb * 0.5, THREE.LinearSRGBColorSpace)
+      skyGround.r += skyFill * MOON_TINT[0] * 0.25
+      skyGround.g += skyFill * MOON_TINT[1] * 0.25
+      skyGround.b += skyFill * MOON_TINT[2] * 0.25
+    }
+    // Without air nothing lights a shadow: a floor of starlight, regolith bounce and the light
+    // of a body in the sky keeps it very dark but never black (#510, light.airlessFloor).
+    addAirlessFloor(hemi.color, skyGround, airVis, sun[1], sunColor, moon, starlightOn ? 0 : (celestial ? brightest : 0))
+    // Warm bounce off the ground and the sky reflection strength (src/world/lightRig.ts);
+    // both at their defaults leave this exactly as before.
+    // light.position is unit sunDirection/lightDirection * 500, so its normalized y is direct.
+    applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y)
+    // Written only when the slider moves, so the underwater look can still set its own.
+    if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
+    hemi.intensity = 1
+    horizonColor.setRGB(m[0], m[1], m[2], THREE.LinearSRGBColorSpace)
+    if (terminator) {
+      // The sky light's luminance at three sun heights, by the sums above. Cached while sky
+      // parameters, sun bearing, and ambient sliders are unchanged; otherwise updated one a frame.
+      const tl = terminatorLive
+      const starP = P.sunStarlight.value, moonP = P.sunMoonIntensity.value, fillP = sunNightSkyFill.value
+      const expP = P.skyExposure.value, autoExpP = P.skyAutoExposure.value
+      const ambKeyDirty = !ambientKeysReady || !spSame || termBx !== lastAmbBx || termBz !== lastAmbBz
+        || amb !== lastAmbVal || starP !== lastAmbStar || moonP !== lastAmbMoon || fillP !== lastAmbFill
+        || brightest !== lastAmbBright || airVis !== lastAmbAir || celestial !== lastAmbCel
+        || starlightOn !== lastAmbStarlight || starBrightness !== lastAmbStarBright
+        || expP !== lastAmbExp || autoExpP !== lastAmbAutoExp || airlessFloorChanged()
+      if (ambKeyDirty) {
+        lastAmbBx = termBx; lastAmbBz = termBz; lastAmbVal = amb; lastAmbStar = starP
+        lastAmbMoon = moonP; lastAmbFill = fillP; lastAmbBright = brightest; lastAmbAir = airVis; lastAmbCel = celestial
+        lastAmbStarlight = starlightOn; lastAmbStarBright = starBrightness; lastAmbExp = expP; lastAmbAutoExp = autoExpP
+        for (let n = ambientKeysReady ? 1 : AMBIENT_HEIGHTS.length; n > 0; n--) {
+          const i = ambientKeyTurn++ % AMBIENT_HEIGHTS.length
+          const y = AMBIENT_HEIGHTS[i], c = AMBIENT_COS[i]
+          keySun[0] = termBx * c; keySun[1] = y; keySun[2] = termBz * c
+          horizonColors(keySun, sp, hcKey)
+          const kz = sanitizeRGB(hcKey.zenith, 50), km = sanitizeRGB(hcKey.mean, 50)
+          const keyMoon = moonAmount(y), keyLow = lowSunGrade(y), keyFill = keyLow * LOW_SUN_FILL * amb
+          if (starlightOn) {
+            const kt = sanitizeRGB(hcKey.toward, 50), kShare = keyLow * SUNWARD_ADAPT
+            for (let j = 0; j < 3; j++) keyAvgScratch[j] = (1 - kShare) * (0.5 * kz[j] + 0.5 * hcKey.side[j]) + kShare * kt[j]
+            const keyVac = keyMoon * (1 - airVis) * starP
+            const keyExp = expP * autoExposure(luminance(keyAvgScratch), autoExpP) * (1 + 5 * keyVac)
+            if (keyMoon <= 0) {
+              sanitizeRGB(sunlightColor(keySun, sp, keyDirectScratch), 1)
+              const sk = P.sunIntensity.value
+              keyDirectScratch[0] *= sk; keyDirectScratch[1] *= sk; keyDirectScratch[2] *= sk
+            } else {
+              starlightKeyColor(keyMoon, starBrightness, nightRefExp, fillP, keyDirectScratch)
+            }
+            const kDirY = keyMoon <= 0 ? Math.max(0, y) : NIGHT_SKY_DIR_Y
+            for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill
+            const kNatExp = keyExp * (luminance(keyDirectScratch) * kDirY + luminance(keyRgb))
+            starlightAmbientFill(y, airVis, starBrightness, keyExp, kNatExp, fillP, starAmbScratch)
+            for (let j = 0; j < 3; j++) keyRgb[j] += starAmbScratch[j]
+            cachedAmbientRaw[i] = luminance(keyRgb) + airlessFloorKey(airVis, y, P.sunIntensity.value * sunE(y) / sunE(1), keyMoon, 0)
+          } else {
+            const keyStar = keyMoon * (1 - airVis) * starP + (celestial ? keyMoon * airVis * fillP : 0)
+            const keyAmb = nightAmbient(keyStar, keyMoon, moonP, celestial ? brightest : 1)
+            for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill + MOON_TINT[j] * keyAmb
+            cachedAmbientRaw[i] = luminance(keyRgb) + airlessFloorKey(airVis, y, P.sunIntensity.value * sunE(y) / sunE(1), keyMoon, celestial ? brightest : 0)
+          }
+        }
+        ambientKeysReady = true
+      }
+      tl.ambientKeys[0] = cachedAmbientRaw[0] * skyTerminatorNight.value * (0.25 + 0.75 * smoothstep(0.1, -0.2, sun[1]))
+      for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = cachedAmbientRaw[i]
+      keyRgb[0] = hemi.color.r; keyRgb[1] = hemi.color.g; keyRgb[2] = hemi.color.b
+      tl.camAmbient = luminance(keyRgb)
+    } else ambientKeysReady = false
+    // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
+    cloudSky.params = sp
+    cloudSky.intensity = P.sunIntensity.value
+    syncCloudShadow()
+    for (let i = 0; i < 3; i++) { cloudSky.zenith[i] = z[i]; cloudSky.toward[i] = towardSan[i] }
+    // What lights the land at night lights the cloud tops too (issue 434): the hemisphere light's own
+    // colour and half its ground bounce, as radiance, by the night's share. Nothing by day.
+    const fillNight = cloudSky.nightFill ?? (cloudSky.nightFill = [0, 0, 0])
+    fillNight[0] = night * (hemi.color.r + 0.5 * hemi.groundColor.r) * (1 / Math.PI)
+    fillNight[1] = night * (hemi.color.g + 0.5 * hemi.groundColor.g) * (1 / Math.PI)
+    fillNight[2] = night * (hemi.color.b + 0.5 * hemi.groundColor.b) * (1 / Math.PI)
+    // The flat layer takes the same fill, by the share of the sky's light a night cloud takes (cloudLook.ts).
+    const flatShare = FLAT_CLOUD_FILL * nightAmbientShare(nightClouds.value)
+    ;(sky.cloudNightFill.value as THREE.Vector3).set(fillNight[0] * flatShare, fillNight[1] * flatShare, fillNight[2] * flatShare)
+    cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight
+    // Route Earth-path sunrise transmittance into volumetric cloud lighting when sky.atmoSunPath > 0 (#649).
+    if (planetary && atmo.sunPath > 0) {
+      cloudSky.sunPathTint = atmoSunPathCloudTint(atmo, sun[1], atmoLive.cloudHeight, cachedSunPathCloudTint)
+    } else {
+      cloudSky.sunPathTint = undefined
+    }
+    scene.userData.headlightLevel = daylightToHeadlights(sun[1], sunColor, hemi.color, liveExposure)
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure) * marsStarsByDay
     if (planetary) {
@@ -1664,11 +1732,12 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       }
     }
     // The land's shadow on surfaces follows the light that casts it; nothing is swept while it is off.
-    terrainShade.cast(lightDirection, lightHandover(sun[1]))
+    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]))
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
     if (csm) csm.stabilizeSun = stabilize
-    const horizonFade = Math.max(lowSunShadow.value ? sunShadowFade(sun[1]) : smoothstep(-0.04, 0.02, sun[1]), moon * brightest)
+    const sunFade = lowSunShadow.value ? sunShadowFade(sun[1]) : smoothstep(-0.04, 0.02, sun[1])
+    const horizonFade = starlightOn ? sunFade : Math.max(sunFade, moon * brightest)
     const sf = shadowFloor.value
     if (sf !== lastShadowFloor) { lastShadowFloor = sf; cachedSinShadowFloor = Math.sin(THREE.MathUtils.degToRad(sf * 2)) }
     const grazing = stabilize ? 1 - smoothstep(0, cachedSinShadowFloor, sun[1]) : 0

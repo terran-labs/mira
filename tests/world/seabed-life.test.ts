@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { presetFor, type QualityLevel } from '../../src/core/quality'
@@ -9,6 +10,8 @@ import { KELP_LOD_HOLD, KELP_LOD_REACH, SeabedLife, buildKelpForms, buildSeabedL
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { waterBioPulse, waterKelpGlow, waterNightGlow, waterSeabedLife, waterSunPath } from '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
+import { waterRootedContact, waterShaftContact } from '../../shared/previewParams'
+import { KELP_FOOT_SIDES, KELP_FOOT_TOP, kelpFootVertices } from '../../src/world/terrain/kelpFoot'
 import { setFrondParting } from '../../src/world/terrain/SeabedLife'
 
 afterEach(() => {
@@ -21,6 +24,52 @@ afterEach(() => {
   params.set(waterKelpDetail.def.id, waterKelpDetail.def.default)
   params.set(waterKelpFade.def.id, waterKelpFade.def.default)
   params.set(waterKelpMorph.def.id, waterKelpMorph.def.default)
+  params.set(waterRootedContact.def.id, waterRootedContact.def.default)
+  params.set(waterShaftContact.def.id, waterShaftContact.def.default)
+})
+
+describe('rooted seabed contact (#566)', () => {
+  beforeAll(async () => { await RAPIER.init() })
+
+  it('keeps the generated kelp cone solid with flexible shafts enabled', () => {
+    applyPlanet('swamp', 562949, { nameSeed: 233193579 })
+    snapSeaLevel()
+    params.set(waterRootedContact.def.id, 1)
+    params.set(waterShaftContact.def.id, 1)
+    params.set(waterSeabedLife.def.id, 1)
+    const data = sharedTerrain(562949, currentTerrainSettings())
+    const plants = buildSeabedLifeLayout(data, 0, 1, false, true).kelp
+    const plant = plants.reduce((a, b) => Math.hypot(a.x - 733.4, a.z + 669.2) < Math.hypot(b.x - 733.4, b.z + 669.2) ? a : b)
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const life = new SeabedLife(new THREE.Scene(), new HeightSampler(data), undefined, world)
+    try {
+      life.syncColliders(plant.x, plant.z)
+      let foot: RAPIER.Collider | undefined
+      world.forEachCollider(collider => {
+        const p = collider.translation()
+        if (Math.hypot(p.x - plant.x, p.y - plant.y, p.z - plant.z) < 0.01) foot = collider
+      })
+      expect(foot?.parent()).toBeNull()
+      expect(foot?.shapeType()).toBe(RAPIER.ShapeType.TriMesh)
+      const points = kelpFootVertices(plant.height, plant.girth, plant.yaw)
+      const high = { x: plant.x, y: plant.y + KELP_FOOT_TOP * plant.height, z: plant.z }
+      const row = 2 * KELP_FOOT_SIDES * 3
+      const vertex = { x: plant.x + points[row], y: plant.y + points[row + 1], z: plant.z + points[row + 2] }
+      expect(foot?.projectPoint(vertex, false)?.point).toMatchObject({
+        x: expect.closeTo(vertex.x, 3), y: expect.closeTo(vertex.y, 3), z: expect.closeTo(vertex.z, 3),
+      })
+      const shaftOnly = { ...high, y: high.y + 0.2 }
+      expect(foot?.projectPoint(shaftOnly, false)?.isInside).toBe(false)
+      const nearMiss = { ...vertex, x: plant.x + points[row] * 1.1, z: plant.z + points[row + 2] * 1.1 }
+      expect(foot?.projectPoint(nearMiss, false)?.isInside).toBe(false)
+      const sideRay = new RAPIER.Ray(nearMiss, { x: -points[row], y: 0, z: -points[row + 2] })
+      expect(foot?.castRay(sideRay, 1, false)).toBeCloseTo(0.1, 3)
+    } finally {
+      life.dispose()
+      world.free()
+    }
+  })
+
 })
 
 describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)', () => {

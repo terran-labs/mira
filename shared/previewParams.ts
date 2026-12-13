@@ -509,6 +509,11 @@ export const thermalVents = defineParam<number>({
   default: 1, min: 0, max: 1, step: 1,
 })
 
+export const waterChimneyContact = defineParam<number>({
+  id: 'water.chimneyContact', label: 'Solid mineral chimney walls', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 /**
  * Beads of water on the camera lens after it comes up out of the sea. Off, in production and in the beta
  * (the owner, 8 December 2026, issue 457: "I don't like these water drops on the camera lens. Turn them
@@ -582,6 +587,11 @@ export const sceneryStemStrength = defineParam<number>({
 export const waterShaftContact = defineParam<number>({
   id: 'water.shaftContact', label: 'Sea plants: flexible shafts (preview)', group: 'Water', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
+})
+/** Solid kelp holdfasts with flexible growth above them (#566). */
+export const waterRootedContact = defineParam<number>({
+  id: 'water.rootedContact', label: 'Sea kelp: solid cone bases (preview)', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 /**
  * Sea plants that remember (issue 465, owner 8 December 2026: "I just want to be able to make the vegetation
@@ -946,6 +956,21 @@ export const skyDuskSkyLift = defineParam<number>({
   // still read as starless night (12 December 2026 frames, #654).
   id: 'sky.duskSkyLift', label: 'Sky: dusk and dawn brightness away from the sun', group: 'Sky', scope: 'client',
   default: 0, betaDefault: 4, min: 0, max: 10, step: 0.1,
+})
+/**
+ * Issue 659 (owner direction locked 12 December 2026): uniform starlight at night with a smooth,
+ * monotonic dusk and dawn handover. 0 (production default) keeps the shipped variable moonlight
+ * and twilight handover unchanged. 1 (beta default) replaces moon-count variance with steady
+ * shadowless starlight from a gentle fixed key plus smooth twilight-to-starlight hemisphere fill.
+ */
+export const skyStarlightNight = defineParam<number>({
+  id: 'sky.starlightNight', label: 'Uniform starlight night and smooth twilight (preview)', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** Live starlight night ground brightness multiplier when sky.starlightNight is on (#659). */
+export const skyStarlightBrightness = defineParam<number>({
+  id: 'sky.starlightBrightness', label: 'Starlight night brightness', group: 'Sky', scope: 'client',
+  default: 1, min: 0.2, max: 3, step: 0.05,
 })
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({
