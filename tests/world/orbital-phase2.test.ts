@@ -17,7 +17,7 @@ import {
 import { dayFloor } from '../../src/world/sky/dayParams'
 import { effectiveDayLength, planetDayLength } from '../../src/world/sky/dayCycle'
 import {
-  MAX_CELESTIAL_BODIES, MOONLET_RADIUS, NEIGHBOUR_RADIUS, NEIGHBOUR_WORLDS_MOST, celestialScale, celestialSystem, moonletCount, projectCelestials,
+  MAX_CELESTIAL_BODIES, MOONLET_RADIUS, NEIGHBOUR_RADIUS, NEIGHBOUR_WORLDS_MOST, celestialScale, celestialSystem, moonletCount, projectCelestials, surfaceSky,
 } from '../../src/world/sky/ephemeris'
 
 const bodies = PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] }))
@@ -122,9 +122,11 @@ describe('moons and neighbour planets', () => {
     const phases = track.map(b => b.phase)
     // New to full within a few months of watching: it is not parked.
     expect(Math.max(...phases) - Math.min(...phases)).toBeGreaterThan(0.6)
-    // And smoothly: a tenth of a day never swings it far.
-    const a = projectCelestials(system, 'desert', 1000, 12, 10, 0).find(b => b.kind === 'moonlet')!
-    const b = projectCelestials(system, 'desert', 1000 + day * 0.1, 12, 10, 0).find(b => b.kind === 'moonlet')!
+    // And smoothly on the surface: a tenth of a planetary day never swings the moonlet far across the sky.
+    const sunA: [number, number, number] = [0, 0, 0]
+    const sunB: [number, number, number] = [0, 0, 0]
+    const a = surfaceSky('desert', 1000, 12, 10, 0, sunA).find(b => b.kind === 'moonlet')!
+    const b = surfaceSky('desert', 1000 + day * 0.1, 12, 10, 0, sunB).find(b => b.kind === 'moonlet')!
     expect(Math.acos(Math.min(1, dot(a.direction, b.direction)))).toBeLessThan(0.5)
   })
 })
@@ -139,21 +141,21 @@ describe('the lobby\'s rotation and orbits', () => {
     return 2 * Math.PI / Math.abs(d)
   }
 
-  it('keeps the owner\'s four minute floor under every automatic day', () => {
-    expect(dayFloor.def.default).toBe(240)
-    expect(dayFloor.def.min).toBe(240)
+  it('keeps the owner\'s twelve minute floor (#669) under every automatic day', () => {
+    expect(dayFloor.def.default).toBe(720)
+    expect(dayFloor.def.min).toBe(720)
     for (const id of ids) {
-      expect(planetDayLength(id), id).toBeGreaterThanOrEqual(240)
-      // A saved world left on the automatic day is on the same floor: its orbit alone once gave 165 s.
-      expect(effectiveDayLength(-1, id), id).toBeGreaterThanOrEqual(240)
+      expect(planetDayLength(id), id).toBeGreaterThanOrEqual(dayFloor.def.default)
+      // A saved world left on the automatic day is on the same floor: its orbit alone once gave 495 s.
+      expect(effectiveDayLength(-1, id), id).toBeGreaterThanOrEqual(dayFloor.def.default)
     }
   })
 
-  it('turns every planet fast enough to watch and no faster than a turn in four minutes', () => {
+  it('turns every planet at one third the old pace and no faster than a turn in twelve minutes (#669)', () => {
     for (const id of ids) {
       const degreesASecond = 360 / planetDayLength(id)
-      expect(degreesASecond, id).toBeGreaterThanOrEqual(0.5)
-      expect(degreesASecond, id).toBeLessThanOrEqual(1.5)
+      expect(degreesASecond, id).toBeGreaterThanOrEqual(0.15)
+      expect(degreesASecond, id).toBeLessThanOrEqual(360 / dayFloor.def.default)
     }
   })
 

@@ -12,11 +12,11 @@ import { params } from '../../../shared/params'
 import { ORBIT_DEFAULT, effectiveDayLength, planetDayLength } from '../../world/sky/dayCycle'
 import { currentPlanet } from '../../world/planets'
 
-export const DAY_SLIDER_MIN = 20, DAY_SLIDER_MAX = 3600
+export const DAY_SLIDER_MIN = 20, DAY_SLIDER_MAX = 10800
 /** The share of the track before the log scale starts: "stopped". */
 const STOP_BAND = 0.05
 /** Tidy places the slider settles on, in seconds. The planet's own day is added to them. */
-export const DAY_STOPS: readonly number[] = [20, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 420, 480, 540, 600, 720, 900, 1200, 1800, 2700, 3600]
+export const DAY_STOPS: readonly number[] = [20, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 420, 480, 540, 600, 720, 900, 1200, 1500, 1800, 2700, 3600, 5400, 7200, 10800]
 
 const INV_DAY_MIN = 1 / DAY_SLIDER_MIN
 const INV_LOG_SPAN = 1 / Math.log(DAY_SLIDER_MAX / DAY_SLIDER_MIN)

@@ -8,10 +8,10 @@ import { wrapHour } from './skyMath'
 
 /** `sun.dayLength` value meaning "follow the planet's orbit". */
 export const ORBIT_DEFAULT = -1
-/** Full days at the innermost and outermost orbits of the system, in seconds. */
-export const DAY_INNERMOST = 165, DAY_OUTERMOST = 540
+/** Full days at the innermost and outermost orbits of the system, in seconds (3x slower, #669). */
+export const DAY_INNERMOST = 495, DAY_OUTERMOST = 1620
 /** Safety clamp for nonsense input only: no world in the system comes near it. */
-export const ORBIT_DAY_MIN = 60, ORBIT_DAY_MAX = 3600
+export const ORBIT_DAY_MIN = 60, ORBIT_DAY_MAX = 10800
 const DAY_RATIO_LN = Math.log(DAY_OUTERMOST / DAY_INNERMOST)
 const INV_24 = 1 / 24
 const INV_REF_DENSITY = 1 / 2.7

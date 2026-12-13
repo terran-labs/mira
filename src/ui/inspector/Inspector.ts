@@ -1128,7 +1128,7 @@ export class Inspector {
       }
     } else if (def.id === sunDayLength.def.id) {
       // Seconds stored, minutes shown, a log slider and the orbit default: its own control.
-      def = { ...def, label: 'Day length', limitsText: '20 s to 60 min on the slider, or stopped · default: the orbit' }
+      def = { ...def, label: 'Day length', limitsText: '20 s to 3 h on the slider, or stopped · default: the orbit' }
       const day = fillDayLengthRow(row, def.id); sync = () => day()
       format = value => Number(value) < 0 ? 'the orbit' : showDay(Number(value))
       track = row.querySelector<HTMLInputElement>('input[type=range]'); notch = value => dayToPosition(effectiveDayLength(Number(value)))
