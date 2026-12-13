@@ -420,7 +420,7 @@ export class MiraBuggy extends Vehicle {
   /** The front-most tip of the cage: the bumper winch (issue 452). */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.28, -1.96) }
   override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.30, 1.96) }
-  readonly kind: 'buggy' | 'buggy-syn3h' | 'cyber'
+  readonly kind: 'buggy' | 'buggy-syn3h'
   /** The lower hull, below the roof (HULL_CUT). */
   readonly hull: RAPIER.Collider
   /** The hull above HULL_CUT: roof, cage and upper body. */
@@ -550,7 +550,7 @@ export class MiraBuggy extends Vehicle {
     terrain: Terrain,
     position: THREE.Vector3,
     heading = 0,
-    kind: 'buggy' | 'buggy-syn3h' | 'cyber' = 'buggy',
+    kind: 'buggy' | 'buggy-syn3h' = 'buggy',
     skinFactory?: SkinFactory,
     spec?: { wheels?: readonly WheelSpec[]; chassis?: ChassisSpec },
   ) {

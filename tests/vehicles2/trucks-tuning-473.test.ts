@@ -60,7 +60,7 @@ function slipDegOf(v: { x: number; z: number }, q: { x: number; y: number; z: nu
 }
 
 async function runDrift(
-  build: (bed: Awaited<ReturnType<typeof makeBed>>) => MiraBuggy | Omega | Hovercraft,
+  build: (bed: Awaited<ReturnType<typeof makeBed>>) => MiraBuggy | Cyber | Omega | Hovercraft,
   cruiseSpeed: number,
   holdSec: number,
 ) {
