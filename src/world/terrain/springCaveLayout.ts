@@ -196,13 +196,16 @@ export const springCavesPass: TerrainPass = {
       const s1x = p0.x + sideX, s1z = p0.z + sideZ
       const s2x = p0.x - sideX, s2z = p0.z - sideZ
       const roads = data.roads
-      const pointClearOfRoads = (qx: number, qz: number, pad: number): boolean => {
+      const minRoadDist = (qx: number, qz: number): number => {
+        let best = Infinity
         for (let rdi = 0; rdi < roads.length; rdi++) {
           const road = roads[rdi]
-          if (distanceToPolyline(road.points, road.closed, qx, qz) < pad) return false
+          const d = distanceToPolyline(road.points, road.closed, qx, qz)
+          if (d < best) best = d
         }
-        return true
+        return best
       }
+      const pointClearOfRoads = (qx: number, qz: number, pad: number): boolean => minRoadDist(qx, qz) >= pad
       const mouthBackX = p0.x - dirX * 11
       const mouthBackZ = p0.z - dirZ * 11
       if (
@@ -225,7 +228,14 @@ export const springCavesPass: TerrainPass = {
         poolZ = p0.z - dirZ * poolCenterBack
       }
       const depthBack = poolCenterBack + chamberRadius
-      const poolRadius = Math.max(MIN_SPRING_CAVE_POOL_RADIUS, Math.min(chamberRadius * 0.72, 6.2 + next() * 1.6))
+      // Extend the interior pool into the solid chamber rock wall (+0.8 m inside >= 3 m wall
+      // thickness) so every submerged chamber floor point has matching drawn water and liquid
+      // query (#629), while staying behind the cave mouth and clear of the road carriageway.
+      const roadPoolMargin = ROAD_FLAT_HALF + 2.0
+      const poolRadius = Math.max(
+        MIN_SPRING_CAVE_POOL_RADIUS,
+        Math.min(chamberRadius + 0.8, poolCenterBack - 0.5, minRoadDist(poolX, poolZ) - roadPoolMargin),
+      )
 
       let nearCave = false
       for (let ci = 0; ci < caves.length; ci++) {
