@@ -463,10 +463,11 @@ export class SpringCaves implements System {
       const glow = caveGlowAttr.mul(this.lavaGlow).toVar()
       const mag = glow.abs().toVar()
       // Outer cave hoods have caveGlow == 0; positive glow is lava magma, negative is bioluminescent water spring (#519).
-      If(mag.greaterThan(0.001), () => {
+      // Distance-fade with vCaveFade.x (1 within 150 m, 0 past 280 m) so distant caves never read as night-sky discs (#615).
+      If(mag.greaterThan(0.001).and(vCaveFade.x.greaterThan(0.001)), () => {
         const pulse = sin(this.clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
         const tint = select(glow.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
-        out.assign(tint.mul(mag).mul(pulse))
+        out.assign(tint.mul(mag).mul(pulse).mul(vCaveFade.x))
       })
       return out
     })()

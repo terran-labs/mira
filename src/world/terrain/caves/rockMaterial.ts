@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, diffuseColor, float, Fn, If, max, mix, normalGeometry, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, diffuseColor, float, Fn, If, max, mix, normalGeometry, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { stoneLook } from '../BenthicReef'
@@ -139,10 +139,16 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const g = glow.mul(lavaGlow).toVar()
     const mag = g.abs().toVar()
     If(mag.greaterThan(0.001), () => {
-      // Positive glow: warm magma cavern bounce; negative glow: cool bioluminescent water spring bounce (#519).
-      const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
-      const tint = select(g.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
-      out.assign(tint.mul(mag).mul(pulse))
+      // Fade interior bioluminescent/magma bounce past 120..260 m so distant mountain caves never
+      // read as a bright floating disc across a dark valley at night (#615).
+      const dCam = p.sub(cameraPosition)
+      const distFade = float(1).sub(smoothstep(120 * 120, 260 * 260, dCam.dot(dCam))).toVar()
+      If(distFade.greaterThan(0.001), () => {
+        // Positive glow: warm magma cavern bounce; negative glow: cool bioluminescent water spring bounce (#519).
+        const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
+        const tint = select(g.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
+        out.assign(tint.mul(mag).mul(pulse).mul(distFade))
+      })
     })
     // Sunlight bounced in through a cavern's mouth (#602). The sunlit ground in front of the mouth
     // and the first metres of rock throw light deeper in. Its size is a multiple (light.caveBounce)

@@ -87,7 +87,8 @@ describe('cave noise', () => {
         caverns = fnv(caverns, v.rock.positions); caverns = fnv(caverns, v.rock.normals); caverns = fnv(caverns, v.rock.indices, false)
       }
     }
-    expect(hoods.toString(16)).toBe('ec6a4045')
+    // Updated from ec6a4045 after #615 filtered out volcanic 1's 66 m floating sheer-cliff cave.
+    expect(hoods.toString(16)).toBe('d054712a')
     expect(caverns.toString(16)).toBe('75b77538')
   })
 })
