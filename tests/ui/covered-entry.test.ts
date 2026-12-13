@@ -1020,3 +1020,80 @@ it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto
   expect(preEvents).toContain('post:1:f')
   expect(preEvents).not.toContain('post:0:f')
 })
+
+it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path with one ready() barrier (#151)', async () => {
+  vi.useFakeTimers()
+  const events: string[] = []
+  const scene = new Scene()
+  const nearMesh = new Mesh()
+  const farMesh = new Mesh()
+  scene.add(nearMesh, farMesh)
+  const backend = {
+    parallel: {},
+    createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+      promises?.push(Promise.resolve())
+    },
+    draw: vi.fn(),
+  }
+  const postChain = {
+    render: vi.fn(() => {
+      backend.createRenderPipeline({ object: nearMesh, scene, pipeline: {}, geometry: nearMesh.geometry }, null)
+    }),
+    coveredVariantKey: (preset: { level: number; shed?: boolean }) =>
+      preset.level === 0 ? 'off' : `${preset.level}:${preset.shed ? 's' : 'f'}`,
+    warmCovered: async (warm: CoveredWarm, preset: { level: number; shed?: boolean }) => {
+      events.push(`post:${preset.level}:${preset.shed ? 's' : 'f'}`)
+      await warm.yieldFrame('Preparing post effects')
+      warm.draw()
+    },
+  }
+  const fleetSystem = {
+    warmInLobby: true,
+    async warmEntryFleet(warm: CoveredWarm) {
+      events.push('nearFleet')
+      warm.stage?.({ key: 'near:1', owner: nearMesh, expose: draw => draw('buggy', nearMesh, 'near:1') })
+    },
+    async warmCovered(warm: CoveredWarm) {
+      events.push('farFleet')
+      warm.stage?.({ key: 'far:1', owner: farMesh, expose: draw => draw('buggy', farMesh, 'far:1') })
+    },
+  }
+  const cpuSystem = {
+    async warmCpuDuringBatch() {
+      events.push('cpuWarm')
+    },
+  }
+  const labels: string[] = []
+  const game = Object.assign(Object.create(Game.prototype), {
+    systems: [fleetSystem, cpuSystem],
+    scene,
+    backend: 'webgl',
+    postChain,
+    confirmedVehicleLooks: () => new Set<string>(),
+    drawVehicleLook: vi.fn(() => true),
+    quality: {
+      governor: { level: 2, auto: true, levelPinned: false },
+      renderPreset: (level: number, _base?: boolean, shed?: boolean) => ({ level, shed: !!shed, value: () => 2 }),
+      markVehicleShadingWarmed: vi.fn(),
+    },
+    renderer: {
+      render: vi.fn(),
+      _nodes: { nodeFrame: { frameId: 0 } },
+      backend,
+    },
+  })
+  const run = game.precompile((label: string) => { labels.push(label) })
+  await vi.runAllTimersAsync()
+  await run
+
+  // Exactly ONE Compiling graphics pipelines barrier (single unified batch instead of 2 or 5 serial barriers).
+  expect(labels.filter(l => l === 'Compiling graphics pipelines')).toHaveLength(1)
+  // Both shed and lower relief post targets pre-dispatched before nearFleet; farFleet discovered before cpuWarm/ready().
+  const idxNear = events.indexOf('nearFleet')
+  const idxFar = events.indexOf('farFleet')
+  const idxCpu = events.indexOf('cpuWarm')
+  expect(events.slice(0, idxNear)).toContain('post:2:s')
+  expect(events.slice(0, idxNear)).toContain('post:1:f')
+  expect(idxFar).toBeGreaterThan(idxNear)
+  expect(idxCpu).toBeGreaterThan(idxFar)
+})

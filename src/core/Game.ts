@@ -1893,9 +1893,10 @@ export class Game {
     // A cold autoplay can arrive before there has been a live scene target. One
     // normal covered draw establishes the production graph. The priority draws
     // above already did that if the world has mist or the player has submarine fittings.
-    // On WebGPU, warmCurrentWorld() runs first and establishes the production graph directly,
+    // With an async CoveredPipelines batch (WebGPU or WebGL 2 KHR_parallel_shader_compile),
+    // the unified discovery pass runs draw(undefined, 'settled') directly before fleet staging,
     // so skip the redundant settled draw before discovery.
-    const establish = !drewPriority && fleet.length > 0 && !!this.postChain?.drawCoveredVehicle && !(batch && this.backend === 'webgpu')
+    const establish = !drewPriority && fleet.length > 0 && !!this.postChain?.drawCoveredVehicle && !batch
     if (establish) draw(undefined, 'settled')
     phaseAt = markPhase('priority', phaseAt)
     const wait = <T>(work: Promise<T>) => new Promise<T>((resolve, reject) => {
@@ -1995,11 +1996,11 @@ export class Game {
         }
       }
     }
-    // Longest-Job-First WebGPU async discovery: dispatch the heaviest world pipelines (terrain,
-    // water, reefs, caves) at t = 0, then near fleet (Jet/Hovercraft/Tank/Omega + bot reserves),
-    // then alternate relief PostChain targets ahead of distant bot LOD poses so Dawn compiles all
-    // critical-path stragglers in parallel while smaller shaders build on the main thread (#151).
-    if (batch && this.backend === 'webgpu') {
+    // Longest-Job-First async discovery (WebGPU createRenderPipelineAsync + WebGL 2
+    // KHR_parallel_shader_compile): dispatch relief PostChain quads and primary visible world
+    // (terrain, water, sky, visible reefs, player Buggy) at t = 0, then near fleet, hidden world FX,
+    // alternates, and distant fleet poses behind ONE batch.ready() barrier (#151).
+    if (batch) {
       discover = true
       this.prefetchEntryFleet()
       const worldStart = performance.now()
@@ -2096,48 +2097,7 @@ export class Game {
       phaseAt = markPhase('world', phaseAt)
       if (batch.needsConfirmation) await warmAlternates()
       phaseAt = markPhase('alternates', phaseAt)
-    } else if (batch && deviceClassSync() === 'desktop') {
-      const nearStaged = await stageFleet(true, batch)
-      phaseAt = markPhase('fleetNear', phaseAt)
-      beginScenery?.()
-      discover = true
-      await warmCurrentWorld()
-      progress?.('Compiling graphics pipelines')
-      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
-      if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
-      check()
-      const startup = this.startupWarm
-      if (startup) await wait(startup)
-      discover = false
-      if (drewPriority) drawPriority()
-      if (nearStaged && !await nearStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
-      if (batch.needsConfirmation) await warmCurrentWorld()
-      phaseAt = markPhase('world', phaseAt)
-      // Stage 2: overlap distant fleet poses and alternate relief targets into one async batch.
-      batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
-      const farStaged = await stageFleet(false, batch)
-      phaseAt = markPhase('fleetFar', phaseAt)
-      discover = !!batch
-      await warmAlternates()
-      if (batch) {
-        progress?.('Compiling graphics pipelines')
-        if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
-        check()
-        discover = false
-        if (farStaged && !await farStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
-        if (batch.needsConfirmation) await warmAlternates()
-      }
-      phaseAt = markPhase('alternates', phaseAt)
     } else {
-      if ((drewPriority || establish) && batch && discover) {
-        if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
-        check()
-        if (drewPriority) {
-          discover = false
-          try { drawPriority() }
-          finally { discover = true }
-        }
-      }
       await warmFleet(true)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
@@ -2145,7 +2105,6 @@ export class Game {
       phaseAt = markPhase('world', phaseAt)
       await warmFleet(false)
       phaseAt = markPhase('fleetFar', phaseAt)
-      if (batch) batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
       await runSweep(warmAlternates)
       phaseAt = markPhase('alternates', phaseAt)
     }
