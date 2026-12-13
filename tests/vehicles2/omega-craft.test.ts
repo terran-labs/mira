@@ -155,8 +155,9 @@ describe('the Omega', () => {
     expect(paint.color.b).toBeGreaterThan(paint.color.r * 2); expect(paint.roughness).toBeGreaterThan(0.6)
     const custom = new OmegaBody({ paint: 0x882211 })
     expect(surfaces(custom.object).get('paint')!.color.getHex()).toBe(0x882211)
-    // Dark trim, steel skid plates, tyres, lamps front and rear: all there.
-    for (const name of ['trim', 'steel', 'tyre', 'lamp', 'tail', 'seat', 'glass', 'hook']) expect(surfaces(omega.object).has(name), name).toBe(true)
+    // Dark trim, steel skid plates, tailgate spare (lod-tyre on merged body), lamps front and rear: all there.
+    for (const name of ['trim', 'steel', 'lod-tyre', 'lamp', 'tail', 'seat', 'glass', 'hook']) expect(surfaces(omega.object).has(name), name).toBe(true)
+    expect(roleOf(omega.glbMaterial('tyre')!)).toBe('tyre')
     omega.dispose(); custom.dispose()
   })
 
