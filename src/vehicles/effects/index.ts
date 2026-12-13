@@ -42,6 +42,13 @@ import {hoverPadRange} from '../Hovercraft'
 import {defineParam} from '../../../shared/params'
 
 /**
+ * The local vehicle in ride view below half visibility (rideVisibility.ts sets userData.rideSolid):
+ * its body is fading to an outline, so fittings drawn by this lane on it are left out (issue 653).
+ * Light it throws (beams, pools on the ground) and effects in the world stay.
+ */
+const rideFaded=(o:T.Object3D)=>typeof o.userData.rideSolid==='number'&&o.userData.rideSolid<.5
+
+/**
  * Wingtip trails (the jet in flight, the buggy with its wings open). Each tip lays a ribbon:
  * a new quad every TRAIL_INTERVAL seconds, the newest one stretched to the tip every frame so
  * the head glides. A trail eases in when it starts and each newly laid stretch is born faint,
@@ -841,6 +848,8 @@ class VehicleEffects {
   writeHeadlamps(batch:HeadlampBatch,night:number,switched:boolean){
     const o=this.vehicle.object
     if(!this.mounts||!o.visible||o.userData.materializing===true)return
+    // In ride view below half visibility the body is going or gone: its lamp units go with it (issue 653).
+    if(rideFaded(o))return
     this.root.updateWorldMatrix(true,false)
     const pose=lampPoseFor(this.vehicle.kind),m=this.root.matrixWorld.elements
     // The lamps' height: the vehicle's origin moved to the beam origin's height and reach.
@@ -851,7 +860,7 @@ class VehicleEffects {
     batch.write(this.root.matrixWorld,this.mounts,lampAxis(pose,coneAxis),lit,this.size)
   }
   writeLamps(batch:T.InstancedMesh,index:number,night=headlightLevel(this.world.game.scene),bright=headlightBrightness.value):number {
-    if(this.vehicle.object.userData.ownLamps===true)return index
+    if(this.vehicle.object.userData.ownLamps===true||rideFaded(this.vehicle.object))return index
     this.tailMaterial.color.setRGB(this.lastTailBraking ? 5 : 2 * night, 0, 0)
     this.headMaterial.color.setRGB(2.447059,2.858824,3).multiplyScalar((this.coneFade.value??night) * bright)
     this.root.updateWorldMatrix(true,true)
