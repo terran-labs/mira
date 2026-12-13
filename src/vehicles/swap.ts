@@ -8,7 +8,7 @@ import { prefetchAlternateTreadModules, warmAlternateTreads } from './treadWarm'
 import type { Terrain } from '../world/Terrain'
 import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
-import { canonicalVehicleKind, createVehicle, isVehicleAvailable, type VehicleKind } from './index'
+import { canonicalVehicleKind, createVehicle, isVehicleAvailable, isVehicleSelectable, type VehicleKind } from './index'
 import { resolveVehicleConfig } from './configs'
 import { CYBER_CONFIG, LEVIATHAN_REST_HEIGHT } from './cyber/params'
 import { OMEGA } from './omega/omegaBody'
@@ -171,8 +171,9 @@ export function createVehicleSwapper(
   const cache = new Map<string, Vehicle>([[cacheKey(slot.current.kind, slot.current.config), slot.current]])
   let detach = attachEffects(slot.current)
   let disposed = false
-  // Read when the swapper is made, after the channel's defaults: a preview kind is warmed only where it is offered.
-  const kinds = (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const).filter(isVehicleAvailable)
+  // Read live from isVehicleSelectable so non-admin cold entry skips admin-only trucks (Cyber, Rey)
+  // while authenticated creator sessions still warm them and remote admin craft render via isVehicleAvailable (#151).
+  const entryWarmKinds = () => (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const).filter(isVehicleSelectable)
   const warmStats = { pending: true, current: null as string | null, get active() { return slot.current } }
   game.scene.userData.playerVehicleCache = warmStats
   let warming: Promise<void> | null = null
@@ -183,6 +184,7 @@ export function createVehicleSwapper(
     // if non-zero). Alternate in-game configs (Baja/Behemoth/Leviathan) reuse config 0's exact
     // GPU shaders and materials, so skipping their 3 MB of extra GLBs during covered entry avoids
     // multi-second mobile boot stalls with zero shader hitch on swap.
+    const kinds = entryWarmKinds()
     const activeKind = canonicalVehicleKind(slot.current.kind)
     const order = activeKind === 'hovercraft' && kinds.includes('hovercraft')
       ? ['hovercraft' as const, ...kinds.filter(kind => kind !== 'hovercraft')]
@@ -374,7 +376,8 @@ export function createVehicleSwapper(
     },
     prefetchEntryFleet() {
       if (disposed) return
-      // Start GLB downloads for cyber and omega config 0 and alternate tread modules in parallel with entry prep.
+      const kinds = entryWarmKinds()
+      // Start GLB downloads for selectable preview trucks (config 0) and alternate tread modules in parallel with entry prep.
       for (const kind of ['cyber', 'omega'] as const) {
         if (kinds.includes(kind) && !cache.has(cacheKey(kind, 0))) ensureParkedVehicle(kind, 0)
       }
@@ -383,7 +386,7 @@ export function createVehicleSwapper(
     async warmCpuDuringBatch(yieldFrame) {
       if (disposed || treadsWarmed) return
       // The alternate builds' tyre contact points (pure CPU ConvexHull, issue 592), overlapped with async shader compilation.
-      await warmAlternateTreads(kinds, async label => {
+      await warmAlternateTreads(entryWarmKinds(), async label => {
         if (disposed) return
         await yieldFrame(label)
       })
