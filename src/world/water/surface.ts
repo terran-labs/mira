@@ -61,7 +61,9 @@ import { airTo, applyAir } from '../weather/atmosphere'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
 import { enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
+import { resolvedQualityProfile } from '../../core/quality'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
+import { createMobileSeaSurface } from './mobileSea'
 
 /** A float node that sums are folded into. TSL's operator typings do not narrow through a loop. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -79,7 +81,7 @@ const invHermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, in
 export type WaterMode = 'sea' | 'still' | 'river'
 
 export interface WaterSurface {
-  material: THREE.MeshStandardNodeMaterial
+  material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial
   /** The planet's water colours (palettes.ts seaShallow and seaDeep), so the sea matches the lobby globe. */
   setColours(shallow: number, deep: number): void
   /** Per frame: sea level and, for the sea, the current wave phases. */
@@ -410,7 +412,7 @@ export function configureWaterFog(material: THREE.NodeMaterial): void {
   }
 }
 
-export function configureWaterBlending(material: THREE.MeshStandardNodeMaterial): void {
+export function configureWaterBlending(material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial): void {
   material.transparent = true
   material.depthWrite = false
   // These surfaces are single sheets; drawing both faces twice darkens the water needlessly.
@@ -692,6 +694,13 @@ fn waterRoughnessF16(
 `)
 
 export function createWaterSurface(mode: WaterMode): WaterSurface {
+  if (mode === 'sea' && resolvedQualityProfile() === 'mobile') {
+    return createMobileSeaSurface({
+      hermite, invHermite, waterPath, callWaterOpacity, waterNoise3DFn,
+      callChopSlot, swellSlotF16, waterUndersideF16, waterBodyLiftedF16,
+      chopLostBase, configureWaterBlending, filteredRoughness,
+    })
+  }
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once
   // per pass; in the default per-object group every water mesh re-uploaded its own copy of the

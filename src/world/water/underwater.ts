@@ -24,7 +24,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, cameraWorldMatrix, exp, float, inverseSqrt, max, mix, output, positionView, positionWorld,
+  Fn, If, cameraPosition, cameraWorldMatrix, exp, faceDirection, float, inverseSqrt, max, min, mix, output, positionView, positionWorld,
   fract, renderGroup, screenCoordinate, select, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -45,6 +45,7 @@ import { underwaterShafts } from './shafts'
 import { waterSceneCopy } from './refraction'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { fogLayersOf, type FogLayerValues } from '../weather/fog'
+import { horizonTerrainUniform, veilGrazingNode } from '../weather/horizonBlend'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { resetWaterSight, waterSight } from './sight'
 import { CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
@@ -556,6 +557,18 @@ export class Underwater {
           ? exp(dist.mul(fx.density).add(dist.mul(fx.uniformDensity).mul(dist.mul(fx.uniformDensity))).negate())
           : float(1)
         const uwKeep = exp(dist.mul(extinction).negate()).toVar()
+        if (waterSurfaceMaterials.has(mat)) {
+          // Mobile water:sea tier: lean distance haze + grazing horizon melt above water,
+          // and Beer-Lambert underwater extinction from below, skipping caustics/shafts/Mire/lava (#445).
+          const drop = max(cameraPosition.y.sub(positionWorld.y), float(0))
+          const horizonShare = veilGrazingNode(drop, dist)
+          const dEff = max(dist.sub(horizonTerrainUniform.x), float(0))
+          const veil = min(float(1).sub(exp(dEff.mul(horizonTerrainUniform.y).negate())), horizonTerrainUniform.z).mul(horizonShare)
+          const seaAirKeep = airKeep.mul(float(1).sub(veil))
+          const keep = select(faceDirection.greaterThan(0), mix(seaAirKeep, uwKeep, blend), uwKeep) as N
+          const fogCol = (fx ? select(faceDirection.greaterThan(0), mix(fx.color, tint.rgb, blend), tint.rgb) : tint.rgb) as N
+          return vec4(mix(fogCol, output.rgb, keep), output.a)
+        }
         if (includeLava && lavaSurfaceMaterials.has(mat)) {
           // Lava surface underside converges to the exact same molten furnace far colour as
           // submerged terrain and sky (#655), while above-lava views stay on the lightweight FX path.
