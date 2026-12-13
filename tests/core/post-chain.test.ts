@@ -10,6 +10,9 @@ import { FOCUS_BILINEAR_OFFSET, FOCUS_FULL, PostChain as LivePostChain, postDisp
 import { addFroxelLamp, beginFroxelLamps, froxelLampsActive } from '../../src/fx/post/froxelLamps'
 import * as P from '../../src/fx/post/params'
 import { drawFrame, type PostChain } from '../../src/core/renderOptions'
+import type { Game } from '../../src/core/Game'
+import type { Terrain } from '../../src/world/Terrain'
+import { Underwater } from '../../src/world/water/underwater'
 
 describe('post chain hook', () => {
   it('encodes AgX output for an sRGB display even when the post pipeline builds with linear output', () => {
@@ -435,6 +438,109 @@ describe('covered post graphs', () => {
       expect(chain.needsLiveBuild()).toBe(true)
     } finally {
       P.postClouds.value = prevClouds
+      P.postOn.value = prevOn
+      chain.dispose()
+      pipelineDraw.mockRestore()
+    }
+  })
+
+  it('keeps underwater focus off in air and lava, obeys the post budget and off control, and crosses the water surface with no graph rebuild', () => {
+    const pipelineDraw = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const renderer = {
+      toneMapping: THREE.ACESFilmicToneMapping,
+      outputColorSpace: THREE.SRGBColorSpace,
+      toneMappingExposure: 1,
+      getDrawingBufferSize: (size: THREE.Vector2) => size.set(640, 360),
+    } as unknown as THREE.WebGPURenderer
+    const prevFocus = P.postUnderwaterFocus.value, prevOn = P.postOn.value
+    let budget = 1
+    let liquidKind: 'water' | 'lava' | null = 'water'
+    const underwater = new Underwater(
+      { scene, camera } as unknown as Game,
+      { liquidKindAt: () => liquidKind, liquidHeightAt: () => 0 } as unknown as Terrain,
+    )
+    const chain = new LivePostChain({
+      quality: { postTier: 'full', get postBudget() { return budget }, getQualityState: () => ({ level: 3 }) },
+    }, {
+      sunDirection: new THREE.Vector3(0, 1, -1).normalize(),
+    })
+    const step = (y: number, kind: 'water' | 'lava' | null, dt = 1) => {
+      liquidKind = kind
+      camera.position.set(0, y, 0)
+      camera.updateMatrixWorld()
+      underwater.update(dt)
+      chain.render(renderer, scene, camera)
+    }
+    try {
+      P.postOn.value = true
+      P.postUnderwaterFocus.value = 0.55
+
+      // In air: focus stays off and both blur passes stay parked.
+      step(5, 'water')
+      const built = chain['built']!
+      const focusH = built.focusHorizontal, focusV = built.focusTex
+      expect(focusH).toBeTruthy()
+      expect(focusV).toBeTruthy()
+      expect(chain['u'].focus.value).toBe(0)
+      expect(focusH!.autoUpdate).toBe(false)
+      expect(focusV!.autoUpdate).toBe(false)
+      expect(chain.builds).toBe(1)
+
+      // Crossing into water: activates blur with no new graph build and retains pass targets.
+      liquidKind = 'water'
+      camera.position.set(0, -4, 0)
+      camera.updateMatrixWorld()
+      underwater.update(1)
+      expect(chain.needsLiveBuild()).toBe(false)
+      chain.render(renderer, scene, camera)
+      expect(chain['u'].focus.value).toBeCloseTo(0.55, 6)
+      expect(focusH!.autoUpdate).toBe(true)
+      expect(focusV!.autoUpdate).toBe(true)
+      expect(chain.builds).toBe(1)
+      expect(chain['built']!.focusHorizontal).toBe(focusH)
+      expect(chain['built']!.focusTex).toBe(focusV)
+
+      // Crossing back to air: parks blur again with no graph rebuild.
+      step(5, 'water')
+      expect(chain.needsLiveBuild()).toBe(false)
+      expect(chain['u'].focus.value).toBe(0)
+      expect(focusH!.autoUpdate).toBe(false)
+      expect(focusV!.autoUpdate).toBe(false)
+      expect(chain.builds).toBe(1)
+
+      // In lava (and during eased exit from lava): focus stays 0 and blur passes stay parked.
+      step(-4, 'lava')
+      expect(chain['u'].focus.value).toBe(0)
+      expect(focusH!.autoUpdate).toBe(false)
+      expect(focusV!.autoUpdate).toBe(false)
+      step(5, 'lava', 0.1)
+      expect(chain['u'].focus.value).toBe(0)
+      expect(focusH!.autoUpdate).toBe(false)
+      expect(focusV!.autoUpdate).toBe(false)
+      expect(chain.builds).toBe(1)
+
+      // Obeys post budget scaling and full shed (budget 0).
+      step(-4, 'water')
+      expect(chain['u'].focus.value).toBeCloseTo(0.55, 6)
+      budget = 0.5
+      step(-4, 'water')
+      expect(chain['u'].focus.value).toBeCloseTo(0.275, 6)
+      budget = 0
+      step(-4, 'water')
+      expect(chain['u'].focus.value).toBe(0)
+      expect(chain['built']?.focusTex).toBeNull()
+
+      // Off control (post.underwaterFocus = 0) omits the focus blur passes even in water with full budget.
+      budget = 1
+      P.postUnderwaterFocus.value = 0
+      step(-4, 'water')
+      expect(chain['u'].focus.value).toBe(0)
+      expect(chain['built']?.focusHorizontal).toBeNull()
+      expect(chain['built']?.focusTex).toBeNull()
+    } finally {
+      underwater.dispose()
+      P.postUnderwaterFocus.value = prevFocus
       P.postOn.value = prevOn
       chain.dispose()
       pipelineDraw.mockRestore()
