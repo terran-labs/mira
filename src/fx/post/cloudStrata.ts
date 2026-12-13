@@ -49,7 +49,7 @@ import {
   BASE_DIP, BASE_LIFT, CIRRUS_FAR, CIRRUS_FLOOR, CIRRUS_NEAR, MID_FLOOR, MID_LEE, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnExtremes, deckSlab, warpTiles,
 } from './cloudColumns'
 import {
-  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudZenith, fullNightMoonShare, sunriseGlowGain,
+  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
 } from './cloudLook'
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
@@ -354,7 +354,7 @@ export function cloudVolumeStrata(
   const s = {
     id: -1 as number | undefined, strata: strataFor(2, 1), thickness: 0, invThickness: 1, base: 0, altitude: { mid: 0, cirrus: 0 },
     dir: [new Vector3(0, 1, 0), new Vector3(0, 1, 0), new Vector3(0, 1, 0)], sun: [new Vector3(), new Vector3(), new Vector3()],
-    zenith: new Vector3(), horizon: new Vector3(), under: new Vector3(), albedo: new Vector3(1, 1, 1), cells: 1, invCells: 1,
+    zenith: new Vector3(), horizon: new Vector3(), horizonShade: new Vector3(), under: new Vector3(), albedo: new Vector3(1, 1, 1), cells: 1, invCells: 1,
     planetCover: 0, cover: 0, density: 0, threshold: 0.85, frequency: 1, invTileSize: 1, speed: 0, invR: 0, radius: 1e6,
     ambient: 1, moon: 1, night: 0, drift: new Vector2(), wave3: 0, wave4: 0, lightStep: 0, lightK: 0, glow: 1,
     roundness: 0.3, anvil: 0, midAmount: 0, cirrusAmount: 0, lastCells: -1,
@@ -373,6 +373,7 @@ export function cloudVolumeStrata(
   const extremes = { version: -1, revision: -1, spread: NaN, kind: NaN, weather: NaN, slab: [0, 1] as [number, number] }
   const shares = { sun: 0, moon: 0 }
   const rgb: [number, number, number] = [0, 0, 0], sunVec: [number, number, number] = [0, 1, 0]
+  const palette: CloudPalette = { lit: [1, 1, 1], shade: [1, 1, 1], shadeRatio: [1, 1, 1] }
   const refresh = (frame?: { renderId?: number }): typeof s => {
     const id = frame?.renderId
     if (id !== undefined && id === s.id) return s
@@ -514,8 +515,17 @@ export function cloudVolumeStrata(
       const more = sky ? Math.max(0, sunDirection.y) * (GROUND_BOUNCE - 0.035) : 0, low = s.sun[0]
       s.under2.set(s.under.x + low.x * more, s.under.y + low.y * more * 0.92, s.under.z + low.z * more * 0.8)
     }
-    const ash = s.strata.ash, tint = s.strata.tint
-    s.albedo.set(1 + (tint[0] - 1) * ash, 1 + (tint[1] - 1) * ash, 1 + (tint[2] - 1) * ash)
+    // Two-tone biome-accented cloud palette (#677): direct sunlight/moonlight takes `palette.lit`
+    // via `albedo`, while ambient sky/underside fill takes `palette.shade` via `shadeRatio * albedo`.
+    // `s.horizon` stays un-tinted so distant horizon-haze fallback matches true sky radiance, while
+    // `s.horizonShade` carries the biome shadow tint into cloud ambient lighting.
+    cloudPalette(s.strata, s.night, palette)
+    s.albedo.set(palette.lit[0], palette.lit[1], palette.lit[2])
+    const sr0 = palette.shadeRatio[0], sr1 = palette.shadeRatio[1], sr2 = palette.shadeRatio[2]
+    s.zenith.set(s.zenith.x * sr0, s.zenith.y * sr1, s.zenith.z * sr2)
+    s.horizonShade.set(s.horizon.x * sr0, s.horizon.y * sr1, s.horizon.z * sr2)
+    s.under.set(s.under.x * sr0, s.under.y * sr1, s.under.z * sr2)
+    if (atlasLook) s.under2.set(s.under2.x * sr0, s.under2.y * sr1, s.under2.z * sr2)
     return s
   }
   type Frame = { renderId?: number }
@@ -552,7 +562,7 @@ export function cloudVolumeStrata(
   const lowDir = frameVec(f => f.dir[0]), lowSun = frameVec(f => f.sun[0])
   const midDir = frameVec(f => f.dir[1]), midSun = frameVec(f => f.sun[1])
   const cirrusDir = frameVec(f => f.dir[2]), cirrusSun = frameVec(f => f.sun[2])
-  const zenith = frameVec(f => f.zenith), horizon = frameVec(f => f.horizon), under = frameVec(f => f.under)
+  const zenith = frameVec(f => f.zenith), horizon = frameVec(f => f.horizon), horizonShade = frameVec(f => f.horizonShade), under = frameVec(f => f.under)
   const albedo = frameVec(f => f.albedo)
   const silver = live(() => postCloudSilver.value)
   const sunriseGlow = frameNumber(f => f.glow)
@@ -1071,7 +1081,7 @@ export function cloudVolumeStrata(
           const shade = mix(exp(tau.mul(-1.3)), float(1).sub(exp(tau.mul(-2))).mul(0.3).add(0.7), cos.mul(-0.5).add(0.5))
           direct.assign(lightHere.mul(shade).mul(directScale(cos)).mul(sunriseGlow))
         })
-        const ambient = zenith.mul(0.17).add(horizon.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(here.ambient)
+        const ambient = zenith.mul(0.17).add(horizonShade.mul(0.1)).add(under.mul(0.07)).mul(fill).mul(here.ambient)
         // The horizon's haze lies under the layer: none of it is in the way from above.
         const colour: N = mix(direct.add(ambient).mul(albedo), hazeColour, hazeMix.mul(invHermite(origin.y, altitude.mul(0.5), invHazeSpan)))
         out.assign(vec4(colour.mul(alpha), alpha))
@@ -1365,7 +1375,7 @@ export function cloudVolumeStrata(
           // the lit limb takes the day's share while the camera stands in the dark (issue 434).
           const ambientBoost = fillBase.mul(mix(float(1), nightShare, select(terminatorOn, deck.night, night))).mul(deck.ambient).toVar()
           const zenithTerm = zenith.mul(atlasLook ? 0.18 * FILL_GAIN : 0.18).mul(ambientBoost).toVar()
-          const horizonTerm = horizon.mul(atlasLook ? 0.1 * FILL_GAIN : 0.1).mul(ambientBoost).toVar()
+          const horizonTerm = horizonShade.mul(atlasLook ? 0.1 * FILL_GAIN : 0.1).mul(ambientBoost).toVar()
           const underTerm: N = !atlasLook ? under.mul(0.14).mul(ambientBoost).toVar() : null
           const lowSunForward: N = !atlasLook
             ? deckSun.mul(sunriseGlow).mul(min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE)).mul(0.09).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))).toVar()

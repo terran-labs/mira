@@ -133,8 +133,12 @@ export const PLANETS: readonly PlanetRecipe[] = [
     values: {
       ...planetWeather('obsidian'),
       ...SKY_PRESETS['Violet dusk'],
-      'sky.rayleighR': 15, 'sky.rayleighG': 9, 'sky.rayleighB': 32,
-      'sky.turbidity': 2.0, 'sky.mieCoefficient': 0.005, 'sky.nightBrightness': 1.15,
+      // Lava-aligned volcanic atmosphere (#677): rayleighR < rayleighG < rayleighB eliminates
+      // long-path green/teal transmission while balanced Rayleigh (1.0) and warm volcanic
+      // aerosol (turbidity 3.4, mie 0.0085) sweep from deep smoked indigo-plum at noon through
+      // burgundy mid-sky to molten copper-amber and crimson at dusk without noon Mie washout.
+      'sky.rayleighR': 13, 'sky.rayleighG': 14.5, 'sky.rayleighB': 28, 'sky.rayleigh': 1.0,
+      'sky.turbidity': 3.4, 'sky.mieCoefficient': 0.0085, 'sky.mieDirectionalG': 0.78, 'sky.nightBrightness': 1.15,
       'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.12,
       // The black glass reflects much less skylight than the other ground palettes.
       'sun.nightSkyFill': 1.8,

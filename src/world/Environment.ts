@@ -50,7 +50,7 @@ import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut, writeAtmoSunL
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
-import { FLAT_CLOUD_FILL, deckThickness, nightAmbientShare, strataFor, type CloudSky } from '../fx/post/cloudLook'
+import { FLAT_CLOUD_FILL, cloudPalette, deckThickness, nightAmbientShare, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
@@ -83,7 +83,7 @@ const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [nu
   [[0.12, 0.98, 0.56], [0.42, 0.24, 0.96]], // 2 alpine
   [[0.14, 0.96, 0.82], [0.22, 0.50, 0.98]], // 3 archipelago
   [[0.16, 1.00, 0.78], [0.56, 0.28, 1.00]], // 4 ice
-  [[0.58, 0.24, 1.00], [0.16, 0.92, 0.96]], // 5 obsidian
+  [[1.00, 0.34, 0.14], [0.78, 0.16, 0.44]], // 5 obsidian: lava-aligned crimson-ember to ruby-violet (#677)
   [[0.20, 0.92, 0.76], [0.94, 0.36, 0.52]], // 6 badlands
   [[0.00, 0.00, 0.00], [0.00, 0.00, 0.00]], // 7 moon
   [[0.22, 0.98, 0.44], [0.16, 0.82, 0.88]], // 8 swamp
@@ -748,6 +748,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   const discShape: [number, number] = [0, 1]
   const cachedDuskTint: RGB = [0, 0, 0]
   const cachedSunPathCloudTint: RGB = [1, 1, 1]
+  const cachedCloudPalette: CloudPalette = { lit: [1, 1, 1], shade: [1, 1, 1], shadeRatio: [1, 1, 1] }
   let marsSky = false
   let marsStarsByDay = 1
   let daylightStarHold = 1
@@ -1596,6 +1597,10 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     // The flat layer takes the same fill, by the share of the sky's light a night cloud takes (cloudLook.ts).
     const flatShare = FLAT_CLOUD_FILL * nightAmbientShare(nightClouds.value)
     ;(sky.cloudNightFill.value as THREE.Vector3).set(fillNight[0] * flatShare, fillNight[1] * flatShare, fillNight[2] * flatShare)
+    // Sync biome-accented cloud palette onto the dome's flat cloud layer and Martian wisps (#677).
+    cloudPalette(strataFor(lookIdx, air), night, cachedCloudPalette)
+    ;(sky.cloudLitTint.value as THREE.Vector3).set(cachedCloudPalette.lit[0], cachedCloudPalette.lit[1], cachedCloudPalette.lit[2])
+    ;(sky.cloudShadeTint.value as THREE.Vector3).set(cachedCloudPalette.shade[0], cachedCloudPalette.shade[1], cachedCloudPalette.shade[2])
     cloudSky.aurora[0] = ga.x * auroraSkylight; cloudSky.aurora[1] = ga.y * auroraSkylight; cloudSky.aurora[2] = ga.z * auroraSkylight
     // Route Earth-path sunrise transmittance into volumetric cloud lighting when sky.atmoSunPath > 0 (#649).
     if (planetary && atmo.sunPath > 0) {
