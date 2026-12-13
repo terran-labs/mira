@@ -39,7 +39,8 @@ import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
 import { cameraInLava, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
-import { LENS_BAND, drawnSeaNearNow, lensBlend, lensNearSeaNow, mediumHere, setLensCamera, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
+import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, mediumHere, setLensCamera, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
+import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
 import { waterSceneCopy } from './refraction'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
@@ -112,6 +113,8 @@ const LAVA_VISIBILITY = 24
 
 /** Wave troughs can sit below sea level. Only solid receivers catch focused sunlight. */
 export const waterSurfaceMaterials = new WeakSet<T.Material>()
+/** Lava surfaces (MeshBasicNodeMaterial) share the molten furnace far-colour fog when viewed from inside lava (#655). */
+export const lavaSurfaceMaterials = new WeakSet<T.Material>()
 
 /** The air fog each underwater fog node wraps (see the constructor). */
 const airUnder = new WeakMap<object, unknown>()
@@ -472,54 +475,6 @@ const callMireWaterGlow = (camPos: N, view: N, waterDist: N, cLevel: N, kept: N,
   return mireWaterGlowFn(camPos, view, waterDist, cLevel, kept, extinction, emergesF, isSurf, tNow)
 })()
 
-/** Pure WGSL helper for submerged lava incandescent "glowing liquid furnace" medium (#477). */
-const lavaMediumFn = Fn(([camPos, view, tint, lit, kept, tNow]: [N, N, N, N, N, N]) => {
-  const cp = camPos.add(view.mul(3.5)).mul(0.75).add(vec3(0, tNow.mul(1.05), tNow.mul(0.32))).toVar()
-  const c1 = sin(cp.x.add(sin(cp.y.mul(0.73).add(cp.z.mul(0.61))))).mul(sin(cp.z.mul(0.89).sub(sin(cp.x.mul(0.57).sub(cp.y.mul(0.83))))))
-  const cell = c1.mul(0.5).add(0.5)
-  const kp = camPos.add(view.mul(2.2)).mul(1.75).add(vec3(tNow.mul(0.65), tNow.mul(-1.2), 0)).toVar()
-  const k1 = sin(kp.x.add(sin(kp.z.mul(0.91).sub(kp.y.mul(0.67))))).mul(sin(kp.y.mul(0.79).add(sin(kp.x.mul(0.63).add(kp.z.mul(0.71))))))
-  const crust = smoothstep(0.56, 0.76, k1.mul(0.5).add(0.5))
-  const upward = view.y.mul(0.5).add(0.5)
-  // Deep crimson-red magma below, hot molten orange at eye level, golden-amber incandescent ceiling overhead.
-  const thermalTint = mix(vec3(tint.x.mul(0.45), tint.y.mul(0.14), tint.z.mul(0.10)), vec3(tint.x.mul(1.18), tint.y.mul(1.75), tint.z.mul(2.2)), upward)
-  const glow = thermalTint.mul(cell.mul(0.95).add(0.35)).mul(float(1).sub(crust.mul(0.72)))
-  // Keep close surfaces (cockpit interior, hull, near headlight pools) high-contrast without flat-orange washout,
-  // blending smoothly into the incandescent molten furnace over distance.
-  const depthMix = float(1).sub(kept)
-  const furnaceLit = lit.mul(mix(vec3(1, 0.97, 0.94), vec3(1.12, 0.84, 0.64), depthMix)).add(tint.mul(depthMix.mul(0.05)))
-  const sharpKept = kept.pow(0.85)
-  return mix(glow, furnaceLit, sharpKept)
-}, { camPos: 'vec3', view: 'vec3', tint: 'vec3', lit: 'vec3', kept: 'float', tNow: 'float', return: 'vec3' })
-
-const lavaMediumF16 = wgslFn(`
-fn lavaMediumF16(camPos : vec3<f32>, view : vec3<f32>, tint : vec3<f32>, lit : vec3<f32>, kept : f32, tNow : f32) -> vec3<f32> {
-  let cp = (camPos + view * 3.5) * 0.75 + vec3<f32>(0.0, tNow * 1.05, tNow * 0.32);
-  let c1 = f16(sin(cp.x + sin(cp.y * 0.73 + cp.z * 0.61)) * sin(cp.z * 0.89 - sin(cp.x * 0.57 - cp.y * 0.83)));
-  let cell = c1 * 0.5h + 0.5h;
-  let kp = (camPos + view * 2.2) * 1.75 + vec3<f32>(tNow * 0.65, tNow * -1.2, 0.0);
-  let k1 = f16(sin(kp.x + sin(kp.z * 0.91 - kp.y * 0.67)) * sin(kp.y * 0.79 + sin(kp.x * 0.63 + kp.z * 0.71)));
-  let crust = smoothstep(0.56h, 0.76h, k1 * 0.5h + 0.5h);
-  let upward = f16(view.y) * 0.5h + 0.5h;
-  let tH = vec3<f16>(tint);
-  let thermalTint = mix(tH * vec3<f16>(0.45h, 0.14h, 0.10h), tH * vec3<f16>(1.18h, 1.75h, 2.2h), upward);
-  let glowCol = thermalTint * (cell * 0.95h + 0.35h) * (1.0h - crust * 0.72h);
-  let kH = f16(clamp(kept, 0.0, 1.0));
-  let depthMix = 1.0h - kH;
-  let furnaceLit = vec3<f16>(lit) * mix(vec3<f16>(1.0h, 0.97h, 0.94h), vec3<f16>(1.12h, 0.84h, 0.64h), depthMix) + tH * (depthMix * 0.05h);
-  let sharpKept = pow(max(kH, 0.0h), 0.85h);
-  return vec3<f32>(mix(glowCol, furnaceLit, sharpKept));
-}
-`)
-
-const callLavaMedium = (camPos: N, view: N, tint: N, lit: N, kept: N, tNow: N): N => Fn((_: unknown[], builder: N) => {
-  if (useShaderF16(builder)) {
-    enableF16(builder)
-    return lavaMediumF16({ camPos, view, tint, lit, kept, tNow })
-  }
-  return lavaMediumFn(camPos, view, tint, lit, kept, tNow)
-})()
-
 /** Installed after Environment, before the first frame. Crossings change uniforms only. */
 export class Underwater {
   private tint = uniform(new T.Color())
@@ -593,12 +548,31 @@ export class Underwater {
       // fog banks, orbital terminator, and planetary aerial scattering into unlit FX shaders, and
       // keeps additive effects from blending opaque fog colour onto glowing quads.
       if (mat && (mat.isSpriteNodeMaterial || mat.isMeshBasicNodeMaterial || mat.isMeshBasicMaterial || mat.isPointsNodeMaterial)) {
-        const dist = positionView.dot(positionView).max(1e-8).sqrt().toVar()
+        const distSq = positionView.dot(positionView).toVar()
+        const invDist = inverseSqrt(max(distSq, 1e-10)).toVar()
+        const dist = distSq.mul(invDist).toVar()
         const fx = fogLayersOf(this.savedFog)?.fxFog
         const airKeep = fx
           ? exp(dist.mul(fx.density).add(dist.mul(fx.uniformDensity).mul(dist.mul(fx.uniformDensity))).negate())
           : float(1)
-        const uwKeep = exp(dist.mul(extinction).negate())
+        const uwKeep = exp(dist.mul(extinction).negate()).toVar()
+        if (includeLava && lavaSurfaceMaterials.has(mat)) {
+          // Lava surface underside converges to the exact same molten furnace far colour as
+          // submerged terrain and sky (#655), while above-lava views stay on the lightweight FX path.
+          const here = mediumHere(blend, undefined, includeWater || includeLava).toVar()
+          const airCol = fx ? mix(fx.color, output.rgb, airKeep) : output.rgb
+          const finalCol = vec3(airCol).toVar()
+          If(here.greaterThan(0.001), () => {
+            const mediumCol = vec3(mix(tint.rgb, output.rgb, uwKeep)).toVar()
+            If(lava.greaterThan(0.001), () => {
+              const view = cameraWorldMatrix.mul(vec4(positionView, 0)).xyz.mul(invDist)
+              const molten = callLavaMedium(cameraPosition, view, tint, output.rgb, uwKeep, time).toVar()
+              mediumCol.assign(lava.greaterThanEqual(0.999).select(molten, mix(mediumCol, molten, lava)))
+            })
+            finalCol.assign(here.greaterThanEqual(0.999).select(mediumCol, mix(airCol, mediumCol, here)))
+          })
+          return vec4(finalCol, output.a)
+        }
         const keep = mix(airKeep, uwKeep, blend).toVar()
         if (mat.blending === T.AdditiveBlending) {
           return vec4(output.rgb.mul(keep), output.a)
@@ -610,9 +584,8 @@ export class Underwater {
       const p = positionWorld
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
-      // exactly where the drawn water does. On waterless worlds (includeWater = false) omit the
-      // 9x9 sea clipmap grid from all lit shaders and evaluate only the fitted liquid plane.
-      const here = mediumHere(blend, undefined, includeWater).toVar()
+      // exactly where the drawn sea (water or lava) does.
+      const here = mediumHere(blend, undefined, includeWater || includeLava).toVar()
       const distSq = positionView.dot(positionView).toVar()
       // Caustics: where light focused by the waves above lands, projected along the refracted sun ray
       // onto upward-facing beds with subtle warm-gold and aqua dispersion.
@@ -1043,8 +1016,12 @@ export class Underwater {
     if (!camMedium) { camMedium = { kind: null, depth: 0, amount: 0 }; cameraMedia.set(this.game.camera, camMedium) }
     this.lastCamRef = this.game.camera; this.lastCamMedium = camMedium
     camMedium.kind = mKind; camMedium.depth = mDepth; camMedium.amount = this.blend.value
+    const nearSea = lensNearSeaNow()
+    const inSurfaceBand = split || nearSea
+    const cover = inSurfaceBand ? lensCoverNow(this.game.camera) : null
+    const lavaCross = cover === 'split' || cover === 'under'
     cameraInWater.value = wet && kind === 'water' ? 1 : 0
-    cameraInLava.value = wet && kind === 'lava' ? 1 : 0
+    cameraInLava.value = (wet || lavaCross) && kind === 'lava' ? 1 : 0
 
     const sky = this.findSky()
     const sunY = sky?.sunDirection?.value?.y ?? 1
@@ -1062,11 +1039,11 @@ export class Underwater {
     this.settings.visibility = waterUnderVisibility.value
     this.settings.daylight = lighting.ambient
     liquidDaylight.value = this.settings.daylight
-    const nearSea = lensNearSeaNow()
-    const needsWaterLook = !(kind === 'lava' && (wet || split)) && (wet || wash > 0 || nearSea || this.blend.value > 0)
+    const lavaActive = kind === 'lava' && (wet || inSurfaceBand)
+    const needsWaterLook = !lavaActive && (wet || wash > 0 || nearSea || this.blend.value > 0)
     const look = needsWaterLook ? underwaterLook(mDepth, this.settings, this.lookOut, waterDepthZones.value) : this.lookOut
     // At a lava surface the pixels below the line see lava even while the lens centre is above it.
-    if (kind === 'lava' && (wet || split)) {
+    if (lavaActive) {
       this.lava.value = 1
       this.tint.value.setRGB(LAVA_GLOW.x, LAVA_GLOW.y, LAVA_GLOW.z)
       this.syncTintHue()
@@ -1216,8 +1193,8 @@ export class Underwater {
     }
     const reach = this.cachedLensReach
     let on = Math.abs(p.y - surface) < LENS_BAND + reach
-    if (on && kind === 'water' && drawnSeaNearNow()) {
-      // The drawn sea decides the lens over the sea itself; a lake above sea level is its own.
+    if (on && drawnSeaNearNow()) {
+      // The drawn sea (water or lava) decides the lens over the sea itself; an inland pool/lake above sea level is its own.
       on = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel() + 0.05
     }
     if (!on) { setLensPlane(false); return false }
