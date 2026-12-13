@@ -36,6 +36,7 @@ async function mount() {
     const category = (await import('./catalog')).exhibits.find((e) => e.id === query.get('item'))?.category
     section = category === 'FX' ? 'Effects' : category
   }
+  if (!section && query.has('archetype')) section = 'Space Bases'
   if (!section && (query.has('planet') || query.has('volcano') || query.has('style'))) section = 'Planets'
   if (!section && (query.has('world') || query.has('variation') || query.has('state'))) section = 'Audio'
   section ??= 'In This Build'
@@ -64,6 +65,12 @@ async function mount() {
     const { mountPlanet } = await import('./planetWorkbench')
     if (signal.aborted) return
     await mountPlanet(panel, query, signal)
+  } else if (section === 'Space Bases') {
+    const panel = document.querySelector<HTMLElement>('#space-bases-panel')!
+    panel.hidden = false
+    const { mountSpaceBases } = await import('./spaceBasesWorkbench')
+    if (signal.aborted) return
+    await mountSpaceBases(panel, query, signal, portal)
   } else if (section === 'Audio') {
     const panel = document.querySelector<HTMLElement>('#audio-panel')!
     panel.hidden = false

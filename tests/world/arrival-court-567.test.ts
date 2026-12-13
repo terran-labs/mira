@@ -14,8 +14,8 @@ import { materializationPointOf, resolveMaterializationSpot, spawnPointAt } from
 beforeAll(() => RAPIER.init())
 
 describe('connected arrival court', () => {
-  it('inherits beta only, preserves the pad and secondary stations, and can rebuild off', () => {
-    expect(worldArrivalCourt.def).toMatchObject({ scope: 'world', default: 0, betaDefault: 1 })
+  it('defaults off in active worlds (#665), preserves the pad and secondary stations when opted in, and can rebuild off', () => {
+    expect(worldArrivalCourt.def).toMatchObject({ scope: 'world', default: 0, betaDefault: 0 })
     const recipe = PLANETS.find(p => p.id === 'alpine')!
     const settings = { ...settingsForRecipe(recipe), spaceBases: 1 }
     const off = generateTerrain(1042, { ...settings, arrivalCourt: 0 })

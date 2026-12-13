@@ -27,6 +27,21 @@ it('opens the actual workbench exhibits with their valid options', () => {
     seed: '42',
   })
   expect(route('forge=audio&world=invalid&variation=99&state=nope')).toEqual({ section: 'audio' })
+  for (const alias of ['space-bases', 'spacebases']) expect(route('forge=' + alias)).toEqual({ section: 'space bases' })
+  expect(route('forge=arrival-court')).toEqual({ section: 'space bases', archetype: 'arrival-court' })
+  expect(route('forge=space-bases&archetype=mire-spire-atrium&biome=mire&vehicle=omega&mode=drive&lod=1&lighting=dusk&seed=77')).toEqual({
+    section: 'space bases',
+    archetype: 'mire-spire-atrium',
+    biome: 'swamp',
+    vehicle: 'omega',
+    mode: 'drive',
+    lod: '1',
+    lighting: 'dusk',
+    seed: '77',
+  })
+  expect(route('forge=space-bases&archetype=nope&biome=invalid&vehicle=tank&mode=fly&lod=9&lighting=noon&seed=-5')).toEqual({
+    section: 'space bases',
+  })
 })
 
 it('drops foreign and malformed options and leaves the playtest free of entry routing and private tokens', () => {
