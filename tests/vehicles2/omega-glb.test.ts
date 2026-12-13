@@ -337,4 +337,82 @@ describe('Omega sculpted meshes mounted', () => {
       truck.dispose()
     }
   })
+
+  it('merges sculpted wheels into one tyre4 InstancedMesh, trims interior/linkage shadows, and merges closed roof/drop glass (#445)', async () => {
+    const [base] = await loadOmegaShape(0)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0)
+    try {
+      truck.mountSculpted(base)
+      // 1. Single merged wheel InstancedMesh hitting the tyre4 palette (tyre at slot 0).
+      expect(truck.gear.meshes).toHaveLength(1)
+      const wheelMesh = truck.gear.meshes[0]
+      expect(wheelMesh.name).toBe('omega-road:wheel')
+      expect(wheelMesh.castShadow).toBe(true)
+      expect(wheelMesh.receiveShadow).toBe(true)
+      const sources = mergedSurfaces.get(wheelMesh.material as THREE.Material)
+      expect(sources).toBeDefined()
+      expect(sources!.length).toBeGreaterThanOrEqual(2)
+      expect(sources!.length).toBeLessThanOrEqual(4)
+      expect(sources![0].userData.showroom).toBe('tyre')
+
+      // 2. Linkage and interior steering wheel do not cast exterior shadows.
+      expect(truck.linkage).not.toBeNull()
+      expect(truck.linkage!.steel.castShadow).toBe(false)
+      expect(truck.linkage!.steel.receiveShadow).toBe(true)
+      expect(truck.linkage!.shocks.castShadow).toBe(false)
+      expect(truck.linkage!.shocks.receiveShadow).toBe(true)
+      const parts = truck.craft.sculptedParts!
+      parts.steer.traverse(o => {
+        if (o instanceof THREE.Mesh) expect(o.castShadow).toBe(false)
+      })
+
+      // 3. Closed roof/drop glass uses one merged draw at open=0 and flips cleanly on 0 -> 0.5 -> 1 -> 0.
+      expect(parts.closedGlass).not.toBeNull()
+      expect(parts.closedGlass!.castShadow).toBe(false)
+      expect(parts.closedGlass!.receiveShadow).toBe(false)
+      expect(parts.closedGlass!.userData.hideInRide).toBe(true)
+      const countVisible = () => {
+        let draws = 0, casters = 0
+        const walk = (o: THREE.Object3D) => {
+          if (!o.visible) return
+          if (o instanceof THREE.Mesh) {
+            draws++
+            if (o.castShadow) casters++
+          }
+          for (const c of o.children) walk(c)
+        }
+        walk(truck.object)
+        return { draws, casters }
+      }
+      truck.craft.setRoofOpen(0)
+      expect(parts.closedGlass!.visible).toBe(true)
+      expect(parts.roof.visible).toBe(false)
+      expect(parts.drop.visible).toBe(false)
+      const closedCounts = countVisible()
+      // Sculpted closed Omega: body (<=2), closedGlass (1), steer (1), driver (<=4), merged wheel (1), linkage (2) = <= 11 draws!
+      expect(closedCounts.draws).toBeLessThanOrEqual(12)
+      // Shadow casters: body (1), wheel (1), driver (<=3) — zero linkage, zero steering wheel, zero 3 extra wheel surfaces.
+      expect(closedCounts.casters).toBeLessThanOrEqual(5)
+
+      truck.craft.setRoofOpen(0.5)
+      expect(parts.closedGlass!.visible).toBe(false)
+      expect(parts.roof.visible).toBe(true)
+      expect(parts.drop.visible).toBe(true)
+      const openCounts = countVisible()
+      expect(openCounts.draws).toBeGreaterThan(closedCounts.draws)
+
+      truck.craft.setRoofOpen(1)
+      expect(parts.closedGlass!.visible).toBe(false)
+      expect(parts.roof.visible).toBe(true)
+      expect(parts.drop.visible).toBe(true)
+
+      truck.craft.setRoofOpen(0)
+      expect(parts.closedGlass!.visible).toBe(true)
+      expect(parts.roof.visible).toBe(false)
+      expect(parts.drop.visible).toBe(false)
+    } finally {
+      truck.dispose()
+    }
+  })
 })

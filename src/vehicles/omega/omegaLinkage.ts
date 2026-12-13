@@ -60,7 +60,10 @@ export class OmegaLinkage {
     for (let k = 0; k < 6; k++) spring.push(new T.TorusGeometry(1, 0.16, 5, 12).rotateX(Math.PI / 2).translate(0, 0.25 + k * 0.1, 0))
     this.shocks = new T.InstancedMesh(mergeGeometries(spring), coil, count)
     for (const mesh of [this.steel, this.shocks]) {
-      mesh.castShadow = mesh.receiveShadow = true
+      // Underbody links sit in the wheel well under the chassis (matching MiraBuggySkin suspension):
+      // skip shadow casting to cut 4 instanced shadow draws while keeping received chassis shadows (#445).
+      mesh.castShadow = false
+      mesh.receiveShadow = true
       // The links never leave the body: one fixed sphere round it, so no instance is measured each frame.
       mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)
       this.object.add(mesh)

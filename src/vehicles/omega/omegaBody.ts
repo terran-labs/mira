@@ -16,6 +16,7 @@
  * are drawn by omegaWheels.ts and sprung, steered and driven by Omega.ts. The spare on the gate is the body's.
  */
 import * as T from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
 import { markRideInterior } from '../effects/rideVisibility'
@@ -97,6 +98,8 @@ export interface OmegaSculptedParts {
   drop: T.Group
   glass: { left: T.Group; right: T.Group; back: T.Group }
   glassBackHome: T.Vector3
+  /** Single merged glass draw shown in place of the 7 moving roof/drop panes while closed (`open <= 1e-4`). */
+  closedGlass: T.Mesh | null
   steer: T.Group
 }
 
@@ -471,6 +474,25 @@ export class OmegaBody {
     })
     body.name = 'omega-body'
 
+    // Collect home-pose glass geometries before splitByTriangle disposes the baked sources so
+    // closed driving (open <= 1e-4) renders all 7 moving panes in ONE glass draw (#445).
+    const closedGlassGeos: T.BufferGeometry[] = []
+    let allMovingGlass = true
+    const collectClosedGlass = (baked: T.Object3D) => {
+      baked.traverse(o => {
+        if (!(o instanceof T.Mesh)) return
+        if (o.material !== this.glass) { allMovingGlass = false; return }
+        const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()
+        for (const attr of Object.keys(g.attributes)) {
+          if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') g.deleteAttribute(attr)
+        }
+        if (!g.attributes.normal) g.computeVertexNormals()
+        if (!g.attributes.uv) g.setAttribute('uv', new T.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2))
+        g.clearGroups()
+        closedGlassGeos.push(g)
+      })
+    }
+
     // The door and tailgate glass: one pane group a side and the tailgate's, each hung from its foot so it
     // can swing upright as it drops (omegaGlb.ts omegaGlassPose), all in one group that drops.
     const dropBaked = new T.Group()
@@ -481,6 +503,7 @@ export class OmegaBody {
       if (nodes.dropGlassSide) dropBaked.add(bakeGlbNode(nodes.dropGlassSide, map, 'omega-drop-glass-side'))
       if (nodes.dropGlassBack) dropBaked.add(bakeGlbNode(nodes.dropGlassBack, map, 'omega-drop-glass-back', rearShiftZ))
     }
+    collectClosedGlass(dropBaked)
     const backFrom = this.rear - 0.7
     const [left, right, back] = splitByTriangle(dropBaked, 3, (x, _y, z) => z > backFrom ? 2 : x < 0 ? 0 : 1)
     const footOf = (g: T.Group, which: 'left' | 'right' | 'back') => {
@@ -496,6 +519,22 @@ export class OmegaBody {
     // omegaRoofPanelPose): split from the file's one roof mesh by side and by the bow, the front
     // spine going with the front pair, each hung from its own middle so it can tilt to the roof's curve.
     const roofBaked = bakeGlbNode(nodes.roof, map, 'omega-roof-parts')
+    collectClosedGlass(roofBaked)
+    let closedGlass: T.Mesh | null = null
+    if (allMovingGlass && closedGlassGeos.length > 1) {
+      const merged = mergeGeometries(closedGlassGeos, false)
+      if (merged) {
+        merged.computeBoundingBox()
+        merged.computeBoundingSphere()
+        closedGlass = new T.Mesh(merged, this.glass)
+        closedGlass.name = 'omega-closed-glass'
+        closedGlass.castShadow = false
+        closedGlass.receiveShadow = false
+        closedGlass.userData.hideInRide = true
+        closedGlass.userData.glass = true
+      }
+    }
+    for (const g of closedGlassGeos) g.dispose()
     const panelParts = splitByTriangle(roofBaked, 4, (x, _y, z) => (z > ROOF_BOW_Z ? 2 : 0) + (x > 0 ? 1 : 0))
     const panels = panelParts.map((part, index) => {
       shade(part, true)
@@ -507,14 +546,16 @@ export class OmegaBody {
     const roof = new T.Group(); roof.name = 'omega-roof'
     roof.add(...panels)
     // The steering wheel turns about its column: a pivot at the wheel's centre, the parts offset back.
+    // Interior cabin steering wheel does not need to cast exterior sun shadows (#445).
     const steerParts = bakeGlbNode(nodes.steering, map, 'omega-steering-parts')
-    shade(steerParts, true)
+    shade(steerParts, false)
     mergeStatic(steerParts, true)
     steerParts.position.set(-STEERING_PIVOT[0], -STEERING_PIVOT[1], -STEERING_PIVOT[2])
     const steer = new T.Group(); steer.name = 'omega-steering'; steer.position.set(...STEERING_PIVOT); steer.add(steerParts)
 
     const close = new T.Group(); close.name = `${this.object.name}-sculpted`
     close.add(body, drop, roof, steer)
+    if (closedGlass) close.add(closedGlass)
     // Cabin surfaces fade in ride view without depth or wire: the outline is the shell's (#653).
     const p = this.palette!
     markRideInterior(close, m => m === p.cabin || m === p.seat || m === p.trimlight || m === p.bronze || m === p.screen)
@@ -554,7 +595,7 @@ export class OmegaBody {
     this.object.add(close, lod1, lod2)
     this.near = [close, this.driver.object]
     this.far = [lod1, lod2]
-    this.glb = { roof, panels, panelHomes, drop, glass, glassBackHome, steer }
+    this.glb = { roof, panels, panelHomes, drop, glass, glassBackHome, closedGlass, steer }
     this.setLevel(this.current)
     this.setRoofOpen(this.roof.open)
   }
@@ -575,6 +616,12 @@ export class OmegaBody {
     glb.glass.right.rotation.z = -glass.side
     glb.glass.back.rotation.x = glass.back
     glb.glass.back.position.z = glb.glassBackHome.z + glass.step
+    if (glb.closedGlass) {
+      const closed = open <= 1e-4
+      glb.closedGlass.visible = closed
+      glb.roof.visible = !closed
+      glb.drop.visible = !closed
+    }
   }
 
   /**
