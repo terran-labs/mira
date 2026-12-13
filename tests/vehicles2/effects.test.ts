@@ -2,7 +2,8 @@ import {describe,it,expect} from 'vitest'
 import * as T from 'three/webgpu'
 import {RibbonBatch} from '../../src/vehicles/effects/RibbonBatch'
 import {ParticleBatch} from '../../src/vehicles/effects/ParticleBatch'
-import {dustSprite} from '../../src/vehicles/effects/sprites'
+import {dustSprite,glowSprite,plasmaSprite} from '../../src/vehicles/effects/sprites'
+import {flashSprite} from '../../src/weapons/impact/flashSprite'
 import {DUST_WIND,EXHAUST_WIND,attachVehicleEffects,createWeaponEffects,effectNoise,hideUnusedLamps,writeVehicleLamps} from '../../src/vehicles/effects'
 import {headlightCones} from '../../src/vehicles/effects/cones'
 import {headlightsEnabled} from '../../src/vehicles/effects/headlights'
@@ -26,6 +27,28 @@ describe('bounded vehicle effects',()=>{
   for(let i=0;i<500;i++)p.emit(v,v,.3,1,2,c)
   expect(p.mesh.geometry.instanceCount).toBe(8);expect(p.mesh.geometry.attributes.fxOrigin.count).toBe(8)
   expect(p.emitted).toBe(500);p.dispose()
+ })
+ it('pools additive FX sprites and unfogged fireworks batches into shared SpriteNodeMaterials (#151)', () => {
+  const dustFog = new ParticleBatch(8, dustSprite, false, 2, { fog: true })
+  const smokeNoFog = new ParticleBatch(8, dustSprite, false, 2, { fog: false })
+  const energy = new ParticleBatch(8, glowSprite, true, 2)
+  const green = new ParticleBatch(8, plasmaSprite(false), true, 2)
+  const red = new ParticleBatch(8, plasmaSprite(true), true, 2)
+  const impactFlash = new ParticleBatch(8, flashSprite, true, 2, { fog: true })
+  const fireworkFlash = new ParticleBatch(8, flashSprite, true, 2, { fog: false })
+  try {
+   expect(smokeNoFog.mesh.material).toBe(dustFog.mesh.material)
+   expect((dustFog.mesh.userData.particleBatchState as { fogScale: number }).fogScale).toBe(1)
+   expect((smokeNoFog.mesh.userData.particleBatchState as { fogScale: number }).fogScale).toBe(0)
+   expect(green.mesh.material).toBe(energy.mesh.material)
+   expect(red.mesh.material).toBe(energy.mesh.material)
+   expect(impactFlash.mesh.material).toBe(energy.mesh.material)
+   expect(fireworkFlash.mesh.material).toBe(energy.mesh.material)
+   expect((impactFlash.mesh.userData.particleBatchState as { fogScale: number }).fogScale).toBe(1)
+   expect((fireworkFlash.mesh.userData.particleBatchState as { fogScale: number }).fogScale).toBe(0)
+  } finally {
+   dustFog.dispose(); smokeNoFog.dispose(); energy.dispose(); green.dispose(); red.dispose(); impactFlash.dispose(); fireworkFlash.dispose()
+  }
  })
  it('restores particle detail after a failed preview and reuses the prepared Minimal graph', () => {
   const scene = new T.Scene()
@@ -66,8 +89,8 @@ describe('bounded vehicle effects',()=>{
    weapon = createWeaponEffects(game)
    const batches = meshes(), materials = batches.map(mesh => mesh.material)
    const uniqueMaterials = new Set(materials)
-   // Dust, exhaust, shared green/red plasma, flames, and shared embers/crust sparks (pooled across motion uniforms).
-   expect(uniqueMaterials.size).toBe(5)
+   // Dust, pooled additive FX (exhaust + green/red plasma), flames, and shared embers/crust sparks.
+   expect(uniqueMaterials.size).toBe(4)
    // Idle parents and water-disabled children can both be hidden when preparation starts.
    for (const fixtures of [effects!.precompileMeshes!(), effects!.precompileQualityMeshes!()]) {
     const prepared = new Set(fixtures)
@@ -112,7 +135,7 @@ describe('bounded vehicle effects',()=>{
    expect(batches.map(mesh => mesh.geometry.instanceCount)).toEqual(medium)
    for (let i = 0; i < batches.length; i++) expect(batches[i].material).toBe(materials[i])
    weapon.dispose()
-   expect(releasedMaterials).toBe(5)
+   expect(releasedMaterials).toBe(4)
    expect(meshes()).toHaveLength(0)
   } finally {
    weapon?.dispose()

@@ -102,13 +102,14 @@ export class ImpactFx {
       this.sparks.minWidth.value = 0.0065
       this.game.scene.add(this.sparks.mesh)
     }
+    const octaves = this.level === 0 ? 1 : 2
     if (this.flash) {
-      this.flash.resetCapacity(24)
-      this.debris.resetCapacity(Math.max(24, Math.floor(budget * 0.05)), this.level === 0 ? 1 : 2)
+      this.flash.resetCapacity(24, octaves)
+      this.debris.resetCapacity(Math.max(24, Math.floor(budget * 0.05)), octaves)
       return
     }
-    this.flash = new ParticleBatch(24, flashSprite, true, 1)
-    this.debris = new ParticleBatch(Math.max(24, Math.floor(budget * 0.05)), dustSprite, false, this.level === 0 ? 1 : 2)
+    this.flash = new ParticleBatch(24, flashSprite, true, octaves)
+    this.debris = new ParticleBatch(Math.max(24, Math.floor(budget * 0.05)), dustSprite, false, octaves)
     this.game.scene.add(this.flash.mesh, this.debris.mesh)
   }
 

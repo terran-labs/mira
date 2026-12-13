@@ -36,10 +36,16 @@ export async function stageCoveredFleet(
     group.push(pose)
   }
   const sweep = async (discover: boolean) => {
+    let yieldedDiscovery = false
     for (const group of groups) {
       const pending = group.filter(pose => !confirmed.has(pose.key))
       if (!pending.length) continue
-      await yieldFrame('Preparing vehicles and equipment', discover)
+      // During WebGPU discovery, update the label once and submit every pose group back-to-back
+      // without mid-sweep setTimeout(0) gaps so Dawn receives the heaviest tail shaders sooner (#151).
+      if (!discover || !yieldedDiscovery) {
+        await yieldFrame('Preparing vehicles and equipment', discover)
+        if (discover) yieldedDiscovery = true
+      }
       const attached: { key: string; roots: readonly Object3D[] }[] = []
       const matched = new Set<string>(), missing = new Set<string>()
       const draw = () => {

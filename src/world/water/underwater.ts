@@ -586,7 +586,9 @@ export class Underwater {
           })
           return vec4(finalCol, output.a)
         }
-        const keep = mix(airKeep, uwKeep, blend).toVar()
+        const fogScale = (mat.userData as { fogScaleNode?: N } | undefined)?.fogScaleNode
+        const rawKeep = mix(airKeep, uwKeep, blend)
+        const keep = (fogScale ? mix(float(1), rawKeep, fogScale) : rawKeep).toVar()
         if (mat.blending === T.AdditiveBlending) {
           return vec4(output.rgb.mul(keep), output.a)
         }

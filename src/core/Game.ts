@@ -1622,19 +1622,23 @@ export class Game {
       }
       check()
     }
+    let helpersDiscovered = false
     const draw = (vehicleKind?: string, view: 'all' | 'entry' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
       if (discover && batch) {
         // Discover off-screen helper pipelines (SkyViewLut, SkyEnvironmentMap capture + GGX filter,
-        // WaterRipples) asynchronously inside this batch, then run remaining CPU world/covered syncs
-        // (e.g. volcanics binding scene.environment) before scene pipeline discovery (#151).
-        runGuarded(this.renderer as unknown as GuardedRenderer, () => {
-          batch!.runHelpers(() => {
-            for (const system of this.systems) system.discoverCoveredHelpers?.()
+        // WaterRipples) asynchronously inside this batch once, then run remaining CPU world/covered
+        // syncs (e.g. volcanics binding scene.environment) before scene pipeline discovery (#151).
+        if (!helpersDiscovered) {
+          helpersDiscovered = true
+          runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+            batch!.runHelpers(() => {
+              for (const system of this.systems) system.discoverCoveredHelpers?.()
+            })
           })
-        })
+        }
         for (const system of this.systems) {
           if (!system.discoverCoveredHelpers) {
             system.prepareCoveredDraw?.()
@@ -2030,11 +2034,17 @@ export class Game {
           await chain.warmCovered({ yieldFrame, draw: drawPostOnly }, preTarget)
         }
       }
-      await warmCurrentWorld()
-      const nearStart = markPhase('worldDiscovery', worldStart)
+      // Dispatch primary visible world (terrain, water, sky, visible reefs, player Buggy) first,
+      // then stageFleet(true) immediately so heavy vehicle pipelines (#85 Mid suspension, #86 glass)
+      // compile in Dawn in parallel while warmCurrentWorld() exposes smaller hidden world FX (#151).
+      await yieldFrame('Preparing world')
+      draw(undefined, 'settled')
+      const nearStart = markPhase('worldPrimaryDiscovery', worldStart)
       const nearStaged = await stageFleet(true, batch)
       markPhase('nearStaging', nearStart)
       phaseAt = markPhase('fleetNear', phaseAt)
+      await warmCurrentWorld()
+      markPhase('worldDiscovery', worldStart)
       beginScenery?.()
       discover = true
       await warmAlternates()

@@ -912,6 +912,9 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
     },
   }
   const smallSystem = {
+    *precompileMeshes() {
+      events.push('hiddenWorldFx')
+    },
     async warmCovered() {
       events.push('smallSystem')
     },
@@ -938,19 +941,21 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
   await vi.runAllTimersAsync()
   await run
 
-  // Discovery order: shed/relief PostChain pre-dispatch (empty scene) -> world -> nearFleet -> lower relief PostChain -> smallSystem -> farFleet.
+  // Discovery order: shed/relief PostChain pre-dispatch (empty scene) -> primary world -> nearFleet -> hidden world FX -> lower relief PostChain -> smallSystem -> farFleet.
   expect(preTargetSceneMask).toBe(0)
   expect(nearMesh.layers.mask).toBe(1)
   const idxPreShed = events.indexOf('post:3:s')
   const idxWorld = events.indexOf('world')
   const idxNear = events.indexOf('nearFleet')
+  const idxHiddenFx = events.indexOf('hiddenWorldFx')
   const idxPostLower = events.indexOf('post:2:f')
   const idxSmall = events.indexOf('smallSystem')
   const idxFar = events.indexOf('farFleet')
   expect(idxPreShed).toBe(0)
   expect(idxWorld).toBeGreaterThan(idxPreShed)
   expect(idxNear).toBeGreaterThan(idxWorld)
-  expect(idxPostLower).toBeGreaterThan(idxNear)
+  expect(idxHiddenFx).toBeGreaterThan(idxNear)
+  expect(idxPostLower).toBeGreaterThan(idxHiddenFx)
   expect(idxSmall).toBeGreaterThan(idxPostLower)
   expect(idxFar).toBeGreaterThan(idxSmall)
 })
