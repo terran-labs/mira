@@ -42,7 +42,7 @@ import type {Terrain} from '../../world/Terrain'
 import type {TileShiftEvent,Vehicle,VehicleObjectEvents} from '../Vehicle'
 import {ParticleBatch} from './ParticleBatch'
 import {RibbonBatch,trailAnchor,trailWidthAt} from './RibbonBatch'
-import {dustSprite,fireBodyValue,glowSprite,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
+import {dustSprite,fireBodyValue,plasmaSprite,sparkSprite,tyreMarkAlpha} from './sprites'
 import {contactFire,contactGasDrift,contactGasLife,contactGasLight,contactGasSize,contactSparks,flameBody,flameHeight,fleckLife,fleckSize,fleckThrow,fleckWind} from '../../fx/params'
 import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
 import {DEFAULT_TREAD,DUSTS,SILT,TREADS,dustStyleFor,markChannel,markVariant,rutWidth,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
@@ -161,7 +161,6 @@ class EffectWorld implements System {
   /** A bigger trail ring is waiting behind the settings veil (issue 650). */
   private trailGrowQueued=false
   dust!:ParticleBatch
-  energy!:ParticleBatch
   sparks!:ParticleBatch
   redSparks!:ParticleBatch
   fire!:ParticleBatch
@@ -169,7 +168,7 @@ class EffectWorld implements System {
   crustSparks!:ParticleBatch
   readonly lamps=new T.InstancedMesh(new T.SphereGeometry(.09,8,6),new T.MeshBasicMaterial({color:0xffffff}),512)
   clock=0
-  readonly stats={vehicles:0,particles:0,marks:0,emitted:0,updateMs:0,peakUpdateMs:0,batches:10,pools:0}
+  readonly stats={vehicles:0,particles:0,marks:0,emitted:0,updateMs:0,peakUpdateMs:0,batches:9,pools:0}
   constructor(readonly game:Game){
     // Every sprite and the tyre mark are generated in the shader (sprites.ts); nothing is loaded.
     this.marks=new RibbonBatch(1024,tyreMarkAlpha,false,MARK_END_FADE);this.trails=new RibbonBatch(TRAIL_CAPACITY,undefined,true,1,{facing:true,keepLive:true});this.trails.fadeIn.value=TRAIL_TIP_FADE
@@ -332,8 +331,8 @@ class EffectWorld implements System {
   // Skip lava-contact batches on non-lava worlds so 8 of 10 planets avoid compiling unused fire/spark pipelines.
   *precompileMeshes(): Iterable<T.Mesh> {
     const batches = this.hasLavaNow()
-      ? [this.dust, this.energy, this.sparks, this.redSparks, this.fire, this.embers, this.crustSparks]
-      : [this.dust, this.energy, this.sparks, this.redSparks]
+      ? [this.dust, this.sparks, this.redSparks, this.fire, this.embers, this.crustSparks]
+      : [this.dust, this.sparks, this.redSparks]
     for (const batch of batches) {
       yield batch.mesh
       yield batch.beyond
@@ -383,7 +382,6 @@ class EffectWorld implements System {
       return next
     }
     this.dust = batch(this.dust, Math.floor(budget * .6), dustSprite, false)
-    this.energy = batch(this.energy, Math.floor(budget * .3), glowSprite, true)
     this.sparks = batch(this.sparks, Math.max(2, Math.floor(budget * .05)), greenPlasma, true)
     this.redSparks = batch(this.redSparks, Math.max(2, Math.floor(budget * .05)), redPlasma, true)
     const all = qualityBudget().particles
@@ -400,10 +398,10 @@ class EffectWorld implements System {
     }
     // Gas and embers lean with the wind, and flecks are carried off by it (lava.fleckWind, set each frame).
     this.fire.windShare=EXHAUST_WIND;this.fire.drift=windDrift;this.embers.windShare=DUST_WIND;this.embers.drift=windDrift;this.crustSparks.drift=windDrift
-    // Dust and exhaust lean downwind with the weather; weapon sparks are too brief to. Tyre
-    // marks are on the ground and take none.
-    this.dust.windShare=DUST_WIND;this.dust.drift=windDrift;this.energy.windShare=EXHAUST_WIND;this.energy.drift=windDrift
-    this.stats.particles=this.dust.capacity+this.energy.capacity+this.sparks.capacity+this.redSparks.capacity+this.fire.capacity+this.embers.capacity+this.crustSparks.capacity
+    // Dust leans downwind with the weather; weapon sparks are too brief to. Tyre marks are on
+    // the ground and take none.
+    this.dust.windShare=DUST_WIND;this.dust.drift=windDrift
+    this.stats.particles=this.dust.capacity+this.sparks.capacity+this.redSparks.capacity+this.fire.capacity+this.embers.capacity+this.crustSparks.capacity
   }
   noise(){return effectNoise(this.serial++)}
   puff(p:T.Vector3,strength=1,color:T.Color=dustColor){
@@ -411,13 +409,13 @@ class EffectWorld implements System {
     for(let i=0;i<n;i++){const a=this.noise()*Math.PI*2;velocity.set(Math.cos(a)*strength,1+this.noise(),Math.sin(a)*strength);this.dust.emit(p,velocity,1,.4+this.noise()*.4,2,color)}
   }
   /** Carry everything already drawn across a world seam with the local player (see VehicleEffects.onTileShift). */
-  shift(dx:number,dz:number){this.dust.shift(dx,dz);this.energy.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)}
+  shift(dx:number,dz:number){this.dust.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)}
   postPhysics(){const list=this.vehicleList;for(let i=0;i<list.length;i++)list[i].captureLanding()}
   update(dt:number){
     const start=performance.now(),lightDt=dt;dt=Math.min(.1,dt);this.clock+=dt
     this.coneFrame=-1;this.lampFrame=-1;this.lampBatchFrame=-1
     if(this.level!==graphicsLevel.value)this.rebudget()
-    const clock=this.clock;this.dust.clock.value=clock;this.energy.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
+    const clock=this.clock;this.dust.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
     this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value;this.marks.shoulder.value=tyreMarkShoulder.value;this.marks.wallShade.value=tyreMarkWallShade.value
     // The trail ring in use grows with the trail's life, so the shipped 0.8 s draws what it always did (issue 650).
@@ -505,10 +503,10 @@ class EffectWorld implements System {
     // all. The bezels' draw writes every lamp's glare, so it comes back a frame after one lights.
     this.headlamps.glare.visible=optics&&this.headlamps.drawn.glares>0
     this.stats.vehicles=this.vehicles.size;this.stats.marks=this.marks.used
-    this.stats.emitted=this.dust.emitted+this.energy.emitted+this.sparks.emitted+this.redSparks.emitted+this.fire.emitted+this.embers.emitted+this.crustSparks.emitted
+    this.stats.emitted=this.dust.emitted+this.sparks.emitted+this.redSparks.emitted+this.fire.emitted+this.embers.emitted+this.crustSparks.emitted
     this.stats.updateMs=performance.now()-start;this.stats.peakUpdateMs=Math.max(this.stats.peakUpdateMs,this.stats.updateMs)
   }
-  dispose(){this.unwarm?.();this.pools.dispose();this.headlamps.dispose();this.lamps.removeFromParent();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(let i=0;i<this.vehicleList.length;i++)this.vehicleList[i].dispose();this.vehicles.clear();this.vehicleList.length=0;this.vehicleKeys.length=0;for(const b of [this.dust,this.energy,this.sparks,this.redSparks,this.fire,this.embers,this.crustSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
+  dispose(){this.unwarm?.();this.pools.dispose();this.headlamps.dispose();this.lamps.removeFromParent();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(let i=0;i<this.vehicleList.length;i++)this.vehicleList[i].dispose();this.vehicles.clear();this.vehicleList.length=0;this.vehicleKeys.length=0;for(const b of [this.dust,this.sparks,this.redSparks,this.fire,this.embers,this.crustSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
 }
 function worldFor(game:Game){let w=worlds.get(game);if(!w){w=new EffectWorld(game);worlds.set(game,w);game.add(w, 'Vehicle effects');w.registerWarm()}return w}
 
@@ -618,7 +616,6 @@ class VehicleEffects {
   private sootDue=0
   /** Whether the vehicle was touching lava last frame: the first touch throws a burst. */
   private inLava=false
-  private exhaustTimer=0
   private trailTimer=0
   private pendingLanding=0
   private inLiquid=false
@@ -1018,7 +1015,7 @@ class VehicleEffects {
     if(v.zorbed){this.reset();return}
     // Suppress distant emissions. Existing particles continue their bounded shader lifetime.
     if(far)return
-    this.dustTimer+=dt;this.exhaustTimer+=dt;this.trailTimer+=dt
+    this.dustTimer+=dt;this.trailTimer+=dt
     const grounded=v.wheelsGrounded>0
     const impact=this.pendingLanding||(!this.buggy&&grounded&&!this.wasGrounded?-this.lastVertical:0)
     // Only sample terrain height at the vehicle center when landing puff or hover wash actually reads it.
@@ -1150,20 +1147,8 @@ class VehicleEffects {
         const amount=this.dustAt(at,groundDust)
         if(w.noise()<Math.min(1,amount)){velocity.set(Math.cos(a)*strength*3,.5,Math.sin(a)*strength*3);w.dust.emit(at,velocity,1,.3+strength,2,groundDust)}}
     }
-    // Hovercraft stern duct exhaust (issue 658 deleted the jet's legacy w.energy puffs; JetPlume draws jet thrust).
-    if(v.kind==='hovercraft'&&p.y>=liquid){
-      const rate=100*rateScale
-      if(this.exhaustTimer>=1/rate){
-        const count=Math.min(12,Math.floor(this.exhaustTimer*rate));this.exhaustTimer=0
-        for(let i=0;i<count;i++){
-          // Hovercraft: the centre of the duct lip on the generated body (life .3, size .8, speed 7).
-          this.point(0,.395,2,at)
-          const throttle=Math.max(.05,this.throttle)
-          velocity.set(0,0,7*throttle).applyQuaternion(this.q).add(rawVelocity)
-          w.energy.emit(at,velocity,.3,.8*Math.max(.2,throttle),-.95,this.color)
-        }
-      }
-    }
+    // Issues 658 & 675: Jet, Hovercraft, and Cyber draw primary thruster plumes procedurally
+    // (JetPlume / GameHover / CyberSkin); legacy trailing puff-flame particle emission is deleted fleet-wide.
     this.trailing=(this.buggy&&v.wingsOpen&&(!wingScan.value||v.getWingTip(1,tip)))||(v.kind==='jet'&&v.input.special&&speed>(this.trailing?TRAIL_STOP:TRAIL_START))
     if(this.trailing){
       // The drawn planet's 1 / R while vehicles are bent rigidly (world/curve.ts), else 0.
