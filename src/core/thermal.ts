@@ -13,8 +13,36 @@
  * the level while the phone is warm and step down before the clocks collapse (core/quality.ts,
  * QualityGovernor.noteThermal).
  */
-interface NativeBridge { gameMode?: () => number; thermalStatus?: () => number; thermalHeadroom?: (seconds: number) => number }
+interface NativeBridge {
+  gameMode?: () => number
+  thermalStatus?: () => number
+  thermalHeadroom?: (seconds: number) => number
+  setFrameRate?: (hz: number) => void
+}
 const bridge = (): NativeBridge | undefined => (typeof window === 'undefined' ? undefined : (window as Window & { MiraNative?: NativeBridge }).MiraNative)
+
+/** Android PowerManager.getThermalHeadroom enforces a 10 s OS cooldown and returns NaN if polled sooner. */
+export const THERMAL_HEADROOM_CACHE_MS = 11_000
+const headroomCache = new Map<number, { value: number; at: number; native: NativeBridge }>()
+let lastFrameRateBridge: NativeBridge | null = null
+let lastNativeFrameRate = -1
+
+/** Clear cached thermal headroom readings (for unit tests). */
+export function resetThermalHeadroomCache(): void { headroomCache.clear() }
+
+/** True when the host exposes Android thermal headroom forecasting. */
+export function hasThermalHeadroom(): boolean { return typeof bridge()?.thermalHeadroom === 'function' }
+
+/** Ask the native Android shell (if present) to vote for a SurfaceFlinger refresh rate. */
+export function setNativeFrameRate(hz: number): void {
+  const native = bridge()
+  if (!native?.setFrameRate) return
+  const target = hz > 0 ? hz : 120
+  if (native === lastFrameRateBridge && target === lastNativeFrameRate) return
+  lastFrameRateBridge = native
+  lastNativeFrameRate = target
+  try { native.setFrameRate(target) } catch { /* Native refresh-rate hint is optional. */ }
+}
 
 export type AndroidGameMode = 'standard' | 'battery' | 'performance'
 
@@ -36,11 +64,25 @@ export function thermalStatus(): number | null {
 /**
  * Forecast headroom from the host: 1.0 is the point at which it starts throttling, less is
  * cooler, more is hotter. NaN where unknown (Android's own answer when it cannot forecast).
+ * Caches finite readings per forecast horizon for 11 s so repeated UI/history polls do not
+ * trip Android's 10 s PowerManager.getThermalHeadroom() rate limit. Never caches NaN.
  */
-export function thermalHeadroom(forecastSeconds = 10): number {
+export function thermalHeadroom(forecastSeconds = 10, now = Date.now()): number {
   const native = bridge()
   if (!native?.thermalHeadroom) return NaN
-  try { return Number(native.thermalHeadroom(forecastSeconds)) } catch { return NaN }
+  const key = Math.round(forecastSeconds)
+  const cached = headroomCache.get(key)
+  if (cached && cached.native === native && now - cached.at < THERMAL_HEADROOM_CACHE_MS) {
+    return cached.value
+  }
+  try {
+    const value = Number(native.thermalHeadroom(forecastSeconds))
+    if (Number.isFinite(value)) {
+      headroomCache.set(key, { value, at: now, native })
+      return value
+    }
+    return NaN
+  } catch { return NaN }
 }
 /** Android's names for the scale, by status. */
 export const THERMAL_NAMES = ['none', 'light', 'moderate', 'severe', 'critical', 'emergency', 'shutdown'] as const

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { sanitize, terrainLodRadius } from '../../shared/params'
 import { autoQuality, buildLadder, GOVERNOR, LEVELS, QualityGovernor, RUNG_TIMING, type GovernorChange, type GovernorOptions, type QualityLevel, type RungSettings } from '../../src/core/quality'
 
 const VSYNC = 1000 / 60
@@ -28,6 +29,15 @@ const gov = (options: GovernorOptions, maxRatio = LEVELS[options.level].pixelRat
 
 const ALL = [0, 1, 2, 3, 4, 5] as QualityLevel[]
 describe('quality ladder', () => {
+  it('never delays mobile recovery for a terrain step that rounds to the same radius', () => {
+    for (const level of ALL) {
+      const ladder = buildLadder(level, 1, true, null, 1, true, 'mobile')
+      for (let i = 1; i < ladder.length; i++) {
+        const from = ladder[i - 1].terrainRadius, to = ladder[i].terrainRadius
+        if (from !== to) expect(sanitize(terrainLodRadius.def, to)).not.toBe(sanitize(terrainLodRadius.def, from))
+      }
+    }
+  })
   it('responds to sustained graphics pressure on one axis at a time and holds terrain climbs while hot', () => {
     const g = gov({ level: 4, terrainAuto: true, levelPinned: true, devicePixelRatio: 1 })
     const base = g.settings
