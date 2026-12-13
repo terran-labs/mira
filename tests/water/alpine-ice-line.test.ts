@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { BufferGeometry, Float32BufferAttribute, Vector3 } from 'three/webgpu'
-import { AlpineIceGround, alpineIceLine, alpineIceWaveScale, splitWaterAtIceLine } from '../../src/world/terrain/alpineIce'
+import { AlpineIceGround, alpineIceLine, alpineIceWaveScale, liquidFallSheetAtIceLine, splitWaterAtIceLine } from '../../src/world/terrain/alpineIce'
+import { FALL_OVER_RIVER, RIVER_OVER_STILL, WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { defaultTerrainSettings, KIND_ALPINE, KIND_VOLCANIC } from '../../src/world/terrain/settings'
 
@@ -55,5 +56,34 @@ describe('Alpine inland water phase', () => {
     expect(alpineIceWaveScale(Infinity, 10)).toBe(1)
     surface.clear()
     expect(surface.heightAt(2, 1)).toBe(-Infinity)
+  })
+
+  it('draws liquid waterfall sheets after seated river water and never turns falls into mid-air ice (#598)', () => {
+    // Waterfall sheets must draw strictly after still pools and seated rivers (whose waterSceneCopy
+    // composite writes opacity 1) and strictly before vehicle wings (-1) and mist (0).
+    expect(WATER_RENDER_ORDER + FALL_OVER_RIVER).toBeGreaterThan(WATER_RENDER_ORDER + RIVER_OVER_STILL)
+    expect(WATER_RENDER_ORDER + FALL_OVER_RIVER).toBeLessThan(-1)
+
+    // Wholly below snowline ice: kept intact.
+    const below = ribbon(9, 4)
+    expect(liquidFallSheetAtIceLine(below, 10)).toBe(below)
+    expect(liquidFallSheetAtIceLine(below, Infinity)).toBe(below)
+
+    // Wholly at/above snowline ice: dropped (no mid-air seaIce sheet or collider).
+    const above = ribbon(16, 10)
+    expect(liquidFallSheetAtIceLine(above, 10)).toBeNull()
+
+    // Straddling snowline ice: retains only the liquid lower sheet <= iceLine.
+    const straddle = ribbon(13, 6)
+    const clipped = liquidFallSheetAtIceLine(straddle, 10)
+    expect(clipped).not.toBeNull()
+    expect(clipped).not.toBe(straddle)
+    clipped!.computeBoundingBox()
+    expect(clipped!.boundingBox!.max.y).toBeCloseTo(10, 5)
+    expect(clipped!.boundingBox!.min.y).toBeCloseTo(6, 5)
+    clipped!.dispose()
+    below.dispose()
+    above.dispose()
+    straddle.dispose()
   })
 })
