@@ -96,6 +96,8 @@ export interface TerrainStaticObstacle {
 export interface TerrainRenderQuality {
   /** 0 weakest phone, 1 mobile, 2 desktop. */
   level: number
+  /** Full graphics quality rung (0 Minimal .. 5 Ultra) when provided by QualityGovernor. */
+  quality?: number
   /** Metres the level wants drawn at all. */
   drawDistance: number
   /** 0..1 share of full detail. */

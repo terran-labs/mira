@@ -33,8 +33,15 @@ describe('connected arrival court', () => {
       const pad = materializationPointOf(sampler)
       const arrival = scene.getObjectByName('arrival-court')!
       expect(arrival).toBeDefined()
+      expect(arrival.children.filter(mesh => mesh.visible).map(mesh => mesh.name)).toEqual([
+        'arrival-court-solid-lod0', 'arrival-court-glass-lod0', 'arrival-court-mist', 'arrival-court-butterflies',
+      ])
       expect(arrival.children.map(mesh => mesh.name)).toEqual([
-        'arrival-court-solid', 'arrival-court-glass', 'arrival-court-mist', 'arrival-court-butterflies',
+        'arrival-court-solid-lod0', 'arrival-court-glass-lod0',
+        'arrival-court-solid-lod1', 'arrival-court-glass-lod1',
+        'arrival-court-solid-lod2', 'arrival-court-glass-lod2',
+        'arrival-court-solid-lod3', 'arrival-court-glass-lod3',
+        'arrival-court-mist', 'arrival-court-butterflies',
       ])
       for (const station of stations) {
         expect(wrapDistance(pad.x, pad.z, station.x, station.z, on.size)).toBeGreaterThan(ARRIVAL_COURT_RADIUS + station.footprintRadius)
