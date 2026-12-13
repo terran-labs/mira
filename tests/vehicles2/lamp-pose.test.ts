@@ -35,11 +35,13 @@ describe('one lamp pose for every view of a headlight', () => {
       writeVehicleCones(mesh, 0, object, [lamp], new T.Color(1, 1, 1), 1, m, undefined, pose, [length], [1, 1], [depth])
       mesh.getMatrixAt(0, m)
       const tip = new T.Vector3(0, 0, -1).applyMatrix4(m)
-      expect(tip.y).toBeCloseTo(bed, 2)
+      // The shell can extend past a short axis hit. The bed clips the part below its surface.
+      expect(tip.y).toBeLessThanOrEqual(bed + .005)
+      const coneLanding = (point.z - tip.z) * ((point.y - bed) / (point.y - tip.y))
       pools.update([{ object, pose, size: 1, strength: 1 }], point, flat, () => {}, 4, 0, () => bed)
       const attr = pools.mesh.geometry.getAttribute('poolAxis')
       const poolLanding = pose.restHeight * attr.getZ(0) / attr.getY(0)
-      return { cone: point.z - tip.z, poolLanding, reach: attr.getW(0), face: spot.color.r }
+      return { cone: coneLanding, poolLanding, reach: attr.getW(0), face: spot.color.r }
     }
     const old = measure(1), extended = measure(underwaterReachScale.def.default)
     expect(extended.cone).toBeGreaterThanOrEqual(2 * old.cone)

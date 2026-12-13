@@ -13,7 +13,7 @@ import * as T from 'three/webgpu'
 import type { Game, System } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { attachVehicleEffects, samplePlanktonSources, type PlanktonSource } from '../../src/vehicles/effects'
-import { CONE_ORDER, CONE_ORDER_BEYOND_WATER, headlightCones } from '../../src/vehicles/effects/cones'
+import { CONE_ORDER, CONE_ORDER_BEYOND_WATER, CONE_ROOT, headlightCones, underwaterConeRoot } from '../../src/vehicles/effects/cones'
 import { headlightsEnabled } from '../../src/vehicles/effects/headlights'
 import { LAMP_POSES, lampPitch } from '../../src/vehicles/effects/lamps'
 import { GroundPools, POOL_ORDER, POOL_ORDER_BEYOND_WATER } from '../../src/vehicles/effects/pools'
@@ -172,7 +172,7 @@ describe('lamps across the water surface', () => {
     const m = new T.Matrix4()
     far.getMatrixAt(0, m)
     const lampWater = far.geometry.getAttribute('lampWater')
-    return { game, world, vehicle, near, far, length: Math.hypot(m.elements[8], m.elements[9], m.elements[10]), wet: lampWater.getX(0), sea: lampWater.getY(0), inlandLevel: lampWater.getZ(0), pose }
+    return { game, world, vehicle, near, far, length: Math.hypot(m.elements[8], m.elements[9], m.elements[10]), wet: lampWater.getX(0), sea: lampWater.getY(0), inlandLevel: lampWater.getZ(0), root: lampWater.getW(0), pose }
   }
 
   it('limits plankton flares and parting to active submerged lamps and moving hulls', ({ onTestFinished }) => {
@@ -229,6 +229,20 @@ describe('lamps across the water surface', () => {
     expect(rig.inlandLevel).toBeCloseTo(35)
   })
 
+  it('lets a long submerged beam reach full strength near the lamp', ({ onTestFinished }) => {
+    const rig = coneRig(-1, onTestFinished)
+    expect(rig.length * CONE_ROOT).toBeGreaterThan(underwaterConeRoot.value)
+    expect(rig.length * rig.root).toBeCloseTo(underwaterConeRoot.value)
+  })
+
+  it('keeps the upper submerged beam visible when the axis hits the bed at the lamp', ({ onTestFinished }) => {
+    const clearance = .02
+    const rig = coneRig(-4 + clearance, onTestFinished)
+    expect(clearance / Math.sin(lampPitch(rig.pose, underwaterReachScale.value))).toBeLessThan(underwaterConeRoot.value)
+    expect(rig.length * rig.root).toBeCloseTo(underwaterConeRoot.value)
+    expect(rig.wet).toBe(1)
+  })
+
   it('ends a beam from above the water at the surface, not in the deep under it', ({ onTestFinished }) => {
     // The owner, 4 December 2026 (#277): a hovercraft's beam must not slice into deep water.
     const height = 1
@@ -240,5 +254,6 @@ describe('lamps across the water surface', () => {
     // A lamp in the air over the sea: the shader clips its beam to the air.
     expect(rig.wet).toBe(0)
     expect(rig.sea).toBe(1)
+    expect(rig.root).toBeCloseTo(CONE_ROOT)
   })
 })
