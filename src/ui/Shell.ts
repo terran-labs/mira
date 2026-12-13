@@ -57,7 +57,7 @@ import { wordmarkSvg } from './brand/logo'
 import { Galaxy, GALAXY_MAX, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
-import { onThermal, thermalStatus } from '../core/thermal'
+import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
 import { CAPTION_INSET, captionNeedsSnap, captionClearance, captionKey, captionLayout, captionOptions, preferPrevious, type CaptionOption, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
@@ -567,6 +567,7 @@ export class Shell implements System {
     const signal = this.abort.signal
     this.followPointer(signal)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
+    setNativeGameState(false, 'none')
     this.releaseCursor()
     // The world inspector and the display for when the cursor is captured (inspector/).
     this.inspector = new Inspector(this.element, {
@@ -1686,6 +1687,7 @@ export class Shell implements System {
     this.lobbyAddress?.showLobby()
     if (this.exitAsking) this.setExitAsking(false)
     this.menuVisible = true; this.overlay.hidden = false; this.overlay.inert = false; if (this.galaxy) this.galaxy.enabled = true
+    setNativeGameState(false, 'none')
     this.releaseCursor()
     this.game.input.suspended = true; this.game.input.mouseFire = false; this.game.input.poll(); this.touch.enabled = false
     this.audio.enabled = false; this.audio.setLobbyVisible(true); this.element.classList.remove('is-playing', 'is-daydream'); this.showPanel(panel)
@@ -1736,6 +1738,7 @@ export class Shell implements System {
   private async enterWithoutFlight(changeWorld?: () => void) {
     if (this.dropping) return
     const releaseAudio = this.audio.holdLoadingAudio()
+    setNativeGameState(true, 'content')
     this.dropping = true
     this.game.holdDraws = true
     this.overlay.inert = true
@@ -1757,7 +1760,10 @@ export class Shell implements System {
         this.onPrepareWorldArrival?.()
         this.leftWorld = false
         this.closeMenu(); startHudReveal(this.element)
-      } finally { releaseAudio() }
+      } finally {
+        if (!this.playing) setNativeGameState(false, 'none')
+        releaseAudio()
+      }
       this.onWorldArrival?.()
       this.showHelp(false)
     }
@@ -1782,6 +1788,7 @@ export class Shell implements System {
     const releaseAudio = this.audio.holdLoadingAudio({ descentSeconds: seen > 0 ? DESCENT_AUDIO_QUICK : DESCENT_AUDIO_FIRST })
     this.game.holdDraws = true
     this.dropping = true; root.classList.add('is-descending'); this.overlay.inert = true
+    setNativeGameState(true, 'content')
     // Overlap non-GPU entry fleet fetches (Omega/Cyber GLBs + tread modules) with the galaxy dive.
     // Runs strictly after Play is clicked, never in the lobby.
     this.game.prefetchEntryFleet?.()
@@ -1826,6 +1833,7 @@ export class Shell implements System {
       this.onPrepareWorldArrival?.()
       if (ground) ground.staged = false
       this.game.holdDraws = false
+      setNativeGameState(false, 'gameplay')
       lift(); stopFollowingWorld?.(); stopFollowingWorld = undefined
       // Through the air: the lobby fades off the top of the game, which arrives blurred and clears.
       const length = skip ? 0 : seen > 0 ? 1700 : 2400
@@ -1861,7 +1869,8 @@ export class Shell implements System {
           this.leftWorld = false
           this.closeMenu(); startHudReveal(this.element); this.showHelp(false)
         }
-        else if (!this.abort.signal.aborted) { cancelStartupPlayRequest(); this.releaseCursor(); this.overlay.inert = false; galaxy.home() }
+        else if (!this.abort.signal.aborted) { setNativeGameState(false, 'none'); cancelStartupPlayRequest(); this.releaseCursor(); this.overlay.inert = false; galaxy.home() }
+        else { setNativeGameState(false, 'none') }
       } finally { releaseAudio() }
       if (landed && !revealed) this.onWorldArrival?.()
     }
@@ -1894,6 +1903,7 @@ export class Shell implements System {
       this.hidePlayControls()
       this.audio.enabled = false; this.audio.setLobbyVisible(true)
       this.menuVisible = true
+      setNativeGameState(false, 'none')
       root.classList.add('is-descending'); root.classList.remove('is-playing', 'is-daydream')
       // The galaxy wakes behind the game, transparent, in the world's air: its first frames
       // are drawn before anyone can see them.
@@ -2006,6 +2016,7 @@ export class Shell implements System {
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
     if (this.twins) { this.closeTwinChooser(); this.flatTwinPresence?.setActive(false) }
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
+    setNativeGameState(false, 'gameplay')
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
     clearTimeout(this.mobileNudgeTimer); this.mobileNudgeTimer = undefined
     this.mobileNudge.sync()

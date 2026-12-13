@@ -1,6 +1,8 @@
 plugins { id("com.android.application") }
 
 val miraVersion = providers.gradleProperty("miraVersion").get()
+val appIdSuffix = providers.gradleProperty("miraAppIdSuffix").orNull?.trim().orEmpty()
+val labelSuffix = if (appIdSuffix.isNotEmpty()) " (Dev)" else ""
 val keyPath = System.getenv("MIRA_ANDROID_KEYSTORE_PATH")
 android {
     namespace = "cc.mira.app"
@@ -10,19 +12,20 @@ android {
         targetSdk = 37
         versionName = miraVersion
         versionCode = providers.gradleProperty("miraVersionCode").get().toInt()
+        if (appIdSuffix.isNotEmpty()) applicationIdSuffix = appIdSuffix
     }
     flavorDimensions += "channel"
     productFlavors {
         create("prod") {
             dimension = "channel"
             applicationId = "cc.mira.app"
-            manifestPlaceholders["label"] = "Mira"
+            manifestPlaceholders["label"] = "Mira$labelSuffix"
             buildConfigField("String", "HOST", "\"mira.cc\"")
         }
         create("beta") {
             dimension = "channel"
             applicationId = "cc.mira.beta"
-            manifestPlaceholders["label"] = "Mira Beta"
+            manifestPlaceholders["label"] = "Mira Beta$labelSuffix"
             buildConfigField("String", "HOST", "\"beta.mira.cc\"")
         }
     }

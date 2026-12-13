@@ -170,4 +170,40 @@ describe('thermalHeadroom 11 s finite cache and native frame-rate voting', () =>
       else (globalThis as { window?: unknown }).window = prevWindow
     }
   })
+
+  it('forwards Android GameState loading/mode transitions with deduplication and plain-browser no-op safety', async () => {
+    const { setNativeGameState } = await import('../../src/core/thermal')
+    const prevWindow = (globalThis as { window?: unknown }).window
+    const states: Array<[boolean, number]> = []
+    try {
+      // Plain browser (no MiraNative bridge): safe no-op.
+      delete (globalThis as { window?: unknown }).window
+      expect(() => setNativeGameState(true, 'content')).not.toThrow()
+      ;(globalThis as { window?: unknown }).window = {}
+      expect(() => setNativeGameState(false, 'gameplay')).not.toThrow()
+
+      // Native bridge present: maps 'content' -> 4, 'gameplay' -> 3, 'none' -> 0 and deduplicates repeats.
+      ;(globalThis as { window?: unknown }).window = {
+        MiraNative: {
+          setGameState: (isLoading: boolean, mode: number) => { states.push([isLoading, mode]) },
+        },
+      }
+      setNativeGameState(true, 'content')
+      setNativeGameState(true, 'content')
+      setNativeGameState(false, 'gameplay')
+      setNativeGameState(false, 'gameplay')
+      setNativeGameState(false, 'none')
+      setNativeGameState(false, 'none')
+      setNativeGameState(true, 'content')
+      expect(states).toEqual([
+        [true, 4],
+        [false, 3],
+        [false, 0],
+        [true, 4],
+      ])
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window
+      else (globalThis as { window?: unknown }).window = prevWindow
+    }
+  })
 })
