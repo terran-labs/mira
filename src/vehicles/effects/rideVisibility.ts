@@ -433,7 +433,7 @@ export class RideVehicleLook {
     if (changed) buffer.needsUpdate = true
   }
 
-  private addPart(source: T.Mesh): Part {
+  private addPart(source: T.Mesh, existingWire?: WireSlice): Part {
     const original = source.material
     const fade = Array.isArray(original) ? original.map(m => this.fadeMaterial(m)) : this.fadeMaterial(original)
     const warm = arrivalSilhouette(source, Array.isArray(fade) ? fade[0] : fade)
@@ -458,6 +458,7 @@ export class RideVehicleLook {
     depth.castShadow = depth.receiveShadow = false
     source.add(depth)
     part.depth = depth
+    if (existingWire) { part.wire = existingWire; return part }
     const instanced = source as T.InstancedMesh
     const count = instanced.isInstancedMesh ? instanced.instanceMatrix.count : 1
     // A batch of many small parts (a track's belt links) would be noise, not an outline; the cabin is left out.
@@ -466,11 +467,11 @@ export class RideVehicleLook {
     return part
   }
 
-  private removePart(part: Part): void {
+  private removePart(part: Part, keepWire = false): void {
     part.warm.removeFromParent()
     this.retireQueue.push(part.warm)
     if (part.depth) { part.depth.removeFromParent(); this.retireQueue.push(part.depth) }
-    if (part.wire) this.partsChanged = true
+    if (part.wire && !keepWire) this.partsChanged = true
   }
 
   private refresh(): void {
@@ -486,7 +487,24 @@ export class RideVehicleLook {
         const materialMatches = mesh.material === part.original || mesh.material === part.fade
         if (materialMatches && mesh.geometry === part.warm.geometry) return
         this.restorePart(part)
-        this.removePart(part)
+        const instanced = mesh as T.InstancedMesh
+        const count = instanced.isInstancedMesh ? instanced.instanceMatrix.count : 1
+        const entries = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        // Material-only swaps (e.g. showroom tier preview under cover) do not alter wire edges:
+        // preserve the existing wire slice so buildWire() does not replace LineSegments2 geometry mid-discovery (#408).
+        const keepsWire = Boolean(
+          part.wire &&
+          mesh.geometry === part.warm.geometry &&
+          part.wire.instances === count &&
+          !mesh.userData.rideInterior &&
+          entries.some(m => m.visible && !m.transparent),
+        )
+        const preservedWire = keepsWire ? part.wire : undefined
+        this.removePart(part, keepsWire)
+        const added = this.addPart(mesh, preservedWire)
+        if (added.wire && !keepsWire) this.partsChanged = true
+        this.parts.set(mesh, added)
+        return
       }
       const added = this.addPart(mesh)
       if (added.wire) this.partsChanged = true
