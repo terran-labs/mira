@@ -7,6 +7,7 @@ import { defineParam, params } from '../../../shared/params'
 import { retire } from '../../core/retire'
 import { markRange } from '../../fx/updateRanges'
 import { applyCurve } from '../../world/curve'
+import { isMovingBatchHandle } from '../jetgen/MovingBatch'
 import { arrivalSilhouette, rideAuthoredMaterials } from './arrivalLook'
 
 export const rideVehicleVisibility = defineParam<number>({
@@ -481,8 +482,11 @@ export class RideVehicleLook {
     root.traverse(object => {
       const mesh = object as T.Mesh
       if (!mesh.isMesh || mesh.userData.arrivalGhost) return
-      live.add(mesh)
       const part = this.parts.get(mesh)
+      // Batches are built before attachment. Preparing a handle's children
+      // would also reveal the handle itself in covered ancestor sweeps.
+      if (!part && isMovingBatchHandle(mesh)) return
+      live.add(mesh)
       if (part) {
         const materialMatches = mesh.material === part.original || mesh.material === part.fade
         if (materialMatches && mesh.geometry === part.warm.geometry) return
