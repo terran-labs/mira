@@ -30,7 +30,7 @@ export const BIOME_LOOKS: Record<RecipeId, Look> = {
   alpine: { gain: [1.034, 1.053, 1.087], lift: [0, 0.003, 0.012], contrast: 0.66, saturation: 1.12 },
   archipelago: { gain: [0.96, 1.035, 1.025], lift: [0.0, 0.016, 0.018], contrast: 0.12, saturation: 1.09 },
   ice: { gain: [0.98, 1.015, 1.055], lift: [0.012, 0.022, 0.035], contrast: 0.13, saturation: 0.95 },
-  obsidian: { gain: [1.02, 0.98, 1.035], lift: [0.010, 0.004, 0.018], contrast: 0.23, saturation: 0.96 },
+  obsidian: { gain: [1.05, 0.98, 0.94], lift: [0.006, 0.002, 0.005], contrast: 0.26, saturation: 1.08 },
   badlands: { gain: [1.06, 0.985, 0.94], lift: [0.018, 0.007, 0.003], contrast: 0.19, saturation: 1.07 },
   moon: { gain: [1.01, 1.01, 1.01], lift: [0.012, 0.012, 0.012], contrast: 0.16, saturation: 0.95 },
   swamp: { gain: [0.975, 1.04, 0.965], lift: [0.004, 0.017, 0.009], contrast: 0.16, saturation: 1.08 },

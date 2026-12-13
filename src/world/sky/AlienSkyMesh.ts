@@ -697,7 +697,8 @@ fn flatCloudShadeF16(
   rawSunIn: vec3<f32>, gradeHereIn: f32, glowTintIn: vec3<f32>, skyAmbientIn: vec3<f32>,
   cloudNoiseIn: f32, thresholdIn: f32, cloudMaskIn: f32, cosThetaIn: f32,
   dayFactorIn: f32, nightGlowIn: f32, directionIn: vec3<f32>, moonDirIn: vec3<f32>,
-  starBrightnessIn: f32, moonStrengthIn: f32, cloudNightFillIn: vec3<f32>
+  starBrightnessIn: f32, moonStrengthIn: f32, cloudNightFillIn: vec3<f32>,
+  cloudLitTintIn: vec3<f32>, cloudShadeTintIn: vec3<f32>
 ) -> vec3<f32> {
   let rawSun = vec3<f16>(min(max(rawSunIn, vec3<f32>(0.0)), vec3<f32>(60000.0)));
   let gradeHere = f16(gradeHereIn);
@@ -733,7 +734,9 @@ fn flatCloudShadeF16(
   }
   let dayFactor = f16(dayFactorIn);
   let nightGlow = f16(nightGlowIn);
-  let dayCloud = (skyAmbient + dayLight) * max(dayFactor, 0.02h);
+  let litTint = vec3<f16>(clamp(cloudLitTintIn, vec3<f32>(0.0), vec3<f32>(4.0)));
+  let shadeTint = vec3<f16>(clamp(cloudShadeTintIn, vec3<f32>(0.0), vec3<f32>(4.0)));
+  let dayCloud = (skyAmbient * shadeTint + dayLight * litTint) * max(dayFactor, 0.02h);
   let nightWeight = min(nightGlow, 1.0h) * (1.0h - dayFactor);
   var cloudColor = dayCloud;
   if (nightWeight > 0.001h) {
@@ -746,7 +749,7 @@ fn flatCloudShadeF16(
     }
     let moonLight = vec3<f16>(0.20h, 0.25h, 0.38h) * (max(f16(starBrightnessIn), nightGlow * 0.25h) * 0.65h * f16(moonStrengthIn));
     let nFill = vec3<f16>(min(max(cloudNightFillIn, vec3<f32>(0.0)), vec3<f32>(60000.0)));
-    let nightCloud = skyAmbient * 0.75h + nFill * (shade * 0.5h + 0.5h) + moonLight * (f16(${FLAT_CLOUD_MOON}) * (shade * 0.6h + 0.25h + moonEdge));
+    let nightCloud = skyAmbient * (shadeTint * 0.75h) + nFill * (shadeTint * (shade * 0.5h + 0.5h)) + moonLight * (litTint * (f16(${FLAT_CLOUD_MOON}) * (shade * 0.6h + 0.25h + moonEdge)));
     cloudColor = mix(dayCloud, nightCloud, nightWeight);
   }
   return vec3<f32>(cloudColor);
@@ -943,6 +946,9 @@ export class AlienSkyMesh extends Mesh {
   readonly showSunDisc = uniform(1)
   /** The night's fill on the flat cloud layer, linear rgb: what lights the land at night, by the night's share (Environment). */
   readonly cloudNightFill = uniform(new Vector3())
+  /** Biome-accented sunlit and shadowed flat-cloud palette tints (cloudLook.ts cloudPalette, #677). */
+  readonly cloudLitTint = uniform(new Vector3(1, 1, 1))
+  readonly cloudShadeTint = uniform(new Vector3(1, 1, 1))
   /** Night sky radiance (already scaled by night amount). */
   readonly nightColor = uniform(new Vector3(0, 0, 0))
   /** Twilight glow colour (already scaled by twilight amount), see skyMath.twilightShape. */
@@ -1861,6 +1867,7 @@ export class AlienSkyMesh extends Mesh {
                     cloudNoiseIn: cloudNoise, thresholdIn: threshold, cloudMaskIn: cloudMask, cosThetaIn: cosTheta,
                     dayFactorIn: dayFactor, nightGlowIn: nightGlow, directionIn: direction, moonDirIn: moonDir,
                     starBrightnessIn: this.starBrightness, moonStrengthIn: this.moonStrength, cloudNightFillIn: this.cloudNightFill,
+                    cloudLitTintIn: this.cloudLitTint, cloudShadeTintIn: this.cloudShadeTint,
                   })
                 }
                 const sunColor = vec3(rawSun).toVar() as N
@@ -1889,7 +1896,9 @@ export class AlienSkyMesh extends Mesh {
                   const silver = invSqrtSd.mul(invSqrtSd).mul(invSqrtSd).mul(0.51).clamp(0.0, 3.0)
                   dayLight.addAssign(sunColor.mul(silver).mul(edge).mul(0.6))
                 })
-                const dayCloud = skyAmbient.add(dayLight).mul(max(dayFactor, 0.02)).toVar()
+                const litTint = this.cloudLitTint as N
+                const shadeTint = this.cloudShadeTint as N
+                const dayCloud = skyAmbient.mul(shadeTint).add(dayLight.mul(litTint)).mul(max(dayFactor, 0.02)).toVar()
                 const nightWeight = nightGlow.min(1.0).mul(float(1.0).sub(dayFactor)).toVar() as N
                 const cOut = vec3(dayCloud).toVar() as N
                 // Uniform guard skips moon silver-lining and night cloud lighting on daytime skies.
@@ -1904,7 +1913,7 @@ export class AlienSkyMesh extends Mesh {
                   const moonLight = vec3(0.20, 0.25, 0.38).mul(this.starBrightness.max(nightGlow.mul(0.25))).mul(0.65).mul(this.moonStrength).toVar()
                   // The flat layer is lit at night as the volume is (issues 434 and 438): the night's own fill
                   // that lights the land, and more of the moon, so a level that draws no volume has no black clouds.
-                  const nightCloud = skyAmbient.mul(0.75).add(this.cloudNightFill.mul(shade.mul(0.5).add(0.5))).add(moonLight.mul(FLAT_CLOUD_MOON).mul(shade.mul(0.6).add(0.25).add(moonEdge)))
+                  const nightCloud = skyAmbient.mul(shadeTint).mul(0.75).add(this.cloudNightFill.mul(shadeTint).mul(shade.mul(0.5).add(0.5))).add(moonLight.mul(litTint).mul(FLAT_CLOUD_MOON).mul(shade.mul(0.6).add(0.25).add(moonEdge)))
                   cOut.assign(mix(dayCloud, nightCloud, nightWeight))
                 })
                 return cOut
@@ -1965,7 +1974,7 @@ export class AlienSkyMesh extends Mesh {
                 const invF = inverseSqrt(fd).toVar() as N
                 const forward = invF.mul(invF).mul(invF).mul(0.25)
                 const behind = graded.add(night).toVar() as N
-                const wisp = behind.mul(0.6).add(sunColor.mul(forward.add(0.3))).toVar() as N
+                const wisp = behind.mul(0.6).add(sunColor.mul(this.cloudLitTint as N).mul(forward.add(0.3))).toVar() as N
                 // Never the brightest thing in the sky: at most a little brighter than the sky behind it.
                 const lumBehind = dot(texColor, vec3(0.2126, 0.7152, 0.0722)), lumWisp = dot(wisp, vec3(0.2126, 0.7152, 0.0722))
                 const capped = wisp.mul(min(1.0, lumBehind.mul(MARS_WISP_MAX_GAIN).add(1e-4).div(max(lumWisp, 1e-6))))

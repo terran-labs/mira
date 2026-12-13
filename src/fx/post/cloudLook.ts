@@ -20,10 +20,12 @@ export interface CloudStrata {
   lens: number
   /** The high veil of cirrus. */
   cirrus: number
-  /** 0 white water cloud, 1 ash or dust. */
+  /** 0 clean vapour, 1 heavy volcanic ash or dust. */
   ash: number
-  /** What the ash or dust share reflects. */
+  /** Sunlit top and rim cloud accent reflectance (linear RGB), coalesced from the biome's atmosphere (#677). */
   tint: RGB
+  /** Shadowed base and belly cloud accent reflectance (linear RGB), richer and deeper than `tint` (#677). */
+  shadowTint: RGB
 }
 
 /** The sky's numbers a frame, as the cloud strata's light needs them. Environment writes it. */
@@ -94,31 +96,74 @@ export function cloudNightScattering(sunY: number, glow: number, out = { ambient
   return out
 }
 
-export const NO_CLOUDS: Readonly<CloudStrata> = Object.freeze({ cumulus: 0, billow: 0, anvil: 0, mid: 0, lens: 0, cirrus: 0, ash: 0, tint: [1, 1, 1] as RGB })
+export const NO_CLOUDS: Readonly<CloudStrata> = Object.freeze({
+  cumulus: 0, billow: 0, anvil: 0, mid: 0, lens: 0, cirrus: 0, ash: 0,
+  tint: [1, 1, 1] as RGB, shadowTint: [1, 1, 1] as RGB,
+})
 
-/** By `terrain.look` (shared/recipes.ts RECIPE_IDS). */
+/**
+ * Per-biome cloud strata and coalesced atmospheric cloud palettes by `terrain.look`
+ * (`shared/recipes.ts` `RECIPE_IDS`). Every atmospheric world pairs a sunlit top/rim accent
+ * (`tint`) with a deeper, more saturated shadowed base/belly accent (`shadowTint`) derived from
+ * its primary atmosphere so clouds never wash out into generic white puffs against alien skies (#677).
+ */
 export const CLOUD_STRATA: readonly Readonly<CloudStrata>[] = [
-  // 0 volcanic: ash-laden heaps and dark high plumes.
-  { cumulus: 0.9, billow: 0.75, anvil: 0.35, mid: 0.3, lens: 0.2, cirrus: 0.55, ash: 0.6, tint: [0.42, 0.33, 0.29] },
-  // 1 desert: little low cloud, a wide veil of high cirrus.
-  { cumulus: 0.55, billow: 0.5, anvil: 0, mid: 0.15, lens: 0.7, cirrus: 1, ash: 0.12, tint: [0.86, 0.7, 0.52] },
-  // 2 alpine: rich cumulus, lens clouds off the peaks, cirrus above.
-  { cumulus: 1, billow: 1, anvil: 0.1, mid: 0.55, lens: 0.85, cirrus: 0.8, ash: 0, tint: [1, 1, 1] },
-  // 3 archipelago: trade-wind cumulus, some rippled rows, cirrus above.
-  { cumulus: 1, billow: 0.9, anvil: 0.15, mid: 0.35, lens: 0.25, cirrus: 0.9, ash: 0, tint: [1, 1, 1] },
-  // 4 ice moon: low flat cloud and a great deal of ice cloud.
-  { cumulus: 0.8, billow: 0.35, anvil: 0, mid: 0.6, lens: 0.5, cirrus: 1, ash: 0, tint: [1, 1, 1] },
-  // 5 obsidian: dark broken cloud.
-  { cumulus: 0.9, billow: 0.6, anvil: 0.3, mid: 0.4, lens: 0.4, cirrus: 0.6, ash: 0.45, tint: [0.36, 0.3, 0.42] },
-  // 6 badlands: tall broken cloud with anvil tops.
-  { cumulus: 1, billow: 1, anvil: 1, mid: 0.25, lens: 0.6, cirrus: 0.5, ash: 0.15, tint: [0.8, 0.58, 0.46] },
+  // 0 volcanic: heavy sulfurous charcoal-soot bases with glowing amber-ochre sunlit rims.
+  { cumulus: 0.9, billow: 0.75, anvil: 0.35, mid: 0.3, lens: 0.2, cirrus: 0.55, ash: 0.6, tint: [0.84, 0.44, 0.16], shadowTint: [0.22, 0.13, 0.11] },
+  // 1 desert: warm sun-baked gold-sandstone and apricot-ochre accented clouds, wide high cirrus.
+  { cumulus: 0.55, billow: 0.5, anvil: 0, mid: 0.15, lens: 0.7, cirrus: 1, ash: 0.12, tint: [0.98, 0.64, 0.28], shadowTint: [0.54, 0.28, 0.14] },
+  // 2 alpine: crisp high-altitude slate-cobalt shadows with cool alabaster-peach sunlit peaks.
+  { cumulus: 1, billow: 1, anvil: 0.1, mid: 0.55, lens: 0.85, cirrus: 0.8, ash: 0, tint: [0.96, 0.80, 0.68], shadowTint: [0.22, 0.38, 0.78] },
+  // 3 archipelago: rich oceanic cerulean-indigo shadowed undersides with luminous warm pearl-peach/gold lit tops.
+  { cumulus: 1, billow: 0.9, anvil: 0.15, mid: 0.35, lens: 0.25, cirrus: 0.9, ash: 0, tint: [1.0, 0.84, 0.66], shadowTint: [0.16, 0.52, 0.88] },
+  // 4 ice moon: crisp glacial sapphire-cyan shaded decks with icy silver-cerulean rims.
+  { cumulus: 0.8, billow: 0.35, anvil: 0, mid: 0.6, lens: 0.5, cirrus: 1, ash: 0, tint: [0.64, 0.88, 1.0], shadowTint: [0.16, 0.46, 0.92] },
+  // 5 obsidian: deep smoked ember-ash bases with warm molten crimson-copper/amber sunlit rims.
+  { cumulus: 0.9, billow: 0.6, anvil: 0.3, mid: 0.4, lens: 0.4, cirrus: 0.6, ash: 0.5, tint: [0.86, 0.38, 0.20], shadowTint: [0.22, 0.12, 0.16] },
+  // 6 badlands: deep terracotta-sienna and copper-rose dramatic storm banks with anvil tops.
+  { cumulus: 1, billow: 1, anvil: 1, mid: 0.25, lens: 0.6, cirrus: 0.5, ash: 0.18, tint: [0.94, 0.44, 0.28], shadowTint: [0.34, 0.13, 0.15] },
   // 7 moon: no air, no cloud.
   NO_CLOUDS,
-  // 8 mire: humid low stratus and a heavy mid layer.
-  { cumulus: 1.1, billow: 0.3, anvil: 0, mid: 0.8, lens: 0.1, cirrus: 0.3, ash: 0.1, tint: [0.62, 0.7, 0.5] },
-  // 9 Mars (#485): ~0.6% Earth pressure. Zero puffy cumulus or mid decks; only ultra-faint high Martian ice wisps.
-  { cumulus: 0, billow: 0, anvil: 0, mid: 0, lens: 0, cirrus: 0.28, ash: 0.06, tint: [0.94, 0.8, 0.66] },
+  // 8 mire: rich humid jade-emerald / moss-teal shadowed bellies with warm chartreuse-mist lit tops.
+  { cumulus: 1.1, billow: 0.3, anvil: 0, mid: 0.8, lens: 0.1, cirrus: 0.3, ash: 0.12, tint: [0.56, 0.78, 0.24], shadowTint: [0.10, 0.34, 0.24] },
+  // 9 Mars (#485): ~0.6% Earth pressure. Zero puffy cumulus or mid decks; only delicate dusty salmon-terracotta high wisps.
+  { cumulus: 0, billow: 0, anvil: 0, mid: 0, lens: 0, cirrus: 0.28, ash: 0.08, tint: [0.96, 0.52, 0.34], shadowTint: [0.48, 0.22, 0.16] },
 ]
+
+export interface CloudPalette {
+  /** Sunlit top/rim reflectance applied to direct sunlight and moonlight. */
+  lit: RGB
+  /** Shadowed base/belly reflectance applied to sky and underside ambient light. */
+  shade: RGB
+  /** Per-channel `shade / lit` ratio (clamped to [0.15, 2.5]) so volumetric shaders reuse `albedo` without extra uniforms. */
+  shadeRatio: RGB
+}
+
+/**
+ * Resolve the live two-tone biome cloud palette for `strata` at `night` share (0 day to 1 full night).
+ * At night, deeply shadowed bases lift smoothly partway toward `lit` so night clouds keep their
+ * biome accent without crushing into dark blots (#434, #677).
+ */
+export function cloudPalette(
+  strata: Readonly<CloudStrata>,
+  night = 0,
+  out: CloudPalette = { lit: [1, 1, 1], shade: [1, 1, 1], shadeRatio: [1, 1, 1] },
+): CloudPalette {
+  const n = Number.isFinite(night) ? Math.max(0, Math.min(1, night)) : 0
+  const lift = 0.45 * n
+  const lt = strata.tint
+  const st = strata.shadowTint
+  for (let i = 0; i < 3; i++) {
+    const l = Number.isFinite(lt[i]) ? Math.max(0, Math.min(1.5, lt[i])) : 1
+    const sRaw = Number.isFinite(st[i]) ? Math.max(0, Math.min(1.5, st[i])) : l
+    const s = sRaw + (l - sRaw) * lift
+    out.lit[i] = l
+    out.shade[i] = s
+    const ratio = s / Math.max(l, 0.05)
+    out.shadeRatio[i] = Math.max(0.15, Math.min(2.5, ratio))
+  }
+  return out
+}
 
 /** A planet's strata. An airless world has none, whatever its look. */
 export function strataFor(look: unknown, atmosphere: number): Readonly<CloudStrata> {
