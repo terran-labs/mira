@@ -695,6 +695,8 @@ async function main(): Promise<void> {
       setBotTrait: (id, trait, value) => connection.setBotTraits(id, { [trait]: value }),
       resetBotTraits: (id, traits) => { if (traits.length) connection.setBotTraits(id, Object.fromEntries(traits.map(t => [t, null]))) },
       setBotKind: (id, kind) => { connection.setBotKind(id, kind) },
+      canReport: () => connection.canReport,
+      report: (id, reason, note) => connection.reportPlayer(id, reason, note),
     })
     connection.requestBanishes()
     // One store for "Show my location": the net client's, which the room hears.

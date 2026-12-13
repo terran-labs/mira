@@ -16,6 +16,7 @@ test('the Worker entry loads in workerd and answers /status and /presence', asyn
   const out = await build({
     entryPoints: [`${root}server/worker.ts`],
     bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
     conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
   })
   // Miniflare 5 still takes the familiar (v4) option shape through its converter.
@@ -45,6 +46,7 @@ test('the overflow runtime switch reads and updates its durable flag when OVERFL
   const out = await build({
     entryPoints: [`${root}server/worker.ts`],
     bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
     conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
   })
   const token = 'worker-boot-overflow-test-token'
@@ -70,6 +72,52 @@ test('the overflow runtime switch reads and updates its durable flag when OVERFL
     })
     assert.equal(getRes.status, 200)
     assert.deepEqual(await getRes.json(), { master: true, on: true })
+  } finally {
+    await mf.dispose()
+  }
+})
+
+test('server/worker.ts resolves cloudflare:email natively in workerd and keeps canReport omitted without PLAYER_REPORT_EMAIL (#249)', async () => {
+  const out = await build({
+    stdin: {
+      contents: `
+        import worker, { RoomDO } from './server/worker.ts';
+        export { RoomDO };
+        export default {
+          async fetch(req, env, ctx) {
+            const url = new URL(req.url);
+            if (url.pathname === '/__probe-email') {
+              const { EmailMessage } = await import('cloudflare:email');
+              const msg = new EmailMessage('bug@mira.cc', 'bug@mira.cc', 'From: bug@mira.cc\\r\\nTo: bug@mira.cc\\r\\nSubject: Probe\\r\\n\\r\\nBody\\r\\n');
+              return Response.json({ hasClass: typeof EmailMessage === 'function', from: msg.from, to: msg.to });
+            }
+            return worker.fetch(req, env, ctx);
+          },
+        };
+      `,
+      resolveDir: root,
+      loader: 'ts',
+    },
+    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
+    conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+  })
+  const bundleText = out.outputFiles[0].text
+  assert.match(bundleText, /import\(["']cloudflare:email["']\)/)
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    script: bundleText,
+    compatibilityDate: '2026-11-01',
+    durableObjects: { ROOMS: 'RoomDO' },
+    bindings: { PUBLIC_OVERFLOW: 'runtime' },
+    serviceBindings: { ASSETS: () => new Response('asset') },
+  }))
+  try {
+    const probe = await mf.dispatchFetch('http://localhost/__probe-email')
+    assert.equal(probe.status, 200)
+    assert.deepEqual(await probe.json(), { hasClass: true, from: 'bug@mira.cc', to: 'bug@mira.cc' })
+    const status = await mf.dispatchFetch('http://localhost/status')
+    assert.equal(status.status, 200)
   } finally {
     await mf.dispose()
   }

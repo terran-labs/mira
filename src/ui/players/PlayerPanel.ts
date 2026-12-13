@@ -27,6 +27,10 @@ import { PLAY_VEHICLES } from '../VehicleChoice'
 import { deviceName, placeName } from './rowLabel'
 import { EjectDialog, type BanishStop } from './EjectDialog'
 import type { SessionPlayer } from '../Scoreboard'
+import {
+  MAX_REPORT_NOTE_LENGTH, REPORT_REASONS, reportStatusWords,
+  type ReportReasonId, type ReportResult,
+} from '../../../shared/report'
 
 /** The bot personality traits that exist today (src/bots/mind/personality.ts), in its order. */
 export const BOT_TRAITS = [
@@ -83,6 +87,10 @@ export interface PlayerPanelActions {
   resetBotTraits(id: number, traits: readonly BotTrait[]): void
   /** Switch a bot's vehicle type (host only). */
   setBotKind?(id: number, kind: string): void
+  /** Whether the current room accepts player reports (`welcome.canReport === true`). */
+  canReport?(): boolean
+  /** Send a player report to the room server (#249). */
+  report?(id: number, reason: ReportReasonId, note?: string): Promise<ReportResult>
   /** Whether I share my place (the "Show my location" switch, Me), for my own panel's note. */
   sharesLocation(): boolean
   /** The phone layout is on: the panel takes the sidebar's place. */
@@ -144,6 +152,9 @@ export class PlayerPanel {
   private muteBtns: HTMLButtonElement[] = []
   private vehicleBtns: HTMLButtonElement[] = []
   private traitControls = new Map<BotTrait, { input: HTMLInputElement; out: HTMLOutputElement }>()
+  private reportOpen = false
+  private reportBusy = false
+  private reportSeq = 0
 
   constructor(private readonly host: HTMLElement, private readonly sidebar: () => HTMLElement | null, private readonly actions: PlayerPanelActions) {
     const el = this.element
@@ -229,7 +240,7 @@ export class PlayerPanel {
   private show(id: number, anchor: HTMLButtonElement, pinned: boolean): boolean {
     const player = this.players()?.find(p => p.id === id)
     if (!player) return false
-    if (this.id !== id) this.shape = ''
+    if (this.id !== id) { this.shape = ''; this.reportOpen = false; this.reportBusy = false; this.reportSeq++ }
     this.id = id; this.anchor = anchor; this.player = player; this.pinned = pinned
     this.element.classList.toggle('is-pinned', pinned)
     this.element.hidden = false
@@ -258,6 +269,7 @@ export class PlayerPanel {
     this.sidebar()?.classList.remove('is-under-sheet')
     const anchor = this.anchor
     this.id = null; this.player = null; this.anchor = null; this.pinned = false; this.dragging = false
+    this.reportOpen = false; this.reportBusy = false; this.reportSeq++
     this.hoverArmed = false
     this.actions.changed()
     if (restore && anchor?.isConnected) anchor.focus()
@@ -293,19 +305,21 @@ export class PlayerPanel {
     const p = this.player!
     const mod = p.self ? { ok: false, reason: 'self' as const } : this.actions.moderation(p.id)
     const traits = p.bot ? this.actions.botTraits(p.id) : null
+    const showReport = !p.self && !p.bot && Boolean(this.actions.canReport?.())
     // Rebuild only when what the panel is made of changes; otherwise sync values in place, so
     // a slider being dragged or a focused button keeps its focus.
-    const shape = `${p.id}\0${p.self ? 1 : 0}\0${p.bot ? 1 : 0}\0${p.name}\0${p.kind ?? ''}\0${mod.ok ? 1 : 0}\0${mod.reason}\0${traits ? 1 : 0}`
-    if (shape !== this.shape) { this.shape = shape; this.build(p, mod, Boolean(traits)) }
+    const shape = `${p.id}\0${p.self ? 1 : 0}\0${p.bot ? 1 : 0}\0${p.name}\0${p.kind ?? ''}\0${mod.ok ? 1 : 0}\0${mod.reason}\0${traits ? 1 : 0}\0${showReport ? 1 : 0}`
+    if (shape !== this.shape) { this.shape = shape; this.build(p, mod, Boolean(traits), showReport) }
     this.sync(p, mod, traits)
   }
 
-  private build(p: SessionPlayer, mod: Moderation, hasTraits: boolean): void {
+  private build(p: SessionPlayer, mod: Moderation, hasTraits: boolean, showReport: boolean): void {
     const el = this.body
     el.replaceChildren(); this.resets.clear(); this.resetAll = null
     this.subEl = null; this.closeBtnEl = null
     this.factDeviceEl = null; this.factPlaceEl = null; this.factStatusEl = null
     this.muteBtns = []; this.vehicleBtns = []; this.traitControls.clear()
+    this.reportOpen = false; this.reportBusy = false; this.reportSeq++
     this.element.setAttribute('aria-label', p.self ? 'What others see about you' : `About ${p.name}`)
 
     const head = document.createElement('header'); head.className = 'pp-head'
@@ -375,6 +389,147 @@ export class PlayerPanel {
       textContent: mod.ok ? (p.bot ? 'Takes this bot out of the world.' : 'Sends them back to the lobby.') : moderationWords(mod.reason, 'eject'),
     }))
     el.append(eject)
+
+    if (showReport) el.append(this.reportSection(p))
+  }
+
+  /** Inline 2-tap player report picker (#249), rendered only when the room advertises `canReport`. */
+  private reportSection(p: SessionPlayer): HTMLElement {
+    const section = this.line('Report', 'pp-report')
+    const trigger = Object.assign(document.createElement('button'), {
+      type: 'button',
+      className: 'panel-action pp-report-go',
+      textContent: 'Report…',
+    })
+    trigger.setAttribute('aria-expanded', 'false')
+    section.querySelector('.pp-line-head')!.append(trigger)
+
+    const status = Object.assign(document.createElement('p'), {
+      className: 'pp-why pp-report-status',
+      hidden: true,
+    })
+    status.setAttribute('aria-live', 'polite')
+
+    const form = document.createElement('div')
+    form.className = 'pp-report-form'
+    form.hidden = true
+
+    let selected: ReportReasonId = REPORT_REASONS[0].id
+    const reasons = document.createElement('div')
+    reasons.className = 'pp-report-reasons'
+    reasons.setAttribute('role', 'group')
+    reasons.setAttribute('aria-label', 'Reason for report')
+    const reasonBtns: HTMLButtonElement[] = []
+    for (const r of REPORT_REASONS) {
+      const b = Object.assign(document.createElement('button'), {
+        type: 'button',
+        className: 'panel-action pp-toggle pp-report-reason',
+        textContent: r.label,
+      })
+      b.dataset.reason = r.id
+      b.setAttribute('aria-pressed', String(r.id === selected))
+      b.addEventListener('click', () => {
+        if (this.reportBusy) return
+        selected = r.id
+        for (const other of reasonBtns) {
+          other.setAttribute('aria-pressed', String(other.dataset.reason === selected))
+        }
+      })
+      reasonBtns.push(b)
+      reasons.append(b)
+    }
+
+    const note = Object.assign(document.createElement('input'), {
+      type: 'text',
+      className: 'pp-report-note',
+      maxLength: MAX_REPORT_NOTE_LENGTH,
+      placeholder: 'Optional short note',
+    })
+    note.setAttribute('aria-label', 'Optional short note')
+
+    const disclosure = Object.assign(document.createElement('p'), {
+      className: 'pp-why pp-report-disclosure',
+      textContent: 'Emailed to the people who run Mira. Sends both display names, room, time and reason only (no chat transcript).',
+    })
+
+    const actions = document.createElement('div')
+    actions.className = 'pp-report-actions'
+    const cancel = Object.assign(document.createElement('button'), {
+      type: 'button',
+      className: 'panel-action pp-report-cancel',
+      textContent: 'Cancel',
+    })
+    const send = Object.assign(document.createElement('button'), {
+      type: 'button',
+      className: 'panel-action pp-report-send',
+      textContent: 'Send report',
+    })
+    actions.append(cancel, send)
+    form.append(reasons, note, disclosure, actions)
+    section.append(status, form)
+
+    const setOpen = (open: boolean) => {
+      this.reportOpen = open
+      form.hidden = !open
+      trigger.setAttribute('aria-expanded', String(open))
+      if (open) {
+        this.pinned = true
+        this.element.classList.add('is-pinned')
+      }
+      this.place()
+    }
+
+    const setBusy = (busy: boolean) => {
+      this.reportBusy = busy
+      trigger.disabled = busy
+      send.disabled = busy
+      cancel.disabled = busy
+      note.disabled = busy
+      for (const b of reasonBtns) b.disabled = busy
+      send.textContent = busy ? 'Sending…' : 'Send report'
+    }
+
+    const submit = async () => {
+      if (this.reportBusy || !this.actions.report) return
+      const seq = this.reportSeq
+      setBusy(true)
+      status.hidden = true
+      let result: ReportResult
+      try {
+        result = await this.actions.report(p.id, selected, note.value)
+      } catch {
+        result = { ok: false, status: 'failed' }
+      }
+      if (seq !== this.reportSeq) return
+      setBusy(false)
+      status.textContent = reportStatusWords(result.status, result.wait)
+      status.dataset.status = result.status
+      status.hidden = false
+      if (result.ok) {
+        note.value = ''
+        setOpen(false)
+      } else {
+        this.place()
+      }
+    }
+
+    trigger.addEventListener('click', () => {
+      if (this.reportBusy) return
+      const next = !this.reportOpen
+      if (next) status.hidden = true
+      setOpen(next)
+    })
+    cancel.addEventListener('click', () => {
+      if (this.reportBusy) return
+      setOpen(false)
+      trigger.focus()
+    })
+    send.addEventListener('click', () => { void submit() })
+    note.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); void submit() }
+    })
+
+    return section
   }
 
   private line(title: string, className: string): HTMLElement {
