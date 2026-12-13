@@ -152,7 +152,37 @@ export function summarize(rows, firstSeen = new Map()) {
     add(backends, r.backend, w(r)); add(kinds, r.roomKind, w(r)); add(refs, r.ref, w(r))
   }
   for (const r of rows.crash ?? []) add(crashes, `${r.kind} ${r.errorName || 'Error'} @ ${r.build || '(frozen)'}`, w(r))
-  for (const r of rows.client ?? []) add(health, r.kind, w(r))
+  // Campaign arrivals ('arrive' client events) joined to session_start on anonymous id per tag (#583).
+  const arrivedByRef = new Map(), playedAidsByRef = new Map(), sessionsByRef = new Map()
+  for (const r of starts) {
+    if (!r.ref) continue
+    sessionsByRef.set(r.ref, (sessionsByRef.get(r.ref) ?? 0) + w(r))
+    if (r.aid) {
+      let set = playedAidsByRef.get(r.ref)
+      if (!set) { set = new Set(); playedAidsByRef.set(r.ref, set) }
+      set.add(r.aid)
+    }
+  }
+  const playedByRef = new Map()
+  for (const r of rows.client ?? []) {
+    if (r.kind === 'arrive') {
+      if (!r.ref) continue
+      const weight = w(r)
+      arrivedByRef.set(r.ref, (arrivedByRef.get(r.ref) ?? 0) + weight)
+      if (r.aid && playedAidsByRef.get(r.ref)?.has(r.aid)) {
+        playedByRef.set(r.ref, (playedByRef.get(r.ref) ?? 0) + weight)
+      }
+      continue
+    }
+    add(health, r.kind, w(r))
+  }
+  const campaignTags = new Set([...arrivedByRef.keys(), ...sessionsByRef.keys()])
+  const campaigns = [...campaignTags].map((ref) => {
+    const arrived = arrivedByRef.get(ref) ?? 0
+    const played = playedByRef.get(ref) ?? 0
+    const sessions = sessionsByRef.get(ref) ?? 0
+    return { ref, arrived, played, sessions, rate: arrived > 0 ? played / arrived : null }
+  }).sort((a, b) => (b.arrived - a.arrived) || (b.sessions - a.sessions) || a.ref.localeCompare(b.ref)).slice(0, 20)
   add(health, 'room_full (handoff to a universe)', (rows.room_full ?? []).reduce((a, r) => a + w(r), 0))
   add(health, 'rejoins', ends.reduce((a, r) => a + Number(r.count) * w(r), 0))
   // Returning players: per day, unique ids, and how many of them were first seen on an earlier day.
@@ -174,7 +204,7 @@ export function summarize(rows, firstSeen = new Map()) {
     medianSeconds: weightedMedian(ends.map((r) => [Number(r.seconds), w(r)])),
     worlds: top(worlds).map(([k, s]) => [k, s, worldSessions.get(k) ?? 0]), vehicles: top(vehicles),
     continents: top(continents), countries: top(countries, 20), devices: top(devices), backends: top(backends),
-    roomKinds: top(kinds), refs: top(refs), crashes: top(crashes, 20), health: top(health), days,
+    roomKinds: top(kinds), refs: top(refs), campaigns, crashes: top(crashes, 20), health: top(health), days,
   }
 }
 
@@ -193,6 +223,12 @@ export function format(r, window) {
     ...table('Continents (sessions)', r.continents), ...table('Countries (sessions)', r.countries),
     ...table('Devices (sessions)', r.devices), ...table('Graphics backend (sessions)', r.backends),
     ...table('Room kinds (sessions)', r.roomKinds), ...table('Came from (?ref=, sessions)', r.refs),
+    'Campaigns (?ref=, arrived -> played):',
+    ...(r.campaigns?.length
+      ? r.campaigns.map((c) => c.arrived > 0
+        ? `  ${c.ref.padEnd(28)} arrived ${n(c.arrived)}, played ${n(c.played)} (${Math.round(c.rate * 100)}%)`
+        : `  ${c.ref.padEnd(28)} arrived 0, played 0 (n/a, ${n(c.sessions)} sessions)`)
+      : ['  (none)']),
     'Unique and returning players by day:', ...(r.days.length ? r.days.map((d) => `  ${d.day}  ${n(d.uniques)} unique, ${n(d.returning)} seen on an earlier day`) : ['  (none)']),
     ...table('Health', r.health), ...table('Crashes by type and version', r.crashes),
     'Crash and health rows are reported by clients to an open endpoint and are not authenticated: read them as indications.',
