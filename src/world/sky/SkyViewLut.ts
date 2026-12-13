@@ -170,6 +170,7 @@ export class SkyViewLut {
   private readonly lastState = new Float64Array(SKY_VIEW_STATE_FLOATS)
   private readonly curState = new Float64Array(SKY_VIEW_STATE_FLOATS)
   private valid = false
+  private discovered = false
   private disposed = false
   readonly stats = { renders: 0, skips: 0 }
 
@@ -274,6 +275,24 @@ export class SkyViewLut {
 
   invalidate(): void {
     this.valid = false
+  }
+
+  /** Discover the LUT pipeline inside CoveredPipelines without marking valid so confirmation renders real pixels (#151). */
+  discover(renderer: WebGPURenderer): void {
+    if (this.disposed || this.valid || this.discovered || atmoLive.on < 0.5) return
+    const prevMrt = renderer.getMRT()
+    _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
+    try {
+      if (prevMrt) renderer.setMRT(null)
+      renderer.autoClear = false
+      renderer.setRenderTarget(this.target)
+      this.quad.render(renderer)
+      renderer.setRenderTarget(null)
+      this.discovered = true
+    } finally {
+      if (prevMrt) renderer.setMRT(prevMrt)
+      RendererUtils.restoreRendererState(renderer, _rendererState as never)
+    }
   }
 
   /** Re-render the 192x108 LUT only when atmosphere, sun, or camera altitude changed. */

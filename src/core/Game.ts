@@ -199,6 +199,8 @@ export interface System {
   drawEntryMist?(draw: (root: THREE.Mesh) => void): void
   /** Submit the active Lowwing's hidden submarine variant before the fleet consumes the entry budget. */
   drawEntrySubmarine?(draw: (root: THREE.Object3D) => void): void
+  /** Discover off-screen helper pass pipelines asynchronously inside CoveredPipelines during entry discovery (#151). */
+  discoverCoveredHelpers?(): void
   /** Apply scene-wide material inputs to any model temporarily attached for this draw. */
   prepareCoveredDraw?(): void
   /** Apply world render state after updates can attach actors or switch their materials. */
@@ -1624,8 +1626,25 @@ export class Game {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
-      for (const system of this.systems) system.prepareCoveredDraw?.()
-      for (const system of this.systems) system.prepareWorldDraw?.()
+      if (discover && batch) {
+        // Discover off-screen helper pipelines (SkyViewLut, SkyEnvironmentMap capture + GGX filter,
+        // WaterRipples) asynchronously inside this batch, then run remaining CPU world/covered syncs
+        // (e.g. volcanics binding scene.environment) before scene pipeline discovery (#151).
+        runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+          batch!.runHelpers(() => {
+            for (const system of this.systems) system.discoverCoveredHelpers?.()
+          })
+        })
+        for (const system of this.systems) {
+          if (!system.discoverCoveredHelpers) {
+            system.prepareCoveredDraw?.()
+            system.prepareWorldDraw?.()
+          }
+        }
+      } else {
+        for (const system of this.systems) system.prepareCoveredDraw?.()
+        for (const system of this.systems) system.prepareWorldDraw?.()
+      }
       const culled: THREE.Object3D[] = []
       if (view === 'all' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []

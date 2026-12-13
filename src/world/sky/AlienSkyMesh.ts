@@ -896,6 +896,7 @@ export class AlienSkyMesh extends Mesh {
   syncShaderFeatures: () => void = () => {}
   /** Pre-march the 192x108 Sky-View LUT when enabled (no-op when sky.viewLut is off or sky state is unchanged). */
   updateViewLut: (renderer: WebGPURenderer) => void = () => {}
+  discoverViewLut: (renderer: WebGPURenderer) => void = () => {}
   /** Release the optional Sky-View LUT target and material. */
   disposeViewLut: () => void = () => {}
   /** Access the active Sky-View LUT instance for diagnostics and tests (null when unused). */
@@ -2164,6 +2165,10 @@ export class AlienSkyMesh extends Mesh {
     this.updateViewLut = (renderer: WebGPURenderer) => {
       if (!skyFlags.useViewLut) return
       ensureViewLut().update(renderer)
+    }
+    this.discoverViewLut = (renderer: WebGPURenderer) => {
+      if (!skyFlags.useViewLut) return
+      ensureViewLut().discover(renderer)
     }
     this.disposeViewLut = () => {
       viewLut?.dispose()

@@ -1,7 +1,10 @@
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
-import { CoveredPipelines, registerCoveredComposite } from '../../src/core/coveredPipelines'
-import { Group, Line2NodeMaterial, Mesh } from 'three/webgpu'
+import { CoveredPipelines, registerCoveredComposite, registerCoveredPassNode } from '../../src/core/coveredPipelines'
+import { Group, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
+import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
+import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
+import { Ripples } from '../../src/world/water/ripples'
 import { tracksLobbyLook } from '../../src/core/lobbyWarm'
 
 it('requires the selected material to submit geometry before reusing a vehicle look', () => {
@@ -160,4 +163,114 @@ it('confirms a cold scene even when Three skips every draw until its pipeline is
   expect(batch.needsConfirmation).toBe(true)
   batch.run(false, () => backend.draw(mesh))
   expect(backend.draw).toHaveBeenCalledWith(mesh)
+})
+
+it('defers CloudTemporal and FroxelFogNode materials asynchronously during discovery (#151)', async () => {
+  const finish: (() => void)[] = []
+  const submit = vi.fn()
+  const create = vi.fn((_object: object, pending: Promise<void>[] | null) => {
+    pending?.push(new Promise<void>(resolve => finish.push(resolve)))
+  })
+  const backend = { device: {}, createRenderPipeline: create, draw: submit }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
+  const batch = CoveredPipelines.forRenderer(renderer, {})!
+
+  const cloudMat = { name: 'Cloud temporal resolve' }
+  const injectMat = { name: 'Froxel inject' }
+  const gatherMat = { name: 'Froxel gather' }
+  registerCoveredPassNode({ material: cloudMat })
+  registerCoveredPassNode({ injectMaterial: injectMat, gatherMaterial: gatherMat })
+
+  const passes = [
+    { scene: {}, object: { isQuadMesh: true }, material: cloudMat, pipeline: {}, geometry: {} },
+    { scene: {}, object: { isQuadMesh: true }, material: injectMat, pipeline: {}, geometry: {} },
+    { scene: {}, object: { isQuadMesh: true }, material: gatherMat, pipeline: {}, geometry: {} },
+    // Name-based fallback for unregistered Cloud temporal / Froxel quads.
+    { scene: {}, object: { isQuadMesh: true }, material: { name: 'Froxel scatter' }, pipeline: {}, geometry: {} },
+  ]
+  batch.run(true, () => {
+    for (const p of passes) {
+      backend.createRenderPipeline(p, null)
+      backend.draw(p)
+    }
+  })
+  expect(finish).toHaveLength(4)
+  expect(submit).not.toHaveBeenCalled()
+  const ready = batch.ready()
+  finish.forEach(r => r())
+  expect(await ready).toBe(true)
+})
+
+it('discovers SkyEnvironmentMap (binding IBL up front) and WaterRipples inside runHelpers, then runs full real draws on confirmation (#151)', async () => {
+  const finish: (() => void)[] = []
+  const submit = vi.fn()
+  const create = vi.fn((_object: object, pending: Promise<void>[] | null) => {
+    pending?.push(new Promise<void>(resolve => finish.push(resolve)))
+  })
+  const backend = { device: {}, createRenderPipeline: create, draw: submit }
+  const renderCalls: unknown[] = []
+  let activeRt: unknown = null, activeFace = 0, activeMip = 0, activeMrt: unknown = null
+  const renderer = {
+    backend,
+    _nodes: { nodeFrame: { frameId: 0 } },
+    coordinateSystem: WebGPUCoordinateSystem,
+    xr: { enabled: false },
+    autoClear: true,
+    autoClearColor: true,
+    reversedDepthBuffer: false,
+    getRenderTarget: () => activeRt,
+    setRenderTarget: (rt: unknown, face = 0, mip = 0) => { activeRt = rt; activeFace = face; activeMip = mip },
+    getActiveCubeFace: () => activeFace,
+    getActiveMipmapLevel: () => activeMip,
+    getMRT: () => activeMrt,
+    setMRT: (m: unknown) => { activeMrt = m },
+    getClearColor: (c: { set(n: number): unknown }) => c,
+    getClearAlpha: () => 1,
+    setClearColor: () => {},
+    clear: () => {},
+    render: (obj: unknown) => {
+      renderCalls.push(obj)
+      const ro = { scene: {}, object: obj as object, material: {}, pipeline: {}, geometry: {} }
+      backend.createRenderPipeline(ro, null)
+      backend.draw(ro)
+    },
+  } as unknown as WebGPURenderer
+
+  const scene = new Scene()
+  const sky = new AlienSkyMesh()
+  const reflections = new SkyEnvironmentMap(scene, renderer, sky)
+  const ripples = new Ripples()
+  ripples.attach(renderer)
+  const batch = CoveredPipelines.forRenderer(renderer, scene)!
+  try {
+    expect(scene.environment).toBeNull()
+    batch.runHelpers(() => {
+      reflections.discover()
+      ripples.prepareCovered(true)
+    })
+    // IBL texture is bound BEFORE world discovery while ready stays false for full confirmation.
+    expect(scene.environment).toBeTruthy()
+    expect(reflections.ready).toBe(false)
+    // 1 sky capture face + 1 GGX filter face + 1 ripple quad = 3 async helper pipelines, 0 real GPU draws yet.
+    expect(finish).toHaveLength(3)
+    expect(submit).not.toHaveBeenCalled()
+    expect(batch.needsConfirmation).toBe(true)
+
+    const ready = batch.ready()
+    finish.forEach(r => r())
+    expect(await ready).toBe(true)
+
+    // Confirmation pass outside batch.run executes real full draws: 6 capture faces + 24 filter faces + 1 ripple flat field = 31 draws.
+    renderCalls.length = 0
+    reflections.update(0, 2)
+    ripples.prepareCovered(false)
+    expect(reflections.ready).toBe(true)
+    expect(renderCalls).toHaveLength(31)
+    expect(submit).toHaveBeenCalledTimes(31)
+  } finally {
+    ripples.dispose()
+    reflections.dispose()
+    sky.disposeViewLut()
+    sky.geometry.dispose()
+  }
 })

@@ -158,6 +158,7 @@ export class SkyEnvironmentMap {
   private readonly previousStats: unknown
   private disposed = false
   private dirty = true
+  private discovered = false
   private elapsed = Infinity
   private nextLod = -1
   readonly stats = { captures: 0, lastCpuMs: 0, totalCpuMs: 0, size: SIZE }
@@ -193,6 +194,61 @@ export class SkyEnvironmentMap {
     }
   }
   get ready() { return this.stats.captures > 0 }
+
+  /**
+   * Bind the PMREM texture up front (so world/vehicle discovery compiles WITH IBL) and discover
+   * the sky capture + GGX filter pipelines on 1 face inside CoveredPipelines without marking
+   * `ready`, so confirmation renders all 6 faces and 4 mips cleanly (#151).
+   */
+  discover(): void {
+    if (this.disposed) return
+    if (this.scene.environment !== this.target.texture) this.scene.environment = this.target.texture
+    if (this.ready || this.discovered) return
+    const renderer = this.renderer
+    if (typeof renderer?.render !== 'function' || !renderer.xr) return
+    const previous = renderer.getRenderTarget()
+    const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel()
+    const mrt = renderer.getMRT()
+    const xr = renderer.xr.enabled
+    const autoClear = renderer.autoClear
+    const autoClearColor = renderer.autoClearColor
+    const sourceMips = this.source.texture.mipmapsAutoUpdate
+    const filteredMips = this.target.texture.mipmapsAutoUpdate
+    const visible = this.sky.cloudLayerVisible
+    const disc = this.sky.showSunDisc.value
+    try {
+      if (mrt) renderer.setMRT(null)
+      renderer.xr.enabled = false
+      renderer.autoClear = renderer.autoClearColor = true
+      this.source.texture.mipmapsAutoUpdate = false
+      this.target.texture.mipmapsAutoUpdate = false
+      this.sky.cloudLayerVisible = true
+      this.sky.showSunDisc.value = 0
+      for (const [cubeCam, rt, obj] of [
+        [this.skyCamera, this.source, this.capture],
+        [this.filterCamera, this.target, this.filter],
+      ] as const) {
+        if (cubeCam.parent === null) cubeCam.updateMatrixWorld()
+        if (cubeCam.coordinateSystem !== renderer.coordinateSystem) {
+          cubeCam.coordinateSystem = renderer.coordinateSystem
+          cubeCam.updateCoordinateSystem()
+        }
+        renderer.setRenderTarget(rt, 0, 0)
+        renderer.render(obj, cubeCam.children[0] as THREE.Camera)
+      }
+      this.discovered = true
+    } finally {
+      this.source.texture.mipmapsAutoUpdate = sourceMips
+      this.target.texture.mipmapsAutoUpdate = filteredMips
+      renderer.xr.enabled = xr
+      renderer.setRenderTarget(previous, face, mip)
+      if (mrt) renderer.setMRT(mrt)
+      renderer.autoClear = autoClear
+      renderer.autoClearColor = autoClearColor
+      this.sky.cloudLayerVisible = visible
+      this.sky.showSunDisc.value = disc
+    }
+  }
 
   update(dt: number, quality: number) {
     if (this.disposed) return

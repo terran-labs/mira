@@ -780,6 +780,10 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   let lastHzTintR = NaN, lastHzTintG = NaN, lastHzTintB = NaN
   let cachedHzNormR = 1, cachedHzNormG = 1, cachedHzNormB = 1
   let reflectionElapsed = 0
+  const discoverReflections = () => {
+    sky.discoverViewLut(game.renderer)
+    reflections.discover()
+  }
   const prepareReflections = () => {
     sky.updateViewLut(game.renderer)
     const elapsed = reflectionElapsed
@@ -1838,6 +1842,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     resumeVisualClock: () => visualClock.resume(),
     update,
     prepareClimb: () => { reflections.invalidate() },
+    discoverCoveredHelpers: discoverReflections,
     prepareWorldDraw: prepareReflections,
     prepareWorldCapture: prepareReflections,
     dispose() {
