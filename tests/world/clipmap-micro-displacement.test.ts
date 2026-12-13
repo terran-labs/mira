@@ -111,6 +111,7 @@ it('compile-time omits snow noise from groundColourPair on snowless planets and 
   const mesh = new THREE.Mesh(geo, rock.material)
   try {
     expect(look.hasSnow).toBe(false)
+    expect(look.groundBiomeKey).toBe('')
     expect(rock.material.customProgramCacheKey()).toBe('cave-rock')
     const dryWgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
     expect(shaderScopeErrors(dryWgsl.vertex, dryWgsl.fragment, 'wgsl'), 'Cave dry WGSL').toEqual([])
@@ -118,14 +119,24 @@ it('compile-time omits snow noise from groundColourPair on snowless planets and 
     expect(shaderScopeErrors(dryGlsl.vertex, dryGlsl.fragment, 'glsl'), 'Cave dry GLSL').toEqual([])
 
     const versionBefore = rock.material.version
-    look.setLook(3, false, false, 80) // Alpine / snowy
+    look.setLook(2, false, false, 80) // LOOK_ALPINE (2) / snowy
     expect(look.hasSnow).toBe(true)
-    expect(rock.material.customProgramCacheKey()).toBe('cave-rock-snow')
+    expect(look.groundBiomeKey).toBe('-snow-alpine')
+    expect(rock.material.customProgramCacheKey()).toBe('cave-rock-snow-alpine')
     expect(rock.material.version).toBeGreaterThan(versionBefore)
 
     const snowWgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
-    expect(shaderScopeErrors(snowWgsl.vertex, snowWgsl.fragment, 'wgsl'), 'Cave snow WGSL').toEqual([])
+    expect(shaderScopeErrors(snowWgsl.vertex, snowWgsl.fragment, 'wgsl'), 'Cave snow+alpine WGSL').toEqual([])
     expect(snowWgsl.fragment.length).toBeGreaterThan(dryWgsl.fragment.length)
+
+    const versionAlpine = rock.material.version
+    look.setLook(1, true, true, 1e6) // Volcanic / lava, no snow or alpine
+    expect(look.hasSnow).toBe(false)
+    expect(look.groundBiomeKey).toBe('-lava')
+    expect(rock.material.customProgramCacheKey()).toBe('cave-rock-lava')
+    expect(rock.material.version).toBeGreaterThan(versionAlpine)
+    const lavaWgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
+    expect(shaderScopeErrors(lavaWgsl.vertex, lavaWgsl.fragment, 'wgsl'), 'Cave lava WGSL').toEqual([])
   } finally {
     geo.dispose()
     rock.dispose()
