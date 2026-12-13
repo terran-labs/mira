@@ -1,0 +1,198 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import * as T from 'three/webgpu'
+import { params } from '../../shared/params'
+import { newTrucks } from '../../shared/previewParams'
+import type { Game, System } from '../../src/core/Game'
+import { emptyInput } from '../../src/core/Input'
+import { createWorld, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { BotRenderWarm } from '../../src/bots/BotRenderWarm'
+import * as vehicles from '../../src/vehicles'
+import { isVehicleAvailable, isVehicleSelectable } from '../../src/vehicles'
+import { setCreatorSession } from '../../src/vehicles/available'
+import { Cyber, cyberBuildFor } from '../../src/vehicles/cyber/Cyber'
+import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
+import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
+import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
+import { createVehicleSwapper } from '../../src/vehicles/swap'
+import type { Terrain } from '../../src/world/Terrain'
+
+beforeAll(initPhysics)
+
+function stubBrowserSkins() {
+  const create = vehicles.createVehicle
+  return vi.spyOn(vehicles, 'createVehicle').mockImplementation((game, terrain, kind, position, heading, config = 0) => {
+    if (kind === 'buggy') return new MiraBuggy(game, terrain, position, heading, kind, () => new MiraBuggySkin())
+    if (kind === 'cyber') {
+      const build = cyberBuildFor(config)
+      return new Cyber(game, terrain, position, heading, () => new CyberSkin(build.wheels, build.shape, build.config), build.config)
+    }
+    return create(game, terrain, kind, position, heading, config)
+  })
+}
+
+function makeWorld() {
+  const physics = createWorld(9.81)
+  physics.createCollider(
+    RAPIER.ColliderDesc.cuboid(200, 0.5, 200)
+      .setTranslation(0, -0.5, 0)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
+  )
+  const systems: System[] = []
+  const camera = new T.PerspectiveCamera()
+  camera.position.set(0, 12, 30)
+  const game = {
+    world: physics,
+    scene: new T.Scene(),
+    camera,
+    frames: 1,
+    renderer: { toneMappingExposure: 1 },
+    input: { state: emptyInput(), external: {}, suspended: false },
+    precompile() {},
+    add<S extends System>(s: S) { systems.push(s); return s },
+    remove(s: System, dispose = true) {
+      const i = systems.indexOf(s)
+      if (i >= 0) systems.splice(i, 1)
+      if (dispose) s.dispose?.()
+    },
+  } as unknown as Game
+  const terrain = {
+    size: 400,
+    heightAt: () => 0,
+    normalAt: (_x: number, _z: number, out: T.Vector3) => out.set(0, 1, 0),
+    spawnPoint: () => ({ position: new T.Vector3(0, 2, 0), heading: 0 }),
+    dispose() {},
+  } as unknown as Terrain
+  physics.step()
+  return { physics, game, terrain, systems }
+}
+
+describe('selectable cold-entry warming (#151)', () => {
+  const initialTrucks = newTrucks.value
+
+  afterEach(() => {
+    setCreatorSession(null)
+    params.set(newTrucks.def.id, initialTrucks)
+  })
+
+  it('skips Cyber and Rey during non-admin entry warm while keeping Omega, track pods, and on-demand remote creation', async () => {
+    params.set(newTrucks.def.id, 1)
+    setCreatorSession(false)
+    expect(isVehicleAvailable('cyber')).toBe(true)
+    expect(isVehicleAvailable('rey')).toBe(true)
+    expect(isVehicleSelectable('omega')).toBe(true)
+    expect(isVehicleSelectable('cyber')).toBe(false)
+    expect(isVehicleSelectable('rey')).toBe(false)
+
+    const factory = stubBrowserSkins()
+    const w = makeWorld()
+    const buggy = w.game.add(vehicles.createVehicle(w.game, w.terrain, 'buggy', new T.Vector3(0, 2, 0), 0))
+    buggy.isLocal = true
+    const slot = new PlayerSlot(buggy)
+    const swapper = createVehicleSwapper(w.game, w.terrain, slot)
+    const botWarm = new BotRenderWarm(w.game, w.terrain)
+    const cacheSystem = w.systems.find(s => typeof s.warmEntryFleet === 'function')!
+    try {
+      cacheSystem.prefetchEntryFleet?.()
+      expect(swapper.cached('omega', 0)).toBeDefined()
+      expect(swapper.cached('cyber', 0)).toBeUndefined()
+
+      const playerKeys: string[] = []
+      await cacheSystem.warmEntryFleet!({
+        yieldFrame: async () => {},
+        draw: (_kind, _root, key) => { if (key) playerKeys.push(key) },
+      })
+      expect(playerKeys).toContain('player:omega')
+      expect(playerKeys).toContain('player:buggy')
+      expect(playerKeys).toContain('player:jet')
+      expect(playerKeys).toContain('player:hovercraft')
+      expect(playerKeys).not.toContain('player:cyber')
+      expect(playerKeys).not.toContain('player:rey')
+      expect(swapper.cached('cyber', 0)).toBeUndefined()
+      expect(swapper.cached('rey', 0)).toBeUndefined()
+
+      const cpuLabels: string[] = []
+      await cacheSystem.warmCpuDuringBatch!(async label => { if (label) cpuLabels.push(label) })
+      expect(cpuLabels).not.toContain('Warming Cyber tyres')
+      expect(cpuLabels).toContain('Warming Omega tyres')
+      expect(cpuLabels).toContain('Warming track pods')
+
+      const botKeys: string[] = []
+      await botWarm.warmEntryFleet({
+        yieldFrame: async () => {},
+        draw: (_kind, _root, key) => { if (key) botKeys.push(key) },
+      })
+      expect(botKeys).toContain('bot:omega:near')
+      expect(botKeys).not.toContain('bot:cyber:near')
+      expect(botKeys).not.toContain('bot:rey:near')
+
+      // Remote admin craft still build cleanly on demand via isVehicleAvailable.
+      const remoteCyber = vehicles.createVehicle(w.game, w.terrain, 'cyber', new T.Vector3(10, 2, 0), 0)
+      const remoteRey = vehicles.createVehicle(w.game, w.terrain, 'rey', new T.Vector3(20, 2, 0), 0)
+      try {
+        expect(remoteCyber.kind).toBe('cyber')
+        expect(remoteRey.kind).toBe('rey')
+      } finally {
+        remoteCyber.dispose()
+        remoteRey.dispose()
+      }
+    } finally {
+      botWarm.dispose()
+      swapper.dispose()
+      buggy.dispose()
+      factory.mockRestore()
+      w.physics.free()
+    }
+  })
+
+  it('still warms Cyber and Rey across swapper, treadWarm, and BotRenderWarm for authenticated creator sessions', async () => {
+    params.set(newTrucks.def.id, 1)
+    setCreatorSession(true)
+    expect(isVehicleSelectable('cyber')).toBe(true)
+    expect(isVehicleSelectable('rey')).toBe(true)
+
+    const factory = stubBrowserSkins()
+    const w = makeWorld()
+    const buggy = w.game.add(vehicles.createVehicle(w.game, w.terrain, 'buggy', new T.Vector3(0, 2, 0), 0))
+    buggy.isLocal = true
+    const slot = new PlayerSlot(buggy)
+    const swapper = createVehicleSwapper(w.game, w.terrain, slot)
+    const botWarm = new BotRenderWarm(w.game, w.terrain)
+    const cacheSystem = w.systems.find(s => typeof s.warmEntryFleet === 'function')!
+    try {
+      cacheSystem.prefetchEntryFleet?.()
+      expect(swapper.cached('omega', 0)).toBeDefined()
+      expect(swapper.cached('cyber', 0)).toBeDefined()
+
+      const playerKeys: string[] = []
+      await cacheSystem.warmEntryFleet!({
+        yieldFrame: async () => {},
+        draw: (_kind, _root, key) => { if (key) playerKeys.push(key) },
+      })
+      expect(playerKeys).toContain('player:cyber')
+      expect(playerKeys).toContain('player:rey')
+      expect(playerKeys).toContain('player:omega')
+
+      const cpuLabels: string[] = []
+      await cacheSystem.warmCpuDuringBatch!(async label => { if (label) cpuLabels.push(label) })
+      expect(cpuLabels).toContain('Warming Cyber tyres')
+      expect(cpuLabels).toContain('Warming Omega tyres')
+      expect(cpuLabels).toContain('Warming track pods')
+
+      const botKeys: string[] = []
+      await botWarm.warmEntryFleet({
+        yieldFrame: async () => {},
+        draw: (_kind, _root, key) => { if (key) botKeys.push(key) },
+      })
+      expect(botKeys).toContain('bot:cyber:near')
+      expect(botKeys).toContain('bot:rey:near')
+      expect(botKeys).toContain('bot:omega:near')
+    } finally {
+      botWarm.dispose()
+      swapper.dispose()
+      buggy.dispose()
+      factory.mockRestore()
+      w.physics.free()
+    }
+  })
+})

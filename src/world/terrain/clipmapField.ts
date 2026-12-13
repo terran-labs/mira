@@ -115,6 +115,9 @@ export class ClipmapField {
   relief = 0
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
   readonly cavity = uniform(0)
+  /** One-way compile-time latch: stays false on Minimal..High (microGain === 0) to omit vertex micro-relief WGSL. */
+  private microInGraph = false
+  private readonly microListeners = new Set<() => void>()
   private data: TerrainData | null = null
   constructor() {
     this.atlas.wrapS = this.atlas.wrapT = T.RepeatWrapping
@@ -147,6 +150,29 @@ export class ClipmapField {
     if ((this.cavity.value > 0.5) === on) return
     this.cavity.value = on ? 1 : 0
     if (this.data) this.update(this.data)
+  }
+
+  /** Whether vertex micro-displacement is latched into the compiled clipmap vertex graph. */
+  hasMicro(): boolean {
+    return this.microInGraph || this.microGain.value > 0
+  }
+
+  /** Subscribe to one-way micro-displacement activation (e.g. player switches up to Ultra). */
+  onMicroEnable(listener: () => void): () => void {
+    this.microListeners.add(listener)
+    return () => { this.microListeners.delete(listener) }
+  }
+
+  /**
+   * Update vertex micro-displacement gain. When gain rises above 0 for the first time, latches
+   * micro-relief into the vertex graph and notifies attached terrain materials to rebuild once.
+   */
+  setMicroGain(gain: number): void {
+    this.microGain.value = gain
+    if (gain > 0 && !this.microInGraph) {
+      this.microInGraph = true
+      for (const fn of this.microListeners) fn()
+    }
   }
 
   nodes() {
@@ -292,8 +318,19 @@ export class ClipmapField {
     // normal follows; eased in over the first 2 m above the sphere so the kink at y 0 does not light
     // as a seam. Uniform branch: at gain 0 (below the derived floor, and production) the normal is the
     // shipped one.
-    const raw = elevation.add(micro.x).toVar()
-    const shaded = baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize().toVar()
+    // Omit micro-displacement and its analytical normal perturbation from vertex WGSL whenever
+    // microGain is 0 at build time (Mobile Minimal..Cinematic and Desktop Minimal..High); a one-way
+    // latch in setMicroGain rebuilds cleanly if the player later switches up to Ultra.
+    const raw = Fn((_: unknown[], _builder: unknown) => {
+      if (!this.microInGraph && this.microGain.value <= 0) return elevation
+      this.microInGraph = true
+      return elevation.add(micro.x)
+    })().toVar()
+    const shaded = Fn((_: unknown[], _builder: unknown) => {
+      if (!this.microInGraph && this.microGain.value <= 0) return baseNormal.normalize()
+      this.microInGraph = true
+      return baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize()
+    })().toVar()
     const normal = Fn(() => {
       const n = shaded.toVar()
       If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)), () => {
@@ -336,6 +373,8 @@ export class ClipmapField {
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
       viewNormal: cameraViewMatrix.mul(vec4(normal, 0)).xyz,
+      hasMicro: () => this.hasMicro(),
+      onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
     }
   }
 }

@@ -108,7 +108,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.
   // Share one groundColourPair pass (with slow/big macro noise in vertex varyings and one
   // emitted post-blend tail) across cave interiors, collar blends, and natural arches.
-  material.colorNode = skipInNormalsPrePass(Fn(() => {
+  // Rebuild colorNode if biomeSnow toggles across world switches so snowless planets omit snow noise.
+  const buildColorNode = () => skipInNormalsPrePass(Fn(() => {
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
     const rockVol = select(archOn, volcanic, volcanic.max(0.55))
@@ -135,6 +136,13 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     })
     return outCol
   })(), vec3(0.5))
+  material.colorNode = buildColorNode()
+  material.customProgramCacheKey = () => (look.hasSnow ? 'cave-rock-snow' : 'cave-rock')
+  const stopSnow = look.onSnowChange?.(() => {
+    material.colorNode = buildColorNode()
+    material.needsUpdate = true
+  })
+  if (stopSnow) material.addEventListener('dispose', stopSnow)
   material.roughnessNode = skipInNormalsPrePass(select(archOn, mix(float(0.42), stone.roughness, inside), mix(float(0.92), stone.roughness, inside)), float(1))
   material.normalNode = stone.normal(inside)
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {

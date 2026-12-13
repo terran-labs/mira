@@ -73,6 +73,8 @@ export class Ripples {
   private eventCount = uniform(0)
   private source = texture(EMPTY_RIPPLE_TEX)
   private quad: T.QuadMesh | null = null
+  private coveredDiscovered = false
+  private coveredConfirmed = false
   private index = 0
   private accumulator = 0
   private positioned = false
@@ -281,15 +283,27 @@ export class Ripples {
     this.quad=new T.QuadMesh(material)
     this.quad.name='water-ripple-simulation'
   }
-  /** Submit the first flat field under cover. Its target format is independent of the scene pass. */
-  prepareCovered() {
-    if(this.quad)return
-    this.allocate()
-    const saved=this.renderer.getRenderTarget()
+  /** Submit the first flat field under cover. Discovery defers pipeline compile; confirmation renders for real (#151). */
+  prepareCovered(discover = false) {
+    if (discover) {
+      if (this.coveredConfirmed || this.coveredDiscovered) return
+      if (!this.quad) this.allocate()
+      const saved = this.renderer.getRenderTarget()
+      try {
+        this.renderer.setRenderTarget(this.targets[1])
+        this.quad!.render(this.renderer)
+        this.coveredDiscovered = true
+      } finally { this.renderer.setRenderTarget(saved) }
+      return
+    }
+    if (this.coveredConfirmed) return
+    if (!this.quad) this.allocate()
+    const saved = this.renderer.getRenderTarget()
     try {
       this.renderer.setRenderTarget(this.targets[1])
       this.quad!.render(this.renderer)
-    } finally {this.renderer.setRenderTarget(saved)}
+      this.coveredConfirmed = true
+    } finally { this.renderer.setRenderTarget(saved) }
   }
   /** Zero both height buffers: a fresh field, and one waking after its window moved unseen. */
   private flatten() {
@@ -381,7 +395,7 @@ export class Ripples {
       }
     } finally {this.renderer.setRenderTarget(saved)}
   }
-  dispose(){this.source.value=EMPTY_RIPPLE_TEX;for(const t of this.targets)t.dispose();this.targets=[];(this.quad?.material as T.Material | undefined)?.dispose();this.quad?.dispose();this.quad=null;this.resetField()}
+  dispose(){this.source.value=EMPTY_RIPPLE_TEX;for(const t of this.targets)t.dispose();this.targets=[];(this.quad?.material as T.Material | undefined)?.dispose();this.quad?.dispose();this.quad=null;this.coveredDiscovered=false;this.coveredConfirmed=false;this.resetField()}
 }
 
 /** Shared by the sea shader and the game effects system; no GPU targets until enabled. */

@@ -40,7 +40,7 @@ it('submits the close-up of every playable bot before secondary looks and skips 
     } }
   try {
     await pool.warmEntryFleet(warm)
-    const near = vehicles.VEHICLE_KINDS.filter(({ kind }) => vehicles.isVehicleAvailable(kind)).map(({ kind }) => `bot:${kind}:near`)
+    const near = vehicles.VEHICLE_KINDS.filter(({ kind }) => vehicles.isVehicleSelectable(kind)).map(({ kind }) => `bot:${kind}:near`)
     expect(submitted.slice(0, near.length)).toEqual(near)
     expect(submitted).toContain('bot:jet:near gear down')
     expect(submitted).not.toContain('bot:jet:medium gear down')
@@ -53,7 +53,7 @@ it('submits the close-up of every playable bot before secondary looks and skips 
       expect(roots.every(root => root.parent === scene)).toBe(true)
       selected.push([...roots])
     })
-    expect(selected[0]).toHaveLength(vehicles.VEHICLE_KINDS.filter(({ kind }) => vehicles.isVehicleAvailable(kind)).length)
+    expect(selected[0]).toHaveLength(vehicles.VEHICLE_KINDS.filter(({ kind }) => vehicles.isVehicleSelectable(kind)).length)
     expect(selected.some(roots => roots.length === 1 && selected[0].includes(roots[0]))).toBe(true)
   } finally { pool.dispose(); factory.mockRestore(); world.free() }
 })

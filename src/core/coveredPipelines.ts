@@ -10,7 +10,10 @@ export function registerCoveredComposite(pipeline: object) {
   if (mesh) composites.add(mesh)
 }
 
-const DEFERRED_MAT_KEYS = ['_material', '_highPassFilterMaterial', '_compositeMaterial', '_resolveMaterial', '_denoiseMaterial'] as const
+const DEFERRED_MAT_KEYS = [
+  '_material', '_highPassFilterMaterial', '_compositeMaterial', '_resolveMaterial', '_denoiseMaterial',
+  'material', 'injectMaterial', 'gatherMaterial',
+] as const
 
 /**
  * Register a post-processing pass node (RenderPipeline, RTTNode, BloomNode, GTAONode, TRAANode,
@@ -41,7 +44,7 @@ interface CoveredBackend {
   createRenderPipeline(object: RenderObject, promises: Promise<unknown>[] | null): void
   draw(object: RenderObject, ...args: unknown[]): void
 }
-const POST_QUAD_MATERIAL = /^(Bloom|RTT|Render Pipeline|GTAO|TRAA|TAAU|SSS|SSGI|Denoise)/
+const POST_QUAD_MATERIAL = /^(Bloom|RTT|Render Pipeline|GTAO|TRAA|TAAU|SSS|SSGI|Denoise|Cloud temporal|Froxel)/
 
 function isPostQuad(object: RenderObject): boolean {
   if (!object.object?.isQuadMesh) return false
@@ -158,6 +161,36 @@ export class CoveredPipelines {
       }))
     }
     return matched && !missing
+  }
+
+  /**
+   * Discover off-screen helper pass pipelines (SkyViewLut, SkyEnvironmentMap capture + GGX filter,
+   * WaterRipples) asynchronously inside this batch during covered entry discovery, suppressing their
+   * dummy draws so real full helper passes run once batch.ready() resolves (#151).
+   */
+  runHelpers(draw: () => void): void {
+    const { backend } = this
+    const create = backend.createRenderPipeline, submit = backend.draw
+    const requests: Promise<unknown>[] = []
+    this.clock.frameId++
+    const batch = this
+    backend.createRenderPipeline = function (object, promises) {
+      batch.needsConfirmation = true
+      return create.call(this, object, promises ?? requests)
+    }
+    backend.draw = function () {
+      batch.needsConfirmation = true
+    }
+    try { draw() }
+    finally {
+      backend.createRenderPipeline = create
+      backend.draw = submit
+      for (const request of requests) this.pending.push(request.then(() => { this.onProgress?.() }, error => {
+        this.failed = true
+        this.onProgress?.()
+        console.warn('Covered helper pipeline failed', error)
+      }))
+    }
   }
 
   private failed = false

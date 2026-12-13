@@ -84,7 +84,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.maxMorphStep.value = cap ? cap / 2 : 1e10
     field.smooth.value = finest < data.cell ? 1 : 0
     field.finest.value = finest
-    field.microGain.value = finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0
+    field.setMicroGain(finest <= 1 ? microDisplacement.value * microDisplacementScale.value : 0)
     // The planet's outline from above (#607): 0 below the derived floor, so the ground is untouched.
     // This is the flat world's triangle (ground effects and cords query it); the bend draws the ease.
     const invR = curveFactor()

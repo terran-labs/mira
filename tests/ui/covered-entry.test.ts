@@ -782,3 +782,68 @@ it('kicks off prefetchEntryFleet when Play enters waitForEntryWorld', async () =
   await vi.runAllTimersAsync()
   await waiting
 })
+
+it('skips unused shade=0 Low fleet warming during Medium+ cold entry while keeping Low PostChain warm (#151)', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const prevShade = vehicleShading.value
+  const runForEntry = async (entryLevel: number, activeShade: number) => {
+    params.set(vehicleShading.def.id, activeShade)
+    const scene = new Scene()
+    const warmedLevels: number[] = []
+    const markedShades: number[] = []
+    const drawCoveredLowFleet = vi.fn((draw: () => void) => draw())
+    const backend = {
+      device: { queue: { onSubmittedWorkDone: async () => {} } },
+      createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+        promises?.push(Promise.resolve())
+      },
+      draw: vi.fn(),
+    }
+    const postChain = {
+      render: vi.fn(() => { backend.createRenderPipeline({ object: {}, scene, pipeline: {}, geometry: {} }, null) }),
+      coveredVariantKey: (preset: { level: number; shed?: boolean }) => `${preset.level}:${preset.shed ? 's' : 'f'}`,
+      warmCovered: async (warm: CoveredWarm, preset: { level: number }) => {
+        warmedLevels.push(preset.level)
+        await warm.yieldFrame('Preparing relief')
+        warm.draw()
+      },
+    }
+    const game = Object.assign(Object.create(Game.prototype), {
+      systems: [{ drawCoveredLowFleet }],
+      scene,
+      backend: 'webgpu',
+      postChain,
+      quality: {
+        governor: { level: entryLevel, auto: true, levelPinned: false },
+        renderPreset: (level: number) => ({ level, value: () => (level <= 1 ? 0 : 2) }),
+        markVehicleShadingWarmed: (tier: number) => { markedShades.push(tier) },
+      },
+      renderer: {
+        render: vi.fn(),
+        _nodes: { nodeFrame: { frameId: 0 } },
+        backend,
+      },
+    })
+    const run = game.precompile()
+    await vi.runAllTimersAsync()
+    await run
+    return { warmedLevels, markedShades, drawCoveredLowFleet }
+  }
+  try {
+    // Medium (entryLevel=2, activeShade=2) drops to Low (level=1, shade=0): keeps Low PostChain warm,
+    // skips drawCoveredLowFleet, and never marks shade=0 warmed so resolveVehicleShading clamps Auto drops.
+    const med = await runForEntry(2, 2)
+    expect(med.warmedLevels).toContain(1)
+    expect(med.drawCoveredLowFleet).not.toHaveBeenCalled()
+    expect(med.markedShades).not.toContain(0)
+    expect(med.markedShades).toContain(2)
+
+    // Low (entryLevel=1, activeShade=0) still marks shade=0 warmed normally.
+    const low = await runForEntry(1, 0)
+    expect(low.warmedLevels).toContain(0)
+    expect(low.markedShades).toContain(0)
+  } finally {
+    params.set(vehicleShading.def.id, prevShade)
+  }
+})
