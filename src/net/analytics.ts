@@ -134,14 +134,31 @@ let crashes = 0, events = 0
 const stacksSent = new Set<string>()
 /** The rate key travels in the address (?k=), so the server can limit before reading a body. */
 type Send = (body: string, key: string) => void
-let send: Send = (body, key) => {
+/**
+ * Default transport for POST /e. Prefers fetch with keepalive and referrerPolicy: 'no-referrer'
+ * so an entry URL carrying a private ?room= never leaks into the Referer header. Falls back to
+ * sendBeacon only when fetch is unavailable and the current address carries no ?room=.
+ */
+export function defaultReportTransport(body: string, key: string): void {
   try {
     const url = `/e?k=${key}`
-    const blob = new Blob([body], { type: 'application/json' })
-    if (typeof navigator !== 'undefined' && navigator.sendBeacon?.(url, blob)) return
-    void fetch(url, { method: 'POST', body, keepalive: true, headers: { 'content-type': 'application/json' } }).catch(() => {})
+    if (typeof fetch === 'function') {
+      void Promise.resolve(fetch(url, {
+        method: 'POST',
+        body,
+        keepalive: true,
+        referrerPolicy: 'no-referrer',
+        headers: { 'content-type': 'application/json' },
+      })).catch(() => {})
+      return
+    }
+    const hasRoomQuery = typeof location !== 'undefined' && new URLSearchParams(location.search).has('room')
+    if (!hasRoomQuery && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }))
+    }
   } catch { /* never affects play */ }
 }
+let send: Send = defaultReportTransport
 /** Tests: replace the transport and reset the per-page counts. */
 export function setReportTransport(fn: Send): void { send = fn; crashes = 0; events = 0; arrivedNoStorage = false; stacksSent.clear() }
 

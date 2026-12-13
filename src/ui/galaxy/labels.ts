@@ -198,6 +198,8 @@ interface CaptionMetrics {
   biome: CaptionSize
   count?: CaptionSize
   moon?: boolean
+  /** Paired public globe for a private twin companion, used to try parent-clearing outward anchors. */
+  twinOf?: ScreenDisc
 }
 
 export interface CaptionSpace extends CaptionSize {
@@ -232,7 +234,7 @@ export function captionRows(box: ScreenBox, rows: readonly CaptionSize[], inline
 /** Candidate hit boxes. Keep the richer text if it fits near the disc. */
 export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space: CaptionSpace, places: readonly LabelPlace[], sun?: ScreenDisc): CaptionOption[] {
   const { width, height, blockers } = space
-  const { scale, name, biome, count, moon } = metrics
+  const { scale, name, biome, count, moon, twinOf } = metrics
   if (screenDiscClearance(width, height, place) >= 0) return []
   const foreground: LabelPlace[] = []
   for (let i = 0; i < places.length; i++) {
@@ -286,6 +288,30 @@ export function captionOptions(place: LabelPlace, metrics: CaptionMetrics, space
       [place.x - side, middleY, 'left'],
       [place.x + side, middleY, 'right'],
     ]
+    if (twinOf) {
+      // A smaller private companion sits beside its public parent at slightly greater depth, so
+      // centered below/above boxes overlap the parent disc. Try outward-aligned and parent-cleared
+      // vertical anchors (including left/right-aligned clears when the sun or a neighbor sits on
+      // the outward side) so the twin caption clears its parent without colliding with any globe.
+      const dir = place.x >= twinOf.x ? 1 : -1
+      const outwardX = dir > 0
+        ? Math.max(place.x, twinOf.x + twinOf.radius + 4 + size.width / 2)
+        : Math.min(place.x, twinOf.x - twinOf.radius - 4 - size.width / 2)
+      const clearBelowY = Math.max(place.y + place.radius + gap, twinOf.y + twinOf.radius + 2)
+      const clearAboveY = Math.min(place.y - place.radius - gap - size.height, twinOf.y - twinOf.radius - 2 - size.height)
+      const extendRightX = place.x - place.radius + size.width / 2
+      const extendLeftX = place.x + place.radius - size.width / 2
+      anchors.push(
+        [outwardX, place.y + place.radius + gap, 'twin-below'],
+        [outwardX, place.y - place.radius - gap - size.height, 'twin-above'],
+        [place.x, clearBelowY, 'twin-clear-below'],
+        [place.x, clearAboveY, 'twin-clear-above'],
+        [extendLeftX, clearAboveY, 'twin-clear-above-left'],
+        [extendRightX, clearAboveY, 'twin-clear-above-right'],
+        [extendLeftX, clearBelowY, 'twin-clear-below-left'],
+        [extendRightX, clearBelowY, 'twin-clear-below-right'],
+      )
+    }
     const [belowX, belowY] = anchors[0]
     const below = { left: belowX - size.width / 2, right: belowX + size.width / 2, top: belowY, bottom: belowY + size.height }
     const belowInGlare = solarClearance(below, captionRows(below, inkSizes)[0]) <= 0

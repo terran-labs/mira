@@ -644,14 +644,18 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
     display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 4px 6px; border-radius: 22px;
   }
   .mira-shell.exploration-ui.galaxy-open .galaxy-links button { min-height: 44px; padding: 0 14px; font-size: 12px; }
-  /* Smaller captions on a short phone. */
-  .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > strong { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
+  /* Smaller captions on a short phone. Keep private twin tracking compact and wrappable. */
+  .mira-shell button.galaxy-label .galaxy-caption-text > strong { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
+  .mira-shell button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { font-size: 8.5em; line-height: 1.25; letter-spacing: .04em; }
+  .mira-shell:not(.galaxy-flat) button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { white-space: normal; max-width: 116px; }
   .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { font-size: 8.5em; line-height: 1.1765; }
 }
 
 /* Narrow phones in portrait: the same smaller captions. */
 @media (orientation: portrait) and (max-width: 480px) {
-  .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > strong { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
+  .mira-shell button.galaxy-label .galaxy-caption-text > strong { font-size: 9em; line-height: 1.3333; letter-spacing: .2em; }
+  .mira-shell button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { font-size: 8.5em; line-height: 1.25; letter-spacing: .04em; }
+  .mira-shell:not(.galaxy-flat) button.galaxy-private-caption:not(#galaxy-caption) .galaxy-caption-text > strong { white-space: normal; max-width: 116px; }
   .mira-shell button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { font-size: 8.5em; line-height: 1.1765; }
 }
 

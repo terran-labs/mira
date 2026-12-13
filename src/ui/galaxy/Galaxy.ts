@@ -2279,9 +2279,12 @@ export class Galaxy {
     this.syncPresence()
     if (!this.active || document.hidden) return
     this.frame = requestAnimationFrame(this.loop)
-    qualityFrame(now)
     const policy = this.options.quality?.()
     if (policy) setQualityFloor(policy.ladderFloor)
+    const stillNow = Boolean(this.options.still?.()) || Boolean(policy?.still) || this.reduced.matches || this.backdrop < 1
+    // Skip frame-pacing ladder samples while the lobby is held still and resting so background
+    // load or idle rAF jitter never drops render scale or triggers spurious resize redraws.
+    if (!stillNow || this.drag !== null || !this.swingResting) qualityFrame(now)
     // The return home (returnHome, frameName) swings the whole view in 1.6 s: at thirty frames a
     // second on a 120 Hz screen the worlds crossed it in steps of up to 170 px (issue 89).
     const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.motionEasing || (this.chosen >= 0 && !this.arrived)

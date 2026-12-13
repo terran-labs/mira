@@ -268,3 +268,83 @@ describe('caption reanchoring', () => {
     expect(captionNeedsSnap(false, { x: 198, y: 303 }, anchor, 390)).toBe(false)
   })
 })
+
+describe('private twin captions on narrow phones (#148)', () => {
+  // Bug (#148): a smaller private companion sitting 6 px beside its public parent at depth + 1e-3
+  // had every centered caption rejected against its parent disc on a 360x780 viewport.
+  it('places a private twin caption clear of its paired parent disc mid-screen and near the right edge', () => {
+    const space = {
+      width: 360,
+      height: 780,
+      blockers: [{ left: 260, top: 690, right: 352, bottom: 772 }],
+    }
+    const privateMetrics = { scale: 1.04, name: { width: 108, height: 22 }, biome: { width: 104, height: 10 } }
+    const publicMetrics = { scale: 1.12, name: { width: 74, height: 12 }, biome: { width: 86, height: 10 } }
+
+    for (const parentX of [170, 295]) {
+      const parent = place('volcanic', parentX, 340, 14, 10)
+      const twinRadius = Math.max(5, parent.radius * 0.64)
+      const offset = parent.radius + 6 + twinRadius
+      const twin = place('volcanic:private', parent.x + offset, parent.y, twinRadius, parent.depth + 1e-3)
+      const places = [parent, twin]
+
+      const pubOpts = captionOptions(parent, publicMetrics, space, places)
+      const privOpts = captionOptions(twin, { ...privateMetrics, twinOf: parent }, space, places)
+      expect(privOpts.length).toBeGreaterThan(0)
+      for (const opt of privOpts) {
+        expect(captionClearance(opt.box, twin, places)).toBeGreaterThan(1)
+        expect(captionBlocked(opt.box, space.blockers)).toBe(false)
+        expect(opt.box.left).toBeGreaterThanOrEqual(0)
+        expect(opt.box.right).toBeLessThanOrEqual(space.width)
+      }
+
+      const layout = captionLayout([
+        { id: parent.id, priority: 1, options: pubOpts },
+        { id: twin.id, priority: 1, options: privOpts },
+      ])
+      const pubBox = layout.get(parent.id)?.box
+      const privBox = layout.get(twin.id)?.box
+      expect(pubBox).toBeDefined()
+      expect(privBox).toBeDefined()
+      const separated =
+        privBox!.right <= pubBox!.left || privBox!.left >= pubBox!.right ||
+        privBox!.bottom <= pubBox!.top || privBox!.top >= pubBox!.bottom
+      expect(separated).toBe(true)
+    }
+  })
+
+  it('places a private twin caption clear of both its parent and the sun when squeezed between them', () => {
+    const space = {
+      width: 360,
+      height: 780,
+      blockers: [
+        { left: 214, top: 540, right: 350, bottom: 684 },
+        { left: 6, top: 690, right: 168, bottom: 778 },
+      ],
+    }
+    const sun = { x: 180, y: 390, radius: 7.2, depth: 16.47 }
+    const parent = place('obsidian', 127.2, 398.8, 8.2, 14.65)
+    const twin = place('obsidian:private', 146.7, 398.8, 5.2, 14.651)
+    const badlands = place('badlands', 196.9, 434.3, 13.4, 11.31)
+    const places = [parent, twin, badlands]
+    const pubMetrics = { scale: 1.2, name: { width: 54, height: 12 }, biome: { width: 93, height: 10 } }
+    const privMetrics = { scale: 1.0, name: { width: 116, height: 21.25 }, biome: { width: 112, height: 10 }, twinOf: parent }
+
+    const pubOpts = captionOptions(parent, pubMetrics, space, places, sun)
+    const privOpts = captionOptions(twin, privMetrics, space, places, sun)
+    expect(privOpts.length).toBeGreaterThan(0)
+    const layout = captionLayout([
+      { id: parent.id, priority: 1, options: pubOpts },
+      { id: twin.id, priority: 1, options: privOpts },
+    ])
+    const pubBox = layout.get(parent.id)?.box
+    const privBox = layout.get(twin.id)?.box
+    expect(pubBox).toBeDefined()
+    expect(privBox).toBeDefined()
+    expect(captionClearance(privBox!, twin, places, sun)).toBeGreaterThan(1)
+    expect(
+      privBox!.right <= pubBox!.left || privBox!.left >= pubBox!.right ||
+      privBox!.bottom <= pubBox!.top || privBox!.top >= pubBox!.bottom,
+    ).toBe(true)
+  })
+})
