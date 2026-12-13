@@ -43,6 +43,9 @@ export const MIN_SPRING_CAVE_HALF_WIDTH = 5.4
 export const MIN_SPRING_CAVE_ARCH_HEIGHT = 6.0
 export const MIN_SPRING_CAVE_CHAMBER_RADIUS = 8.0
 export const MIN_SPRING_CAVE_POOL_RADIUS = 5.2
+/** Maximum vertical overhang (m) allowed between cave floor and carved cliff ground at mouth and front lip (#615). */
+export const MAX_SPRING_CAVE_MOUTH_HANG = 25
+export const MAX_SPRING_CAVE_FRONT_HANG = 32
 
 export interface SpringCavePlacement {
   /** Spring origin (matches river.points[0] xz) in canonical tile metres. */
@@ -173,6 +176,9 @@ export const springCavesPass: TerrainPass = {
       const roofThick = 3.6 + next() * 1.0
 
       const floorY = p0.y - RIVER_LAVA_DEPTH
+      const mouthGround = s.heightAt(p0.x, p0.z)
+      const frontLipGround = s.heightAt(p0.x + dirX * depthFront, p0.z + dirZ * depthFront)
+      if (floorY - mouthGround > MAX_SPRING_CAVE_MOUTH_HANG || floorY - frontLipGround > MAX_SPRING_CAVE_FRONT_HANG) continue
       const backGround = s.heightAt(p0.x - dirX * 14, p0.z - dirZ * 14)
       const frontGround = s.heightAt(p0.x + dirX * 12, p0.z + dirZ * 12)
       if (backGround - floorY < 2.0 || backGround - frontGround < 2.5) continue
