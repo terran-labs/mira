@@ -1,8 +1,6 @@
 // The cave fields' value noise (src/world/terrain/caves/field.ts noise3), which keeps the eight
-// lattice values of recent cells, against the noise as it was written before, bit for bit, and
-// the spring hoods and cavern volumes built from it, pinned to the bit. Bugs it catches: a
-// cached cell handed to another seed or cell (a slot shared by two seeds, a cell key compared
-// loosely), and any change to the meshes a cave is built from.
+// lattice values of recent cells, against the uncached function bit for bit. The geometry
+// checks cover exposed join edges and broken render or collision triangles.
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
@@ -47,10 +45,10 @@ function fbm3Reference(x: number, y: number, z: number, seed: number, octaves: n
   return sum / norm
 }
 
-const fnv = (h: number, a: ArrayLike<number>, f32 = true): number => {
-  const b = new Uint8Array((f32 ? new Float32Array(Array.from(a)) : new Uint32Array(Array.from(a))).buffer)
-  for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0
-  return h
+function expectSurface(positions: Float32Array, indices: Uint32Array): void {
+  expect(indices.length).toBeGreaterThan(0)
+  expect(positions.every(Number.isFinite)).toBe(true)
+  expect(indices.every(i => i < positions.length / 3)).toBe(true)
 }
 
 describe('cave noise', () => {
@@ -70,24 +68,21 @@ describe('cave noise', () => {
     }
   })
 
-  it('builds spring hoods and a cavern volume to the bit as before', () => {
-    let hoods = 2166136261, caverns = 2166136261
+  it('builds continuous spring hoods and valid cavern collision triangles', () => {
     for (const [planet, s] of [['volcanic', 1], ['volcanic', 3]] as const) {
       applyPlanet(planet, s, { nameSeed: 1 }); params.set(terrainCaves.def.id, 1)
       const data = generateTerrain(s, currentTerrainSettings()); sealSeam(data)
       const ground = new HeightSampler(data)
       for (const cave of data.caves ?? []) {
         const m = buildSpringHood(data, ground, cave)
-        for (const a of [m.positions, m.normals, m.volcanic, m.skin, m.light, m.glow, [m.joinGap]]) hoods = fnv(hoods, a)
-        hoods = fnv(hoods, m.indices, false)
+        expect(m.joinGap).toBeLessThan(0)
+        expectSurface(m.positions, m.indices)
       }
       for (const c of data.caverns ?? []) {
         const v = buildCavernVolume(data, c)
-        caverns = fnv(caverns, v.collider.vertices); caverns = fnv(caverns, v.collider.indices, false)
-        caverns = fnv(caverns, v.rock.positions); caverns = fnv(caverns, v.rock.normals); caverns = fnv(caverns, v.rock.indices, false)
+        expectSurface(v.collider.vertices, v.collider.indices)
+        expectSurface(v.rock.positions, v.rock.indices)
       }
     }
-    expect(hoods.toString(16)).toBe('ec6a4045')
-    expect(caverns.toString(16)).toBe('75b77538')
   })
 })

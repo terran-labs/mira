@@ -650,8 +650,10 @@ export class Volcanics implements System {
         this.hasStillMesh = true
       }
       for (const c of data.caves ?? []) {
-        if (c.poolRadius > 0) {
-          add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing, lip), still, true)
+        if (c.poolRadius > 0 && aboveSea(c.surfaceY)) {
+          // Spring cave pools sit inside the carved rock chamber; omitting `lip` keeps the
+          // entire interior surface flat at `c.surfaceY` to match `springCavePoolSurfaceAt` (#629).
+          add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing), still, true)
           this.hasStillMesh = true
         }
       }
@@ -711,8 +713,8 @@ export class Volcanics implements System {
       this.hasStillMesh = true
     }
     for (const c of data.caves ?? []) {
-      if (c.poolRadius > 0) {
-        add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
+      if (c.poolRadius > 0 && aboveHotSea(c.surfaceY)) {
+        add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, c.poolRadius, stillSpacing * 1.5), still, true, stillSpacing * 1.5)
         this.hasStillMesh = true
       }
     }
