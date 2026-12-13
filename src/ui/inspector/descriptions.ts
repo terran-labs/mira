@@ -42,6 +42,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.starSize': 'The smallest a star is drawn across, in pixels. Smaller is sharper but can shimmer as the camera turns.',
   'sky.turbidity': 'How hazy the air is. More haze gives a whiter sky and a softer sun.',
   'sky.atmoSunPath': 'How much sunlight reddens along grazing sunrise and sunset paths through the planetary sky. 0 uses the small planet shell as drawn; 1 uses an Earth-like air path for warm amber and pink sunrises while keeping the small planet horizon and day-night line.',
+  'sky.starlightNight': 'Uses smooth, uniform starlight at night instead of variable moonlight, and keeps dusk and dawn brightness steady without darkening right after sunset or before sunrise.',
+  'sky.starlightBrightness': 'How bright the ground stays under uniform starlight at night when uniform starlight mode is on.',
   'sky.shaftSkyFloor': 'How much sky light stays inside the shadows that mountains and cloud cast through the air. Higher keeps the sky behind bright cloud blue when the sun is low; lower makes those shadows deeper and greyer.',
   'sky.shaftCloudShade': 'How much of the sunlight a cloud takes from the air in its shadow. Lower keeps the sky behind cloud brighter; higher makes deeper shadow shafts under cloud.',
   'weather.cloudCoverage': 'How much of the sky the clouds fill.',

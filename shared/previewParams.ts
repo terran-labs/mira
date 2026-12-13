@@ -947,6 +947,21 @@ export const skyDuskSkyLift = defineParam<number>({
   id: 'sky.duskSkyLift', label: 'Sky: dusk and dawn brightness away from the sun', group: 'Sky', scope: 'client',
   default: 0, betaDefault: 4, min: 0, max: 10, step: 0.1,
 })
+/**
+ * Issue 659 (owner direction locked 12 December 2026): uniform starlight at night with a smooth,
+ * monotonic dusk and dawn handover. 0 (production default) keeps the shipped variable moonlight
+ * and twilight handover unchanged. 1 (beta default) replaces moon-count variance with steady
+ * shadowless starlight from a gentle fixed key plus smooth twilight-to-starlight hemisphere fill.
+ */
+export const skyStarlightNight = defineParam<number>({
+  id: 'sky.starlightNight', label: 'Uniform starlight night and smooth twilight (preview)', group: 'Sky', scope: 'client',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+/** Live starlight night ground brightness multiplier when sky.starlightNight is on (#659). */
+export const skyStarlightBrightness = defineParam<number>({
+  id: 'sky.starlightBrightness', label: 'Starlight night brightness', group: 'Sky', scope: 'client',
+  default: 1, min: 0.2, max: 3, step: 0.05,
+})
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({
   id: 'sky.terminatorScaleFrom', label: 'Terminator: spread eases out from (share of the air)', group: 'Sky', scope: 'world',
