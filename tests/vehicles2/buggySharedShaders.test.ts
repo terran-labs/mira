@@ -103,7 +103,7 @@ it('shares distance graphs without mixing buggy paint, wing geometry or wheel ma
     b.distance(detailDistances().near + 10)
     for (const name of ['Box arm mid body', 'Mid suspension', 'Mid tyres']) {
       const left = piece(a.skin, name), right = piece(b.skin, name)
-      expect(left.material).not.toBe(right.material)
+      expect(left.material).toBe(right.material)
       expect(left.material.colorNode).toBe(right.material.colorNode)
       expect(left.material.emissiveNode).toBe(right.material.emissiveNode)
       expect(left.material.customProgramCacheKey()).toBe(right.material.customProgramCacheKey())

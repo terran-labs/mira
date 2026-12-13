@@ -70,6 +70,7 @@ function createSilhouetteGeometry(): THREE.BufferGeometry {
   const geometry = mergeGeometries(parts)
   for (let i = 0; i < parts.length; i++) parts[i].dispose()
   geometry.deleteAttribute('uv')
+  geometry.setAttribute('surfaceId', new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count), 1))
   geometry.userData.stowedCount = stowedCount
   return geometry
 }

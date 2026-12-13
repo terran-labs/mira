@@ -125,9 +125,10 @@ export class OmegaBody {
   private readonly seat: T.MeshStandardMaterial
   private readonly glass: T.MeshStandardMaterial
   private readonly tyre: T.MeshStandardMaterial
+  private readonly lodTyre: T.MeshStandardMaterial
   /** The sculpted meshes' moving parts once mounted, and the materials only they use. */
   private glb: OmegaSculptedParts | null = null
-  private palette: Record<OmegaGlbMaterial, T.MeshStandardMaterial> | null = null
+  private palette: (Record<OmegaGlbMaterial, T.MeshStandardMaterial> & { lodTyre: T.MeshStandardMaterial }) | null = null
   private trackBeltMat: T.MeshStandardMaterial | null = null
   private readonly panelPose: RoofPanelPose = { dy: 0, dz: 0, tilt: 0 }
   private readonly glassPose: GlassPose = { drop: 0, side: 0, back: 0, step: 0 }
@@ -158,6 +159,10 @@ export class OmegaBody {
     const head = this.head = craftMaterial('lamp', OMEGA_COLOURS.lamp, { glow: OMEGA_COLOURS.lamp, glowStrength: 1 }); head.name = 'head'
     const tail = this.tail = craftMaterial('lamp', OMEGA_COLOURS.tail, { glow: OMEGA_COLOURS.tail, glowStrength: 1 }); tail.name = 'tail'
     const tyre = this.tyre = craftMaterial('tyre', 0x121212, { roughness: 0.95 }); tyre.name = 'tyre'
+    // Distant LOD1/LOD2 tyres (> 30 m away) where procedural tread bump is sub-pixel: tag as matte
+    // trim with noScales so distant Omega LODs reuse the pooled merged16|p showroom pipeline (#151).
+    const lodTyre = this.lodTyre = craftMaterial('trim', 0x121212, { roughness: 0.95 }); lodTyre.name = 'lod-tyre'
+    lodTyre.userData.noScales = true
     const hook = this.hook = craftMaterial('accent', 0xd8581c, { roughness: 0.45, metalness: 0.5 }); hook.name = 'hook'
 
     const b = new Batch()
@@ -296,7 +301,7 @@ export class OmegaBody {
     this.roof = new OmegaRoof(opening)
     this.object.add(this.roof.object)
     // The two distant builds, from the same materials, so paint and lamps reach them too.
-    const mats = { paint, trim, steel, seat, glass, head, tail, tyre }
+    const mats = { paint, trim, steel, seat, glass, head, tail, tyre: lodTyre }
     const wheels = options.wheels ?? { radius: OMEGA.wheelRadius, width: OMEGA.wheelWidth, hubX: OMEGA.track, hubY: OMEGA.groundY + OMEGA.wheelRadius }
     this.far = [this.distant(1, mats, wheels, roofY, belt, sill), this.distant(2, mats, wheels, roofY, belt, sill)]
     this.object.add(...this.far)
@@ -401,7 +406,7 @@ export class OmegaBody {
       const mirror = craftMaterial('frame', 0xc8d0d8, { roughness: 0.05, metalness: 1 }); mirror.name = 'mirror'
       this.palette = {
         paint: this.paint, accent: this.hook, gloss, matte, silver: this.steel, glass: this.glass,
-        head: this.head, fog: this.head, amber, tail: this.tail, cabin, seat: this.seat, tyre: this.tyre, wheel,
+        head: this.head, fog: this.head, amber, tail: this.tail, cabin, seat: this.seat, tyre: this.tyre, lodTyre: this.lodTyre, wheel,
         trimlight, bronze, screen, mirror,
       }
       this.applyTrim()
@@ -514,9 +519,10 @@ export class OmegaBody {
     // From the seat the ride camera hides the glass as well as the driver, so the view out is clear (ChaseCamera hideInRide).
     close.traverse(o => { if (o instanceof T.Mesh && o.material === this.glass) o.userData.hideInRide = true })
 
+    const lodMap = (name: string) => name === 'tyre' ? this.lodTyre : map(name)
     const distant = (node: T.Object3D, level: 1 | 2) => {
       const part = stockDraws(baseScene, node, `lod${level}`, this.palette!, () => {
-        const group = bakeGlbNode(node, map, 'omega-lod')
+        const group = bakeGlbNode(node, lodMap, 'omega-lod')
         shade(group, level === 1)
         mergeStatic(group, true)
         return group

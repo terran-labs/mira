@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { abs, attribute, exp2, float, length, materialOpacity, mix, mod, screenUV, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
+import { Fn, abs, attribute, exp2, float, length, materialOpacity, mix, mod, screenUV, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
 import { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import { mergedSurfaces } from '../skins/mergeStatic'
@@ -195,6 +195,8 @@ interface Part {
   solidLayers?: number
   /** Original renderOrder of an opaque part before ride-fade moved it to FADE_ORDER. */
   savedOrder?: number
+  /** Original [castShadow, receiveShadow] before non-inline ride-fade disabled shadows (#151). */
+  savedShadows?: [boolean, boolean]
 }
 
 /** Wire widths in CSS pixels: the bright line and the dark halo under it. */
@@ -221,18 +223,23 @@ export function applyInlineRideFade<M extends T.NodeMaterial>(material: M, blend
   const rf = uniform(new T.Vector3(1, 0, 0)).onObjectUpdate(({ object }) =>
     (object?.userData.rideFade as T.Vector3 | undefined) ?? RIDE_FADE_NONE,
   )
-  const r = length(screenUV.sub(.5).mul(vec2(2, 2))).min(1)
-  const clear = mix(rf.y, rf.z, smoothstep(0, 1, r))
-  const visible = rf.x.mul(float(1).sub(clear))
+  const visibleNode = () => {
+    const r = length(screenUV.sub(.5).mul(vec2(2, 2))).min(1)
+    const clear = mix(rf.y, rf.z, smoothstep(0, 1, r))
+    return rf.x.mul(float(1).sub(clear))
+  }
   const base = material.outputNode as T.Node<'vec4'> | null
   if (base) {
     const premul = blend === 'premultiplied' || blend === 'additive'
-    material.outputNode = premul
-      ? vec4(base.xyz.mul(visible), base.w.mul(visible))
-      : vec4(base.xyz, base.w.mul(visible))
+    // Wrap in Fn and cache vec4(base).toVar() so base (e.g. fadeGlowWithWater) evaluates once.
+    material.outputNode = Fn(() => {
+      const c = vec4(base).toVar()
+      const vis = visibleNode().toVar()
+      return premul ? vec4(c.xyz.mul(vis), c.w.mul(vis)) : vec4(c.xyz, c.w.mul(vis))
+    })()
   } else {
     const opacity = material.opacityNode as T.Node<'float'> | null
-    material.opacityNode = float(opacity ?? materialOpacity).mul(visible)
+    material.opacityNode = float(opacity ?? materialOpacity).mul(visibleNode())
   }
   material.userData.rideFadeInline = true
   return material
@@ -535,8 +542,9 @@ export class RideVehicleLook {
     const warm = arrivalSilhouette(source, Array.isArray(fade) ? fade[0] : fade)
     warm.material = fade
     warm.userData = { ...source.userData, arrivalGhost: true }
-    warm.castShadow = source.castShadow
-    warm.receiveShadow = source.receiveShadow
+    const inlineOnly = fade === original
+    warm.castShadow = inlineOnly ? source.castShadow : false
+    warm.receiveShadow = inlineOnly ? source.receiveShadow : false
     warm.visible = false
     warm.frustumCulled = false
     source.add(warm)
@@ -644,7 +652,7 @@ export class RideVehicleLook {
     this.refresh()
     const restore: (() => void)[] = []
     try {
-      for (const { source, warm, depth } of this.parts.values()) {
+      for (const { source, original, fade, warm, depth } of this.parts.values()) {
         // drawLobbyLook temporarily includes the far water half of a split plume.
         if (!source.layers.mask || (!source.visible && !source.userData.waterFarHalf)) continue
         const mask = warm.layers.mask
@@ -658,9 +666,10 @@ export class RideVehicleLook {
           warm.visible = visible
           if (depth) depth.visible = depthVisible!
         })
+        const inlineOnly = fade === original
         warm.layers.mask = source.layers.mask
-        warm.castShadow = source.castShadow
-        warm.receiveShadow = source.receiveShadow
+        warm.castShadow = inlineOnly ? source.castShadow : false
+        warm.receiveShadow = inlineOnly ? source.receiveShadow : false
         warm.renderOrder = source.renderOrder
         warm.visible = true
         if (depth) depth.visible = true
@@ -727,6 +736,11 @@ export class RideVehicleLook {
         }
         if (hasInline) source.userData.rideFade = this.fadeState
         this.restoreLayers(part)
+        if (fade !== original) {
+          if (!part.savedShadows) part.savedShadows = [source.castShadow, source.receiveShadow]
+          source.castShadow = false
+          source.receiveShadow = false
+        }
         if (depth && part.savedOrder === undefined) {
           part.savedOrder = source.renderOrder
           source.renderOrder = FADE_ORDER
@@ -737,6 +751,7 @@ export class RideVehicleLook {
         delete source.userData.rideFade
         source.material = original
         rideAuthoredMaterials.delete(source)
+        this.restoreShadows(part)
         this.restoreOrder(part)
         // A layer mask hides this draw while keeping its depth, wire children and transforms live.
         if (part.solidLayers === undefined || source.layers.mask !== 0) part.solidLayers = source.layers.mask
@@ -759,11 +774,19 @@ export class RideVehicleLook {
 
   private restorePart(part: Part): void {
     this.restoreLayers(part)
+    this.restoreShadows(part)
     this.restoreOrder(part)
     delete part.source.userData.rideFade
     if (part.source.material === part.fade) part.source.material = part.original
     rideAuthoredMaterials.delete(part.source)
     if (part.depth) part.depth.visible = false
+  }
+
+  private restoreShadows(part: Part): void {
+    if (!part.savedShadows) return
+    part.source.castShadow = part.savedShadows[0]
+    part.source.receiveShadow = part.savedShadows[1]
+    part.savedShadows = undefined
   }
 
   private restoreOrder(part: Part): void {

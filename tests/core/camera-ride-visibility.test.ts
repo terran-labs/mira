@@ -484,13 +484,26 @@ describe('ride vehicle visibility (issue 653)', () => {
       const depthOf = (m: Mesh) => m.children.find(o => (o as Mesh).material && ((o as Mesh).material as Material).colorWrite === false) as Mesh
       const warmOf = (m: Mesh) => m.children.find(o => (o as Mesh).material && ((o as Mesh).material as Material).colorWrite !== false) as Mesh
 
-      // Warm copy preserves source castShadow/receiveShadow before drawParked runs.
-      expect(warmOf(meshA).castShadow).toBe(true)
-      expect(warmOf(meshA).receiveShadow).toBe(true)
+      // Non-inline fade warm copies stay out of CSM shadow passes; live apply() matches by
+      // temporarily disabling source shadows and restore() puts original flags back (#151).
+      expect(warmOf(meshA).castShadow).toBe(false)
+      expect(warmOf(meshA).receiveShadow).toBe(false)
       expect(warmOf(meshB).castShadow).toBe(false)
-      expect(warmOf(meshB).receiveShadow).toBe(true)
-      expect(warmOf(meshPlain).castShadow).toBe(true)
+      expect(warmOf(meshB).receiveShadow).toBe(false)
+      expect(warmOf(meshPlain).castShadow).toBe(false)
       expect(warmOf(meshPlain).receiveShadow).toBe(false)
+      look.apply(60)
+      expect(meshA.castShadow).toBe(false)
+      expect(meshA.receiveShadow).toBe(false)
+      expect(meshB.receiveShadow).toBe(false)
+      expect(meshPlain.castShadow).toBe(false)
+      look.restore()
+      expect(meshA.castShadow).toBe(true)
+      expect(meshA.receiveShadow).toBe(true)
+      expect(meshB.castShadow).toBe(false)
+      expect(meshB.receiveShadow).toBe(true)
+      expect(meshPlain.castShadow).toBe(true)
+      expect(meshPlain.receiveShadow).toBe(false)
       expect(precompiled.length).toBeGreaterThan(0)
 
       // Different PBR materials and interior sets share lightweight MeshBasicNodeMaterial ride-depth shaders.

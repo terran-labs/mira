@@ -52,7 +52,7 @@ export class OmegaRoof {
     this.object.name = 'omega-roof'
     // Dark automotive glass, not the canopy's honeycomb (see omegaBody.ts).
     const pane = craftMaterial('trim', 0x030508, { roughness: 0.04, metalness: 0.16, opacity: 0.86, doubleSided: true }); pane.name = 'roof-glass'
-    pane.depthWrite = false; pane.userData.glass = true
+    pane.depthWrite = false; pane.forceSinglePass = true; pane.userData.glass = true
     const frame = pane
     const w = opening.halfWidth - 0.02, l = opening.halfLength - 0.02, rail = 0.04
     const panels: T.Group[] = []
