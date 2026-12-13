@@ -1,7 +1,7 @@
 import {beforeAll,describe,expect,it} from 'vitest'
 import * as T from 'three/webgpu'
-import {LineSegments2} from 'three/addons/lines/webgpu/LineSegments2.js'
 import {ChaseCamera} from '../../src/core/ChaseCamera'
+import {RIDE_HULL_LAYER,rideOverlayState} from '../../src/vehicles/effects/rideOverlayState'
 import {initPhysics,FIXED_DT,createWorld,GROUP_ALL,GROUP_TERRAIN,groups,RAPIER} from '../../src/core/physics'
 import {emptyInput} from '../../src/core/Input'
 import type {Game,System} from '../../src/core/Game'
@@ -47,7 +47,7 @@ function player(w:ReturnType<typeof world>,kind:VehicleKind='buggy',chase?:Chase
 const KINDS:VehicleKind[]=(['jet','hovercraft','tank','buggy'] as VehicleKind[]).filter(isVehicleAvailable)
 
 describe('swapping the player vehicle in place',()=>{
- it('reuses the covered Jet fade and outline on the first Ride switch after changing Buggy shading',async({onTestFinished})=>{
+ it('keeps Jet on its native opaque PBR material across RIDE_HULL_LAYER isolation and shading swaps (#653)',async({onTestFinished})=>{
   for(const id of ['gfx.vehicleShading','camera.mode','camera.rideVehicleVisibility','vehicles.newTrucks']){
    const value=params.get(id)!.value
    onTestFinished(()=>{params.set(id,value)})
@@ -61,31 +61,24 @@ describe('swapping the player vehicle in place',()=>{
   try{
    const fleet=w.systems.find(s=>s.warmEntryFleet&&s.warmClimbLooks)!
    const warm={yieldFrame:async()=>{},prepared:(key:string)=>!key.startsWith('player:jet')}
-   const wire=(root:T.Object3D)=>root.children.find((o):o is LineSegments2=>o instanceof LineSegments2&&o.visible)
-   let entryWire:T.BufferGeometry|undefined
-   await fleet.warmEntryFleet!({...warm,draw:()=>{},stage:pose=>pose.expose((_,root)=>{entryWire=wire(root!)?.geometry})})
-   expect(entryWire).toBeDefined()
+   const hasWire=(root:T.Object3D)=>{let found=false;root.traverse(o=>{if((o as T.LineSegments).isLineSegments)found=true});return found}
+   let entryHasWire=true
+   await fleet.warmEntryFleet!({...warm,draw:()=>{},stage:pose=>pose.expose((_,root)=>{entryHasWire=hasWire(root!)})})
+   expect(entryHasWire).toBe(false)
    const jet=swapper.cached('jet')!
    let body!:T.Mesh
    jet.object.traverse(o=>{
     if(o instanceof T.Mesh&&!o.userData.arrivalGhost&&o.geometry.userData.rideInteriorSurfaces?.size)body=o
    })
+   expect(body).toBeDefined()
    // The parked body changes paint immediately, before its next covered pose.
    const original=body.material
    params.set('gfx.vehicleShading',0)
    const plain=body.material
    expect(plain).not.toBe(original)
-   let fade:T.Mesh|undefined,outline:T.BufferGeometry|undefined
-   await fleet.warmClimbLooks!({...warm,draw:(_,root)=>{
-    outline=wire(root!)?.geometry
-    fade=body.children.find((o):o is T.Mesh=>o instanceof T.Mesh&&o.visible&&o.userData.arrivalGhost&&
-     !Array.isArray(o.material)&&o.material.colorWrite)
-   }})
-   expect(outline).toBeDefined()
-   expect(fade).toBeDefined()
-   const coveredFade=fade!.material
-   expect(coveredFade).not.toBe(plain)
-   expect(fade!.visible).toBe(false)
+   let climbHasWire=true
+   await fleet.warmClimbLooks!({...warm,draw:(_,root)=>{climbHasWire=hasWire(root!)}})
+   expect(climbHasWire).toBe(false)
    expect(body.material).toBe(plain)
    expect(jet.object.parent).toBeNull()
    expect(chase.target).toBe(buggy.object)
@@ -93,11 +86,18 @@ describe('swapping the player vehicle in place',()=>{
    params.set('camera.mode',1)
    params.set('camera.rideVehicleVisibility',25)
    chase.update(FIXED_DT)
-   expect(body.material).toBe(coveredFade)
-   expect(wire(jet.object)?.geometry).toBe(outline)
+   expect(body.material).toBe(plain)
+   expect(body.layers.isEnabled(RIDE_HULL_LAYER)).toBe(true)
+   expect(body.layers.isEnabled(0)).toBe(false)
+   expect(rideOverlayState.active).toBe(true)
+   expect(rideOverlayState.contour).toBeGreaterThan(0)
+   expect(hasWire(jet.object)).toBe(false)
    params.set('camera.mode',0)
    chase.update(FIXED_DT)
    expect(body.material).toBe(plain)
+   expect(body.layers.isEnabled(0)).toBe(true)
+   expect(body.layers.isEnabled(RIDE_HULL_LAYER)).toBe(false)
+   expect(rideOverlayState.active).toBe(false)
   }finally{
    chase.dispose();swapper.dispose();slot.current.dispose();w.physics.free()
   }
