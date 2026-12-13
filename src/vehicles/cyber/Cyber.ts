@@ -515,17 +515,20 @@ export class Cyber extends Vehicle {
 
   /** Sealed stainless cabin water cutout (issue 424), stretched on Leviathan 6x6. */
   cockpitCutout(): CockpitVolume {
-    return this.build.is6x6 ? LEVIATHAN_COCKPIT : CYBER_COCKPIT
+    const is6x6 = this.build?.is6x6 ?? this.config === CYBER_CONFIG.leviathan
+    return is6x6 ? LEVIATHAN_COCKPIT : CYBER_COCKPIT
   }
 
   /** Physical front bumper nose tip (issue 474), synced to cyber-standard.glb and cyber-leviathan.glb. */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 {
-    return this.build.is6x6 ? out.set(0, 0.14, -3.02) : out.set(0, 0.14, -2.80)
+    const is6x6 = this.build?.is6x6 ?? this.config === CYBER_CONFIG.leviathan
+    return is6x6 ? out.set(0, 0.14, -3.02) : out.set(0, 0.14, -2.80)
   }
 
   /** Rear tow-hitch receiver under the tailgate bumper (issue 475), synced to cyber-standard.glb and cyber-leviathan.glb. */
   override towHitchLocal(out: THREE.Vector3): THREE.Vector3 {
-    return this.build.is6x6 ? out.set(0, -0.05, 3.88) : out.set(0, -0.025, 2.75)
+    const is6x6 = this.build?.is6x6 ?? this.config === CYBER_CONFIG.leviathan
+    return is6x6 ? out.set(0, -0.05, 3.88) : out.set(0, -0.025, 2.75)
   }
 
   override getWheelEffects(): readonly WheelEffect[] { return this.wheelEffects }
@@ -812,10 +815,17 @@ export class Cyber extends Vehicle {
     STEER_LIMITS.grip = grip
     STEER_LIMITS.floorDeg = this.creep ? build.maxSteerDeg : 3.5
     STEER_LIMITS.airReach = this.airReach
-    const rig = steerRig(this.steerInput, crabCmd, horizSpeed, wheelbase, Math.max(1, gravity), STEER_LIMITS, STEER_OUT)
-    for (let i = 0; i < n; i++) {
-      const wheel = this.wheels[i]
-      this.steer[i] = wheelYaw(wheel.front, wheel.steerShare, rig)
+    // On Cyber Tracks, Q/E puts all four pods in pure in-phase diagonal crab walk at full TRACK_POD_MAX_STEER_DEG.
+    const trackMaxYaw = build.isTracks ? build.maxSteerDeg * (Math.PI / 180) : Infinity
+    if (build.isTracks && crabbing) {
+      const crabYaw = clamp(-crabCmd * trackMaxYaw, -trackMaxYaw, trackMaxYaw)
+      for (let i = 0; i < n; i++) this.steer[i] = crabYaw
+    } else {
+      const rig = steerRig(this.steerInput, crabCmd, horizSpeed, wheelbase, Math.max(1, gravity), STEER_LIMITS, STEER_OUT)
+      for (let i = 0; i < n; i++) {
+        const wheel = this.wheels[i]
+        this.steer[i] = clamp(wheelYaw(wheel.front, wheel.steerShare, rig), -trackMaxYaw, trackMaxYaw)
+      }
     }
 
     // Suspension & wheel ground contacts via shared WheelSuspension + BrushDrivetrain.
