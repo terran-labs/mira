@@ -554,6 +554,7 @@ export function createOpaqueStoneMaterial(opts: {
 } = {}): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: false, roughness: 0.88, metalness: 0.03 })
   mat.name = opts.name ?? 'benthic-stone'
+  mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.84)
   const stoneU = uniform(new THREE.Vector4(opts.scale ?? 1, opts.relief ?? 1, opts.bedding ?? 1, opts.silt ?? 1))
   const modeU = uniform(new THREE.Vector4(opts.isPolyp ?? 0, opts.roughBias ?? 0, opts.cobbleVariety ?? 0, 0))
@@ -755,6 +756,7 @@ export class BenthicReef implements System {
     const facing = normalView.dot(positionViewDirection).toVar()
     const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, viewDist)).toVarying('vCrystalNear')
     this.crystalMaterial.name = 'benthic-crystal'
+    this.crystalMaterial.userData.leanFog = 'underwater'
     this.crystalMaterial.colorNode = vec3(makeMottle())
     this.crystalMaterial.emissiveNode = crystalGlow({
       color: tint.mul(1.1), mask: glow, world: positionWorld, sight, normal: normalWorld,

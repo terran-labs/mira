@@ -1205,6 +1205,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   material.name = `${first.name || meshName} showroom ${tier}`
   material.side = first.side; material.transparent = first.transparent; material.opacity = first.opacity
   material.forceSinglePass = first.forceSinglePass
+  material.userData.leanFog = material.transparent ? 'fx' : 'vehicle'
   // Faceted panels are a property of the surface, not a look: carried into every tier.
   material.flatShading = first.flatShading
   const id = merged ? attribute<'float'>('surfaceId', 'float').round().toVar() : null
@@ -1973,6 +1974,7 @@ function buildGlass(source: Standard): T.Material {
   material.transparent = true
   // Glass mirrors the sky a little more strongly than paint (see `refresh`).
   material.userData.glass = true
+  material.userData.leanFog = 'fx'
   const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
   const fresnel = float(.9).sub(facing.mul(.5))
   // The 2011 canopy reads as pale lavender over the tint, so lift the tint toward white.
@@ -2004,6 +2006,7 @@ function plainPacked(source: T.Material, surfaces: readonly Standard[], stator?:
   // The plain batch reads the owning mesh’s surfaces even when another actor warmed it.
   if (!(source instanceof T.MeshStandardNodeMaterial)) throw new TypeError('Expected packed surface material')
   const material = source.clone()
+  material.userData.leanFog = material.transparent ? 'fx' : 'vehicle'
   const id = attribute<'float'>('surfaceId', 'float').round()
   if (surfaces.length <= PLAIN_PALETTE_SLOTS) {
     const crMats = Array.from({ length: PLAIN_PALETTE_SLOTS / 4 }, () => new T.Matrix4())
