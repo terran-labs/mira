@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { clipmapIndices } from '../../src/world/water/clipmap'
-import { cellTriangle, cellTriangleWeights } from '../../src/world/water/drawnSurface'
+import { cellTriangle, cellTriangleWeights, setLensCamera, setLensPlane, syncLensPatchForTest, updateDrawnSea } from '../../src/world/water/drawnSurface'
 import { waterDetail } from '../../src/world/water/params'
 import { VISUAL_DETAIL_MAX, cpuDetailHeight, mxPerlin3D } from '../../src/world/water/seaDetail'
 import { surfacingDrops } from '../../shared/previewParams'
@@ -160,6 +160,84 @@ describe('drawn surface', () => {
       expect(cpuDetailHeight(1.5, 2.5, 0, 0, 0.5, 4.2)).toBe(0)
     } finally {
       detail.value = prevDetail
+    }
+  })
+
+  // Bug (#563): unshoaled detailLift in syncPatch left a 4..10 cm waterline gap in shallow shore water,
+  // and missing fov/aspect cache keys left near-plane patch bounds stale on zoom or resize.
+  it('shoals detailLift with shoalVal, invalidates on fov/aspect change, and populates +1 corner bounds (#563)', () => {
+    const detail = waterDetail as { value: boolean }
+    const prevDetail = detail.value
+    const cam = new THREE.PerspectiveCamera(45, 1.0, 0.35, 2000)
+    cam.position.set(12.3, 0.1, -8.7)
+    cam.updateMatrixWorld()
+    try {
+      detail.value = true
+      setLensPlane(false)
+      setLensCamera(cam)
+
+      const cell = 0.5
+
+      // 1. With zero swell (components = []), wind detailLift is non-zero at shoal = 1.0,
+      // collapses to exact sea level at shoal = 0, and scales linearly at shoal = 0.4.
+      updateDrawnSea({ level: 1.5, components: [], shoal: 1.0, lensDepth: 1.2, cell, near: true, liquid: 'water' })
+      const deepDetail = syncLensPatchForTest({ frameId: 1, camera: cam })
+      const [bMinX, bMinZ, endX, endZ] = deepDetail.bounds
+      let maxDetail = 0
+      const deepGrid: number[][] = []
+      for (let gz = bMinZ; gz <= endZ; gz++) {
+        const row: number[] = []
+        for (let gx = bMinX; gx <= endX; gx++) {
+          const d = deepDetail.heightAt(gx, gz) - 1.5
+          row.push(d)
+          if (Math.abs(d) > maxDetail) maxDetail = Math.abs(d)
+        }
+        deepGrid.push(row)
+      }
+      expect(maxDetail).toBeGreaterThan(1e-3)
+
+      updateDrawnSea({ level: 1.5, components: [], shoal: 0, lensDepth: 0.1, cell, near: true, liquid: 'water' })
+      const atShore = syncLensPatchForTest({ frameId: 2, camera: cam })
+      for (let gz = bMinZ; gz <= endZ; gz++) {
+        for (let gx = bMinX; gx <= endX; gx++) {
+          expect(atShore.heightAt(gx, gz)).toBeCloseTo(1.5, 10)
+        }
+      }
+
+      updateDrawnSea({ level: 1.5, components: [], shoal: 0.4, lensDepth: 1.2, cell, near: true, liquid: 'water' })
+      const shallow = syncLensPatchForTest({ frameId: 3, camera: cam })
+      for (let gz = bMinZ; gz <= endZ; gz++) {
+        for (let gx = bMinX; gx <= endX; gx++) {
+          expect(shallow.heightAt(gx, gz) - 1.5).toBeCloseTo(deepGrid[gz - bMinZ][gx - bMinX] * 0.4, 6)
+        }
+      }
+
+      // 3. +1 corner bounds: bounds cover [floor((cam-r)/cell)-ox .. min(8, ceil((cam+r)/cell)-ox + 1)].
+      const expectedBounds = (fov: number, aspect: number): [number, number, number, number] => {
+        const invCell = 1 / cell
+        const ox = Math.floor(cam.position.x * invCell) - 4
+        const oz = Math.floor(cam.position.z * invCell) - 4
+        const tanHalf = Math.tan((fov * Math.PI) / 360)
+        const r = cam.near * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
+        const minX = Math.max(0, Math.floor((cam.position.x - r) * invCell) - ox)
+        const maxX = Math.min(8, Math.ceil((cam.position.x + r) * invCell) - ox)
+        const minZ = Math.max(0, Math.floor((cam.position.z - r) * invCell) - oz)
+        const maxZ = Math.min(8, Math.ceil((cam.position.z + r) * invCell) - oz)
+        return [minX, minZ, Math.min(8, maxX + 1), Math.min(8, maxZ + 1)]
+      }
+      expect(shallow.bounds).toEqual(expectedBounds(45, 1.0))
+
+      // 4. Changing fov and aspect on a stationary camera with the same frame/time re-bakes bounds and band.
+      cam.fov = 95
+      cam.aspect = 2.4
+      const wider = syncLensPatchForTest({ frameId: 3, camera: cam })
+      expect(wider.bounds).toEqual(expectedBounds(95, 2.4))
+      expect(wider.bounds[2] - wider.bounds[0]).toBeGreaterThan(shallow.bounds[2] - shallow.bounds[0])
+      expect(wider.band[1] - wider.band[0]).toBeGreaterThan(shallow.band[1] - shallow.band[0])
+    } finally {
+      detail.value = prevDetail
+      setLensCamera(null)
+      updateDrawnSea({ level: 0, components: [], shoal: 0, cell: 1, near: false, liquid: 'water' })
     }
   })
 })

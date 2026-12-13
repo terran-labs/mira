@@ -29,7 +29,7 @@ import { bentGrazing } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { waterSurfaceMaterials } from './underwater'
-import { mediumHere, waterlineProbe } from './drawnSurface'
+import { mediumHere, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
@@ -217,57 +217,64 @@ export function createMobileSeaSurface(helpers: MobileSeaHelpers): WaterSurface 
   const grid = clipmapNodes()
   material.positionNode = Fn(() => {
     const w = grid.world.toVar()
-    const cellStep = grid.fadeCell.toVar()
-    const c3 = cellStep.mul(3).toVar()
-    const invCell2 = float(0.5).div(cellStep.max(1e-5)).toVar()
-    const bedHere = sampleBedHeight(w)
-    const waterDepth = level.sub(bedHere).toVar()
-    const shoal = shoalNode(waterDepth).toVar()
     const lift = float(0).toVar()
-    If(shoal.greaterThan(0.0001), () => {
-      const sum = float(0).toVar()
-      If(anySwell.greaterThan(0.0001), () => {
-        Loop(WAVE_COUNT, ({ i }) => {
-          const u = waveArr.element(i).toVar()
-          If(u.w.greaterThan(0.0001), () => {
-            const len = waveMetaArr.element(i).z
-            sum.addAssign(u.w.mul(hermite(len, c3, invCell2)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
-          })
-        })
-      })
-      const baseLift = sum.add(detailHeight(w, cellStep, undefined, c3, invCell2)).add(rippleField.rippleLift(w)).mul(shoal).toVar()
-      const surfLift = float(0).toVar()
-      If(surfActive.greaterThan(0.5), () => {
-        const sShoal = smoothstep(0, 1, waterDepth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
-        If(sShoal.greaterThan(0.0001), () => {
-          const invTile = surfWorld.y, tile = surfWorld.x
-          Loop(MAX_SURF_BREAKS, ({ i }) => {
-            const geom = surfGeomArr.element(i).toVar()
-            const sPhase = surfPhaseArr.element(i).toVar()
-            If(sPhase.z.greaterThan(0.0001), () => {
-              const sDir = surfDirArr.element(i).toVar()
-              const rawDx = w.x.sub(geom.x), rawDz = w.y.sub(geom.y)
-              const dx = rawDx.sub(floor(rawDx.mul(invTile).add(0.5)).mul(tile)).toVar()
-              const dz = rawDz.sub(floor(rawDz.mul(invTile).add(0.5)).mul(tile)).toVar()
-              const along = dx.mul(sDir.x).add(dz.mul(sDir.y)).toVar()
-              const across = dz.mul(sDir.x).sub(dx.mul(sDir.y)).toVar()
-              const r2 = along.mul(along).mul(geom.z).add(across.mul(across).mul(geom.w)).toVar()
-              If(r2.lessThan(1), () => {
-                const tM = float(1).sub(r2).toVar()
-                const mask = tM.mul(tM).mul(float(1).add(r2.mul(2)))
-                const theta = sDir.z.mul(along).add(sPhase.x).toVar()
-                const uEnv = float(0.5).add(float(0.5).mul(sin(sDir.z.mul(SURF_GROUP_K_RATIO).mul(along).add(sPhase.y))))
-                const sEnv = float(0.4).add(float(0.6).mul(uEnv.mul(uEnv)))
-                const wv = sin(theta).sub(sin(theta.mul(2).add(SURF_HARMONIC_ALPHA)).mul(SURF_HARMONIC_R))
-                const surfCellFade = float(1).sub(smoothstep(SURF_CELL_FADE_MIN, SURF_CELL_FADE_MAX, cellStep))
-                surfLift.addAssign(sPhase.z.mul(hermite(sDir.w, c3, invCell2)).mul(surfCellFade).mul(mask).mul(sEnv).mul(wv))
-              })
+    const lensVertex = float(0).toVar()
+    useLensSeaVertex(w, grid.cell, (height) => {
+      lift.assign(height.sub(level))
+      lensVertex.assign(1)
+    })
+    If(lensVertex.lessThan(0.5), () => {
+      const cellStep = grid.fadeCell.toVar()
+      const c3 = cellStep.mul(3).toVar()
+      const invCell2 = float(0.5).div(cellStep.max(1e-5)).toVar()
+      const bedHere = sampleBedHeight(w)
+      const waterDepth = level.sub(bedHere).toVar()
+      const shoal = shoalNode(waterDepth).toVar()
+      If(shoal.greaterThan(0.0001), () => {
+        const sum = float(0).toVar()
+        If(anySwell.greaterThan(0.0001), () => {
+          Loop(WAVE_COUNT, ({ i }) => {
+            const u = waveArr.element(i).toVar()
+            If(u.w.greaterThan(0.0001), () => {
+              const len = waveMetaArr.element(i).z
+              sum.addAssign(u.w.mul(hermite(len, c3, invCell2)).mul(sin(u.x.mul(w.x).add(u.y.mul(w.y)).add(u.z))))
             })
           })
-          surfLift.mulAssign(sShoal)
         })
+        const baseLift = sum.add(detailHeight(w, cellStep, undefined, c3, invCell2)).add(rippleField.rippleLift(w)).mul(shoal).toVar()
+        const surfLift = float(0).toVar()
+        If(surfActive.greaterThan(0.5), () => {
+          const sShoal = smoothstep(0, 1, waterDepth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
+          If(sShoal.greaterThan(0.0001), () => {
+            const invTile = surfWorld.y, tile = surfWorld.x
+            Loop(MAX_SURF_BREAKS, ({ i }) => {
+              const geom = surfGeomArr.element(i).toVar()
+              const sPhase = surfPhaseArr.element(i).toVar()
+              If(sPhase.z.greaterThan(0.0001), () => {
+                const sDir = surfDirArr.element(i).toVar()
+                const rawDx = w.x.sub(geom.x), rawDz = w.y.sub(geom.y)
+                const dx = rawDx.sub(floor(rawDx.mul(invTile).add(0.5)).mul(tile)).toVar()
+                const dz = rawDz.sub(floor(rawDz.mul(invTile).add(0.5)).mul(tile)).toVar()
+                const along = dx.mul(sDir.x).add(dz.mul(sDir.y)).toVar()
+                const across = dz.mul(sDir.x).sub(dx.mul(sDir.y)).toVar()
+                const r2 = along.mul(along).mul(geom.z).add(across.mul(across).mul(geom.w)).toVar()
+                If(r2.lessThan(1), () => {
+                  const tM = float(1).sub(r2).toVar()
+                  const mask = tM.mul(tM).mul(float(1).add(r2.mul(2)))
+                  const theta = sDir.z.mul(along).add(sPhase.x).toVar()
+                  const uEnv = float(0.5).add(float(0.5).mul(sin(sDir.z.mul(SURF_GROUP_K_RATIO).mul(along).add(sPhase.y))))
+                  const sEnv = float(0.4).add(float(0.6).mul(uEnv.mul(uEnv)))
+                  const wv = sin(theta).sub(sin(theta.mul(2).add(SURF_HARMONIC_ALPHA)).mul(SURF_HARMONIC_R))
+                  const surfCellFade = float(1).sub(smoothstep(SURF_CELL_FADE_MIN, SURF_CELL_FADE_MAX, cellStep))
+                  surfLift.addAssign(sPhase.z.mul(hermite(sDir.w, c3, invCell2)).mul(surfCellFade).mul(mask).mul(sEnv).mul(wv))
+                })
+              })
+            })
+            surfLift.mulAssign(sShoal)
+          })
+        })
+        lift.assign(baseLift.add(surfLift))
       })
-      lift.assign(baseLift.add(surfLift))
     })
     return vec3(grid.local.x, lift, grid.local.y)
   })()
