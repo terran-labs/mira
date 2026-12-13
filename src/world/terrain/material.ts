@@ -601,8 +601,12 @@ export interface TerrainMaterial {
   drawCoveredMinimal(draw: () => void): void
   /** True when the active world biome carries snow (snowHeight < 10000). */
   readonly hasSnow: boolean
+  /** Active biome flags for ground helpers (`''`, `'-snow'`, `'-alpine'`, `'-lava'`). */
+  readonly groundBiomeKey: string
   /** Subscribe to biome snow flag transitions (for dependent materials such as cave-rock). */
   onSnowChange(listener: () => void): () => void
+  /** Subscribe to ground-helper biome flag transitions (snow, alpine, lava). */
+  onGroundBiomeChange(listener: () => void): () => void
   dispose(): void
 }
 
@@ -1232,6 +1236,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   return { col, cliff, mid, big, zone, snow, rockAmount }
   }
+  // Persistent non-subscribing consumers (GroundCover, SpringCaves, SeabedLife, MarsPebbles) share
+  // one shader across world switches, so shared/single ground helpers keep full biome flags.
   const sharedGroundFns: [GroundNode | null, GroundNode | null] = [null, null]
   const getSharedGroundFn = (): GroundNode => {
     const idx = rich ? 1 : 0
@@ -1977,6 +1983,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let geologyOn = uGeology.value > 0
   let biomeSnow = false
   const snowListeners = new Set<() => void>()
+  const groundBiomeListeners = new Set<() => void>()
   let biomeLava = false
   let biomeSeam = false
   let biomeAlpine = false
@@ -2869,6 +2876,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextMars = Math.round(look) === LOOK_MARS
       if (nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow || nextAlpine !== biomeAlpine || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle || nextMars !== biomeMars) {
         const snowChanged = nextSnow !== biomeSnow
+        const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava
         biomeLava = nextLava
         biomeSeam = nextSeam
         biomeSnow = nextSnow
@@ -2879,6 +2887,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         rebuild()
         if (snowChanged) {
           for (const fn of snowListeners) fn()
+        }
+        if (groundBiomeChanged) {
+          for (const fn of groundBiomeListeners) fn()
         }
       }
     },
@@ -2900,6 +2911,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (roadTexActive.value > 0) roadField.update(camX, camZ)
     },
     groundColour(at, normalY, rockMask, rockOnly) {
+      // Persistent non-subscribing consumers (SpringCaves, SeabedLife, MarsPebbles) share one shader across world switches.
       return ground(at, normalY, rockMask, rockOnly).col
     },
     groundColourPair(at, normalY, rockMaskA, rockMaskB, wantRock, wantGround) {
@@ -2999,15 +3011,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             col.mulAssign(macroMul)
             col.assign(mineralAccent(at, col, c, big, mid, slow))
           }
-          If(isRock.not().and(alpine.greaterThan(0.5)), () => {
-            const zIn = at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend)).toVar()
-            If(zIn.greaterThan(uSnowParams.z), () => {
-              const zVal = smoothstep(uSnowParams.z, uSnowHi.y, zIn)
-              const tundra = mix(color(0x8a8452), color(0x6f6a5c), smoothstep(-0.4, 0.6, mid))
-              col.assign(mix(col, tundra, zVal.mul(float(1).sub(c))))
+          if (biomeAlpine) {
+            If(isRock.not().and(alpine.greaterThan(0.5)), () => {
+              const zIn = at.y.add(big.mul(18)).add(huge.mul(30).add(mid.mul(5)).mul(uBlend)).toVar()
+              If(zIn.greaterThan(uSnowParams.z), () => {
+                const zVal = smoothstep(uSnowParams.z, uSnowHi.y, zIn)
+                const tundra = mix(color(0x8a8452), color(0x6f6a5c), smoothstep(-0.4, 0.6, mid))
+                col.assign(mix(col, tundra, zVal.mul(float(1).sub(c))))
+              })
             })
-          })
-          col.mulAssign(float(1).sub(glow.mul(rm).mul(0.28)))
+          }
+          if (biomeLava) col.mulAssign(float(1).sub(glow.mul(rm).mul(0.28)))
           if (snow) col.assign(mix(col, snowColour, snow))
           If(isRock, () => { rockOut.assign(col) }).Else(() => { groundOut.assign(col) })
         })
@@ -3018,6 +3032,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return getSharedGroundFn()(at, normalY, rockMask, float(rockOnly ? 1 : 0))
     },
     groundSurface(at, normalY, rockMask) {
+      // Persistent non-subscribing consumers (GroundCover) share one shader across world switches.
       const g = ground(at, normalY, rockMask)
       // As buildRoughness zones natural ground: soil 0.9, basalt 0.52, cliff rock 0.8, snow 0.42.
       let roughness: GroundNode = mix(float(0.9), float(0.52), g.rockAmount)
@@ -3070,15 +3085,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       sunDaylight.value = daylight
     },
     get hasSnow() { return biomeSnow },
+    get groundBiomeKey() {
+      return `${biomeSnow ? '-snow' : ''}${biomeAlpine ? '-alpine' : ''}${biomeLava ? '-lava' : ''}`
+    },
     onSnowChange(listener) {
       snowListeners.add(listener)
       return () => { snowListeners.delete(listener) }
+    },
+    onGroundBiomeChange(listener) {
+      groundBiomeListeners.add(listener)
+      return () => { groundBiomeListeners.delete(listener) }
     },
     dispose() {
       stopMaterialSettings()
       stopRoadStyle()
       stopMicroEnable?.()
       snowListeners.clear()
+      groundBiomeListeners.clear()
       if (!sharedRoadField) roadField.dispose()
       material.dispose()
     },

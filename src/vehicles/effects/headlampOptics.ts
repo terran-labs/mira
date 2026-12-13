@@ -471,6 +471,7 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
   m.roughnessNode = skipInNormalsPrePass(surfaceCR.w, float(1))
   m.emissiveNode = skipInNormalsPrePass(vHotLight.xyz.mul(lensShade.w), vec3(0))
   m.clearcoatNode = skipInNormalsPrePass(lens, float(0))
+  m.userData.leanFog = 'fx'
   applyCurve(m, 'vehicle')
   return m
 }

@@ -7,7 +7,7 @@ import {createLiquidState} from '../../src/vehicles/lava'
 import {graphicsLevel,vehicleShading} from '../../src/core/quality'
 import {DETAIL_HYSTERESIS,detailDistances,detailLevel,mergeStatic,mergedSurfaces,paintFar,vehicleDetailNear} from '../../src/vehicles/skins/mergeStatic'
 import {presetCell,type QualityLevel} from '../../src/core/quality'
-import {TRACK_LUGS,showroomShare,showroomWarm,applyShowroom,drawCoveredShowroom,drawCoveredShowroomVariant,markReducedShowroomDetail,paintCanopy,paintCoatTexture,paintFlakes,paintGloss,paintScaleDepth,paintScaleSize,paintSeamWidth,paintSeams,roleOf,setRole,showroomFlakesOn,wrapTrackScroll} from '../../src/vehicles/skins/showroom'
+import {TRACK_LUGS,showroomShare,showroomWarm,applyShowroom,drawCoveredShowroom,drawCoveredShowroomVariant,markReducedShowroomDetail,paintCanopy,paintCoatTexture,paintFlakes,paintGloss,paintScaleDepth,paintScaleSize,paintSeamWidth,paintSeams,roleOf,setRole,showroomFlakesOn,syncShowroomEnvironment,wrapTrackScroll} from '../../src/vehicles/skins/showroom'
 import {shaderScopeErrors} from '../lib/shaderScope'
 
 const box=()=>new T.BoxGeometry(1,1,1)
@@ -599,6 +599,35 @@ describe('showroom vehicle shading',()=>{
    active.dispose()
    sky.dispose()
    params.set(paintGloss.def.id, gloss)
+  }
+ })
+ it('syncShowroomEnvironment binds scene.environment onto pre-attached canopies before first draw (#151)', () => {
+  const scene = new T.Scene(), sky = new T.Texture()
+  params.set(vehicleShading.def.id, 2)
+  const active = vehicle(0xff0000, 0x00ff00)
+  let second: ReturnType<typeof vehicle> | undefined
+  try {
+   scene.add(active.owner)
+   const canopy = active.canopy.material as unknown as T.MeshBasicMaterial
+   expect(canopy.userData.rideFadeInline).toBe(true)
+   expect(canopy.envMap).toBeNull()
+
+   // Simulates SkyEnvironmentMap.discover() binding scene.environment before the first covered draw.
+   scene.environment = sky
+   syncShowroomEnvironment()
+   expect(canopy.envMap).toBe(sky)
+   const versionAfterSync = canopy.version
+
+   // A second vehicle entering the same scene later reuses the exact canopy version with zero recompile.
+   second = vehicle(0x0000ff, 0xffff00)
+   scene.add(second.owner)
+   expect(second.canopy.material).toBe(canopy)
+   expect(canopy.envMap).toBe(sky)
+   expect(canopy.version).toBe(versionAfterSync)
+  } finally {
+   second?.dispose()
+   active.dispose()
+   sky.dispose()
   }
  })
  it('never disposes a shared material while another vehicle draws it, and frees it after the last',()=>{

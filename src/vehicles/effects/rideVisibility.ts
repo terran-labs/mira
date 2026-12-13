@@ -565,7 +565,7 @@ export class RideVehicleLook {
   private lineMaterials(): [T.Line2NodeMaterial, T.Line2NodeMaterial] {
     if (!this.wireMaterial || !this.haloMaterial) {
       const make = (color: number) => {
-        const m = new T.Line2NodeMaterial({ color, linewidth: 1, transparent: true, depthWrite: false })
+        const m = new T.Line2NodeMaterial({ color, linewidth: 1, transparent: true, depthWrite: false, fog: false })
         m.forceSinglePass = true
         // Match planet curve immediately so world-warmed and parked-warmed wires compile ONE pipeline (#151).
         if (curveParam.value > 0) applyCurve(m)

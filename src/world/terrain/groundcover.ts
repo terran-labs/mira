@@ -1965,6 +1965,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
   // Named so a pipeline built for it can be told from any other's (tools/veg-blend-shots.mjs).
   material.name = 'groundcover'
+  material.userData.leanFog = 'fx'
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wind = windDir as any
   // Compute yaw-rotated local offset once per visible vertex so worldPos and vegBlend vSoil share cos/sin.

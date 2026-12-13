@@ -43,7 +43,7 @@ import { FrameProfiler, Phase } from './frameProfiler'
 import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { freeRetired, type RetireRenderer } from './retire'
-import { climbShowroomStandIns, drawCoveredShowroomVariant } from '../vehicles/skins/showroom'
+import { climbShowroomStandIns, drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
 import { setNativeFrameRate, thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
@@ -1638,6 +1638,10 @@ export class Game {
               for (const system of this.systems) system.discoverCoveredHelpers?.()
             })
           })
+          // Bind scene.environment onto already-attached showroom materials (including unlit
+          // MeshBasicNodeMaterial canopies) BEFORE the primary world draw so Cockpit force field
+          // compiles once with envMap instead of twice across world + fleet (#151).
+          syncShowroomEnvironment()
         }
         for (const system of this.systems) {
           if (!system.discoverCoveredHelpers) {
@@ -1648,6 +1652,7 @@ export class Game {
       } else {
         for (const system of this.systems) system.prepareCoveredDraw?.()
         for (const system of this.systems) system.prepareWorldDraw?.()
+        syncShowroomEnvironment()
       }
       const culled: THREE.Object3D[] = []
       if (view === 'all' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })

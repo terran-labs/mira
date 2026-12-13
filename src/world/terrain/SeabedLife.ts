@@ -2233,6 +2233,7 @@ export class SeabedLife implements System {
       const mat = new THREE.MeshStandardNodeMaterial({
         vertexColors: false, roughness: 0.62, metalness: 0.04, side: THREE.DoubleSide,
       })
+      mat.userData.leanFog = 'underwater'
       // Share ONE material instance across all 4 seabed flora species (grass, kelp, seaweed, plume)
       // with per-object species uniforms so Three.js runs NodeBuilder.build() and compiles ONE
       // GPURenderPipeline instead of four separate ~63 KB shaders.
@@ -2436,6 +2437,7 @@ export class SeabedLife implements System {
       vertexColors: false, roughness: 0.28, metalness: 0.16, side: THREE.DoubleSide,
     })
     fishMat.name = 'seabed-fish'
+    fishMat.userData.leanFog = 'underwater'
     const fCenter = attribute('shoalCenter', 'vec3')
     const fOrbit = attribute('fishOrbit', 'vec4') // radius, speed, phase, bobAmp
     const fTint = attribute('fishTint', 'vec4') // r, g, b, scale

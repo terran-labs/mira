@@ -372,6 +372,7 @@ export class Grottos implements System {
   ) {
     this.group.name = 'grottos'
     this.material.name = 'grotto-mushrooms'
+    this.material.userData.leanFog = 'fx'
     // Never moved; each stand's meshes are placed once with updateMatrix(). Kept out of the
     // per-render matrix walk with the scene's static root (Game.ts).
     this.group.matrixAutoUpdate = false

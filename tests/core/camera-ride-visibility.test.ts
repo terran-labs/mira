@@ -642,6 +642,7 @@ describe('ride vehicle visibility (issue 653)', () => {
       expect(wires2).toHaveLength(2)
       for (const w of [...wires1, ...wires2]) {
         expect((w.material as Material & { curved?: boolean }).curved).toBe(true)
+        expect((w.material as Material & { fog?: boolean }).fog).toBe(false)
       }
 
       // Separate RideVehicleLook instances emit byte-for-byte identical compact WGSL and valid GLSL.

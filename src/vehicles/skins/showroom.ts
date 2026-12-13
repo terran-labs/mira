@@ -414,6 +414,14 @@ function leanInNormalsPrePass(material: T.Material): void {
   }
 }
 
+/** Active showroom refresh callbacks so covered entry can bind scene.environment before the first draw (#151). */
+const activeShowroomRefreshes = new Set<() => void>()
+
+/** Sync every attached showroom's sky envMap after scene.environment is bound under cover (#151). */
+export function syncShowroomEnvironment(): void {
+  for (const refresh of activeShowroomRefreshes) refresh()
+}
+
 /** Shared materials by signature, with how many vehicle tier sets hold each. */
 const pool = new Map<string, { material: T.Material; users: number }>()
 const pooled = new Map<T.Material, string>()
@@ -1197,6 +1205,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   material.name = `${first.name || meshName} showroom ${tier}`
   material.side = first.side; material.transparent = first.transparent; material.opacity = first.opacity
   material.forceSinglePass = first.forceSinglePass
+  material.userData.leanFog = material.transparent ? 'fx' : 'vehicle'
   // Faceted panels are a property of the surface, not a look: carried into every tier.
   material.flatShading = first.flatShading
   const id = merged ? attribute<'float'>('surfaceId', 'float').round().toVar() : null
@@ -1965,6 +1974,7 @@ function buildGlass(source: Standard): T.Material {
   material.transparent = true
   // Glass mirrors the sky a little more strongly than paint (see `refresh`).
   material.userData.glass = true
+  material.userData.leanFog = 'fx'
   const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
   const fresnel = float(.9).sub(facing.mul(.5))
   // The 2011 canopy reads as pale lavender over the tint, so lift the tint toward white.
@@ -1996,6 +2006,7 @@ function plainPacked(source: T.Material, surfaces: readonly Standard[], stator?:
   // The plain batch reads the owning mesh’s surfaces even when another actor warmed it.
   if (!(source instanceof T.MeshStandardNodeMaterial)) throw new TypeError('Expected packed surface material')
   const material = source.clone()
+  material.userData.leanFog = material.transparent ? 'fx' : 'vehicle'
   const id = attribute<'float'>('surfaceId', 'float').round()
   if (surfaces.length <= PLAIN_PALETTE_SLOTS) {
     const crMats = Array.from({ length: PLAIN_PALETTE_SLOTS / 4 }, () => new T.Matrix4())
@@ -2593,9 +2604,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   // A first build that fails leaves nothing behind: no detail callback or settings listener for a
   // vehicle whose caller never got the disposer (use() has already given back what it took).
   try { refresh() } catch (error) { for (const detachHalf of detachHalves) detachHalf(); detach(); unsubscribe(); throw error }
+  activeShowroomRefreshes.add(refresh)
   coveredShading.set(root, useCoveredVariant)
   climbSets.set(root, climbStandIns)
   return () => {
+    activeShowroomRefreshes.delete(refresh)
     for (const detachHalf of detachHalves) detachHalf()
     for (const { mesh } of entries) forgetShowroomDraws(mesh)
     coveredShading.delete(root)
