@@ -163,6 +163,11 @@ export function stepAirGyroState(
   return s * s * (3 - 2 * s)
 }
 
+/** Default asymmetric recovery leverage multiplier when actively steering back toward horizon-up (#555). */
+export const AIR_ROLL_RECOVERY_BOOST = 1.65
+/** Default cooperative roll-rate damping (1/s) applied ONLY while actively steering toward horizon-up (#555). */
+export const AIR_ROLL_RECOVERY_DAMP = 1.6
+
 export interface AirGyroInput {
   /** Throttle, -1 to 1 (reverse counts as the brake). */
   throttle: number
@@ -181,6 +186,18 @@ export interface AirGyroInput {
   /** Optional current body pitch and roll angular rates (rad/s) for soft rate ceiling (`maxRate`). */
   pitchRate?: number
   rollRate?: number
+  /** Optional held steering input (-1 left to +1 right) for cooperative held midair air-roll (#555). */
+  steer?: number
+  /** Optional body right-axis world Y (`r10`: >0 rolled left, <0 rolled right) for horizon-recovery leverage (#555). */
+  rightY?: number
+  /** Optional body up-axis world Y (`r11`: >0 upright, <0 inverted) for horizon-recovery leverage (#555). */
+  upY?: number
+  /** Optional cooperative held midair air-roll strength (rad/s^2; 0 off preserves legacy behavior; #555). */
+  airRollStrength?: number
+  /** Optional asymmetric recovery leverage multiplier when steering toward horizon-up (default 1.65; #555). */
+  recoveryBoost?: number
+  /** Optional cooperative roll-rate damping when steering toward horizon-up (1/s, default 1.6; #555). */
+  recoveryDamping?: number
 }
 export interface AirGyroOut {
   /** Angular accelerations in the body's frame, rad/s^2: about +X (nose up), +Y (left) and +Z (roll left). */
@@ -190,12 +207,13 @@ export interface AirGyroOut {
 }
 
 /**
- * The body's angular acceleration from its wheels while airborne (#513, #570). `strength` is the
- * pitch a full throttle gives, rad/s^2 (0 off). The brake pitches the nose down as hard. Steering
- * spinning wheels rolls the body into the turn: via steer-rate precession by default, or sustained
- * 4WS steer-angle authority when `steerAngle` and `rollStrength` are supplied. When `airTime` and
- * `spool` are provided from `stepAirGyroState`, output stays 0 through `AIR_GYRO_GRACE` and builds
- * progressively along the smooth drivetrain spin-up envelope instead of snapping on frame 1.
+ * The body's angular acceleration from its wheels while airborne (#513, #570, #555). `strength` is
+ * the pitch a full throttle gives, rad/s^2 (0 off). The brake pitches the nose down as hard.
+ *
+ * When `airRollStrength > 0`, holding steer + throttle (or reverse) produces continuous cooperative
+ * air-roll scaled by the drivetrain spin-up spool, with asymmetric recovery leverage and subtle
+ * roll-rate damping ONLY while actively steering back toward horizon-up (strictly zero hands-off
+ * auto-leveling, and 1.0x uninhibited leverage when holding steer past upright for barrel rolls).
  */
 export function airborneGyro(
   input: AirGyroInput,
@@ -208,7 +226,8 @@ export function airborneGyro(
   const airWeight = input.airTime !== undefined ? airGyroWeight(input.airTime) : 1
   const pitchGain = Number.isFinite(strength) && strength > 0 ? strength : 0
   const rollGain = rollStrength !== undefined ? (Number.isFinite(rollStrength) && rollStrength > 0 ? rollStrength : 0) : 0
-  if (airWeight <= 0 || (pitchGain <= 0 && rollGain <= 0)) return out
+  const coopRoll = input.airRollStrength !== undefined && Number.isFinite(input.airRollStrength) && input.airRollStrength > 0 ? input.airRollStrength : 0
+  if (airWeight <= 0 || (pitchGain <= 0 && rollGain <= 0 && coopRoll <= 0)) return out
   const hasSpool = input.spool !== undefined
   const spoolRaw = hasSpool && Number.isFinite(input.spool) ? Math.max(0, Math.min(1, input.spool!)) : 0
   const spoolSmooth = spoolRaw * spoolRaw * (3 - 2 * spoolRaw)
@@ -226,7 +245,41 @@ export function airborneGyro(
     }
   }
   const spin = Number.isFinite(input.wheelSpin) ? input.wheelSpin : 0
-  if (input.steerAngle !== undefined && rollGain > 0) {
+  if (coopRoll > 0) {
+    // Cooperative held midair air-roll (#555): strictly zero when hands-off (|steer| <= 0.02),
+    // requires active unloaded drivetrain spin-up (not braked), adds asymmetric recovery leverage
+    // and gentle damping ONLY when steering back toward horizon-up.
+    const steer = input.steer !== undefined && Number.isFinite(input.steer) ? Math.max(-1, Math.min(1, input.steer)) : 0
+    const absSteer = Math.abs(steer)
+    const driveEnvelope = hasSpool ? spoolSmooth : airWeight
+    const wheelsDriven = !input.brakes && (Math.abs(t) > 0.05 || Math.abs(spin) > 4)
+    if (absSteer > 0.02 && driveEnvelope > 1e-4 && wheelsDriven) {
+      const rollCmd = -steer // +steer (right) -> -Z roll right; -steer (left) -> +Z roll left.
+      const rightY = input.rightY !== undefined && Number.isFinite(input.rightY) ? Math.max(-1, Math.min(1, input.rightY)) : 0
+      const upY = input.upY !== undefined && Number.isFinite(input.upY) ? Math.max(-1, Math.min(1, input.upY)) : 1
+      const steerSign = Math.sign(steer)
+      // steer * rightY > 0 means steering back toward horizon-up (e.g. rolled left rightY>0 & steering right>0).
+      const bankAlign = Math.max(0, steerSign * rightY)
+      const invertedHelp = upY < 0 ? Math.max(0, -upY) * 0.55 : 0
+      const recoveryShare = Math.min(1, bankAlign + invertedHelp)
+      const boost = input.recoveryBoost !== undefined && Number.isFinite(input.recoveryBoost) ? Math.max(1, input.recoveryBoost) : AIR_ROLL_RECOVERY_BOOST
+      const leverage = 1 + (boost - 1) * recoveryShare
+      let rawRoll = rollCmd * coopRoll * leverage * driveEnvelope
+      const rr = input.rollRate !== undefined && Number.isFinite(input.rollRate) ? input.rollRate : 0
+      if (Number.isFinite(cap) && rr * rawRoll > 0) {
+        rawRoll *= Math.max(0, 1 - Math.abs(rr) / cap)
+      }
+      if (recoveryShare > 0.05 && rr !== 0) {
+        const dampGain = input.recoveryDamping !== undefined && Number.isFinite(input.recoveryDamping) ? Math.max(0, input.recoveryDamping) : AIR_ROLL_RECOVERY_DAMP
+        const opposingTumble = rr * rollCmd < 0
+        const nearHorizon = upY > 0.45 && Math.abs(rightY) < 0.55
+        if (opposingTumble || nearHorizon) {
+          rawRoll -= rr * dampGain * recoveryShare * driveEnvelope * absSteer
+        }
+      }
+      out.roll = rawRoll
+    }
+  } else if (input.steerAngle !== undefined && rollGain > 0) {
     const angle = Number.isFinite(input.steerAngle) ? input.steerAngle : 0
     // Roll precession couples smoothly to wheel spin and drivetrain spool across the airborne ramp.
     const spinLevel = Math.min(1.5, Math.abs(spin) / 35 + 0.5 * spoolSmooth)

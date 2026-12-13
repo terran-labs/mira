@@ -39,7 +39,7 @@ import { finStability, reliefArm, type FinOut, type FinState, type FinTune } fro
 import { DEFAULT_THRUSTERS, ThrusterPack, type ThrusterInput, type ThrusterTune } from '../chassis/ThrusterPack'
 import {
   CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT,
-  cyberLandingRebound, cyberPower, cyberSuspensionLift, cyberThrusterAccel, cyberThrusterBoost,
+  cyberAirRoll, cyberLandingRebound, cyberPower, cyberSuspensionLift, cyberThrusterAccel, cyberThrusterBoost,
   cyberThrusterBurn, cyberThrusterRecharge, cyberThrusterSteer, cyberTireScale, cyberTopSpeed,
   type CyberConfigId,
 } from './params'
@@ -1179,7 +1179,17 @@ export class Cyber extends Vehicle {
     // (or once a thruster tank runs dry) so Standard Cyber never pitches nose-up at 0.18..0.30 s before
     // ThrusterPack pitches nose-down under +W at 0.30 s.
     const thrusterControlled = this.hasThrusters && this.thrusterFuel > 0
-    const gyroAirborne = grounded === 0 && !this.creep && !this.inLiquid && !thrusterControlled && this.shoulderEase === 0 && this.rollState.charge === 0
+    let roofGrounded = false
+    if (grounded === 0 && r11 < 0.25) {
+      if (p.y - this.terrain.heightAt(p.x, p.z) <= 1.6) {
+        roofGrounded = true
+      } else {
+        ORIGIN.x = p.x; ORIGIN.y = p.y; ORIGIN.z = p.z
+        FWD.x = 0; FWD.y = -1; FWD.z = 0
+        roofGrounded = this.rays.cast(this.game.world, ORIGIN, FWD, 1.6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT) !== null
+      }
+    }
+    const gyroAirborne = grounded === 0 && !this.creep && !this.inLiquid && !roofGrounded && !thrusterControlled && this.shoulderEase === 0 && this.rollState.charge === 0
     const gyroCommand = brakes || Math.abs(rawThrottle !== 0 ? rawThrottle : throttle) > DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
     if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
@@ -1189,7 +1199,12 @@ export class Cyber extends Vehicle {
       GYRO_IN.wheelSpin = build.isTracks ? 0 : this.motorSpeed / Math.max(0.25, radius)
       GYRO_IN.airTime = this.airGyro.airTime
       GYRO_IN.spool = this.airGyro.spool
-      const g = airborneGyro(GYRO_IN, AIR_GYRO_STRENGTH, GYRO_OUT)
+      GYRO_IN.steer = this.steerInput
+      GYRO_IN.rightY = r10
+      GYRO_IN.upY = r11
+      GYRO_IN.rollRate = avx * r02 + avy * r12 + avz * r22
+      GYRO_IN.airRollStrength = cyberAirRoll.value
+      const g = airborneGyro(GYRO_IN, AIR_GYRO_STRENGTH, GYRO_OUT, undefined, 4.5)
       if (g.pitch !== 0 || g.yaw !== 0 || g.roll !== 0) {
         const ix = this.inertia.x * g.pitch, iy = this.inertia.y * g.yaw, iz = this.inertia.z * g.roll
         tx += r00 * ix + r01 * iy + r02 * iz

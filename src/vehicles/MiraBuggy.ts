@@ -15,7 +15,7 @@ import { headlightLevel } from '../world/headlightDaylight'
  * Unity semantics (forces, drag, ForceMode, euler angles, handedness) live in unityBody.ts.
  */
 import * as THREE from 'three/webgpu'
-import { buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer } from '../../shared/params'
+import { buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer, buggyAirRoll } from '../../shared/params'
 import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
@@ -1284,7 +1284,11 @@ export class MiraBuggy extends Vehicle {
     if (this.landedThisStep) this.landingImpact = Math.max(0, -lv.y)
 
     if (nextGen && !this.shouldWingsBeOpen && !this.isInverted) this.aero(dt, mass, myVelocity, grounded, vl.x, yawRate, smoothed.x, pos, crabbing ? 0 : handbrakeEase)
-    const gyroAirborne = grounded === 0 && !this.creep && !this.areWingsOpen && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
+    const roofGrounded = grounded === 0 && ub.r11 < 0.25 && (
+      pos.y - this.terrain.heightAt(pos.x, pos.z) <= 1.4
+      || this.rays.cast(ub.world, this.v1.set(pos.x, pos.y, pos.z), this.v2.set(0, -1, 0), 1.4, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_VEHICLE, GROUP_TERRAIN), this.body, 3) !== null
+    )
+    const gyroAirborne = grounded === 0 && !this.creep && !roofGrounded && !this.areWingsOpen && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
     const gyroCommand = this.brakes || this.handbrake || Math.abs(smoothed.y) > THROTTLE_DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
     if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
@@ -1383,7 +1387,8 @@ export class MiraBuggy extends Vehicle {
   private applyAirborneGyro(dt: number, smoothed: THREE.Vector4, wv: THREE.Vector3): void {
     const pitchGain = buggyAirGyroPitch.value
     const rollGain = buggyAirGyroRoll.value
-    if (pitchGain <= 0 && rollGain <= 0) return
+    const airRollGain = buggyAirRoll.value
+    if (pitchGain <= 0 && rollGain <= 0 && airRollGain <= 0) return
     const ub = this.ub
     const invRadius = 1 / Math.max(0.25, this.wheelRadius)
     const cosSteer = Math.cos(this.steerFront)
@@ -1396,6 +1401,10 @@ export class MiraBuggy extends Vehicle {
     BUGGY_GYRO_IN.spool = this.airGyro.spool
     BUGGY_GYRO_IN.pitchRate = wv.x * ub.r00 + wv.y * ub.r10 + wv.z * ub.r20
     BUGGY_GYRO_IN.rollRate = wv.x * ub.r02 + wv.y * ub.r12 + wv.z * ub.r22
+    BUGGY_GYRO_IN.steer = smoothed.x
+    BUGGY_GYRO_IN.rightY = ub.r10
+    BUGGY_GYRO_IN.upY = ub.r11
+    BUGGY_GYRO_IN.airRollStrength = airRollGain
     const g = airborneGyro(BUGGY_GYRO_IN, pitchGain * (0.65 + 0.35 * cosSteer), BUGGY_GYRO_OUT, rollGain, AIR_GYRO_MAX_RATE)
     if (g.pitch !== 0 || g.roll !== 0) {
       // Pitch reaction torque (+g.pitch = nose UP about local +X; Unity addRelativeTorqueAcceleration negates X).

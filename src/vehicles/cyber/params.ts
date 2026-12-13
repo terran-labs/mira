@@ -64,6 +64,12 @@ export const cyberPower = defineParam({
   default: 1, min: 0.4, max: 2, step: 0.05,
 })
 
+/** Cooperative held midair air-roll authority under steer + throttle on non-thruster Cyber configs (#555): rad/s^2. */
+export const cyberAirRoll = defineParam({
+  id: 'cyber.airRoll', label: 'Midair held roll control', group: 'Cyber', scope: 'world',
+  default: 0, betaDefault: 3.0, min: 0, max: 8, step: 0.2,
+})
+
 /**
  * Cold-gas thruster vertical lift acceleration (m/s^2) on Cyber configs 0..2 (disabled on 6x6
  * Leviathan). Combined with cyber.thrusterBurn, default 24 m/s^2 for 2.5 s launches ~105 m.

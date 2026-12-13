@@ -47,7 +47,7 @@ import type { Terrain } from '../../world/Terrain'
 import {
   omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
   omegaHandbrakeStop, omegaPower, omegaRearSteer, omegaSpeed, omegaSteerAngle, omegaSteerFollow, omegaSuspensionLift,
-  omegaTireScale, omegaTurnShare, omegaSteerFloor, omegaRearSteerFade, omegaFinCoeff, omegaAirGyro, omegaAirSteerReach,
+  omegaTireScale, omegaTurnShare, omegaSteerFloor, omegaRearSteerFade, omegaFinCoeff, omegaAirGyro, omegaAirRoll, omegaAirSteerReach,
   omegaGravityPreload, omegaSealLookahead, omegaRollAssist, omegaRollAssistCharge,
 } from '../../../shared/omegaParams'
 import { DEFAULT_SUSPENSION, droopLoad, springRates, suspensionLoad, tyreProbe, effectiveBumpY, type SpringRates, type TyreSample } from '../chassis/WheelSuspension'
@@ -236,6 +236,18 @@ export class Omega extends Vehicle {
   airReach = 0
   /** Shared ECU contact grace and drivetrain spin-up envelope for airborne gyro (#570). */
   private readonly airGyro = createAirGyroState()
+  /** Current unloaded drivetrain spin-up charge (0..1) while airborne (#570, #555). */
+  get airSpool(): number { return this.airGyro.spool }
+  /** Peak unloaded wheel rim speed (m/s) across hanging wheels while airborne, 0 when grounded (#555). */
+  get unloadedWheelSpeed(): number {
+    if (this.wheelsGrounded > 0) return 0
+    let peak = 0
+    for (let i = 0; i < this.wheelCount; i++) {
+      const s = Math.abs(this.rimSpeed[i])
+      if (s > peak) peak = s
+    }
+    return peak
+  }
   /** The shoulders' drive this step, force units: how hard the tyres bite while the truck is on its side. */
   shoulderBite = 0
   private shoulderEase = 0
@@ -573,6 +585,8 @@ export class Omega extends Vehicle {
       this.handbrake = false
       this.creep = false
       this.airReach = 0
+      resetAirGyroState(this.airGyro)
+      this.rimSpeed.fill(0)
       for (let i = 0; i < n; i++) {
         this.drop[i] += (build.travel - this.drop[i]) * Math.min(1, dt * 6)
         this.load[i] = 0; this.windS[i] = this.windF[i] = 0
@@ -726,10 +740,10 @@ export class Omega extends Vehicle {
         }
       }
       if (hit === null) {
-        // Off the ground the wheel hangs, and keeps turning with the motor in the commanded direction.
+        // Off the ground the wheel hangs, and keeps turning with the motor unless braked (#555).
         this.steer[i] = airYaw
         this.drop[i] += (travel - this.drop[i]) * Math.min(1, dt * 8)
-        const airCmd = Math.abs(rawThrottle) > DEADZONE ? rawThrottle : throttle
+        const airCmd = brakes ? 0 : (Math.abs(rawThrottle) > DEADZONE ? rawThrottle : throttle)
         if (pods) { this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6); this.run[i] += airCmd * top * dt }
         else this.spin[i] -= airCmd * top / radius * dt
         this.rimSpeed[i] = airCmd * top
@@ -836,7 +850,16 @@ export class Omega extends Vehicle {
     if (this.landedThisStep) this.landingImpact = Math.max(0, -vy)
     this.accel = pushed / m
     this.bump = bump
-    if (!driven) return
+    const inLiquid = (liqKind === 'water' || liqKind === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y + OMEGA.groundY
+    const roofGrounded = grounded === 0 && r11 < 0.25 && (
+      p.y - this.terrain.heightAt(p.x, p.z) <= 1.6
+      || this.rays.cast(this.game.world, ORIGIN.set(p.x, p.y, p.z), FWD.set(0, -1, 0), 1.6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT) !== null
+    )
+    if (!driven) {
+      const remThrottle = rawThrottle !== 0 ? rawThrottle : throttle
+      stepAirGyroState(this.airGyro, grounded === 0 && !this.creep && !inLiquid && !roofGrounded, dt, brakes || Math.abs(remThrottle) > DEADZONE)
+      return
+    }
     // Front track wall & vehicle climbing (issue 451): oversized front track pods protrude past the
     // bumper, so driving nose-first into a vertical wall, steep rock, or another vehicle bites and climbs.
     if (pods && throttle > DEADZONE && !brakes) {
@@ -874,7 +897,6 @@ export class Omega extends Vehicle {
     // heavily tilted, and never in water or lava (those are the liquids' to move: AGENTS.md).
     const tilted = r11 < SHOULDER_TILT && r11 > -SHOULDER_TILT * 0.7
     const asking = human && Math.abs(rawThrottle) > DEADZONE && Math.abs(this.steerInput) > SHOULDER_STEER
-    const inLiquid = (liqKind === 'water' || liqKind === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y + OMEGA.groundY
     this.shoulderBite = 0
     // The bite comes in over a quarter of a second, so a tyre already sunk in the dirt digs in rather than springing out.
     this.shoulderEase = tilted && asking && !inLiquid ? Math.min(1, this.shoulderEase + dt / SHOULDER_EASE) : 0
@@ -974,18 +996,23 @@ export class Omega extends Vehicle {
     // throttle lifts the nose, the brake drops it, steering spinning fronts rolls it a little.
     // Strict grounded === 0 ECU gate + smooth drivetrain spin-up envelope (AIR_GYRO_GRACE + AIR_GYRO_SPOOL)
     // resets immediately if even one wheel contacts ground, and never acts while lying in the dirt.
-    const gyroAirborne = grounded === 0 && !this.creep && !inLiquid && this.shoulderEase === 0 && this.rollState.charge === 0
+    const gyroAirborne = grounded === 0 && !this.creep && !inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0
     const gyroThrottle = rawThrottle !== 0 ? rawThrottle : throttle
     const gyroCommand = brakes || Math.abs(gyroThrottle) > DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
-    if (gyroAirborne && omegaAirGyro.value > 0 && this.airGyro.airTime > AIR_GYRO_GRACE) {
+    if (gyroAirborne && (omegaAirGyro.value > 0 || omegaAirRoll.value > 0) && this.airGyro.airTime > AIR_GYRO_GRACE) {
       GYRO_IN.throttle = gyroThrottle
       GYRO_IN.brakes = brakes
       GYRO_IN.steerRate = (this.steer[0] - this.lastSteer[0]) / dt
       GYRO_IN.wheelSpin = pods ? 0 : -(this.spin[0] - this.lastSpin[0]) / dt
       GYRO_IN.airTime = this.airGyro.airTime
       GYRO_IN.spool = this.airGyro.spool
-      const g = airborneGyro(GYRO_IN, omegaAirGyro.value, GYRO_OUT)
+      GYRO_IN.steer = this.steerInput
+      GYRO_IN.rightY = r10
+      GYRO_IN.upY = r11
+      GYRO_IN.rollRate = avx * r02 + avy * r12 + avz * r22
+      GYRO_IN.airRollStrength = omegaAirRoll.value
+      const g = airborneGyro(GYRO_IN, omegaAirGyro.value, GYRO_OUT, undefined, 4.5)
       if (g.pitch !== 0 || g.yaw !== 0 || g.roll !== 0) {
         const ix = this.inertia.x * g.pitch, iy = this.inertia.y * g.yaw, iz = this.inertia.z * g.roll
         tx += r00 * ix + r01 * iy + r02 * iz
@@ -1060,6 +1087,7 @@ export class Omega extends Vehicle {
     this.followPast = 0
     this.airReach = 0
     resetAirGyroState(this.airGyro)
+    this.rimSpeed.fill(0)
     this.sealAhead = false
     this.rollState.charge = 0; this.rollState.t = 0; this.rollCharge = 0
     this.windS.fill(0); this.windF.fill(0)
