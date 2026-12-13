@@ -107,6 +107,8 @@ export function findDrops(points: readonly LavaRiverPoint[]): RiverDrop[] {
 export interface LavaRiver {
   points: LavaRiverPoint[]
   width: number
+  /** Headwater basin for a spring-fed river. An overflow draws from the summit lake. */
+  source?: LavaPool
   pool: LavaPool
   /** Steep runs of the river: places for a waterfall. `start` and `end` are indices into
    * `points` and `height` is how far the bed falls between them, in metres. A run is steep
@@ -823,7 +825,9 @@ export const ventsPass: TerrainPass = {
     const caves = data.caves ?? []
     for (const r of rivers) {
       const src = r.points[0]
-      const cave = caves.find((c) => Math.hypot(c.x - src.x, c.z - src.z) < 1)
+      const cave = caves.find(c => r.source
+        ? Math.hypot(c.poolX - r.source.x, c.poolZ - r.source.z) < 1
+        : Math.hypot(c.x - src.x, c.z - src.z) < 1)
       if (cave) {
         vents.push({
           x: cave.x + cave.dirX * (cave.depthFront * 0.55),
@@ -1121,6 +1125,8 @@ export function lavaSurfaceAt(
   const lavaRivers = lava.rivers
   for (let ri = 0; ri < lavaRivers.length; ri++) {
     const r = lavaRivers[ri]
+    const source = r.source
+    if (source && source.surface > y && sq(x - source.x) + sq(z - source.z) < sq(source.radius)) y = source.surface
     const b = r.bounds
     const w = r.width * 0.5
     if (x < b.minX - w || x > b.maxX + w || z < b.minZ - w || z > b.maxZ + w) continue
@@ -1249,6 +1255,10 @@ export function liquidFlowAt(
     for (let i = 0; i < pools.length; i++) {
       const p = pools[i]
       if (p.surface > best && sq(x - p.x) + sq(z - p.z) < sq(p.radius)) { out.x = 0; out.z = 0 }
+    }
+    for (let i = 0; i < lavaRivers.length; i++) {
+      const s = lavaRivers[i].source
+      if (s && s.surface > best && sq(x - s.x) + sq(z - s.z) < sq(s.radius)) { out.x = 0; out.z = 0 }
     }
   }
   return out

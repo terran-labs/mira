@@ -59,13 +59,17 @@ export function drapeRiver(
     const enteredFromLevelWater = !upstream || !prev || prev.y >= upstream.y - 0.25
     if (prev && enteredFromLevelWater && prev.y - y > RIVER_DRAPE_DEPTH) {
       // Support ends somewhere in this step: carry the water level to that edge, the lip.
+      // Test at Float32-rounded coordinates so the stored ribbon vertex stays strictly inside support.
       const stepDx = p.x - prev.x, stepDz = p.z - prev.z
       let lo = 0, hi = 1
       for (let k = 0; k < 8; k++) {
         const t = (lo + hi) * 0.5
-        if (heldAt(prev.x + stepDx * t, prev.z + stepDz * t, prev.y) >= prev.y - .05) lo = t; else hi = t
+        if (heldAt(Math.fround(prev.x + stepDx * t), Math.fround(prev.z + stepDz * t), prev.y) >= prev.y - .05) lo = t; else hi = t
       }
-      if (lo > .02) out.push({ x: prev.x + stepDx * lo, y: prev.y, z: prev.z + stepDz * lo })
+      if (lo > .02) {
+        const lx = Math.fround(prev.x + stepDx * lo), lz = Math.fround(prev.z + stepDz * lo)
+        if (heldAt(lx, lz, prev.y) >= prev.y - .05) out.push({ x: lx, y: prev.y, z: lz })
+      }
     }
     out.push({ x: p.x, y, z: p.z })
     // Once the river reaches still water it has arrived: stop right at the waterline
@@ -91,8 +95,9 @@ export function drapeRiver(
 const DRAPE_STEP = 1.25
 
 /** The water a river's mouth runs into: the lake, a pool or the sea, -Infinity where there is none. */
-export function receivingWater(lava: LavaFeatures, sea: number): (x: number, z: number) => number {
-  const count = (lava.lake ? 1 : 0) + lava.pools.length
+export function receivingWater(lava: LavaFeatures, sea: number, includeSources = false): (x: number, z: number) => number {
+  const pools = includeSources ? [...lava.pools, ...lava.rivers.flatMap(r => r.source ? [r.source] : [])] : lava.pools
+  const count = (lava.lake ? 1 : 0) + pools.length
   const bx = new Float64Array(count)
   const bz = new Float64Array(count)
   const br2 = new Float64Array(count)
@@ -101,8 +106,8 @@ export function receivingWater(lava: LavaFeatures, sea: number): (x: number, z: 
   if (lava.lake) {
     bx[o] = lava.lake.x; bz[o] = lava.lake.z; br2[o] = lava.lake.radius * lava.lake.radius; bsurf[o] = lava.lake.surface; o++
   }
-  for (let i = 0; i < lava.pools.length; i++) {
-    const b = lava.pools[i]
+  for (let i = 0; i < pools.length; i++) {
+    const b = pools[i]
     bx[o] = b.x; bz[o] = b.z; br2[o] = b.radius * b.radius; bsurf[o] = b.surface; o++
   }
   return (x, z) => {
@@ -134,10 +139,11 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number, se
   if (known) return known.rivers
   const waterAt = receivingWater(lava, sea)
   const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, sea)
+  const standAt = receivingWater(lava, sea, true)
   const rivers = lava.rivers.map((r) => {
     if (r.points.length < 2) return []
     const arriveAt = r.overflow ? poolAndSea : waterAt
-    return seated ? drapeRiver(ground, r.points, arriveAt, r.pool.surface, waterAt) : drapeRiver(ground, r.points, arriveAt)
+    return seated ? drapeRiver(ground, r.points, arriveAt, r.pool.surface, standAt) : drapeRiver(ground, r.points, arriveAt, -Infinity, standAt)
   })
   kept.unshift({ sea, ground, seated, rivers })
   kept.length = Math.min(kept.length, DRAPES_KEPT)

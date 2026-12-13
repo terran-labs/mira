@@ -2074,8 +2074,8 @@ export function buildRiverSurface(
     // A centre sample keeps bank heights from making the entire channel look like foam.
     for (let ci = 0; ci < cols; ci++) {
       const offset = across[ci]
-      const x = p.x + sideX * offset
-      const z = p.z + sideZ * offset
+      const x = Math.fround(p.x + sideX * offset)
+      const z = Math.fround(p.z + sideZ * offset)
       const g = ground.heightAt(x, z)
       // Across the river itself the water is level at its surface, as physics floats things on
       // it (lavaSurfaceAt). Only the skirt beyond, on the banks, is laid on a bank lower than the

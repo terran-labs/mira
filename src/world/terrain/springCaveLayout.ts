@@ -11,10 +11,11 @@
  * Web Workers, headless tests, and the server.
  */
 import { defineParam } from '../../../shared/params'
+import { wrapDelta } from '../../../shared/wrap'
 import { type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS } from './generate'
-import { RIVER_LAVA_DEPTH } from './lava'
+import { findDrops, RIVER_LAVA_DEPTH, type LavaRiver } from './lava'
 import { perlin, rng, smoothstep, subSeed } from './noise'
-import { distanceToPolyline, normalize2 } from './raster'
+import { distanceToPolyline, normalize2, visitNearPolyline } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
@@ -48,12 +49,12 @@ export const MAX_SPRING_CAVE_MOUTH_HANG = 25
 export const MAX_SPRING_CAVE_FRONT_HANG = 32
 
 export interface SpringCavePlacement {
-  /** Spring origin (matches river.points[0] xz) in canonical tile metres. */
+  /** Mouth where the underground spring joins the original downhill channel, in canonical tile metres. */
   x: number
   /** Carved cave & spring pool floor elevation (`surfaceY - RIVER_LAVA_DEPTH`) in metres. */
   y: number
   z: number
-  /** Liquid surface elevation at `river.points[0]` (and across the hidden interior spring pool). */
+  /** Liquid surface elevation across the source pool and its outlet at the cave mouth. */
   surfaceY: number
   /** Liquid surface elevation near the front overhang lip (`+depthFront`). */
   frontSurfaceY: number
@@ -93,6 +94,7 @@ export interface SpringCavePlacement {
 }
 
 const MAX_SPRING_CAVES = 6
+const ROAD_SHOULDER_EDGE = ROAD_FLAT_HALF + ROAD_SHOULDER
 
 /** Seeded 3D Perlin noise used for faceted cave rock displacement. */
 export function caveReliefNoise(x: number, y: number, z: number, seed: number): number {
@@ -141,6 +143,67 @@ function sampleSurfaceAlongRiver(pts: readonly { x: number; y: number; z: number
   return Math.min(pts[0].y, pts[pts.length - 1].y)
 }
 
+function connectSpring(data: TerrainData, river: LavaRiver, cave?: SpringCavePlacement): void {
+  const mouth = river.points[0]
+  const next = river.points[1]
+  const [dx, dz] = normalize2(next.x - mouth.x, next.z - mouth.z)
+  const radius = cave?.poolRadius ?? Math.max(river.width * 0.8, data.cell * 2)
+  const source = {
+    x: cave?.poolX ?? mouth.x - dx * radius,
+    z: cave?.poolZ ?? mouth.z - dz * radius,
+    radius,
+    surface: mouth.y,
+  }
+  if (!cave && data.roads.some(r => distanceToPolyline(r.points, r.closed, source.x, source.z) < ROAD_SHOULDER_EDGE + radius)) {
+    source.x = mouth.x
+    source.z = mouth.z
+  }
+  river.source = source
+  const head = { x: source.x, z: source.z, y: source.surface }
+  const inside = { x: head.x + (mouth.x - head.x) * 0.25, z: head.z + (mouth.z - head.z) * 0.25, y: head.y }
+  const hasConnector = head.x !== mouth.x || head.z !== mouth.z
+  if (hasConnector) river.points.unshift(head, inside)
+  const bounds = river.bounds
+  bounds.minX = Math.min(bounds.minX, head.x)
+  bounds.maxX = Math.max(bounds.maxX, head.x)
+  bounds.minZ = Math.min(bounds.minZ, head.z)
+  bounds.maxZ = Math.max(bounds.maxZ, head.z)
+  river.drops = findDrops(river.points)
+
+  const heights = data.heights
+  const channelHalf = river.width * 0.5
+  const bed = source.surface - RIVER_LAVA_DEPTH
+  const [outX, outZ] = hasConnector ? normalize2(mouth.x - head.x, mouth.z - head.z) : [dx, dz]
+  const roadEdge = ROAD_SHOULDER_EDGE + data.cell * 2
+  const clearOfShoulder = (i: number) => smoothstep(roadEdge, roadEdge + data.cell, data.roadDist[i])
+  if (!cave) {
+    // Open-air headwater basin: shallow bank around the spring, leaving the downstream throat submerged.
+    const shore = radius + data.cell * 2
+    visitNearPolyline(data, [head, head], false, shore, (i, d) => {
+      const basin = bed + (source.surface + 0.22 - bed) * (d / radius) ** 2
+      const blend = (1 - smoothstep(radius, shore, d)) * clearOfShoulder(i)
+      const x = wrapDelta(head.x, (i % data.resolution) * data.cell - data.size * 0.5, data.size)
+      const z = wrapDelta(head.z, Math.floor(i / data.resolution) * data.cell - data.size * 0.5, data.size)
+      const along = x * outX + z * outZ
+      const across = Math.abs(x * outZ - z * outX)
+      const outlet = along > 0 ? 1 - smoothstep(channelHalf, channelHalf + data.cell, across) : 0
+      const bank = (1 - outlet) * smoothstep(radius * 0.52, radius, d)
+      const old = heights[i]
+      if (basin < old) heights[i] += (basin - old) * blend
+      else heights[i] += Math.max(0, Math.min(basin, source.surface + 0.22) - old) * blend * bank
+    })
+  }
+  if (!hasConnector) return
+  // Carve the submerged outlet connector downward only so interpolation cannot leave a dry sill at the mouth
+  // while leaving #629 cave chamber floors completely untouched.
+  const shoulder = channelHalf + data.cell
+  const outletStart = { x: head.x + outX * radius * 0.45, z: head.z + outZ * radius * 0.45 }
+  visitNearPolyline(data, [outletStart, mouth], false, shoulder + data.cell, (i, d) => {
+    const blend = (1 - smoothstep(shoulder, shoulder + data.cell, d)) * clearOfShoulder(i)
+    if (bed < heights[i]) heights[i] += (bed - heights[i]) * blend
+  })
+}
+
 export const springCavesPass: TerrainPass = {
   name: 'springCaves',
   run(data: TerrainData): void {
@@ -155,6 +218,7 @@ export const springCavesPass: TerrainPass = {
     const roadClear = ROAD_FLAT_HALF + ROAD_SHOULDER + 3
     const spawnClear = SPAWN_BLEND_RADIUS + 18
     const caves: SpringCavePlacement[] = []
+    const cavesByRiver = new Map<LavaRiver, SpringCavePlacement>()
 
     for (let ri = 0; ri < data.lava.rivers.length && caves.length < MAX_SPRING_CAVES; ri++) {
       const r = data.lava.rivers[ri]
@@ -276,6 +340,7 @@ export const springCavesPass: TerrainPass = {
         hot,
         seed: caveSeed,
       })
+      cavesByRiver.set(r, caves[caves.length - 1])
     }
 
     // Carve the continuous recessed tunnel floor and circular secret chamber floor into data.heights.
@@ -343,6 +408,9 @@ export const springCavesPass: TerrainPass = {
       }
     }
 
+    for (const river of data.lava.rivers) {
+      if (!river.overflow && river.points.length > 1) connectSpring(data, river, cavesByRiver.get(river))
+    }
     data.caves = caves
   },
 }
