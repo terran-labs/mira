@@ -1335,3 +1335,17 @@ export const worldArrivalCourt = defineParam<number>({
   id: 'world.arrivalCourt', label: 'Connected arrival base (preview)',
   group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Issue 549 (owner-selected Option B, calibrated for #659 uniform starlight night).
+ * Enriches SkyEnvironmentMap lower-hemisphere terrain bounce so metallic vehicle flanks stay
+ * readable at twilight/night, activates headlights earlier across golden hour and desert dusk,
+ * provides a bounded clear-air cone dust floor, applies exposure-calibrated dusk beam lift, and
+ * supplies a zero-SpotLight ground pool for the player on tiers where real-time SpotLights are
+ * off (Desktop Medium and Mobile Low..High). 0 keeps production bit-for-bit unchanged; 1 enables
+ * Option B in beta.
+ */
+export const lightTwilightReadability = defineParam<number>({
+  id: 'light.twilightReadability', label: 'Twilight vehicle readability and dusk headlights (preview)',
+  group: 'Light', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+})

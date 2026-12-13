@@ -25,12 +25,13 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt,
-  max, mix, mod, normalGeometry, normalLocal, normalView, normalize, positionGeometry, positionLocal, positionView, positionViewDirection,
-  renderGroup, select, sign, sin, time, uniform, uv, varying, vec2, vec3, vec4, wgslFn,
+  Fn, If, abs, atan, attribute, cameraPosition, clamp, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, inverseSqrt,
+  max, min, mix, mod, normalGeometry, normalLocal, normalView, normalWorld, normalize, positionGeometry, positionLocal, positionView, positionViewDirection, positionWorld, pow,
+  renderGroup, select, sign, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
+import { lightTwilightReadability } from '../../../shared/previewParams'
 import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/quality'
 import { hotExposureNode } from './hotExposure'
 import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
@@ -42,6 +43,7 @@ import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
+import { showroomLights } from './showroomLights'
 
 /**
  * Player-facing paint controls. Each drives a shader uniform, so a change shows on the next
@@ -78,12 +80,19 @@ export const paintMetallic = defineParam({
   id: 'paint.metallicClearcoat', label: 'Metallic clear coat paint (Omega)', group: 'Vehicle paint', scope: 'client',
   default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
-/** The metallic base's own roughness and metalness, under the coat: a broad, soft sheen. */
-const METALLIC_BASE = { roughness: .42, metalness: .82 }
+/** The metallic base's own roughness and metalness, under the coat (#549/#551 Option B). */
+const METALLIC_BASE = { roughness: .28, metalness: .64 }
 /** The coat over it: near a mirror. */
 const METALLIC_COAT_ROUGHNESS = .025
-/** How far the colour deepens at grazing angles (0 none). */
-const METALLIC_FLOP = .5
+/** How far the colour deepens at grazing angles (0 none; calibrated for dusk readability). */
+const METALLIC_FLOP = .24
+/** Sky-reflection envMap multiplier for metallic-clearcoat paint (#549/#551 Option B). */
+const METALLIC_ENV_GAIN = 1.55
+/** Procedural metallic flake sparkle, subtle iridescent pearl shift, and twilight sky-rim defaults (#551 Option B, calibrated for #659). */
+const METALLIC_SPARKLE_GAIN = 1.75
+const METALLIC_PEARL_SHIFT = 0.24
+const TWILIGHT_RIM_GAIN = 0.16
+const twilightRimWeight = uniform(0).setGroup(renderGroup).onRenderUpdate(() => lightTwilightReadability.value)
 /** A paint source drawn as multi-layer metallic: tagged by its vehicle (applySharedPlainShowroom's `metallicPaint`) and switched on. */
 function isMetallicPaint(s: Standard, role: SurfaceRole): boolean {
   return role === 'paint' && s.userData.metallicPaint === true && paintMetallic.value >= 1
@@ -1178,7 +1187,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // it could never run: the same shader, so the same pixels to the bit, where code that is never
   // run still moved a near-mirror's highlights by the last bits the GPU's compiler chose.
   const flaky = tier === 3 && roles.some(role => role === 'paint' || role === 'accent')
-  const posFw: N | null = (hasScale || flaky) ? fwidth(positionLocal) : null
+  const hasMetallic = tier >= 2 && sources.some((s, i) => isMetallicPaint(s, roles[i]))
+  const posFw: N | null = (hasScale || flaky || hasMetallic) ? fwidth(positionLocal) : null
   const posFwSq: N | null = posFw ? dot(posFw, posFw).toVar() : null
   let color: N = vec3(0), emission: N = vec3(0), hasEmission = false, baseRoughness: N = float(0), roughnessAdd: N | null = null, metalness: N = float(0)
   let coat: N = float(0), coatRoughness: N = float(0), height: N = float(0), flake: N = float(0), flip: N = float(0)
@@ -1189,7 +1199,6 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   const heights = new Map<string, N>(), scales = new Map<string, ScaleField>()
   let roughness: N
   let paletteMetalMask: N | null = null
-  const hasMetallic = tier >= 2 && sources.some((s, i) => isMetallicPaint(s, roles[i]))
   if (useMergedPalette) {
     // Fixed 16-slot mat4 palette: every merged vehicle body/strut/shock mesh (and eligible single-surface
     // opaque parts via zero surfaceId) shares one shader and WebGPU pipeline per (tier, physical, hasMetallic, flaky).
@@ -1383,6 +1392,11 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // which darkens and saturates whatever hue it is.
   const metalMask: N | null = paletteMetalMask ?? (tier >= 2 ? sources.reduce<N | null>((acc, src, i) => isMetallicPaint(src, roles[i]) ? (acc ? acc.add(masks[i]) : masks[i]) : acc, null) : null)
   if (metalMask) {
+    // Only boost material-wide envMapIntensity when the entire material is metallic paint;
+    // merged multi-surface palettes keep matte trim, dark alloy, and rubber at 1.0x (#549/#551).
+    if (!paletteMetalMask && sources.every((s, i) => isMetallicPaint(s, roles[i]))) {
+      material.userData.hasMetallicPaint = true
+    }
     const m = metalMask.toVar()
     if (!paletteMetalMask) {
       roughness = mix(roughness, METALLIC_BASE.roughness, m)
@@ -1440,6 +1454,10 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Colour flip: toward grazing angles the paint shifts to its neighbouring hue, the
     // deeper indigo that the 2011 body shows where it turns away from the camera.
     // Skip dot/sqrt/blend on chrome, frame, tyre, lamp, and trim sub-meshes where flip is 0.
+    // Skip redundant tier-3 colour-flip darkening on metallic-clearcoat paint (#549/#551 Option B).
+    const flipAmt = metalMask
+      ? flip.mul(flakesOn).mul(float(1).sub(metalMask))
+      : flip.mul(flakesOn)
     color = Fn(([baseColor, f]: [N, N], builder: N) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
@@ -1452,7 +1470,93 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         out.assign(mix(baseColor, baseColor.zxy.mul(.35).add(baseColor.mul(.45)), grazing.mul(.6).mul(f)))
       })
       return out
-    })(color, flip.mul(flakesOn))
+    })(color, flipAmt)
+  }
+  // Procedural aluminum and mica micro-flake specular glints plus subtle twilight sky-rim catch
+  // on metallic-clearcoat paint from tier >= 2 (High+). Zero extra textures or draw calls (#549/#551 Option B).
+  let metallicSparkle: N | null = null
+  if (metalMask) {
+    const mMask = metalMask.toVar()
+    // Safe normalizer: guards opposing-sun or degenerate vectors against 0/0 NaN smears on GLSL/WGSL.
+    const safeNorm = (v: N): N => v.mul(inverseSqrt(max(dot(v, v), float(1e-8))))
+    metallicSparkle = Fn(([baseCol, m]: [N, N]) => {
+      const res = vec3(0).toVar()
+      If(m.greaterThan(0.001), () => {
+        const nW = safeNorm(normalWorld).toVar()
+        const vW = safeNorm(cameraPosition.sub(positionWorld)).toVar()
+        const ndotv = abs(dot(nW, vW)).toVar()
+        const sunD = safeNorm(showroomLights.sunDir).toVar()
+        const ndotl = dot(nW, sunD).toVar()
+        const sunlit = smoothstep(float(-0.04), float(0.24), ndotl).toVar()
+        const hSun = safeNorm(sunD.add(vW)).toVar()
+        const hSky = safeNorm(vec3(0, 1, 0).add(vW)).toVar()
+        // Primary aluminum platelets (~1.7 mm fine lattice in vehicle local space), MIP-safe across close-up to chase range.
+        const fp1 = posFwSq!.mul(580 * 580).toVar()
+        const f1Fade = float(1).toVar()
+        If(fp1.greaterThan(1.44), () => {
+          If(fp1.lessThan(14.44), () => {
+            f1Fade.assign(invHermite(fp1.sqrt(), 1.2, 1 / 2.6))
+          }).Else(() => {
+            f1Fade.assign(0)
+          })
+        })
+        // Fine micro-mica layer (~0.95 mm lattice) for jewel-like macro metallic sparkle depth.
+        const fp2 = posFwSq!.mul(1040 * 1040).toVar()
+        const f2Fade = float(1).toVar()
+        If(fp2.greaterThan(0.81), () => {
+          If(fp2.lessThan(9.0), () => {
+            f2Fade.assign(invHermite(fp2.sqrt(), 0.9, 1 / 2.1))
+          }).Else(() => {
+            f2Fade.assign(0)
+          })
+        })
+        const glintSun = float(0).toVar()
+        const glintSky = float(0).toVar()
+        const pearlMix = float(0.5).toVar()
+        If(f1Fade.greaterThan(0.001), () => {
+          const c1 = floor(positionLocal.mul(580))
+          const r1 = hash3(c1).toVar()
+          const tilt1 = r1.sub(0.5).mul(0.62)
+          const n1 = safeNorm(nW.add(tilt1)).toVar()
+          const var1 = float(0.22).add(fract(r1.x.mul(17.3).add(r1.y.mul(31.7)).add(r1.z.mul(13.1))).mul(0.78))
+          const d1Sun = max(dot(n1, hSun), float(1e-5))
+          const d1Sky = max(dot(n1, hSky), float(1e-5))
+          glintSun.addAssign(pow(d1Sun, float(120)).mul(var1).mul(f1Fade).mul(1.75))
+          glintSky.addAssign(pow(d1Sky, float(38)).mul(var1).mul(f1Fade).mul(0.32))
+          pearlMix.assign(r1.z)
+        })
+        If(f2Fade.greaterThan(0.001), () => {
+          const c2 = floor(positionLocal.mul(1040).add(vec3(19.7, 43.1, 7.3)))
+          const r2 = hash3(c2).toVar()
+          const tilt2 = r2.sub(0.5).mul(0.50)
+          const n2 = safeNorm(nW.add(tilt2)).toVar()
+          const var2 = float(0.20).add(fract(r2.x.mul(23.1).add(r2.y.mul(11.9)).add(r2.z.mul(29.3))).mul(0.80))
+          const d2Sun = max(dot(n2, hSun), float(1e-5))
+          const d2Sky = max(dot(n2, hSky), float(1e-5))
+          glintSun.addAssign(pow(d2Sun, float(76)).mul(var2).mul(f2Fade).mul(1.10))
+          glintSky.addAssign(pow(d2Sky, float(26)).mul(var2).mul(f2Fade).mul(0.22))
+          pearlMix.assign(mix(pearlMix, r2.y, 0.45))
+        })
+        // Smooth metallic sheen retained beyond platelet resolution (chase camera distance).
+        const farSheen = float(1).sub(f1Fade).mul(0.20)
+        const broadSun = pow(max(dot(nW, hSun), float(1e-5)), float(28)).mul(farSheen)
+        const lumBase = max(max(baseCol.x, baseCol.y), max(baseCol.z, float(0.05)))
+        const brightHue = baseCol.div(lumBase).mul(0.38).add(0.62)
+        const pearlHue = mix(vec3(0.64, 0.98, 1.22), vec3(1.18, 0.80, 1.24), pearlMix)
+        const flakeTint = mix(brightHue, pearlHue, float(METALLIC_PEARL_SHIFT))
+        // Cap peak glint energy so midday sunlight sparkles crisply without over-blooming.
+        const directSparkle = glintSun.add(broadSun).mul(sunlit).mul(showroomLights.sunColor)
+        const skySparkle = glintSky.mul(showroomLights.skyRimColor.mul(1.6))
+        const sparkle = min(flakeTint.mul(directSparkle.add(skySparkle)).mul(METALLIC_SPARKLE_GAIN), vec3(1.8))
+        res.addAssign(sparkle.mul(m))
+        // Twilight sky-rim catch gated independently on light.twilightReadability (#549).
+        const fres = pow(max(clamp(float(1).sub(ndotv), 0, 1), float(1e-5)), float(2.8))
+        const upper = smoothstep(float(-0.22), float(0.45), nW.y)
+        const rimTint = baseCol.mul(0.62).add(0.38)
+        res.addAssign(rimTint.mul(showroomLights.skyRimColor).mul(fres).mul(upper).mul(TWILIGHT_RIM_GAIN * 1.6).mul(twilightRimWeight).mul(m))
+      })
+      return res
+    })(color, mMask)
   }
   // A little colour sinks into the grooves so the scales read in flat light as well.
   let seamDark: N | null = null
@@ -1471,7 +1575,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     material.aoNode = material.aoNode ? (material.aoNode as N).mul(trackAo) : trackAo
   }
   material.colorNode = color
-  material.emissiveNode = stator ? emission.add(stator.glow) : authoredEmission ?? emission
+  const baseEmissive = stator ? emission.add(stator.glow) : authoredEmission ?? emission
+  material.emissiveNode = metallicSparkle ? baseEmissive.add(metallicSparkle) : baseEmissive
   material.roughnessNode = clamp(roughness, .04, 1)
   material.metalnessNode = metalness
   if (heights.size || flaky) material.normalNode = normal
@@ -2184,7 +2289,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         std.needsUpdate = true
       }
       // The live sky map is captured for a subdued scene fill (0.15); paint reflects it at its own strength.
-      std.envMapIntensity = paintGloss.value * (std.userData.glass ? 1.3 : 1)
+      std.envMapIntensity = paintGloss.value * (std.userData.glass ? 1.3 : std.userData.hasMetallicPaint ? METALLIC_ENV_GAIN : 1)
     }
   }
   const bindLook = (tier: ShadingTier, scene: T.Scene | null): void => {

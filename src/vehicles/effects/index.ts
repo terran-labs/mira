@@ -1,6 +1,6 @@
 import { headlightLevel } from '../../world/headlightDaylight'
 import { params } from '../../../shared/params'
-import { rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
+import { lightTwilightReadability, rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
@@ -16,6 +16,22 @@ import {readInstancedHeights} from '../../world/water/heightEnvelope'
 import {uploadChanged} from '../../fx/updateRanges'
 import {hazeNow} from '../../world/weather/fog'
 import {activeFogBanks} from '../../world/weather/fogBanks'
+/**
+ * Exposure-calibrated dusk/night headlight beam boost (#549 Option B, calibrated for #659):
+ * at production default (twilightReadability = 0) returns 1.0 unchanged. When active, lifts
+ * desert dusk beams (exposure <= 2.0) by 1.45x so they read against twilight dunes, then tapers
+ * smoothly down to 1.15x at deep #659 starlight night exposure (>= 5.0) to prevent clipping.
+ */
+export function twilightBeamBoost(twilightReadability: number, exposure: number): number {
+  const t = twilightReadability > 0 ? Math.min(1, twilightReadability) : 0
+  if (t <= 0) return 1
+  const exp = Number.isFinite(exposure) ? exposure : 1
+  const u = Math.min(1, Math.max(0, (exp - 2.0) / 3.0))
+  const s = u * u * (3 - 2 * u)
+  const target = 1.45 - 0.30 * s
+  return 1 + (target - 1) * t
+}
+
 /** The beam's colour (the spot lights', effects/index.ts). */
 const CONE_COLOUR=new T.Color(1,.9965517,.875)
 import * as T from 'three/webgpu'
@@ -439,9 +455,22 @@ class EffectWorld implements System {
     // Cones stay visible independently of the expensive terrain-lighting Headlights switch.
     const conesOn=this.maxConeLevel>0 && headlightCones.value>0 && headlightBrightness.value>0
     const poolGain=Number(groundPools.value)*headlightBrightness.value
-    if(this.maxConeLevel>0&&poolGain>0)for(let i=0;i<list.length;i++){
-      const level=list[i].fade.value??(enabled?nightRamp:0)
-      if(level>0){const pool=list[i].poolSource(level*poolGain);if(pool)sources.push(pool)}
+    const twilightOn=lightTwilightReadability.value
+    // Zero-SpotLight ground-pool fallback for the player on tiers where real-time SpotLights are
+    // off (Desktop Medium and Mobile Low..High), gated independently of mist cones (#549).
+    const localPoolFallback=!enabled && twilightOn>0 && lvl>0 && this.maxConeLevel>0 && headlightBrightness.value>0
+    const localBoost=localPoolFallback?twilightBeamBoost(twilightOn,this.game.renderer.toneMappingExposure):1
+    if(this.maxConeLevel>0&&(poolGain>0||localPoolFallback))for(let i=0;i<list.length;i++){
+      const item=list[i]
+      if(item.isLocal){
+        if(localPoolFallback&&item.coneLevel>0){
+          const pool=item.poolSource(item.coneLevel*headlightBrightness.value*localBoost,true)
+          if(pool)sources.push(pool)
+        }
+      }else if(poolGain>0){
+        const level=item.fade.value??(enabled?nightRamp:0)
+        if(level>0){const pool=item.poolSource(level*poolGain);if(pool)sources.push(pool)}
+      }
     }
     const terrain=this.terrain
     if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround)}
@@ -608,7 +637,7 @@ class VehicleEffects {
     this.wheelSlots=Math.min(MARK_WHEELS,(vehicle as EffectsVehicle).getWheelEffects?.().length??0)
     this.wheeled=this.wheelSlots>0
     this.fade=new HeadlightFade(()=>world.game.frames??-1,()=>headlightsEnabled.value?this.headlightDarkness():0)
-    this.coneFade=new HeadlightFade(()=>world.game.frames??-1,()=>(headlightsEnabled.value||headlightCones.value>0)?this.headlightDarkness():0)
+    this.coneFade=new HeadlightFade(()=>world.game.frames??-1,()=>(headlightsEnabled.value||headlightCones.value>0||lightTwilightReadability.value>0)?this.headlightDarkness():0)
     vehicle.object.userData.headlightFade=this.coneFade
     this.root.name='Vehicle effects';vehicle.object.add(this.root);this.lastPosition.copy(vehicle.object.position)
     // Hovercraft points are for the generated Lowwing body (hovergen h4-low), from its lead: lamps
@@ -761,13 +790,14 @@ class VehicleEffects {
       slot.axis.set(coneAxis.x,coneAxis.y,coneAxis.z,Math.cos(spread))
     }
   }
+  get isLocal():boolean{return this.local}
   /**
-   * Other vehicles only: your own vehicle has real spot lights. Strength as the beam in mist
-   * (writeCones): the buggy's headlight setting, the kind's beam factor, and `night`, which
-   * already carries the dusk-to-dawn ramp and the player's light.groundPools.
+   * Other vehicles by default (your own vehicle uses real spot lights when enabled), plus the
+   * local vehicle when real-time SpotLights are off and #549 twilight readability supplies a
+   * zero-SpotLight ground pool (`allowLocal = true`).
    */
-  poolSource(night:number):PoolSource|null{
-    if(this.local||this.vehicle.zorbed)return null
+  poolSource(night:number,allowLocal=false):PoolSource|null{
+    if((this.local&&!allowLocal)||this.vehicle.zorbed)return null
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)
     this.pool.pose=lampPoseFor(this.vehicle.kind)
     return this.pool
@@ -964,7 +994,8 @@ class VehicleEffects {
           }
         }
       }
-      this.headlightRig.beamIntensity=intensity*headlightBrightness.value
+      const beamBoost=twilightBeamBoost(lightTwilightReadability.value,w.game.renderer.toneMappingExposure)
+      this.headlightRig.beamIntensity=intensity*headlightBrightness.value*beamBoost
     }
     const far=p.distanceToSquared(w.game.camera.position)>drawDistSq
     // Share one liquidKindAt + liquidHeightAt(p.x, p.z) sample between lavaFire, splash detection, and dry checks;

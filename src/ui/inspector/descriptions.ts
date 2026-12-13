@@ -67,6 +67,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'light.headlights': 'Real-time headlight SpotLights on your vehicle. Enabled by default at High and above on desktop, and Cinematic and Ultra on mobile. Off removes both SpotLights from the scene for faster load times and frame rates.',
   'light.underwaterConeRoot': 'Distance from a submerged headlight over which its underwater beam fades in to full strength, in metres.',
   'light.underwaterConeScatterGain': 'How brightly submerged headlight beams scatter through water when both the camera and lamps are underwater.',
+  'light.twilightReadability': 'Lifts vehicle silhouettes at dusk and night with terrain-tinted sky reflection bounce, starts headlights earlier across golden hour, adds soft dry-air beam dust, and draws a lightweight headlight ground pool on levels where real-time SpotLights are off.',
+  'paint.metallicClearcoat': 'Multi-layer automotive clear coat with procedural metallic micro-flakes and grazing colour flop on Omega.',
   'gfx.maxPixelRatio': 'The sharpest the picture may get when automatic quality has headroom, as a render scale; the display itself is the other limit. Automatic quality moves the render scale by itself, whatever the level: a level only says where it starts.',
   'zorb.spinDrag': 'How quickly Zorb roll spin damps down so spheres settle cleanly instead of spinning out on steep slopes or water.',
   'zorb.maxSpin': 'Maximum roll spin speed inside a Zorb sphere.',

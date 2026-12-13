@@ -28,7 +28,7 @@ import { cameraInWaterNode } from '../../world/water/daylight'
 import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
-import { underwaterReachScale } from '../../../shared/previewParams'
+import { lightTwilightReadability, underwaterReachScale } from '../../../shared/previewParams'
 import { addFroxelLamp, froxelLampsActive } from '../../fx/post/froxelLamps'
 import { FROXEL_NO_WATER_CEIL, LAMP_REACH_SCALE } from '../../fx/post/froxelGrid'
 
@@ -40,6 +40,8 @@ export function froxelLampDryShare(depth: number): number {
 
 type N = any // TSL node
 
+/** Clear-air dust scatter floor for headlight cones in dry dusk/night air (#549 Option B, gated by light.twilightReadability). */
+export const CLEAR_AIR_CONE_DUST = 0.00075
 /** How bright the cones are, on top of the lamps' own brightness. 0 turns them off. */
 export const headlightCones = defineParam({ id: 'light.headlightCones', label: 'Headlight beams in mist', group: 'Light', scope: 'client', default: 1, min: 0, max: 3, step: 0.05 })
 
@@ -176,6 +178,7 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
   // With the froxel volume drawing the beams (fx/post/froxelLamps.ts) the simulated cones are dark.
   const vCone = vec4(vec3(instanceColor).mul(float(CONE_GAIN).mul(float(1).sub(froxelLampsActive)).mul(scatterGain)), inverseSqrt(float(1).add(eye.w.mul(eye.w)))).toVarying('vCone')
   const wetScatter = uniform(0).onRenderUpdate(() => Math.min(1, underwaterReachScale.value - 1))
+  const airDustFloor = uniform(0).onRenderUpdate(() => (lightTwilightReadability.value > 0 ? CLEAR_AIR_CONE_DUST * lightTwilightReadability.value : 0))
   const isFar = uniform(0).onObjectUpdate(({ object }: { object?: T.Object3D | null }) => (object?.userData?.waterFarHalf ? 1 : 0)) as N
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
@@ -183,12 +186,13 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
       const t = clamp((lo === 0 ? x : x.sub(lo)).mul(invSpan), 0, 1).toVar() as N
       return t.mul(t).mul(float(3).sub(t.mul(2)))
     }
-    // Uniform early-out: in clear air (no height haze or fog banks) or for the far half when
-    // camera is submerged (halfWeight == 0), skip surfaceOffsetNode (10 wave sines), depth copy,
-    // fog-bank texture fetch, pow(2.6), and 2x normalize across the entire cone batch.
+    // Uniform early-out: in clear air (no height haze, fog banks, or active dry-air dust floor)
+    // or for the far half when camera is submerged (halfWeight == 0), skip surfaceOffsetNode
+    // (10 wave sines), depth copy, fog-bank texture fetch, pow(2.6), and 2x normalize across the batch.
     const hasHeightHaze = (haze.hazeD as N).greaterThan(0.0001).toVar()
     const hasBankHaze = (haze.bankWeights.x as N).add(haze.bankWeights.y).greaterThan(0.001).toVar()
-    const hasAirHaze = hasHeightHaze.or(hasBankHaze)
+    const hasDustFloor = airDustFloor.greaterThan(0.00001).and(froxelLampsActive.lessThan(0.5)).toVar()
+    const hasAirHaze = hasHeightHaze.or(hasBankHaze).or(hasDustFloor)
     const waterDensity = water.x.mul(wetScatter).mul(.006).toVar() as N
     const hasMedium = hasAirHaze.or(waterDensity.greaterThan(.0001))
     const activeHalf = hasMedium.and(isFar.lessThan(0.5).or(cameraInWaterNode.lessThan(0.999)))
@@ -283,7 +287,7 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
                   const bm = m.toVar()
                   bank.assign(bm.r.mul(haze.bankWeights.x).add(bm.g.mul(haze.bankWeights.y)))
                 })
-                const density = max(height.add(bank), waterDensity).toVar()
+                const density = max(max(height.add(bank), airDustFloor), waterDensity).toVar()
                 If(density.greaterThan(0.0001), () => {
                   const glow = float(1).sub(exp(density.mul(-CONE_DENSITY_SCALE)))
                   out.assign(max(vCone.xyz.mul(glow).mul(shapeWeight).mul(kept).mul(halfWeight), vec3(0)))
