@@ -137,7 +137,9 @@ export function updateFogLighting(night: number): void {
     const r2 = r * r, g2 = g * g, b2 = b * b
     const r4 = r2 * r2, g4 = g2 * g2, b4 = b2 * b2
     const maxC = r4 > g4 ? (r4 > b4 ? r4 : b4) : (g4 > b4 ? g4 : b4)
-    const invMax = 1 / (maxC > 1e-6 ? maxC : 1e-6)
+    // Preserve dark-smoke luminance (maxRaw < 1) instead of normalizing dark tints back up to 1.0 (#666).
+    const maxRaw = Math.max(0, Math.min(1, Math.max(r, g, b)))
+    const invMax = maxRaw / (maxC > 1e-6 ? maxC : 1e-6)
     cachedNightR = r4 * invMax; cachedNightG = g4 * invMax; cachedNightB = b4 * invMax
   }
   const scale = night * fogNightLight.value

@@ -132,7 +132,10 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0x262130, 0xff5a1a], body: { size: 0.8, heat: 0.9, density: 2.4 },
     values: {
       ...planetWeather('obsidian'),
-      ...SKY_PRESETS['Violet dusk'], 'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.35,
+      ...SKY_PRESETS['Violet dusk'],
+      'sky.rayleighR': 15, 'sky.rayleighG': 9, 'sky.rayleighB': 32,
+      'sky.turbidity': 2.0, 'sky.mieCoefficient': 0.005, 'sky.nightBrightness': 1.15,
+      'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.12,
       // The black glass reflects much less skylight than the other ground palettes.
       'sun.nightSkyFill': 1.8,
       'terrain.kind': 0, 'terrain.look': 5, 'world.seaKind': 0, 'world.lavaAltitude': 0,

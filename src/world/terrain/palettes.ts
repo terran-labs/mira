@@ -88,7 +88,7 @@ export const PALETTES: readonly Palette[] = [
     groundDark: 0x0e0c12, groundLight: 0x262130, rockDark: 0x08070b, rockLight: 0x2c2636,
     darkRockA: 0x050507, darkRockB: 0x1c1826, shore: 0x140a08,
     roadDark: 0x2c2630, roadLight: 0x3a3340, roadLine: 0x9a4a8a,
-    snow: 0xeef2f6, gloss: 0.2, seam: 0xff2a9a, ...WATER,
+    snow: 0xeef2f6, gloss: 0.38, seam: 0xff2a9a, ...WATER,
     ...NO_ACCENT,
     track: 0.55,
   },
