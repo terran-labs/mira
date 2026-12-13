@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { MeshBasicMaterial, Vector3 } from 'three/webgpu'
+import { float, positionWorld } from 'three/tsl'
 import { params } from '../../shared/params'
 import { clipmapSpacing, microDisplacement, microDisplacementScale } from '../../shared/previewParams'
 import { presetCell, type QualityLevel } from '../../src/core/quality'
@@ -141,5 +142,42 @@ it('compile-time omits snow noise from groundColourPair on snowless planets and 
     geo.dispose()
     rock.dispose()
     look.dispose()
+  }
+})
+
+it('keeps snow, alpine, and lava branches intact in persistent groundColour and groundSurface helpers across world switches', () => {
+  const archLook = createTerrainMaterial()
+  archLook.setLook(0, false, false, 1e6) // Archipelago (snow=false, alpine=false, lava=false)
+  const allLook = createTerrainMaterial()
+  allLook.setLook(2, true, true, 80) // Alpine + snow + lava
+  const box = new THREE.BoxGeometry(1, 1, 1)
+  const makeColourMesh = (l: ReturnType<typeof createTerrainMaterial>) => {
+    const m = new THREE.MeshStandardNodeMaterial()
+    m.colorNode = l.groundColour(positionWorld, float(1), float(0.5))
+    return new THREE.Mesh(box, m)
+  }
+  const makeSurfaceMesh = (l: ReturnType<typeof createTerrainMaterial>) => {
+    const m = new THREE.MeshStandardNodeMaterial()
+    const s = l.groundSurface(positionWorld, float(1), float(0.5))
+    m.colorNode = s.col
+    m.roughnessNode = s.roughness
+    return new THREE.Mesh(box, m)
+  }
+  const archCol = makeColourMesh(archLook), allCol = makeColourMesh(allLook)
+  const archSurf = makeSurfaceMesh(archLook), allSurf = makeSurfaceMesh(allLook)
+  try {
+    const c1 = buildStages(archCol, THREE.WGSLNodeBuilder)
+    const c2 = buildStages(allCol, THREE.WGSLNodeBuilder)
+    const s1 = buildStages(archSurf, THREE.WGSLNodeBuilder)
+    const s2 = buildStages(allSurf, THREE.WGSLNodeBuilder)
+    expect(c1.fragment).toBe(c2.fragment)
+    expect(s1.fragment).toBe(s2.fragment)
+    expect(shaderScopeErrors(c1.vertex, c1.fragment, 'wgsl'), 'groundColour WGSL').toEqual([])
+    expect(shaderScopeErrors(s1.vertex, s1.fragment, 'wgsl'), 'groundSurface WGSL').toEqual([])
+  } finally {
+    box.dispose()
+    for (const m of [archCol, allCol, archSurf, allSurf]) (m.material as THREE.Material).dispose()
+    archLook.dispose()
+    allLook.dispose()
   }
 })

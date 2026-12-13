@@ -1236,16 +1236,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   return { col, cliff, mid, big, zone, snow, rockAmount }
   }
-  const sharedGroundFns = new Map<number, GroundNode>()
+  // Persistent non-subscribing consumers (GroundCover, SpringCaves, SeabedLife, MarsPebbles) share
+  // one shader across world switches, so shared/single ground helpers keep full biome flags.
+  const sharedGroundFns: [GroundNode | null, GroundNode | null] = [null, null]
   const getSharedGroundFn = (): GroundNode => {
-    const key = (rich ? 1 : 0) | (biomeAlpine ? 2 : 0) | (biomeSnow ? 4 : 0) | (biomeLava ? 8 : 0)
-    let fn = sharedGroundFns.get(key)
+    const idx = rich ? 1 : 0
+    let fn = sharedGroundFns[idx]
     if (!fn) {
-      const opts = { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava }
       fn = Fn(([at, ny, rMask, rOnly]: [GroundNode, GroundNode, GroundNode, GroundNode]) => {
-        return ground(at, ny, rMask, rOnly, opts).col
+        return ground(at, ny, rMask, rOnly).col
       }, { at: 'vec3', ny: 'float', rMask: 'float', rOnly: 'float', return: 'vec3' })
-      sharedGroundFns.set(key, fn)
+      sharedGroundFns[idx] = fn
     }
     return fn
   }
@@ -2910,7 +2911,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (roadTexActive.value > 0) roadField.update(camX, camZ)
     },
     groundColour(at, normalY, rockMask, rockOnly) {
-      return ground(at, normalY, rockMask, rockOnly, { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava }).col
+      // Persistent non-subscribing consumers (SpringCaves, SeabedLife, MarsPebbles) share one shader across world switches.
+      return ground(at, normalY, rockMask, rockOnly).col
     },
     groundColourPair(at, normalY, rockMaskA, rockMaskB, wantRock, wantGround) {
       const slow = slowNoise(at).toVarying()
@@ -3030,11 +3032,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return getSharedGroundFn()(at, normalY, rockMask, float(rockOnly ? 1 : 0))
     },
     groundSurface(at, normalY, rockMask) {
-      const g = ground(at, normalY, rockMask, false, { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava })
+      // Persistent non-subscribing consumers (GroundCover) share one shader across world switches.
+      const g = ground(at, normalY, rockMask)
       // As buildRoughness zones natural ground: soil 0.9, basalt 0.52, cliff rock 0.8, snow 0.42.
       let roughness: GroundNode = mix(float(0.9), float(0.52), g.rockAmount)
       roughness = mix(roughness, float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
-      if (biomeSnow) roughness = mix(roughness, float(0.42), g.snow)
+      roughness = mix(roughness, float(0.42), g.snow)
       return { col: g.col, roughness }
     },
     setDetail(share) {
