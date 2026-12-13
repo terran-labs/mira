@@ -80,7 +80,6 @@ export function buildRideOverlayCompositeNode(
     const out = vec3(inHdr).toVar()
     If(u.active.greaterThan(0.5), () => {
       const rideC = sampleCol(p).toVar()
-      const rideD = sampleDep(p).toVar()
 
       const stepPx = max(float(1), u.dpr.mul(1.25))
       const stepUV = u.invSize.mul(stepPx).toVar()
@@ -106,31 +105,7 @@ export function buildRideOverlayCompositeNode(
       const aSE = sampleCol(pSE).a.toVar()
       const aSW = sampleCol(pSW).a.toVar()
 
-      const gx = aNE.add(aE.mul(2)).add(aSE).sub(aNW.add(aW.mul(2)).add(aSW))
-      const gy = aSW.add(aS.mul(2)).add(aSE).sub(aNW.add(aN.mul(2)).add(aNE))
-      const gradMag = gx.mul(gx).add(gy.mul(gy)).max(1e-6).sqrt()
-      const outerEdge = smoothstep(0.06, 1.45, gradMag).toVar()
-
-      // Track closest hull depth across the 3x3 footprint for world occlusion & internal depth breaks.
-      const dN = sampleDep(pN).toVar()
-      const dS = sampleDep(pS).toVar()
-      const dE = sampleDep(pE).toVar()
-      const dW = sampleDep(pW).toVar()
-
-      const depthEdge = float(0).toVar()
-      If(rideC.a.greaterThan(0.5), () => {
-        const zC = abs(getViewPosition(p, rideD, projInv).z).toVar()
-        const jN = abs(zC.sub(abs(getViewPosition(pN, dN, projInv).z))).mul(step(0.5, aN))
-        const jS = abs(zC.sub(abs(getViewPosition(pS, dS, projInv).z))).mul(step(0.5, aS))
-        const jE = abs(zC.sub(abs(getViewPosition(pE, dE, projInv).z))).mul(step(0.5, aE))
-        const jW = abs(zC.sub(abs(getViewPosition(pW, dW, projInv).z))).mul(step(0.5, aW))
-        const maxJump = max(max(jN, jS), max(jE, jW))
-        depthEdge.assign(smoothstep(0.22, 0.55, maxJump).mul(0.5))
-      })
-
-      const contourMask = max(outerEdge, depthEdge).toVar()
-
-      // Subtle ~2.2 CSS px dark contrast halo so the outer contour reads on bright snow and night sky.
+      // Subtle ~2.2 CSS px dark contrast halo footprint alphas.
       const haloUV = u.invSize.mul(max(float(1.5), u.dpr.mul(2.2))).toVar()
       const pHN = p.add(vec2(0, haloUV.y)).toVar()
       const pHS = p.sub(vec2(0, haloUV.y)).toVar()
@@ -140,47 +115,85 @@ export function buildRideOverlayCompositeNode(
       const aHS = sampleCol(pHS).a.toVar()
       const aHE = sampleCol(pHE).a.toVar()
       const aHW = sampleCol(pHW).a.toVar()
-      const farMaxA = max(max(aHN, aHS), max(aHE, aHW))
-      const haloMask = clamp(max(contourMask, farMaxA.sub(rideC.a).max(0).mul(0.85)), 0, 1).toVar()
+      const farMaxA = max(max(aHN, aHS), max(aHE, aHW)).toVar()
 
-      // World occlusion guard: rocks/walls strictly closer than the vehicle hull occlude ghost & contour.
-      // Fold cardinal, diagonal Sobel, and 2.2 px halo footprint depths so background terrain never
-      // clips diagonal contour corners or the outer dark contrast halo.
-      const unoccluded = float(1).toVar()
-      if (opts.sampleSceneDepth) {
-        const sceneD = opts.sampleSceneDepth(p).toVar()
-        const hullD = mix(farDepth, rideD, step(0.5, rideC.a)).toVar()
-        hullD.assign(closerDepth(hullD, mix(farDepth, dN, step(0.5, aN))))
-        hullD.assign(closerDepth(hullD, mix(farDepth, dS, step(0.5, aS))))
-        hullD.assign(closerDepth(hullD, mix(farDepth, dE, step(0.5, aE))))
-        hullD.assign(closerDepth(hullD, mix(farDepth, dW, step(0.5, aW))))
-        hullD.assign(closerDepth(hullD, mix(farDepth, sampleDep(pNE), step(0.5, aNE))))
-        hullD.assign(closerDepth(hullD, mix(farDepth, sampleDep(pNW), step(0.5, aNW))))
-        hullD.assign(closerDepth(hullD, mix(farDepth, sampleDep(pSE), step(0.5, aSE))))
-        hullD.assign(closerDepth(hullD, mix(farDepth, sampleDep(pSW), step(0.5, aSW))))
-        hullD.assign(closerDepth(hullD, mix(farDepth, sampleDep(pHN), step(0.5, aHN))))
-        hullD.assign(closerDepth(hullD, mix(farDepth, sampleDep(pHS), step(0.5, aHS))))
-        hullD.assign(closerDepth(hullD, mix(farDepth, sampleDep(pHE), step(0.5, aHE))))
-        hullD.assign(closerDepth(hullD, mix(farDepth, sampleDep(pHW), step(0.5, aHW))))
-        if (opts.reversedDepth) {
-          unoccluded.assign(step(sceneD.sub(1e-4), hullD))
-        } else {
-          unoccluded.assign(step(hullD, sceneD.add(1e-4)))
+      // Skip all depth fetches, world occlusion, vignette, halo, and contour math on empty
+      // background pixels (~75% of screen when Ride fade is active).
+      const anyHit = max(
+        rideC.a,
+        max(max(max(aN, aS), max(aE, aW)), max(max(max(aNE, aNW), max(aSE, aSW)), farMaxA)),
+      )
+      If(anyHit.greaterThan(0.001), () => {
+        const gx = aNE.add(aE.mul(2)).add(aSE).sub(aNW.add(aW.mul(2)).add(aSW))
+        const gy = aSW.add(aS.mul(2)).add(aSE).sub(aNW.add(aN.mul(2)).add(aNE))
+        const gradMag = gx.mul(gx).add(gy.mul(gy)).max(1e-6).sqrt()
+        const outerEdge = smoothstep(0.06, 1.45, gradMag).toVar()
+
+        // Fetch hull depth taps strictly where their corresponding alpha > 0.5 (never used otherwise).
+        const rideD = farDepth.toVar()
+        If(rideC.a.greaterThan(0.5), () => { rideD.assign(sampleDep(p)) })
+        const dN = farDepth.toVar()
+        If(aN.greaterThan(0.5), () => { dN.assign(sampleDep(pN)) })
+        const dS = farDepth.toVar()
+        If(aS.greaterThan(0.5), () => { dS.assign(sampleDep(pS)) })
+        const dE = farDepth.toVar()
+        If(aE.greaterThan(0.5), () => { dE.assign(sampleDep(pE)) })
+        const dW = farDepth.toVar()
+        If(aW.greaterThan(0.5), () => { dW.assign(sampleDep(pW)) })
+
+        const depthEdge = float(0).toVar()
+        If(rideC.a.greaterThan(0.5), () => {
+          const zC = abs(getViewPosition(p, rideD, projInv).z).toVar()
+          const maxJump = float(0).toVar()
+          If(aN.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pN, dN, projInv).z))))) })
+          If(aS.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pS, dS, projInv).z))))) })
+          If(aE.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pE, dE, projInv).z))))) })
+          If(aW.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pW, dW, projInv).z))))) })
+          depthEdge.assign(smoothstep(0.22, 0.55, maxJump).mul(0.5))
+        })
+
+        const contourMask = max(outerEdge, depthEdge).toVar()
+        const haloMask = clamp(max(contourMask, farMaxA.sub(rideC.a).max(0).mul(0.85)), 0, 1).toVar()
+
+        // World occlusion guard: rocks/walls strictly closer than the vehicle hull occlude ghost & contour.
+        // Fold cardinal, diagonal Sobel, and 2.2 px halo footprint depths so background terrain never
+        // clips diagonal contour corners or the outer dark contrast halo.
+        const unoccluded = float(1).toVar()
+        if (opts.sampleSceneDepth) {
+          const sceneD = opts.sampleSceneDepth(p).toVar()
+          const hullD = rideD.toVar()
+          hullD.assign(closerDepth(hullD, dN))
+          hullD.assign(closerDepth(hullD, dS))
+          hullD.assign(closerDepth(hullD, dE))
+          hullD.assign(closerDepth(hullD, dW))
+          If(aNE.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pNE))) })
+          If(aNW.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pNW))) })
+          If(aSE.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pSE))) })
+          If(aSW.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pSW))) })
+          If(aHN.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pHN))) })
+          If(aHS.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pHS))) })
+          If(aHE.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pHE))) })
+          If(aHW.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pHW))) })
+          if (opts.reversedDepth) {
+            unoccluded.assign(step(sceneD.sub(1e-4), hullD))
+          } else {
+            unoccluded.assign(step(hullD, sceneD.add(1e-4)))
+          }
         }
-      }
 
-      // Radial screen-space vignette clear (centreClear -> edgeClear).
-      const r = length(p.sub(0.5).mul(vec2(2, 2))).min(1)
-      const vignetteClear = mix(u.centreClear, u.edgeClear, smoothstep(0, 1, r))
-      const hullAlpha = rideC.a.mul(u.solid).mul(float(1).sub(vignetteClear)).mul(unoccluded)
+        // Radial screen-space vignette clear (centreClear -> edgeClear).
+        const r = length(p.sub(0.5).mul(vec2(2, 2))).min(1)
+        const vignetteClear = mix(u.centreClear, u.edgeClear, smoothstep(0, 1, r))
+        const hullAlpha = rideC.a.mul(u.solid).mul(float(1).sub(vignetteClear)).mul(unoccluded)
 
-      out.assign(mix(out, rideC.rgb, hullAlpha))
+        out.assign(mix(out, rideC.rgb, hullAlpha))
 
-      const haloAmt = haloMask.mul(u.contour).mul(0.52).mul(unoccluded)
-      out.assign(mix(out, out.mul(0.18), haloAmt))
+        const haloAmt = haloMask.mul(u.contour).mul(0.52).mul(unoccluded)
+        out.assign(mix(out, out.mul(0.18), haloAmt))
 
-      const contourVis = contourMask.mul(u.contour).mul(unoccluded)
-      out.addAssign(u.contourColor.mul(contourVis).mul(invExposure))
+        const contourVis = contourMask.mul(u.contour).mul(unoccluded)
+        out.addAssign(u.contourColor.mul(contourVis).mul(invExposure))
+      })
     })
     return out
   })()
@@ -334,9 +347,9 @@ export class RideHullOverlayPass {
       mat.blendDst = THREE.OneMinusSrcAlphaFactor
       mat.name = 'ride-hull-fallback'
       mat.fragmentNode = Fn(() => {
+        const res = vec4(0, 0, 0, 0).toVar()
         const p = uv().toVar()
         const rideC = sampleCol(p).toVar()
-        const rideD = sampleDep(p).toVar()
         const stepUV = u.invSize.mul(max(float(1), u.dpr.mul(1.25))).toVar()
         const dx = vec2(stepUV.x, 0)
         const dy = vec2(0, stepUV.y)
@@ -349,50 +362,58 @@ export class RideHullOverlayPass {
         const aS = sampleCol(pS).a.toVar()
         const aE = sampleCol(pE).a.toVar()
         const aW = sampleCol(pW).a.toVar()
-        const aNE = sampleCol(p.add(dx).add(dy)).a
-        const aNW = sampleCol(p.sub(dx).add(dy)).a
-        const aSE = sampleCol(p.add(dx).sub(dy)).a
-        const aSW = sampleCol(p.sub(dx).sub(dy)).a
-
-        const gx = aNE.add(aE.mul(2)).add(aSE).sub(aNW.add(aW.mul(2)).add(aSW))
-        const gy = aSW.add(aS.mul(2)).add(aSE).sub(aNW.add(aN.mul(2)).add(aNE))
-        const outerEdge = smoothstep(0.06, 1.45, gx.mul(gx).add(gy.mul(gy)).max(1e-6).sqrt())
-
-        const depthEdge = float(0).toVar()
-        If(rideC.a.greaterThan(0.5), () => {
-          const zC = abs(getViewPosition(p, rideD, u.projInv).z).toVar()
-          const jN = abs(zC.sub(abs(getViewPosition(pN, sampleDep(pN), u.projInv).z))).mul(step(0.5, aN))
-          const jS = abs(zC.sub(abs(getViewPosition(pS, sampleDep(pS), u.projInv).z))).mul(step(0.5, aS))
-          const jE = abs(zC.sub(abs(getViewPosition(pE, sampleDep(pE), u.projInv).z))).mul(step(0.5, aE))
-          const jW = abs(zC.sub(abs(getViewPosition(pW, sampleDep(pW), u.projInv).z))).mul(step(0.5, aW))
-          depthEdge.assign(smoothstep(0.22, 0.55, max(max(jN, jS), max(jE, jW))).mul(0.5))
-        })
-        const contourMask = max(outerEdge, depthEdge).toVar()
+        const aNE = sampleCol(p.add(dx).add(dy)).a.toVar()
+        const aNW = sampleCol(p.sub(dx).add(dy)).a.toVar()
+        const aSE = sampleCol(p.add(dx).sub(dy)).a.toVar()
+        const aSW = sampleCol(p.sub(dx).sub(dy)).a.toVar()
 
         const haloUV = u.invSize.mul(max(float(1.5), u.dpr.mul(2.2))).toVar()
         const farMaxA = max(
           max(sampleCol(p.add(vec2(0, haloUV.y))).a, sampleCol(p.sub(vec2(0, haloUV.y))).a),
           max(sampleCol(p.add(vec2(haloUV.x, 0))).a, sampleCol(p.sub(vec2(haloUV.x, 0))).a),
+        ).toVar()
+
+        const anyHit = max(
+          rideC.a,
+          max(max(max(aN, aS), max(aE, aW)), max(max(max(aNE, aNW), max(aSE, aSW)), farMaxA)),
         )
-        const haloMask = clamp(max(contourMask, farMaxA.sub(rideC.a).max(0).mul(0.85)), 0, 1)
+        If(anyHit.greaterThan(0.001), () => {
+          const gx = aNE.add(aE.mul(2)).add(aSE).sub(aNW.add(aW.mul(2)).add(aSW))
+          const gy = aSW.add(aS.mul(2)).add(aSE).sub(aNW.add(aN.mul(2)).add(aNE))
+          const outerEdge = smoothstep(0.06, 1.45, gx.mul(gx).add(gy.mul(gy)).max(1e-6).sqrt())
 
-        const r = length(p.sub(0.5).mul(vec2(2, 2))).min(1)
-        const vignetteClear = mix(u.centreClear, u.edgeClear, smoothstep(0, 1, r))
-        const hullA = rideC.a.mul(u.solid).mul(float(1).sub(vignetteClear)).toVar()
-        const mappedHull = renderOutput(vec4(rideC.rgb, 1), toneMap, colorSpace as THREE.ColorSpace).rgb
+          const depthEdge = float(0).toVar()
+          If(rideC.a.greaterThan(0.5), () => {
+            const zC = abs(getViewPosition(p, sampleDep(p), u.projInv).z).toVar()
+            const maxJump = float(0).toVar()
+            If(aN.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pN, sampleDep(pN), u.projInv).z))))) })
+            If(aS.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pS, sampleDep(pS), u.projInv).z))))) })
+            If(aE.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pE, sampleDep(pE), u.projInv).z))))) })
+            If(aW.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pW, sampleDep(pW), u.projInv).z))))) })
+            depthEdge.assign(smoothstep(0.22, 0.55, maxJump).mul(0.5))
+          })
+          const contourMask = max(outerEdge, depthEdge).toVar()
+          const haloMask = clamp(max(contourMask, farMaxA.sub(rideC.a).max(0).mul(0.85)), 0, 1)
 
-        const haloA = haloMask.mul(u.contour).mul(0.52).toVar()
-        const lineA = contourMask.mul(u.contour).toVar()
+          const r = length(p.sub(0.5).mul(vec2(2, 2))).min(1)
+          const vignetteClear = mix(u.centreClear, u.edgeClear, smoothstep(0, 1, r))
+          const hullA = rideC.a.mul(u.solid).mul(float(1).sub(vignetteClear)).toVar()
+          const mappedHull = renderOutput(vec4(rideC.rgb, 1), toneMap, colorSpace as THREE.ColorSpace).rgb
 
-        // Premultiplied over-composite: hull -> dark contrast halo -> luminous contour.
-        const rgb = mappedHull.mul(hullA).toVar()
-        const alpha = hullA.toVar()
-        rgb.assign(rgb.mul(float(1).sub(haloA)).add(vec3(0.02, 0.03, 0.05).mul(haloA)))
-        alpha.assign(alpha.add(haloA.mul(float(1).sub(alpha))))
-        const mappedContour = renderOutput(vec4(u.contourColor, 1), toneMap, colorSpace as THREE.ColorSpace).rgb
-        rgb.addAssign(mappedContour.mul(lineA))
-        alpha.assign(max(alpha, lineA))
-        return vec4(rgb, clamp(alpha, 0, 1))
+          const haloA = haloMask.mul(u.contour).mul(0.52).toVar()
+          const lineA = contourMask.mul(u.contour).toVar()
+
+          // Premultiplied over-composite: hull -> dark contrast halo -> luminous contour.
+          const rgb = mappedHull.mul(hullA).toVar()
+          const alpha = hullA.toVar()
+          rgb.assign(rgb.mul(float(1).sub(haloA)).add(vec3(0.02, 0.03, 0.05).mul(haloA)))
+          alpha.assign(alpha.add(haloA.mul(float(1).sub(alpha))))
+          const mappedContour = renderOutput(vec4(u.contourColor, 1), toneMap, colorSpace as THREE.ColorSpace).rgb
+          rgb.addAssign(mappedContour.mul(lineA))
+          alpha.assign(max(alpha, lineA))
+          res.assign(vec4(rgb, clamp(alpha, 0, 1)))
+        })
+        return res
       })()
       this.fallbackMaterial = mat
       if (!this.fallbackQuad) {
