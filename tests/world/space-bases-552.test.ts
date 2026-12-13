@@ -569,4 +569,75 @@ describe('Space Bases airtight geodesic domes, upward colliders, railings & mult
       glass.dispose()
     }
   })
+
+  it('defers Hero LOD0 mesh construction until quality allows minLod=0 and camera enters LOD0 range (#151)', () => {
+    applyPlanet('archipelago', 4)
+    const data = generateTerrain(4, { ...currentTerrainSettings(), spaceBases: 1, arrivalCourt: 0 })
+    const sampler = new HeightSampler(data)
+    const bases = data.spaceBases ?? []
+    expect(bases.length).toBeGreaterThanOrEqual(1)
+    const target = bases[0]
+
+    const scene = new THREE.Scene()
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    const camera = new THREE.PerspectiveCamera()
+    // Place camera far (> 180 m edge distance) from the first station during boot.
+    camera.position.set(target.x + target.footprintRadius + 180, target.y + 10, target.z)
+
+    const system = new SpaceBaseSystem(scene, world, sampler, camera)
+    const spaceBasesGroup = scene.getObjectByName('space-bases')!
+    const findLod0 = () => {
+      const found: THREE.Mesh[] = []
+      spaceBasesGroup.traverse(o => {
+        if (o instanceof THREE.Mesh && (o.name.endsWith('-solid-lod0') || o.name.endsWith('-glass-lod0'))) found.push(o)
+      })
+      return found
+    }
+    try {
+      // 1. Distant station on High (default minLod=0) does NOT allocate LOD0 during boot.
+      expect(findLod0()).toHaveLength(0)
+
+      // 2. Medium/Low (quality=2 -> minLod=1) never allocates LOD0 even when camera drives right up to the station.
+      system.setRenderQuality({ detail: 0.6, drawDistance: 1200, quality: 2 })
+      camera.position.set(target.x + 10, target.y + 5, target.z)
+      system.update(0.016)
+      expect(system.entryLods()[0]).toBe(1)
+      expect(findLod0()).toHaveLength(0)
+
+      // Capture existing LOD1 materials & curveVersion before lazy LOD0 realization.
+      const lod1Solid = spaceBasesGroup.getObjectByName(`space-base-${target.archetype}-0-solid-lod1`) as THREE.Mesh
+      const lod1Glass = spaceBasesGroup.getObjectByName(`space-base-${target.archetype}-0-glass-lod1`) as THREE.Mesh | undefined
+      expect(lod1Solid).toBeInstanceOf(THREE.Mesh)
+      const prevGroupCurveVersion = Number(spaceBasesGroup.userData.curveVersion ?? 0)
+
+      // 3. Raising quality to High (quality=3 -> minLod=0) while within 95 m lazily builds LOD0 with identical materials.
+      system.setRenderQuality({ detail: 1, drawDistance: 1600, quality: 3 })
+      expect(system.entryLods()[0]).toBe(0)
+      const lod0Solid = spaceBasesGroup.getObjectByName(`space-base-${target.archetype}-0-solid-lod0`) as THREE.Mesh
+      const lod0Glass = spaceBasesGroup.getObjectByName(`space-base-${target.archetype}-0-glass-lod0`) as THREE.Mesh | undefined
+      expect(lod0Solid).toBeInstanceOf(THREE.Mesh)
+      expect(lod0Solid.visible).toBe(true)
+      expect(lod0Solid.material).toBe(lod1Solid.material)
+      if (lod1Glass) {
+        expect(lod0Glass).toBeInstanceOf(THREE.Mesh)
+        expect(lod0Glass!.visible).toBe(true)
+        expect(lod0Glass!.material).toBe(lod1Glass.material)
+      }
+      expect(lod0Solid.parent!.userData.staticCurveTree).toBe(true)
+      expect(Number(spaceBasesGroup.userData.curveVersion ?? 0)).toBeGreaterThan(prevGroupCurveVersion)
+
+      // 4. dispose() cleans up lazily created LOD0 geometries cleanly.
+      let solidDisposed = false
+      let glassDisposed = false
+      lod0Solid.geometry.addEventListener('dispose', () => { solidDisposed = true })
+      lod0Glass?.geometry.addEventListener('dispose', () => { glassDisposed = true })
+      system.dispose()
+      expect(solidDisposed).toBe(true)
+      if (lod0Glass) expect(glassDisposed).toBe(true)
+    } finally {
+      if (scene.getObjectByName('space-bases')) system.dispose()
+      world.free()
+      applyPlanet('volcanic', 1)
+    }
+  })
 })
