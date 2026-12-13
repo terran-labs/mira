@@ -149,14 +149,21 @@ describe('Jet hover and flight',()=>{
   expect(shouldDeployJetGear({hoverMode:true,zorbed:false,gearContact:false,deployed:false,size:s,position:{x:0,y:25,z:0},velocity:{x:0,y:-24,z:0},terrain:flat})).toBe(true)
   // Ground contact always keeps gear deployed.
   expect(shouldDeployJetGear({hoverMode:false,zorbed:false,gearContact:true,deployed:true,size:s,position:{x:0,y:1,z:0},velocity:{x:0,y:-30,z:-40},terrain:flat})).toBe(true)
-  // Simulated Jet instance diving steeply at 150 m AGL keeps gear stowed, then deploys when flared shallow near ground.
-  const h=harness();const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,180,0));v.isLocal=false
-  v.input.special=false
-  v.body.setLinvel({x:0,y:-70,z:-48},true)
-  h.step(v,30)
+  // Simulated Jet instance in flight mode (special = true -> hoverMode = false) diving steeply
+  // through 150 m AGL keeps gear stowed, then deploys cleanly when flared shallow near ground.
+  const h=harness();const v=new Jet(h.game,h.terrain,new THREE.Vector3(0,220,0));v.isLocal=false
+  v.input.special=true
+  expect(v.hoverMode).toBe(false)
+  h.step(v,90)
   expect((v as unknown as {gearAmount:number}).gearAmount).toBeLessThan(.05)
-  v.teleport(new THREE.Vector3(0,18,0));v.body.setLinvel({x:0,y:-10,z:-40},true)
-  h.step(v,35)
+  v.teleport(new THREE.Vector3(0,180,0));v.body.setLinvel({x:0,y:-70,z:-48},true)
+  h.step(v,45)
+  expect(v.hoverMode).toBe(false)
+  expect((v as unknown as {gearAmount:number}).gearAmount).toBeLessThan(.05)
+  const glideRad=-12*Math.PI/180
+  v.teleport(new THREE.Vector3(0,14,0));v.body.setRotation({x:Math.sin(glideRad/2),y:0,z:0,w:Math.cos(glideRad/2)},true)
+  v.body.setLinvel({x:0,y:-6,z:-28},true);v.input.brakes=true
+  h.step(v,45)
   expect((v as unknown as {gearAmount:number}).gearAmount).toBeGreaterThan(.3)
   v.dispose();h.world.free()
  })
