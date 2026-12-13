@@ -290,7 +290,10 @@ export class ProceduralTerrain implements Terrain {
             const sky = this.skyHemi
             if (sky) this.caveRock.skyLight.value.set(sky.color.r * sky.intensity, sky.color.g * sky.intensity, sky.color.b * sky.intensity)
             else this.caveRock.skyLight.value.set(0, 0, 0)
-            if (caveMouthSky.value > 0) this.caverns?.setMouthSky()
+            if (caveMouthSky.value > 0) {
+              this.caverns?.setMouthSky()
+              this.caves?.setMouthSky()
+            }
           }
         }
       }

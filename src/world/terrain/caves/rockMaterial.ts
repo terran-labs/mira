@@ -137,17 +137,15 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     const g = glow.mul(lavaGlow).toVar()
-    const mag = g.abs().toVar()
-    If(mag.greaterThan(0.001), () => {
-      // Fade interior bioluminescent/magma bounce past 120..260 m so distant mountain caves never
+    // Positive glow only: warm magma cavern bounce on hot lava springs (#660 removes cyan water-spring emissive).
+    If(g.greaterThan(0.001), () => {
+      // Fade interior magma bounce past 120..260 m so distant mountain caves never
       // read as a bright floating disc across a dark valley at night (#615).
       const dCam = p.sub(cameraPosition)
       const distFade = float(1).sub(smoothstep(120 * 120, 260 * 260, dCam.dot(dCam))).toVar()
       If(distFade.greaterThan(0.001), () => {
-        // Positive glow: warm magma cavern bounce; negative glow: cool bioluminescent water spring bounce (#519).
         const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
-        const tint = select(g.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
-        out.assign(tint.mul(mag).mul(pulse).mul(distFade))
+        out.assign(vec3(1.25, 0.28, 0.03).mul(g).mul(pulse).mul(distFade))
       })
     })
     // Sunlight bounced in through a cavern's mouth (#602). The sunlit ground in front of the mouth

@@ -7,7 +7,7 @@
  * snow caps match the surrounding mountain seamlessly without rebuilding shaders on quality changes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, normalGeometry, positionView, positionWorld, select, sin, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, normalGeometry, positionView, positionWorld, sin, uniform, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -25,6 +25,7 @@ import {
   type SpringCavePlacement,
 } from './springCaveLayout'
 import { buildSpringHood } from './caves/hoodVolume'
+import { horizonSky, horizonToward } from '../sky/horizonSky'
 import { type CaveRock, caveRockGeometry } from './caves/rockMaterial'
 import { freezeMatrix } from '../staticMatrix'
 
@@ -47,6 +48,8 @@ interface CaveEntry {
   topAngleInvR: number
   horizBase: number
   shDSq: number
+  /** Scratch RGB for `caveMouthSky` on cold water spring caves (#644, #660). */
+  mouthSky?: [number, number, number]
 }
 
 interface GridNode {
@@ -238,7 +241,7 @@ export function buildCaveHoodGeometry(
       }
 
       const glowMag = (0.5 + 0.5 * (1 - sinA * 0.65)) * glowScale
-      const glowVal = cave.hot ? glowMag : -0.58 * glowMag
+      const glowVal = cave.hot ? glowMag : 0
       innerRow.push(makeNode(ix, iy, iz, inR, inG, inB, depthAO, glowVal, innerTerrain.vol))
 
       // Outer hillside rock hood vertices with compact portal shoulders buried into the slope
@@ -346,7 +349,7 @@ export function buildCaveHoodGeometry(
     -(cave.depthBack + 0.8),
     deepDark.r, deepDark.g, deepDark.b,
     0.14,
-    cave.hot ? 0.95 : -0.62,
+    cave.hot ? 0.95 : 0,
     rearVol,
   )
   for (let a = 0; a < A_SEGS; a++) {
@@ -461,13 +464,11 @@ export class SpringCaves implements System {
     mat.emissiveNode = Fn(() => {
       const out = vec3(0).toVar()
       const glow = caveGlowAttr.mul(this.lavaGlow).toVar()
-      const mag = glow.abs().toVar()
-      // Outer cave hoods have caveGlow == 0; positive glow is lava magma, negative is bioluminescent water spring (#519).
+      // Outer cave hoods and cold water springs have caveGlow == 0; positive glow is lava magma (#660).
       // Distance-fade with vCaveFade.x (1 within 150 m, 0 past 280 m) so distant caves never read as night-sky discs (#615).
-      If(mag.greaterThan(0.001).and(vCaveFade.x.greaterThan(0.001)), () => {
+      If(glow.greaterThan(0.001).and(vCaveFade.x.greaterThan(0.001)), () => {
         const pulse = sin(this.clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
-        const tint = select(glow.greaterThan(0), vec3(1.25, 0.28, 0.03), vec3(0.16, 0.88, 1.05))
-        out.assign(tint.mul(mag).mul(pulse).mul(vCaveFade.x))
+        out.assign(vec3(1.25, 0.28, 0.03).mul(glow).mul(pulse).mul(vCaveFade.x))
       })
       return out
     })()
@@ -617,6 +618,19 @@ export class SpringCaves implements System {
     collider.setEnabled(this.enabled)
     const shD = 1040 + c.clearRadius
     this.entries.push({ placement: c, mesh, colliders: [{ collider, ox: 0, oy: -c.y, oz: 0 }], colTileX: c.x, colTileZ: c.z, baseY: 0, topAngle: 0, topAngleInvR: -1, horizBase: 0, shDSq: shD * shD })
+  }
+
+  /**
+   * The sky each cold water spring cave's mouth looks at (#644, #660): horizon colour in its
+   * outward downstream direction `(dirX, dirZ)`, written to `userData.caveMouthSky` for rockMaterial.ts.
+   */
+  setMouthSky(): void {
+    if (!horizonSky.valid) return
+    for (const entry of this.entries) {
+      const c = entry.placement
+      if (c.hot) continue
+      entry.mesh.userData.caveMouthSky = horizonToward(c.dirX, c.dirZ, entry.mouthSky ??= [0, 0, 0])
+    }
   }
 
   private syncEnabled(): boolean {

@@ -196,4 +196,37 @@ describe('mountain spring caves (#132)', () => {
       world.free()
     }
   })
+
+  it('emits zero emissive glow on cold water spring caves while keeping warm magma glow on hot lava springs (#660)', () => {
+    applyPlanet('alpine', 373048)
+    const alpineData = generateTerrain(373048, currentTerrainSettings())
+    const alpineCaves = alpineData.caves ?? []
+    expect(alpineCaves.length).toBeGreaterThan(0)
+    const alpineSampler = new HeightSampler(alpineData)
+    for (const c of alpineCaves) {
+      expect(c.hot).toBe(false)
+      const geom = buildCaveHoodGeometry(c, alpineSampler, alpineData.settings.look, 1e6)
+      const glow = geom.getAttribute('caveGlow')
+      for (let i = 0; i < glow.count; i++) expect(glow.array[i]).toBe(0)
+      geom.dispose()
+    }
+
+    applyPlanet('volcanic', 1)
+    const volcData = sharedTerrain(1, currentTerrainSettings())
+    const volcCaves = volcData.caves ?? []
+    expect(volcCaves.length).toBeGreaterThan(0)
+    const volcSampler = new HeightSampler(volcData)
+    const hotCave = volcCaves.find((c) => c.hot)
+    expect(hotCave).toBeTruthy()
+    const hotGeom = buildCaveHoodGeometry(hotCave!, volcSampler, volcData.settings.look, 1e6)
+    const hotGlow = hotGeom.getAttribute('caveGlow')
+    let minHot = Infinity, maxHot = -Infinity
+    for (let i = 0; i < hotGlow.count; i++) {
+      if (hotGlow.array[i] < minHot) minHot = hotGlow.array[i]
+      if (hotGlow.array[i] > maxHot) maxHot = hotGlow.array[i]
+    }
+    expect(minHot).toBeGreaterThanOrEqual(0)
+    expect(maxHot).toBeGreaterThan(0.2)
+    hotGeom.dispose()
+  })
 })

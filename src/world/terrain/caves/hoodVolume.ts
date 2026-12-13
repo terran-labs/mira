@@ -25,6 +25,10 @@ export interface HoodMesh {
   skin: Float32Array
   light: Float32Array
   glow: Float32Array
+  /** Interior daylight-bounce mask (`caveFill`, #602/#660): non-zero inside cold water springs only, 0 on skin and lava caves. */
+  fill: Float32Array
+  /** Mouth-sky ambient mask (`caveMouth`, #644/#660): non-zero on cold water spring mouth/interior rock, 0 on skin and lava caves. */
+  mouth: Float32Array
   indices: Uint32Array
   /** The most any vertex that has become the hill stands above the ground under it, metres: negative, it is under it. */
   joinGap: number
@@ -196,6 +200,7 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
   const count = net.positions.length / 3
   const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3)
   const vol = new Float32Array(count), skin = new Float32Array(count), light = new Float32Array(count), glow = new Float32Array(count)
+  const fill = new Float32Array(count), mouth = new Float32Array(count)
   const grad = { x: 0, y: 0, z: 0 }
   const cellSize = data.cell
   const inv2Cell = 0.5 / cellSize
@@ -229,18 +234,20 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
     nor[v3] = nX; nor[v3 + 1] = nY; nor[v3 + 2] = nZ
     vol[v] = sampleGrid(data, data.volcanic, wx, wz)
     skin[v] = s.skin
-    // Inside the vault: darker with depth; lit from below by lava (+glow) or glowing water spring (-glow).
+    // Inside the vault: darker with depth; hot lava springs get warm magma bounce (+glow),
+    // while cold water springs get zero emissive glow (#660) and use natural daylight bounce
+    // (`caveFill`, #602) plus mouth horizon sky (`caveMouth`, #644) like regular caverns.
     const inner = smoothstep(1.2, 0.2, s.vault) * (1 - s.skin)
     const depth = smoothstep(c.depthFront + 1, -c.poolCenterBack * 0.5, lz)
     const chamberDist = Math.hypot(lx, lz + c.poolCenterBack)
     const inPoolGrotto = smoothstep(c.chamberRadius + 4, c.poolRadius * 0.85, chamberDist)
     const heightFrac = Math.min(1, Math.max(0, y / domeH))
-    light[v] = 1 - inner * (0.28 + 0.44 * depth)
+    light[v] = 1 - inner * (0.24 + 0.38 * depth)
     if (c.hot) {
       glow[v] = inner * (0.95 - 0.48 * heightFrac) * (0.45 + 0.55 * Math.max(depth, inPoolGrotto))
     } else {
-      // Negative glow selects bioluminescent aqua-cyan spring bounce in caveRock / SpringCaves shaders.
-      glow[v] = -inner * (0.62 - 0.28 * heightFrac) * (0.18 + 0.82 * Math.max(depth * 0.45, inPoolGrotto))
+      fill[v] = inner * smoothstep(c.depthFront + 2, c.depthFront - 3, lz)
+      mouth[v] = inner * smoothstep(c.depthFront + 6, c.depthFront, lz)
     }
   }
 
@@ -272,7 +279,8 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
   }
   const mesh: HoodMesh = {
     positions: take(pos, 3), normals: take(nor, 3), volcanic: take(vol, 1), skin: take(skin, 1),
-    light: take(light, 1), glow: take(glow, 1), indices: new Uint32Array(kept), joinGap, ms: performance.now() - start,
+    light: take(light, 1), glow: take(glow, 1), fill: take(fill, 1), mouth: take(mouth, 1),
+    indices: new Uint32Array(kept), joinGap, ms: performance.now() - start,
   }
   for (const a of [mesh.positions, mesh.normals]) {
     for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) throw new Error('spring hood: non-finite vertex')
