@@ -1275,6 +1275,7 @@ export class Game {
       slice(() => { this.quality.takePixelRatio(); this.viewFit?.fit(); this.drawPresentedWorld(16) })
       await this.finishWorldFrame(run.signal, check, false)
       check()
+      this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
       // Ordinary frames behind the veil until no shader work is left, as a manual change ends.
       this.applyingQuality = false
       let clean = 0
@@ -1336,6 +1337,7 @@ export class Game {
     const previous = this.manualVehicleLevels.get(actor) ?? 0
     const levels = previous | (1 << level)
     if (levels !== previous) this.manualVehicleLevels.set(actor, levels)
+    this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
   }
 
   manualQualityReady(level: QualityLevel): boolean {
@@ -1392,6 +1394,7 @@ export class Game {
         await frame() // Let normal system updates adopt the new geometry and effects.
         stop.signal.throwIfAborted()
         await this.warmVisibleQuality(stop.signal, progress, prepareGlass)
+        this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
         if (this.quality.governor.level === this.incompleteEntryLevel) this.incompleteEntryLevel = undefined
       }
       // MANUAL_PREPARE_SOFT_MS is a point to tell the player it is taking a while, not a cut-off:
@@ -2038,7 +2041,11 @@ export class Game {
     await yieldFrame('Finishing graphics')
     markPhase('final', phaseAt)
     await this.finishWorldFrame(signal, check, true)
-    for (const level of preparedLevels) this.rememberVehicleLevel(level)
+    this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
+    for (const level of preparedLevels) {
+      this.rememberVehicleLevel(level)
+      this.quality?.markVehicleShadingWarmed?.(Number(presetFor(level)[vehicleShading.def.id]))
+    }
   }
 
   private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<void> {

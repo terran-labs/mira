@@ -153,6 +153,8 @@ class EffectWorld implements System {
   private references=0
   private level=-1
   private serial=0
+  /** One-way session latch: once real-time SpotLights enter the scene, never remove them during gameplay (#408). */
+  headlightEverAttached=false
   private unwarm?:()=>void
   readonly marks:RibbonBatch
   trails:RibbonBatch
@@ -658,9 +660,13 @@ class VehicleEffects {
     }
     if(local){
       this.headlightRig=new HeadlightRig(this.root)
-      // Attach real-time SpotLights to the scene only while light.headlights is enabled so lower
-      // quality levels never compile or evaluate 2x SpotLight code in lit world/vehicle shaders.
-      if(headlightsEnabled.value)world.game.scene.add(this.headlightRig)
+      // Attach real-time SpotLights to the scene only once light.headlights has been enabled
+      // in this session so lower quality levels never compile 2x SpotLight code at cold entry.
+      // Once attached in a session, keep the rig attached across vehicle swaps and Auto drops (#408).
+      if(headlightsEnabled.value || world.headlightEverAttached){
+        world.headlightEverAttached=true
+        world.game.scene.add(this.headlightRig)
+      }
       // Syn3h prefab range50, cone60 degrees. Unity intensity is not candela.
       // Aim farther down the road and use candela suitable for inverse-square falloff.
       // Each buggy lamp casts its own beam. Split the old total intensity between them
@@ -689,7 +695,7 @@ class VehicleEffects {
     }
     this.events.addEventListener('tileshift',this.onTileShift)
   }
-  /** Snap SpotLight attachment and fade behind a covered quality veil so lights detach/attach before pipeline discovery. */
+  /** Snap SpotLight attachment and fade behind a covered quality veil so lights attach before pipeline discovery. */
   syncHeadlightAttachmentImmediate(){
     const on = headlightsEnabled.value
     const level = on ? this.headlightDarkness() : 0
@@ -698,11 +704,11 @@ class VehicleEffects {
     const scene = this.world.game.scene
     const isAttached = this.headlightRig.parent === scene
     if(on && !isAttached){
+      this.world.headlightEverAttached = true
       scene.add(this.headlightRig)
     }else if(!on && isAttached){
-      for(const spot of this.spots)spot.intensity = 0
+      for(const spot of this.spots){ spot.intensity = 0; spot.castShadow = false }
       this.headlightRig.beamIntensity = 0
-      this.headlightRig.removeFromParent()
     }
   }
   /** Darkness at the lamps, not at the spectator's camera. */
@@ -965,11 +971,12 @@ class VehicleEffects {
     if(this.headlightRig){
       const wantAttached=headlightsEnabled.value||(fade!==undefined&&fade>0)
       const isAttached=this.headlightRig.parent===w.game.scene
-      if(wantAttached&&!isAttached)w.game.scene.add(this.headlightRig)
-      else if(!wantAttached&&isAttached){
-        for(const spot of this.spots)spot.intensity=0
+      if(wantAttached&&!isAttached){
+        w.headlightEverAttached=true
+        w.game.scene.add(this.headlightRig)
+      }else if(!wantAttached&&isAttached){
+        for(const spot of this.spots){spot.intensity=0;spot.castShadow=false}
         this.headlightRig.beamIntensity=0
-        this.headlightRig.removeFromParent()
       }
       const level=v.zorbed?0:fade??(headlightsEnabled.value?night:0)
       // The buggy's beam follows the headlight setting (headlights.ts); other kinds are unchanged.

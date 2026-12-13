@@ -2118,6 +2118,33 @@ export class QualityController implements QualitySource {
     try { this.applySettings(by, covered) } finally { longFrames.end('Quality apply', start) }
   }
 
+  private warmedVehicleShading = new Set<number>()
+  /** Record a vehicle shading tier compiled behind cover so uncovered Auto drops may safely use it (#408). */
+  markVehicleShadingWarmed(tier: number): void {
+    const clamped = Math.max(0, Math.min(3, Math.round(tier)))
+    this.warmedVehicleShading.add(clamped)
+    // Once tier 3 is warmed, showroom.ts programTier() draws tier 2 with tier 3's compiled
+    // materials (flakes uniform toggled off), so tier 2 compiles zero new shaders.
+    if (clamped === 3) this.warmedVehicleShading.add(2)
+  }
+  /**
+   * During uncovered automatic drops, never switch gfx.vehicleShading to an unwarmed tier
+   * (e.g. Low tier 0 after entering at High+ on mobile or Desktop Cinematic/Ultra). Clamp to the
+   * lowest warmed tier >= target; every other relief axis still drops immediately (#408).
+   */
+  private resolveVehicleShading(target: number, by: 'player' | 'governor' | 'start', covered: boolean): number {
+    const desired = Math.max(0, Math.min(3, Math.round(target)))
+    if (by !== 'governor' || covered || this.warmedVehicleShading.size === 0) return desired
+    if (this.warmedVehicleShading.has(desired)) return desired
+    let best = Infinity
+    for (const tier of this.warmedVehicleShading) {
+      if (tier >= desired && tier < best) best = tier
+    }
+    if (best !== Infinity) return best
+    let highest = -1
+    for (const tier of this.warmedVehicleShading) if (tier > highest) highest = tier
+    return highest >= 0 ? highest : desired
+  }
   private applySettings(by: 'player' | 'governor' | 'start', covered: boolean) {
     this.history.resetEvidence()
     const g = this.governor, level = g.level, budget = levelsForProfile()[level]
@@ -2146,26 +2173,33 @@ export class QualityController implements QualitySource {
     this.appliedLevel = level
     if (qualityLevel.value !== level) this.write(qualityLevel.def.id, level)
     if (this.loading) storageWrite(this.session, LOAD_KEY, String(level))
-    this.writePreset()
+    this.writePreset(by, covered)
     if (s.terrainRadius !== undefined && s.terrainRadius !== terrainLodRadius.value) this.write(terrainLodRadius.def.id, s.terrainRadius)
     if (s.taauScale !== undefined && Math.abs(s.taauScale - Number(params.get('post.taauScale')?.value ?? s.taauScale)) > 1e-4) this.write('post.taauScale', s.taauScale)
     if (this.deferPixelRatio) this.pendingPixelRatio = s.pixelRatio
     else this.renderer?.setPixelRatio(s.pixelRatio)
     if (this.terrain && (levelChanged || !this.terrainWritten)) { this.terrain.setRenderQuality?.({ level: legacyTier(level), quality: level, drawDistance: budget.drawDistance, detail: budget.detail, groundCover: budget.groundCover }); this.terrainWritten = true }
-    effective = { ...s, level, rung: g.rung, rungs: g.ladder.length, auto: g.auto, targetFps: Math.round(1000 / g.targetMs) }
+    const effectiveShading = vehicleShading.def.id in this.overrides
+      ? Number(this.overrides[vehicleShading.def.id])
+      : this.resolveVehicleShading(s.vehicleShading, by, covered)
+    effective = { ...s, vehicleShading: effectiveShading, level, rung: g.rung, rungs: g.ladder.length, auto: g.auto, targetFps: Math.round(1000 / g.targetMs) }
     if(typeof window !== 'undefined')window.dispatchEvent(new CustomEvent('mira:quality', { detail: { ...budget, ...effective, budget, reason: this.lastReason } }))
     this.publishQuality()
     this.publishPerformance()
   }
   /** Write the level's value, or the player's override, for every owned parameter not yet written at this level. */
-  private writePreset() {
+  private writePreset(by: 'player' | 'governor' | 'start' = 'governor', covered = false) {
     const preset = presetFor(this.governor.level)
     let wrote = false
     for (const id in preset) {
       if (this.appliedIds.has(id)) continue
       this.appliedIds.add(id); wrote = true
       const radius = id === terrainLodRadius.def.id ? this.governor.settings.terrainRadius : undefined
-      this.write(id, legacyTerrainPreset(id) ? preset[id] : this.overrides[id] ?? radius ?? preset[id])
+      const raw = legacyTerrainPreset(id) ? preset[id] : this.overrides[id] ?? radius ?? preset[id]
+      const value = id === vehicleShading.def.id && !(id in this.overrides)
+        ? this.resolveVehicleShading(Number(raw), by, covered)
+        : raw
+      this.write(id, value)
     }
     return wrote
   }
@@ -2234,7 +2268,7 @@ export class QualityController implements QualitySource {
     const eligible=!wasLoading&&!this.loading&&judge&&!hidden
     const botChanges=g.botChanges
     const sq=this.sampleQuality, s=g.settings
-    sq.kind=s.kind;sq.pixelRatio=s.pixelRatio;sq.vehicleShading=s.vehicleShading;sq.particles=s.particles;sq.shadows=s.shadows;sq.post=s.post
+    sq.kind=s.kind;sq.pixelRatio=s.pixelRatio;sq.vehicleShading=effective.vehicleShading;sq.particles=s.particles;sq.shadows=s.shadows;sq.post=s.post
     sq.level=g.level;sq.rung=g.rung;sq.rungs=g.ladder.length;sq.auto=g.auto;sq.targetFps=Math.round(1000/g.targetMs)
     const sampled = this.history.sample(metrics,eligible,sq,this.readBots)
     if (sampled && !this.loading && !flashSwitches.freeze && thermalGuard.value && this.history.latestThermalHeadroom !== null) {

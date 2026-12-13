@@ -166,6 +166,42 @@ describe('ride vehicle visibility (issue 653)', () => {
     material.dispose()
   })
 
+  it('preserves wireLines geometry when only a mesh material swaps during refresh (#408)', () => {
+    const matA = new MeshBasicNodeMaterial({ color: 0x336699 })
+    const matB = new MeshBasicNodeMaterial({ color: 0x996633 })
+    const geometry = new BoxGeometry()
+    const body = new Mesh(geometry, matA)
+    const object = new Group().add(body)
+    const look = new RideVehicleLook()
+    look.select({ object, colors: { accent: 0x9bcaff, body: 0x112231 } })
+    try {
+      const initial = [...look.precompileMeshes()].filter((o): o is LineSegments2 => o instanceof LineSegments2)
+      expect(initial).toHaveLength(2)
+      const wireGeom = initial[0].geometry
+      let disposed = 0
+      wireGeom.addEventListener('dispose', () => { disposed++ })
+
+      // Showroom tier preview swaps material without changing geometry or instance count.
+      body.material = matB
+      const afterSwap = [...look.precompileMeshes()].filter((o): o is LineSegments2 => o instanceof LineSegments2)
+      expect(afterSwap).toEqual(initial)
+      expect(afterSwap[0].geometry).toBe(wireGeom)
+      expect(afterSwap[1].geometry).toBe(wireGeom)
+      expect(disposed).toBe(0)
+
+      // Restoring the original material also preserves wireLines geometry.
+      body.material = matA
+      const afterRestore = [...look.precompileMeshes()].filter((o): o is LineSegments2 => o instanceof LineSegments2)
+      expect(afterRestore[0].geometry).toBe(wireGeom)
+      expect(disposed).toBe(0)
+    } finally {
+      look.dispose()
+      geometry.dispose()
+      matA.dispose()
+      matB.dispose()
+    }
+  })
+
   // Bug: the cabin's seats and dash drawn as wire ("ultra clean" is the owner's phrase).
   it('draws no wire on the cabin, a separate part or a merged surface', () => {
     const shell = new MeshBasicNodeMaterial(), seat = new MeshBasicNodeMaterial()
