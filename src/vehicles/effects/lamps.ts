@@ -61,8 +61,12 @@ const SPREAD = Math.PI / 6
  *   - omega: the squared lamp each side of the lit bar on its nose (omega/omegaBody.ts
  *     headlamps), on the standard build's 0.95 m stance. A lifted build's lamps sit higher by
  *     its lift, and its beam lands that much further out.
+ *   - rey: the glowing hexagonal chest core on Rey's breastplate (rey/ReyRig.ts core at
+ *     y 0.40, front z -0.171, snout tip -0.201, shoulders ±0.315), with ownLamps = true and
+ *     hasCone('rey') === false so local night spots and remote ground pools originate on
+ *     Rey's torso rather than inheriting Buggy's z -1.74 (#663).
  */
-export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'cyber' | 'omega', LampPose>> = {
+export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'cyber' | 'omega' | 'rey', LampPose>> = {
   // The Cyber truck's front lamps (cyber/CyberSkin.ts, v4.3): beams leave the bumper face.
   cyber: { x: .7, y: .12, z: -2.76, restHeight: .93, landing: 7, spread: SPREAD, reach: 55 },
   buggy: { x: .6, y: .36, z: -1.74, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 },
@@ -70,6 +74,7 @@ export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank'
   jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 },
   tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 },
   omega: { x: .84, y: .14, z: -2.42, restHeight: 1.15, landing: 9, spread: SPREAD, reach: 55 },
+  rey: { x: .08, y: .40, z: -.20, restHeight: 1.32, landing: 7, spread: SPREAD, reach: 40 },
 }
 
 /**
@@ -90,7 +95,7 @@ export function lampPoseFor(kind: string): LampPose {
     return cachedBuggyPose
   }
   if (kind === 'jet' && Number(headlampOptics.value) > 0) return JET_POD_POSE
-  return kind === 'hovercraft' || kind === 'jet' || kind === 'tank' || kind === 'cyber' || kind === 'omega' ? LAMP_POSES[kind] : LAMP_POSES.buggy
+  return kind === 'hovercraft' || kind === 'jet' || kind === 'tank' || kind === 'cyber' || kind === 'omega' || kind === 'rey' ? LAMP_POSES[kind] : LAMP_POSES.buggy
 }
 
 /** The axis's angle below the vehicle's forward direction, radians. */
