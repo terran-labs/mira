@@ -1,11 +1,15 @@
 import { expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
 import { alpineRoadLook, planetRouteStyles } from '../../shared/previewParams'
+import { presetCell, qualityLevel, qualityProfile } from '../../src/core/quality'
 import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { RoadField } from '../../src/world/terrain/material'
+import { RoadField, createTerrainMaterial } from '../../src/world/terrain/material'
 import { rasterCauseway } from '../../src/world/terrain/routeSurface'
 import type { Road } from '../../src/world/terrain/roads'
+import { buildStages, validateShaderMesh } from '../lib/shaderScope'
 
 const alpine = settingsForRecipe(PLANETS.find(p => p.id === 'alpine')!)
 
@@ -79,5 +83,60 @@ it('keeps world-space causeways fixed while the high-resolution road window scro
     checkMap()
   } finally {
     field.dispose()
+  }
+})
+
+it('trims Alpine terrain WGSL and SSS on mobile Minimal..High while preserving desktop & decking looks (#445, #151)', () => {
+  const prevProfile = qualityProfile.value
+  const prevLevel = qualityLevel.value
+  const prevRoadLook = alpineRoadLook.value
+  const geo = new THREE.PlaneGeometry(4, 4)
+  const n = geo.attributes.position.count
+  geo.setAttribute('volcanic', new THREE.BufferAttribute(new Float32Array(n), 1))
+  geo.setAttribute('road', new THREE.BufferAttribute(new Float32Array(n).fill(64), 1))
+  geo.setAttribute('cavity', new THREE.BufferAttribute(new Float32Array(n), 1))
+  const compile = (prof: number, lvl: number, roadLk: number) => {
+    params.set(qualityProfile.def.id, prof)
+    params.set(qualityLevel.def.id, lvl)
+    params.set(alpineRoadLook.def.id, roadLk)
+    const tm = createTerrainMaterial()
+    try {
+      tm.setLook(2, false, false, 120)
+      const mesh = new THREE.Mesh(geo, tm.material)
+      const errs = validateShaderMesh(mesh)
+      const { fragment } = buildStages(mesh, THREE.WGSLNodeBuilder)
+      const loops = (fragment.match(/\bfor\s*\(|\bloop\b/g) ?? []).length
+      return { bytes: fragment.length, errs, key: tm.material.customProgramCacheKey(), loops }
+    } finally {
+      tm.dispose()
+    }
+  }
+  try {
+    const mobileHigh = compile(1, 3, 1)
+    const mobileMed = compile(1, 2, 1)
+    const mobileCine = compile(1, 4, 1)
+    const desktopHigh = compile(2, 3, 1)
+    const desktopDecking = compile(2, 3, 3)
+
+    for (const r of [mobileHigh, mobileMed, mobileCine, desktopHigh, desktopDecking]) {
+      expect(r.errs).toEqual([])
+    }
+    expect(mobileHigh.key).toBe('terrain')
+    expect(mobileMed.key).toBe('terrain')
+    expect(mobileHigh.loops).toBe(0)
+    expect(mobileHigh.bytes).toBe(mobileMed.bytes)
+    expect(mobileHigh.bytes).toBeLessThan(desktopHigh.bytes)
+    expect(desktopHigh.bytes).toBeLessThan(desktopDecking.bytes)
+    expect(mobileCine.key).toBe('terrain-sss')
+    expect(desktopHigh.key).toBe('terrain-sss')
+    expect(desktopHigh.loops).toBeGreaterThan(0)
+
+    expect([0, 1, 2, 3, 4, 5].map(l => presetCell('cover.flowers', l as 0 | 1 | 2 | 3 | 4 | 5, 'mobile')))
+      .toEqual([0, 0.25, 0.45, 0.6, 0.85, 1])
+  } finally {
+    geo.dispose()
+    params.set(qualityProfile.def.id, prevProfile)
+    params.set(qualityLevel.def.id, prevLevel)
+    params.set(alpineRoadLook.def.id, prevRoadLook)
   }
 })
