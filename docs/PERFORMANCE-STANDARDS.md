@@ -484,6 +484,11 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   scene, and dispatches primary visible world then near fleet ahead of hidden secondary FX so Dawn
   compiles the tail in parallel (`0` late Ride or swap pipelines, `< 5 s` cool `entryPrecompileMs`
   on Pixel 11 Pro).
+  Wave 14 binds the showroom environment before its first draw, draws the nearby Ride outlines
+  without fog, and opts selected effects, underwater meshes and vehicle materials into a lighter
+  air path. Horizon terrain, caves, monuments and Space Bases retain the full fog evaluation.
+  Cave rock rebuilds for the active biome, while persistent ground helpers retain all biome paths
+  (#151, 13 December 2026).
 
 ## 7. Bytes shipped and the first frame
 
