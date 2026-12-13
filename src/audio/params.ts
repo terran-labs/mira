@@ -67,6 +67,8 @@ export const omegaBaseHz = defineParam({ id: 'audio.omegaBaseHz', label: 'Omega 
 export const omegaSpanHz = defineParam({ id: 'audio.omegaSpanHz', label: 'Omega motor span (Hz)', group: 'Audio', scope: 'client', default: 60, min: 20, max: 140, step: 1 })
 export const omegaResonance = defineParam({ id: 'audio.omegaResonance', label: 'Omega motor resonance (Q)', group: 'Audio', scope: 'client', default: 1.9, min: 0.5, max: 4.0, step: 0.1 })
 export const omegaShimmer = defineParam({ id: 'audio.omegaShimmer', label: 'Omega turbine shimmer', group: 'Audio', scope: 'client', default: 0.055, min: 0, max: 0.2, step: 0.005 })
+/** Airborne unloaded motor free-rev pitch and inverter harmonic resonance boost on Omega (#555). 0 disables spool-up. */
+export const omegaAirWhine = defineParam({ id: 'audio.omegaAirWhine', label: 'Omega airborne motor whine', group: 'Audio', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05 })
 
 export const worldVolume = mix('world', 'World ambience', 0.45)
 export const cuesVolume = mix('cues', 'Game and UI cues', 0.5)

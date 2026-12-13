@@ -106,4 +106,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'terrain.volcanicAccentBands': 'On Volcanic worlds, draws the violet mineral accent along broken seams in the rock beds instead of broad patches on steep faces. 0 keeps the broad patch look; 1 follows the rock beds.',
   'hover.maglevFeel': 'How expressively the hovercraft pitches and rolls under throttle, braking, steering and Q/E side thrust as its repulsor pads and thrusters pull the hull around. 0 restores the flatter turn-lean feel.',
   'rey.maglevFeel': 'How expressively Rey\'s energy hoverboard pitches and banks into carving, braking, Q/E edge-cuts and wakeboard pulls using the shared maglev attitude model.',
+  'omega.airRoll': 'Continuous cooperative midair roll control when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling. 0 keeps legacy steer-rate precession.',
+  'buggy.airRoll': 'Continuous cooperative midair roll control when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling. 0 keeps legacy 4WS roll.',
+  'cyber.airRoll': 'Continuous cooperative midair roll control on non-thruster Cyber builds when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling.',
+  'audio.omegaAirWhine': 'How strongly the Omega electric motor pitch and inverter harmonic resonance spool up when free-revving wheels in midair.',
 }

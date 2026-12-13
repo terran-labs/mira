@@ -6,7 +6,7 @@ import { OmegaVoice, type OmegaMotion } from './omegaVoice'
 
 export function repulsorHumGain(load = 0): number { return load * .27 * engineVolume.value }
 
-export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
+export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; wheelSpeed?: number; airSpool?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
 const INV_55 = 1 / 55
 const INV_600 = 1 / 600
@@ -422,6 +422,8 @@ export class Engine {
       om.roofOpen = motion.roofOpen ?? 0
       om.crab = motion.crab ?? 0
       om.topSpeed = motion.topSpeed ?? 42
+      om.wheelSpeed = motion.wheelSpeed ?? 0
+      om.airSpool = motion.airSpool ?? 0
       this.omega.update(om, omegaDt, !this.zorbed, now, transmission)
     } else if (this.omega.connected) {
       this.omega.update(this.omegaMotion, omegaDt, false, now, 0)

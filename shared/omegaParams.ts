@@ -62,6 +62,8 @@ export const omegaRearSteerFade = omega('rearSteerFade', 'Rear steering gone by,
 export const omegaFinCoeff = omega('finCoeff', 'High-speed fin damping', 0.04, 0, 0.08, 0.002, 0.016)
 /** Airborne wheel gyro (#513): the pitch full throttle gives in the air, rad/s^2 (0 off). Brake pitches down. */
 export const omegaAirGyro = omega('airGyro', 'Airborne wheel gyro, rad/s^2', 0, 0, 4, 0.1, 1.6)
+/** Cooperative held midair air-roll authority (#555): continuous roll with held steer and throttle, rad/s^2 (0 off). */
+export const omegaAirRoll = omega('airRoll', 'Airborne held roll, rad/s^2', 0, 0, 8, 0.2, 2.8)
 /** Airborne steering reach (#513): 1 lets every wheel reach its slow-speed lock while in the air, 0 keeps the speed limits. */
 export const omegaAirSteerReach = omega('airSteerReach', 'Airborne full steering', 0, 0, 1, 0.05, 1)
 /** Spring rated for the world's gravity (1) or for Earth's (0): 1 keeps the stance on a light world. */

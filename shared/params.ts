@@ -295,6 +295,11 @@ export const buggyAirGyroRoll = defineParam({
   id: 'buggy.airGyroRoll', label: 'Airborne roll authority', group: 'Buggy', scope: 'world',
   default: 5.2, min: 0, max: 15, step: 0.1,
 })
+/** Cooperative held midair air-roll authority (rad/s²) with asymmetric horizon recovery (#555). */
+export const buggyAirRoll = defineParam({
+  id: 'buggy.airRoll', label: 'Airborne held roll', group: 'Buggy', scope: 'world',
+  default: 0, betaDefault: 3.2, min: 0, max: 10, step: 0.2,
+})
 /** Airborne four-wheel steering max reach (degrees) unlocked at all speeds (#513). */
 export const buggyAirMaxSteer = defineParam({
   id: 'buggy.airMaxSteer', label: 'Airborne 4WS reach (deg)', group: 'Buggy', scope: 'world',

@@ -993,10 +993,12 @@ export class GameAudio implements System {
     out.thrusterLoad=v.object.userData?.thrusterLoad ?? 0
     out.grounded=v.wheelsGrounded>0
     if(v.kind==='omega'){
-      const om=v as { roofOpen?: number; crabLevel?: number; build?: { speed?: number } }
+      const om=v as { roofOpen?: number; crabLevel?: number; build?: { speed?: number }; unloadedWheelSpeed?: number; airSpool?: number }
       out.roofOpen=om.roofOpen ?? 0
       out.crab=om.crabLevel ?? v.input.w
       out.topSpeed=omegaSpeed.value*(om.build?.speed ?? 1)
+      out.wheelSpeed=v.input.brakes?0:(om.unloadedWheelSpeed ?? 0)
+      out.airSpool=v.input.brakes?0:(om.airSpool ?? 0)
       let sub=0
       if(this.terrain?.liquidKindAt?.(p.x,p.z)==='water'){
         const surf=this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity
@@ -1004,7 +1006,7 @@ export class GameAudio implements System {
       }
       out.submerged=sub
     }else{
-      out.roofOpen=0;out.crab=0;out.submerged=0;out.topSpeed=undefined
+      out.roofOpen=0;out.crab=0;out.submerged=0;out.topSpeed=undefined;out.wheelSpeed=0;out.airSpool=0
     }
     out.zorbed=v.zorbed
     out.kind=v.kind
