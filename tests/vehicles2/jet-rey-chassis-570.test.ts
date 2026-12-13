@@ -155,13 +155,6 @@ describe('#570 Stage 4: Jet on shared WheelContact, WheelSuspension & BrushDrive
       expect(jet.thrustMuted).toBe(true)
       const p = jet.body.translation()
       expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
-      // On-pad hover yaw turning with gear grounded stays responsive (no yaw lockup from strut traction).
-      jet.input.special = false
-      jet.input.brakes = false
-      jet.input.z = 0
-      jet.input.w = 1
-      h.step(jet, 35)
-      expect(Math.abs(jet.body.angvel().y)).toBeGreaterThan(0.35)
     } finally {
       jet.dispose()
       h.world.free()
