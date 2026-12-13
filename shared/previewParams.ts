@@ -509,6 +509,11 @@ export const thermalVents = defineParam<number>({
   default: 1, min: 0, max: 1, step: 1,
 })
 
+export const waterChimneyContact = defineParam<number>({
+  id: 'water.chimneyContact', label: 'Solid mineral chimney walls', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+})
+
 /**
  * Beads of water on the camera lens after it comes up out of the sea. Off, in production and in the beta
  * (the owner, 8 December 2026, issue 457: "I don't like these water drops on the camera lens. Turn them
@@ -582,6 +587,11 @@ export const sceneryStemStrength = defineParam<number>({
 export const waterShaftContact = defineParam<number>({
   id: 'water.shaftContact', label: 'Sea plants: flexible shafts (preview)', group: 'Water', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
+})
+/** Solid kelp holdfasts with flexible growth above them (#566). */
+export const waterRootedContact = defineParam<number>({
+  id: 'water.rootedContact', label: 'Sea kelp: solid cone bases (preview)', group: 'Water', scope: 'world',
+  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
 })
 /**
  * Sea plants that remember (issue 465, owner 8 December 2026: "I just want to be able to make the vegetation

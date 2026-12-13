@@ -10,6 +10,8 @@ import {
   hullOf, shaftBend, shaftContact, shaftPush, shaftReach,
 } from '../../src/world/terrain/seaShaft'
 import { waterShaftContact } from '../../shared/previewParams'
+import { KELP_FOOT_TOP } from '../../src/world/terrain/kelpFoot'
+import { SeaWake } from '../../src/world/terrain/seaWake'
 
 const KINDS = Object.keys(SHAFT_KINDS) as ShaftKind[]
 
@@ -25,11 +27,16 @@ function vehicle(x: number, y: number, z: number, vx: number, vy: number, vz: nu
     },
   }
   let impulses = 0
+  let point: { x: number; y: number; z: number } | undefined
   const body = {
     translation: () => p, linvel: () => v, mass: () => mass, isDynamic: () => true, numColliders: () => 1, collider: () => collider,
     applyImpulse(j: { x: number; y: number; z: number }) { v.x += j.x / mass; v.y += j.y / mass; v.z += j.z / mass; impulses++ },
+    applyImpulseAtPoint(j: { x: number; y: number; z: number }, at: { x: number; y: number; z: number }) {
+      point = { ...at }
+      this.applyImpulse(j)
+    },
   }
-  return { body: body as never, p, v, move(dt: number) { p.x += v.x * dt; p.y += v.y * dt; p.z += v.z * dt }, get impulses() { return impulses } }
+  return { body: body as never, p, v, move(dt: number) { p.x += v.x * dt; p.y += v.y * dt; p.z += v.z * dt }, get impulses() { return impulses }, get point() { return point } }
 }
 const kelp = (over: Partial<SeaShaft> = {}): SeaShaft => ({ x: 0, y: -20, z: 0, height: 12, scale: 1.2, kind: 'kelp', from: 0.1, ...over })
 
@@ -203,6 +210,37 @@ describe('flexible sea plant shafts', () => {
     const none = new SeaShafts(2048)
     none.add(kelp({ height: NaN })); none.add(kelp({ x: Infinity })); none.add(kelp({ height: 0 }))
     expect(none.count).toBe(0)
+  })
+
+  it('couples a rooted kelp brush to the hull contact and releases back into the wake', () => {
+    const shafts = new SeaShafts(2048), wake = new SeaWake(), plant = kelp()
+    const dt = 1 / 60
+    const move = () => wake.update(dt, 0, 0, [], 0)
+    move()
+    shafts.add(plant)
+    const belowFoot = vehicle(0, plant.y, 0, 3, 0, 0)
+    const nearMiss = vehicle(-2, plant.y + plant.height * 0.7, 0, 0, 0, 1)
+    const touch = wake.contact.bind(wake)
+    expect(shafts.step(belowFoot.body, dt, 1, 1, true, touch)).toBe(0)
+    expect(shafts.step(nearMiss.body, dt, 1, 1, true, touch)).toBe(0)
+    move()
+    expect(wake.hasActive).toBe(false)
+
+    const rubbing = vehicle(-1, plant.y + plant.height * 0.7, 0.3, 0, 0, 1)
+    for (let i = 0; i < 60; i++) {
+      expect(shafts.step(rubbing.body, dt, 1, 1, true, touch)).toBe(1)
+      move()
+    }
+    expect(rubbing.point).toBeDefined()
+    const point = rubbing.point!
+    expect(Math.hypot(point.x - rubbing.p.x, point.y - rubbing.p.y, point.z - rubbing.p.z)).toBeCloseTo(0.9)
+    expect(wake.touchAt(0, 0)).toBeGreaterThan(plant.y + plant.height * KELP_FOOT_TOP)
+    expect(wake.leanAt(0, 0).x).toBeGreaterThan(0)
+    move()
+    expect(wake.hasActive).toBe(true)
+    for (let i = 0; i < 60 * 20; i++) move()
+    expect(wake.hasActive).toBe(false)
+    wake.dispose()
   })
 })
 
