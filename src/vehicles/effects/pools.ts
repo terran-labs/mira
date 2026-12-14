@@ -320,6 +320,7 @@ export class GroundPools {
  */
 function poolMaterial(): T.MeshBasicNodeMaterial {
   const material = new T.MeshBasicNodeMaterial()
+  material.name = 'headlamp-pools'
   const tint = attribute('poolTint', 'vec3') as N
   // Beyond the water from the camera: on the bed seen from above, or out of the water seen from below.
   const under = attribute('poolBeneath', 'float') as N

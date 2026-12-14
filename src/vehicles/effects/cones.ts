@@ -21,7 +21,7 @@ import {
   Fn, If, abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, instanceColor, inverseSqrt, max, mix, normalize, perspectiveDepthToViewZ,
   positionGeometry, positionView, positionWorld, pow, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
-import { GatedViewportDepthTexture, midPassCopyNode } from '../../core/midPassCopy'
+import { GatedViewportDepthTexture, midPassCopyAllowed, midPassCopyNode } from '../../core/midPassCopy'
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
 import { defineParam } from '../../../shared/params'
 import { cameraInWaterNode } from '../../world/water/daylight'
@@ -167,7 +167,8 @@ export function createConeBatch(haze: ConeHaze, half: ConeHalf = 'near', share?:
 
 function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
   const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true, blending: T.AdditiveBlending, fog: false })
-  const depthTex = new GatedViewportDepthTexture()
+  material.name = 'headlamp-cones'
+  const depthTex = midPassCopyAllowed() ? new GatedViewportDepthTexture() : null
   const m = (texture(emptyMap()) as N).sample(vec2(positionWorld.x, positionWorld.z).mul(haze.bankInvSize).add(0.5)).level(float(0))
   haze.bankMaps.push(m)
   // Per-instance colour * CONE_GAIN and inverse cone-normal length (1/sqrt(1+eye.w^2)) are constant across the cone: evaluate once per vertex.
@@ -260,19 +261,22 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
               })
             })
             If(kept.greaterThan(0.001), () => {
-              const soft = float(1).toVar()
-              If(midPassCopyNode.greaterThan(0.5), () => {
-                const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
-                const dz = positionView.z.sub(sceneZ).toVar()
-                If(dz.lessThan(CONE_SOFT_DEPTH), () => {
-                  If(dz.greaterThan(0), () => {
-                    soft.assign(hermite(dz, 0, 1 / CONE_SOFT_DEPTH))
-                  }).Else(() => {
-                    soft.assign(0)
+              let shapeWeight: N = rf
+              if (depthTex) {
+                const soft = float(1).toVar()
+                If(midPassCopyNode.greaterThan(0.5), () => {
+                  const sceneZ = perspectiveDepthToViewZ(depthTex.x, cameraNear, cameraFar) as N
+                  const dz = positionView.z.sub(sceneZ).toVar()
+                  If(dz.lessThan(CONE_SOFT_DEPTH), () => {
+                    If(dz.greaterThan(0), () => {
+                      soft.assign(hermite(dz, 0, 1 / CONE_SOFT_DEPTH))
+                    }).Else(() => {
+                      soft.assign(0)
+                    })
                   })
                 })
-              })
-              const shapeWeight = rf.mul(soft).toVar()
+                shapeWeight = rf.mul(soft).toVar()
+              }
               If(shapeWeight.greaterThan(0.0001), () => {
                 // The haze here: height haze, plus the fog banks from the map at this place.
                 const height = float(0).toVar()

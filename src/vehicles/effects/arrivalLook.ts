@@ -126,7 +126,7 @@ const DEFAULT_BODY = new T.Color(.2, .4, .8)
 const DEFAULT_XRAY_FRONT = new T.Vector2(0, 0)
 
 function flashMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, blending: T.AdditiveBlending, depthWrite: false})
+  const m = new T.MeshBasicNodeMaterial({name: 'arrival-flash', transparent: true, blending: T.AdditiveBlending, depthWrite: false})
   m.fog = false
   m.colorNode = u.accent.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25)))
   const flashP = uv().mul(2).sub(1)
@@ -288,7 +288,7 @@ function volumeMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
 }
 
 function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2})
+  const m = new T.MeshBasicNodeMaterial({name: 'arrival-ground', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2})
   m.fog = false
   const p = uv().mul(2).sub(1).toVar()
   const rSq = p.lengthSq()
@@ -331,7 +331,7 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
 }
 
 function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
+  const m = new T.MeshBasicNodeMaterial({name: 'arrival-beam', transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
   m.fog = false
   const v = uv().y
   const liveRel = float(1).sub(u.release).toVar()
@@ -392,7 +392,7 @@ function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
 }
 
 function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
+  const m = new T.MeshBasicNodeMaterial({name: 'arrival-ghost', transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
   m.fog = false
   m.lights = false
   const y = positionWorld.y
