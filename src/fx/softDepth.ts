@@ -45,7 +45,7 @@ export const dustScale = defineParam<number>({
   label: 'Dust cloud scale',
   group: FX_GROUP,
   scope: 'client',
-  default: 1,
+  default: 1.35,
   min: 0.4,
   max: 2.2,
   step: 0.05,
@@ -84,7 +84,7 @@ export function flameSoftnessNow(): number {
 }
 
 const sharedSoftActive: THREE.Node<'float'> = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (softParticlesActiveNow() ? 1 : 0))
-const sharedDustScale: THREE.Node<'float'> = uniform(1).setGroup(renderGroup).onRenderUpdate(dustScaleNow)
+const sharedDustScale: THREE.Node<'float'> = uniform(1.35).setGroup(renderGroup).onRenderUpdate(dustScaleNow)
 const sharedFlameSoftness: THREE.Node<'float'> = uniform(1).setGroup(renderGroup).onRenderUpdate(flameSoftnessNow)
 
 /** Render-group uniform: 1 when soft depth fading is active, 0 on Minimal or when toggled off. */
