@@ -123,6 +123,8 @@ const CROWD = 6
  * with the map, too little to see.
  */
 const REDRAW_TURN = .05
+/** Cap turning 2D canvas redraws to 20 Hz while CSS transforms keep tracking at 60/120 Hz. */
+const TURN_REDRAW_MS = 50
 
 /** CIE L* (0..100) to relative luminance (0..1). */
 function luminance(lightness: number): number {
@@ -425,7 +427,7 @@ export class Minimap {
   private readonly shadows = new Map<number, HTMLCanvasElement>()
   private readonly glows = new Map<string, HTMLCanvasElement>()
   private readonly auras = new Map<string, HTMLCanvasElement>()
-  private lastDraw = 0
+  private lastDraw = -Infinity
   private keyChecked = 0
   private baked = 0
   private bakedKey?: string
@@ -576,6 +578,7 @@ export class Minimap {
     this.northUp = northUp; this.describe()
     // Switching snaps; only the camera's own motion is followed.
     this.turn = northUp ? 0 : this.viewHeading
+    this.lastDraw = -Infinity
   }
   private describe(): void {
     this.canvas.setAttribute('aria-label', `Terrain map, centred on your vehicle. White dart is you (a white circle while Zorb is active); people are larger folded darts, bots small flat plates, and vehicles in Zorb mode show as circles in their own colour. Glowing ticks on the ring point to vehicles beyond it, fainter and shorter the farther away. ${this.northUp ? 'North is up.' : 'The map turns with the camera, so up is the way you are looking.'} N marks compass north on the ring and the North Pole when it comes into view.`)
@@ -584,9 +587,9 @@ export class Minimap {
     const now = knownNow ?? performance.now()
     this.turn = this.northUp || !this.hasView ? 0 : followTurn(this.turn, this.viewHeading)
     // Every frame the terrain, ticks, N and marks turn by transforms; the marks are redrawn
-    // at the new angle only once they have been carried REDRAW_TURN, so a sweeping camera
-    // costs a redraw every few frames, not every frame.
-    if (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN) { this.lastDraw = now; this.draw(now) }
+    // at the new angle only once they have been carried REDRAW_TURN and at most once per
+    // TURN_REDRAW_MS, so rapid steering turns keep 60/120 Hz CSS rotation without spamming 2D redraws.
+    if (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN && now - this.lastDraw >= TURN_REDRAW_MS) { this.lastDraw = now; this.draw(now) }
     else this.placeNorth()
     // The map's colours follow the sea: a gliding sea level or a freezing sea changes the
     // hook's key. Checked twice a second, rebaked at most once a second while it moves.

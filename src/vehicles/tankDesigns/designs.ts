@@ -93,9 +93,10 @@ function lunokhod(m: Mats) {
   g.add(body(m, { z0: -4, z1: 4, W: z => W(z, 6), C: shelf,
     T: (x, z) => .07 + .13 * knuckle(x, z) + (.98 * hump(d(x, z), 8) + .1 * bell(d(x, z) / .7)) + .1 * bell((d(x, z) - 1.02) / .09),
     B: (x, z) => .06 + .12 * knuckle(x, z) + .62 * hump(Math.hypot(x / 1.22, z / 2.7), 4) }, livery))
-  const cone = new THREE.Mesh(new THREE.ConeGeometry(.2, .42, 24, 1, true), m.chrome); cone.castShadow = true
-  g.add(rod(m.chrome, V(-.85, BASE + .9, 1.75), V(-.85, BASE + 1.55, 1.75), .025), at(cone, -.85, BASE + 1.72, 1.75, Math.PI))
-  g.add(rod(m.chrome, V(.8, BASE + .9, 1.9), V(.8, BASE + 1.9, 1.9), .02))
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(.2, .42, 24, 1, true), m.chrome)
+  const mast = rod(m.chrome, V(-.85, BASE + .9, 1.75), V(-.85, BASE + 1.55, 1.75), .025); mast.castShadow = false
+  const whip = rod(m.chrome, V(.8, BASE + .9, 1.9), V(.8, BASE + 1.9, 1.9), .02); whip.castShadow = false
+  g.add(mast, at(cone, -.85, BASE + 1.72, 1.75, Math.PI), whip)
   running(g, m)
   return g
 }
@@ -142,8 +143,9 @@ function molab(m: Mats) {
   g.add(body(m, { z0: -4, z1: 4, W: z => W(z, 6), C: (x, z) => shelf(x, z, .46, .8, .5), rings: 150,
     T: (x, z) => .07 + .13 * knuckle(x, z) + arc(x, z) + .1 * hump(x / 1.45, 8) * hump(z / 3.5, 10),
     B: (x, z) => .06 + .12 * knuckle(x, z) + .52 * arc(x, z) / 1.15 + .12 * hump(x / 1.3, 8) * hump(z / 3.6, 10) }, livery))
-  const dish = new THREE.Mesh(new THREE.LatheGeometry([[0, 0], [.16, .02], [.32, .08], [.46, .2]].map(p => new THREE.Vector2(p[0], p[1])), 32), m.chrome); dish.castShadow = true
-  g.add(rod(m.chrome, V(0, BASE + 1.1, 2.3), V(0, BASE + 1.75, 2.3), .03), at(dish, 0, BASE + 1.75, 2.3, -.6))
+  const dish = new THREE.Mesh(new THREE.LatheGeometry([[0, 0], [.16, .02], [.32, .08], [.46, .2]].map(p => new THREE.Vector2(p[0], p[1])), 32), m.chrome)
+  const mast = rod(m.chrome, V(0, BASE + 1.1, 2.3), V(0, BASE + 1.75, 2.3), .03); mast.castShadow = false
+  g.add(mast, at(dish, 0, BASE + 1.75, 2.3, -.6))
   running(g, m)
   return g
 }

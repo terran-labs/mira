@@ -377,4 +377,109 @@ describe('Zorb minimap 2D circle markers', () => {
     expect(near.auraAlpha).toBeLessThan(0.5)
     expect(botNear.auraAlpha).toBeLessThan(0.4)
   })
+
+  it('throttles turning 2D canvas redraws to 20 Hz while updating CSS rotation every frame', () => {
+    const prevDocument = globalThis.document
+    const prevWindow = globalThis.window
+    interface CanvasRec { className: string; role: string; style: { transform: string }; clears: number }
+    const canvases: CanvasRec[] = []
+    const makeEl = (tag: string) => {
+      const styleMap = new Map<string, string>()
+      const style = {
+        transform: '',
+        translate: '',
+        opacity: '',
+        getPropertyValue: (k: string) => styleMap.get(k) ?? '',
+        setProperty: (k: string, v: string) => styleMap.set(k, v),
+        removeProperty: (k: string) => styleMap.delete(k),
+      }
+      const rec: CanvasRec = { className: '', role: '', style, clears: 0 }
+      if (tag === 'canvas') canvases.push(rec)
+      const ctx = {
+        fillStyle: '',
+        strokeStyle: '',
+        globalAlpha: 1,
+        lineWidth: 1,
+        lineJoin: 'miter',
+        lineCap: 'butt',
+        setTransform() {},
+        translate() {},
+        clearRect() { rec.clears++ },
+        beginPath() {},
+        closePath() {},
+        arc() {},
+        moveTo() {},
+        lineTo() {},
+        fill() {},
+        stroke() {},
+        drawImage() {},
+        createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+        putImageData() {},
+        createRadialGradient: () => ({ addColorStop() {} }),
+        fillRect() {},
+      }
+      return {
+        tagName: tag.toUpperCase(),
+        get className() { return rec.className },
+        set className(v: string) { rec.className = v },
+        width: 160,
+        height: 160,
+        textContent: '',
+        dataset: {} as Record<string, string>,
+        style,
+        setAttribute(k: string, v: string) { if (k === 'role') rec.role = v },
+        append() {},
+        remove() {},
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 160, height: 160 }),
+        getContext: tag === 'canvas' ? () => ctx : undefined,
+      }
+    }
+    const parent = makeEl('div')
+    try {
+      ;(globalThis as unknown as { document: unknown }).document = { createElement: (tag: string) => makeEl(tag) }
+      ;(globalThis as unknown as { window: unknown }).window = { devicePixelRatio: 1 }
+      const minimap = new Minimap({ size: 600, heightAt: () => 0 } as unknown as Terrain, parent as unknown as HTMLElement)
+      const terrainCanvas = canvases.find(c => c.role === 'img')!
+      const marksCanvas = canvases.find(c => c.className === 'shell-minimap-marks')!
+      minimap.setSelf({ x: 0, z: 0, heading: 0, color: '#1768b4', self: true })
+
+      // First update redraws immediately.
+      marksCanvas.clears = 0
+      minimap.setView(0)
+      minimap.update(1000)
+      expect(marksCanvas.clears).toBe(1)
+      expect(terrainCanvas.style.transform).toBe('rotate(0.0000rad)')
+
+      // Rapid steering frames (< 50 ms) skip 2D canvas redraws but still rotate CSS transforms every frame.
+      minimap.setView(0.2)
+      minimap.update(1016)
+      expect(marksCanvas.clears).toBe(1)
+      expect(terrainCanvas.style.transform).toBe('rotate(0.2000rad)')
+      expect(marksCanvas.style.transform).toBe('rotate(0.2000rad)')
+
+      minimap.setView(0.4)
+      minimap.update(1033)
+      expect(marksCanvas.clears).toBe(1)
+      expect(terrainCanvas.style.transform).toBe('rotate(0.4000rad)')
+      expect(marksCanvas.style.transform).toBe('rotate(0.4000rad)')
+
+      // Once 50 ms elapses, the turning redraw runs and resets the marks carry transform.
+      minimap.setView(0.6)
+      minimap.update(1050)
+      expect(marksCanvas.clears).toBe(2)
+      expect(terrainCanvas.style.transform).toBe('rotate(0.6000rad)')
+      expect(marksCanvas.style.transform).toBe('rotate(0.0000rad)')
+
+      // Toggling north-up snaps and redraws immediately even within 50 ms.
+      minimap.setNorthUp(true)
+      minimap.update(1060)
+      expect(marksCanvas.clears).toBe(3)
+      expect(terrainCanvas.style.transform).toBe('rotate(0.0000rad)')
+
+      minimap.dispose()
+    } finally {
+      ;(globalThis as unknown as { document: unknown }).document = prevDocument
+      ;(globalThis as unknown as { window: unknown }).window = prevWindow
+    }
+  })
 })

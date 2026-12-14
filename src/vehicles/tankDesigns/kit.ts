@@ -170,7 +170,16 @@ export function loftGeometry(stations: Station[], spans0 = 9, segs0 = 44, sculpt
   return g
 }
 
-const shadow = <T extends THREE.Object3D>(o: T) => { o.traverse(c => { c.castShadow = true; c.receiveShadow = true }); return o }
+const shadow = <T extends THREE.Object3D>(o: T, cast = true) => {
+  o.traverse(c => {
+    if (c instanceof THREE.Mesh) {
+      const mat = c.material as THREE.Material
+      c.castShadow = cast && !mat.transparent && !c.userData.noShadowCast
+      c.receiveShadow = true
+    }
+  })
+  return o
+}
 
 export const blob = (mat: THREE.Material, stations: Station[], spans = 9, segs = 44, sculpt?: Sculpt) => shadow(new THREE.Mesh(loftGeometry(stations, spans, segs, sculpt), mat))
 
@@ -196,7 +205,7 @@ export function port(m: Mats, rx: number, ry: number, tube = .035, fill: THREE.M
   const g = new THREE.Group()
   const ring = new THREE.Mesh(new THREE.TorusGeometry(1, tube / Math.min(rx, ry), 12, sides), m.chrome); ring.scale.set(rx, ry, Math.min(rx, ry)); g.add(ring)
   const disc = new THREE.Mesh(new THREE.CircleGeometry(1, sides), fill); disc.scale.set(rx, ry, 1); disc.position.z = -.01; g.add(disc)
-  return shadow(g)
+  return shadow(g, false)
 }
 
 /** Tapered rod between two points: stub axles, suspension arms, struts. */
@@ -291,10 +300,11 @@ export function wheel(m: Mats, r: number, hw: number) {
   const hole = new THREE.CylinderGeometry(r * .115, r * .115, .02, 16); hole.rotateZ(Math.PI / 2)
   if (detail >= 1) for (const side of [-1, 1]) for (let i = 0; i < 5; i++) {
     const a = i / 5 * Math.PI * 2, mesh = new THREE.Mesh(hole, m.rubber)
+    mesh.userData.noShadowCast = true
     mesh.position.set(side * (hw - .045), Math.sin(a) * r * .5, Math.cos(a) * r * .5); g.add(mesh)
   }
   // The buggy's motor ring: an accent hoop where rim meets tyre, on the outer face.
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(r * .88, .028, 6, dense(32, 14)), m.accent); ring.rotation.y = Math.PI / 2; ring.position.x = hw - .02; g.add(ring)
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(r * .88, .028, 6, dense(32, 14)), m.accent); ring.rotation.y = Math.PI / 2; ring.position.x = hw - .02; ring.userData.noShadowCast = true; g.add(ring)
   return g
 }
 
