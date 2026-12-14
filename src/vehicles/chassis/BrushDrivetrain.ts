@@ -241,6 +241,8 @@ export interface AirGyroInput {
   steerRate: number
   /** The front wheels' spin rate, rad/s (forward positive). */
   wheelSpin: number
+  /** Optional wheel angular acceleration this step, rad/s^2 (forward positive), for physical reaction torque (#692). */
+  wheelAccel?: number
   /** Optional front steer angle, rad (positive left), for sustained mid-air 4WS roll control. */
   steerAngle?: number
   /** Optional continuous airborne time, seconds (0 on ground). Gates output via airGyroWeight. */
@@ -302,20 +304,38 @@ export function airborneGyro(
   const hasSpool = input.spool !== undefined
   const spoolRaw = hasSpool && Number.isFinite(input.spool) ? Math.max(0, Math.min(1, input.spool!)) : 0
   const spoolSmooth = spoolRaw * spoolRaw * (3 - 2 * spoolRaw)
-  const pitchWeight = hasSpool ? spoolSmooth : airWeight
+  // Once ECU confirms genuine airtime (airWeight > 0), electric hub motors deliver pitch reaction
+  // torque without forcing a fresh 300 ms spool-from-zero delay after coasting or reversing (#692).
+  const pitchWeight = hasSpool ? Math.max(spoolSmooth, airWeight) : airWeight
   const cap = maxRate !== undefined && Number.isFinite(maxRate) && maxRate > 0 ? maxRate : Infinity
   const t = Math.max(-1, Math.min(1, Number.isFinite(input.throttle) ? input.throttle : 0))
+  const spin = Number.isFinite(input.wheelSpin) ? input.wheelSpin : 0
   // Spinning the wheels up turns the body the other way: forward throttle lifts the nose. The
   // brake stops wheels that were spinning forward, which drops the nose; reverse does the same.
   if (pitchGain > 0 && pitchWeight > 0) {
-    const rawPitch = (input.brakes ? -pitchGain : t * pitchGain) * pitchWeight
+    const activePitch = input.brakes || Math.abs(t) > 1e-3
+    const baseCmd = input.brakes ? -pitchGain : t * pitchGain
+    // Wheel angular acceleration reaction impulse (I_wheel * dOmega/dt), strictly gated on active
+    // pitch demand: full bite when braking/reversing spinning wheels or accelerating from low spin,
+    // tapering cleanly to zero once forward free-spin exceeds driving speed (so steady full-throttle
+    // crests do not get an artificial perpetual boost; #692).
+    let spinKick = 0
+    if (activePitch && input.wheelAccel !== undefined && Number.isFinite(input.wheelAccel)) {
+      const kickLim = pitchGain * 0.65
+      const opposingSpin = input.wheelAccel * spin < 0
+      const spinHeadroom = opposingSpin ? 1 : Math.max(0, 1 - Math.abs(spin) / 55)
+      const rawKick = input.wheelAccel * 0.015 * (pitchGain / 4.8) * spinHeadroom
+      if (rawKick * baseCmd > 0) {
+        spinKick = Math.max(-kickLim, Math.min(kickLim, rawKick))
+      }
+    }
+    const rawPitch = (baseCmd + spinKick) * pitchWeight
     if (Math.abs(rawPitch) > 1e-6) {
       const pr = Number.isFinite(input.pitchRate) ? input.pitchRate! : 0
       const taper = Number.isFinite(cap) && pr * rawPitch > 0 ? Math.max(0, 1 - Math.abs(pr) / cap) : 1
       out.pitch = rawPitch * taper
     }
   }
-  const spin = Number.isFinite(input.wheelSpin) ? input.wheelSpin : 0
   if (coopRoll > 0) {
     // Cooperative held midair air-roll (#555): strictly zero when hands-off (|steer| <= 0.02),
     // requires active unloaded drivetrain spin-up (not braked), adds asymmetric recovery leverage

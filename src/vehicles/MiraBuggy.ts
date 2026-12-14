@@ -280,7 +280,7 @@ const TYRE_DAMP = 0.5
 const TYRE_OMEGA = 15
 const TYRE_K = TYRE_OMEGA * TYRE_OMEGA
 const TYRE_BRUSH = { k: TYRE_K, damp: TYRE_DAMP }
-const BUGGY_GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0, steerAngle: 0, airTime: 0, spool: 0, pitchRate: 0, rollRate: 0 }
+const BUGGY_GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0, wheelAccel: 0, steerAngle: 0, airTime: 0, spool: 0, pitchRate: 0, rollRate: 0 }
 const BUGGY_GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
 const BUGGY_FIN_TUNE: FinTune = { finCoeff: 0, yawStability: 0, aeroMax: 35, assistFrom: 6, assistTo: 18 }
 const BUGGY_FIN_STATE: FinState = { sideSpeed: 0, yawRate: 0, speed: 0, finZ: 1.8, steer: 0, strength: 0, mass: 30, yawInertia: 1 }
@@ -1183,6 +1183,7 @@ export class MiraBuggy extends Vehicle {
     }
 
     // Motor, VB 280-285.
+    const prevMotorSpeed = this.motorSpeed
     if (this.chassis.topSpeed) {
       // Governed EV drivetrain (used by Cyber): mass-scaled low-end torque for brutal launch,
       // tapering smoothly to zero at the chassis's governed top speed. Buggy does not set topSpeed.
@@ -1295,6 +1296,12 @@ export class MiraBuggy extends Vehicle {
       }
       wheelsAreTouchingGround = true
       grounded++
+      // Match free-air wheel spin to ground speed on first touchdown when wheels were spun opposite
+      // to forward travel (e.g. after pitching nose-down with S in mid-air) so landing never slams
+      // reverse brakes when coasting or resuming forward throttle (#692).
+      if (wasAirborne && grounded === 1 && nextGen && vl.z > 2 && this.motorSpeed < 0) {
+        this.motorSpeed = this.motorStep = vl.z
+      }
       const toi = hit.timeOfImpact
       this.hitDistance[i] = toi
       this.hitCompress[i] = 1 - (toi - this.tyreExtra) * invSpringLength
@@ -1342,7 +1349,7 @@ export class MiraBuggy extends Vehicle {
         ub.addForceAtPosition(this.v2.set(this.up.x * f, this.up.y * f, this.up.z * f), worldOrigin)
       }
     }
-    if (nextGen && this.drive === 'drive' && !this.brakes && !this.creep && Math.abs(smoothed.y) > THROTTLE_DEADZONE) this.driveFloor(smoothed.y)
+    if (nextGen && grounded > 0 && this.drive === 'drive' && !this.brakes && !this.creep && Math.abs(smoothed.y) > THROTTLE_DEADZONE) this.driveFloor(smoothed.y)
     this.wheelsGrounded = grounded
     if (grounded >= 3) {
       this.bumpGroundHold = 0.18
@@ -1358,11 +1365,18 @@ export class MiraBuggy extends Vehicle {
       pos.y - this.terrain.heightAt(pos.x, pos.z) <= 1.4
       || this.rays.cast(ub.world, this.v1.set(pos.x, pos.y, pos.z), this.v2.set(0, -1, 0), 1.4, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_VEHICLE, GROUP_TERRAIN), this.body, 3) !== null
     )
-    const gyroAirborne = grounded === 0 && !this.creep && !roofGrounded && !this.areWingsOpen && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
-    const gyroCommand = this.brakes || this.handbrake || Math.abs(smoothed.y) > THROTTLE_DEADZONE
+    const creepBlocked = this.creep && getClearance() <= AIR_ROLL_CLEARANCE_LO
+    const rawThrottle = Math.abs(this.input.y) > THROTTLE_DEADZONE ? this.input.y : 0
+    // Bypass input smoothing only on deliberate mid-air throttle steps or reversals (e.g. coast -> W/S
+    // or W -> S) where raw and smoothed diverge meaningfully, preserving smooth ground-to-crest ramp-in (#692).
+    const gyroThrottle = rawThrottle !== 0 && (rawThrottle * smoothed.y <= 0 || Math.abs(rawThrottle - smoothed.y) > 0.15)
+      ? rawThrottle
+      : smoothed.y
+    const gyroAirborne = grounded === 0 && !creepBlocked && !roofGrounded && this.wingState < 0.5 && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
+    const gyroCommand = this.brakes || this.handbrake || Math.abs(gyroThrottle) > THROTTLE_DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
     if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
-      this.applyAirborneGyro(dt, smoothed, wv, getClearance)
+      this.applyAirborneGyro(dt, smoothed, gyroThrottle, prevMotorSpeed, wv, getClearance)
     }
     if (this.shouldWingsBeOpen) this.fly(dt, myVelocity, smoothed)
     else if (nextGen) {
@@ -1475,7 +1489,7 @@ export class MiraBuggy extends Vehicle {
    * routed through shared BrushDrivetrain.airborneGyro with airtime grace gating so brief bump
    * unloading never pops wheelies while real jumps retain crisp pitch and roll authority.
    */
-  private applyAirborneGyro(dt: number, smoothed: THREE.Vector4, wv: THREE.Vector3, getClearance: () => number): void {
+  private applyAirborneGyro(dt: number, smoothed: THREE.Vector4, gyroThrottle: number, prevMotorSpeed: number, wv: THREE.Vector3, getClearance: () => number): void {
     const pitchGain = buggyAirGyroPitch.value
     const rollGain = buggyAirGyroRoll.value
     const airRollGain = buggyAirRoll.value
@@ -1483,11 +1497,13 @@ export class MiraBuggy extends Vehicle {
     const ub = this.ub
     const invRadius = 1 / Math.max(0.25, this.wheelRadius)
     const cosSteer = Math.cos(this.steerFront)
-    BUGGY_GYRO_IN.throttle = smoothed.y
+    const deltaOmega = THREE.MathUtils.clamp((this.motorSpeed - prevMotorSpeed) * invRadius, -30, 30)
+    BUGGY_GYRO_IN.throttle = gyroThrottle
     BUGGY_GYRO_IN.brakes = this.brakes || this.handbrake
     BUGGY_GYRO_IN.steerRate = 0
     BUGGY_GYRO_IN.steerAngle = this.steerFront
     BUGGY_GYRO_IN.wheelSpin = this.motorSpeed * invRadius
+    BUGGY_GYRO_IN.wheelAccel = deltaOmega / Math.max(dt, 1e-3)
     BUGGY_GYRO_IN.airTime = this.airGyro.airTime
     BUGGY_GYRO_IN.spool = this.airGyro.spool
     BUGGY_GYRO_IN.pitchRate = wv.x * ub.r00 + wv.y * ub.r10 + wv.z * ub.r20
@@ -1948,7 +1964,7 @@ export class MiraBuggy extends Vehicle {
     } else {
       this.motorSpeed += (y * this.motorAccel) / MOTOR_MASS * dt
       this.motorSpeed -= (this.motorSpeed * MOTOR_DRAG) / this.motorTorque * dt
-      this.driveFloor(y)
+      if (this.wheelsGrounded > 0) this.driveFloor(y)
     }
   }
 
@@ -1958,9 +1974,9 @@ export class MiraBuggy extends Vehicle {
     if (Math.abs(y) <= THROTTLE_DEADZONE) {
       return !this.freeRoll && buggyIdleHold.value && Math.abs(vf) < HOLD_SPEED && this.wheelsGrounded > 0 ? 'hold' : 'coast'
     }
-    // Only the reverse key regenerates. The forward key always drives: rolling back down a
-    // hill with it held is the moment the motor must pull hardest, not brake gently.
-    return y < 0 && vf > REVERSE_SPEED ? 'regen' : 'drive'
+    // Only the reverse key regenerates, and only with wheels grounded: in free air the reverse
+    // key brakes and reverses the unloaded wheels directly for mid-air attitude control (#692).
+    return y < 0 && vf > REVERSE_SPEED && this.wheelsGrounded > 0 ? 'regen' : 'drive'
   }
 
   /**
