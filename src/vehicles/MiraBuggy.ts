@@ -1359,12 +1359,25 @@ export class MiraBuggy extends Vehicle {
       }
       wheelsAreTouchingGround = true
       grounded++
+      const prevToi = this.hitDistance[i]
       this.hitDistance[i] = toi
       this.hitCompress[i] = 1 - (toi - this.tyreExtra) * invSpringLength
       this.totalSuspensionCompression += this.hitCompress[i]
 
       const pv = this.mountVelocity(i, ub.velocityAtPoint(worldOrigin, this.v3))
       const hitVel = this.hitVelocity[i]
+      // Asymmetric rebound valving (`reboundVal > 1`) only belongs to an extending shock. At high
+      // speed with nose-down pitch, forward velocity leaks `+speed * sin(pitch)` into `hitVel.y`;
+      // zero that false positive velocity while travelling mostly forward (`|hitVel.x| < |hitVel.z|`)
+      // and actively plunging into the bump stop (`toi < prevToi && pv.y < -0.5`) so rebound +
+      // bump-rebound damping never cancels the bump stop right before skid contact (#691).
+      const bumpStart = this.chassis.wheelRadius + (BUMP_START - WHEEL_RADIUS)
+      if (
+        nextGen && reboundVal > 1 && ub.r11 > 0.7 && prevToi >= 0 && toi < prevToi &&
+        pv.y < -0.5 && hitVel.y > 0 && Math.abs(hitVel.x) < Math.abs(hitVel.z) && toi - this.tyreExtra < bumpStart
+      ) {
+        hitVel.y = 0
+      }
       eff.grounded = true
       eff.point.copy(this.hitPoint)
       eff.normal.set(hitNormalX, hitNormalY, hitNormalZ)
