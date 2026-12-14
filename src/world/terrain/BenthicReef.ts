@@ -291,6 +291,7 @@ fn stonePaintSiltF16(baseIn: vec3<f32>, bodyIn: vec3<f32>, siltIn: f32, gritIn: 
 
 export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const scale = opt.scale ?? 1, relief = opt.relief ?? 1, bedding = opt.bedding ?? 1, siltShare = opt.silt ?? 1
+  const mobileStone = resolvedQualityProfile() === 'mobile'
   const q: N = at.mul(scale).toVar()
   const aDx: N = at.dFdx().toVar(), aDy: N = at.dFdy().toVar()
   const footprint: N = max(aDx.dot(aDx), aDy.dot(aDy)).sqrt().mul(scale).toVar()
@@ -332,10 +333,12 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
         const wGrit = resolved(6.5).toVar()
         If(wGrit.greaterThan(0.001), () => {
           out.z.assign(mx_noise_float(q.mul(6.5)).mul(wGrit))
-          const wSand = resolved(21).toVar()
-          If(wSand.greaterThan(0.001), () => {
-            out.w.assign(mx_noise_float(q.mul(21)).mul(wSand))
-          })
+          if (!mobileStone) {
+            const wSand = resolved(21).toVar()
+            If(wSand.greaterThan(0.001), () => {
+              out.w.assign(mx_noise_float(q.mul(21)).mul(wSand))
+            })
+          }
         })
       })
     })
@@ -344,7 +347,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const lump: N = fineNoise.x
   const pit: N = fineNoise.y
   const grit: N = fineNoise.z
-  const sand: N = fineNoise.w
+  const sand: N = mobileStone ? float(0) : fineNoise.w
   // Guard all 5 bedding sin() calls and parting smoothsteps behind bedSeen > 0.001 so distant
   // reef, cobble, arch, and cave pixels skip them (derivatives above run unconditionally).
   const bedData: N = hasBedding ? Fn(() => {
@@ -391,8 +394,10 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   const up: N = normalWorldGeometry.y
   // Laminae run on through the partings without a step, so the relief has no edge to catch.
   // Some beds are finely laminated and some are massive; each fades out toward its partings.
-  // Skip both sin() evaluations once beds or laminae fall below a pixel (~10 m away).
-  const laminae: N = hasBedding ? Fn(() => {
+  // Skip both sin() evaluations once beds or laminae fall below a pixel (~10 m away);
+  // omit sub-pixel laminae on mobile to shrink fragment WGSL and register pressure.
+  const hasLaminae = hasBedding && !mobileStone
+  const laminae: N = hasLaminae ? Fn(() => {
     const out = float(0).toVar()
     If(bedSeen.greaterThan(0.001), () => {
       const w = bedSeen.mul(resolved(9)).toVar()
@@ -422,8 +427,8 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     const upAO: N = smoothstep(-1.0, 0.1, up).mul(0.24).add(0.76)
     const shade: N = float(1)
       .add(hasBedding ? tone.sub(0.5).mul(0.42).mul(bedSeen) : float(0))
-      .add(hasBedding ? laminae.mul(0.04) : float(0))
-      .add(lump.mul(0.12)).add(grit.mul(0.08)).add(sand.mul(0.05))
+      .add(hasLaminae ? laminae.mul(0.04) : float(0))
+      .add(lump.mul(0.12)).add(grit.mul(0.08)).add(mobileStone ? float(0) : sand.mul(0.05))
       // Partings and pits hold no light; nor does the foot of a bed, or an overhang.
       .mul(hasBedding ? float(1).sub(parting.mul(0.6)) : float(1)).mul(float(1).sub(pit.mul(0.17)))
       .mul(bedFootAO)
@@ -464,9 +469,12 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
   // Metres of relief: proud beds, lumps and grain, pressed-in pits, and silt filling the
   // finest grain.
   const reliefScale = typeof relief === 'number' && typeof scale === 'number' ? relief / scale : float(relief).div(scale)
-  const height: N = nose.mul(0.06).mul(bedSeen).add(laminae.mul(0.004))
-    .add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
-    .sub(pit.mul(0.022)).mul(reliefScale).toVar()
+  const rawHeight: N = hasLaminae
+    ? nose.mul(0.06).mul(bedSeen).add(laminae.mul(0.004)).add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
+    : mobileStone
+      ? nose.mul(0.06).mul(bedSeen).add(lump.mul(0.03)).add(grit.mul(0.012))
+      : nose.mul(0.06).mul(bedSeen).add(lump.mul(0.03)).add(grit.mul(0.012)).add(sand.mul(0.0035).mul(float(1).sub(silt)))
+  const height: N = rawHeight.sub(pit.mul(0.022)).mul(reliefScale).toVar()
   const normal = (weight: N = 1): N => Fn(() => {
     // The relief's shared values (the noise octaves, the beds, the laminae) are first written at
     // the top of the shader by the colour's `anchor`. In PostChain's normals pre-pass the colour is
@@ -474,7 +482,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     // laminae's branches and wrote the four noise octaves there, twice, and once more at the top.
     // There the height reads them at the top first: zero times them, plus the height, is the
     // height. Every other pass builds the height as before.
-    const relief: N = fineNoise.x.add(bedData.x).add(laminae).mul(0).add(height)
+    const relief: N = (hasLaminae ? fineNoise.x.add(bedData.x).add(laminae) : fineNoise.x.add(bedData.x)).mul(0).add(height)
     const dH = skipInNormalsPrePass(vec2(height.dFdx(), height.dFdy()), vec2(relief.dFdx(), relief.dFdy())).mul(weight).toVar()
     const sx = positionView.dFdx().toVar()
     const sy = positionView.dFdy().toVar()
@@ -490,7 +498,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     })
     return out
   })()
-  const anchor: N = fineNoise.x.add(bedData.x).add(laminae).add(patina).add(silt).add(height).mul(0)
+  const anchor: N = (hasLaminae ? fineNoise.x.add(bedData.x).add(laminae) : fineNoise.x.add(bedData.x)).add(patina).add(silt).add(height).mul(0)
   return { gain, paint, roughness, normal, anchor }
 }
 
