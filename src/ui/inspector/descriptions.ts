@@ -111,6 +111,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'omega.airRoll': 'Continuous cooperative midair roll control when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling. 0 keeps legacy steer-rate precession.',
   'buggy.airRoll': 'Continuous cooperative midair roll control when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling. 0 keeps legacy 4WS roll.',
   'buggy.roughGroundAssist': 'Holds counter-steer continuity briefly across rough-ground bump unloads, delays airborne 4WS unlock on low bump hops, and gently damps mid-air yaw spin on crests without pitch or roll auto-levelling. 0 keeps shipped production handling.',
+  'buggy.stallPitch': 'Strength of the physics-simulated nose-down pitch recovery torque when the Buggy stalls with wings deployed, helping it accelerate back into locked-in glide flight.',
   'cyber.airRoll': 'Continuous cooperative midair roll control on non-thruster Cyber builds when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling.',
   'audio.omegaAirWhine': 'How strongly the Omega electric motor pitch and inverter harmonic resonance spool up when free-revving wheels in midair.',
 }
