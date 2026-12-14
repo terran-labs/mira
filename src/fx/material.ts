@@ -291,6 +291,63 @@ export function lavaShorelineChill(
   return { crust, contactLock, fissureMask }
 }
 
+// Pure cooled-crust shoreline apron factory (#685): takes all uniforms as explicit typed
+// parameters (zero closed-over render.nodeUniformN bindings!) and instantiates one layout Fn
+// per createLavaMaterial() so lavaSea and lavaRiver traverse lavaNoiseF16 in identical order
+// and emit raw byte-identical WGSL FS + VS modules (1 shared WebGPU render pipeline, #151).
+const makeLavaShoreChillFn = () => Fn(
+  ([baseCol, coolN, worldXZ, contactPulse, shelfPulse, qIn, withCracks, hotC, amberC, bankCrustC, crustFloorC, shoreEmberC]: [
+    Node<'vec3'>, Node<'float'>, Node<'vec2'>, Node<'float'>, Node<'float'>, Node<'vec2'>, Node<'float'>,
+    Node<'vec3'>, Node<'vec3'>, Node<'vec3'>, Node<'vec3'>, Node<'vec3'>,
+  ]) => {
+    const out = vec3(baseCol).toVar()
+    const sBroad = noise(worldXZ.mul(0.22).add(vec2(4.1, -6.3))).toVar()
+    const sFine = noise(worldXZ.mul(0.78).add(vec2(-8.2, 3.7))).toVar()
+    const warpScale = hermite(coolN, 0.1, 1 / 1.0)
+    const dRagged = coolN.add(sBroad.sub(0.5).mul(1.32).add(sFine.sub(0.5).mul(0.58)).mul(warpScale))
+    const chillZone = invHermite(dRagged, LAVA_SHORE_CHILL.innerDepth, 1 / (LAVA_SHORE_CHILL.outerDepth - LAVA_SHORE_CHILL.innerDepth))
+    const contactLock = invHermite(coolN, LAVA_SHORE_CHILL.lockInner, 1 / (LAVA_SHORE_CHILL.lockOuter - LAVA_SHORE_CHILL.lockInner)).toVar()
+    const shoreCrust = max(chillZone, contactLock).toVar()
+    If(shoreCrust.greaterThan(0.001), () => {
+      const grain = sFine.mul(0.45).add(0.72)
+      const crackEmber = vec3(0, 0, 0).toVar()
+      If(withCracks.greaterThan(0.5), () => {
+        const fissureMask = hermite(coolN, 0.22, 1 / 0.73).mul(shoreCrust).mul(float(1).sub(contactLock.mul(0.72))).toVar()
+        If(fissureMask.greaterThan(0.001), () => {
+          const cGap = noise(qIn.mul(2.4).add(vec2(7.1, -5.9))).sub(0.5).abs()
+          const cLine = invHermite(cGap, 0, 1 / 0.085).mul(fissureMask).toVar()
+          crackEmber.assign(mix(hotC.mul(0.45), amberC.mul(0.85), cLine).mul(cLine))
+        })
+      })
+      const crustBase = max(bankCrustC, crustFloorC.mul(0.42)).mul(grain).toVar()
+      const [ceR, ceG, ceB] = LAVA_SHORE_CHILL.contactEmber
+      const contactCol = crustBase.add(vec3(ceR, ceG, ceB).mul(contactPulse))
+      const crustShelf = crustBase.add(shoreEmberC.mul(shelfPulse).mul(sBroad.mul(0.35).add(0.55)))
+      const crustPatch = hermite(sBroad.mul(0.65).add(sFine.mul(0.35)), 0.28, 1 / 0.44).mul(float(1).sub(contactLock.mul(0.88)))
+      const shoreCol = mix(contactCol, crustShelf, crustPatch).add(crackEmber)
+      out.assign(mix(baseCol, shoreCol, shoreCrust))
+    })
+    return out
+  },
+).setLayout({
+  name: 'lavaShoreChill',
+  type: 'vec3',
+  inputs: [
+    { name: 'baseCol', type: 'vec3' },
+    { name: 'coolN', type: 'float' },
+    { name: 'worldXZ', type: 'vec2' },
+    { name: 'contactPulse', type: 'float' },
+    { name: 'shelfPulse', type: 'float' },
+    { name: 'qIn', type: 'vec2' },
+    { name: 'withCracks', type: 'float' },
+    { name: 'hotC', type: 'vec3' },
+    { name: 'amberC', type: 'vec3' },
+    { name: 'bankCrustC', type: 'vec3' },
+    { name: 'crustFloorC', type: 'vec3' },
+    { name: 'shoreEmberC', type: 'vec3' },
+  ],
+})
+
 /** Maximum simultaneous vehicle-lava contact collars driven in shader uniforms (WebGPU + WebGL 2 safe). */
 export const LAVA_CONTACTS = 8
 /**
@@ -702,6 +759,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const shoreDepthNode = o.shoreline
     ? (unified ? select(uIsClipmap!, altitude, positionWorld.y) : (o.clipmap ? altitude : positionWorld.y)).sub(bedAt(positionWorld.xz, unified || !!o.far))
     : null
+  const lavaShoreChillFn = shoreDepthNode ? makeLavaShoreChillFn() : null
 
   /**
    * The surface's colour for one pattern: `metres` are its coordinates and `dir` the way it
@@ -886,35 +944,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     // match terrain/material.ts shoreGlow(h = 0) radiance to eliminate the razor-sharp polygon sawtooth
     // both day and night; then bridge across an organic noise-warped cooled basalt crust apron with
     // glowing thermal fissures into the open molten lava while keeping sub-lava undersides untouched.
-    if (shoreDepthNode) {
+    if (lavaShoreChillFn) {
       const sScale = max(shoreScaleArg, float(0.05)).toVar()
       const coolN = coolArg.div(sScale).toVar()
       If(faceDirection.greaterThan(0).and(coolN.lessThan(5.4)), () => {
-        const sBroad = noise(positionWorld.xz.mul(0.22).add(vec2(4.1, -6.3))).toVar()
-        const sFine = noise(positionWorld.xz.mul(0.78).add(vec2(-8.2, 3.7))).toVar()
-        const warpScale = hermite(coolN, 0.1, 1 / 1.0)
-        const dRagged = coolN.add(sBroad.sub(0.5).mul(1.32).add(sFine.sub(0.5).mul(0.58)).mul(warpScale))
-        const chillZone = invHermite(dRagged, LAVA_SHORE_CHILL.innerDepth, 1 / (LAVA_SHORE_CHILL.outerDepth - LAVA_SHORE_CHILL.innerDepth))
-        const contactLock = invHermite(coolN, LAVA_SHORE_CHILL.lockInner, 1 / (LAVA_SHORE_CHILL.lockOuter - LAVA_SHORE_CHILL.lockInner)).toVar()
-        const shoreCrust = max(chillZone, contactLock).toVar()
-        If(shoreCrust.greaterThan(0.001), () => {
-          const grain = sFine.mul(0.45).add(0.72)
-          const pulse = sin(clock.mul(0.9).add(positionWorld.x.mul(0.13)).add(positionWorld.z.mul(0.11))).mul(0.12).add(0.95).toVar()
-          const fissureMask = hermite(coolN, 0.22, 1 / 0.73).mul(shoreCrust).mul(float(1).sub(contactLock.mul(0.72))).toVar()
-          const crackEmber = vec3(0, 0, 0).toVar()
-          If(fissureMask.greaterThan(0.001), () => {
-            const cGap = noise(q.mul(2.4).add(vec2(7.1, -5.9))).sub(0.5).abs()
-            const cLine = invHermite(cGap, 0, 1 / 0.085).mul(fissureMask).toVar()
-            crackEmber.assign(mix(hotCol.mul(0.45), amberCol.mul(0.85), cLine).mul(cLine))
-          })
-          const crustBase = max(bankCrustCol, crustFloorCol.mul(0.42)).mul(grain).toVar()
-          const [ceR, ceG, ceB] = LAVA_SHORE_CHILL.contactEmber
-          const contactCol = crustBase.add(vec3(ceR, ceG, ceB).mul(pulse))
-          const crustShelf = crustBase.add(shoreEmberCol.mul(pulse).mul(sBroad.mul(0.35).add(0.55)))
-          const crustPatch = hermite(sBroad.mul(0.65).add(sFine.mul(0.35)), 0.28, 1 / 0.44).mul(float(1).sub(contactLock.mul(0.88)))
-          const shoreCol = mix(contactCol, crustShelf, crustPatch).add(crackEmber)
-          out.assign(mix(out, shoreCol, shoreCrust))
-        })
+        const pulse = sin(clock.mul(0.9).add(positionWorld.x.mul(0.13)).add(positionWorld.z.mul(0.11))).mul(0.12).add(0.95).toVar()
+        out.assign(lavaShoreChillFn(out, coolN, positionWorld.xz, pulse, pulse, q, float(1), hotCol, amberCol, bankCrustCol, crustFloorCol, shoreEmberCol) as unknown as Node<'vec3'>)
       })
     }
     return out
@@ -1126,24 +1161,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       })
       // Keep distant lava shorelines (>250 m) organically blended too so islands and far banks
       // never show a bright-orange polygon seam from hills or flight altitude (#685).
-      if (shoreDepthNode) {
+      if (lavaShoreChillFn) {
         If(ff.greaterThan(0.001).and(faceDirection.greaterThan(0)).and(depthHere.lessThan(5.4)), () => {
-          const fBroad = noise(positionWorld.xz.mul(0.22).add(vec2(4.1, -6.3))).toVar()
-          const fFine = noise(positionWorld.xz.mul(0.78).add(vec2(-8.2, 3.7))).toVar()
-          const fWarpScale = hermite(depthHere, 0.1, 1 / 1.0)
-          const fRagged = depthHere.add(fBroad.sub(0.5).mul(1.32).add(fFine.sub(0.5).mul(0.58)).mul(fWarpScale))
-          const fChill = invHermite(fRagged, LAVA_SHORE_CHILL.innerDepth, 1 / (LAVA_SHORE_CHILL.outerDepth - LAVA_SHORE_CHILL.innerDepth))
-          const fLock = invHermite(depthHere, LAVA_SHORE_CHILL.lockInner, 1 / (LAVA_SHORE_CHILL.lockOuter - LAVA_SHORE_CHILL.lockInner)).toVar()
-          const fCrust = max(fChill, fLock).toVar()
-          If(fCrust.greaterThan(0.001), () => {
-            const fGrain = fFine.mul(0.45).add(0.72)
-            const fBase = max(bankCrustCol, crustFloorCol.mul(0.42)).mul(fGrain).toVar()
-            const [ceR, ceG, ceB] = LAVA_SHORE_CHILL.contactEmber
-            const fContact = fBase.add(vec3(ceR, ceG, ceB).mul(0.95))
-            const fShelf = fBase.add(shoreEmberCol.mul(fBroad.mul(0.35).add(0.55)))
-            const fPatch = hermite(fBroad.mul(0.65).add(fFine.mul(0.35)), 0.28, 1 / 0.44).mul(float(1).sub(fLock.mul(0.88)))
-            far.assign(mix(far, mix(fContact, fShelf, fPatch), fCrust))
-          })
+          far.assign(lavaShoreChillFn(far, depthHere, positionWorld.xz, float(0.95), float(1), vec2(0, 0), float(0), hotCol, amberCol, bankCrustCol, crustFloorCol, shoreEmberCol) as unknown as Node<'vec3'>)
         })
       }
       const out = vec3(far).toVar()

@@ -2177,6 +2177,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /**
    * Kalraith regional obsidian province mask (`look === 0`, #690): exact periodic TSL mirror of
    * `kalraithObsidianZone(p.x, p.z, worldSize)` compiled ONLY when `biomeKalraith` is active.
+   * Hoisted to a vertex varying (`vKalraithObs`) because its 300-1000 m harmonic wavelength is
+   * slower than `terrainSlow`/`terrainMidSlow`, moving 8 sin/cos ops out of every Volcanic fragment.
    */
   const makeKalraithObsidian = () => Fn(() => {
     const k = uInvWorldSize.mul(Math.PI * 2)
@@ -2189,7 +2191,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       .add(cos(wu.mul(2).sub(wv).add(1.1)).mul(0.17))
       .add(sin(wu.add(wv.mul(2)).sub(0.6)).mul(0.12))
     return smoothstep(0.47, 0.67, raw)
-  })().toVar()
+  })().toVarying('vKalraithObs')
   let curKalraithObs: GroundNode = float(0)
 
   /**

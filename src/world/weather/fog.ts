@@ -290,10 +290,27 @@ export function leanAirTransmittance(
 }
 
 /**
+ * Pure CPU reference for short-range unlit FX haze using CPU-hoisted `fx.camFog`
+ * `(camDensity, camUniformDensity, oneMinusDamp)`. Matches `leanAirTransmittance` identically
+ * at `to.y === from.y` (camera altitude) while requiring only 1 `exp()` per fragment (#151).
+ */
+export function shortFxAirTransmittance(camFog: { x: number; y: number; z: number }, dist: number): number {
+  const u = dist * camFog.y
+  const tau = dist * camFog.x + u * u
+  const hazeFactor = 1 - Math.exp(-Math.min(tau, 14))
+  return 1 - hazeFactor * camFog.z
+}
+
+/**
  * Closed-form height-aware air transmittance for leanFog tiers ('fx', 'underwater', 'vehicle'):
  * matches heightFog's exponential height falloff (`meanExp`), planetary uniform-fog thinning,
- * and Balanced A foreground haze damp (`horizonTerrainUniform.w`) in ~1 KB WGSL with zero
- * fog-bank textures, zero aerial scattering, zero orbital terminator, and zero caustics (#681).
+ * and Balanced A foreground haze damp (`horizonTerrainUniform.w`) with zero fog-bank textures,
+ * zero aerial scattering, zero orbital terminator, and zero caustics (#681).
+ *
+ * Inline `Fn` (no separate layout wrapper) because every material evaluates it at most once;
+ * calling `meanExp` directly from `main()` also keeps top-level WGSL helper declaration order
+ * deterministic across the 1st and 2nd builds sharing one `Underwater` fogNode (so `lavaSea`
+ * and `lavaRiver` deduplicate into a single WebGPU pipeline, #151).
  */
 export const leanAirKeepFn = Fn(
   ([dist, y, camY, sea, density, invHeight, uniformDensity, planetary, ah, camU, damp]: [N, N, N, N, N, N, N, N, N, N, N]) => {
@@ -323,10 +340,6 @@ export const leanAirKeepFn = Fn(
     const horizonShare = veilGrazingNode(camY.sub(y), dist)
     const hazeKeep = float(1).sub(damp.mul(horizonShare))
     return float(1).sub(clamp(hazeFactor.mul(hazeKeep), float(0), float(1)))
-  },
-  {
-    dist: 'float', y: 'float', camY: 'float', sea: 'float', density: 'float', invHeight: 'float',
-    uniformDensity: 'float', planetary: 'float', ah: 'float', camU: 'vec4', damp: 'float', return: 'float',
   },
 )
 
@@ -588,6 +601,8 @@ export interface FxFogUniforms {
   camU: N
   ah: N
   planetary: N
+  /** Camera-altitude-adjusted haze (camDensity, camUniformDensity, oneMinusDamp) for short-range unlit FX (#151). */
+  camFog: N
 }
 
 export interface FogLayers {
@@ -796,6 +811,21 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const ah = live(1 / AERIAL_HEIGHT, () => 1 / aerialHeightNow())
   const aerialDensity = live(0, () => aerialDensityNow())
   const planetary = live(0, () => atmoLive.on)
+  // Camera-altitude-adjusted haze terms for short-range unlit FX/sprites/beams/particles:
+  // (density * exp(-above / height), uniformDensity * (planetary ? exp(-above / aerialHeight) : 1), 1 - lowHazeDamp).
+  const camFogVec = new THREE.Vector3(0, 0, 1)
+  const camFog = live(camFogVec, (frame?: { camera?: THREE.Camera | null; renderId?: number }) => {
+    const h = readHaze(frame)
+    const camY = frame?.camera ? frame.camera.matrixWorld.elements[13] : 0
+    const above = Math.max(camY - h.sea, -5)
+    const camDens = h.density > 1e-7 ? h.density * Math.exp(-above / h.height) : 0
+    const rawUni = Number((uniformDensity as { value?: number } | undefined)?.value ?? 0)
+    const camUni = rawUni > 1e-7
+      ? rawUni * (atmoLive.on > 0.5 ? Math.exp(-above / aerialHeightNow()) : 1)
+      : 0
+    const oneMinusDamp = 1 - HORIZON_BALANCED_A.terrainLowHazeDamp * horizonBlendWeight()
+    return camFogVec.set(camDens, camUni, oneMinusDamp)
+  })
   // The fog banks' own optical depth, kept apart so a surface can treat the two layers apart.
   let tauBank: N = float(0)
   let evalBankDepth: ((len: N) => N) | null = null
@@ -1291,6 +1321,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       camU,
       ah,
       planetary,
+      camFog,
     },
   }
 }
