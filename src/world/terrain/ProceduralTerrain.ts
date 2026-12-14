@@ -342,6 +342,7 @@ export class ProceduralTerrain implements Terrain {
       game.camera,
       () => (game as { coveredIdle?: boolean }).coveredIdle === true,
       game.world,
+      true,
     ), 'Lava and sea')
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     // The boot world is built in one synchronous pass with no yields; build its inland water level map
