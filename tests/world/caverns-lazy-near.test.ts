@@ -218,4 +218,59 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       physics.free()
     }
   })
+
+  it('materializes cavern trimesh when a remote bot or vehicle approaches while player stays far away', async () => {
+    const { RAPIER } = await import('../../src/core/physics')
+    applyPlanet('volcanic', 4, { nameSeed: 1 })
+    params.set(terrainCaves.def.id, 1)
+    const data = generateTerrain(4, currentTerrainSettings()); sealSeam(data)
+    const ground = new HeightSampler(data)
+    const c = data.caverns![0]
+    expect(c).toBeDefined()
+
+    const scene = new THREE.Scene()
+    const physics = createWorld(9.81)
+    const look = createTerrainMaterial()
+    const rock = createCaveRock(look)
+    const cam = new THREE.PerspectiveCamera()
+    const spawnX = c.centreX + 700
+    const spawnZ = c.centreZ - 500
+    cam.position.set(spawnX, c.y + 20, spawnZ)
+
+    try {
+      const caverns = new Caverns(scene, physics, ground, cam, look, rock)
+      const mover = physics.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(spawnX + 10, c.y + 5, spawnZ))
+      caverns.syncColliders(spawnX, spawnZ, [mover])
+      expect(caverns.stats.near).toBe(0)
+      expect(physics.colliders.len()).toBe(0)
+
+      // Move remote bot onto the hillside approaching the carved cavern (> 600 m from stationary player).
+      const wrappedX = c.centreX + data.size
+      const wrappedZ = c.centreZ
+      mover.setTranslation({ x: wrappedX + 80, y: c.y + 5, z: wrappedZ }, true)
+      for (let tick = 0; tick < 16; tick++) {
+        caverns.syncColliders(spawnX, spawnZ, [mover])
+      }
+      expect(caverns.stats.near).toBeGreaterThan(0)
+      expect(caverns.stats.collider).toBeGreaterThan(0)
+      expect(physics.colliders.len()).toBe(1)
+
+      let colX = NaN
+      let colZ = NaN
+      physics.forEachCollider((col) => {
+        const t = col.translation()
+        colX = t.x
+        colZ = t.z
+      })
+      expect(colX).toBeCloseTo(wrappedX, 3)
+      expect(colZ).toBeCloseTo(wrappedZ, 3)
+
+      caverns.dispose()
+      expect(physics.colliders.len()).toBe(0)
+    } finally {
+      rock.dispose()
+      look.dispose()
+      physics.free()
+    }
+  })
 })

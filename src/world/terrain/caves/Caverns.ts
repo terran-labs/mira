@@ -42,6 +42,10 @@ import { freezeMatrix } from '../../staticMatrix'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
 const LOD_DISTANCE = 240
+/** Materialize near mesh + trimesh when any bot or remote vehicle is within clearRadius + this distance (m). */
+const MOVER_BUILD_MARGIN = 160
+/** Ticks between mover checks while the player is stationary and an unbuilt cavern remains. */
+const MOVER_POLL_TICKS = 15
 const _colPos = { x: 0, y: 0, z: 0 }
 
 interface CavernLevel {
@@ -246,12 +250,16 @@ export class Caverns implements System {
     this.sunCursor = 0
     this.lastSyncX = NaN
     this.lastSyncZ = NaN
+    this.moverSyncTick = 0
+    this.lastMoverCount = 0
     markStaticCurveTree(this.group)
     this.place()
   }
 
   private lastSyncX = NaN
   private lastSyncZ = NaN
+  private moverSyncTick = 0
+  private lastMoverCount = 0
   private placedCamX = NaN
   private placedCamY = NaN
   private placedCamZ = NaN
@@ -261,13 +269,34 @@ export class Caverns implements System {
   private placedEyeMargin = NaN
   private placedSeaAngle = NaN
   private placedDrawDist = NaN
-  /** Shift each collider to the tile image nearest the player (`keepSeam()`). */
-  syncColliders(px: number, pz: number): void {
+  /** Shift each collider to the tile image nearest the player (`keepSeam()`), materializing lazy caverns for approaching players or movers. */
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     if (!this.entries.length) return
     const sdx = px - this.lastSyncX, sdz = pz - this.lastSyncZ
-    if (sdx * sdx + sdz * sdz < 36) return
-    this.lastSyncX = px
-    this.lastSyncZ = pz
+    const moved = !(sdx * sdx + sdz * sdz < 36)
+    const moverCount = movers?.length ?? 0
+    let hasUnbuilt = false
+    for (let i = 0; i < this.entries.length; i++) {
+      if (this.entries[i].near === null) { hasUnbuilt = true; break }
+    }
+    if (!moved) {
+      if (!hasUnbuilt || moverCount === 0) {
+        this.lastMoverCount = moverCount
+        return
+      }
+      if (moverCount === this.lastMoverCount) {
+        if (++this.moverSyncTick < MOVER_POLL_TICKS) return
+        this.moverSyncTick = 0
+      } else {
+        this.lastMoverCount = moverCount
+        this.moverSyncTick = 0
+      }
+    } else {
+      this.lastSyncX = px
+      this.lastSyncZ = pz
+      this.moverSyncTick = 0
+      this.lastMoverCount = moverCount
+    }
     const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     for (let i = 0; i < this.entries.length; i++) {
       const entry = this.entries[i]
@@ -282,11 +311,32 @@ export class Caverns implements System {
           this.placedCamX = NaN
           continue
         }
+        if (movers && moverCount > 0) {
+          const moverR = c.clearRadius + MOVER_BUILD_MARGIN
+          const moverRSq = moverR * moverR
+          let triggered = false
+          for (let j = 0; j < moverCount; j++) {
+            const body = movers[j]
+            if (!body.isValid()) continue
+            const t = body.translation()
+            const mRelX = c.centreX - t.x, mRelZ = c.centreZ - t.z
+            const mwx = mRelX >= -half && mRelX < half ? c.centreX : c.centreX - size * Math.floor(mRelX * invSize + 0.5)
+            const mwz = mRelZ >= -half && mRelZ < half ? c.centreZ : c.centreZ - size * Math.floor(mRelZ * invSize + 0.5)
+            const mdx = mwx - t.x, mdz = mwz - t.z
+            if (mdx * mdx + mdz * mdz <= moverRSq) {
+              this.ensureNear(entry, mwx, mwz)
+              this.placedCamX = NaN
+              triggered = true
+              break
+            }
+          }
+          if (triggered) continue
+        }
         entry.colX = wx
         entry.colZ = wz
         continue
       }
-      if (wx === entry.colX && wz === entry.colZ) continue
+      if (!moved || (wx === entry.colX && wz === entry.colZ)) continue
       entry.colX = wx
       entry.colZ = wz
       if (entry.collider && entry.collider.isValid()) {
