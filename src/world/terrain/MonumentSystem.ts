@@ -465,10 +465,15 @@ const MONUMENT_SYNC_STEP = 6
 const MONUMENT_MOVER_ACTIVATE_R = 120
 const MONUMENT_MOVER_PRUNE_R = 160
 const MONUMENT_MOVER_POLL_TICKS = 15
+/** Secondary architectures beyond this toroidal distance from spawn are built lazily when streamColliders is on (#151). */
+const MONUMENT_ARCH_EAGER_R = 500
+/** Max camera distance (beyond arch radius + 16 m) at which place() materializes a deferred secondary arch (#151). */
+const MONUMENT_ARCH_VISUAL_BUILD_R = 440
 
 interface ArchEntry {
   placement: ArchitecturePlacement
-  mesh: THREE.Mesh
+  /** Built solid mesh, or null while deferred in streaming boot mode (#151). */
+  mesh: THREE.Mesh | null
   /** Its draped paving, bent with the ground rather than with the structure (#484). */
   paving: THREE.Mesh | null
   height: number
@@ -549,6 +554,8 @@ export class Monument implements System {
   private mainYaw = 0
   private colliders: PlacedCollider[] = []
   private archEntries: ArchEntry[] = []
+  private unbuiltArchCount = 0
+  private hasSynced = false
   private archEnabled: boolean = Boolean(worldArchitecture.value)
   private colTileX = NaN
   private colTileZ = NaN
@@ -806,6 +813,11 @@ export class Monument implements System {
     return mesh
   }
 
+  /** Total secondary architecture sites tracked in the current world. */
+  get archSiteCount(): number { return this.archEntries.length }
+  /** Number of secondary architecture sites whose geometry is currently built. */
+  get builtArchCount(): number { return this.archEntries.length - this.unbuiltArchCount }
+
   private clear(): void {
     if (this.solidMesh) {
       this.mainGroup.remove(this.solidMesh)
@@ -833,9 +845,11 @@ export class Monument implements System {
     this.mainColliderSpecs = []
     this.mainYaw = 0
     for (const entry of this.archEntries) {
-      this.archGroup.remove(entry.mesh)
-      entry.mesh.geometry.dispose()
-      retire(entry.mesh)
+      if (entry.mesh) {
+        this.archGroup.remove(entry.mesh)
+        entry.mesh.geometry.dispose()
+        retire(entry.mesh)
+      }
       if (entry.paving) {
         this.archGroup.remove(entry.paving)
         entry.paving.geometry.dispose()
@@ -846,6 +860,8 @@ export class Monument implements System {
       }
     }
     this.archEntries = []
+    this.unbuiltArchCount = 0
+    this.hasSynced = false
     this.colTileX = NaN
     this.colTileZ = NaN
     this.syncX = Infinity
@@ -857,6 +873,75 @@ export class Monument implements System {
     clearSanctuary()
     landmarkResonance.swell = 0
     this.lastPlaceX = NaN
+  }
+
+  private createDeferredArchEntry(a: ArchitecturePlacement): ArchEntry {
+    const yaw = Math.atan2(a.dirX, a.dirZ)
+    const shD = 1040 + a.radius + 16
+    this.unbuiltArchCount++
+    return {
+      placement: a,
+      mesh: null,
+      paving: null,
+      height: 24 * a.scale,
+      specs: [],
+      yaw,
+      colliders: [],
+      colTileX: NaN,
+      colTileZ: NaN,
+      topAngle: 0,
+      topAngleInvR: -1,
+      horizBase: 0,
+      shDSq: shD * shD,
+    }
+  }
+
+  private ensureArchBuilt(entry: ArchEntry, wx: number, wz: number, markCurve = true): void {
+    if (entry.mesh !== null) return
+    const a = entry.placement
+    const yaw = entry.yaw
+    const sinY = Math.sin(yaw)
+    const cosY = Math.cos(yaw)
+    const shape = buildArchitectureShape(a, (lx, lz) => {
+      const x = lx * a.scale, z = lz * a.scale
+      return (this.sampler.heightAt(a.x + x * cosY + z * sinY, a.z - x * sinY + z * cosY) - a.y) / a.scale
+    })
+    const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, a), this.solidMaterial)
+    mesh.userData.archSolid = this.archSolidState
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.name = `monument-architecture-${a.kind}`
+    mesh.rotation.y = yaw
+    mesh.position.set(wx, a.y, wz)
+    freezeMatrix(mesh)
+    this.archGroup.add(mesh)
+    // The long launch deck must bend along the driving surface. A single rigid pivot
+    // projects the lip above a tyre that is supported at the same flat-world position.
+    if (a.kind !== 'launch-ramp') mesh.userData.rigidCurveRoot = true
+    let paving: THREE.Mesh | null = null
+    if (shape.paving) {
+      paving = this.buildPaving(shape.paving, a, yaw, `monument-architecture-${a.kind}-paving`)
+      paving.position.set(wx, a.y, wz)
+      freezeMatrix(paving)
+      this.archGroup.add(paving)
+    }
+    entry.mesh = mesh
+    entry.paving = paving
+    entry.height = shape.height
+    entry.topAngleInvR = -1
+    entry.specs = [...shape.colliders, ...shape.fitted]
+    if (!this.streamColliders) {
+      for (const spec of entry.specs) {
+        entry.colliders.push(this.buildCollider(spec, a, yaw, this.archEnabled))
+      }
+      entry.colTileX = a.x
+      entry.colTileZ = a.z
+    }
+    this.unbuiltArchCount--
+    if (markCurve) {
+      markStaticCurveTree(this.group)
+      this.lastPlaceX = NaN
+    }
   }
 
   rebuild(): void {
@@ -977,52 +1062,36 @@ export class Monument implements System {
     }
 
     // Secondary procedural monolith architecture (angular launch ramps, spines, overlooks, arcades).
-    for (const a of archs) {
-      const yaw = Math.atan2(a.dirX, a.dirZ)
-      const sinY = Math.sin(yaw)
-      const cosY = Math.cos(yaw)
-      const shape = buildArchitectureShape(a, (lx, lz) => {
-        const x = lx * a.scale, z = lz * a.scale
-        return (this.sampler.heightAt(a.x + x * cosY + z * sinY, a.z - x * sinY + z * cosY) - a.y) / a.scale
-      })
-      const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, a), this.solidMaterial)
-      mesh.userData.archSolid = this.archSolidState
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      mesh.name = `monument-architecture-${a.kind}`
-      mesh.rotation.y = yaw
-      mesh.position.set(a.x, a.y, a.z)
-      freezeMatrix(mesh)
-      this.archGroup.add(mesh)
-      // The long launch deck must bend along the driving surface. A single rigid pivot
-      // projects the lip above a tyre that is supported at the same flat-world position.
-      if (a.kind !== 'launch-ramp') mesh.userData.rigidCurveRoot = true
-      let paving: THREE.Mesh | null = null
-      if (shape.paving) {
-        paving = this.buildPaving(shape.paving, a, yaw, `monument-architecture-${a.kind}-paving`)
-        paving.position.set(a.x, a.y, a.z)
-        freezeMatrix(paving)
-        this.archGroup.add(paving)
+    // When collider streaming is on, keep secondary sites within ~500 m of spawn eager (and at
+    // least the single nearest arch if there is no main monument, so precompileMeshes() still
+    // warms solidMaterial) and defer distant architectures until approach (#151).
+    if (archs.length > 0) {
+      const spawn = this.sampler.data.layout.spawns?.[0]
+      const refX = spawn ? spawn.x : 0
+      const refZ = spawn ? spawn.z : 0
+      const size = this.sampler.data.size, halfSize = size * 0.5, invSize = 1 / size
+      const eagerSq = MONUMENT_ARCH_EAGER_R * MONUMENT_ARCH_EAGER_R
+      let nearestIdx = 0
+      let bestDistSq = Infinity
+      const distSqs = this.streamColliders ? new Float64Array(archs.length) : null
+      if (distSqs) {
+        for (let i = 0; i < archs.length; i++) {
+          const a = archs[i]
+          const dx = a.x - refX, dz = a.z - refZ
+          const wx = dx > halfSize || dx < -halfSize ? dx - size * Math.round(dx * invSize) : dx
+          const wz = dz > halfSize || dz < -halfSize ? dz - size * Math.round(dz * invSize) : dz
+          const d2 = wx * wx + wz * wz
+          distSqs[i] = d2
+          if (d2 < bestDistSq) { bestDistSq = d2; nearestIdx = i }
+        }
       }
-
-      const specs = [...shape.colliders, ...shape.fitted]
-      const colliders = this.streamColliders ? [] : specs.map(spec => this.buildCollider(spec, a, yaw, this.archEnabled))
-      const shD = 1040 + a.radius + 16
-      this.archEntries.push({
-        placement: a,
-        mesh,
-        paving,
-        height: shape.height,
-        specs,
-        yaw,
-        colliders,
-        colTileX: this.streamColliders ? NaN : a.x,
-        colTileZ: this.streamColliders ? NaN : a.z,
-        topAngle: 0,
-        topAngleInvR: -1,
-        horizBase: 0,
-        shDSq: shD * shD,
-      })
+      for (let i = 0; i < archs.length; i++) {
+        const a = archs[i]
+        const entry = this.createDeferredArchEntry(a)
+        this.archEntries.push(entry)
+        const buildNow = !this.streamColliders || distSqs![i] <= eagerSq || (!m && i === nearestIdx)
+        if (buildNow) this.ensureArchBuilt(entry, a.x, a.z, false)
+      }
     }
 
     markStaticCurveTree(this.group)
@@ -1192,6 +1261,7 @@ export class Monument implements System {
   /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     this.syncArchEnabled()
+    this.hasSynced = true
     const moved = !(Math.abs(px - this.syncX) < MONUMENT_SYNC_STEP && Math.abs(pz - this.syncZ) < MONUMENT_SYNC_STEP)
     if (!this.streamColliders) {
       if (!moved) return
@@ -1277,6 +1347,33 @@ export class Monument implements System {
     }
     for (let i = 0; i < this.archEntries.length; i++) {
       const entry = this.archEntries[i]
+      if (entry.mesh === null && this.archEnabled) {
+        const a = entry.placement
+        const dsx = a.x - px, dsz = a.z - pz
+        const wx = dsx > halfSize || dsx < -halfSize ? a.x - size * Math.round(dsx * invSize) : a.x
+        const wz = dsz > halfSize || dsz < -halfSize ? a.z - size * Math.round(dsz * invSize) : a.z
+        const pdx = wx - px, pdz = wz - pz
+        const actR = MONUMENT_ACTIVATE_R + a.radius
+        if (pdx * pdx + pdz * pdz <= actR * actR) {
+          this.ensureArchBuilt(entry, wx, wz)
+        } else if (activeMovers > 0) {
+          const mActR = MONUMENT_MOVER_ACTIVATE_R + a.radius
+          const mActSq = mActR * mActR
+          const coords = this.moverCoords
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = coords[j * 2], mz = coords[j * 2 + 1]
+            const dmx = a.x - mx, dmz = a.z - mz
+            const mwx = dmx > halfSize || dmx < -halfSize ? a.x - size * Math.round(dmx * invSize) : a.x
+            const mwz = dmz > halfSize || dmz < -halfSize ? a.z - size * Math.round(dmz * invSize) : a.z
+            const mdx = mwx - mx, mdz = mwz - mz
+            if (mdx * mdx + mdz * mdz <= mActSq) {
+              this.ensureArchBuilt(entry, mwx, mwz)
+              break
+            }
+          }
+        }
+      }
+      if (entry.mesh === null) continue
       const res = this.syncStreamSite(
         entry.placement, entry.specs, entry.yaw, entry.colliders,
         entry.colTileX, entry.colTileZ, this.archEnabled,
@@ -1367,17 +1464,13 @@ export class Monument implements System {
     }
     if (this.archEnabled) {
       const entries = this.archEntries
+      let builtThisFrame = false
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i]
         const a = entry.placement
         const dax = a.x - camX, daz = a.z - camZ
         const wx = dax > halfSize || dax < -halfSize ? a.x - size * Math.round(dax * invSize) : a.x
         const wz = daz > halfSize || daz < -halfSize ? a.z - size * Math.round(daz * invSize) : a.z
-        if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== a.y) {
-          entry.mesh.position.set(wx, a.y, wz)
-          entry.mesh.updateMatrix()
-          if (entry.paving) { entry.paving.position.copy(entry.mesh.position); entry.paving.updateMatrix() }
-        }
         const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
         const maxD = drawDist + a.radius + 16
         let visible = distSq <= maxD * maxD
@@ -1397,16 +1490,44 @@ export class Monument implements System {
           const hdx = wx - hsX, hdz = wz - hsZ
           if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
         }
-        entry.mesh.visible = visible
+        if (entry.mesh === null) {
+          if (visible && this.hasSynced) {
+            const buildD = Math.min(drawDist, MONUMENT_ARCH_VISUAL_BUILD_R) + a.radius + 16
+            if (distSq <= buildD * buildD) {
+              if (!builtThisFrame) {
+                this.ensureArchBuilt(entry, wx, wz)
+                builtThisFrame = true
+              } else {
+                // Amortize deferred visual builds to at most 1 per frame; re-check next frame.
+                this.lastPlaceX = NaN
+                continue
+              }
+            } else {
+              continue
+            }
+          } else {
+            continue
+          }
+        }
+        const mesh = entry.mesh!
+        if (mesh.position.x !== wx || mesh.position.z !== wz || mesh.position.y !== a.y) {
+          mesh.position.set(wx, a.y, wz)
+          mesh.updateMatrix()
+          if (entry.paving) { entry.paving.position.copy(mesh.position); entry.paving.updateMatrix() }
+        }
+        mesh.visible = visible
         if (entry.paving) entry.paving.visible = visible
-        entry.mesh.castShadow = distSq <= entry.shDSq
+        mesh.castShadow = distSq <= entry.shDSq
       }
     }
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.solidMesh) yield this.solidMesh
-    else if (this.archEntries.length > 0) yield this.archEntries[0].mesh
+    else {
+      const built = this.archEntries.find(e => e.mesh !== null)?.mesh
+      if (built) yield built
+    }
     // Same material on its own object: prepared with the stone, never first built in view.
     const paving = this.pavingMesh ?? this.archEntries.find(e => e.paving)?.paving
     if (paving) yield paving
