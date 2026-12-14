@@ -81,10 +81,12 @@ describe('the setting', () => {
     }
   })
 
-  it('on, grassed worlds keep their ground: the prototype is for bare rock and sand', () => {
-    const off = world('alpine', 1, 0).data, on = world('alpine', 1, 1).data
-    expect(on.caverns).toEqual([])
-    expect(terrainChecksum(on)).toBe(terrainChecksum(off))
+  it('on, airless flat Moon keeps its ground while Alpine gains multi-biome caverns (#662)', () => {
+    const moonOff = world('moon', 1, 0).data, moonOn = world('moon', 1, 1).data
+    expect(moonOn.caverns).toEqual([])
+    expect(terrainChecksum(moonOn)).toBe(terrainChecksum(moonOff))
+    const alpineOn = world('alpine', 1, 1).data
+    expect(alpineOn.caverns!.length).toBeGreaterThanOrEqual(2)
   })
 })
 

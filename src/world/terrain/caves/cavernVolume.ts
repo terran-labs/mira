@@ -20,6 +20,7 @@
  */
 import type { TerrainData } from '../generate'
 import { ROAD_DIST_CAP } from '../generate'
+import { AO_LEAST, CAVITY_FULL_SLOPE, CAVITY_RADII } from '../cavity'
 import { smoothstep } from '../noise'
 import {
   CAVERN_REACH, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
@@ -32,6 +33,8 @@ export interface CavernGroundMesh {
   normals: Float32Array
   volcanic: Float32Array
   road: Float32Array
+  /** Pre-carve baked terrain cavity AO (#428, AO_LEAST..1) so cavern-ground matches surrounding clipmap cliffs (#662). */
+  ao: Float32Array
   indices: Uint32Array
 }
 
@@ -43,6 +46,8 @@ export interface CavernRockMesh {
   skin: Float32Array
   /** Light let in: 1 in the open, falling with depth past the portal. */
   occlusion: Float32Array
+  /** Pre-carve baked terrain cavity AO (#428, AO_LEAST..1) for seamless exterior collar join (#662). */
+  ao: Float32Array
   /**
    * Sunlight bounced in through the mouth (#602), 0 to 1: 0 in front of the portal and on the hill's
    * skin (the open ground, which the sun reaches directly), full from a couple of metres past the
@@ -75,12 +80,84 @@ const BREACH_REACH = 7
 /** Meshed skin under a grid cell of the same surface sits this far below it, out of its way. */
 const UNDERLAP = 0.08
 
+/**
+ * Exact local `#428` cavity AO (`cavity.ts`) over a cavern's uncarved hill patch using a 2D prefix
+ * sum on a padded pre-carve height window (`g.heights` inside the patch, toroidally wrapped
+ * `data.heights` outside). Runs in < 0.1 ms per cavern with zero extra textures or pipelines (#662).
+ */
+function bakePatchCavityAo(data: TerrainData, g: CavernPlacement['ground']): Float32Array {
+  const gNx = g.nx, gNz = g.nz
+  const ao = new Float32Array(gNx * gNz)
+  const row = data.resolution, n = row - 1
+  const maxR = (n - 1) >> 1
+  const pad = Math.min(12, maxR)
+  if (pad < 1 || gNx <= 0 || gNz <= 0) return ao.fill(1)
+  const w = gNx + pad * 2, h = gNz + pad * 2
+  const stride = w + 1
+  const sum = new Float64Array((h + 1) * stride)
+  for (let pz = 0; pz < h; pz++) {
+    const lz = pz - pad
+    const inZ = lz >= 0 && lz < gNz
+    const gz = (((g.iz0 + lz) % n) + n) % n
+    const dataRow = gz * row
+    const gRow = lz * gNx
+    const sumRow = (pz + 1) * stride
+    const prevRow = pz * stride
+    let run = 0
+    for (let px = 0; px < w; px++) {
+      const lx = px - pad
+      let v: number
+      if (inZ && lx >= 0 && lx < gNx) {
+        v = g.heights[gRow + lx]
+      } else {
+        const gx = (((g.ix0 + lx) % n) + n) % n
+        v = data.heights[dataRow + gx]
+      }
+      run += Number.isFinite(v) ? v : 0
+      sum[sumRow + px + 1] = sum[prevRow + px + 1] + run
+    }
+  }
+  const occluded = new Float32Array(gNx * gNz)
+  for (const [r, share] of CAVITY_RADII) {
+    const radius = Math.min(r, pad)
+    if (radius < 1) continue
+    const span = 2 * radius + 1
+    const invArea = 1 / (span * span)
+    const perSlope = 1 / (radius * data.cell)
+    const invFull = 1 / CAVITY_FULL_SLOPE
+    for (let iz = 0; iz < gNz; iz++) {
+      const pz = iz + pad
+      const r1 = (pz - radius) * stride
+      const r2 = (pz + radius + 1) * stride
+      const gRow = iz * gNx
+      for (let ix = 0; ix < gNx; ix++) {
+        const px = ix + pad
+        const c1 = px - radius
+        const c2 = px + radius + 1
+        const mean = (sum[r2 + c2] - sum[r1 + c2] - sum[r2 + c1] + sum[r1 + c1]) * invArea
+        const idx = gRow + ix
+        const hv = g.heights[idx]
+        const slope = (mean - (Number.isFinite(hv) ? hv : 0)) * perSlope
+        const t = slope * invFull
+        occluded[idx] += share * (t <= 0 ? 0 : t >= 1 ? 1 : t)
+      }
+    }
+  }
+  for (let i = 0; i < occluded.length; i++) {
+    const o = occluded[i] > 1 ? 1 : occluded[i]
+    ao[i] = 1 - (1 - AO_LEAST) * o * o * (3 - 2 * o)
+  }
+  return ao
+}
+
 export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel = 1): CavernVolume {
   const start = performance.now()
   const cell = data.cell, half = data.size / 2
   const g = c.ground
   const local = { s: 0, t: 0 }, world = { x: 0, z: 0 }
   const heightBefore = (x: number, z: number) => samplePatch(g, g.heights, cell, half, x, z, true)
+  const patchAo = bakePatchCavityAo(data, g)
+  const aoBefore = (x: number, z: number) => samplePatch(g, patchAo, cell, half, x, z, false)
 
   // --- The terrain's own vertex normals for the uncarved ground, as mesh.ts computes them ----
   const gNx = g.nx, gNz = g.nz
@@ -131,11 +208,11 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
   const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
   const y0 = minFloorY - 2.5
+  const maxCavityH = Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0)
   // Extra vertical headroom on through-tunnels ensures steep mountain cliff cells straddling
   // either valley portal mouth sit cleanly inside the meshed volume (no hanging grid triangles).
   const headroom = c.through ? VOLUME_HEADROOM + 10 : VOLUME_HEADROOM
-  const yTop = maxFloorY + Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0) + headroom
-  const nx = Math.ceil((s1 - s0) / voxel) + 1, ny = Math.ceil((yTop - y0) / voxel) + 1, nz = Math.ceil((t1 - t0) / voxel) + 1
+  const baseYTop = maxFloorY + maxCavityH + headroom
   /** How far the meshed skin is sunk at (s, t): only near the box's sides, to dive under what covers it. */
   const boxSink = (s: number, t: number) => {
     const edge = Math.min(s - s0, s1 - s, t - t0, t1 - t)
@@ -161,10 +238,35 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     }
   }
   const cellsX = gNx - 1, cellsZ = gNz - 1
+  const sMinIn = s0 + 3, sMaxIn = s1 - 3, tMinIn = t0 + 3, tMaxIn = t1 - 3
+  let yTop = baseYTop
+  if (c.through) {
+    // On sheer glacier/mountain cliffs, a single 4 m cell straddling the portal lip can jump
+    // 40+ m vertically; ensure yTop clears the upper corner of any cell dipping into the mouth.
+    const portalBandY = maxFloorY + maxCavityH + 8
+    const maxYTop = baseYTop + 44
+    for (let iz = 1; iz < cellsZ - 1; iz++) {
+      for (let ix = 1; ix < cellsX - 1; ix++) {
+        const a = iz * gNx + ix, b = a + 1, c0 = a + gNx, d0 = c0 + 1
+        if (Math.min(pv[a], pv[b], pv[c0], pv[d0]) >= BREACH_REACH) continue
+        if (
+          ps[a] < sMinIn || ps[a] > sMaxIn || pt[a] < tMinIn || pt[a] > tMaxIn ||
+          ps[b] < sMinIn || ps[b] > sMaxIn || pt[b] < tMinIn || pt[b] > tMaxIn ||
+          ps[c0] < sMinIn || ps[c0] > sMaxIn || pt[c0] < tMinIn || pt[c0] > tMaxIn ||
+          ps[d0] < sMinIn || ps[d0] > sMaxIn || pt[d0] < tMinIn || pt[d0] > tMaxIn
+        ) continue
+        const lo = Math.min(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0])
+        if (lo >= portalBandY) continue
+        const hi = Math.max(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0]) + 2
+        if (hi > yTop) yTop = hi < maxYTop ? hi : maxYTop
+      }
+    }
+  }
+  const nx = Math.ceil((s1 - s0) / voxel) + 1, ny = Math.ceil((yTop - y0) / voxel) + 1, nz = Math.ceil((t1 - t0) / voxel) + 1
   /** 1 where a grid cell of the hill's surface is drawn. */
   const covered = new Uint8Array(cellsX * cellsZ)
   const limit = CAVERN_REACH - 2
-  const sMinIn = s0 + 3, sMaxIn = s1 - 3, tMinIn = t0 + 3, tMaxIn = t1 - 3, yTopLim = yTop - 1
+  const yTopLim = yTop - 1
   for (let iz = 1; iz < cellsZ - 1; iz++) {
     for (let ix = 1; ix < cellsX - 1; ix++) {
       const a = iz * gNx + ix, b = a + 1, c0 = a + gNx, d0 = c0 + 1
@@ -216,7 +318,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   // --- Vertices of the meshed volume ---------------------------------------------------------
   const count = net.positions.length / 3
   const vPos = new Float32Array(count * 3), vNor = new Float32Array(count * 3)
-  const vVol = new Float32Array(count), vSkin = new Float32Array(count), vOcc = new Float32Array(count), vFill = new Float32Array(count), vMouth = new Float32Array(count)
+  const vVol = new Float32Array(count), vSkin = new Float32Array(count), vOcc = new Float32Array(count), vAo = new Float32Array(count), vFill = new Float32Array(count), vMouth = new Float32Array(count)
   /** 1 for a vertex nobody can see or touch: the cavity's bottom under the driven floor, or skin under the grid. */
   const under = new Uint8Array(count)
   /** 1 for a vertex of the rock's floor inside: drawn, but not collided with (the heightfield is the floor). */
@@ -236,9 +338,9 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
       : s - c.portal
     let skin = hillSkin
     let onFloor = false, underFloor = false
+    const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
+    const floorY = floorAt(c, sc)
     if (hillSkin < 0.5) {
-      const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
-      const floorY = floorAt(c, sc)
       const nearFloor = y < floorY + 0.3 && y > floorY - 0.3
       const belowFloor = y < floorY - 0.45
       if (nearFloor || belowFloor) {
@@ -251,6 +353,10 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
           underFloor = true
         }
       }
+    } else if (c.through && distIn < 0 && y < floorY - 0.45 && planDistance(c, s, t) < 2.0) {
+      // Outside a steep through-tunnel portal, drop the sunk openGroundSink vertical skirt below the floor
+      // so vehicles driving off a convex valley lip never clip a buried skin triangle (#662).
+      underFloor = true
     }
     fieldGradient(field, nx, ny, nz, gx, gy, gz, grad)
     // Out of the rock, turned from the cavern's frame into the world's.
@@ -281,6 +387,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
     vVol[v] = samplePatch(g, g.volcanic, cell, half, world.x, world.z, false)
     vSkin[v] = skin
+    vAo[v] = aoBefore(world.x, world.z)
     const depth = smoothstep(-3, 16, distIn)
     vOcc[v] = onFloor ? 1 - 0.62 * depth : 1 - 0.62 * depth * (1 - skin)
     // The bounce off the sunlit ground in front of each open mouth is strongest at the threshold, so it
@@ -311,7 +418,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
 
   // --- The grid part of the hill's surface ---------------------------------------------------
   const gridIndex = new Int32Array(patchCount).fill(-1)
-  const gPos: number[] = [], gNor: number[] = [], gVol: number[] = [], gIdx: number[] = []
+  const gPos: number[] = [], gNor: number[] = [], gVol: number[] = [], gAo: number[] = [], gIdx: number[] = []
   const gridVertex = (ix: number, iz: number): number => {
     const i = iz * gNx + ix
     if (gridIndex[i] >= 0) return gridIndex[i]
@@ -322,6 +429,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     gPos.push(x - c.centreX, g.heights[i] - sink, z - c.centreZ)
     gNor.push(groundNormals[i3], groundNormals[i3 + 1], groundNormals[i3 + 2])
     gVol.push(g.volcanic[i])
+    gAo.push(patchAo[i])
     return (gridIndex[i] = gPos.length / 3 - 1)
   }
   for (let iz = 0; iz < cellsZ; iz++) {
@@ -361,9 +469,10 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const ground: CavernGroundMesh = {
     positions: new Float32Array(groundCount * 3), normals: new Float32Array(groundCount * 3),
     volcanic: new Float32Array(groundCount), road: new Float32Array(groundCount).fill(ROAD_DIST_CAP),
+    ao: new Float32Array(groundCount),
     indices: new Uint32Array(gIdx.length + skinPart.indices.length),
   }
-  ground.positions.set(gPos); ground.normals.set(gNor); ground.volcanic.set(gVol)
+  ground.positions.set(gPos); ground.normals.set(gNor); ground.volcanic.set(gVol); ground.ao.set(gAo)
   ground.indices.set(gIdx)
   for (let i = 0; i < skinPart.orderLen; i++) {
     const v = skinPart.order[i], v3 = v * 3, o = gridCount + i, o3 = o * 3
@@ -374,6 +483,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     ground.normals[o3 + 1] = vNor[v3 + 1]
     ground.normals[o3 + 2] = vNor[v3 + 2]
     ground.volcanic[o] = vVol[v]
+    ground.ao[o] = vAo[v]
   }
   for (let i = 0; i < skinPart.indices.length; i++) ground.indices[gIdx.length + i] = skinPart.indices[i] + gridCount
 
@@ -381,7 +491,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const rock: CavernRockMesh = {
     positions: new Float32Array(rockCount * 3), normals: new Float32Array(rockCount * 3),
     volcanic: new Float32Array(rockCount), skin: new Float32Array(rockCount), occlusion: new Float32Array(rockCount),
-    fill: new Float32Array(rockCount), mouth: new Float32Array(rockCount), indices: rockPart.indices,
+    ao: new Float32Array(rockCount), fill: new Float32Array(rockCount), mouth: new Float32Array(rockCount), indices: rockPart.indices,
   }
   for (let i = 0; i < rockCount; i++) {
     const v = rockPart.order[i], v3 = v * 3, i3 = i * 3
@@ -391,7 +501,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     rock.normals[i3] = vNor[v3]
     rock.normals[i3 + 1] = vNor[v3 + 1]
     rock.normals[i3 + 2] = vNor[v3 + 2]
-    rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.fill[i] = vFill[v]; rock.mouth[i] = vMouth[v]
+    rock.volcanic[i] = vVol[v]; rock.skin[i] = vSkin[v]; rock.occlusion[i] = vOcc[v]; rock.ao[i] = vAo[v]; rock.fill[i] = vFill[v]; rock.mouth[i] = vMouth[v]
   }
 
   // One triangle list for physics: the ground first, then the rock without its floor.

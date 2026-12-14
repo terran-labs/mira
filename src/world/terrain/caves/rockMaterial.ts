@@ -132,13 +132,24 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       })
       outCol.mulAssign(light)
     }).Else(() => {
+      // On steep cliff faces of exterior cave ground patches (skin = 1, inside = 0), keep subtle
+      // rock strata relief so mobile cave-rock cliffs match surrounding cliff beds instead of
+      // reading as flat smooth patches; flat grass/snow roofs (ny > 0.84) stay untouched (#662).
+      const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(0.45)
+      const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW))
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside))
-      const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundCol, mix(groundCol, rockCol, inside)))
-      outCol.assign(blended.mul(light))
+      const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, inside)))
+      // On exterior hill skin (a0 = skin = 1), `light` carries pre-carve #428 baked cavity AO
+      // applied through `aoNode` below (matching clipmap material.aoNode) plus gentle crevice
+      // weathering matching clipmap `weathered`, while interior rock (a0 = 0) scales albedo by
+      // cave depth occlusion `light` as before (#662).
+      const exteriorWeathered = float(1).sub(float(1).sub(light).mul(0.24))
+      outCol.assign(blended.mul(mix(light, exteriorWeathered, a0)))
     })
     return outCol
   })(), vec3(0.5))
   material.colorNode = buildColorNode()
+  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(float(1), light, a0)), float(1))
   material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}`
   const stopBiome = (look.onGroundBiomeChange ?? look.onSnowChange)?.(() => {
     material.colorNode = buildColorNode()
@@ -146,7 +157,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   })
   if (stopBiome) material.addEventListener('dispose', stopBiome)
   material.roughnessNode = skipInNormalsPrePass(select(archOn, mix(float(0.42), stone.roughness, inside), mix(float(0.92), stone.roughness, inside)), float(1))
-  material.normalNode = stone.normal(inside)
+  material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5))))
   material.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     const g = glow.mul(lavaGlow).toVar()

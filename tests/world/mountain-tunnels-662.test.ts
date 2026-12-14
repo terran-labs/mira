@@ -18,7 +18,8 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
-import { terrainCaves } from '../../shared/previewParams'
+import { terrainCaves, terrainCavityAO, terrainClipmap } from '../../shared/previewParams'
+import { AO_LEAST } from '../../src/world/terrain/cavity'
 import '../../src/world/terrain/settings'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
@@ -38,6 +39,10 @@ import {
 } from '../../src/world/terrain/caves/cavernCrystals'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
+import { uniform } from 'three/tsl'
+import { heightFog, weatherFog } from '../../src/world/weather/fog'
+import { distanceToPolyline } from '../../src/world/terrain/raster'
+import { SEA_LEVEL } from '../../src/world/terrain/generate'
 
 beforeAll(initPhysics)
 
@@ -336,4 +341,263 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
       physics.free()
     }
   })
+
+  it('expands valley-to-valley crystal tunnels to Alpine, Archipelago, Ice, and Mire with dry portals, water safety, and Alpine 373048 outlet preservation (#662)', () => {
+    const w = { x: 0, z: 0 }
+    for (const [planet, seed] of [['alpine', 7], ['archipelago', 7], ['ice', 7], ['swamp', 7]] as const) {
+      const { data, ground } = buildWorld(planet, seed, 1)
+      const caverns = data.caverns ?? []
+      const grand = caverns.find(c => c.archetype === 'grand-cathedral')
+      const tight = caverns.find(c => c.archetype === 'tight-tunnel')
+      expect(grand, `${planet} ${seed} places grand cathedral through-tunnel`).toBeDefined()
+      expect(tight, `${planet} ${seed} places tight exploratory through-bore`).toBeDefined()
+
+      for (const tun of [grand!, tight!]) {
+        // Strict dry-portal and dry-floor invariant: both mouths, both aprons, and entire floor >= SEA_LEVEL + 3.0 m.
+        expect(tun.y, `${planet} entry floor >= sea + 3 m`).toBeGreaterThanOrEqual(SEA_LEVEL + 3.0)
+        expect(tun.exitY!, `${planet} exit floor >= sea + 3 m`).toBeGreaterThanOrEqual(SEA_LEVEL + 3.0)
+        for (const s of [-12, 0, tun.portal, tun.length * 0.5, tun.exitPortal!, tun.length, tun.length + 12]) {
+          toWorld(tun, s, centreline(tun, Math.max(0, Math.min(tun.length, s))), w)
+          expect(ground.heightAt(w.x, w.z), `${planet} ${tun.archetype} dry ground s=${s}`).toBeGreaterThanOrEqual(SEA_LEVEL + 3.0)
+          // Clear of rivers, cascade shelves, spring pools, and terminal pools across the tunnel span.
+          for (const r of data.lava.rivers) {
+            const minClear = r.cascade ? r.width * 0.5 + 32 : r.width * 0.5 + 20
+            expect(distanceToPolyline(r.points, false, w.x, w.z), `${planet} river clearance`).toBeGreaterThan(minClear)
+          }
+          for (const p of data.lava.pools) {
+            expect(Math.hypot(w.x - p.x, w.z - p.z), `${planet} pool clearance`).toBeGreaterThan(p.radius + 20)
+          }
+        }
+        // Distinct biome-matched interior crystals anchored strictly inside interior rock.
+        const vol = buildCavernVolume(data, tun, 1)
+        const cry = buildCavernCrystalData(data, tun, vol)
+        expect(cry.count, `${planet} ${tun.archetype} interior crystal clusters`).toBeGreaterThanOrEqual(6)
+        expect(cry.colors.every(Number.isFinite)).toBe(true)
+      }
+
+      // Deterministic across rebuilds.
+      const again = buildWorld(planet, seed, 1).data
+      expect(terrainChecksum(again)).toBe(terrainChecksum(data))
+      expect(again.caverns!.length).toBe(caverns.length)
+    }
+
+    // Alpine 373048 preserves #572 carved cliff spring outlet untouched.
+    const a373 = buildWorld('alpine', 373048, 1).data
+    expect(a373.caverns).toHaveLength(1)
+    expect(a373.caverns![0].outletPilot).toBe(true)
+
+    // Verify unobstructed Rapier drive-through bore + solid exterior mountain roof + zero hanging
+    // portal ground triangles on Archipelago 7, Alpine 7, and steep-cliff Ice 7.
+    for (const planet of ['archipelago', 'alpine', 'ice'] as const) {
+      const { data, ground } = buildWorld(planet, 7, 1)
+      const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral')!
+      const vol = buildCavernVolume(data, grand, 1)
+      // Verify zero exterior ground grid triangles hang in mid-air across either portal opening on steep cliffs.
+      const gP = vol.ground.positions, gI = vol.ground.indices
+      const loc = { s: 0, t: 0 }
+      for (let i = 0; i < gI.length; i += 3) {
+        const a = gI[i] * 3, b = gI[i + 1] * 3, c = gI[i + 2] * 3
+        const minY = Math.min(gP[a + 1], gP[b + 1], gP[c + 1])
+        const maxY = Math.max(gP[a + 1], gP[b + 1], gP[c + 1])
+        const mx = (gP[a] + gP[b] + gP[c]) / 3 + grand.centreX
+        const mz = (gP[a + 2] + gP[b + 2] + gP[c + 2]) / 3 + grand.centreZ
+        toLocal(grand, mx, mz, loc)
+        const nearMouth = (loc.s > -4 && loc.s < grand.portal + 8) || (loc.s > grand.exitPortal! - 8 && loc.s < grand.length + 4)
+        if (nearMouth && Math.abs(loc.t - centreline(grand, Math.max(0, Math.min(grand.length, loc.s)))) < grand.tunnelHalf - 0.5) {
+          const fl = floorAt(grand, Math.max(0, Math.min(grand.length, loc.s)))
+          if (maxY > fl + 0.5) {
+            expect(minY, `${planet} ground tri must not hang into portal mouth at s=${loc.s.toFixed(1)}`).toBeGreaterThanOrEqual(fl + grand.tunnelHeight - 1.0)
+          }
+        }
+      }
+      const physics = createWorld(9.81)
+      try {
+        physics.createCollider(
+          RAPIER.ColliderDesc.trimesh(vol.collider.vertices, vol.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+            .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+            .setTranslation(grand.centreX, 0, grand.centreZ),
+        )
+        physics.step()
+        const filter = groups(GROUP_ALL, GROUP_TERRAIN)
+        const w0 = { x: 0, z: 0 }, w1 = { x: 0, z: 0 }
+        for (let s = -grand.apron; s < grand.length + (grand.exitApron ?? grand.apron) - 2; s += 2) {
+          toWorld(grand, s, centreline(grand, Math.max(0, Math.min(grand.length, s))), w0)
+          toWorld(grand, s + 2, centreline(grand, Math.max(0, Math.min(grand.length, s + 2))), w1)
+          const y0 = ground.heightAt(w0.x, w0.z) + 1.8
+          const y1 = ground.heightAt(w1.x, w1.z) + 1.8
+          const dx = w1.x - w0.x, dy = y1 - y0, dz = w1.z - w0.z
+          const dist = Math.hypot(dx, dy, dz)
+          const hit = physics.castRay(new RAPIER.Ray({ x: w0.x, y: y0, z: w0.z }, { x: dx / dist, y: dy / dist, z: dz / dist }), dist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
+          expect(hit, `${planet} grand-cathedral centreline s=${s} must stay open`).toBeNull()
+        }
+        const midS = chamberCentreS(grand)
+        toWorld(grand, midS, centreline(grand, midS), w0)
+        const roofY = cavernRoofAt(data, grand, w0.x, w0.z)
+        const hitRoof = physics.castRay(new RAPIER.Ray({ x: w0.x, y: roofY + 40, z: w0.z }, { x: 0, y: -1, z: 0 }), 120, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
+        expect(hitRoof, `${planet} solid exterior mountain roof`).not.toBeNull()
+        expect(Math.abs((roofY + 40 - hitRoof!.timeOfImpact) - roofY)).toBeLessThan(1.2)
+      } finally {
+        physics.free()
+      }
+    }
+  })
+
+  it('keeps cave-rock WGSL strictly <= 16 inter-stage outputs (max @location <= 15) across Alpine, Archipelago, Ice, and Mire with Wave 39C deferral intact', async () => {
+    const geo = new THREE.PlaneGeometry(16, 16, 2, 2)
+    const count = geo.getAttribute('position').count
+    geo.setAttribute('cavernData', new THREE.BufferAttribute(new Float32Array(count * 4).fill(0), 4))
+    geo.setAttribute('caveFill', new THREE.BufferAttribute(new Float32Array(count), 1))
+    geo.setAttribute('caveMouth', new THREE.BufferAttribute(new Float32Array(count), 1))
+
+    const buildFull = (mesh: THREE.Mesh, f16: boolean) => {
+      const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+      Object.assign(renderer, { _bindings: undefined })
+      Object.assign(renderer.backend, { renderer })
+      renderer.hasFeature = (feature: string) => f16 && feature === 'shader-f16'
+      ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
+      renderer.shadowMap.enabled = true
+      const scene = new THREE.Scene()
+      const camera = new THREE.PerspectiveCamera()
+      const sky = new THREE.HemisphereLight()
+      const sun = new THREE.DirectionalLight()
+      sun.castShadow = true
+      const fogCol = uniform(new THREE.Color(0x88aacc))
+      const sunDir = new THREE.Vector3(0.4, 0.5, 0.7).normalize()
+      const sunCol = new THREE.Color(1, 0.96, 0.9)
+      scene.fogNode = weatherFog(heightFog(fogCol, uniform(0.0002), {
+        direction: () => sunDir, color: () => sunCol, sky: () => sky.color, fxColor: fogCol,
+      }))
+      scene.add(mesh, sky, sun)
+      try {
+        const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+          scene: THREE.Scene; camera: THREE.Camera; lightsNode: THREE.LightsNode; fogNode: unknown; build(): void; vertexShader: string; fragmentShader: string
+        }
+        b.scene = scene; b.camera = camera; b.lightsNode = new THREE.LightsNode().setLights([sky, sun]); b.fogNode = scene.fogNode
+        b.build()
+        return { vertex: b.vertexShader, fragment: b.fragmentShader }
+      } finally {
+        scene.remove(mesh)
+      }
+    }
+
+    const varyingLocs = (wgsl: string) => {
+      const m = wgsl.match(/struct\s+VaryingsStruct\s*\{([\s\S]*?)\}/)
+      return m ? Array.from(m[1].matchAll(/@location\(\s*(\d+)\s*\)/g), x => Number(x[1])) : []
+    }
+
+    try {
+      for (const prof of [2, 1] as const) {
+        params.set(qualityProfile.def.id, prof)
+        for (const [label, lookIdx, snowH, expectedKey] of [
+          ['alpine', 2, 110, '-snow-alpine'],
+          ['archipelago', 3, 1e6, ''],
+          ['ice', 4, 20, '-snow'],
+          ['mire', 8, 1e6, ''],
+        ] as const) {
+          const look = createTerrainMaterial()
+          look.setLook(lookIdx, false, false, snowH)
+          const cave = createCaveRock(look)
+          const mesh = new THREE.Mesh(geo, cave.material)
+          mesh.receiveShadow = prof === 2
+          try {
+            expect(look.groundBiomeKey, `${label} groundBiomeKey`).toBe(expectedKey)
+            expect(cave.material.customProgramCacheKey()).toBe(`cave-rock${expectedKey}`)
+            const wgsl = buildFull(mesh, prof === 1)
+            expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `${label} prof=${prof} wgsl`).toEqual([])
+            const locs = varyingLocs(wgsl.vertex)
+            expect(locs.length, `${label} prof=${prof} @location count <= 16`).toBeLessThanOrEqual(16)
+            expect(Math.max(...locs), `${label} prof=${prof} max @location <= 15`).toBeLessThanOrEqual(15)
+            const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
+            expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${label} prof=${prof} glsl`).toEqual([])
+          } finally {
+            cave.dispose()
+            look.dispose()
+          }
+        }
+      }
+
+      // Wave 39C deferral check on Archipelago 7 (3 caverns: builds 1 synchronously, defers 2).
+      const { data } = buildWorld('archipelago', 7, 1)
+      const sampler = new HeightSampler(data)
+      const scene = new THREE.Scene()
+      const world = createWorld(9.81)
+      const cam = new THREE.PerspectiveCamera()
+      const look = createTerrainMaterial()
+      const rock = createCaveRock(look)
+      const caverns = new Caverns(scene, world, sampler, cam, look, rock, true, true)
+      try {
+        expect(caverns.stats.count).toBe(1)
+        const yields: string[] = []
+        await caverns.warmCpuDuringBatch(async (label) => { yields.push(label) })
+        expect(caverns.stats.count).toBe(data.caverns!.length)
+        expect(yields.length).toBe(data.caverns!.length - 1)
+      } finally {
+        caverns.dispose()
+        rock.dispose()
+        look.dispose()
+        world.free()
+      }
+    } finally {
+      geo.dispose()
+    }
+  }, 60_000)
+
+  it('reuses caveRock.material on Desktop and Mobile when clipmap is active (zero extra 144 KB pipeline) and populates pre-carve #428 cavity AO on cavern-ground', () => {
+    const savedClipmap = terrainClipmap.value
+    const savedCavity = terrainCavityAO.value
+    try {
+      params.set(terrainClipmap.def.id, 1)
+      for (const planet of ['archipelago', 'ice'] as const) {
+        const { data } = buildWorld(planet, 7, 1)
+        const sampler = new HeightSampler(data)
+        for (const prof of [2, 1] as const) {
+          params.set(qualityProfile.def.id, prof)
+          for (const cavOn of [1, 0] as const) {
+            params.set(terrainCavityAO.def.id, cavOn)
+            const scene = new THREE.Scene()
+            const world = createWorld(9.81)
+            const cam = new THREE.PerspectiveCamera()
+            const look = createTerrainMaterial()
+            const rock = createCaveRock(look)
+            const caverns = new Caverns(scene, world, sampler, cam, look, rock, true, false)
+            try {
+              const groundMeshes = [...caverns.precompileMeshes()].filter(m => m.name.startsWith('cavern-ground'))
+              expect(groundMeshes.length).toBe(data.caverns!.length)
+              let minLight = Infinity
+              let maxLight = -Infinity
+              for (const m of groundMeshes) {
+                // Must-Fix 1: both Desktop and Mobile reuse caveRock.material when clipmap is active.
+                expect(m.material, `${planet} prof=${prof} cav=${cavOn}`).toBe(rock.material)
+                const cd = m.geometry.getAttribute('cavernData') as THREE.BufferAttribute
+                expect(cd, `${planet} cavernData`).toBeDefined()
+                for (let i = 0; i < cd.count; i++) {
+                  const l = cd.getY(i)
+                  expect(Number.isFinite(l)).toBe(true)
+                  if (l < minLight) minLight = l
+                  if (l > maxLight) maxLight = l
+                }
+              }
+              if (cavOn === 1) {
+                // Must-Fix 2: pre-carve #428 cavity AO darkens cliff bases cleanly down toward AO_LEAST.
+                expect(minLight, `${planet} prof=${prof} minAO >= AO_LEAST`).toBeGreaterThanOrEqual(AO_LEAST - 1e-4)
+                expect(minLight, `${planet} prof=${prof} cliff base shaded < 0.90`).toBeLessThan(0.90)
+                expect(maxLight, `${planet} prof=${prof} maxAO <= 1`).toBeLessThanOrEqual(1 + 1e-4)
+              } else {
+                expect(minLight).toBeCloseTo(1, 5)
+                expect(maxLight).toBeCloseTo(1, 5)
+              }
+            } finally {
+              caverns.dispose()
+              rock.dispose()
+              look.dispose()
+              world.free()
+            }
+          }
+        }
+      }
+    } finally {
+      params.set(terrainClipmap.def.id, savedClipmap)
+      params.set(terrainCavityAO.def.id, savedCavity)
+    }
+  }, 60_000)
 })
