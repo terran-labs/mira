@@ -88,23 +88,89 @@ export interface BadlandsProvinces {
   hoodoo: number
 }
 
+export interface KalraithObsidianGeology {
+  /** Coalesced obsidian regolith vein coverage (`0` = Martian soil, `1` = obsidian glass vein/lobe). */
+  zone: number
+  /** High-intensity fissure dike / vein spine weight (`0..1`), peaking along conduit cores and hubs. */
+  spine: number
+  /** Coalesced flow-lobe delta weight (`0..1`) where oblique primary lava conduits intersect. */
+  junction: number
+  /** Cooled flow-front margin weight (`0..1`), peaking along vein-to-soil contact shelves. */
+  benchEdge: number
+}
+
+const KALRAITH_SCRATCH: KalraithObsidianGeology = { zone: 0, spine: 0, junction: 0, benchEdge: 0 }
+
 /**
- * Regional obsidian-vs-Martian province weight on Kalraith (`0` = Martian Volfana rocky soil,
- * `1` = glassy black Karaith obsidian spirefields and fractured volcanic glass).
- * Exact periodic function over `size` in both `x` and `z`.
+ * Multi-scale dendritic obsidian lava-flow vein network on Kalraith (`0..1`), built from exact
+ * integer periodic harmonics over `size`:
+ * - Two-stage strongly domain-warped periodic coordinates (`wu`, `wv`) so veins meander organically
+ *   without straight lines or a single planet-wide stripe.
+ * - Two oblique primary fissure conduits (`vA`, `vB`) that pinch into slender dikes and swell into
+ *   coalesced obsidian regolith basins (`junction = vA * vB`) where lava flows merge.
+ * - Secondary braided tributary veins (`trib`) branching off trunks into the Martian soil hills.
+ * - Fine tapering fracture splays / cooled flow tongues (`splay`) strictly along vein margins.
+ *
+ * Exact periodic over `size` in both `x` and `z`; `zone` is mirrored bit-for-bit by GPU
+ * `evalKalraithObsidian` in `src/world/terrain/material.ts` (#690).
  */
-export function kalraithObsidianZone(x: number, z: number, size: number): number {
-  if (!Number.isFinite(x + z + size) || !(size > 0)) return 0
+export function kalraithObsidianGeology(
+  x: number,
+  z: number,
+  size: number,
+  out: KalraithObsidianGeology = { zone: 0, spine: 0, junction: 0, benchEdge: 0 },
+): KalraithObsidianGeology {
+  if (!Number.isFinite(x + z + size) || !(size > 0)) {
+    out.zone = 0
+    out.spine = 0
+    out.junction = 0
+    out.benchEdge = 0
+    return out
+  }
   const inv = TWO_PI / size
   const u = x * inv
   const v = z * inv
-  const wu = u + 0.55 * Math.sin(u + v + 0.7) + 0.3 * Math.cos(2 * v - 0.9)
-  const wv = v + 0.55 * Math.cos(u - v + 1.3) + 0.3 * Math.sin(2 * u + 0.4)
-  const raw = 0.5
-    + 0.27 * Math.sin(wu + 0.4) * Math.cos(wv - 0.3)
-    + 0.17 * Math.cos(2 * wu - wv + 1.1)
-    + 0.12 * Math.sin(wu + 2 * wv - 0.6)
-  return smooth(0.47, 0.67, raw)
+
+  // Two-stage exact-periodic tectonic + sinuous meander warp.
+  const u1 = u + 0.64 * Math.sin(v + 0.6) + 0.36 * Math.cos(2 * u - v - 0.5)
+  const v1 = v + 0.64 * Math.cos(u - 0.9) + 0.36 * Math.sin(u + 2 * v + 0.7)
+  const wu = u1 + 0.32 * Math.sin(2 * v1 + u1 + 0.4) + 0.14 * Math.cos(3 * u1 - 2 * v1 - 1.2)
+  const wv = v1 + 0.32 * Math.cos(2 * u1 - v1 - 0.9) + 0.14 * Math.sin(2 * u1 + 3 * v1 + 0.6)
+
+  // Two oblique primary lava-flow conduits with gentle along-flow swell.
+  const rA = 1 - Math.abs(Math.sin(wu + 2 * wv + 0.15))
+  const rB = 1 - Math.abs(Math.sin(2 * wu - wv - 0.65))
+  const vA = rA * (0.84 + 0.16 * Math.sin(2 * wu - wv + 0.4))
+  const vB = rB * (0.84 + 0.16 * Math.cos(wu + 2 * wv - 0.7))
+  const trunk = vA > vB ? vA : vB
+  const junction = vA * vB
+
+  // Secondary braided tributary veins branching off primary trunks.
+  const rC = 1 - Math.abs(Math.sin(3 * wu + 2 * wv + 0.85 + 0.52 * Math.sin(2 * wu - 3 * wv)))
+  const corridor = smooth(0.26, 0.72, trunk)
+  const trib = smooth(0.68, 0.94, rC) * (0.28 + 0.72 * corridor)
+
+  // Fine tapering flow tongues and cooled fracture splays along vein margins.
+  const splay = 0.55 * Math.sin(5 * wu - 4 * wv - 0.3) + 0.45 * Math.cos(4 * wu + 6 * wv + 1.1)
+
+  const mainVein = trunk > trib * 0.90 ? trunk : trib * 0.90
+  const raw = mainVein + 0.25 * junction + 0.085 * splay * smooth(0.32, 0.86, trunk)
+
+  const zone = smooth(0.57, 0.75, raw)
+  out.zone = zone
+  out.spine = smooth(0.77, 0.97, raw)
+  out.junction = smooth(0.40, 0.75, junction)
+  out.benchEdge = zone * (1 - zone) * 4
+  return out
+}
+
+/**
+ * Regional obsidian-vs-Martian vein weight on Kalraith (`0` = Martian Volfana rocky soil,
+ * `1` = coalesced black obsidian regolith veins and fractured volcanic glass).
+ * Exact periodic function over `size` in both `x` and `z`.
+ */
+export function kalraithObsidianZone(x: number, z: number, size: number): number {
+  return kalraithObsidianGeology(x, z, size, KALRAITH_SCRATCH).zone
 }
 
 /**

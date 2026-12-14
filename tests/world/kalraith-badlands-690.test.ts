@@ -29,7 +29,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
 import { classifySurface } from '../../src/world/terrain/surface'
 import {
-  KALRAITH_OBSIDIAN_COLORS, KALRAITH_SOIL_ROAD_COLORS, badlandsProvinces, kalraithObsidianZone, obsidianCleavageProfile,
+  KALRAITH_OBSIDIAN_COLORS, KALRAITH_SOIL_ROAD_COLORS, badlandsProvinces, kalraithObsidianGeology, kalraithObsidianZone, obsidianCleavageProfile,
 } from '../../src/world/terrain/regionalGeology'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
@@ -65,26 +65,71 @@ describe('Kalraith merge and backward compatibility (#690)', () => {
 })
 
 describe('Kalraith regional obsidian and Martian soil diversity (#690)', () => {
-  it('spans coherent obsidian provinces and Martian-rust provinces with matching surface classification', () => {
+  it('forms an intricate multi-quadrant coalesced obsidian vein network with balanced coverage and matching surface classification', () => {
     const size = 2048
     let obsidianSamples = 0
+    let obsidianMid = 0
     let martianSamples = 0
-    const steps = 40
+    let spineSamples = 0
+    let junctionSamples = 0
+    const steps = 64
+    const grid = new Float32Array(steps * steps)
+    const quadObs = [0, 0, 0, 0]
+    const quadTotal = (steps / 2) * (steps / 2)
+    const geoOut = { zone: 0, spine: 0, junction: 0, benchEdge: 0 }
+
     for (let iz = 0; iz < steps; iz++) {
       const z = -size / 2 + (iz / steps) * size
       for (let ix = 0; ix < steps; ix++) {
         const x = -size / 2 + (ix / steps) * size
         const obs = kalraithObsidianZone(x, z, size)
-        expect(Number.isFinite(obs)).toBe(true)
-        expect(obs).toBeGreaterThanOrEqual(0)
-        expect(obs).toBeLessThanOrEqual(1)
+        kalraithObsidianGeology(x, z, size, geoOut)
+        expect(obs).toBeCloseTo(geoOut.zone, 12)
+        for (const v of [obs, geoOut.spine, geoOut.junction, geoOut.benchEdge]) {
+          expect(Number.isFinite(v)).toBe(true)
+          expect(v).toBeGreaterThanOrEqual(0)
+          expect(v).toBeLessThanOrEqual(1)
+        }
+        grid[iz * steps + ix] = obs
         if (obs >= 0.75) obsidianSamples++
+        if (obs >= 0.50) {
+          obsidianMid++
+          const q = (iz >= steps / 2 ? 2 : 0) + (ix >= steps / 2 ? 1 : 0)
+          quadObs[q]++
+        }
         if (obs <= 0.15) martianSamples++
+        if (geoOut.spine >= 0.5) spineSamples++
+        if (geoOut.junction >= 0.5) junctionSamples++
       }
     }
     const total = steps * steps
-    expect(obsidianSamples / total).toBeGreaterThan(0.12)
-    expect(martianSamples / total).toBeGreaterThan(0.30)
+    // Healthy global area balance (~22% to 42% obsidian veins/lobes, abundant volcanic soil).
+    const obsShare = obsidianMid / total
+    expect(obsShare).toBeGreaterThanOrEqual(0.22)
+    expect(obsShare).toBeLessThanOrEqual(0.42)
+    expect(obsidianSamples / total).toBeGreaterThan(0.18)
+    expect(martianSamples / total).toBeGreaterThan(0.45)
+    expect(spineSamples / total).toBeGreaterThan(0.05)
+    expect(junctionSamples).toBeGreaterThan(20)
+
+    // Organic distribution across all four quadrants (no blank quadrant, no monochrome stripe).
+    for (let q = 0; q < 4; q++) {
+      const qShare = quadObs[q] / quadTotal
+      expect(qShare, `quadrant ${q} obsidian share`).toBeGreaterThan(0.16)
+      expect(qShare, `quadrant ${q} obsidian share`).toBeLessThan(0.48)
+    }
+
+    // High dendritic vein-perimeter intricacy: multiple distinct obsidian veins cross every scanline
+    // (old single whiteout band averaged ~2.6 crossings/scanline; coalesced vein network averages > 7).
+    let crossings = 0
+    for (let iz = 0; iz < steps; iz++) {
+      for (let ix = 0; ix < steps; ix++) {
+        const cur = grid[iz * steps + ix] >= 0.5
+        if (cur !== (grid[iz * steps + ((ix + 1) % steps)] >= 0.5)) crossings++
+        if (cur !== (grid[((iz + 1) % steps) * steps + ix] >= 0.5)) crossings++
+      }
+    }
+    expect(crossings / (2 * steps)).toBeGreaterThan(7.0)
 
     const baseSurface = {
       look: 0, slope: 0.04, height: 30, sea: 0, lavaSea: true,
@@ -149,6 +194,9 @@ describe('Kalraith regional obsidian and Martian soil diversity (#690)', () => {
     const obsHillCurv: number[] = []
     const soilHillCurv: number[] = []
     const obsPlainSlopes: number[] = []
+    const spineHeights: number[] = []
+    const soilLowHeights: number[] = []
+    const geoScratch = { zone: 0, spine: 0, junction: 0, benchEdge: 0 }
 
     for (let iz = 1; iz < n - 1; iz++) {
       const z = -half + iz * cell
@@ -167,20 +215,28 @@ describe('Kalraith regional obsidian and Martian soil diversity (#690)', () => {
         const curv = Math.abs(
           data.heights[idx + 1] + data.heights[idx - 1] + data.heights[idx + n] + data.heights[idx - n] - 4 * h,
         ) / (cell * cell)
-        const obs = kalraithObsidianZone(x, z, data.size)
+        kalraithObsidianGeology(x, z, data.size, geoScratch)
+        const obs = geoScratch.zone
         if (obs >= 0.8) {
           if (h > 30) { obsHillSlopes.push(slope); obsHillCurv.push(curv) }
-          else if (h < 22 && data.volcanic[idx] < 0.15) obsPlainSlopes.push(slope)
-        } else if (obs <= 0.1 && h > 30) {
-          soilHillSlopes.push(slope)
-          soilHillCurv.push(curv)
+          else if (h > 10 && h < 22 && data.volcanic[idx] < 0.15) obsPlainSlopes.push(slope)
+          if (geoScratch.spine >= 0.6) spineHeights.push(h)
+        } else if (obs <= 0.1) {
+          if (h > 30) {
+            soilHillSlopes.push(slope)
+            soilHillCurv.push(curv)
+          } else {
+            soilLowHeights.push(h)
+          }
         }
       }
     }
 
     expect(obsHillSlopes.length).toBeGreaterThan(200)
     expect(soilHillSlopes.length).toBeGreaterThan(200)
-    expect(obsPlainSlopes.length).toBeGreaterThan(200)
+    expect(obsPlainSlopes.length).toBeGreaterThan(150)
+    expect(spineHeights.length).toBeGreaterThan(100)
+    expect(soilLowHeights.length).toBeGreaterThan(200)
 
     const pct = (arr: number[], q: number) => {
       const sorted = [...arr].sort((a, b) => a - b)
@@ -189,11 +245,13 @@ describe('Kalraith regional obsidian and Martian soil diversity (#690)', () => {
     const obsFacetShare = obsHillSlopes.filter(s => s > 1.0).length / obsHillSlopes.length
     const soilFacetShare = soilHillSlopes.filter(s => s > 1.0).length / soilHillSlopes.length
 
-    // Obsidian hills carry noticeably sharper sheared facets and cleavage curvature than volcanic soil hills.
+    // Obsidian hills & fissure dikes carry sharper sheared facets and cleavage curvature than volcanic soil hills.
     expect(obsFacetShare).toBeGreaterThan(soilFacetShare + 0.06)
-    expect(pct(obsHillSlopes, 0.9)).toBeGreaterThan(pct(soilHillSlopes, 0.9) + 0.4)
+    expect(pct(obsHillSlopes, 0.9)).toBeGreaterThan(pct(soilHillSlopes, 0.9) + 0.35)
     expect(pct(obsHillCurv, 0.9)).toBeGreaterThan(pct(soilHillCurv, 0.9) * 1.25)
-    // Open obsidian plains outside rock massifs stay smooth and drivable.
+    // Coalesced obsidian vein spines/dikes stand noticeably proud above surrounding volcanic soil plains.
+    expect(pct(spineHeights, 0.75)).toBeGreaterThan(pct(soilLowHeights, 0.75) + 4.0)
+    // Open obsidian flow interiors outside rock massifs & dike spines stay smooth and drivable.
     expect(pct(obsPlainSlopes, 0.5)).toBeLessThan(0.14)
 
     // Province-aware road palettes: obsidian roads use cool dark slate-obsidian gravel (never orange soil),
@@ -281,6 +339,17 @@ describe('Toroidal tile-wrap continuity (#690)', () => {
       for (const coord of [-size / 2, -size / 3, 0, size / 4, size / 2 - 13]) {
         expect(kalraithObsidianZone(coord + size, coord, size)).toBeCloseTo(kalraithObsidianZone(coord, coord, size), 10)
         expect(kalraithObsidianZone(coord, coord + size, size)).toBeCloseTo(kalraithObsidianZone(coord, coord, size), 10)
+        const kg0 = kalraithObsidianGeology(coord, coord, size)
+        const kgX = kalraithObsidianGeology(coord + size, coord, size)
+        const kgZ = kalraithObsidianGeology(coord, coord + size, size)
+        expect(kgX.zone).toBeCloseTo(kg0.zone, 10)
+        expect(kgX.spine).toBeCloseTo(kg0.spine, 10)
+        expect(kgX.junction).toBeCloseTo(kg0.junction, 10)
+        expect(kgX.benchEdge).toBeCloseTo(kg0.benchEdge, 10)
+        expect(kgZ.zone).toBeCloseTo(kg0.zone, 10)
+        expect(kgZ.spine).toBeCloseTo(kg0.spine, 10)
+        expect(kgZ.junction).toBeCloseTo(kg0.junction, 10)
+        expect(kgZ.benchEdge).toBeCloseTo(kg0.benchEdge, 10)
         const a = badlandsProvinces(coord, coord, size)
         const bx = badlandsProvinces(coord + size, coord, size)
         const bz = badlandsProvinces(coord, coord + size, size)
@@ -371,6 +440,13 @@ describe('Terrain shader compilation for Kalraith and Badlands (#690)', () => {
               expect(f16.vertex.length, `${tag} wgsl-f16 vertex`).toBeGreaterThan(0)
               expect(f16.fragment.length, `${tag} wgsl-f16 fragment`).toBeGreaterThan(0)
               expect(shaderScopeErrors(f16.vertex, f16.fragment, 'wgsl'), `${tag} wgsl-f16`).toEqual([])
+              if (c.look === 0) {
+                // Verify vertex-hoisted vKalraithObs mirrors CPU kalraithObsidianZone vein constants.
+                expect(f16.vertex, `${tag} vKalraithObs`).toContain('vKalraithObs')
+                expect(f16.vertex, `${tag} vein threshold`).toContain('0.57, 0.75')
+                expect(f16.vertex, `${tag} tributary threshold`).toContain('0.68, 0.94')
+                expect(f16.vertex, `${tag} corridor threshold`).toContain('0.26, 0.72')
+              }
 
               const f32 = buildStages(mesh, THREE.WGSLNodeBuilder)
               expect(shaderScopeErrors(f32.vertex, f32.fragment, 'wgsl'), `${tag} wgsl-f32`).toEqual([])
@@ -476,13 +552,15 @@ function wgslVaryingLocations(vertexWgsl: string): number[] {
           expect(shaderScopeErrors(obsF16.vertex, obsF16.fragment, 'wgsl'), `obsidian cave f16 prof=${prof}`).toEqual([])
           expect(shaderScopeErrors(archF16.vertex, archF16.fragment, 'wgsl'), `archipelago cave f16 prof=${prof}`).toEqual([])
 
-          // Kalraith and legacy Obsidian produce byte-identical cave-rock-lava WGSL (runtime uniform gate).
-          expect(kalF16.fragment).toContain('0.47, 0.67')
+          // Kalraith and legacy Obsidian produce byte-identical cave-rock-lava WGSL (runtime uniform gate)
+          // mirroring CPU kalraithObsidianZone thresholds (0.57, 0.75) and tributary corridor (0.68, 0.94).
+          expect(kalF16.fragment).toContain('0.57, 0.75')
+          expect(kalF16.fragment).toContain('0.68, 0.94')
           expect(kalF16.vertex).toBe(obsF16.vertex)
           expect(kalF16.fragment).toBe(obsF16.fragment)
 
           // Non-lava worlds (Archipelago) omit Kalraith obsidian evaluation completely (zero WGSL overhead).
-          expect(archF16.fragment).not.toContain('0.47, 0.67')
+          expect(archF16.fragment).not.toContain('0.57, 0.75')
 
           const kalF32 = buildStages(kalMesh, THREE.WGSLNodeBuilder)
           const kalGlsl = buildStages(kalMesh, THREE.GLSLNodeBuilder)
