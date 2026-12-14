@@ -55,10 +55,39 @@ export const REFRACT_DEPTH = 3
 /** Screen offset for a unit slope at one metre, before the strength. */
 const REFRACT_SCALE = 0.25
 /** Preserve visible surface detail without giving shallow ripples the full steep-wave offset. */
-const ABOVE_SLOPE_GAIN = 2
+export const ABOVE_SLOPE_GAIN = 2.4
+/**
+ * Minimum ratio of the bent sample's refraction depth to the straight sample's refraction depth
+ * needed to accept a bent ray onto a shallower underwater object (#700). Deep-enough submerged
+ * objects (kelp orbs, stalks, reefs, submerged wheels) refract freely across their silhouettes in
+ * both directions, while near-waterline hulls/tyres cannot smear far across deep water.
+ */
+export const REFRACT_LAYER_MIN_SHARE = 0.35
 /** A sample point counts as under the water only this far (m) below the surface pixel. */
 const LEAK_MARGIN = 0.05
 const CLEAR_DEPTH = 1
+
+/**
+ * Pure CPU mirror of the smooth above-water Snell refraction tilt from world wave slope (sx, sz):
+ * `(-sx, -sz) * ABOVE_SLOPE_GAIN / sqrt(1 + (ABOVE_SLOPE_GAIN * |slope|)^2)`.
+ * Zero at crests/troughs, linear with ripple slope, smooth everywhere, and bounded below 1 (#700).
+ */
+export function aboveRefractionTilt(sx: number, sz: number): [number, number] {
+  const slopeSq = sx * sx + sz * sz
+  const gain = ABOVE_SLOPE_GAIN / Math.sqrt(1 + slopeSq * ABOVE_SLOPE_GAIN * ABOVE_SLOPE_GAIN)
+  return [sx === 0 ? 0 : -sx * gain, sz === 0 ? 0 : -sz * gain]
+}
+
+/**
+ * Pure CPU mirror of the underwater layer-reach check for above-water refraction (#700).
+ * Accepts bent rays into deeper water or onto submerged objects deep enough to support the wave shift,
+ * rejecting only near-waterline objects grabbed by a deep-water offset.
+ */
+export function bentLayerReachable(straightTravel: number, bentTravel: number, depth: number): boolean {
+  const bendDepth = Math.max(0, Math.min(1, Math.min(straightTravel, depth) / REFRACT_DEPTH))
+  const bentDepth = Math.max(0, Math.min(1, Math.min(bentTravel, depth) / REFRACT_DEPTH))
+  return bentDepth >= bendDepth * REFRACT_LAYER_MIN_SHARE
+}
 
 interface GateRenderer { getRenderTarget(): unknown; backend?: object }
 
@@ -158,14 +187,12 @@ export function refractThrough(
               // The tilt of the surface, as seen on screen, smaller with distance; nothing at the shore.
               const slopeXZ = vec3(slope.x.negate(), 0, slope.z.negate())
               const invDistance = inverseSqrt(max(positionView.dot(positionView), 4))
-              // Keep the actual wave slope so gentle ripples barely move the sample. From above,
-              // amplify that slope up to the old steep-wave limit to keep shallow tyres visibly bent.
-              // cameraViewMatrix is orthonormal, so ||viewSlope|| == ||slopeXZ|| = sqrt(slopeSq), letting
-              // WGSL dead-code eliminate viewSlope.z completely.
+              // Smooth Snell-consistent wave tilt from above: proportional to real ripple slope and
+              // smoothly bounded below 1 on steep waves without normalizing tiny ripples (#700).
               const viewSlopeXY = cameraViewMatrix.mul(vec4(slopeXZ, 0)).xy.toVar()
               const tilt = vec2(viewSlopeXY).toVar()
               If(fromAbove, () => {
-                tilt.assign(viewSlopeXY.mul(inverseSqrt(max(slopeSq, 1e-12)).min(ABOVE_SLOPE_GAIN)))
+                tilt.assign(viewSlopeXY.mul(float(ABOVE_SLOPE_GAIN).mul(inverseSqrt(slopeSq.mul(ABOVE_SLOPE_GAIN * ABOVE_SLOPE_GAIN).add(1)))))
               })
               const scale = select(fromAbove, aboveScale, underScale.mul(inWater)) as THREE.Node<'float'>
               const offset = tilt.mul(scale.mul(bendDepth).mul(invDistance)).toVar()
@@ -189,12 +216,16 @@ export function refractThrough(
                   // Check view-space depth before cameraWorldMatrix multiply to skip mat4 on foreground objects.
                   If(view.z.lessThan(positionView.z), () => {
                     const sampleY = cameraWorldMatrix.mul(vec4(view, 1)).y.toVar()
-                    // Do not drag a different depth layer across a silhouette. Keep the
-                    // straight sample when the offset jumps between the wheel and the bed.
-                    const similarDepth = view.z.sub(sampleView.z).abs().lessThan(max(0.25, straightTravel.mul(0.2)))
+                    // Allow bent rays to cross underwater silhouettes in both directions (into
+                    // deeper water or onto submerged kelp/wrecks) so orbs and stalks deform
+                    // organically with surface ripples, while still blocking near-waterline hulls
+                    // or tyres from smearing far across deep water (#700).
+                    const bentTravel = view.sub(positionView).length()
+                    const bentDepth = clamp(bentTravel.min(depth).mul(1 / REFRACT_DEPTH), 0, 1)
+                    const reachableLayer = bentDepth.greaterThanEqual(bendDepth.mul(REFRACT_LAYER_MIN_SHARE))
                     const ok = select(
                       fromAbove,
-                      sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(similarDepth),
+                      sampleY.lessThan(surfaceWorldY.sub(LEAK_MARGIN)).and(reachableLayer),
                       sampleY.greaterThan(surfaceWorldY.add(LEAK_MARGIN)),
                     )
                     validBent.assign(select(ok, float(1), float(0)))
