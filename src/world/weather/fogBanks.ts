@@ -16,10 +16,21 @@ import { BRIDGE_DENSITY, bridgeHourShare, bridgeReach } from './fogBridge'
 
 type N = any // TSL node
 
+export interface FogBanksOptions {
+  /** Defer initial CPU fog-map construction into `warmCpuDuringBatch()` (#151). Default `false` (synchronous). */
+  deferInitialBuild?: boolean
+}
+
 export interface FogBanks {
   input: FogBanksInput
-  /** The current map, for tests and tools (null before the first world). */
+  /** The current map, for tests and tools (null before the first build completes). */
   readonly map: FogMap | null
+  /** True while the initial fog map is deferred awaiting `warmCpuDuringBatch()` or `ensureBuilt()`. */
+  readonly pending: boolean
+  /** Synchronously build the initial fog map if still deferred; no-op once built. */
+  ensureBuilt(): void
+  /** Build a deferred initial fog map asynchronously during covered pipeline compilation (#151). */
+  warmCpuDuringBatch(yieldFrame?: (label: string) => Promise<void>): Promise<void>
   /**
    * Per frame: the hour shown (Environment's eased hour), the camera's position, the sun's height (sine of
    * its elevation) and the cloud deck's base in metres over the sea (for the mist that rises toward it).
@@ -34,7 +45,7 @@ let active: FogBanks | null = null
 /** The fog banks of the current Environment, for anything that lights the haze (headlight cones), or null before one exists. */
 export function activeFogBanks(): FogBanks | null { return active }
 
-export function createFogBanks(terrain: Terrain): FogBanks {
+export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): FogBanks {
   // One texture for the life of the Environment; each world's map is written into it.
   const tex = createFogMapTexture()
   const mapNode = texture(tex) as N
@@ -57,6 +68,9 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   const weightsVec = weights.value as THREE.Vector2
   const atCameraVec = atCamera.value as THREE.Vector3
   let map: FogMap | null = null
+  let pending = Boolean(options?.deferInitialBuild)
+  let disposed = false
+  let revision = 0
   let lastCamX = NaN
   let lastCamZ = NaN
   let lastHadSample = false
@@ -77,6 +91,8 @@ export function createFogBanks(terrain: Terrain): FogBanks {
   const hourWeights = { coast: 0, valley: 0 }
 
   const build = () => {
+    pending = false
+    revision++
     lastCamX = NaN; lastCamZ = NaN; lastHadSample = false; lastHour = NaN
     const ground = {
       size: terrain.size,
@@ -91,7 +107,11 @@ export function createFogBanks(terrain: Terrain): FogBanks {
     writeFogMap(tex, map)
     invSize.value = 1 / map.size
   }
-  build()
+  const ensureBuilt = () => {
+    if (!pending || disposed) return
+    build()
+  }
+  if (!pending) build()
   const stopCoastChange = params.onChange(id => { if (id === 'weather.fogLavaCoast') build() })
   const unsubscribe = terrain.onRegenerate?.(build) ?? (() => {})
 
@@ -99,7 +119,17 @@ export function createFogBanks(terrain: Terrain): FogBanks {
     input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow, bridge, invBridgeReach, bridgeAtCamera },
     refreshMap() { if (map) { writeFogMap(tex, map); lastHadSample = false } },
     get map() { return map },
+    get pending() { return pending },
+    ensureBuilt,
+    async warmCpuDuringBatch(yieldFrame) {
+      if (!pending || disposed) return
+      const rev = revision
+      if (yieldFrame) await yieldFrame('Building fog map')
+      if (disposed || !pending || rev !== revision) return
+      build()
+    },
     update(hour, camera, sunY = 1, cloudBase = 300) {
+      if (pending) ensureBuilt()
       const rawAir = atmosphereValue()
       const air = rawAir < 0 ? 0 : rawAir > 2.5 ? 2.5 : rawAir
       const banksVal = fogBanks.value
@@ -165,7 +195,7 @@ export function createFogBanks(terrain: Terrain): FogBanks {
         bridgeAtCamera.value = 0
       }
     },
-    dispose() { stopCoastChange(); unsubscribe(); tex.dispose(); if (active === banks) active = null },
+    dispose() { disposed = true; pending = false; revision++; stopCoastChange(); unsubscribe(); tex.dispose(); if (active === banks) active = null },
   }
   active = banks
   return banks

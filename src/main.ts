@@ -248,7 +248,7 @@ async function main(): Promise<void> {
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
-    environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active)), 'Environment and sky')
+    environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active), { deferFogMap: true }), 'Environment and sky')
     game.add({ dispose: stopMaterial }, 'Interface material preference')
     post = new PostChain(game, environment)
     if (glassPromise) {

@@ -477,7 +477,17 @@ function capRGB(c: RGB, max: number): RGB {
   return c
 }
 
-export function createEnvironment(game: Game, _terrain: Terrain, onVisualResuming?: (active: boolean) => void): Environment {
+export interface EnvironmentOptions {
+  /** Defer initial fog-bank CPU map build and fog-cloud bridge into `warmCpuDuringBatch()` (#151). */
+  deferFogMap?: boolean
+}
+
+export function createEnvironment(
+  game: Game,
+  _terrain: Terrain,
+  onVisualResuming?: (active: boolean) => void,
+  options?: EnvironmentOptions,
+): Environment {
   const scene = game.scene
   // Scratch for the night-side glow (#607): the brightest neighbour's colour, and the airglow's colour now.
   const shineColour: [number, number, number] = [0, 0, 0], airglowNow: [number, number, number] = [0, 0, 0]
@@ -710,7 +720,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   // uniform fog density above.
   // The sun is read at render time, after the state below exists.
   // Fog banks (src/world/weather/fogMap.ts): built from the terrain and seed, rebuilt with it.
-  const banks = createFogBanks(_terrain)
+  const deferFogMap = Boolean(options?.deferFogMap)
+  const banks = createFogBanks(_terrain, deferFogMap ? { deferInitialBuild: true } : undefined)
   // Swept only when something asks (the volumetric fog, the land shadow), so it costs nothing where both are off.
   const terrainShade = createTerrainShade(_terrain)
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
@@ -830,7 +841,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   )
   // Fog and cloud read each other once, when either map is rebuilt (fogBridge.ts, post.cloudFogBridge).
   const fogCloudBridge = createFogCloudBridge(banks, weatherMap)
-  fogCloudBridge.update()
+  if (!deferFogMap) fogCloudBridge.update()
   /** The post chain is drawing the volumetric clouds (and not the sky's flat layer). */
   let volumetricClouds = false
   const cloudShadowFrame: CloudShadowFrame = {
@@ -1809,8 +1820,11 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       hz.camAerialDensity.value = 0
       hz.uniformDensity.value = 0
     }
-    fogCloudBridge.update()
-    banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
+    if (!banks.pending || !game.coveredIdle) {
+      if (banks.pending) banks.ensureBuilt()
+      fogCloudBridge.update()
+      banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
+    }
 
     // Age the capture during simulation, even when the opaque lobby skips world draws.
     reflectionElapsed += dt
@@ -1884,6 +1898,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     }
   }
 
+  let envDisposed = false
+
   return {
     celestialBodies,
     get celestialLimb() { return atmoLive.on ? atmoLive.limb : 0 },
@@ -1904,14 +1920,24 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     get hour() { return hour },
     resumeVisualClock: () => visualClock.resume(),
     update,
+    async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+      if (envDisposed || !banks.pending) return
+      await banks.warmCpuDuringBatch(yieldFrame)
+      if (!envDisposed && banks.map) {
+        fogCloudBridge.update()
+        banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
+      }
+    },
     prepareClimb: () => { reflections.invalidate() },
     discoverCoveredHelpers: discoverReflections,
     prepareWorldDraw: prepareReflections,
     prepareWorldCapture: prepareReflections,
     dispose() {
+      envDisposed = true
       unskipSkyPrePass()
       unlisten()
       unbindDay()
+      banks.dispose()
       terrainShade.dispose()
       weatherMap.dispose()
       reflections.dispose()
