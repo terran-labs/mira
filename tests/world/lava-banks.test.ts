@@ -209,8 +209,6 @@ describe('the rolling field', () => {
 describe('the setting and its looks', () => {
   it('ships on in production and beta, as a client setting', () => {
     expect(lavaBankStyle.def).toMatchObject({ default: 1, scope: 'client', min: 0, max: 3 })
-    expect(lavaBankStyle.def.betaDefault).toBeUndefined()
-    for (const p of [lavaBankMargin, lavaBankRocks, lavaBankEmbers]) expect(p.def.betaDefault).toBeUndefined()
   })
 
   it('is every number 0 with the setting off', () => {

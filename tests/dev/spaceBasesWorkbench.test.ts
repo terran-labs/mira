@@ -27,15 +27,13 @@ beforeAll(() => RAPIER.init())
 describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
   it('defaults Space Bases and Arrival Court OFF in active worlds (both production and beta) and restores them when opted in', () => {
     expect(worldSpaceBases.def.default).toBe(0)
-    expect(worldSpaceBases.def.betaDefault).toBe(0)
     expect(worldArrivalCourt.def.default).toBe(0)
-    expect(worldArrivalCourt.def.betaDefault).toBe(0)
 
     const recipe = PLANETS.find(p => p.id === 'alpine')!
     const activeDefaultSettings = {
       ...settingsForRecipe(recipe),
-      spaceBases: worldSpaceBases.def.betaDefault ?? worldSpaceBases.def.default,
-      arrivalCourt: worldArrivalCourt.def.betaDefault ?? worldArrivalCourt.def.default,
+      spaceBases: worldSpaceBases.def.default,
+      arrivalCourt: worldArrivalCourt.def.default,
     }
     const offData = generateTerrain(42, activeDefaultSettings)
     expect(offData.spaceBases ?? []).toEqual([])

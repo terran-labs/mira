@@ -27,16 +27,16 @@ import { LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 describe('bloom overhaul (#537)', () => {
-  it('defines client-scoped preview params with beta defaults enabled', () => {
-    expect(postBloomChroma.def).toMatchObject({ id: 'post.bloomChroma', scope: 'client', default: 0, betaDefault: 0.72 })
-    expect(postBloomKnee.def).toMatchObject({ id: 'post.bloomKnee', scope: 'client', default: 0.01, betaDefault: 1.35 })
-    expect(postBloomAnamorphic.def).toMatchObject({ id: 'post.bloomAnamorphic', scope: 'client', default: 0, betaDefault: 0.35 })
+  it('defines client-scoped bloom overhaul params with unified defaults enabled', () => {
+    expect(postBloomChroma.def).toMatchObject({ id: 'post.bloomChroma', scope: 'client', default: 0.72 })
+    expect(postBloomKnee.def).toMatchObject({ id: 'post.bloomKnee', scope: 'client', default: 1.35 })
+    expect(postBloomAnamorphic.def).toMatchObject({ id: 'post.bloomAnamorphic', scope: 'client', default: 0.35 })
   })
 
   it('extracts saturated red/amber lamps cleanly through chroma-aware soft knee without washing out sunlit snow', () => {
     const threshold = 3.0
-    const knee = postBloomKnee.def.betaDefault!
-    const chroma = postBloomChroma.def.betaDefault!
+    const knee = postBloomKnee.def.default
+    const chroma = postBloomChroma.def.default
 
     // Bright sunlit snow (~0.9 exposed) stays strictly zero.
     expect(evalBloomSoftKnee(0.9, 0.9, 0.9, threshold, knee, chroma)).toEqual([0, 0, 0])
@@ -63,8 +63,8 @@ describe('bloom overhaul (#537)', () => {
 
   it('suppresses 1-pixel subpixel fireflies with Karis average while preserving uniform bright lamps', () => {
     const threshold = 3.0
-    const knee = postBloomKnee.def.betaDefault!
-    const chroma = postBloomChroma.def.betaDefault!
+    const knee = postBloomKnee.def.default
+    const chroma = postBloomChroma.def.default
 
     // Uniform 13-tap headlight field -> Karis average preserves exact soft-knee energy.
     const uniformTaps = Array.from({ length: 13 }, () => [5.2, 5.2, 5.2] as const)

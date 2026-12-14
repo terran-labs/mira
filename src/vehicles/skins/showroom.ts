@@ -80,7 +80,7 @@ export const paintCanopy = defineParam({ id: 'paint.forceFieldCanopy', label: 'F
  */
 export const paintMetallic = defineParam({
   id: 'paint.metallicClearcoat', label: 'Metallic clear coat paint (Omega)', group: 'Vehicle paint', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 /** The metallic base's own roughness and metalness, under the coat (#549/#551 Option B). */
 const METALLIC_BASE = { roughness: .28, metalness: .64 }

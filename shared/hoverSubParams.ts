@@ -23,5 +23,5 @@ export const heaveDrag = subParam('heaveDrag', 'Sub vertical water damping (per 
  */
 export const hoverLowGravityDrive = defineParam<number>({
   id: 'hover.lowGravityDrive', label: 'Drive kept on light worlds', group: 'Hovercraft', scope: 'world',
-  default: 0, betaDefault: 0.75, min: 0, max: 1, step: 0.05,
+  default: 0.75, min: 0, max: 1, step: 0.05,
 })

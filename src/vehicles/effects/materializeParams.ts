@@ -91,7 +91,7 @@ export const materializeXray=defineParam({
  */
 export const materializeScanIn=defineParam({
   id:'materialize.scanInShare',label:'Materialize: X-ray scan-in share',group:'Vehicle looks',scope:'client',
-  default:0,betaDefault:.45,min:0,max:.5,step:.05,
+  default:.45,min:0,max:.5,step:.05,
 })
 
 /** Direction of the Pass 1 X-ray scan-in: 1 beams down top-to-bottom, 0 scans bottom-to-top (#538). */

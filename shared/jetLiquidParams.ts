@@ -11,7 +11,7 @@ import { defineParam } from './params'
  */
 export const jetLiquidFloat = defineParam<number>({
   id: 'jet.liquidFloat', label: 'Floats up in water and lava (no thrust under)', group: 'Jet', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 const liquid = (id: string, label: string, initial: number, min: number, max: number, step: number) =>

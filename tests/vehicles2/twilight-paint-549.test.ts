@@ -30,13 +30,11 @@ describe('twilight vehicle readability, headlights and metallic flake Option B (
     params.set(vehicleShading.def.id, vehicleShading.def.default)
   })
 
-  it('keeps production defaults and Desktop Medium SpotLight budget untouched', () => {
-    expect(lightTwilightReadability.def.default).toBe(0)
-    expect(lightTwilightReadability.def.betaDefault).toBe(1)
+  it('enables twilight readability and metallic clearcoat by default while keeping Desktop Medium SpotLight budget untouched', () => {
+    expect(lightTwilightReadability.def.default).toBe(1)
     expect(lightTwilightReadability.def.scope).toBe('client')
 
-    expect(paintMetallic.def.default).toBe(0)
-    expect(paintMetallic.def.betaDefault).toBe(1)
+    expect(paintMetallic.def.default).toBe(1)
     expect(paintMetallic.def.scope).toBe('client')
 
     // Production Desktop Medium and Mobile Low..High keep real-time SpotLights off.

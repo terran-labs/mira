@@ -26,20 +26,15 @@ export function bugshotSections(snapshot: PerformanceSnapshot | null, world: str
   const postSetting = params.get('post.on')?.value
   const postStatus = postSetting === true ? 'on' : postSetting === false ? 'off' : 'unavailable'
   const currentChannel = channel()
-  const isBeta = currentChannel === 'beta'
   const allParams = params.all()
-  const previewParts: string[] = []
   const overrideParts: string[] = []
   for (let i = 0; i < allParams.length; i++) {
     const entry = allParams[i]
-    if (isBeta && entry.def.betaDefault !== undefined && entry.value === entry.def.betaDefault) {
-      previewParts.push(entry.def.id + '=' + entry.value)
-    }
     if (entry.value !== entry.def.default) {
       overrideParts.push(entry.def.id + '=' + entry.value)
     }
   }
-  const previewText = previewParts.length > 0 ? previewParts.join(', ') : 'none'
+  const previewText = 'none'
   const overrideText = overrideParts.length > 0 ? overrideParts.join(', ') : 'none'
   return [
     ['Build', live?.build ? "Version: " + live.build : pick('Version'), (import.meta.env.DEV ? "dev" : currentChannel) + ' · ' + pick('Source commit').replace(COMMIT_HASH_RE, hash => hash.slice(0, 9)), at.toISOString(), at.toLocaleString(undefined, {timeZoneName:'short'})],

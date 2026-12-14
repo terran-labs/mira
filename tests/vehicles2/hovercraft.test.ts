@@ -52,7 +52,7 @@ describe('hovercraft lateral thrust', () => {
     }
     const key = (code: string, pressed: boolean) => target.dispatchEvent(Object.assign(new Event(pressed ? 'keydown' : 'keyup'), { code }))
     try {
-      hoverStrafeThrust.value = hoverStrafeThrust.def.betaDefault!
+      hoverStrafeThrust.value = hoverStrafeThrust.def.default
       input.hoverStrafeEnabled = true
       step(60)
       for (const code of keys) key(code, true)
@@ -83,7 +83,7 @@ describe('hovercraft lateral thrust', () => {
       Object.assign(h.game, { input, camera })
       const vehicle = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 2, 0))
       try {
-        hoverStrafeThrust.value = hoverStrafeThrust.def.betaDefault!
+        hoverStrafeThrust.value = hoverStrafeThrust.def.default
         input.hoverStrafeEnabled = true
         h.step(vehicle, 60)
         vehicle.body.setLinvel({ x: 0, y: 0, z: -4 }, true)

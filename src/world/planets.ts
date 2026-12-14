@@ -10,7 +10,7 @@
  * The server consumes the recipe data separately from client slider registration.
  */
 import { recipeIdForLook } from '../../shared/recipes'
-import { defaultForChannel, params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
+import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
 import { ISLAND_SIZES, PLANETS, planetById, recipeKeys, type IslandSize, type PlanetRecipe } from './planetRecipes'
@@ -112,7 +112,7 @@ export function biomeLine(recipe: PlanetRecipe): string {
 
 /**
  * The current world as a short string for a link: the recipe id, the seed, and settings
- * that differ from the recipe or whose defaults depend on which channel opens the link.
+ * that differ from the recipe or unified defaults.
  */
 export function encodeWorld(): string {
   const recipe = currentPlanet()
@@ -123,22 +123,20 @@ export function encodeWorld(): string {
     if (id === worldSeed.def.id || id === 'sun.dayEpoch') continue
     const def = params.get(id)!.def
     const recipeValue = recipe.values[id]
-    const variesByChannel = recipeValue === undefined && def.betaDefault !== undefined &&
-      def.betaDefault !== defaultForChannel(def, 'production')
-    if (world[id] !== (recipeValue ?? def.default) || variesByChannel) changed.push(`${id}=${world[id]}`)
+    if (world[id] !== (recipeValue ?? def.default)) changed.push(`${id}=${world[id]}`)
   }
   const base = `${recipe.id}.${worldSeed.value}`
   return changed.length ? `${base}~${changed.join(',')}` : base
 }
 
-/** Apply a world link and return its explicit preview values for use after session restore. */
+/** Apply a world link and return its explicit world values for use after session restore. */
 export function applyWorldLink(text: string, source: ParamSource = 'preset'): Record<string, ParamValue> | null {
   const m = WORLD_LINK_RE.exec(text.trim())
   if (!m) return null
   const recipe = planetById(m[1])
   if (!recipe) return null
   applyPlanet(recipe.id, Number(m[2]), { source })
-  const previewValues: Record<string, ParamValue> = {}
+  const linkedValues: Record<string, ParamValue> = {}
   if (m[3]) {
     for (const pair of m[3].split(',')) {
       const i = pair.indexOf('=')
@@ -149,16 +147,16 @@ export function applyWorldLink(text: string, source: ParamSource = 'preset'): Re
       const param = params.get(id)
       if (param?.def.scope !== 'world') continue
       params.set(id, raw === 'true' ? true : raw === 'false' ? false : Number(raw), source)
-      if (param.def.betaDefault !== undefined) previewValues[id] = param.value
+      linkedValues[id] = param.value
     }
   }
   // Ordinary planet selection preserves unrelated manual settings. A world link opens
-  // its own settings, so omitted preview values start from the destination defaults.
+  // its own settings, so omitted world values start from the destination defaults.
   for (const { def, value } of params.all()) {
-    if (def.scope !== 'world' || def.betaDefault === undefined || value === def.default) continue
-    if (recipe.values[def.id] === undefined && previewValues[def.id] === undefined) params.set(def.id, def.default, source)
+    if (def.scope !== 'world' || def.id === worldSeed.def.id || def.id === worldNameSeed.def.id || def.id === 'sun.dayEpoch' || value === def.default) continue
+    if (recipe.values[def.id] === undefined && linkedValues[def.id] === undefined) params.set(def.id, def.default, source)
   }
-  return previewValues
+  return linkedValues
 }
 
 /** Apply a string made by `encodeWorld`. Returns false if it is not one. */

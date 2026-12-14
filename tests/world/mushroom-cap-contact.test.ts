@@ -199,7 +199,7 @@ async function landOnCap(give: number) {
   }
 }
 
-for (const give of [0, mushroomWheelGive.def.betaDefault ?? .5]) {
+for (const give of [0, mushroomWheelGive.def.default]) {
   it(`a Buggy lands on a giant cap, rests on it, drives off and leaves it upright (wheel give ${give})`, async () => {
     const r = await landOnCap(give)
     expect(r.finite).toBe(true)

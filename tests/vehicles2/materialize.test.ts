@@ -546,9 +546,7 @@ describe('the X-ray share of a materialization',()=>{
 
   it('ships on by default in production and beta',()=>{
     expect(materializeArrivalLead.def.default).toBeGreaterThan(0)
-    expect(materializeArrivalLead.def.betaDefault).toBeUndefined()
     expect(materializeXray.def.default).toBeGreaterThan(0)
     expect(materializeXray.def.default).toBeLessThan(1)
-    expect(materializeXray.def.betaDefault).toBeUndefined()
   })
 })

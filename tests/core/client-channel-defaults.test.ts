@@ -24,24 +24,24 @@ async function boot(hostname: string, entry: 'client' | 'map' = 'client') {
 afterEach(() => vi.unstubAllGlobals())
 
 it.each([
-  ['beta.mira.cc', true],
-  ['mira-preview.example.workers.dev', true],
-  ['mira.cc', false],
-] as const)('applies runtime defaults to the client registry on %s', async (host, beta) => {
+  ['beta.mira.cc'],
+  ['mira-preview.example.workers.dev'],
+  ['mira.cc'],
+] as const)('applies identical unified defaults to the client registry on %s (#680)', async (host) => {
   const { early } = await boot(host)
-  expect([early.value, early.def.default]).toEqual([Number(beta), Number(beta)])
+  expect([early.value, early.def.default]).toEqual([1, 1])
 })
 
-it('uses the same beta defaults in the separately initialized map worker', async () => {
+it('uses the same unified defaults in the separately initialized map worker', async () => {
   const { early } = await boot('beta.mira.cc', 'map')
   expect(early.value).toBe(1)
 })
 
-it('shares exact preview values in both directions across channels', async () => {
+it('shares clean links and explicit world overrides in both directions across channels', async () => {
   const beta = await boot('beta.mira.cc')
   beta.applyPlanet('alpine', 42)
   const untouchedBeta = beta.encodeWorld()
-  expect(untouchedBeta.split('~')[1].split(',')).toContain(`${previewId}=1`)
+  expect(untouchedBeta).toBe('alpine.42')
   beta.params.set(previewId, 0)
   const manualOff = beta.encodeWorld()
   expect(manualOff.split('~')[1].split(',')).toContain(`${previewId}=0`)
@@ -49,17 +49,17 @@ it('shares exact preview values in both directions across channels', async () =>
   const production = await boot('mira.cc')
   production.applyPlanet('alpine', 42)
   const untouchedProduction = production.encodeWorld()
-  expect(untouchedProduction.split('~')[1].split(',')).toContain(`${previewId}=0`)
+  expect(untouchedProduction).toBe('alpine.42')
   expect(production.decodeWorld(untouchedBeta)).toBe(true)
   expect(production.early.value).toBe(1)
   expect(production.decodeWorld(manualOff)).toBe(true)
   expect(production.early.value).toBe(0)
 
   const recipient = await boot('beta.mira.cc')
-  expect(recipient.decodeWorld(untouchedProduction)).toBe(true)
+  expect(recipient.decodeWorld(manualOff)).toBe(true)
   expect(recipient.early.value).toBe(0)
-  // Picking another planet preserves manual settings. Old links without the setting
-  // still open the recipe with this client's default.
+  // Picking another planet preserves manual settings. Clean links without the setting
+  // open the recipe with the unified default.
   recipient.applyPlanet('desert', 43)
   expect(recipient.early.value).toBe(0)
   expect(recipient.decodeWorld('alpine.42')).toBe(true)

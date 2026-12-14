@@ -40,9 +40,8 @@ afterEach(() => {
 })
 
 describe('first-principles waterways redesign (#569)', () => {
-  it('keeps production default disabled while enabling waterwaysV2 on beta preview', () => {
-    expect(terrainWaterwaysV2.def.default).toBe(0)
-    expect(terrainWaterwaysV2.def.betaDefault).toBe(1)
+  it('enables waterwaysV2 by default (1) and preserves legacy generation when turned off (0)', () => {
+    expect(terrainWaterwaysV2.def.default).toBe(1)
 
     applyPlanet('alpine', 373048)
     const prodSettings = { ...currentTerrainSettings(), waterwaysV2: 0 }

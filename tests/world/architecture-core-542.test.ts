@@ -231,7 +231,6 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
     expect(worldSpaceBases.def.id).toBe('world.spaceBases')
     expect(worldSpaceBases.def.scope).toBe('world')
     expect(worldSpaceBases.def.default).toBe(0)
-    expect(worldSpaceBases.def.betaDefault).toBe(0)
     expect(params.get('world.spaceBases')).toBe(worldSpaceBases)
   })
 

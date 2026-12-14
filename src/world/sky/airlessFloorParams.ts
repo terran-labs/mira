@@ -9,7 +9,7 @@ import { paletteFor } from '../terrain/palettes'
 import { airlessFloor, type AirlessFloor } from './airlessLighting'
 
 const g = 'Sun', c = 'client' as const
-export const airlessFloorOn = defineParam<number>({ id: 'light.airlessFloor', label: 'Starlight and bounce in airless shadow', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 1 })
+export const airlessFloorOn = defineParam<number>({ id: 'light.airlessFloor', label: 'Starlight and bounce in airless shadow', group: g, scope: c, default: 1, min: 0, max: 1, step: 1 })
 export const airlessStarlight = defineParam({ id: 'light.airlessStarlight', label: 'Airless starlight floor', group: g, scope: c, default: 0.4, min: 0, max: 2, step: 0.01 })
 export const airlessBounce = defineParam({ id: 'light.airlessBounce', label: 'Airless ground bounce into shadow', group: g, scope: c, default: 0.07, min: 0, max: 0.5, step: 0.01 })
 export const airlessPlanetshine = defineParam({ id: 'light.planetshine', label: 'Planetshine', group: g, scope: c, default: 0.2, min: 0, max: 2, step: 0.02 })

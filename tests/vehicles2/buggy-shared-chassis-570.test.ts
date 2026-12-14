@@ -175,7 +175,7 @@ describe('#570 Stage 1: Buggy on shared chassis & airtime-gated airborneGyro', (
   })
 
   it('Omega shares AIR_GYRO_GRACE: silent during brief unloading and responsive past the grace window', () => {
-    params.set(omegaAirGyro.def.id, omegaAirGyro.def.betaDefault!)
+    params.set(omegaAirGyro.def.id, omegaAirGyro.def.default)
     const { game, terrain, input, step } = makeWorld(() => -50)
     const omega = new Omega(game, terrain, new THREE.Vector3(0, 20, 0), 0, 0)
     input.state.y = 1

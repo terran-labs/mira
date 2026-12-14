@@ -68,7 +68,6 @@ describe('the Cyber truck is a preview', () => {
 
   it('is offered in the switcher only to authenticated admins while vehicles.newTrucks is on, with config 0 as default', () => {
     expect(params.get('vehicles.newTrucks')?.def.default).toBe(1)
-    expect(params.get('vehicles.newTrucks')?.def.betaDefault).toBeUndefined()
     // Explicitly disabled: hidden remotely and in switcher.
     params.set('vehicles.newTrucks', 0)
     expect(isVehicleAvailable('cyber')).toBe(false)

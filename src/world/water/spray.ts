@@ -59,7 +59,7 @@ export const waterSplashDepthGain=defineParam({id:'water.splash.depthGain',label
  *   2 = layered breaking foam curtains (domain-warped soft sheets)
  *   3 = directional liquid sheet arcs & torn ribbons
  */
-export const waterSplashLook=defineParam<number>({id:'water.splashLook',label:'Splash visual style: 0 legacy, 1 droplet clusters, 2 breaking foam curtains, 3 directional sheet arcs (preview)',group:'Water',scope:'client',default:0,betaDefault:1,min:0,max:3,step:1})
+export const waterSplashLook=defineParam<number>({id:'water.splashLook',label:'Splash visual style: 0 legacy, 1 droplet clusters, 2 breaking foam curtains, 3 directional sheet arcs (preview)',group:'Water',scope:'client',default:1,min:0,max:3,step:1})
 export const WATER_SPLASH_LOOK_NAMES = {
   0: 'Legacy isotropic',
   1: 'Organic droplet clusters',

@@ -22,7 +22,7 @@ import type { Footprint } from '../terrain/swish'
  */
 export const coverWheelPrints = defineParam({
   id: 'cover.wheelPrints', label: 'Grass pressed by each wheel, laid along the travel (preview)', group: 'Graphics', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 /** Radians a second a plant already lying in a track may turn toward a new pass (a reverse over it). */
 export const coverTrackTurn = defineParam({

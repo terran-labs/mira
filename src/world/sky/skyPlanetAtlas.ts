@@ -22,14 +22,13 @@ export const SKY_ATLAS_W = SKY_ATLAS_COLS * SKY_TILE_W
 export const SKY_ATLAS_H = SKY_ATLAS_ROWS * SKY_TILE_H
 const SKY_TILE_TERRAIN_RES = 65
 
-/** High+ rotating textured sky planets preview toggle (betaDefault: 1, default: 0, client-scoped). */
+/** High+ rotating textured sky planets toggle (default: 1, client-scoped). */
 export const skyTexturedPlanets = defineParam({
   id: 'sky.texturedPlanets',
   label: 'Textured rotating sky planets (High+)',
   group: 'Sky',
   scope: 'client',
-  default: 0,
-  betaDefault: 1,
+  default: 1,
   min: 0,
   max: 1,
   step: 1,

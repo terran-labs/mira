@@ -31,7 +31,6 @@ describe('previews', () => {
   it('ship on in production and beta', () => {
     for (const p of [skyNeighbourWorlds, skyLimbShafts, skySpaceSun]) {
       expect(p.def.default, p.def.id).toBe(1)
-      expect(p.def.betaDefault, p.def.id).toBeUndefined()
     }
     // Everyone in a room sees the same sky; the shafts and the sun's look are each player's own.
     expect(skyNeighbourWorlds.def.scope).toBe('world')

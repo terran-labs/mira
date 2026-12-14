@@ -43,7 +43,6 @@ const kelp = (over: Partial<SeaShaft> = {}): SeaShaft => ({ x: 0, y: -20, z: 0, 
 describe('flexible sea plant shafts', () => {
   it('is on in production and beta, as a world setting', () => {
     expect(waterShaftContact.def.default).toBe(1)
-    expect(waterShaftContact.def.betaDefault).toBeUndefined()
     expect(waterShaftContact.def.scope).toBe('world')
   })
 

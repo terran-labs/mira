@@ -228,21 +228,18 @@ describe('cooperative held midair air-roll primitive (BrushDrivetrain.airborneGy
     expect(highJump.roll).toBeCloseTo(-1.6, 5)
   })
 
-  it('exposes production-safe defaults (0) and active betaDefaults on Omega, Buggy, and Cyber', () => {
-    expect(omegaAirRoll.def.default).toBe(0)
-    expect(omegaAirRoll.def.betaDefault).toBeGreaterThan(0)
-    expect(buggyAirRoll.def.default).toBe(0)
-    expect(buggyAirRoll.def.betaDefault).toBeGreaterThan(0)
-    expect(cyberAirRoll.def.default).toBe(0)
-    expect(cyberAirRoll.def.betaDefault).toBeGreaterThan(0)
+  it('exposes active unified air-roll defaults on Omega, Buggy, and Cyber (#680)', () => {
+    expect(omegaAirRoll.def.default).toBeGreaterThan(0)
+    expect(buggyAirRoll.def.default).toBeGreaterThan(0)
+    expect(cyberAirRoll.def.default).toBeGreaterThan(0)
   })
 })
 
 describe('live vehicles cooperative air-roll (#555)', () => {
   it('Omega: zero hands-off auto-leveling, continuous held air-roll, faster recovery, and deliberate barrel roll completion', () => {
     const { game, terrain, step } = makeAirWorld()
-    omegaAirGyro.value = omegaAirGyro.def.betaDefault!
-    omegaAirRoll.value = omegaAirRoll.def.betaDefault!
+    omegaAirGyro.value = omegaAirGyro.def.default
+    omegaAirRoll.value = omegaAirRoll.def.default
 
     // 1. Hands-off at 40 deg left bank: stays banked (pure ballistic physics, no auto-leveling).
     const idleTruck = new Omega(game, terrain, new THREE.Vector3(0, 80, 0), 0, 0)
@@ -292,8 +289,10 @@ describe('live vehicles cooperative air-roll (#555)', () => {
     expect(recDelta).toBeGreaterThan(awayDelta * 1.15)
   })
 
-  it('Omega stays strictly invariant at production default (omegaAirGyro = 0, omegaAirRoll = 0)', () => {
+  it('Omega stays strictly invariant when turned off (omegaAirGyro = 0, omegaAirRoll = 0)', () => {
     const { game, terrain, step } = makeAirWorld()
+    omegaAirGyro.value = 0
+    omegaAirRoll.value = 0
     expect(omegaAirGyro.value).toBe(0)
     expect(omegaAirRoll.value).toBe(0)
     const truck = new Omega(game, terrain, new THREE.Vector3(0, 120, 0), 0, 0)
@@ -309,8 +308,8 @@ describe('live vehicles cooperative air-roll (#555)', () => {
     const { game, terrain, step } = makeAirWorld()
     buggyAirGyroPitch.value = 4.8
     buggyAirGyroRoll.value = 5.2
-    buggyAirRoll.value = buggyAirRoll.def.betaDefault!
-    cyberAirRoll.value = cyberAirRoll.def.betaDefault!
+    buggyAirRoll.value = buggyAirRoll.def.default
+    cyberAirRoll.value = cyberAirRoll.def.default
 
     const buggy = new MiraBuggy(game, terrain, new THREE.Vector3(0, 140, 0), 0)
     buggy.isLocal = false
@@ -339,10 +338,10 @@ describe('live vehicles cooperative air-roll (#555)', () => {
 
   it('resting upside down on the roof does not trigger air-roll or airborne spool, while inverted midair high above ground still rolls cleanly', () => {
     const { game, terrain, step } = makeAirWorld()
-    omegaAirGyro.value = omegaAirGyro.def.betaDefault!
-    omegaAirRoll.value = omegaAirRoll.def.betaDefault!
-    buggyAirRoll.value = buggyAirRoll.def.betaDefault!
-    cyberAirRoll.value = cyberAirRoll.def.betaDefault!
+    omegaAirGyro.value = omegaAirGyro.def.default
+    omegaAirRoll.value = omegaAirRoll.def.default
+    buggyAirRoll.value = buggyAirRoll.def.default
+    cyberAirRoll.value = cyberAirRoll.def.default
     const upsideDown = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI)
 
     // Inverted Omega resting on roof on flat floor: gyro stays gated off (zero airSpool, stays inverted).
@@ -406,10 +405,10 @@ describe('live vehicles cooperative air-roll (#555)', () => {
       }
     }
 
-    omegaAirGyro.value = omegaAirGyro.def.betaDefault!
-    omegaAirRoll.value = omegaAirRoll.def.betaDefault!
-    buggyAirRoll.value = buggyAirRoll.def.betaDefault!
-    cyberAirRoll.value = cyberAirRoll.def.betaDefault!
+    omegaAirGyro.value = omegaAirGyro.def.default
+    omegaAirRoll.value = omegaAirRoll.def.default
+    buggyAirRoll.value = buggyAirRoll.def.default
+    cyberAirRoll.value = cyberAirRoll.def.default
 
     const buggy = new MiraBuggy(game, terrain, new THREE.Vector3(0, 1.0, 0), 0)
     buggy.isLocal = false

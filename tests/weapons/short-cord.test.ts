@@ -40,13 +40,13 @@ function winch(minLength: number, mass: number, start = 30, seconds = 30) {
 }
 
 describe('a short grapple cord', () => {
-  it('reels in to its shortest on beta, a metre from the anchor', () => {
-    expect(bungeeMinLength.def.betaDefault).toBeLessThanOrEqual(1)
-    expect(bungeeMinLength.def.min).toBeLessThanOrEqual(bungeeMinLength.def.betaDefault!)
+  it('reels in to its shortest by default, a metre from the anchor', () => {
+    expect(bungeeMinLength.def.default).toBeLessThanOrEqual(1)
+    expect(bungeeMinLength.def.min).toBeLessThanOrEqual(bungeeMinLength.def.default)
   })
 
   it.each([30, 120, 600])('winches a vehicle of mass %i right up to the anchor and settles there without a bounce', mass => {
-    const min = bungeeMinLength.def.betaDefault!
+    const min = bungeeMinLength.def.default
     const r = winch(min, mass)
     expect([r.x, r.v, r.peakAccel].every(Number.isFinite)).toBe(true)
     // Arrives, close to the shortest cord, and still.

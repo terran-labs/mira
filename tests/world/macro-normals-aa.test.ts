@@ -22,7 +22,6 @@ const variances = [0, 1e-6, 1e-4, 0.001, 0.01, 0.05, 0.2, 0.6, 2, 50]
 describe('the highlight\'s width', () => {
   it('ships on by default and is untouched when turned off', () => {
     expect(terrainMacroNormalsAA.def.default).toBe(1)
-    expect(terrainMacroNormalsAA.def.betaDefault).toBeUndefined()
     for (const r of roughnesses) for (const v of variances) expect(widenedRoughness(r, v, 0, false)).toBe(r)
   })
 

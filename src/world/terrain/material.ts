@@ -61,7 +61,7 @@ export const terrainAccent = defineParam({ ...R, id: 'terrain.accent', label: 'G
  * Option A, violet mineral seams (1). Client-scoped: visual only, zero extra work when 0.
  */
 export const volcanicAccentBands = defineParam<number>({
-  ...R, default: 0, betaDefault: 1, id: 'terrain.volcanicAccentBands',
+  ...R, default: 1, id: 'terrain.volcanicAccentBands',
   label: 'Volcanic mineral accent: violet seams along rock beds (preview)',
 })
 /** Effective volcanic rock-bed seam weight for biome `look` and slider `setting` (0 on every non-Volcanic world). */

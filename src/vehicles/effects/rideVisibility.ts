@@ -26,11 +26,11 @@ export const rideVehicleVisibility = defineParam<number>({
  */
 export const rideCentreClear = defineParam<number>({
   id: 'camera.rideCentreClear', label: 'Ride view: see-through at the centre of the frame (%)', group: 'Camera',
-  scope: 'client', default: 0, betaDefault: 70, min: 0, max: 100, step: 1,
+  scope: 'client', default: 70, min: 0, max: 100, step: 1,
 })
 export const rideEdgeClear = defineParam<number>({
   id: 'camera.rideEdgeClear', label: 'Ride view: see-through at the edge of the frame (%)', group: 'Camera',
-  scope: 'client', default: 0, betaDefault: 10, min: 0, max: 100, step: 1,
+  scope: 'client', default: 10, min: 0, max: 100, step: 1,
 })
 
 const storagePrefix = 'mira.camera.rideVehicleVisibility.'

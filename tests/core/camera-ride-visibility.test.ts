@@ -82,10 +82,9 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
     expect(rideVignetteClear(99, 70, 10).centre).toBeLessThan(0.02)
     expect(rideVignetteClear(55, 70, 10)).toEqual({ centre: 0.7, edge: 0.1 })
 
-    // Production defaults keep vignette off until owner sign-off.
-    expect(rideVehicleVisibility.def.betaDefault).toBeUndefined()
-    expect(rideCentreClear.def.default).toBe(0)
-    expect(rideEdgeClear.def.default).toBe(0)
+    // Unified defaults enable the calibrated ride vignette across beta and production (#680).
+    expect(rideCentreClear.def.default).toBe(70)
+    expect(rideEdgeClear.def.default).toBe(10)
   })
 
   it('restores 100% native opaque PBR with shadows at 100% even when rideCentreClear is 70', () => {

@@ -54,9 +54,8 @@ function hueDiffDeg(a: number, b: number): number {
 }
 
 describe('luminous energy FX and force fields (#558)', () => {
-  it('keeps production default at 0 and betaDefault at 1 with exact #541 parity at 0', () => {
-    expect(fxLuminousEnergy.def.default).toBe(0)
-    expect(fxLuminousEnergy.def.betaDefault).toBe(1)
+  it('enables luminous energy by default (1) with exact #541 parity when turned off (0)', () => {
+    expect(fxLuminousEnergy.def.default).toBe(1)
     expect(fxLuminousEnergy.def.scope).toBe('client')
 
     params.set(fxLuminousEnergy.def.id, 0)

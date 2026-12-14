@@ -57,14 +57,14 @@ describe('the hovercraft on the Moon', () => {
   })
 
   it('gets going on beta far sooner than the shipped craft, and stays upright doing it', () => {
-    const keep = hoverLowGravityDrive.def.betaDefault!
+    const keep = hoverLowGravityDrive.def.default
     const shipped = launch(MOON, 0, 20), beta = launch(MOON, keep, 20)
     expect(beta.seconds).toBeLessThan(shipped.seconds / 2)
     expect(beta.lowest).toBeGreaterThan(0.8)
   })
 
   it('on beta never runs past its top speed on the Moon, and still turns there', () => {
-    const t = craft(MOON, hoverLowGravityDrive.def.betaDefault!)
+    const t = craft(MOON, hoverLowGravityDrive.def.default)
     Object.assign(t.input.state, { y: 1 })
     let fastest = 0
     for (let k = 0; k < 40 * 60; k++) { t.h.step(t.v, 1); fastest = Math.max(fastest, t.speed()) }

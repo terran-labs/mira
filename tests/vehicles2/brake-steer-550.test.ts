@@ -37,7 +37,7 @@ function upOf(q: { x: number; y: number; z: number; w: number }): number {
 
 function applyBetaDefaults(): void {
   for (const p of params.all()) {
-    if (p.def.betaDefault !== undefined) params.set(p.def.id, p.def.betaDefault)
+    params.set(p.def.id, p.def.default)
   }
 }
 

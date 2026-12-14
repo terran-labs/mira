@@ -59,8 +59,7 @@ export const camUnifiedOrbit = defineParam<number>({
   label: 'Unified smart orbit camera and tight aim framing (preview)',
   group: 'Camera',
   scope: 'client',
-  default: 0,
-  betaDefault: 1,
+  default: 1,
   min: 0,
   max: 1,
   step: 1,
@@ -1486,16 +1485,18 @@ export class ChaseCamera implements System {
         // Limit extrapolation to one arm length on abrupt changes of view or zoom.
         const look = Math.min(horizon / dt, distance / Math.max(1e-6, Math.sqrt(dx * dx + dz * dz)))
         const sx = this.desired.x + dx * look, sz = this.desired.z + dz * look
-        const ground = ringHeight(this.terrain, sx, sz, 1.2 - close * 0.5, subLava, unified ? this.desired.y : undefined)
+        const ground = Math.max(
+          ringHeight(this.terrain, this.desired.x, this.desired.z, 1.2 - close * 0.5, subLava, unified ? this.desired.y : undefined),
+          ringHeight(this.terrain, sx, sz, 1.2 - close * 0.5, subLava, unified ? this.desired.y : undefined),
+        )
         let swingCap = 10
         if (unified) {
-          const swingBudget = Math.min(10, maxLiftCap + Math.max(0, this.pivot.y - this.desired.y))
           const swingGround = this.terrain.viewHeightAt ? this.terrain.viewHeightAt(sx, sz, this.desired.y) : this.terrain.heightAt(sx, sz)
           const swingProbeY = Number.isFinite(swingGround) ? Math.max(this.desired.y, swingGround + 0.15) : this.desired.y
-          const swingSpan = Math.max(1.0, this.desired.y + swingBudget + 0.8 - swingProbeY)
+          const swingSpan = Math.max(1.0, this.desired.y + 10.8 - swingProbeY)
           const swingCeil = castCeilingClearance(this.game.world, sx, swingProbeY, sz, swingSpan, vehicle?.body)
           const swingHeadroom = Number.isFinite(swingCeil) ? Math.max(0, swingProbeY + swingCeil - this.desired.y - 0.5) : Infinity
-          swingCap = Math.min(swingBudget, swingHeadroom)
+          swingCap = Math.min(10, swingHeadroom)
         }
         wanted = Math.max(wanted, Math.min(swingCap, ground + clearance - this.desired.y))
       }
@@ -1570,11 +1571,16 @@ export class ChaseCamera implements System {
       }
       const floor = floorSurface + clearance
       if (camera.position.y < floor) {
-        const liftAdd = (1 - close) * (floor - camera.position.y)
-        const floorLiftBudget = Math.min(10, camMaxArmLift.value + Math.max(0, this.pivot.y - (this.desired.y - this.lift)))
-        this.lift = unified ? Math.min(floorLiftBudget, this.lift + liftAdd) : this.lift + liftAdd
-        camera.position.y = floor
-        if ((worldClipped || unified) && mode !== 4) {
+        const liftNeed = floor - camera.position.y
+        let appliedLift = liftNeed
+        if (unified && this.game.world) {
+          const ceil = castCeilingClearance(this.game.world, camera.position.x, camera.position.y, camera.position.z, liftNeed + 0.6, vehicle?.body)
+          appliedLift = Math.min(liftNeed, Math.max(0, ceil - 0.5))
+        }
+        const liftAdd = (1 - close) * appliedLift
+        this.lift = Math.min(10, this.lift + liftAdd)
+        camera.position.y += appliedLift
+        if (worldClipped && mode !== 4) {
           const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35))
           if (clipCameraAgainstWorld(this.game.world, this.pivot, camera.position, probeRadius, this.worldClipOut, vehicle?.body)) {
             camera.position.copy(this.worldClipOut)

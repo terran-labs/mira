@@ -20,9 +20,8 @@ function display(irradiance: number, exposure: number): number {
   return 255 * (f <= .0031308 ? 12.92 * f : 1.055 * f ** (1 / 2.4) - .055)
 }
 
-it('is preview only: off in production, on in beta', () => {
-  expect(airlessFloorOn.def.default).toBe(0)
-  expect(airlessFloorOn.def.betaDefault).toBe(1)
+it('is enabled by default across channels (#680)', () => {
+  expect(airlessFloorOn.def.default).toBe(1)
 })
 
 it('never leaves an upward face in shadow black on the Moon, at any sun height', () => {

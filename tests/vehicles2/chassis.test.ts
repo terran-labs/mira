@@ -236,7 +236,7 @@ describe('SteeringRig', () => {
     steerAngle: 32, rearSteer: 9, crabAngle: 22, grip: 1.5, turnShare: LEGACY_TURN_SHARE, floorDeg: 0, rearFadeFrom: 14, rearFadeTo: 30, airReach: 0, ...over,
   })
   const at = (speed: number, l: SteerLimits, steer = 1, crab = 0) => steerRig(steer, crab, speed, 3.2, 9.81, l, { front: 0, rear: 0, same: 0 })
-  const beta = () => limits({ turnShare: omegaTurnShare.def.betaDefault!, floorDeg: omegaSteerFloor.def.betaDefault! })
+  const beta = () => limits({ turnShare: omegaTurnShare.def.default, floorDeg: omegaSteerFloor.def.default })
 
   it('keeps the full slow-speed lock, and the beta settings turn harder than the first truck at 30 and 40 m/s', () => {
     expect(Math.abs(at(2, beta()).front)).toBeCloseTo(32 * RAD, 9)
@@ -317,9 +317,9 @@ describe('ThrusterPack', () => {
 })
 
 describe('ChassisStability', () => {
-  it('the beta fin lets the truck turn more freely at speed than the first truck did', () => {
+  it('the unified fin lets the truck turn more freely at speed than the first truck did', () => {
     const decay = (coeff: number) => finYawDecay({ finCoeff: coeff, yawStability: 3, aeroMax: 50, assistFrom: 6, assistTo: 14 }, 35, 1.6, 118, 270)
-    expect(decay(omegaFinCoeff.def.betaDefault!)).toBeLessThan(decay(omegaFinCoeff.def.default))
+    expect(decay(omegaFinCoeff.def.default)).toBeLessThan(decay(0.04))
   })
 
   it('the fin does nothing below walking pace and the yaw damper gives way to the driver', () => {

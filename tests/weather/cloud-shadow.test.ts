@@ -109,7 +109,6 @@ describe('cloud shade in a shader', () => {
 describe('cloud shadows by quality level', () => {
   it('ships on in production and beta', () => {
     expect(weatherCloudShadows.def.default).toBe(1)
-    expect(weatherCloudShadows.def.betaDefault).toBeUndefined()
     expect(weatherCloudShadows.def.scope).toBe('client')
   })
 

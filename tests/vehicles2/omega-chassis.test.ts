@@ -27,9 +27,26 @@ afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.defau
 const BUILDS = OMEGA_BUILDS.map(b => [b.name, b.id] as const)
 const ROAD = OMEGA_BUILDS.filter(b => b.gear !== 'tracks').map(b => [b.name, b.id] as const)
 
-/** Every Omega setting at the value beta starts it on. */
+/** Every Omega setting at its unified default. */
 function betaOmega(): void {
-  for (const p of params.all()) if (p.def.id.startsWith('omega.') && p.def.betaDefault !== undefined) params.set(p.def.id, p.def.betaDefault)
+  for (const p of params.all()) if (p.def.id.startsWith('omega.')) params.set(p.def.id, p.def.default)
+}
+
+/** Legacy pre-Wave-3A Omega defaults (before #680 unified beta and production). */
+function legacyOmega(): void {
+  const legacy: Record<string, number> = {
+    'omega.turnShare': 1.15,
+    'omega.steerFloor': 0,
+    'omega.rearSteerFade': 30,
+    'omega.finCoeff': 0.04,
+    'omega.airGyro': 0,
+    'omega.airRoll': 0,
+    'omega.airSteerReach': 0,
+    'omega.gravityPreload': 0,
+    'omega.sealLookahead': 0,
+    'omega.rollAssist': 0,
+  }
+  for (const [id, value] of Object.entries(legacy)) params.set(id, value)
 }
 
 function truck(config: number, opts: { y?: number; gravity?: number; floor?: boolean; setup?: (h: ReturnType<typeof harness>) => void } = {}) {
@@ -269,9 +286,10 @@ describe('the Omega on its side', () => {
 })
 
 describe('the Omega in the air (#513)', () => {
-  it('throttle lifts the nose and the brake drops it, with the gyro on; the shipped truck does neither', () => {
+  it('throttle lifts the nose and the brake drops it, with the gyro on; turned off it does neither', () => {
     const rate = (beta: boolean, controls: Partial<{ y: number; brakes: boolean }>) => {
       if (beta) betaOmega()
+      else legacyOmega()
       const { h, v, input, pitchRate } = truck(0, { y: 12 })
       Object.assign(input.state, controls)
       h.step(v, 30)
@@ -301,9 +319,10 @@ describe('the Omega in the air (#513)', () => {
 })
 
 describe('the Omega turning at speed', () => {
-  it('the beta settings turn the truck further at 30 m/s than the first truck did, and it stays on its wheels', () => {
+  it('the unified settings turn the truck further at 30 m/s than the first truck did, and it stays on its wheels', () => {
     const turned = (beta: boolean) => {
       if (beta) betaOmega()
+      else legacyOmega()
       const { h, v, input, heading, up } = truck(0)
       h.step(v, 200)
       v.body.setLinvel({ x: 0, y: 0, z: -30 }, true)
@@ -340,9 +359,10 @@ describe('closing up before the water', () => {
     expect(secondsToSubmerge({ ...path, x: 18, y: 8, vy: 0, grounded: false }, lake, 3)).toBeLessThan(3)
   })
 
-  it('with the roof off, heading for a lake, it starts closing before it is in; the shipped truck waits', () => {
+  it('with the roof off, heading for a lake, it starts closing before it is in; turned off it waits', () => {
     const run = (beta: boolean) => {
       if (beta) betaOmega()
+      else legacyOmega()
       const { h, v, input } = truck(0, { setup: h => Object.assign(h.terrain, lake) })
       Object.assign(input.state, { special: true })
       h.step(v, 150)
@@ -359,7 +379,7 @@ describe('closing up before the water', () => {
     expect(beta.under).toBe(false)
     expect(beta.ahead).toBe(true)
     expect(beta.open).toBeLessThan(1)
-    expect(omegaSealLookahead.def.default).toBe(0)
+    expect(omegaSealLookahead.def.default).toBe(1.8)
     const shipped = run(false)
     expect(shipped.ahead).toBe(false)
     expect(shipped.open).toBe(1)

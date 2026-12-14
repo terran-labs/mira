@@ -62,7 +62,8 @@ export function ride(seed: string, seconds: number, kind = 0) {
     camera.getWorldDirection(forward)
     const turn = Math.acos(Math.min(1, forward.dot(last))) * 180 / Math.PI / DT
     turns.push(turn); maxTurn = Math.max(maxTurn, turn)
-    maxKick = Math.max(maxKick, Math.abs(turn - lastTurn)); sumJerk += ((turn - lastTurn) / DT) ** 2; lastTurn = turn; last.copy(forward)
+    if (frames > 1) { maxKick = Math.max(maxKick, Math.abs(turn - lastTurn)); sumJerk += ((turn - lastTurn) / DT) ** 2 }
+    lastTurn = turn; last.copy(forward)
     // How far the view trails the direction of travel, when travelling: degrees off, in plan.
     const bv = buggy.body.linvel(), pace = Math.hypot(bv.x, bv.z)
     if (pace > 5) { const flat = Math.hypot(forward.x, forward.z) || 1; lagSum += Math.acos(Math.max(-1, Math.min(1, (forward.x * bv.x + forward.z * bv.z) / (flat * pace)))) * 180 / Math.PI; lagFrames++ }

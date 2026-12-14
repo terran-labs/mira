@@ -11,7 +11,7 @@ import { defineParam } from '../../../../shared/params'
 
 export const caveBounce = defineParam({
   id: 'light.caveBounce', label: 'Cave bounce light (sunlight bounced in through the mouth)', group: 'Light', scope: 'client',
-  default: 0, betaDefault: 1.5, min: 0, max: 2, step: 0.01,
+  default: 1.5, min: 0, max: 2, step: 0.01,
 })
 
 /**
@@ -39,7 +39,7 @@ export const caveBounceKnee = defineParam({
  */
 export const caveMouthSky = defineParam({
   id: 'light.caveMouthSky', label: 'Cave sky light: share taken from the mouth\'s horizon', group: 'Light', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.01,
+  default: 1, min: 0, max: 1, step: 0.01,
 })
 /** The mouth sky's brightness, as a multiple of the sky ambient it replaces (#644): 1 keeps it exactly. */
 export const caveMouthSkyGain = defineParam({

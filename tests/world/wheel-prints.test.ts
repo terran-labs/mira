@@ -37,9 +37,8 @@ function drive(field: SwishField, z0: number, z1: number, speed: number, trail: 
 }
 
 describe('ground cover under a vehicle\'s wheels (issue 533)', () => {
-  it('is a preview: off in production, on in the beta', () => {
-    expect(coverWheelPrints.def.default).toBe(0)
-    expect(coverWheelPrints.def.betaDefault).toBe(1)
+  it('is enabled by default across channels (#680)', () => {
+    expect(coverWheelPrints.def.default).toBe(1)
   })
 
   it('presses only under the wheels: a plant between them under a high body stands', () => {

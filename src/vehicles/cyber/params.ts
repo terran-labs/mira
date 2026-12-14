@@ -67,7 +67,7 @@ export const cyberPower = defineParam({
 /** Cooperative held midair air-roll authority under steer + throttle on non-thruster Cyber configs (#555): rad/s^2. */
 export const cyberAirRoll = defineParam({
   id: 'cyber.airRoll', label: 'Midair held roll control', group: 'Cyber', scope: 'world',
-  default: 0, betaDefault: 3.0, min: 0, max: 8, step: 0.2,
+  default: 3.0, min: 0, max: 8, step: 0.2,
 })
 
 /**

@@ -24,7 +24,6 @@ afterEach(() => {
 
 it('is off by default on every channel', () => {
   expect(sunYearDays.def.default).toBe(0)
-  expect(sunYearDays.def.betaDefault).toBeUndefined()
   expect(sunYearDays.def.scope).toBe('world')
 })
 

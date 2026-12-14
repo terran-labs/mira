@@ -69,10 +69,9 @@ function fakePeer() {
 }
 
 describe('surf break parameters and Room server replication', () => {
-  it('registers world-scoped water.surfBreaks (betaDefault 1) and water.surfHeight and accepts Room updates', () => {
+  it('registers world-scoped water.surfBreaks (default 1) and water.surfHeight and accepts Room updates', () => {
     expect(waterSurfBreaks.def.scope).toBe('world')
-    expect(waterSurfBreaks.def.default).toBe(0)
-    expect(waterSurfBreaks.def.betaDefault).toBe(1)
+    expect(waterSurfBreaks.def.default).toBe(1)
     expect(waterSurfHeight.def.scope).toBe('world')
     expect(waterSurfHeight.def.default).toBe(6.5)
 
@@ -90,7 +89,7 @@ describe('surf break parameters and Room server replication', () => {
     }))
 
     const welcome = guest.sent.find((m) => m.type === 'welcome') as { params: Record<string, unknown> }
-    expect(welcome.params['water.surfBreaks']).toBe(1)
+    expect(welcome.params['water.surfBreaks'] ?? waterSurfBreaks.def.default).toBe(1)
     expect(welcome.params['water.surfHeight']).toBe(7.5)
     expect(room.snapshot().params['water.surfBreaks']).toBe(1)
     expect(room.snapshot().params['water.surfHeight']).toBe(7.5)

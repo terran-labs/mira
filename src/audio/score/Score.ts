@@ -63,7 +63,7 @@ export const lobbyPad = tune('lobbyPad', 'Lobby: pads and drone', LOBBY_PAD_DEFA
 /** The plucked string, the bell and the telemetry beeps in the lobby: 0 since 17 November 2026. */
 export const lobbyPluck = tune('lobbyPluck', 'Lobby: plucked string, bell and beeps (the old lobby)', 0, 0, 1, 0.01, 'Lobby music')
 /** Enable per-biome soundscape variations in play (preview on in beta). */
-export const biomeSoundscapes = defineParam({ id: 'audio.score.biomeSoundscapes', label: 'Biome soundscapes (preview)', group: 'Adaptive score', scope: 'client', default: false, betaDefault: true })
+export const biomeSoundscapes = defineParam({ id: 'audio.score.biomeSoundscapes', label: 'Biome soundscapes (preview)', group: 'Adaptive score', scope: 'client', default: true })
 export const biomeVariation = tune('biomeVariation', 'World music variation (0..3)', 0, 0, 3, 1)
 /**
  * The cheaper instrument set, for phones. The quality system may set it; the score also sets

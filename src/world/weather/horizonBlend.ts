@@ -1,7 +1,7 @@
 /**
  * Balanced horizon blending and strictly distance-monotonic terrain aerial depth (Issue #559).
  *
- * Driven by `weather.horizonBlend` (`default: 0` in production, `betaDefault: 1` in beta).
+ * Driven by `weather.horizonBlend` (unified `default: 1`).
  * Packs all water and terrain parameters into two shared `renderGroup` `vec4` uniforms updated
  * on render with zero per-frame allocations and zero shader recompiles:
  * - Curved ocean surfaces use `bentGrazing` to melt smoothly into the directional sky horizon

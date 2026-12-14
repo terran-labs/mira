@@ -9,13 +9,9 @@ import { spawnPointAt } from '../../src/world/terrain/spawn'
 
 defineParam<number>(previewFixture)
 
-// A portable link carries shared previews even when the sender left them at their defaults.
+// With unified beta and production defaults (#680), an untouched planet link carries only recipe and seed.
 function defaultLink(recipe: string, seed: number): string {
-  const values = PLANETS.find(p => p.id === recipe)!.values
-  const previews = params.all().filter(({ def }) =>
-    def.scope === 'world' && def.betaDefault !== undefined && def.betaDefault !== def.default && !(def.id in values))
-    .map(({ def }) => `${def.id}=${def.default}`).sort()
-  return `${recipe}.${seed}${previews.length ? '~' + previews.join(',') : ''}`
+  return `${recipe}.${seed}`
 }
 
 describe('planet recipes', () => {

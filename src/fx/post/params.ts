@@ -45,17 +45,17 @@ export const postBloomRadius = defineParam({ id: 'post.bloomRadius', label: 'Glo
 export const postBloomChroma = defineParam({
   id: 'post.bloomChroma',
   label: 'Glow chroma weight (0 luminance, 1 peak channel)',
-  group: g, scope: c, default: 0, betaDefault: 0.72, min: 0, max: 1, step: 0.05,
+  group: g, scope: c, default: 0.72, min: 0, max: 1, step: 0.05,
 })
 export const postBloomKnee = defineParam({
   id: 'post.bloomKnee',
   label: 'Glow soft-knee width',
-  group: g, scope: c, default: 0.01, betaDefault: 1.35, min: 0.01, max: 3, step: 0.05,
+  group: g, scope: c, default: 1.35, min: 0.01, max: 3, step: 0.05,
 })
 export const postBloomAnamorphic = defineParam({
   id: 'post.bloomAnamorphic',
   label: 'Horizontal anamorphic optical streaks (Cinematic / Ultra)',
-  group: g, scope: c, default: 0, betaDefault: 0.35, min: 0, max: 1.5, step: 0.05,
+  group: g, scope: c, default: 0.35, min: 0, max: 1.5, step: 0.05,
 })
 
 /**
@@ -104,7 +104,7 @@ export const postGapContrast = defineParam({ id: 'post.gapContrast', label: 'Sun
 /**
  * The reworked sun shafts (issue 360; src/fx/post/godRays.ts): light from a warm corona round
  * the sun carried through the gaps in cloud and past ridges by two cascaded radial blurs, in
- * place of the shipped burst. Ships off in production (default 0), on in beta (betaDefault 1).
+ * place of the shipped burst. On by default (1).
  * The switch is part of the graph; the look and every slider under it are uniforms, free to drag.
  */
 export const postShaftRework = defineParam({ id: 'post.shaftRework', label: 'Sun shafts: reworked light shafts (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 1, deferred: true })
@@ -185,7 +185,7 @@ export const postCloudSunriseGlow = defineParam({ id: 'post.cloudSunriseGlow', l
  * from high up: 0 fades the deck out at the limb as 1f6790b34 did (the look since v26.12.1104), 1 keeps
  * it whole there as on 10 December (cloudOrbit.ts cloudLimbVisibility). Beta shows the ring for him to judge.
  */
-export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 'Clouds: ring of cloud round the planet seen from space (0 faded, 1 as on 10 December)', group: g, scope: c, default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 'Clouds: ring of cloud round the planet seen from space (0 faded, 1 as on 10 December)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /**
  * The low deck from baked noise and the weather map (post.cloudLook 2, issue 384). Each is a
  * uniform: dragging one rebuilds nothing.

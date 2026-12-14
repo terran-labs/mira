@@ -24,14 +24,14 @@ function join(room: Room, channel: Channel, { sparse = true, world = {} }: {
 }
 
 it.each([
-  { hostChannel: 'beta' as const, guestChannel: 'production' as const, enabled: 1 },
-  { hostChannel: 'production' as const, guestChannel: 'beta' as const, enabled: 0 },
-])('keeps a $hostChannel room consistent for a $guestChannel guest', ({ hostChannel, guestChannel, enabled }) => {
+  { hostChannel: 'beta' as const, guestChannel: 'production' as const },
+  { hostChannel: 'production' as const, guestChannel: 'beta' as const },
+])('keeps a $hostChannel room consistent for a $guestChannel guest with unified defaults (#680)', ({ hostChannel, guestChannel }) => {
   const room = new Room('same-name', { channel: guestChannel })
   const host = join(room, hostChannel)
   const guest = join(room, guestChannel)
-  // A sparse welcome may omit shared defaults. Every promoted world control must
-  // still resolve to the room's value on a guest from either channel.
+  // A sparse welcome omits shared defaults. Every world control resolves to the same
+  // unified default on both beta and production.
   const promoted = ['zorb.morphTime', 'buggy.steerLimit', 'buggy.cornerDownforce', 'buggy.slide',
     'buggy.followMax', 'buggy.followSmoothing', 'jet.hoverBrakeTurn', 'sky.lobbyCelestial',
     'sky.planetaryAtmo', 'world.scenerySpringPhysics', 'terrain.macroShapes',
@@ -44,29 +44,20 @@ it.each([
     expect(guest.welcome.params[id] ?? def.default, id).toBe(world[id])
   }
   expect(room.channel).toBe(hostChannel)
-  expect(host.welcome.params[preview.def.id]).toBe(enabled)
-  expect(guest.welcome.params[preview.def.id]).toBe(enabled)
+  expect(host.welcome.params[preview.def.id] ?? preview.def.default).toBe(1)
+  expect(guest.welcome.params[preview.def.id] ?? preview.def.default).toBe(1)
   for (const knob of ['topSpeed', 'thrust', 'grip', 'ballast', 'pitch', 'yaw', 'bank']) {
     const id = 'jet.sub.' + knob
     expect(world[id], id).toBe(params.get(id)!.def.default)
   }
-  expect(join(room, guestChannel, { sparse: false }).welcome.params[preview.def.id]).toBe(enabled)
+  expect(join(room, guestChannel, { sparse: false }).welcome.params[preview.def.id]).toBe(1)
 
   const independent = new Room('other-room', { channel: guestChannel })
-  expect(independent.snapshot().params[preview.def.id]).toBe(1 - enabled)
-  expect(params.get(preview.def.id)?.value).toBe(0)
+  expect(independent.snapshot().params[preview.def.id]).toBe(1)
+  expect(params.get(preview.def.id)?.value).toBe(1)
 })
 
-it('supplies a preview value to a frozen sparse beta page with the previous baseline', () => {
-  const room = new Room('beta', { channel: 'beta' })
-  join(room, 'beta')
-  const oldDefaults = { [preview.def.id]: 0 }
-  const guest = join(room, 'beta')
-  const applied = { ...oldDefaults, ...guest.welcome.params }
-  expect(applied[preview.def.id]).toBe(1)
-})
-
-it('preserves explicit sparse seeding and restores its numeric fallback by room channel', () => {
+it('preserves explicit sparse seeding and restores its numeric fallback to unified defaults', () => {
   const room = new Room('restored', { channel: 'beta' })
   const host = join(room, 'beta', { world: { [preview.def.id]: 0, 'world.gravity': 4 } })
   expect(host.welcome.params[preview.def.id]).toBe(0)
@@ -80,8 +71,8 @@ it('preserves explicit sparse seeding and restores its numeric fallback by room 
   expect(awake.snapshot().params[preview.def.id]).toBe(1)
   expect(awake.snapshot().params['world.gravity']).toBe(4)
   const guest = join(awake, 'production')
-  expect(guest.welcome.params[preview.def.id]).toBe(1)
-  // Invalid numeric input falls back to the world's beta baseline, even from an alias.
+  expect(guest.welcome.params[preview.def.id] ?? preview.def.default).toBe(1)
+  // Invalid numeric input falls back to the unified default.
   guest.send({ type: 'param', id: preview.def.id, value: 4 })
   expect(awake.snapshot().params[preview.def.id]).toBe(4)
   awake.receive(guest.peer, JSON.stringify({ type: 'param', id: preview.def.id, value: 'invalid' }))
@@ -91,7 +82,7 @@ it('preserves explicit sparse seeding and restores its numeric fallback by room 
   expect(reset?.params[preview.def.id]).toBe(1)
 })
 
-it('takes the new host’s channel when a room has gone vacant', () => {
+it('takes the new host’s channel when a room has gone vacant while preserving unified defaults', () => {
   let now = 1_000
   const room = new Room('vacant', { channel: 'beta', now: () => now })
   const first = join(room, 'beta')
@@ -101,16 +92,18 @@ it('takes the new host’s channel when a room has gone vacant', () => {
   expect(room.snapshot().vacant).toBe(true)
   const next = join(room, 'production')
   expect(room.channel).toBe('production')
-  expect(room.snapshot().params[preview.def.id]).toBe(0)
-  expect(join(room, 'beta').welcome.params[preview.def.id]).toBe(0)
-  expect(next.welcome.params[preview.def.id]).toBe(0)
+  expect(room.snapshot().params[preview.def.id]).toBe(1)
+  expect(join(room, 'beta').welcome.params[preview.def.id] ?? preview.def.default).toBe(1)
+  expect(next.welcome.params[preview.def.id] ?? preview.def.default).toBe(1)
 })
 
-it('gives a new beta room the same defaults as a beta client for every registered world setting', () => {
-  const room = new Room('beta', { channel: 'beta' })
+it('gives new beta and production rooms identical defaults matching the client registry', () => {
+  const betaRoom = new Room('beta', { channel: 'beta' })
+  const prodRoom = new Room('prod', { channel: 'production' })
+  expect(betaRoom.snapshot().params).toEqual(prodRoom.snapshot().params)
   applyChannelDefaults('beta')
   try {
-    expect(room.snapshot().params).toEqual(params.snapshot('world'))
+    expect(betaRoom.snapshot().params).toEqual(params.snapshot('world'))
   } finally {
     applyChannelDefaults('production')
   }

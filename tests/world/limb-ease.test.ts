@@ -48,7 +48,7 @@ describe('limb ease (#607)', () => {
     expect(g.min).toBeTypeOf('number')
     expect(g.max).toBeTypeOf('number')
     const starts = [s.min!, 25, 45, s.default, s.max!]
-    const strengths = [g.min!, g.max! * 0.25, g.betaDefault ?? 0.5, g.max!]
+    const strengths = [g.min!, g.max! * 0.25, g.default, g.max!]
     const heights = [0, 1, 5, 10, 20000]
     for (let h = 25; h <= 9000; h += 25) heights.push(h)
     for (const startDegrees of starts) for (const strength of strengths) {
@@ -83,7 +83,7 @@ describe('limb ease (#607)', () => {
     // limb itself is eased.
     const bend = new Vector3(0, 0, 1 / R)
     const startDegrees = terrainLimbEaseStart.def.default
-    const strength = terrainLimbEase.def.betaDefault ?? 0.5
+    const strength = terrainLimbEase.def.default
     const pivot = new Vector3(), mOff = new Matrix4(), mOn = new Matrix4()
     const off = { x: 0, y: 0, z: 0 }, on = { x: 0, y: 0, z: 0 }
     try {

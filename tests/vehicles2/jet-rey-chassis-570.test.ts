@@ -147,7 +147,7 @@ describe('#570 Stage 4: Jet on shared WheelContact, WheelSuspension & BrushDrive
       expect(jet.stallFactor).toBeLessThan(0.2)
       expect(jet.body.linvel().z).toBeLessThan(-35)
 
-      jetLiquidFloat.value = jetLiquidFloat.def.betaDefault ?? 1
+      jetLiquidFloat.value = jetLiquidFloat.def.default
       h.terrain.liquidKindAt = () => 'water'
       h.terrain.liquidHeightAt = () => 12
       jet.teleport(new THREE.Vector3(0, 6, 0), 0)
@@ -208,15 +208,14 @@ describe('#570 Stage 4: Rey on shared WheelContact & ChassisStability speeder ma
     }
   })
 
-  it('banks expressively into carving and Q/E edge-cuts under beta maglevFeel, keeps production default 0, and stays bounded on Moon', () => {
-    expect(reyMaglevFeel.def.default).toBe(0)
-    expect(reyMaglevFeel.def.betaDefault).toBe(1)
+  it('banks expressively into carving and Q/E edge-cuts under unified default maglevFeel (1), restores legacy at 0, and stays bounded on Moon', () => {
+    expect(reyMaglevFeel.def.default).toBe(1)
 
     const h = harness(9.81, true)
     const rey = new Rey(h.game, h.terrain, new THREE.Vector3(0, 1.6, 0), 0)
     rey.isLocal = false
     rey.input.special = true
-    reyMaglevFeel.value = reyMaglevFeel.def.betaDefault ?? 1
+    reyMaglevFeel.value = reyMaglevFeel.def.default
     try {
       h.step(rey, 60)
 
@@ -278,7 +277,7 @@ describe('#570 Stage 4: Rey on shared WheelContact & ChassisStability speeder ma
     const moonRey = new Rey(mh.game, mh.terrain, new THREE.Vector3(0, 1.6, 0), 0)
     moonRey.isLocal = false
     moonRey.input.special = true
-    reyMaglevFeel.value = reyMaglevFeel.def.betaDefault ?? 1
+    reyMaglevFeel.value = reyMaglevFeel.def.default
     try {
       mh.step(moonRey, 60)
       moonRey.body.setLinvel({ x: 0, y: 0, z: -14 }, true)
