@@ -18,12 +18,12 @@ import { KIND_TOP, MOIST_TOP } from './cloudLook'
 
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x))
 
-/** How far under the usual base a moist sheet dips, at full spread. */
-export const BASE_DIP = 0.14
-/** How far over the usual base dry fair-weather cumulus floats, at full spread. */
-export const BASE_LIFT = 0.16
-/** How far over the stage 1 deck a tower's top reaches, at full spread. */
-export const TOWER_RISE = 0.45
+/** How far under the usual base a moist sheet dips, at full spread (#614 widened altitude tiers). */
+export const BASE_DIP = 0.28
+/** How far over the usual base dry fair-weather cumulus floats, at full spread (#614 widened altitude tiers). */
+export const BASE_LIFT = 0.34
+/** How far over the stage 1 deck a tower's top reaches, at full spread (#614 widened altitude tiers). */
+export const TOWER_RISE = 0.78
 /** Where a tower's shelf starts and how far it takes to spread, as stage 1 placed the anvil. */
 export const SHELF_FROM = 0.6, SHELF_SPAN = 0.3
 

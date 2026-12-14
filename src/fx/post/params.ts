@@ -154,7 +154,7 @@ export const postCloudBillow = defineParam({ id: 'post.cloudBillow', label: 'Cum
 export const postCloudMid = defineParam({ id: 'post.cloudMid', label: 'Mid-level cloud rows and lenses', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudMidHeight = defineParam({ id: 'post.cloudMidHeight', label: 'Mid-level cloud height (m)', group: g, scope: c, default: 570, min: 200, max: 2000, step: 10 })
 export const postCloudCirrus = defineParam({ id: 'post.cloudCirrus', label: 'High cirrus', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
-export const postCloudCirrusHeight = defineParam({ id: 'post.cloudCirrusHeight', label: 'High cirrus height (m)', group: g, scope: c, default: 680, min: 300, max: 3000, step: 10 })
+export const postCloudCirrusHeight = defineParam({ id: 'post.cloudCirrusHeight', label: 'High cirrus height (m)', group: g, scope: c, default: 740, min: 300, max: 3000, step: 10 })
 /**
  * Issue 646 (the owner, 12 December 2026: the streaky clouds "snap into being visible ... I think you
  * should just have them very, very gradually smoothly disappear as I climb an altitude and get closer
@@ -202,7 +202,7 @@ export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'C
  * cloudOutflow: the mid layer gathers in the lee of high ground and storms, the cirrus streams
  * off storm tops. 0 spreads both evenly round the planet.
  */
-export const postCloudBaseSpread = defineParam<number>({ id: 'post.cloudBaseSpread', label: 'Cloud heights follow the weather (preview)', group: g, scope: c, default: 0.65, min: 0, max: 1, step: 0.05 })
+export const postCloudBaseSpread = defineParam<number>({ id: 'post.cloudBaseSpread', label: 'Cloud heights follow the weather (preview)', group: g, scope: c, default: 0.85, min: 0, max: 1, step: 0.05 })
 export const postCloudBreakup = defineParam<number>({ id: 'post.cloudBreakup', label: 'Cloud pattern breakup from orbit (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /** Issue 438, stage 3 (world-scoped: it lays out the weather everyone in a room shares). */
 export { postCloudFogBridge } from '../../../shared/previewParams'

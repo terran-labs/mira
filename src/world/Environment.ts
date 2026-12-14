@@ -51,7 +51,7 @@ import { atmoShade, setAtmoShadeMaps, spaceSunCrisp, writeAtmoLut, writeAtmoSunL
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudLook, postClouds, postCloudWeather } from '../fx/post/params'
-import { FLAT_CLOUD_FILL, cloudPalette, deckThickness, nightAmbientShare, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
+import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
 import { skyMarsWispsDebug, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsGlowClear, skyMarsSunsetDepth, skyMarsWispsDrawn, skyMarsCirrus, skyMarsCirrusScale, skyMarsCirrusStreak, skyMarsDustWarmth, skyMarsRealism, skyMarsSunSize } from '../../shared/previewParams'
 import { MARS_CIRRUS_SUN_LIFT, marsDayStars, marsInsideAir, marsDustOwnsAureole, marsGlowClear, marsSunsetDisc, marsDustOptics, marsSkyActive, marsSunScale, sunDiscShape, type MarsSkySettings } from './sky/marsSky'
@@ -760,6 +760,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   const discShape: [number, number] = [0, 1]
   const cachedDuskTint: RGB = [0, 0, 0]
   const cachedSunPathCloudTint: RGB = [1, 1, 1]
+  const cachedStarFlat: RGB = [0, 0, 0]
   const cachedCloudPalette: CloudPalette = { lit: [1, 1, 1], shade: [1, 1, 1], shadeRatio: [1, 1, 1] }
   let marsSky = false
   let marsStarsByDay = 1
@@ -1606,9 +1607,14 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     fillNight[0] = night * (hemi.color.r + 0.5 * hemi.groundColor.r) * (1 / Math.PI)
     fillNight[1] = night * (hemi.color.g + 0.5 * hemi.groundColor.g) * (1 / Math.PI)
     fillNight[2] = night * (hemi.color.b + 0.5 * hemi.groundColor.b) * (1 / Math.PI)
-    // The flat layer takes the same fill, by the share of the sky's light a night cloud takes (cloudLook.ts).
+    // The flat layer takes the same fill plus gentle indirect starlight (#614), by the share of the sky's light a night cloud takes (cloudLook.ts).
     const flatShare = FLAT_CLOUD_FILL * nightAmbientShare(nightClouds.value)
-    ;(sky.cloudNightFill.value as THREE.Vector3).set(fillNight[0] * flatShare, fillNight[1] * flatShare, fillNight[2] * flatShare)
+    cloudStarlightFill(night, nightClouds.value * airVis, 0, cachedStarFlat)
+    ;(sky.cloudNightFill.value as THREE.Vector3).set(
+      fillNight[0] * flatShare + cachedStarFlat[0] * FLAT_CLOUD_FILL,
+      fillNight[1] * flatShare + cachedStarFlat[1] * FLAT_CLOUD_FILL,
+      fillNight[2] * flatShare + cachedStarFlat[2] * FLAT_CLOUD_FILL,
+    )
     // Sync biome-accented cloud palette onto the dome's flat cloud layer and Martian wisps (#677).
     cloudPalette(strataFor(lookIdx, air), night, cachedCloudPalette)
     ;(sky.cloudLitTint.value as THREE.Vector3).set(cachedCloudPalette.lit[0], cachedCloudPalette.lit[1], cachedCloudPalette.lit[2])

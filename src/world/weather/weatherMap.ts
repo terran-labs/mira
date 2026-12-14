@@ -137,10 +137,49 @@ function blurWrap(v: Float32Array, n: number, r: number): void {
   }
 }
 
+/** Per-cell exponential decay of upwind barrier height along +x when tracing downwind rain shadows (#614). */
+export const RAIN_SHADOW_DECAY = 0.92
+
 /**
- * Build a world's weather map. `look` is terrain.look (which planet's cloud mix), `sea` the sea
- * level the land is measured from. A pure function of its arguments.
+ * Compute terrain-aware windward orographic lift and downwind rain-shadow drying on a periodic
+ * `cells x cells` elevation grid (prevailing wind along +x, #614). Both outputs are 0..1 and
+ * stay strictly 0 on flat worlds (`highest < WEATHER_MIN_RELIEF`).
  */
+export function computeOrographicFields(
+  heights: Float32Array,
+  cells: number,
+  highest: number,
+  outWindward = new Float32Array(cells * cells),
+  outShadow = new Float32Array(cells * cells),
+): { windward: Float32Array; shadow: Float32Array } {
+  outWindward.fill(0)
+  outShadow.fill(0)
+  if (!(highest >= WEATHER_MIN_RELIEF) || cells < 2) return { windward: outWindward, shadow: outShadow }
+  const invRelief = 1 / highest
+  for (let z = 0; z < cells; z++) {
+    const row = z * cells
+    let crest = 0
+    // Two periodic wraps along +x so mountains near the eastern seam cast seamless rain shadows across x=0.
+    for (let pass = 0; pass < 2; pass++) {
+      for (let x = 0; x < cells; x++) {
+        const idx = row + x
+        const h = heights[idx]
+        crest = h > crest * RAIN_SHADOW_DECAY ? h : crest * RAIN_SHADOW_DECAY
+        if (pass === 1) {
+          const drop = Math.max(0, crest - h) * invRelief
+          const peakShare = smooth(0.35, 0.9, h * invRelief)
+          outShadow[idx] = smooth(0.14, 0.58, drop) * (1 - peakShare * 0.75)
+          const prevH = heights[row + ((x - 1 + cells) % cells)]
+          const climb = Math.max(0, h - prevH) * invRelief
+          outWindward[idx] = smooth(0.03, 0.22, climb) * smooth(0.15, 0.55, h * invRelief)
+        }
+      }
+    }
+  }
+  blurWrap(outWindward, cells, 1)
+  blurWrap(outShadow, cells, 1)
+  return { windward: outWindward, shadow: outShadow }
+}
 /**
  * With `synoptic` the cover is laid out in weather systems (synoptic.ts, issue 438): lows, fronts
  * and storm cells draw the cloud in, highs clear it to nothing, and the old even scatter is what
@@ -170,6 +209,7 @@ export function buildWeatherMap(ground: WeatherGround, seed: number, look: numbe
   const systems = synoptic ? placeSystems(seed, look, highest > WEATHER_MIN_RELIEF ? { x: ((peakAt % gn) + 0.5) / gn, z: (Math.floor(peakAt / gn) + 0.5) / gn } : undefined) : null
   const weather = { cover: 0, clear: 0, tower: 0, background: 0 }
   const invRelief = 1 / Math.max(highest, WEATHER_MIN_RELIEF)
+  const orographic = synoptic ? computeOrographicFields(lift, gn, highest) : null
   for (let i = 0; i < lift.length; i++) lift[i] = smooth(0.35, 0.9, lift[i] * invRelief)
   blurWrap(lift, gn, 1)
 
@@ -210,17 +250,35 @@ export function buildWeatherMap(ground: WeatherGround, seed: number, look: numbe
       const cover = ct * ct * (3 - 2 * ct)
       if (systems) {
         sampleSystems(systems, (x + 0.5) / n, (z + 0.5) / n, weather)
+        const wwGrid = orographic!.windward
+        const rsGrid = orographic!.shadow
+        const w0 = wwGrid[r0 + c0] + (wwGrid[r0 + c1] - wwGrid[r0 + c0]) * tx
+        const ww = w0 + (wwGrid[r1 + c0] + (wwGrid[r1 + c1] - wwGrid[r1 + c0]) * tx - w0) * tz
+        const s0 = rsGrid[r0 + c0] + (rsGrid[r0 + c1] - rsGrid[r0 + c0]) * tx
+        const rs = s0 + (rsGrid[r1 + c0] + (rsGrid[r1 + c1] - rsGrid[r1 + c0]) * tx - s0) * tz
         // Between the systems, the old scatter by the planet's share; in them, their own cloud, broken a
         // little by the same scatter so an arm or a front is cloud and not a painted band.
         const inSystem = weather.cover * (0.7 + 0.3 * field * 2)
         const between = cover * weather.background
         const open = 1 - weather.clear
+        // Windward slopes force moist air up into richer cloud banks; leeward valleys dry out in a rain shadow (#614).
+        // Volcanic ash plumes keep their downwind banner even across leeward slopes.
+        const plumeProtect = systems.plume ? Math.min(1, weather.cover * systems.plume.strength) : 0
+        const dryFactor = 1 - rs * 0.65 * (1 - plumeProtect * 0.7)
+        const liftOut = Math.min(1, up + ww * 0.45)
         // A cap on high ground survives a high, thinner: clear sunlit ridges with banners on the peaks.
-        const laid = Math.min(1, Math.max(inSystem, between) * (1 - 0.35 * up) + up * 0.6 * (1 - 0.6 * weather.clear))
+        const laid = Math.min(
+          1,
+          (Math.max(inSystem, between) * dryFactor) * (1 - 0.35 * up)
+            + up * 0.6 * (1 - 0.6 * weather.clear)
+            + ww * 0.42 * (1 - 0.5 * weather.clear),
+        )
         data[o] = Math.round(255 * Math.min(1, laid * (up > 0.02 ? Math.max(open, 0.4 * up) : open)))
-        data[o + 1] = Math.round(255 * Math.min(1, Math.max(kind * (1 - 0.5 * weather.cover) , weather.tower * 0.95, kind * 0.5 + weather.tower * 0.5)))
-        data[o + 2] = Math.round(255 * Math.min(1, moist[i] * 0.45 + weather.tower * 0.45 + up * 0.45))
-        data[o + 3] = Math.round(255 * up)
+        const kindOut = Math.min(1, Math.max(kind * (1 - 0.5 * weather.cover), weather.tower * 0.95, kind * 0.5 + weather.tower * 0.5) + ww * 0.22)
+        data[o + 1] = Math.round(255 * kindOut)
+        const moistOut = Math.min(1, Math.max(0, (moist[i] * 0.45 + weather.tower * 0.45 + up * 0.45 + ww * 0.35) * (1 - rs * 0.55)))
+        data[o + 2] = Math.round(255 * moistOut)
+        data[o + 3] = Math.round(255 * liftOut)
         continue
       }
       data[o] = Math.round(255 * Math.min(1, cover * (1 - 0.35 * up) + up * 0.6))
