@@ -121,4 +121,6 @@ export const DESCRIPTIONS: Record<string, string> = {
   'buggy.travel': 'Buggy suspension droop travel at low speed in metres. Longer travel keeps tyres planted across rough ground and cushions larger drops.',
   'cyber.airRoll': 'Continuous cooperative midair roll control on non-thruster Cyber builds when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling.',
   'audio.omegaAirWhine': 'How strongly the Omega electric motor pitch and inverter harmonic resonance spool up when free-revving wheels in midair.',
+  'world.seaCaves': 'Places explorable underwater sea-cave networks lined with procedural coral shelves and faceted crystal walls in open ocean depths.',
+  'water.seaCaveGlow': 'Strength of the subtle mineral glow and reef rim shimmer inside underwater coral and crystal caves.',
 }

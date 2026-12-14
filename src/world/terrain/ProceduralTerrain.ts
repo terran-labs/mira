@@ -34,6 +34,7 @@ import { MaterializationPad } from './MaterializationPad'
 import { BenthicReef } from './BenthicReef'
 import { SeabedLife } from './SeabedLife'
 import { SunkenStructures } from './SunkenStructureSystem'
+import { SeaCaves } from './SeaCaves'
 import { sunkenGateForceAt } from './sunkenStructures'
 import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
 import { SpringCaves } from './SpringCaves'
@@ -196,6 +197,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly benthic: BenthicReef
   private readonly seabed: SeabedLife
   private readonly sunken: SunkenStructures
+  /** Extensive submerged coral and crystal sea-cave networks (#694). */
+  readonly seaCaves: SeaCaves
   private readonly caves: SpringCaves
   private readonly arches: NaturalArches
   /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
@@ -221,6 +224,7 @@ export class ProceduralTerrain implements Terrain {
   private landmarksArchs = false
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
+  private landmarksSeaCavesRef: readonly unknown[] | null = null
 
   constructor(private readonly game: Game, private seed: number) {
     // Single player: waves follow simulated time. Networking may swap in the server clock.
@@ -346,6 +350,7 @@ export class ProceduralTerrain implements Terrain {
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera, true), 'Benthic reef')
     this.seabed = game.add(new SeabedLife(game.scene, this.sampler, game.camera, game.world, this.look), 'Seabed life')
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera, true), 'Sunken structures')
+    this.seaCaves = game.add(new SeaCaves(game.scene, game.world, this.sampler, game.camera, true), 'Sea caves')
     this.caveRock = createCaveRock(this.look)
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
@@ -516,6 +521,7 @@ export class ProceduralTerrain implements Terrain {
     this.spaceBases.syncColliders(px, pz, otherBodies)
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
+    this.seaCaves.syncColliders(px, pz, otherBodies)
     this.caves.syncColliders(px, pz, otherBodies)
     this.arches.syncColliders(px, pz)
     this.caverns.syncColliders(px, pz, otherBodies)
@@ -878,6 +884,7 @@ export class ProceduralTerrain implements Terrain {
       this.benthic.rebuild()
       this.seabed.rebuild()
       this.sunken.rebuild()
+      this.seaCaves.rebuild()
       this.caves.rebuild()
       this.arches.rebuild()
       this.caverns.rebuild()
@@ -1419,6 +1426,7 @@ export class ProceduralTerrain implements Terrain {
     const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
     const sunkenSites = this.sunken.sites()
+    const seaCaveSites = this.seaCaves.landmarkSites()
     const grottoSites = this.grottos.grottoSites()
     if (
       this.version === this.landmarksVer
@@ -1426,6 +1434,7 @@ export class ProceduralTerrain implements Terrain {
       && cavesOn === this.landmarksCaves
       && archsOn === this.landmarksArchs
       && sunkenSites === this.landmarksSunkenRef
+      && seaCaveSites === this.landmarksSeaCavesRef
       && grottoSites === this.landmarksGrottosRef
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
@@ -1444,6 +1453,7 @@ export class ProceduralTerrain implements Terrain {
       for (const a of this.data.arches) out.push({ x: a.x, z: a.z, kind: 'monument', color: '#f0c96e' })
     }
     for (const s of sunkenSites) out.push(s)
+    for (const sc of seaCaveSites) out.push(sc)
     for (const g of grottoSites) {
       out.push({ x: g.x, z: g.z, kind: 'grove', color: LANDMARK_DEFAULT_COLORS.grove })
     }
@@ -1476,6 +1486,7 @@ export class ProceduralTerrain implements Terrain {
     this.landmarksCaves = cavesOn
     this.landmarksArchs = archsOn
     this.landmarksSunkenRef = sunkenSites
+    this.landmarksSeaCavesRef = seaCaveSites
     this.landmarksGrottosRef = grottoSites
     return out
   }
@@ -1574,6 +1585,7 @@ export class ProceduralTerrain implements Terrain {
     this.benthic.setDrawDistance(quality.drawDistance)
     this.seabed.setDrawDistance(quality.drawDistance)
     this.sunken.setDrawDistance(Math.min(1200, quality.drawDistance))
+    this.seaCaves.setDrawDistance(Math.min(900, quality.drawDistance))
     this.caves.setDrawDistance(Math.min(1800, quality.drawDistance))
     this.grottos.setDrawDistance(quality.drawDistance)
     this.arches.setDrawDistance(Math.min(1800, quality.drawDistance))
@@ -1698,6 +1710,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.benthic)
     this.game.remove(this.seabed)
     this.game.remove(this.sunken)
+    this.game.remove(this.seaCaves)
     this.game.remove(this.caves)
     this.game.remove(this.arches)
     this.game.remove(this.caverns)
