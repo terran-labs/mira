@@ -120,6 +120,9 @@ const MAX_LANTERNS = 1600
 const MAX_SHOALS = 22
 const MAX_FISH_PER_SHOAL = 18
 
+/** Top of the tallest kelp crown pod as a multiple of plant `height` (see buildKelpBase). */
+export const KELP_CROWN_TOP = 1.036
+
 export interface SeabedCobbleItem {
   x: number
   y: number
@@ -503,7 +506,11 @@ export function buildSeabedLifeLayout(
             if (kDepth >= 3.2 && kDepth <= 34 && clearOfStructures(kx, kz, 1)) {
               const groveWeight = smoothstepNum(-0.18, 0.32, grove)
               const rawH = 4.2 + 12.6 * (0.35 + 0.65 * groveWeight) * unit(hash2(cx, cz, seed + 269))
-              const height = Math.min(kDepth - 1.35, rawH)
+              // Keep open-water kelp crown pods (KELP_CROWN_TOP * height) cleanly below default 2.4 m
+              // swell troughs (~1.2 m below mean sea) so upper orbs stay submerged and refracted, while
+              // preserving shallow shoaled coastal kelp (height >= 2.1, y + height <= sea - 1.3; #700).
+              const topClearance = 1.35 + 0.55 * smoothstepNum(4.0, 6.5, kDepth)
+              const height = Math.min((kDepth - topClearance) / KELP_CROWN_TOP, kDepth - 1.35, rawH)
               const girth = 0.78 + 0.78 * unit(hash2(cx, cz, seed + 313))
               if (height >= 2.1 && clearOfStructures(kx, kz, girth) && !occupancy.overlaps(kx, kz, girth * SceneryCatalog.kelp.radius, SceneryCatalog.kelp.clearance)) {
                 const pal = kelpPalette(look, unit(hash2(cx, cz, seed + 277)), unit(hash2(cx, cz, seed + 283)))
