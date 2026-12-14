@@ -33,6 +33,7 @@ import {
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
+import { cloudSolarExcessTrans } from '../../fx/post/sunGlare'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
@@ -1965,7 +1966,7 @@ export class AlienSkyMesh extends Mesh {
                 return cOut
               })() as N).toVar()
 
-              texColor.subAssign(Fex.mul(0.004).add(sundiscColor).mul(alpha))
+              texColor.subAssign(Fex.mul(0.004).mul(alpha).add(sundiscColor.mul(float(1.0).sub(cloudSolarExcessTrans(alpha)))))
               // Algebraically mix(texColor, mix(texColor, cloudColor, Fex), alpha) == texColor + (cloudColor - texColor) * Fex * alpha.
               texColor.addAssign(cloudColor.sub(texColor).mul(Fex.mul(alpha)))
             })

@@ -61,7 +61,7 @@ import {
 } from 'three/tsl'
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
 import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
-import { sunProbeCloudOpen } from './sunGlare'
+import { cloudCompositeHdr, sunProbeCloudOpen } from './sunGlare'
 import { effectiveAoScale, effectiveCloudScale } from '../../core/captureLimits'
 import { PreparedGTAONode } from './PreparedGTAONode'
 import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
@@ -314,7 +314,7 @@ export const RAY_SKY_FLOOR = 0.35
 /** Cloud opacity at which a cloud starts to block the sun for the shafts, and blocks it fully. */
 export const CLOUD_THIN = 0.12, CLOUD_SOLID = 0.55
 /** The same for the cloud strata preview, whose thin layers stay under THIN_LAYER_CAP. */
-export const STRATA_THIN = 0.35, STRATA_SOLID = 0.85
+export const STRATA_THIN = 0.40, STRATA_SOLID = 0.68
 /**
  * The sun's disc as the glare and flare see it: SUN_TAPS depth reads over a disc SUN_PROBE
  * screen heights across (radius), a little wider than the drawn disc so an edge closing on it
@@ -2251,7 +2251,7 @@ export class PostChain {
           })
         })
         If(cloud.a.greaterThan(0).or(cloud.r.add(cloud.g).add(cloud.b).greaterThan(0)), () => {
-          out.assign(out.mul(float(1).sub(cloud.a)).add(cloud.rgb))
+          out.assign(cloudCompositeHdr(out, cloud))
         })
         If(bankShare.greaterThan(0), () => {
           out.assign(mix(out, skyBanks.bankColor, bankShare))
@@ -2267,7 +2267,7 @@ export class PostChain {
           const deck = sampleCompositeCloud(inlineCloud.volume, depth, u.projInv, float(1), ctx.d0, ctx).toVar()
           const layers = cloudHighRes ? compositeHighLayers(deck, depth, u, this.sun as SunSource & { clouds: CloudInputs }, ctx) : deck
           const cloud = layers.mul(vis).toVar()
-          result.assign(result.mul(float(1).sub(cloud.a)).add(cloud.rgb))
+          result.assign(cloudCompositeHdr(result, cloud))
         })
         return result
       }
@@ -2635,8 +2635,9 @@ export class PostChain {
       }
       // The sun's disc as the glare and lens flare see it through cloud (issue 495, sunGlare.ts): by
       // how covered it looks, on every path. Thin cloud veils a sun that still shows; only cloud that
-      // looks solid takes it away. The reworked shafts keep their continuous transmittance below.
-      const probeOpen = (p: N, direction: N) => cloudLook
+      // looks solid takes it away. When cloudHighRes is on, volumeCover holds strictly the low cumulus
+      // deck (cirrus/mid are composited later at full resolution), so use cumulus thresholds (#699).
+      const probeOpen = (p: N, direction: N) => (cloudLook && !cloudHighRes)
         ? sunProbeCloudOpen(cloudAt(p, direction), STRATA_THIN, STRATA_SOLID)
         : sunProbeCloudOpen(cloudAt(p, direction), CLOUD_THIN, CLOUD_SOLID)
       // How much of the sun's disc is seen (r) and, when lens flare is enabled, the clamped
@@ -3032,7 +3033,8 @@ export class PostChain {
               const flarePattern = (evalFlarePattern as N).toVar()
               If(dot(flarePattern, vec3(1)).greaterThan(0), () => {
                 // sunSample.gba already holds min(rawSun * exposure, SHAFT_CLAMP) * sunInAir from the 1x1 sunSeen pass.
-                out.addAssign(sunSample.gba.mul(seenSun).mul(flarePattern).mul(u.flare).mul(u.sunVis).mul(u.invExposure))
+                // Square seenSun so optical streaks and ghosts fade smoothly as diffusing cloud cover thickens (#699).
+                out.addAssign(sunSample.gba.mul(seenSun.mul(seenSun)).mul(flarePattern).mul(u.flare).mul(u.sunVis).mul(u.invExposure))
               })
             })
           }
