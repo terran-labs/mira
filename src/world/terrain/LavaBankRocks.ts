@@ -311,7 +311,7 @@ export class LavaBankRocks {
       for (const mesh of [fine, coarse]) {
         mesh.boundingSphere = sphere
         mesh.castShadow = false
-        mesh.receiveShadow = true
+        mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
         mesh.visible = false
       }
       const group = new THREE.Group()

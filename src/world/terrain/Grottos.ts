@@ -736,7 +736,7 @@ export class Grottos implements System {
         // No cast shadow, as the reef has none: each shadow pass is a pipeline of its own, built
         // the first time a grotto is seen and again when the moon takes over from the sun.
         mesh.castShadow = false
-        mesh.receiveShadow = true
+        mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
         mesh.matrixAutoUpdate = false
         mesh.name = 'grotto-mushrooms'
         mesh.userData.lod = lod
