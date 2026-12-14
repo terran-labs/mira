@@ -37,7 +37,7 @@ import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { ALPINE_VALLEY_SEED } from './alpineValley'
 import { canyonOffset } from './massifCanyon'
-import { TURN_GENTLE, distanceToPolyline, normalize2, sq, steer, visitNearPolyline } from './raster'
+import { TURN_GENTLE, distanceToPolylineCapped, normalize2, sq, steer, visitNearPolyline, withinPolyline } from './raster'
 import { type Road, type RoadFord, rimRoadRadius } from './roads'
 import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
@@ -273,7 +273,7 @@ function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
     // foot and the approaches). It still stops at the road that climbs the mountain: that
     // road rises along its length, and water cannot lie level across a slope.
     for (const r of data.roads) {
-      if (distanceToPolyline(r.points, r.closed, x, z) >= ROAD_CLEARANCE) continue
+      if (!withinPolyline(r.points, r.closed, x, z, ROAD_CLEARANCE)) continue
       if (fords && fordableAt(r, x, z, minGround)) continue
       return false
     }
@@ -282,7 +282,7 @@ function planRivers(data: TerrainData, s: HeightSampler): Planned[] {
   const caldera = L.massif === 1
   const accepted: Planned[] = caldera ? [calderaOutflow(data, s)] : []
   const riverClear = (x: number, z: number) =>
-    accepted.every((r) => distanceToPolyline(r.pts, false, x, z) > CHANNEL_HALF * 4 + 20)
+    accepted.every((r) => distanceToPolylineCapped(r.pts, false, x, z, CHANNEL_HALF * 4 + 20.001) > CHANNEL_HALF * 4 + 20)
   const featureClear = (x: number, z: number) => {
     for (const c of L.cones) if (volcanoT(c, x, z) < 1.05) return false
     for (const m of L.mesas) if (sq(x - m.x) + sq(z - m.z) < sq(m.radius * 1.6)) return false
@@ -483,19 +483,86 @@ function gradeFordBanks(data: TerrainData, sampler: HeightSampler, river: LavaRi
   }
 }
 
+interface CarveScratch {
+  bestD: Float64Array
+  bestD2: Float64Array
+  bestSeg: Int32Array
+  bestT: Float64Array
+  touched: Int32Array
+}
+
+function makeCarveScratch(size: number): CarveScratch {
+  return {
+    bestD: new Float64Array(size).fill(Infinity),
+    bestD2: new Float64Array(size).fill(Infinity),
+    bestSeg: new Int32Array(size),
+    bestT: new Float64Array(size),
+    touched: new Int32Array(size),
+  }
+}
+
 /** Use the closest cross section once per vertex. Taking the lowest of
  * overlapping segments would undercut the bed before each steep drop. */
-function carveCalderaOutflow(data: TerrainData, river: LavaRiver): void {
+function carveCalderaOutflow(data: TerrainData, river: LavaRiver, scratch: CarveScratch): void {
   const floorHalf = river.width * 0.5 + data.cell * 0.75
   const bank = floorHalf + Math.min(26, data.layout.volcano.radius * 0.07)
-  const nearest = new Map<number, { distance: number; surface: number }>()
-  visitNearPolyline(data, river.points, false, bank, (i, distance, seg, t) => {
-    const previous = nearest.get(i)
-    if (previous && previous.distance <= distance) return
-    const a = river.points[seg], b = river.points[seg + 1]
-    nearest.set(i, { distance, surface: a.y + (b.y - a.y) * t })
-  })
-  for (const [i, { distance, surface }] of nearest) {
+  const pts = river.points
+  const n = data.resolution
+  const c = data.cell
+  const half = data.size / 2
+  const nMax = n - 1
+  const r2 = bank * bank
+  const { bestD, bestD2, bestSeg, bestT, touched } = scratch
+  let touchedCount = 0
+
+  for (let s = 0, segs = pts.length - 1; s < segs; s++) {
+    const a = pts[s], b = pts[s + 1]
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z
+    const minXRaw = Math.floor(((ax < bx ? ax : bx) - bank + half) / c)
+    const maxXRaw = Math.ceil(((ax > bx ? ax : bx) + bank + half) / c)
+    const minZRaw = Math.floor(((az < bz ? az : bz) - bank + half) / c)
+    const maxZRaw = Math.ceil(((az > bz ? az : bz) + bank + half) / c)
+    const minX = minXRaw > 0 ? minXRaw : 0
+    const maxX = maxXRaw < nMax ? maxXRaw : nMax
+    const minZ = minZRaw > 0 ? minZRaw : 0
+    const maxZ = maxZRaw < nMax ? maxZRaw : nMax
+    const dx = bx - ax, dz = bz - az
+    const len2 = dx * dx + dz * dz
+    const hasLen = len2 > 0
+    for (let iz = minZ; iz <= maxZ; iz++) {
+      const z = -half + iz * c
+      const zDot = (z - az) * dz
+      const izRow = iz * n
+      for (let ix = minX; ix <= maxX; ix++) {
+        const x = -half + ix * c
+        let t = hasLen ? ((x - ax) * dx + zDot) / len2 : 0
+        t = t < 0 ? 0 : t > 1 ? 1 : t
+        const px = ax + dx * t - x
+        const pz = az + dz * t - z
+        const d2 = px * px + pz * pz
+        if (d2 > r2) continue
+        const idx = izRow + ix
+        if (d2 >= bestD2[idx]) continue
+        const d = Math.sqrt(d2)
+        if (d >= bestD[idx]) continue
+        if (bestD2[idx] === Infinity) touched[touchedCount++] = idx
+        bestD2[idx] = d2
+        bestD[idx] = d
+        bestSeg[idx] = s
+        bestT[idx] = t
+      }
+    }
+  }
+
+  for (let ti = 0; ti < touchedCount; ti++) {
+    const i = touched[ti]
+    const distance = bestD[i]
+    const seg = bestSeg[i]
+    const t = bestT[i]
+    bestD[i] = Infinity
+    bestD2[i] = Infinity
+    const a = pts[seg], b = pts[seg + 1]
+    const surface = a.y + (b.y - a.y) * t
     const bed = surface - RIVER_LAVA_DEPTH
     // Keep the portion submerged in the receiving sea at its natural depth.
     const floor = surface <= 0 ? Math.min(bed, data.heights[i]) : bed
@@ -662,12 +729,12 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
 
   const roadClear = (x: number, z: number) => {
     for (const r of data.roads) {
-      if (distanceToPolyline(r.points, r.closed, x, z) < ROAD_CLEARANCE + 10) return false
+      if (withinPolyline(r.points, r.closed, x, z, ROAD_CLEARANCE + 10)) return false
     }
     return L.spawns.every(p => sq(x - p.x) + sq(z - p.z) > sq(SPAWN_BLEND_RADIUS + 34))
   }
   const startClearOfRivers = (x: number, z: number) =>
-    accepted.every(r => distanceToPolyline(r.pts, false, x, z) > 55)
+    accepted.every(r => distanceToPolylineCapped(r.pts, false, x, z, 55.001) > 55)
 
   // Pass 1: prefer solid-hillside spring sites that support enlarged vaulted caverns;
   // Pass 2: allow fallback flank sites if fewer than `want` rivers were found.
@@ -735,6 +802,7 @@ function carveRiverChannelV2(
   pools: readonly LavaPool[],
   rivers: readonly LavaRiver[],
   fording: boolean,
+  scratch: CarveScratch,
 ): void {
   const pts = r.points
   if (pts.length < 2) return
@@ -747,23 +815,71 @@ function carveRiverChannelV2(
   const maxReach = bankCrestOuter + 28
   const bankSeed = subSeed(data.seed, 91)
 
-  const nearest = new Map<number, { d: number; seg: number; t: number; surface: number; slope: number; estuary: number }>()
   const estuaryStart = r.seaMouth ? Math.max(0, pts.length - 10) : pts.length
-
-  visitNearPolyline(data, pts, false, maxReach, (i, d, seg, t) => {
-    const prev = nearest.get(i)
-    if (prev && prev.d <= d) return
-    const a = pts[seg], b = pts[seg + 1]
+  const segs = pts.length - 1
+  const segSlope = new Float64Array(segs)
+  for (let s = 0; s < segs; s++) {
+    const a = pts[s], b = pts[s + 1]
     const run = Math.hypot(b.x - a.x, b.z - a.z)
-    const slope = run > 1e-4 ? Math.max(0, a.y - b.y) / run : 0
+    segSlope[s] = run > 1e-4 ? Math.max(0, a.y - b.y) / run : 0
+  }
+
+  const nMax = n - 1
+  const r2 = maxReach * maxReach
+  const { bestD, bestD2, bestSeg, bestT, touched } = scratch
+  let touchedCount = 0
+
+  for (let s = 0; s < segs; s++) {
+    const a = pts[s], b = pts[s + 1]
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z
+    const minXRaw = Math.floor(((ax < bx ? ax : bx) - maxReach + half) / cell)
+    const maxXRaw = Math.ceil(((ax > bx ? ax : bx) + maxReach + half) / cell)
+    const minZRaw = Math.floor(((az < bz ? az : bz) - maxReach + half) / cell)
+    const maxZRaw = Math.ceil(((az > bz ? az : bz) + maxReach + half) / cell)
+    const minX = minXRaw > 0 ? minXRaw : 0
+    const maxX = maxXRaw < nMax ? maxXRaw : nMax
+    const minZ = minZRaw > 0 ? minZRaw : 0
+    const maxZ = maxZRaw < nMax ? maxZRaw : nMax
+    const dx = bx - ax, dz = bz - az
+    const len2 = dx * dx + dz * dz
+    const hasLen = len2 > 0
+    for (let iz = minZ; iz <= maxZ; iz++) {
+      const z = -half + iz * cell
+      const zDot = (z - az) * dz
+      const izRow = iz * n
+      for (let ix = minX; ix <= maxX; ix++) {
+        const x = -half + ix * cell
+        let t = hasLen ? ((x - ax) * dx + zDot) / len2 : 0
+        t = t < 0 ? 0 : t > 1 ? 1 : t
+        const px = ax + dx * t - x
+        const pz = az + dz * t - z
+        const d2 = px * px + pz * pz
+        if (d2 > r2) continue
+        const idx = izRow + ix
+        if (d2 >= bestD2[idx]) continue
+        const d = Math.sqrt(d2)
+        if (d >= bestD[idx]) continue
+        if (bestD2[idx] === Infinity) touched[touchedCount++] = idx
+        bestD2[idx] = d2
+        bestD[idx] = d
+        bestSeg[idx] = s
+        bestT[idx] = t
+      }
+    }
+  }
+
+  for (let ti = 0; ti < touchedCount; ti++) {
+    const i = touched[ti]
+    const d = bestD[i]
+    const seg = bestSeg[i]
+    const t = bestT[i]
+    bestD[i] = Infinity
+    bestD2[i] = Infinity
+    const a = pts[seg], b = pts[seg + 1]
+    const slope = segSlope[seg]
     const surface = a.y + (b.y - a.y) * t
     const segPos = seg + t
     const estuary = r.seaMouth && segPos >= estuaryStart ? smoothstep(estuaryStart, pts.length - 1, segPos) : 0
-    nearest.set(i, { d, seg, t, surface, slope, estuary })
-  })
-
-  for (const [i, info] of nearest) {
-    const { d, seg, surface, slope, estuary } = info
     if (d <= SCORCH_RADIUS) scorch(data, i, d)
 
     const ix = i % n
@@ -825,8 +941,8 @@ function carveRiverChannelV2(
       const ob = other.bounds
       const pad = other.width * 0.5 + 8
       if (vx + pad < ob.minX || vx - pad > ob.maxX || vz + pad < ob.minZ || vz - pad > ob.maxZ) continue
-      const dr = distanceToPolyline(other.points, false, vx, vz)
       const clear = other.width * 0.5 + 2.0
+      const dr = distanceToPolylineCapped(other.points, false, vx, vz, clear + 4)
       if (dr < clear + 4) basinMask = Math.min(basinMask, smoothstep(clear, clear + 4, dr))
     }
     const containMask = roadProtect * fallMask * seaMask * tribMask * basinMask
@@ -869,6 +985,22 @@ export const lavaPass: TerrainPass = {
     let outflow: LavaRiver | undefined
     const v2 = Boolean(data.settings.waterwaysV2)
 
+    const fording = fordsOn(data)
+    const fordableRoadBoxes: { minX: number; maxX: number; minZ: number; maxZ: number; points: Road['points'] }[] = []
+    if (fording) {
+      for (const r of data.roads) {
+        if (r.kind !== 'plain' && r.kind !== 'hill') continue
+        let rMinX = Infinity, rMaxX = -Infinity, rMinZ = Infinity, rMaxZ = -Infinity
+        for (const q of r.points) {
+          if (q.x < rMinX) rMinX = q.x
+          if (q.x > rMaxX) rMaxX = q.x
+          if (q.z < rMinZ) rMinZ = q.z
+          if (q.z > rMaxZ) rMaxZ = q.z
+        }
+        fordableRoadBoxes.push({ minX: rMinX, maxX: rMaxX, minZ: rMinZ, maxZ: rMaxZ, points: r.points })
+      }
+    }
+
     for (const plan of v2 ? planRiversV2(data, s, lake) : planRivers(data, s)) {
       // Pool at the river mouth, backing up the river if the pool would touch a road.
       let pts = plan.pts
@@ -894,8 +1026,9 @@ export const lavaPass: TerrainPass = {
           : 18 + basePoolRoll * 18
         const px = end.x + dx * radius * 0.7
         const pz = end.z + dz * radius * 0.7
+        const roadLimit = radius + ROAD_FLAT_HALF + ROAD_SHOULDER + 4
         const clear = data.roads.every(
-          (r) => distanceToPolyline(r.points, r.closed, px, pz) > radius + ROAD_FLAT_HALF + ROAD_SHOULDER + 4,
+          (r) => distanceToPolylineCapped(r.points, r.closed, px, pz, roadLimit + 0.001) > roadLimit,
         ) && pools.every((p) => sq(p.x - px) + sq(p.z - pz) > sq(p.radius + radius + 20))
         if (clear) pool = { x: px, z: pz, radius, surface: ringMin(s, px, pz, radius) - 0.4 }
         else pts = pts.slice(0, pts.length - 3)
@@ -912,7 +1045,6 @@ export const lavaPass: TerrainPass = {
       const points: LavaRiverPoint[] = []
       const ringR = rimRoadRadius(data)
       let bed = plan.overflow ? lake.surface - RIVER_LAVA_DEPTH + 0.05 : Infinity
-      const fording = fordsOn(data)
       for (let pi = 0; pi < pts.length; pi++) {
         const p = pts[pi]
         let target: number
@@ -934,14 +1066,19 @@ export const lavaPass: TerrainPass = {
           // crosses it as a ford instead of in a trench.
           target = s.heightAt(p.x, p.z) - CHANNEL_DEPTH
           if (fording) {
-            // The nearest point of any road, and the road's height there.
+            // The nearest point of any fordable road, and the road's height there.
+            // Smoothstep saturates at FORD_HALF + 20, so roads farther than FORD_HALF + 20 cannot change target.
             let near = Infinity
+            let pad = FORD_HALF + 20 + 1e-6
             let roadY = 0
-            for (const r of data.roads) {
-              if (r.kind !== 'plain' && r.kind !== 'hill') continue
-              for (const q of r.points) {
+            for (let ri = 0; ri < fordableRoadBoxes.length; ri++) {
+              const rb = fordableRoadBoxes[ri]
+              if (p.x < rb.minX - pad || p.x > rb.maxX + pad || p.z < rb.minZ - pad || p.z > rb.maxZ + pad) continue
+              const rPts = rb.points
+              for (let qi = 0; qi < rPts.length; qi++) {
+                const q = rPts[qi]
                 const d2 = sq(q.x - p.x) + sq(q.z - p.z)
-                if (d2 < near) { near = d2; roadY = q.y }
+                if (d2 < near) { near = d2; roadY = q.y; const d = Math.sqrt(d2); if (d + 1e-6 < pad) pad = d + 1e-6 }
               }
             }
             near = Math.sqrt(near)
@@ -984,16 +1121,16 @@ export const lavaPass: TerrainPass = {
     }
 
     // Carve after planning, so every river was traced on the same ground.
-    const fording = fordsOn(data)
     const rimBreachOuter = rimRoadRadius(data) + 32
+    const carveScratch = rivers.length > 0 && (v2 || outflow) ? makeCarveScratch(data.heights.length) : null
     for (const r of rivers) {
       if (v2) {
         if (data.layout.massif && fording) gradeFordBanks(data, s, r)
-        carveRiverChannelV2(data, r, lake, pools, rivers, fording)
+        carveRiverChannelV2(data, r, lake, pools, rivers, fording, carveScratch!)
         continue
       }
       if (r === outflow) {
-        carveCalderaOutflow(data, r)
+        carveCalderaOutflow(data, r, carveScratch!)
         continue
       }
       if (data.layout.massif && fording) gradeFordBanks(data, s, r)
@@ -1047,8 +1184,8 @@ export const lavaPass: TerrainPass = {
         const surface = ringMin(s, x, z, radius) - 0.4
         if (surface < 8 || s.heightAt(x, z) - surface > radius * 0.65) continue
         if (Math.hypot(x - lake.x, z - lake.z) < lake.radius + radius) continue
-        if (data.roads.some(r => distanceToPolyline(r.points, r.closed, x, z) < radius + ROAD_CLEARANCE)) continue
-        if (rivers.some(r => distanceToPolyline(r.points, false, x, z) < radius + CHANNEL_HALF * 2)) continue
+        if (data.roads.some(r => withinPolyline(r.points, r.closed, x, z, radius + ROAD_CLEARANCE))) continue
+        if (rivers.some(r => withinPolyline(r.points, false, x, z, radius + CHANNEL_HALF * 2))) continue
         if (pools.some(p => Math.hypot(x - p.x, z - p.z) < Math.max(p.radius + radius + 20, p.hotSpring ? 128 : 0))) continue
         if (data.layout.spawns.some(p => Math.hypot(x - p.x, z - p.z) < SPAWN_BLEND_RADIUS + radius)) continue
         pools.push({ x, z, radius, surface, hotSpring: true })
@@ -1167,25 +1304,28 @@ function containBasins(data: TerrainData): void {
         const roadW = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, roadDist[i])
         if (roadW <= 0) continue
 
+        // Skip river distance checks entirely when the rim terrain already meets or exceeds rimTop.
+        const ang = Math.atan2(dz, dx)
+        const rimTop = b.surface + 1.15 + 0.35 * (0.5 + 0.5 * Math.sin(3 * ang + b.x * 0.07) * Math.cos(5 * ang - b.z * 0.07))
+        if (rimTop <= h[i]) continue
+
         // Keep genuine river inflow/outflow channels clear while banking their outer walls right
         // up to the channel edges (within riverCrossing reach `width / 2 + 3`).
         let riverW = 1
         for (let ri = 0; ri < nearRivers.length; ri++) {
           const r = nearRivers[ri]
-          const dr = distanceToPolyline(r.points, false, x, z)
           const channelHalf = Math.max(2.9, r.width * 0.5 - 0.1)
+          const dr = distanceToPolylineCapped(r.points, false, x, z, channelHalf + 1.0)
           if (dr <= channelHalf) { riverW = 0; break }
-          const w = smoothstep(channelHalf, channelHalf + 1.0, dr)
-          if (w < riverW) riverW = w
+          if (dr < channelHalf + 1.0) {
+            const w = smoothstep(channelHalf, channelHalf + 1.0, dr)
+            if (w < riverW) riverW = w
+          }
         }
         if (riverW <= 0) continue
 
         const w = rw * roadW * riverW
-        const ang = Math.atan2(dz, dx)
-        const rimTop = b.surface + 1.15 + 0.35 * (0.5 + 0.5 * Math.sin(3 * ang + b.x * 0.07) * Math.cos(5 * ang - b.z * 0.07))
-        if (rimTop > h[i]) {
-          h[i] += (rimTop - h[i]) * w
-        }
+        h[i] += (rimTop - h[i]) * w
       }
     }
   }
