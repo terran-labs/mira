@@ -353,7 +353,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
     else clearWaterLevelMap()
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
-    this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true), 'Landmark')
+    this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true, true), 'Landmark')
     this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true), 'Space bases')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera, true, true), 'Benthic reef')

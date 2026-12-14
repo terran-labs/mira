@@ -643,6 +643,12 @@ export class Monument implements System {
   private solidMesh: THREE.Mesh | null = null
   private pavingMesh: THREE.Mesh | null = null
   private fxMesh: THREE.Mesh | null = null
+  private warmSolidMesh: THREE.Mesh | null = null
+  private warmPavingMesh: THREE.Mesh | null = null
+  private warmFxMesh: THREE.Mesh | null = null
+  private pendingMain = false
+  private warmRevision = 0
+  private disposed = false
   private placement: MonumentPlacement | null = null
   private mainColliderSpecs: MonumentCollider[] = []
   private mainYaw = 0
@@ -668,6 +674,8 @@ export class Monument implements System {
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
     private readonly streamColliders = false,
+    /** Defer heavy main monument mesh/paving/mote CPU build into `warmCpuDuringBatch()` (#151). Default `false` (synchronous). */
+    private readonly deferMain = false,
   ) {
     this.group.name = 'monument'
     this.mainGroup.name = 'monument-primary'
@@ -840,7 +848,7 @@ export class Monument implements System {
     // architecture only per piece: kept out of the per-render matrix walk (staticMatrix.ts).
     freezeMatrix(this.group); freezeMatrix(this.mainGroup); freezeMatrix(this.pavingGroup); freezeMatrix(this.archGroup)
     scene.add(this.group)
-    this.rebuild()
+    this.rebuildInternal(this.deferMain)
   }
 
   setDrawDistance(metres: number): void {
@@ -914,8 +922,107 @@ export class Monument implements System {
   get archSiteCount(): number { return this.archEntries.length }
   /** Number of secondary architecture sites whose geometry is currently built. */
   get builtArchCount(): number { return this.archEntries.length - this.unbuiltArchCount }
+  /** True once the primary monument geometry has been built (or when the world has no monument). */
+  get mainBuilt(): boolean { return !this.pendingMain }
+
+  private clearWarmMeshes(): void {
+    if (this.warmSolidMesh) {
+      this.mainGroup.remove(this.warmSolidMesh)
+      this.warmSolidMesh.geometry.dispose()
+      retire(this.warmSolidMesh)
+      this.warmSolidMesh = null
+    }
+    if (this.warmPavingMesh) {
+      this.pavingGroup.remove(this.warmPavingMesh)
+      this.warmPavingMesh.geometry.dispose()
+      retire(this.warmPavingMesh)
+      this.warmPavingMesh = null
+    }
+    if (this.warmFxMesh) {
+      unregisterAcrossWater(this.warmFxMesh)
+      this.mainGroup.remove(this.warmFxMesh)
+      this.warmFxMesh.geometry.dispose()
+      retire(this.warmFxMesh)
+      this.warmFxMesh = null
+    }
+  }
+
+  /**
+   * 1-triangle placeholder using exact `buildShapeGeometry` vertex attributes (`position`, `normal`,
+   * `color`, `surf`) and `Uint32` index buffer so covered precompile compiles `solidMaterial`
+   * while the main monument builds inside `warmCpuDuringBatch()` (#151).
+   */
+  private buildWarmShapeGeometry(): THREE.BufferGeometry {
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0]), 3))
+    geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3))
+    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array([0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]), 3))
+    geometry.setAttribute('surf', new THREE.BufferAttribute(new Float32Array(9), 3))
+    geometry.setIndex(new THREE.BufferAttribute(new Uint32Array([0, 1, 2]), 1))
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+    return geometry
+  }
+
+  private ensureWarmSolidMesh(): THREE.Mesh {
+    if (this.warmSolidMesh) return this.warmSolidMesh
+    const mesh = new THREE.Mesh(this.buildWarmShapeGeometry(), this.solidMaterial)
+    mesh.userData.archSolid = this.archSolidState
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.visible = false
+    mesh.name = 'monument-structure-warm'
+    freezeMatrix(mesh)
+    this.mainGroup.add(mesh)
+    markStaticCurveTree(mesh)
+    this.warmSolidMesh = mesh
+    return mesh
+  }
+
+  private ensureWarmPavingMesh(): THREE.Mesh {
+    if (this.warmPavingMesh) return this.warmPavingMesh
+    const mesh = new THREE.Mesh(this.buildWarmShapeGeometry(), this.solidMaterial)
+    mesh.userData.archSolid = this.archSolidState
+    mesh.castShadow = false
+    mesh.receiveShadow = true
+    mesh.visible = false
+    mesh.name = 'monument-paving-warm'
+    freezeMatrix(mesh)
+    this.pavingGroup.add(mesh)
+    markStaticCurveTree(mesh)
+    this.warmPavingMesh = mesh
+    return mesh
+  }
+
+  private ensureWarmFxMesh(): THREE.Mesh {
+    if (this.warmFxMesh) return this.warmFxMesh
+    const plane = new THREE.PlaneGeometry(1, 1)
+    const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
+    plane.dispose()
+    fxGeom.instanceCount = 1
+    if (this.sanctuaryOptics) {
+      fxGeom.setAttribute('boltEnds', new THREE.InstancedBufferAttribute(new Float32Array(4), 4))
+      fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(new Float32Array([0.5]), 1))
+    }
+    fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(new Float32Array([0.5, 0.5, 0.5]), 3))
+    fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(new Float32Array([4]), 1))
+    const mesh = new THREE.Mesh(fxGeom, this.fxMaterial)
+    mesh.frustumCulled = false
+    mesh.renderOrder = 2
+    mesh.visible = false
+    mesh.name = 'monument-resonance-warm'
+    registerAcrossWater(mesh, 'above')
+    freezeMatrix(mesh)
+    this.mainGroup.add(mesh)
+    markStaticCurveTree(mesh)
+    this.warmFxMesh = mesh
+    return mesh
+  }
 
   private clear(): void {
+    this.warmRevision++
+    this.pendingMain = false
+    this.clearWarmMeshes()
     if (this.solidMesh) {
       this.mainGroup.remove(this.solidMesh)
       this.solidMesh.geometry.dispose()
@@ -1041,7 +1148,126 @@ export class Monument implements System {
     }
   }
 
+  private buildMainMonument(m: MonumentPlacement): void {
+    const yaw = Math.atan2(m.dirX, m.dirZ)
+    const sinY = Math.sin(yaw)
+    const cosY = Math.cos(yaw)
+    const shape = buildMonumentShape(m, this.builtVariant, (lx, lz) => {
+      const x = lx * m.scale, z = lz * m.scale
+      return (this.sampler.heightAt(m.x + x * cosY + z * sinY, m.z - x * sinY + z * cosY) - m.y) / m.scale
+    })
+    this.height = shape.height
+    this.mainTopAngleInvR = -1
+    // The fx mesh is not turned with the structure, so the opening is turned here.
+    const ap = shape.aperture
+    this.ringMode.value = ap ? 1 : 0
+    if (ap) {
+      const turned = (v: readonly [number, number, number], out: THREE.Vector3): THREE.Vector3 =>
+        out.set(v[0] * cosY + v[2] * sinY, v[1], -v[0] * sinY + v[2] * cosY)
+      turned(ap.c, this.ringCentre.value)
+      turned(ap.u, this.ringU.value)
+      turned(ap.v, this.ringV.value)
+      this.ringN.value.crossVectors(this.ringU.value, this.ringV.value)
+      // Inside the opening with room to spare for the widest mote.
+      this.ringRadius.value = Math.max(1, ap.r - 1.6)
+    }
+    const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, m), this.solidMaterial)
+    mesh.userData.archSolid = this.archSolidState
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.name = 'monument-structure'
+    mesh.rotation.y = yaw
+    freezeMatrix(mesh)
+    this.mainGroup.add(mesh)
+    this.solidMesh = mesh
+    if (shape.paving) {
+      const paving = this.buildPaving(shape.paving, m, yaw, 'monument-paving')
+      freezeMatrix(paving)
+      this.pavingGroup.add(paving)
+      this.pavingMesh = paving
+    }
+
+    // Subtle resonance motes (28 sprites, 1 draw): rising over a courtyard, or dancing inside a ring.
+    const count = MOTE_COUNT
+    const seeds = new Float32Array(count * 3)
+    const radii = new Float32Array(count)
+    for (let i = 0; i < count; i++) {
+      seeds[i * 3] = hash(m.seed + i * 3)
+      seeds[i * 3 + 1] = hash(m.seed + i * 3 + 1)
+      seeds[i * 3 + 2] = hash(m.seed + i * 3 + 2)
+      radii[i] = Math.max(2.5, m.radius * 0.58)
+    }
+    const plane = new THREE.PlaneGeometry(1, 1)
+    const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
+    plane.dispose()
+    fxGeom.instanceCount = count
+    if (this.sanctuaryOptics) {
+      const ends = new Float32Array(count * 4)
+      let x = 0, z = 0
+      for (let i = 0; i < count; i++) {
+        const nextX = Math.sin(i * 0.7) * 3 + (hash(m.seed + i * 2) - 0.5) * 5
+        const nextZ = Math.sin(i * 0.53) * 2 + (hash(m.seed + i * 2 + 1) - 0.5) * 3
+        ends.set([x, z, nextX, nextZ], i * 4)
+        x = nextX; z = nextZ
+      }
+      fxGeom.setAttribute('boltEnds', new THREE.InstancedBufferAttribute(ends, 4))
+      fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => (i + 0.5) / count), 1))
+    }
+    fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
+    fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(radii, 1))
+    const fxMesh = new THREE.Mesh(fxGeom, this.fxMaterial)
+    fxMesh.frustumCulled = false
+    fxMesh.renderOrder = 2
+    fxMesh.name = 'monument-resonance'
+    registerAcrossWater(fxMesh, 'above')
+    freezeMatrix(fxMesh)
+    this.mainGroup.add(fxMesh)
+    this.fxMesh = fxMesh
+
+    const mainSpecs = [...shape.colliders, ...shape.fitted]
+    this.mainColliderSpecs = mainSpecs
+    this.mainYaw = yaw
+    if (!this.streamColliders) {
+      for (const spec of mainSpecs) {
+        this.colliders.push(this.buildCollider(spec, m, yaw, true))
+      }
+      this.colTileX = m.x
+      this.colTileZ = m.z
+    }
+  }
+
+  /** Synchronously materialize the deferred main monument if not yet built (#151). */
+  ensureMainBuilt(markCurve = true): void {
+    if (!this.pendingMain || this.disposed || !this.placement) return
+    this.pendingMain = false
+    this.clearWarmMeshes()
+    this.buildMainMonument(this.placement)
+    if (markCurve) {
+      markStaticCurveTree(this.group)
+      this.lastPlaceX = NaN
+      this.place()
+    }
+    if (this.hasSynced && Number.isFinite(this.syncX) && Number.isFinite(this.syncZ)) {
+      const px = this.syncX, pz = this.syncZ
+      this.syncX = this.syncZ = Infinity
+      this.syncColliders(px, pz)
+    }
+  }
+
+  /** Build the deferred main monument geometry while entry pipelines compile (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (!this.pendingMain || this.disposed) return
+    const rev = this.warmRevision
+    await yieldFrame('Building landmark')
+    if (rev !== this.warmRevision || this.disposed || !this.pendingMain) return
+    this.ensureMainBuilt(true)
+  }
+
   rebuild(): void {
+    this.rebuildInternal(false)
+  }
+
+  private rebuildInternal(deferMain: boolean): void {
     this.clear()
     syncSharedArchitecturalSolid(this.scene, this.sampler.data.settings.dry > 0, Number(worldSeaKind.value) === 1)
     const m = this.sampler.data.monument ?? null
@@ -1065,96 +1291,19 @@ export class Monument implements System {
 
     if (m) {
       this.mainGroup.visible = true
-      const yaw = Math.atan2(m.dirX, m.dirZ)
-      const sinY = Math.sin(yaw)
-      const cosY = Math.cos(yaw)
-      const shape = buildMonumentShape(m, this.builtVariant, (lx, lz) => {
-        const x = lx * m.scale, z = lz * m.scale
-        return (this.sampler.heightAt(m.x + x * cosY + z * sinY, m.z - x * sinY + z * cosY) - m.y) / m.scale
-      })
-      this.height = shape.height
+      this.mainYaw = Math.atan2(m.dirX, m.dirZ)
       this.mainTopAngleInvR = -1
-      // The fx mesh is not turned with the structure, so the opening is turned here.
-      const ap = shape.aperture
-      this.ringMode.value = ap ? 1 : 0
-      if (ap) {
-        const turned = (v: readonly [number, number, number], out: THREE.Vector3): THREE.Vector3 =>
-          out.set(v[0] * cosY + v[2] * sinY, v[1], -v[0] * sinY + v[2] * cosY)
-        turned(ap.c, this.ringCentre.value)
-        turned(ap.u, this.ringU.value)
-        turned(ap.v, this.ringV.value)
-        this.ringN.value.crossVectors(this.ringU.value, this.ringV.value)
-        // Inside the opening with room to spare for the widest mote.
-        this.ringRadius.value = Math.max(1, ap.r - 1.6)
-      }
-      const mesh = new THREE.Mesh(this.buildShapeGeometry(shape, m), this.solidMaterial)
-      mesh.userData.archSolid = this.archSolidState
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      mesh.name = 'monument-structure'
-      mesh.rotation.y = yaw
-      freezeMatrix(mesh)
-      this.mainGroup.add(mesh)
-      this.solidMesh = mesh
-      if (shape.paving) {
-        const paving = this.buildPaving(shape.paving, m, yaw, 'monument-paving')
-        freezeMatrix(paving)
-        this.pavingGroup.add(paving)
-        this.pavingMesh = paving
-      }
-
-      // Subtle resonance motes (28 sprites, 1 draw): rising over a courtyard, or dancing inside a ring.
-      const count = MOTE_COUNT
-      const seeds = new Float32Array(count * 3)
-      const radii = new Float32Array(count)
-      for (let i = 0; i < count; i++) {
-        seeds[i * 3] = hash(m.seed + i * 3)
-        seeds[i * 3 + 1] = hash(m.seed + i * 3 + 1)
-        seeds[i * 3 + 2] = hash(m.seed + i * 3 + 2)
-        radii[i] = Math.max(2.5, m.radius * 0.58)
-      }
-      const plane = new THREE.PlaneGeometry(1, 1)
-      const fxGeom = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
-      plane.dispose()
-      fxGeom.instanceCount = count
-      if (this.sanctuaryOptics) {
-        const ends = new Float32Array(count * 4)
-        let x = 0, z = 0
-        for (let i = 0; i < count; i++) {
-          const nextX = Math.sin(i * 0.7) * 3 + (hash(m.seed + i * 2) - 0.5) * 5
-          const nextZ = Math.sin(i * 0.53) * 2 + (hash(m.seed + i * 2 + 1) - 0.5) * 3
-          ends.set([x, z, nextX, nextZ], i * 4)
-          x = nextX; z = nextZ
-        }
-        fxGeom.setAttribute('boltEnds', new THREE.InstancedBufferAttribute(ends, 4))
-        fxGeom.setAttribute('moteHeight', new THREE.InstancedBufferAttribute(Float32Array.from({ length: count }, (_, i) => (i + 0.5) / count), 1))
-      }
-      fxGeom.setAttribute('moteSeed', new THREE.InstancedBufferAttribute(seeds, 3))
-      fxGeom.setAttribute('moteRadius', new THREE.InstancedBufferAttribute(radii, 1))
-      const fxMesh = new THREE.Mesh(fxGeom, this.fxMaterial)
-      fxMesh.frustumCulled = false
-      fxMesh.renderOrder = 2
-      fxMesh.name = 'monument-resonance'
-      registerAcrossWater(fxMesh, 'above')
-      freezeMatrix(fxMesh)
-      this.mainGroup.add(fxMesh)
-      this.fxMesh = fxMesh
-
-      const mainSpecs = [...shape.colliders, ...shape.fitted]
-      this.mainColliderSpecs = mainSpecs
-      this.mainYaw = yaw
-      if (!this.streamColliders) {
-        for (const spec of mainSpecs) {
-          this.colliders.push(this.buildCollider(spec, m, yaw, true))
-        }
-        this.colTileX = m.x
-        this.colTileZ = m.z
-      }
-      // The landmark's voice and answer (landmarkResonance.ts): its core sits at vehicle height
-      // in the courtyard, where a car passing through it is.
+      // The landmark's voice and answer (landmarkResonance.ts): populate synchronously even when
+      // main geometry is deferred so audio and layout queries see the landmark immediately (#151).
       const r = landmarkResonance
       r.active = true; r.kind = m.kind; r.seed = m.seed; r.radius = m.radius
       r.x = m.x; r.y = m.y + 4 * m.scale; r.z = m.z
+      if (deferMain) {
+        this.height = 24 * m.scale
+        this.pendingMain = true
+      } else {
+        this.buildMainMonument(m)
+      }
     } else {
       this.mainGroup.visible = false
     }
@@ -1358,6 +1507,7 @@ export class Monument implements System {
 
   /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    if (this.pendingMain) this.ensureMainBuilt(true)
     this.syncArchEnabled()
     this.hasSynced = true
     const moved = !(Math.abs(px - this.syncX) < MONUMENT_SYNC_STEP && Math.abs(pz - this.syncZ) < MONUMENT_SYNC_STEP)
@@ -1622,6 +1772,7 @@ export class Monument implements System {
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.solidMesh) yield this.solidMesh
+    else if (this.pendingMain) yield this.ensureWarmSolidMesh()
     else {
       const built = this.archEntries.find(e => e.mesh !== null)?.mesh
       if (built) yield built
@@ -1629,7 +1780,9 @@ export class Monument implements System {
     // Same material on its own object: prepared with the stone, never first built in view.
     const paving = this.pavingMesh ?? this.archEntries.find(e => e.paving)?.paving
     if (paving) yield paving
+    else if (this.pendingMain) yield this.ensureWarmPavingMesh()
     if (this.fxMesh) yield this.fxMesh
+    else if (this.pendingMain) yield this.ensureWarmFxMesh()
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -1643,6 +1796,8 @@ export class Monument implements System {
       const pz = Number.isFinite(this.syncZ) ? this.syncZ : this.colTileZ
       this.rebuild()
       if (Number.isFinite(px) && Number.isFinite(pz)) this.syncColliders(px, pz)
+    } else if (this.pendingMain) {
+      this.ensureMainBuilt(true)
     }
     this.syncArchEnabled()
     const inlay = structureInlay.value
@@ -1684,6 +1839,7 @@ export class Monument implements System {
   }
 
   dispose(): void {
+    this.disposed = true
     this.clear()
     this.releaseSolidMaterial()
     this.fxMaterial.dispose()
