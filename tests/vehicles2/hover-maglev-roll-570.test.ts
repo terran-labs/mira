@@ -23,7 +23,7 @@ import { harness } from './harness'
 
 beforeAll(initPhysics)
 beforeEach(() => {
-  params.set(hoverMaglevFeel.def.id, hoverMaglevFeel.def.betaDefault!)
+  params.set(hoverMaglevFeel.def.id, hoverMaglevFeel.def.default)
 })
 afterEach(() => {
   applyChannelDefaults('production')
@@ -46,9 +46,8 @@ const finite = (v: Hovercraft) => {
 }
 
 describe('Hovercraft Stage 3 maglev thruster roll & pitch (#570)', () => {
-  it('defaults off in production and on in beta, leaning harder in brake-turns than plain turns with bounded reversals', () => {
-    expect(hoverMaglevFeel.def.default).toBe(0)
-    expect(hoverMaglevFeel.def.betaDefault).toBe(1)
+  it('defaults on across channels (#680), leaning harder in brake-turns than plain turns with bounded reversals', () => {
+    expect(hoverMaglevFeel.def.default).toBe(1)
 
     const runTurn = (brakes: boolean) => {
       const h = harness()
@@ -159,7 +158,7 @@ describe('Hovercraft Stage 3 maglev thruster roll & pitch (#570)', () => {
       Object.assign(h.game, { input, camera })
       const v = new Hovercraft(h.game, h.terrain, new T.Vector3(0, 2, 0))
       try {
-        hoverStrafeThrust.value = hoverStrafeThrust.def.betaDefault!
+        hoverStrafeThrust.value = hoverStrafeThrust.def.default
         input.hoverStrafeEnabled = true
         for (let i = 0; i < 90; i++) { input.poll(); h.step(v) }
         target.dispatchEvent(Object.assign(new Event('keydown'), { code }))
@@ -235,7 +234,7 @@ describe('Hovercraft Stage 3 maglev thruster roll & pitch (#570)', () => {
 
   it('stays bounded, upright and finite across Moon gravity and deep water/lava with zero resets', () => {
     // Low-gravity Moon turn + launch
-    params.set(hoverLowGravityDrive.def.id, hoverLowGravityDrive.def.betaDefault!)
+    params.set(hoverLowGravityDrive.def.id, hoverLowGravityDrive.def.default)
     const hMoon = harness(1.62)
     const vMoon = new Hovercraft(hMoon.game, hMoon.terrain, new T.Vector3(0, 2, 0))
     vMoon.isLocal = false

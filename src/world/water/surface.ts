@@ -2238,7 +2238,7 @@ export function buildRiverSurface(
  * where on the rim: everywhere but where a river crosses it (falls.ts riverCrossing), whose bed
  * is under the surface by design and whose ribbon meets the disc there at its level.
  */
-export function buildStillSurface(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3, lip?: (x: number, z: number) => boolean, calm = false): THREE.BufferGeometry {
+export function buildStillSurface(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3, lip?: (x: number, z: number) => boolean, calm = false, minY = -Infinity): THREE.BufferGeometry {
   // Vertex count is about pi r^2 / s^2.
   const s = Math.max(spacing, Math.sqrt((Math.PI * radius * radius) / MAX_STILL_VERTICES))
   const rings = Math.max(2, Math.ceil(radius / s))
@@ -2259,7 +2259,7 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
       const px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr
       const g = ground.heightAt(px, pz)
       ring[i] = vertCount++
-      positions.push(px, isOuter && lip!(px, pz) ? Math.min(y, g + RIVER_EDGE_CLEARANCE) : y, pz)
+      positions.push(px, isOuter && lip!(px, pz) ? Math.max(minY, Math.min(y, g + RIVER_EDGE_CLEARANCE)) : y, pz)
       uvs.push(px, pz)
       bed.push(g)
     }

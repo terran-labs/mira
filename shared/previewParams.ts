@@ -99,7 +99,7 @@ export const skyOrbitGlow = defineParam<number>({
  */
 export const skyNightGlow = defineParam<number>({
   id: 'sky.nightGlow', label: 'Night-side glow seen from high up (0 off)', group: 'Sky', scope: 'client',
-  default: 0, betaDefault: 0.5, min: 0, max: 3, step: 0.05,
+  default: 0.5, min: 0, max: 3, step: 0.05,
 })
 /**
  * The night-side glow's airglow colour: -1 (the default) takes it from the world's own air (oxygen's green
@@ -126,7 +126,7 @@ export const skyNightGlowPlanetshine = defineParam<number>({
  */
 export const terrainLimbEase = defineParam<number>({
   id: 'terrain.limbEase', label: 'Planet outline from above: rounding (0 off, 1 full)', group: 'Terrain', scope: 'client',
-  default: 0, betaDefault: 0.5, min: 0, max: 1, step: 0.05,
+  default: 0.5, min: 0, max: 1, step: 0.05,
 })
 /** How far before the limb (degrees round the planet) the ease begins. 60 cleared Desert 2's crag ring in the #607 sweep (25, 45 and a grazing band did not). */
 export const terrainLimbEaseStart = defineParam<number>({
@@ -204,7 +204,7 @@ export const skyLimbShafts = defineParam<number>({
  */
 export const skyShaftSkyFloor = defineParam<number>({
   id: 'sky.shaftSkyFloor', label: 'Sky light kept inside cloud and mountain shadows (preview)',
-  group: 'Sky', scope: 'client', default: 0, betaDefault: 0.38, min: 0, max: 1, step: 0.01,
+  group: 'Sky', scope: 'client', default: 0.38, min: 0, max: 1, step: 0.01,
 })
 /**
  * sky.shaftCloudShade: the most of the sun a cloud takes from the air in its shadow (#556). Production 0.7
@@ -213,7 +213,7 @@ export const skyShaftSkyFloor = defineParam<number>({
  */
 export const skyShaftCloudShade = defineParam<number>({
   id: 'sky.shaftCloudShade', label: 'How deep cloud shadows are in the air (preview)',
-  group: 'Sky', scope: 'client', default: 0.7, betaDefault: 0.45, min: 0, max: 1, step: 0.01,
+  group: 'Sky', scope: 'client', default: 0.45, min: 0, max: 1, step: 0.01,
 })
 /**
  * sky.spaceSun: the sun sharpens as the air thins with height: a harder disc, a tighter corona,
@@ -240,7 +240,7 @@ export const skyOrbitalStars = defineParam<number>({
  */
 export const skyMilkyWay = defineParam<number>({
   id: 'sky.milkyWay', label: 'Milky Way brightness', group: 'Sky', scope: 'client',
-  default: 1, betaDefault: 0.4, min: 0, max: 2, step: 0.05,
+  default: 0.4, min: 0, max: 2, step: 0.05,
 })
 /**
  * Issue 556. The Milky Way's glow by day, as a share of its night strength. The band is drawn at a
@@ -249,7 +249,7 @@ export const skyMilkyWay = defineParam<number>({
  */
 export const skyMilkyWayByDay = defineParam<number>({
   id: 'sky.milkyWayByDay', label: 'Milky Way by day (preview)', group: 'Sky', scope: 'client',
-  default: 1, betaDefault: 0.1, min: 0, max: 1, step: 0.05,
+  default: 0.1, min: 0, max: 1, step: 0.05,
 })
 export const skyOrbitalStarBoost = defineParam<number>({
   id: 'sky.orbitalStarBoost', label: 'Orbital star brightness', group: 'Sky', scope: 'client',
@@ -268,7 +268,7 @@ export const skyPlanetaryAtmo = defineParam<number>({
  */
 export const skyAtmoSunPath = defineParam<number>({
   id: 'sky.atmoSunPath', label: 'Planetary sky: Earth-like sunrise air path (preview)',
-  group: 'Sky', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1.5, step: 0.05,
+  group: 'Sky', scope: 'client', default: 1, min: 0, max: 1.5, step: 0.05,
 })
 /**
  * Issue 556. The day sky stays blue for a flight over the cloud deck (planetaryAtmo.upperDaylightLift):
@@ -279,7 +279,7 @@ export const skyAtmoSunPath = defineParam<number>({
  */
 export const skyUpperDaylight = defineParam<number>({
   id: 'sky.upperDaylight', label: 'Blue day sky over the clouds (preview)', group: 'Sky', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+  default: 1, min: 0, max: 1, step: 0.05,
 })
 export const skyUpperDaylightFrom = defineParam<number>({
   id: 'sky.upperDaylightFrom', label: 'Blue day sky: held from (share of air height)', group: 'Sky', scope: 'client',
@@ -287,10 +287,10 @@ export const skyUpperDaylightFrom = defineParam<number>({
 })
 export const skyUpperDaylightTo = defineParam<number>({
   id: 'sky.upperDaylightTo', label: 'Blue day sky: space begins (share of air height)', group: 'Sky', scope: 'client',
-  // Beta 0.6 (issue 649, 12 December 2026): on a 720 m air the 0.8 release let the sky go from day blue to
+  // Calibrated to 0.6 (issue 649, 12 December 2026): on a 720 m air the 0.8 release let the sky go from day blue to
   // black over 144 m, 42 percent of its light in one 7.5 m climb step; 0.6 halves that and keeps about
   // 80 percent of the held light at 470 m. The owner's standard: "extremely smooth and gradual".
-  default: 0.8, betaDefault: 0.6, min: 0.3, max: 0.99, step: 0.01,
+  default: 0.6, min: 0.3, max: 0.99, step: 0.01,
 })
 /**
  * How much of the sun's own colour grade, warm at sunrise and sunset, the sky keeps under the upper
@@ -455,12 +455,12 @@ export const massifStyle = defineParam<number>({
 
 export const alpineGranite = defineParam<number>({
   id: 'terrain.alpineGranite', label: 'Alpine granite cliffs and benches',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 export const alpineIceLine = defineParam<number>({
   id: 'terrain.alpineIceLine', label: 'Freeze Alpine inland water above the snow line',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -485,7 +485,7 @@ export const riverSeating = defineParam<number>({
  */
 export const terrainWaterwaysV2 = defineParam<number>({
   id: 'terrain.waterwaysV2', label: 'Bank-seated waterways, vaulted spring caverns, and watershed routing (preview)',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -528,7 +528,7 @@ export const thermalVents = defineParam<number>({
 
 export const waterChimneyContact = defineParam<number>({
   id: 'water.chimneyContact', label: 'Solid mineral chimney walls', group: 'Water', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -562,7 +562,7 @@ export const mushroomSpringResistance = defineParam<number>({
  */
 export const mushroomWheelGive = defineParam<number>({
   id: 'world.mushroomWheelGive', label: 'Mushroom cap give under wheels',
-  group: 'World', scope: 'world', default: 0, betaDefault: 0.5, min: 0, max: 2, step: 0.05,
+  group: 'World', scope: 'world', default: 0.5, min: 0, max: 2, step: 0.05,
 })
 export const mushroomSpringPop = defineParam<number>({
   id: 'world.mushroomSpringPop', label: 'Small mushroom lift multiplier',
@@ -608,7 +608,7 @@ export const waterShaftContact = defineParam<number>({
 /** Solid kelp holdfasts with flexible growth above them (#566). */
 export const waterRootedContact = defineParam<number>({
   id: 'water.rootedContact', label: 'Sea kelp: solid cone bases (preview)', group: 'Water', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 /**
  * Sea plants that remember (issue 465, owner 8 December 2026: "I just want to be able to make the vegetation
@@ -892,7 +892,7 @@ export const skyPlanetTooltips = defineParam<number>({
 
 export const hoverStrafeThrust = defineParam<number>({
   id: 'hover.strafeThrust', label: 'Side thrust (N)', group: 'Hovercraft', scope: 'world',
-  default: 0, betaDefault: 90, min: 0, max: 300, step: 1,
+  default: 90, min: 0, max: 300, step: 1,
 })
 
 export const hoverSubMode = defineParam<number>({
@@ -942,7 +942,7 @@ export const skyTerminatorSoftness = defineParam<number>({
  */
 export const skyTerminatorScale = defineParam<number>({
   id: 'sky.terminatorScale', label: 'Terminator: day and night spread near the ground', group: 'Sky', scope: 'world',
-  default: 1, betaDefault: 8, min: 1, max: 16, step: 0.1,
+  default: 8, min: 1, max: 16, step: 0.1,
 })
 /**
  * The other worlds and moons drawn in the sky (issue 640, owner 12 December 2026: "let's make the gradient
@@ -952,14 +952,14 @@ export const skyTerminatorScale = defineParam<number>({
  */
 export const skyBodyTerminatorSoftness = defineParam<number>({
   id: 'sky.bodyTerminatorSoftness', label: 'Other worlds: day to night softness (times)', group: 'Sky', scope: 'client',
-  // Beta 4 (12 December 2026): his "8 times smoother as well ... or at least 4 times smoother, make it adjustable";
+  // Calibrated to 4 (12 December 2026): his "8 times smoother as well ... or at least 4 times smoother, make it adjustable";
   // at 8 a mostly lit moon's night side all but disappears, losing the shape he asked to keep. The slider reaches 8.
-  default: 1, betaDefault: 4, min: 1, max: 8, step: 0.1,
+  default: 4, min: 1, max: 8, step: 0.1,
 })
 /** The other worlds' night side, lifted by this share of their day light (issue 640). 0 is the shipped look. */
 export const skyBodyNightLift = defineParam<number>({
   id: 'sky.bodyNightLift', label: 'Other worlds: night side lift', group: 'Sky', scope: 'client',
-  default: 0, betaDefault: 0.03, min: 0, max: 0.2, step: 0.005,
+  default: 0.03, min: 0, max: 0.2, step: 0.005,
 })
 /**
  * Issue 654, the owner's tuning control: lifts the sky's light on the side away from a low sun, at
@@ -969,20 +969,20 @@ export const skyBodyNightLift = defineParam<number>({
  * the range (10) reaches a clear twilight blue at a small planet's dusk, for the owner to tune by hand.
  */
 export const skyDuskSkyLift = defineParam<number>({
-  // A look, not a shared rule, so client-scoped like sky.upperDaylight. Beta 4: at 1 the sky away from the sun
+  // A look, not a shared rule, so client-scoped like sky.upperDaylight. Calibrated to 4: at 1 the sky away from the sun
   // still read as starless night (12 December 2026 frames, #654).
   id: 'sky.duskSkyLift', label: 'Sky: dusk and dawn brightness away from the sun', group: 'Sky', scope: 'client',
-  default: 0, betaDefault: 4, min: 0, max: 10, step: 0.1,
+  default: 4, min: 0, max: 10, step: 0.1,
 })
 /**
  * Issue 659 (owner direction locked 12 December 2026): uniform starlight at night with a smooth,
- * monotonic dusk and dawn handover. 0 (production default) keeps the shipped variable moonlight
- * and twilight handover unchanged. 1 (beta default) replaces moon-count variance with steady
- * shadowless starlight from a gentle fixed key plus smooth twilight-to-starlight hemisphere fill.
+ * monotonic dusk and dawn handover. 0 restores the legacy variable moonlight and twilight handover;
+ * 1 replaces moon-count variance with steady shadowless starlight from a gentle fixed key plus
+ * smooth twilight-to-starlight hemisphere fill.
  */
 export const skyStarlightNight = defineParam<number>({
   id: 'sky.starlightNight', label: 'Uniform starlight night and smooth twilight (preview)', group: 'Sky', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 /** Live starlight night ground brightness multiplier when sky.starlightNight is on (#659). */
 export const skyStarlightBrightness = defineParam<number>({
@@ -1332,7 +1332,7 @@ export const skyMarsCirrusScale = defineParam<number>({
  */
 export const worldSpaceBases = defineParam<number>({
   id: 'world.spaceBases', label: 'Procedural sci-fi space bases and biosphere domes (preview)',
-  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 0, min: 0, max: 1, step: 1,
+  group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -1341,17 +1341,17 @@ export const worldSpaceBases = defineParam<number>({
  * keeps near water vivid while melting curved oceans into the directional sky horizon color,
  * and adds a distance-monotonic Beer-Lambert terrain aerial veil (1200 m scale height, skyline
  * cap 0.72) while easing shallow near-slope haze so far ridges never read clearer than nearer
- * slopes. 0 preserves the shipped production look; 1 enables Balanced A in beta.
+ * slopes.
  */
 export const weatherHorizonBlend = defineParam<number>({
   id: 'weather.horizonBlend', label: 'Balanced horizon blending and aerial depth (preview)',
-  group: 'Weather', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  group: 'Weather', scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
 
 /** Build the connected court around the primary arrival pad without moving the pad (paused in active worlds by #665). */
 export const worldArrivalCourt = defineParam<number>({
   id: 'world.arrivalCourt', label: 'Connected arrival base (preview)',
-  group: 'World', scope: 'world', deferred: true, default: 0, betaDefault: 0, min: 0, max: 1, step: 1,
+  group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
 /**
@@ -1360,12 +1360,11 @@ export const worldArrivalCourt = defineParam<number>({
  * readable at twilight/night, activates headlights earlier across golden hour and desert dusk,
  * provides a bounded clear-air cone dust floor, applies exposure-calibrated dusk beam lift, and
  * supplies a zero-SpotLight ground pool for the player on tiers where real-time SpotLights are
- * off (Desktop Medium and Mobile Low..High). 0 keeps production bit-for-bit unchanged; 1 enables
- * Option B in beta.
+ * off (Desktop Medium and Mobile Low..High).
  */
 export const lightTwilightReadability = defineParam<number>({
   id: 'light.twilightReadability', label: 'Twilight vehicle readability and dusk headlights (preview)',
-  group: 'Light', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+  group: 'Light', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
 })
 
 /**
@@ -1373,9 +1372,9 @@ export const lightTwilightReadability = defineParam<number>({
  * palette to choose the brightest chromatic hue, lifts dark or dull palettes to a glowing energy
  * floor (falling back to electric cyan when achromatic), wires the tint consistently into Zorbs,
  * force fields, wingtip trails, thruster plumes, and materialization FX, and adds selective HDR
- * rim bloom. Production keeps 0 (shipped #541 behaviour); beta previews at 1.
+ * rim bloom.
  */
 export const fxLuminousEnergy = defineParam<number>({
   id: 'fx.luminousEnergy', label: 'Luminous energy FX and force fields (preview)',
-  group: 'Vehicle looks', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+  group: 'Vehicle looks', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
 })

@@ -21,7 +21,6 @@ it('leaves the camera lens free of water drops by default, in production and in 
   // The owner turned them off: neither kind of drop is on unless a player asks, on either channel.
   for (const param of [surfacingDrops, waterLensDrops]) {
     expect(param.def.default, param.def.id).toBe(0)
-    expect(param.def.betaDefault, param.def.id).toBeUndefined()
   }
 })
 

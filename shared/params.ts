@@ -28,8 +28,6 @@ export interface ParamDef<T extends ParamValue = ParamValue> {
   /** This setting controls the lobby scene and appears in this advanced Settings group. */
   lobbyGroup?: LobbySettingsGroup
   default: T
-  /** Starting value on beta until the owner signs off. */
-  betaDefault?: T
   /** Numbers only. */
   min?: number
   max?: number
@@ -60,29 +58,16 @@ export type ParamListener = (id: string, value: ParamValue, source: ParamSource)
 
 const registry = new Map<string, Param<ParamValue>>()
 const registryList: Param<ParamValue>[] = []
-const betaParams: Param<ParamValue>[] = []
-const shippedDefaults = new WeakMap<ParamDef, ParamValue>()
-const explicitValues = new WeakSet<ParamDef>()
-let activeChannel: Channel = 'production'
 let worldParamCount = 0
 const listeners = new Set<ParamListener>()
 
-/** Rooms in the same process can serve different channels. */
-export function defaultForChannel<T extends ParamValue>(def: ParamDef<T>, channel: Channel): T {
-  if (channel === 'beta' && def.betaDefault !== undefined) return def.betaDefault
-  return (shippedDefaults.get(def) ?? def.default) as T
+/** Beta and production share identical parameter defaults (#680). */
+export function defaultForChannel<T extends ParamValue>(def: ParamDef<T>, _channel: Channel): T {
+  return def.default
 }
 
-/** Set the client registry's defaults, including definitions loaded later. */
-export function applyChannelDefaults(channel: Channel): void {
-  activeChannel = channel
-  for (let i = 0; i < betaParams.length; i++) {
-    const p = betaParams[i]
-    const value = defaultForChannel(p.def, channel)
-    if (!explicitValues.has(p.def) && p.value === p.def.default) p.value = value
-    p.def.default = value
-  }
-}
+/** Retained for channel bootstrap callers; beta and production share identical defaults (#680). */
+export function applyChannelDefaults(_channel: Channel): void {}
 
 /** Clamp and coerce a raw value to what the definition allows. */
 export function sanitize(def: ParamDef, raw: unknown): ParamValue {
@@ -102,20 +87,16 @@ export function sanitize(def: ParamDef, raw: unknown): ParamValue {
 }
 
 /** Declare a parameter. Safe to call again with the same id (hot reload): returns the existing one. */
+export function defineParam(def: ParamDef<number>): Param<number>
+export function defineParam(def: ParamDef<boolean>): Param<boolean>
+export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T>
 export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T> {
   const existing = registry.get(def.id)
   if (existing) return existing as unknown as Param<T>
-  const hasBeta = def.betaDefault !== undefined
-  if (hasBeta) {
-    const declaration = def
-    def = { ...declaration, default: defaultForChannel(declaration, activeChannel) }
-    shippedDefaults.set(def, declaration.default)
-  }
   const param = { def, value: def.default } as Param<T>
   const entry = param as unknown as Param<ParamValue>
   registry.set(def.id, entry)
   registryList.push(entry)
-  if (hasBeta) betaParams.push(entry)
   if (def.scope === 'world') worldParamCount++
   return param
 }
@@ -169,7 +150,6 @@ export const params = {
   set(id: string, raw: unknown, source: ParamSource = 'local'): boolean {
     const p = registry.get(id)
     if (!p) return false
-    if (p.def.betaDefault !== undefined) explicitValues.add(p.def)
     const v = sanitize(p.def, raw)
     if (v === p.value) return false
     p.value = v
@@ -273,7 +253,7 @@ export const botCount = defineParam({ id: 'bots.count', label: 'Bot count', grou
  * flights fit a full turn. On in beta for the owner's sign-off.
  */
 export const botFlipBoldness = defineParam({
-  id: 'bots.flipBoldness', label: 'Flip boldness', group: 'Bots', scope: 'world', default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+  id: 'bots.flipBoldness', label: 'Flip boldness', group: 'Bots', scope: 'world', default: 1, min: 0, max: 1, step: 0.05,
 })
 
 /** Numeric IDs also appear in exported personal settings. ID 1 is reserved for legacy Frost. */
@@ -298,16 +278,16 @@ export const buggyAirGyroRoll = defineParam({
 /** Cooperative held midair air-roll authority (rad/s²) with asymmetric horizon recovery (#555). */
 export const buggyAirRoll = defineParam({
   id: 'buggy.airRoll', label: 'Airborne held roll', group: 'Buggy', scope: 'world',
-  default: 0, betaDefault: 3.2, min: 0, max: 10, step: 0.2,
+  default: 3.2, min: 0, max: 10, step: 0.2,
 })
 /**
  * Rough-ground mid-turn bump stability (#4): holds counter-steer continuity briefly across
  * 1-2 wheel bump unloads, delays airborne 4WS unlock on low bump hops, and gently damps
- * mid-air yaw spin on crests without pitch/roll auto-levelling. 0 keeps production; 1 on beta.
+ * mid-air yaw spin on crests without pitch/roll auto-levelling.
  */
 export const buggyRoughGroundAssist = defineParam({
   id: 'buggy.roughGroundAssist', label: 'Rough-ground assist', group: 'Buggy', scope: 'world',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+  default: 1, min: 0, max: 1, step: 0.05,
 })
 /** Airborne four-wheel steering max reach (degrees) unlocked at all speeds (#513). */
 export const buggyAirMaxSteer = defineParam({

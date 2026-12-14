@@ -29,9 +29,18 @@ afterEach(() => {
 })
 
 describe('Balanced horizon blending (#559)', () => {
-  it('defaults off in production and on in beta with exact Balanced A constants', () => {
+  it('defaults on across production and beta with exact Balanced A constants and preserves legacy math at 0', () => {
     applyChannelDefaults('production')
-    expect(weatherHorizonBlend.value).toBe(0)
+    expect(weatherHorizonBlend.value).toBe(1)
+    expect(horizonBlendWeight()).toBe(1)
+    expect(horizonBlendState()).toEqual(HORIZON_BALANCED_A)
+
+    applyChannelDefaults('beta')
+    expect(weatherHorizonBlend.value).toBe(1)
+    expect(horizonBlendWeight()).toBe(1)
+    expect(horizonBlendState()).toEqual(HORIZON_BALANCED_A)
+
+    params.set(weatherHorizonBlend.def.id, 0)
     expect(horizonBlendWeight()).toBe(0)
     expect(horizonBlendState()).toEqual({
       waterNearHaze: WATER_HAZE_NEAR_SHIPPED,
@@ -44,11 +53,6 @@ describe('Balanced horizon blending (#559)', () => {
       terrainAerialCap: 0,
       terrainLowHazeDamp: 0,
     })
-
-    applyChannelDefaults('beta')
-    expect(weatherHorizonBlend.value).toBe(1)
-    expect(horizonBlendWeight()).toBe(1)
-    expect(horizonBlendState()).toEqual(HORIZON_BALANCED_A)
   })
 
   it('keeps foreground crisp, caps skyline veil, and preserves strict near > mid > far transmittance across rising peaks', () => {

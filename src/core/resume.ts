@@ -146,9 +146,9 @@ export class ResumeSession implements System {
   }
   private snapshotInitialWorld(): void {
     const o = this.options
-    // Keep preview choices applied before listeners saw the room or link.
+    // Keep non-default world choices applied before listeners saw the room or link.
     if (!o.network || o.network.isHost) for (const { def, value } of params.all()) {
-      if (def.scope === 'world' && def.betaDefault !== undefined && (value !== def.default || def.id in this.world)) {
+      if (def.scope === 'world' && (value !== def.default || def.id in this.world)) {
         this.world[def.id] = value
       }
     }

@@ -130,8 +130,8 @@ describe('the sky from the ground up', () => {
 })
 
 describe('the upper air\'s daylight hold (issue 556)', () => {
-  // The hold is a beta preview (production has it off), so it is held to the release it ships with there.
-  const HOLD_TO = skyUpperDaylightTo.def.betaDefault ?? skyUpperDaylightTo.def.default
+  // The hold is enabled by default across channels (#680).
+  const HOLD_TO = skyUpperDaylightTo.def.default
   // A morning sun 12 degrees up, the sight line level and 40 degrees round from it: the weekly video's sunrise climb.
   const sun: Vec3 = [Math.cos(0.21), Math.sin(0.21), 0]
   const level: Vec3 = [Math.cos(0.7), 0, Math.sin(0.7)]
@@ -286,9 +286,8 @@ describe('Earth-like sun optical path (issue 649)', () => {
     return { sky, atmo: updateAtmoState(createAtmoState(), sky, R, skyAtmoHeight.value, skyAtmoDensity.value, 8, sunPath) }
   }
 
-  it('has production default 0 with exact zero change to rays, tables and radiance', () => {
-    expect(skyAtmoSunPath.def.default).toBe(0)
-    expect(skyAtmoSunPath.def.betaDefault).toBeGreaterThan(0)
+  it('enables Earth-like sun path by default (1) and keeps exact zero change to rays, tables and radiance when off (0)', () => {
+    expect(skyAtmoSunPath.def.default).toBe(1)
     const shape = { radius: R, height: 720 }
     expect(sunPathRatio(shape, 0)).toBe(R / 720)
     for (const altitude of [0, 30, 360, 720, 1500]) expect(sunPathPin(altitude, shape, 0)).toBe(0)

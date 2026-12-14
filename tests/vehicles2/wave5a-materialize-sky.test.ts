@@ -28,12 +28,10 @@ afterEach(() => {
 })
 
 describe('#538 two-pass vertical beam-down materialize and X-ray solidify scan', () => {
-  it('defines beta preview defaults for slower hold and two-pass scan-in while preserving single-pass math', () => {
-    expect(materializeHold.def.default).toBe(1)
-    expect(materializeHold.def.betaDefault).toBeGreaterThanOrEqual(2.0)
-    expect(materializeHold.def.betaDefault).toBeLessThanOrEqual(2.4)
-    expect(materializeScanIn.def.default).toBe(0)
-    expect(materializeScanIn.def.betaDefault).toBeCloseTo(0.45, 5)
+  it('defines unified defaults for slower hold and two-pass scan-in while preserving single-pass math', () => {
+    expect(materializeHold.def.default).toBeGreaterThanOrEqual(2.0)
+    expect(materializeHold.def.default).toBeLessThanOrEqual(2.4)
+    expect(materializeScanIn.def.default).toBeCloseTo(0.45, 5)
 
     // Single-pass (scanInShare = 0) matches legacy scanProgress identically.
     for (const p of [0, 0.25, 0.5, 0.75, 1]) {
@@ -194,7 +192,7 @@ describe('#545 Alpine vs Archipelago orbital differentiation and rotating textur
     expect(skyTexturedPlanetsActive(3, 1)).toBe(true)
     expect(skyTexturedPlanetsActive(5, 1)).toBe(true)
     expect(skyTexturedPlanetsActive(4, 0)).toBe(false)
-    expect(skyTexturedPlanets.def.betaDefault).toBe(1)
+    expect(skyTexturedPlanets.def.default).toBe(1)
 
     // Style differentiation & night-side lava glow on Obsidian/Volcanic.
     expect(skyBodyStyleForId('alpine')).toEqual({ style: 1, nightGlow: 0 })

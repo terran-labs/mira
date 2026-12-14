@@ -29,7 +29,7 @@ import { defineParam } from '../../../shared/params'
 /** The Leviathan's unfolding solar array: 0 the plain tonneau, 1 the 3 x 3 book-fold array. */
 export const cyberSolarArray = defineParam({
   id: 'cyber.solarArray', label: 'Leviathan solar array (3 x 3 book fold)', group: 'Cyber', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 /** Seconds standing still with room around it before the array unfolds. */

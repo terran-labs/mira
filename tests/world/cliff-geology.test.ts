@@ -26,7 +26,6 @@ const desert = geologyStyle(1)
 describe('what a level draws', () => {
   it('ships on by default and draws nothing when turned off', () => {
     expect(terrainCliffGeology.def.default).toBe(1)
-    expect(terrainCliffGeology.def.betaDefault).toBeUndefined()
     for (const detail of [0, 1, 2, 5, Number.NaN]) expect(geologyTier(0, detail)).toBe(0)
   })
 

@@ -323,7 +323,11 @@ describe('vehicles skipping on water', () => {
       const q = flight.v.body.rotation()
       expect(1 - 2 * (q.x * q.x + q.z * q.z)).toBeGreaterThan(0.5)
       expect(skipCount(slow.trace)).toBe(0)
-      expect(skipCount(dive.trace)).toBe(0)
+      // A steep dive plunges straight into the water with zero planing lift on impact
+      // (under graduated #632 buoyancy the submerged jet may then bob clear once as it floats back up).
+      expect(dive.trace.every((s) => s.skipping < 0.5)).toBe(true)
+      expect(dive.trace.slice(0, 60).every((s) => s.skipping === 0)).toBe(true)
+      expect(Math.min(...dive.trace.map((s) => s.gap))).toBeLessThan(-5)
       for (const r of [flight, slow, dive]) expect(r.trace.every((s) => s.finite)).toBe(true)
     } finally { flight.dispose(); slow.dispose(); dive.dispose() }
   })

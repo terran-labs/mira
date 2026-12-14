@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { Vector3 } from 'three/webgpu'
+import { Color, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { Input } from '../../src/core/Input'
 import { initPhysics } from '../../src/core/physics'
@@ -47,7 +47,8 @@ describe('a vehicle in the sanctuary', () => {
     landmarkResonance.active = false
     h.step(v, 100)
     expect(paint.body.getHexString()).toBe('901234')
-    expect(paint.accent.getHexString()).toBe('987654')
+    expect(v.colors.accent).toBe('#987654')
+    expect(paint.accent.getHexString()).toBe(new Color(v.energyTint()).getHexString())
   })
 
   it('lifts a Zorb without moving its body directly', () => {

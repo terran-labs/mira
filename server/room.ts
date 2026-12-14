@@ -1333,8 +1333,7 @@ export class Room {
   private welcome(peer: Peer, player: Player, largeWelcome: boolean, sparseWorld: boolean): void {
     const entries = sparseWorld ? [...this.values].filter(([id, value]) => {
       const def = registry.get(id)?.def
-      // An older beta page can speak the sparse protocol but predate the preview default.
-      return !def || def.betaDefault !== undefined || defaultForChannel(def, this.worldChannel) !== value
+      return !def || defaultForChannel(def, this.worldChannel) !== value
     }) : this.values
     const welcome: Extract<ServerMessage, { type: 'welcome' }> = {
       type: 'welcome',

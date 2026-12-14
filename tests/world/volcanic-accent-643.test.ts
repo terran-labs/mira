@@ -10,16 +10,16 @@ describe('volcanic mineral accent (#643)', () => {
     applyChannelDefaults('production')
   })
 
-  it('registers terrain.volcanicAccentBands as client-scoped with production 0 (Today) and beta 1 (Option A)', () => {
+  it('registers terrain.volcanicAccentBands as client-scoped with unified default 1 (Option A)', () => {
     expect(volcanicAccentBands.def).toMatchObject({
       id: 'terrain.volcanicAccentBands',
       group: 'Terrain',
       scope: 'client',
-      betaDefault: 1,
+      default: 1,
       min: 0,
       max: 1,
     })
-    expect(defaultForChannel(volcanicAccentBands.def, 'production')).toBe(0)
+    expect(defaultForChannel(volcanicAccentBands.def, 'production')).toBe(1)
     expect(defaultForChannel(volcanicAccentBands.def, 'beta')).toBe(1)
     expect(DESCRIPTIONS[volcanicAccentBands.def.id]).toBeTruthy()
     // Rejected preview-matrix controls (Options B and C) are not shipped.
@@ -27,10 +27,10 @@ describe('volcanic mineral accent (#643)', () => {
     expect(params.get('terrain.volcanicAccentStrength')).toBeUndefined()
   })
 
-  it('keeps Today on production and selects Option A (violet seams) on beta for Volcanic worlds only', () => {
+  it('selects Option A (violet seams) across production and beta for Volcanic worlds only, and stays 0 when turned off', () => {
     applyChannelDefaults('production')
-    expect(volcanicAccentBands.value).toBe(0)
-    expect(volcanicAccentBandWeight(0, volcanicAccentBands.value)).toBe(0)
+    expect(volcanicAccentBands.value).toBe(1)
+    expect(volcanicAccentBandWeight(0, volcanicAccentBands.value)).toBe(1)
 
     applyChannelDefaults('beta')
     expect(volcanicAccentBands.value).toBe(1)
@@ -38,6 +38,7 @@ describe('volcanic mineral accent (#643)', () => {
     for (const look of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
       expect(volcanicAccentBandWeight(look, volcanicAccentBands.value)).toBe(0)
     }
+    expect(volcanicAccentBandWeight(0, 0)).toBe(0)
   })
 
   it('clamps slider values and rejects non-finite input', () => {

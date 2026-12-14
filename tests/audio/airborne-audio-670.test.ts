@@ -168,7 +168,7 @@ describe('airborne throttle audio warmth and per-vehicle voices (#670)', () => {
   })
 
   it('keeps Omega airborne turbine swell warm, capped <= 360 Hz shimmer, and quieter than grounded full throttle', () => {
-    omegaAirWhine.value = omegaAirWhine.def.betaDefault!
+    omegaAirWhine.value = omegaAirWhine.def.default
     for (const speed of [14, 35, 42]) {
       const ground = omegaMix({ speed, throttle: 1, grounded: true, submerged: 0, roofOpen: 0, crab: 0 }, 0, true)
       const airSpool = omegaMix({ speed, throttle: 1, grounded: false, submerged: 0, roofOpen: 0, crab: 0, wheelSpeed: 42, airSpool: 1 }, 0, true)

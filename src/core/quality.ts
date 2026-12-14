@@ -216,7 +216,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
   // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
   // reads the land's shadow and the weather map, two more reads a step on every sky pixel. None
-  // at Minimal, Low and Medium, whose sky takes few steps. Shipped default is 0; betaDefault is 1.
+  // at Minimal, Low and Medium, whose sky takes few steps. Default is 1.
   'sky.limbShafts': [0, 0, 0, D, D, D],
   'post.bloom': highOn,
   'post.heat': highOn,
@@ -258,7 +258,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.froxelSlices': [0, 0, 0, 0, 48, 64],
   // Land shadows (src/world/weather/terrainShade.ts, issue 357): mountains and volcanoes shade
   // the ground, the sea and what stands on them, one texture read in each lit surface. Off at
-  // Minimal and Low, which draw no sun shadows at all. Shipped default is 0; betaDefault is 1.
+  // Minimal and Low, which draw no sun shadows at all. Default is 1.
   'light.landShadow': [0, 0, D, D, D, D],
   // Lava banks (src/world/terrain/lavaBanks.ts, issue 401; read only with lava.bankStyle on). The
   // scorch, glow and crust are in the ground's and the lava's own shaders at every level. The

@@ -7,7 +7,6 @@ import { select } from 'three/tsl'
 import { FOCUS_WIDE_PREFILTER_PX, focusSpacingLimit, focusWidthNode } from './underwaterFocusWidth'
 import { mantaFocusPass } from '../../world/water/mantaFocusDepth'
 import { focusGuard } from './focusGuard'
-import { channel } from '../../core/channel'
 import { flatShaderSelected, glassShaderSelected } from '../../ui/glassMaterial'
 import type { GlassPost } from './GlassPost'
 import { registerCoveredPassNode } from '../../core/coveredPipelines'
@@ -3078,7 +3077,7 @@ export class PostChain {
     })()
 
     const mapped = postDisplayMapping(hdr, toneMap, renderer)
-    const sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
+    const sanctuaryOptics = Boolean(monumentPhenomena.value)
     const graded = Fn((_: unknown[], builder: N) => {
       const p = uv()
       const useF16 = useShaderF16(builder)

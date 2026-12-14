@@ -101,7 +101,6 @@ it('exposes the rendered discs to the HUD and clears old targets when the sky ch
 describe('with the preview off', () => {
   it('ships on in production and beta', () => {
     expect(skyOrbitalTerminator.def.default).toBe(1)
-    expect(skyOrbitalTerminator.def.betaDefault).toBeUndefined()
     expect(skySunLook.def.default).toBe(4)
   })
 

@@ -175,7 +175,7 @@ describe('Hovercraft continuous ground-to-air transition (#664)', () => {
   })
 
   it('transitions smoothly off a sheer 30 m cliff without hands-off tumbling or a pre-impact snap', () => {
-    params.set(hoverMaglevFeel.def.id, hoverMaglevFeel.def.betaDefault!)
+    params.set(hoverMaglevFeel.def.id, hoverMaglevFeel.def.default)
     params.set(hoverStunts.def.id, 1)
 
     const h = harness(), edge = 0, drop = 30
@@ -240,7 +240,7 @@ describe('Hovercraft continuous ground-to-air transition (#664)', () => {
   })
 
   it('blends held steering and throttle smoothly over a ramp launch and landing without snapping', () => {
-    params.set(hoverMaglevFeel.def.id, hoverMaglevFeel.def.betaDefault!)
+    params.set(hoverMaglevFeel.def.id, hoverMaglevFeel.def.default)
     params.set(hoverStunts.def.id, 1)
 
     const h = harness()
@@ -311,7 +311,7 @@ describe('Hovercraft continuous ground-to-air transition (#664)', () => {
   })
 
   it('never auto-flips an upside-down hull resting on dry ground and preserves #565 sub-mode breaches', () => {
-    params.set(hoverMaglevFeel.def.id, hoverMaglevFeel.def.betaDefault!)
+    params.set(hoverMaglevFeel.def.id, hoverMaglevFeel.def.default)
     params.set(hoverStunts.def.id, 1)
 
     // Dry ground upside-down resting check (AGENTS.md no-reset principle).

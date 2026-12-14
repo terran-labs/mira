@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 import { Quaternion, Vector3 } from 'three/webgpu'
+import { jetLiquidFloat } from '../../shared/jetLiquidParams'
 import { jetSubMode } from '../../shared/jetSubParams'
 import { hoverSubMode } from '../../shared/previewParams'
 import { Input } from '../../src/core/Input'
@@ -72,13 +73,18 @@ function trajectory(rig: ReturnType<typeof drive>) {
 beforeEach(() => {
   const previous = [hoverSubMode.value, waterSinking.value] as const
   const previousJetMode = jetSubMode.value
+  const previousJetFloat = jetLiquidFloat.value
   cleanups.push(() => {
     hoverSubMode.value = previous[0]
     waterSinking.value = previous[1]
     jetSubMode.value = previousJetMode
+    jetLiquidFloat.value = previousJetFloat
   })
   hoverSubMode.value = 1
   waterSinking.value = true
+  // Graduated #632 default (jet.liquidFloat = 1, tested in jet-liquid.test.ts) supersedes submarine hover;
+  // opt out here to cover the legacy jet.subMode slider path.
+  jetLiquidFloat.value = 0
   jetSubMode.value = 1
 })
 

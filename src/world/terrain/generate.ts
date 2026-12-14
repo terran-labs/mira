@@ -837,7 +837,7 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
         let body = base * smoothstep(0, 0.6, mask) + (1 - base) * relief * mask
         if (granite) {
           const exposure = smoothstep(0.12, 0.28, body) * smoothstep(0.52, 0.86, mask)
-          body = graniteBench(body, m, exposure, x, h + s.mesaHeight * body * scale, z)
+          body = graniteBench(body, m, exposure, x, h + s.mesaHeight * body * scale, z, L.half * 2)
         }
         h += s.mesaHeight * body * scale
         if (mask * 0.35 > volcanic) volcanic = mask * 0.35

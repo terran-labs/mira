@@ -96,7 +96,7 @@ export const reefStaghornSupple = defineParam({ id: 'water.reefStaghornSupple', 
  * the form, and slows it (seaShaft.ts `shaftContact`, which never lifts, holds or speeds one up).
  * 0 is the reef as shipped: a drag alone (water.reefBrushDrag).
  */
-export const reefSpring = defineParam({ id: 'water.reefSpring', label: 'Soft reef: springs back against a vehicle (preview)', group: 'Water', scope: 'client', default: 0, betaDefault: 1, min: 0, max: 2, step: 0.05 })
+export const reefSpring = defineParam({ id: 'water.reefSpring', label: 'Soft reef: springs back against a vehicle (preview)', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 export const reefBrushDrag = defineParam({ id: 'water.reefBrushDrag', label: 'Soft reef: drag on a vehicle brushing through', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
 /** How supple a soft kind is: 1 bends like an anemone's arms, 0 not at all. */

@@ -26,9 +26,8 @@ function along(tread: number, tint: number) {
 }
 
 describe('pressed snow ruts (issue 511)', () => {
-  it('is a preview: shipped off, on in the beta', () => {
-    expect(tyreMarkPressedSnow.def.default).toBe(0)
-    expect(tyreMarkPressedSnow.def.betaDefault).toBe(1)
+  it('is enabled by default across channels (#680)', () => {
+    expect(tyreMarkPressedSnow.def.default).toBe(1)
     expect(treadStyleFor(2, 'snow', false, false)).toBe(TREADS.snow)
     expect(treadStyleFor(2, 'snow', false, true)).toBe(PRESSED_SNOW)
   })

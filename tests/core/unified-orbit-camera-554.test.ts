@@ -61,9 +61,8 @@ function mockVehicle(kind: string, camOffset: number, zorbRadius = 0, y = 20): C
 }
 
 describe('unified smart orbit camera and tight aim framing (#554)', () => {
-  it('keeps production default at 0 and betaDefault at 1 with exact #516 parity when off', () => {
-    expect(camUnifiedOrbit.def.default).toBe(0)
-    expect(camUnifiedOrbit.def.betaDefault).toBe(1)
+  it('enables unified orbit by default (1) with exact #516 parity when turned off (0)', () => {
+    expect(camUnifiedOrbit.def.default).toBe(1)
     expect(camUnifiedOrbit.def.scope).toBe('client')
     expect(camMaxArmLift.def.default).toBeCloseTo(2.2, 5)
     expect(camRoofMargin.def.default).toBeCloseTo(0.38, 5)

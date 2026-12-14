@@ -120,14 +120,11 @@ describe('Room', () => {
     expect(parseJson(JSON.stringify({ type: 'chat', text: 'x'.repeat(MAX_JSON_BYTES) }), 'hello')).toBeNull()
   })
 
-  it('preserves world overrides for a late join and supplies explicit defaults to older pages', () => {
+  it('preserves world overrides for a late join while keeping sparse welcomes minimal', () => {
     const caps = { largeWelcome: true, sparseWorld: true }
     join('Host', { 'game.mode': 0, 'world.futureSwitch': false }, caps)
     const guest = join('Guest', { 'game.mode': 2 }, caps)
-    const previewValues = Object.fromEntries(params.all()
-      .filter(({ def }) => def.scope === 'world' && def.betaDefault !== undefined)
-      .map(({ def }) => [def.id, room.snapshot().params[def.id]]))
-    expect(knownParams(guest.peer.json)).toEqual({ ...previewValues, 'game.mode': 0, 'world.futureSwitch': false })
+    expect(knownParams(guest.peer.json)).toEqual({ 'game.mode': 0, 'world.futureSwitch': false })
     expect(knownParams(join('Earlier page').peer.json)).toEqual(room.snapshot().params)
   })
 

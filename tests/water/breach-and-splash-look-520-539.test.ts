@@ -93,12 +93,11 @@ describe('leading and trailing water breach splashes (#539)', () => {
 })
 
 describe('organic water splash visuals & preview looks (#520)', () => {
-  it('exposes client-scoped water.splashLook with betaDefault 1 and 3 named organic styles', () => {
+  it('exposes client-scoped water.splashLook with default 1 and 3 named organic styles', () => {
     expect(waterSplashLook.def).toMatchObject({
       id: 'water.splashLook',
       scope: 'client',
-      default: 0,
-      betaDefault: 1,
+      default: 1,
       min: 0,
       max: 3,
       step: 1,

@@ -130,16 +130,9 @@ function amount(value: number | undefined | null, minimum: number, maximum: numb
     ? String(Number(value.toFixed(precision))) : unavailable
 }
 
-/** A read-only summary of the active values for parameters previewed on beta. */
+/** Beta and production share identical defaults (#680), so no separate beta-only preview overrides exist. */
 export function betaPreviewSummary(): string | undefined {
-  if (channel() !== 'beta') return undefined
-  let out = ''
-  for (const { def, value } of params.all()) {
-    if (def.betaDefault === undefined) continue
-    if (out) out += ' · '
-    out += `${def.label} = ${typeof value === 'boolean' ? (value ? 'On' : 'Off') : value}`
-  }
-  return out || 'None'
+  return channel() === 'beta' ? 'None' : undefined
 }
 
 type PixelSize = { readonly width: number; readonly height: number }

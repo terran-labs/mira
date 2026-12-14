@@ -271,7 +271,7 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
     // Inside the vault: darker with depth; hot lava springs get warm magma bounce (+glow),
     // while cold water springs get zero emissive glow (#660) and use natural daylight bounce
     // (`caveFill`, #602) plus mouth horizon sky (`caveMouth`, #644) like regular caverns.
-    const inner = smoothstep(1.2, 0.2, s.vault) * (1 - s.skin)
+    const inner = s.skin >= 0.999 ? 0 : smoothstep(1.2, 0.2, s.vault) * (1 - s.skin)
     const depth = smoothstep(c.depthFront + 1, -c.poolCenterBack * 0.5, lz)
     const chamberDist = Math.hypot(lx, lz + c.poolCenterBack)
     const inPoolGrotto = smoothstep(c.chamberRadius + 4, c.poolRadius * 0.85, chamberDist)

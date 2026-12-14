@@ -153,7 +153,7 @@ export function hoverBankTarget(steer:number,spin:number,brakes:boolean,turnBank
  */
 export const hoverMaglevFeel = defineParam({
   id: 'hover.maglevFeel', label: 'Maglev thruster body roll and pitch', group: 'Hovercraft',
-  scope: 'world', default: 0, betaDefault: 1, min: 0, max: 2, step: .05,
+  scope: 'world', default: 1, min: 0, max: 2, step: .05,
 })
 const HOVER_PAD_BIAS_IN: MaglevPadBiasInput = {
   throttle: 0, braking: 0, speedShare: 0, turnRoll: 0, strafeRight: 0, strafeFwd: 0, feel: 0,

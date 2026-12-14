@@ -80,17 +80,17 @@ function fakeAudioContext() {
 }
 
 describe('Omega airborne motor spool and inverter whine (#555)', () => {
-  it('keeps production invariant at default 0 and activates cleanly on betaDefault 1', () => {
-    expect(omegaAirWhine.def.default).toBe(0)
-    expect(omegaAirWhine.def.betaDefault).toBe(1)
-    expect(omegaAirWhine.value).toBe(0)
-    const prodAir = omegaMix(motion({ grounded: false, speed: 14, throttle: 1, wheelSpeed: 42, airSpool: 1 }), 0, true)
+  it('enables Omega airborne motor whine by default (1) and stays invariant when turned off (0)', () => {
+    expect(omegaAirWhine.def.default).toBe(1)
+    expect(omegaAirWhine.value).toBe(1)
+    omegaAirWhine.value = 0
+    const offAir = omegaMix(motion({ grounded: false, speed: 14, throttle: 1, wheelSpeed: 42, airSpool: 1 }), 0, true)
     const baseAir = omegaMix(motion({ grounded: false, speed: 14, throttle: 1, wheelSpeed: 0, airSpool: 0 }), 0, true)
-    expect(prodAir).toEqual(baseAir)
+    expect(offAir).toEqual(baseAir)
   })
 
   it('spools pitch, whinePitch, whine, humCutoff, humQ, and hum smoothly up on airborne throttle and reverse vs coasting', () => {
-    omegaAirWhine.value = omegaAirWhine.def.betaDefault!
+    omegaAirWhine.value = omegaAirWhine.def.default
     const coastAir = omegaMix(motion({ grounded: false, speed: 14, throttle: 0, wheelSpeed: 0, airSpool: 0 }), 0, true)
     const graceAir = omegaMix(motion({ grounded: false, speed: 14, throttle: 1, wheelSpeed: 42, airSpool: 0 }), 0, true)
     const midSpool = omegaMix(motion({ grounded: false, speed: 14, throttle: 1, wheelSpeed: 42, airSpool: 0.5 }), 0, true)
@@ -120,7 +120,7 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
   })
 
   it('drops cleanly back to loaded ground drive pitch and resonance on touchdown', () => {
-    omegaAirWhine.value = omegaAirWhine.def.betaDefault!
+    omegaAirWhine.value = omegaAirWhine.def.default
     const airborne = omegaMix(motion({ grounded: false, speed: 14, throttle: 1, wheelSpeed: 42, airSpool: 1 }), 0, true)
     const touchdown = omegaMix(motion({ grounded: true, speed: 14, throttle: 1, wheelSpeed: 42, airSpool: 1 }), 0, true)
     const cleanGround = omegaMix(motion({ grounded: true, speed: 14, throttle: 1, wheelSpeed: 0, airSpool: 0 }), 0, true)
@@ -133,7 +133,7 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
   })
 
   it('respects audio.omegaAirWhine = 0 cleanly and drives humFilter.Q live in OmegaVoice', () => {
-    omegaAirWhine.value = omegaAirWhine.def.betaDefault!
+    omegaAirWhine.value = omegaAirWhine.def.default
     const { context, output, filters } = fakeAudioContext()
     const voice = new OmegaVoice(context, output)
     // filters[0] is water lowpass, filters[1] is humFilter.
@@ -154,7 +154,7 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
   })
 
   it('never produces NaN, Infinity, or gain/frequency spikes on zero or extreme wheel speeds, spool, or params', () => {
-    omegaAirWhine.value = omegaAirWhine.def.betaDefault!
+    omegaAirWhine.value = omegaAirWhine.def.default
     const { context, output } = fakeAudioContext()
     const voice = new OmegaVoice(context, output)
     const odd = [0, -1, -1e9, 1e9, Infinity, -Infinity, NaN]
@@ -185,7 +185,7 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
   })
 
   it('live Omega reports airSpool and unloadedWheelSpeed while airborne under throttle, suppresses them under airborne brakes, and resets both on touchdown', () => {
-    omegaAirWhine.value = omegaAirWhine.def.betaDefault!
+    omegaAirWhine.value = omegaAirWhine.def.default
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     const scene = new THREE.Scene()
     const game = { world, scene, time: 0, camera: new THREE.PerspectiveCamera(), input: { state: emptyInput() } } as unknown as Game

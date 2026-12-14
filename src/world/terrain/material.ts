@@ -61,7 +61,7 @@ export const terrainAccent = defineParam({ ...R, id: 'terrain.accent', label: 'G
  * Option A, violet mineral seams (1). Client-scoped: visual only, zero extra work when 0.
  */
 export const volcanicAccentBands = defineParam<number>({
-  ...R, default: 0, betaDefault: 1, id: 'terrain.volcanicAccentBands',
+  ...R, default: 1, id: 'terrain.volcanicAccentBands',
   label: 'Volcanic mineral accent: violet seams along rock beds (preview)',
 })
 /** Effective volcanic rock-bed seam weight for biome `look` and slider `setting` (0 on every non-Volcanic world). */
@@ -1979,7 +1979,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const strike = pos.x.mul(f.strikeX).add(pos.y.mul(f.strikeY)).add(pos.z.mul(f.strikeZ))
       .add(sin(pos.x.mul(f.bendX).add(pos.z.mul(f.bendZ))).mul(f.bend)).toVar()
     const into = strike.fract().toVar()
-    const variation = sin(strike.floor().mul(f.panelPhase)).toVar()
+    const variation = sin(wrap(strike.floor(), float(8)).mul(f.panelPhase)).toVar()
     const end = float(f.closeOfGroup).add(variation.mul(f.groupVariation)).toVar()
     const sheets = smoothstep(f.jointCore, f.fullSheet, into)
       .mul(float(1).sub(smoothstep(end, end.add(f.feather), into)))

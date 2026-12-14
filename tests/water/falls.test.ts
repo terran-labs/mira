@@ -192,8 +192,10 @@ describe('volcanics waterfall and river placement (#139)', () => {
           const slope = geometry.getAttribute('slope')
           if (slope) {
             const position = geometry.getAttribute('position'), edge = geometry.getAttribute('edge')
+            // Under waterwaysV2, bank-tucked outer skirts sit inside raised terrain banks with edge === 1.25.
+            const minWetEdge = data.settings.waterwaysV2 ? 1.25 : 0
             for (let i = 0; i < position.count; i++) {
-              if (slope.getX(i) <= 0.3 || edge.getX(i) <= 0) continue
+              if (slope.getX(i) <= 0.3 || edge.getX(i) <= minWetEdge) continue
               expect(position.getY(i), planet).toBeGreaterThan(sampler.heightAt(position.getX(i), position.getZ(i)))
             }
           }

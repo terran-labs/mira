@@ -110,9 +110,8 @@ function evaluateGroundAt(
 }
 
 describe('uniform starlight night and monotonic twilight handover (issue #659)', () => {
-  it('gates production unchanged (default 0) and enables beta preview by default (betaDefault 1)', () => {
-    expect(skyStarlightNight.def.default).toBe(0)
-    expect(skyStarlightNight.def.betaDefault).toBe(1)
+  it('enables uniform starlight night by default across channels (#680)', () => {
+    expect(skyStarlightNight.def.default).toBe(1)
     expect(skyStarlightBrightness.def.default).toBe(1)
     expect(Math.hypot(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)).toBeCloseTo(1, 6)
     expect(NIGHT_SKY_DIR_Y).toBeGreaterThan(0.4)

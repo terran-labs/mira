@@ -101,11 +101,10 @@ describe('night-side glow (#607): airglow, starlight and planetshine', () => {
     expect(lum(planetshineColour(1, 0, 0.5, blue, 3000, H, [0, 0, 0]))).toBe(0)
   })
 
-  it('keeps production default at 0 (zero cost) and enables subtle betaDefault in client scope', () => {
+  it('enables subtle night glow by default in client scope (#680)', () => {
     expect(skyNightGlow.def.scope).toBe('client')
-    expect(skyNightGlow.def.default).toBe(0)
-    expect(skyNightGlow.def.betaDefault).toBeGreaterThan(0)
-    expect(skyNightGlow.def.betaDefault).toBeLessThan(skyNightGlow.def.max!)
+    expect(skyNightGlow.def.default).toBeGreaterThan(0)
+    expect(skyNightGlow.def.default).toBeLessThan(skyNightGlow.def.max!)
   })
 
   it('holds sunlit arc delta at exact 0 and fades smoothly from terminator to antisolar limb', () => {
@@ -144,7 +143,7 @@ describe('night-side glow (#607): airglow, starlight and planetshine', () => {
     expect(nightGlowSunGate(0, 0)).toBe(1)
   })
 
-  it('calibrates betaDefault and max slider through AgX and ACESFilmic without clipping to cream or white', () => {
+  it('calibrates default and max slider through AgX and ACESFilmic without clipping to cream or white', () => {
     const linToSrgb255 = (c: number) => {
       const cl = Math.max(0, Math.min(1, c))
       return (cl <= 0.0031308 ? cl * 12.92 : 1.055 * Math.pow(cl, 1 / 2.4) - 0.055) * 255
@@ -184,7 +183,7 @@ describe('night-side glow (#607): airglow, starlight and planetshine', () => {
       ]
     }
     const sat = (c: readonly [number, number, number]) => (Math.max(...c) - Math.min(...c)) / Math.max(1e-6, Math.max(...c))
-    const beta = skyNightGlow.def.betaDefault!
+    const beta = skyNightGlow.def.default
     const maxS = skyNightGlow.def.max!
     const grazingShape = (6.2 * 6.2) / (6.2 * 6.2 + 16)
 

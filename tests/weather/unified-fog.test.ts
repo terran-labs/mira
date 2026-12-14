@@ -128,7 +128,6 @@ describe('the sky takes the fog banks the land does', () => {
 describe('the switch', () => {
   it('is on in production and beta', () => {
     expect(weatherUnifiedFog.def.default).toBe(1)
-    expect(weatherUnifiedFog.def.betaDefault).toBeUndefined()
     expect(weatherUnifiedFog.def.scope).toBe('client')
     expect(typeof applyChannelDefaults).toBe('function')
   })

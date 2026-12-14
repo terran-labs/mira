@@ -27,7 +27,6 @@ import { buildArchitectureShape } from './architectureShapes'
 import { landmarkResonance, stepResonance } from './landmarkResonance'
 import { clearSanctuary, sanctuaryVisit } from './sanctuaryVisit'
 import { monumentPhenomena } from '../../../shared/previewParams'
-import { channel } from '../../core/channel'
 import { landmarkAnswer } from '../../audio/params'
 import { freezeMatrix } from '../staticMatrix'
 import { conduitGlow, wakeFlare } from './bioGlow'
@@ -525,7 +524,7 @@ export class Monument implements System {
   private readonly pillar = uniform(0)
   private readonly bolt = uniform(0)
   private readonly skyWhite = new THREE.Color(4, 4, 6)
-  private readonly sanctuaryOptics = Boolean(monumentPhenomena.value) || channel() === 'beta'
+  private readonly sanctuaryOptics = Boolean(monumentPhenomena.value)
   private readonly effect = uniform(1)
   private readonly emissiveGain = uniform(2.1)
   private readonly fxColor = uniform(new THREE.Color(0x48e8d8))

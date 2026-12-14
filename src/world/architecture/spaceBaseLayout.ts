@@ -5,8 +5,8 @@
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports so generation matches identically
  * across Web Workers, headless tests, hosts, and guests.
  *
- * Active only when `data.settings.spaceBases >= 1` (`world.spaceBases`, default 0 in production,
- * `betaDefault: 1` in beta). When 0, does nothing and leaves terrain untouched.
+ * Active only when `data.settings.spaceBases >= 1` (`world.spaceBases`, default 0).
+ * When 0, does nothing and leaves terrain untouched.
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from '../terrain/generate'

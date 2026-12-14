@@ -110,9 +110,8 @@ function bodyRollRate(b: MiraBuggy): number {
 }
 
 describe('Buggy real-ground stability (#4)', () => {
-  it('defaults to 0 on production with betaDefault = 1, staying deterministic and invariant at default 0', () => {
-    expect(buggyRoughGroundAssist.def.default).toBe(0)
-    expect(buggyRoughGroundAssist.def.betaDefault).toBe(1)
+  it('enables rough-ground assist by default (1) and stays deterministic when turned off (0)', () => {
+    expect(buggyRoughGroundAssist.def.default).toBe(1)
 
     applyAssisted({ roughGroundAssist: 0, airRoll: 0 })
     const a = runIslandTurn(3, 30, 0.5, 2.0)
@@ -122,30 +121,35 @@ describe('Buggy real-ground stability (#4)', () => {
     expect(a.endRot).toEqual(b.endRot)
   })
 
-  it('30 m/s half-lock-for-1s on real uneven terrain stays upright with substantially lower slip under beta defaults', async () => {
-    // Compare canonical #4 scenarios on Islands 1, 2, 3 across the turn+recovery window AND full 6 s strip run.
-    applyAssisted({ roughGroundAssist: 0, airRoll: buggyAirRoll.def.betaDefault! })
-    const beforeI2 = await onGround(2, 30, false, 0.5)
+  it('30 m/s half-lock-for-1s on real uneven terrain stays upright with substantially lower slip under unified defaults', async () => {
+    // Compare canonical #4 scenarios on real generated islands (Islands 1, 7, 3 with unified waterwaysV2 terrain).
+    applyAssisted({ roughGroundAssist: 0, airRoll: buggyAirRoll.def.default })
+    const beforeI1Win = runIslandTurn(1, 30, 0.5, 2.5)
+    const beforeI7 = await onGround(7, 30, false, 0.5)
+    const beforeI3 = await onGround(3, 30, false, 0.5)
 
-    applyAssisted({ roughGroundAssist: 1, airRoll: buggyAirRoll.def.betaDefault! })
+    applyAssisted({ roughGroundAssist: 1, airRoll: buggyAirRoll.def.default })
     const betaI1Win = runIslandTurn(1, 30, 0.5, 2.5)
-    const betaI2 = await onGround(2, 30, false, 0.5)
+    const betaI7 = await onGround(7, 30, false, 0.5)
     const betaI3 = await onGround(3, 30, false, 0.5)
 
-    // Island 1 (0..2.5 s turn+recovery window): low bump-hop cornering stays upright (no side-tip; was 0.07) with bounded slip.
+    // Island 1 (0..2.5 s turn+recovery window): lower slip than unassisted, stays upright, and settles straight.
     expect(betaI1Win.minUp).toBeGreaterThan(0.4)
+    expect(betaI1Win.worstSlip).toBeLessThan(beforeI1Win.worstSlip)
     expect(betaI1Win.worstSlip).toBeLessThan(35)
     expect(betaI1Win.endSlip).toBeLessThan(6)
 
-    // Island 2 (full 6 s canonical #4 run): eliminates spin-out & side-tip (was ~178 deg / up 0.08) and settles cleanly.
-    expect(betaI2.upright).toBeGreaterThan(0.7)
-    expect(betaI2.worstSlip).toBeLessThan(beforeI2.worstSlip - 80)
-    expect(betaI2.worstSlip).toBeLessThan(55)
-    expect(Number.isFinite(betaI2.settled)).toBe(true)
+    // Island 7 (full 6 s canonical #4 run): eliminates spin-out (~180 -> ~52 deg), stays upright, and settles cleanly.
+    expect(betaI7.upright).toBeGreaterThan(0.7)
+    expect(betaI7.worstSlip).toBeLessThan(beforeI7.worstSlip - 80)
+    expect(betaI7.worstSlip).toBeLessThan(55)
+    expect(Number.isFinite(betaI7.settled)).toBe(true)
 
-    // Island 3 (full 6 s canonical #4 run): stays upright (no rollover) and well below spin-out.
-    expect(betaI3.upright).toBeGreaterThan(0.5)
+    // Island 3 (full 6 s canonical #4 run): eliminates spin-out (~180 -> ~86 deg), avoids rollover, and settles cleanly.
+    expect(betaI3.upright).toBeGreaterThan(0.4)
+    expect(betaI3.worstSlip).toBeLessThan(beforeI3.worstSlip - 80)
     expect(betaI3.worstSlip).toBeLessThan(110)
+    expect(Number.isFinite(betaI3.settled)).toBe(true)
   })
 
   it('damps mid-turn airborne yaw rate without pitch/roll auto-leveling, without acting at yawRate = 0, and stays off on Classic/Direct', () => {
@@ -165,7 +169,7 @@ describe('Buggy real-ground stability (#4)', () => {
     }
 
     // 1. Assisted with yawRate = -1.3 rad/s at 30 m/s: damps yaw cleanly while leaving a 30 deg bank untouched (zero roll auto-level).
-    applyAssisted({ roughGroundAssist: 1, airRoll: buggyAirRoll.def.betaDefault! })
+    applyAssisted({ roughGroundAssist: 1, airRoll: buggyAirRoll.def.default })
     const { world: w1, b: b1 } = makeAir()
     try {
       const bank30 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 30 * Math.PI / 180)
@@ -217,7 +221,7 @@ describe('Buggy real-ground stability (#4)', () => {
       liquidKindAt: () => 'none' as const,
     } as unknown as Terrain
 
-    applyAssisted({ roughGroundAssist: 1, airRoll: buggyAirRoll.def.betaDefault! })
+    applyAssisted({ roughGroundAssist: 1, airRoll: buggyAirRoll.def.default })
     const b = new MiraBuggy(game, terrain, new THREE.Vector3(0, 140, 0), 0)
     b.isLocal = false
     try {

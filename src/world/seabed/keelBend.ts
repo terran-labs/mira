@@ -31,7 +31,7 @@ import { defineParam } from '../../../shared/params'
  */
 export const waterPlantKeel = defineParam({
   id: 'water.plantKeel', label: 'Sea plants bow under a hull instead of through it (preview)', group: 'Water', scope: 'client',
-  default: 0, betaDefault: 1, min: 0, max: 1, step: 0.05,
+  default: 1, min: 0, max: 1, step: 0.05,
 })
 /** Metres kept between a bowed plant and the keel over it. */
 export const waterPlantKeelGap = defineParam({

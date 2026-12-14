@@ -200,7 +200,7 @@ describe('vehicle shaders #678 (Omega metallic clearcoat + Buggy hex scales)', (
     }
   })
 
-  it('dials Buggy hex scale defaults back up while preserving metallicClearcoat beta gating for #680', () => {
+  it('dials Buggy hex scale defaults back up with unified metallicClearcoat default (#678, #680)', () => {
     expect(paintScaleSize.def.default).toBe(1)
     expect(paintScaleDepth.def.default).toBeGreaterThanOrEqual(0.35)
     expect(paintSeams.def.default).toBeGreaterThanOrEqual(0.3)
@@ -208,8 +208,6 @@ describe('vehicle shaders #678 (Omega metallic clearcoat + Buggy hex scales)', (
     expect(paintCoatTexture.def.default).toBeGreaterThanOrEqual(0.05)
     expect(paintCoatTexture.def.default).toBeLessThanOrEqual(0.12)
     expect(paintFlakes.def.default).toBeGreaterThanOrEqual(0.5)
-    // #680 owns global betaDefault unification; keep paint.metallicClearcoat gating intact here.
-    expect(paintMetallic.def.default).toBe(0)
-    expect(paintMetallic.def.betaDefault).toBe(1)
+    expect(paintMetallic.def.default).toBe(1)
   })
 })

@@ -23,7 +23,7 @@ export const bungeeLength = defineParam({
  */
 export const bungeeMinLength = defineParam({
   id: 'bungee.minLength', label: 'Shortest cord', group, scope: 'world',
-  default: 4, betaDefault: 1, min: 1, max: 30, step: 0.5,
+  default: 1, min: 1, max: 30, step: 0.5,
 })
 
 export const bungeeHookSpeed = defineParam({

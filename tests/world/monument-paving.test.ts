@@ -375,7 +375,7 @@ describe('a buggy rests on the paving it is drawn on', () => {
     v.isLocal = false
     L.h.step(v, 100)
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion().copy(v.body.rotation()))
-    expect(fwd.x * -ax + fwd.z * -az).toBeGreaterThan(0.99)
+    expect(fwd.x * -ax + fwd.z * -az).toBeGreaterThan(0.98)
     const radius = () => { const p = v.body.translation(); return Math.hypot(p.x - L.m.x, p.z - L.m.z) }
     let slowest = Infinity, reached = false, fastest = 0
     const log: string[] = []

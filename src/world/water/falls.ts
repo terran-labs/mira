@@ -142,7 +142,14 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number, se
   const standAt = receivingWater(lava, sea, true)
   const rivers = lava.rivers.map((r) => {
     if (r.points.length < 2) return []
-    const arriveAt = r.overflow ? poolAndSea : waterAt
+    const baseArrive = r.overflow ? poolAndSea : waterAt
+    const arriveAt = r.tributary
+      ? (x: number, z: number) => {
+        const dx = x - r.pool.x, dz = z - r.pool.z
+        const base = baseArrive(x, z)
+        return dx * dx + dz * dz < r.pool.radius * r.pool.radius ? Math.max(base, r.pool.surface) : base
+      }
+      : baseArrive
     return seated ? drapeRiver(ground, r.points, arriveAt, r.pool.surface, standAt) : drapeRiver(ground, r.points, arriveAt, -Infinity, standAt)
   })
   kept.unshift({ sea, ground, seated, rivers })

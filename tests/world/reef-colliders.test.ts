@@ -118,7 +118,8 @@ describe('seabed colliders (issue #145)', () => {
         const handles = new Set(held.filter(h => h.x === c.x && h.z === c.z).map(h => h.collider.handle))
         const own = (col: RAPIER.Collider): boolean => handles.has(col.handle)
         const where = `kind ${kind} at ${c.x.toFixed(0)},${c.z.toFixed(0)}`
-        expect(handles.size, where).toBe(shape.hulls.length)
+        const expectedCount = waterChimneyContact.value > 0 && shape.chimneyContact ? 1 : shape.hulls.length
+        expect(handles.size, where).toBe(expectedCount)
         expect(covered(world, shape, c, own), `${where}: drawn surface the physics covers`).toBeGreaterThan(0.85)
         if (kind === BENTHIC_KIND.coralArch) {
           // Along the way through, at buggy height, from one side of the arch to the other.
