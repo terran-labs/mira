@@ -141,17 +141,18 @@ describe('Buggy real-ground stability (#4)', () => {
     expect(betaI1Win.worstSlip).toBeLessThan(85)
     expect(betaI1Win.endSlip).toBeLessThan(15)
 
-    // Island 7 (full 6 s canonical #4 run): swept-cylinder contact (#691) eliminates the unassisted
-    // 180 deg spin-out (~44..48 deg), and rough-ground assist cuts slip by > 25% further (~19..31 deg).
+    // Island 7 (full 6 s canonical #4 run): swept-cylinder contact (#691) and the waxed toboggan
+    // underbody (#697) pull the unassisted baseline down (~38..48 deg), and rough-ground assist
+    // cuts slip by > 15% further (~19..32 deg).
     expect(betaI7.upright).toBeGreaterThan(0.7)
-    expect(betaI7.worstSlip).toBeLessThan(beforeI7.worstSlip * 0.75)
+    expect(betaI7.worstSlip).toBeLessThan(beforeI7.worstSlip * 0.85)
     expect(betaI7.worstSlip).toBeLessThan(55)
     expect(Number.isFinite(betaI7.settled)).toBe(true)
 
-    // Island 3 (full 6 s canonical #4 run): avoids rollover, cuts slip relative to the
-    // baseline with Baja shocks, and settles cleanly.
+    // Island 3 (full 6 s canonical #4 run): avoids rollover, cuts slip > 10% below the
+    // waxed-toboggan unassisted baseline (~108 deg -> ~93 deg), and settles cleanly.
     expect(betaI3.upright).toBeGreaterThan(0.4)
-    expect(betaI3.worstSlip).toBeLessThan(beforeI3.worstSlip * 0.7)
+    expect(betaI3.worstSlip).toBeLessThan(beforeI3.worstSlip * 0.9)
     expect(betaI3.worstSlip).toBeLessThan(110)
     expect(Number.isFinite(betaI3.settled)).toBe(true)
   })
