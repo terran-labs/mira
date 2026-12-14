@@ -18,7 +18,8 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
-import { terrainCaves } from '../../shared/previewParams'
+import { terrainCaves, terrainCavityAO, terrainClipmap } from '../../shared/previewParams'
+import { AO_LEAST } from '../../src/world/terrain/cavity'
 import '../../src/world/terrain/settings'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
@@ -538,6 +539,65 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
       }
     } finally {
       geo.dispose()
+    }
+  }, 60_000)
+
+  it('reuses caveRock.material on Desktop and Mobile when clipmap is active (zero extra 144 KB pipeline) and populates pre-carve #428 cavity AO on cavern-ground', () => {
+    const savedClipmap = terrainClipmap.value
+    const savedCavity = terrainCavityAO.value
+    try {
+      params.set(terrainClipmap.def.id, 1)
+      for (const planet of ['archipelago', 'ice'] as const) {
+        const { data } = buildWorld(planet, 7, 1)
+        const sampler = new HeightSampler(data)
+        for (const prof of [2, 1] as const) {
+          params.set(qualityProfile.def.id, prof)
+          for (const cavOn of [1, 0] as const) {
+            params.set(terrainCavityAO.def.id, cavOn)
+            const scene = new THREE.Scene()
+            const world = createWorld(9.81)
+            const cam = new THREE.PerspectiveCamera()
+            const look = createTerrainMaterial()
+            const rock = createCaveRock(look)
+            const caverns = new Caverns(scene, world, sampler, cam, look, rock, true, false)
+            try {
+              const groundMeshes = [...caverns.precompileMeshes()].filter(m => m.name.startsWith('cavern-ground'))
+              expect(groundMeshes.length).toBe(data.caverns!.length)
+              let minLight = Infinity
+              let maxLight = -Infinity
+              for (const m of groundMeshes) {
+                // Must-Fix 1: both Desktop and Mobile reuse caveRock.material when clipmap is active.
+                expect(m.material, `${planet} prof=${prof} cav=${cavOn}`).toBe(rock.material)
+                const cd = m.geometry.getAttribute('cavernData') as THREE.BufferAttribute
+                expect(cd, `${planet} cavernData`).toBeDefined()
+                for (let i = 0; i < cd.count; i++) {
+                  const l = cd.getY(i)
+                  expect(Number.isFinite(l)).toBe(true)
+                  if (l < minLight) minLight = l
+                  if (l > maxLight) maxLight = l
+                }
+              }
+              if (cavOn === 1) {
+                // Must-Fix 2: pre-carve #428 cavity AO darkens cliff bases cleanly down toward AO_LEAST.
+                expect(minLight, `${planet} prof=${prof} minAO >= AO_LEAST`).toBeGreaterThanOrEqual(AO_LEAST - 1e-4)
+                expect(minLight, `${planet} prof=${prof} cliff base shaded < 0.90`).toBeLessThan(0.90)
+                expect(maxLight, `${planet} prof=${prof} maxAO <= 1`).toBeLessThanOrEqual(1 + 1e-4)
+              } else {
+                expect(minLight).toBeCloseTo(1, 5)
+                expect(maxLight).toBeCloseTo(1, 5)
+              }
+            } finally {
+              caverns.dispose()
+              rock.dispose()
+              look.dispose()
+              world.free()
+            }
+          }
+        }
+      }
+    } finally {
+      params.set(terrainClipmap.def.id, savedClipmap)
+      params.set(terrainCavityAO.def.id, savedCavity)
     }
   }, 60_000)
 })

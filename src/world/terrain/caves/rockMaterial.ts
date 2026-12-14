@@ -139,11 +139,17 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW))
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside))
       const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, inside)))
-      outCol.assign(blended.mul(light))
+      // On exterior hill skin (a0 = skin = 1), `light` carries pre-carve #428 baked cavity AO
+      // applied through `aoNode` below (matching clipmap material.aoNode) plus gentle crevice
+      // weathering matching clipmap `weathered`, while interior rock (a0 = 0) scales albedo by
+      // cave depth occlusion `light` as before (#662).
+      const exteriorWeathered = float(1).sub(float(1).sub(light).mul(0.24))
+      outCol.assign(blended.mul(mix(light, exteriorWeathered, a0)))
     })
     return outCol
   })(), vec3(0.5))
   material.colorNode = buildColorNode()
+  material.aoNode = skipInNormalsPrePass(select(archOn, float(1), mix(float(1), light, a0)), float(1))
   material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}`
   const stopBiome = (look.onGroundBiomeChange ?? look.onSnowChange)?.(() => {
     material.colorNode = buildColorNode()

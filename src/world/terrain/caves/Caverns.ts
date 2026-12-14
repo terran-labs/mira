@@ -32,7 +32,7 @@ import {
   buildCavernCrystalData, createCavernCrystalMaterial, createCavernCrystalMesh,
   createCrystalClusterGeometry,
 } from './cavernCrystals'
-import { terrainClipmap } from '../../../../shared/previewParams'
+import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
 import { horizonSky, horizonToward } from '../../sky/horizonSky'
@@ -94,7 +94,7 @@ export interface CavernStats {
   ms: number
 }
 
-function groundGeometry(v: CavernVolume, useCaveRock: boolean): THREE.BufferGeometry {
+function groundGeometry(v: CavernVolume, useCaveRock: boolean, useCavityAO: boolean): THREE.BufferGeometry {
   if (useCaveRock) {
     const n = v.ground.volcanic.length
     const ones = new Float32Array(n).fill(1)
@@ -104,7 +104,7 @@ function groundGeometry(v: CavernVolume, useCaveRock: boolean): THREE.BufferGeom
       normals: v.ground.normals,
       volcanic: v.ground.volcanic,
       skin: ones,
-      light: ones,
+      light: useCavityAO ? v.ground.ao : ones,
       glow: zeros,
       indices: v.ground.indices,
     })
@@ -122,9 +122,21 @@ function groundGeometry(v: CavernVolume, useCaveRock: boolean): THREE.BufferGeom
   return g
 }
 
-function rockGeometry(v: CavernVolume): THREE.BufferGeometry {
+function rockGeometry(v: CavernVolume, useCavityAO: boolean): THREE.BufferGeometry {
+  let light = v.rock.occlusion
+  if (useCavityAO) {
+    const n = v.rock.skin.length
+    light = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      const s = v.rock.skin[i]
+      const ao = v.rock.ao[i]
+      const mouthExt = (1 - v.rock.fill[i]) * (1 - s)
+      const base = v.rock.occlusion[i] * (1 - s) + ao * s
+      light[i] = base * (1 - (1 - ao) * 0.5 * mouthExt)
+    }
+  }
   return caveRockGeometry('cavern-rock', {
-    ...v.rock, light: v.rock.occlusion, glow: new Float32Array(v.rock.skin.length), fill: v.rock.fill, mouth: v.rock.mouth,
+    ...v.rock, light, glow: new Float32Array(v.rock.skin.length), fill: v.rock.fill, mouth: v.rock.mouth,
   })
 }
 
@@ -202,14 +214,14 @@ export class Caverns implements System {
 
   private buildLevelMeshes(volume: CavernVolume, voxel: 1 | 2, wx: number, wz: number, visible = true, outletPilot = false): CavernLevel {
     const isMobile = resolvedQualityProfile() === 'mobile'
-    // On mobile with terrain.clipmap active, reuse caveRock.material with skin=1 so cold entry
-    // avoids compiling a second 144 KB non-clipmap fragment_terrain shader (#151). On desktop
-    // (and Alpine's carved cliff outlet #572), use the terrain material directly so exterior
-    // mountain roofs match surrounding cliff geology strata, snowlines, and grass seamlessly (#662).
-    const useCaveRock = terrainClipmap.value > 0 && isMobile && !outletPilot
+    // With terrain.clipmap active on both Desktop and Mobile, reuse caveRock.material with skin=1
+    // and pre-carve #428 cavity AO so cold entry avoids compiling a redundant 144 KB non-clipmap
+    // fragment_terrain pipeline (#151, #662) while matching surrounding cliff shading seamlessly.
+    const useCaveRock = terrainClipmap.value > 0 && !outletPilot
+    const useCavityAO = terrainCavityAO.value > 0.5
     const receiveShadow = !isMobile
-    const ground = new THREE.Mesh(groundGeometry(volume, useCaveRock), useCaveRock ? this.caveRock.material : this.look.material)
-    const rock = new THREE.Mesh(rockGeometry(volume), this.caveRock.material)
+    const ground = new THREE.Mesh(groundGeometry(volume, useCaveRock, useCavityAO), useCaveRock ? this.caveRock.material : this.look.material)
+    const rock = new THREE.Mesh(rockGeometry(volume, useCavityAO), this.caveRock.material)
     for (const mesh of [ground, rock]) {
       mesh.castShadow = true
       mesh.receiveShadow = receiveShadow
