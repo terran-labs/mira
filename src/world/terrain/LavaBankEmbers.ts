@@ -13,8 +13,9 @@
  * the world, no texture.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, clamp, float, instanceIndex, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, If, clamp, float, instanceColor, instanceIndex, select, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
+import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
 import { lavaBankEmbers } from '../../../shared/previewParams'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -156,8 +157,12 @@ export class LavaBankEmbers {
     const isFume = uniform(0).onObjectUpdate(({ object }) => (object?.userData.lavaFume ? 1 : 0))
     this.material.userData.lavaFumeUniform = isFume
     const vFumeSeed = float(instanceIndex).mul(7.31).toVarying('vFumeSeed')
-    this.material.opacityNode = Fn(() => {
-      const out = float(0).toVar()
+    const bankDepthTex = createSoftDepthTexture()
+    // Compute shape alpha (.x) and depth/near soft factor (.y) once; AdditiveBlending scales RGB
+    // via colorNode directly so shoreline fumes never clip hard against clinker rocks or terrain (#684).
+    const bankShaded = Fn(() => {
+      const alpha = float(0).toVar()
+      const soft = float(1).toVar()
       If(isFume.greaterThan(0.5), () => {
         const q = (uv() as N).sub(0.5).mul(2).toVar()
         // A wide low envelope, soft on every side, with drifting noise inside it: gas, not a disc.
@@ -182,7 +187,7 @@ export class LavaBankEmbers {
                 const tn = clamp(n.sub(0.25).mul(INV_FUME_N), 0, 1).toVar()
                 nf.assign(tn.mul(tn).mul(float(3).sub(tn.mul(2))))
               })
-              out.assign(envelope.mul(envelope).mul(nf))
+              alpha.assign(envelope.mul(envelope).mul(nf))
             })
           })
         })
@@ -199,11 +204,24 @@ export class LavaBankEmbers {
             core.assign(float(1).sub(tc.mul(tc).mul(float(3).sub(tc.mul(2)))))
           })
           const fade = float(1).sub(d).toVar()
-          out.assign(core.add(fade.mul(fade).mul(fade).mul(0.22)))
+          alpha.assign(core.add(fade.mul(fade).mul(fade).mul(0.22)))
         })
       })
-      return out
-    })()
+      If(alpha.greaterThan(0.001), () => {
+        soft.assign(softParticleDepthFactor(select(isFume.greaterThan(0.5), float(0.95), float(0.35)), {
+          depthTex: bankDepthTex,
+          nearFade: true,
+          nearStart: 0.45,
+          nearEnd: 1.6,
+          minRange: 0.3,
+          maxRange: 2.5,
+          scaleByFlameSoftness: true,
+        }))
+      })
+      return vec2(alpha, soft)
+    })().toVar()
+    this.material.colorNode = vec3(instanceColor).mul(bankShaded.y)
+    this.material.opacityNode = bankShaded.x
     applyCurve(this.material)
     this.embers.userData.lavaFume = false
     this.fumes.userData.lavaFume = true

@@ -6,12 +6,13 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, float, floor, fract, mix, select, sin, smoothstep, texture, time, uniform, uv, varying, vec2, vec3, vec4,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, dot, float, floor, fract, inverseSqrt, mix, select, sin, smoothstep, texture, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { NO_BED } from '../world/water/bed'
 import { applyFireBlend, fireNoise, fireRamp, uprightQuad } from '../vehicles/effects/sprites'
 import { vertexStageOnly } from '../vehicles/effects/vertexStage'
 import { fireLookNodes, flameWisp, wispOutput } from './material'
+import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from './softDepth'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
 
 export type LavaParticleKind = 'flame' | 'embers' | 'smoke'
@@ -284,7 +285,8 @@ function buildFlameMaterial(): T.MeshBasicNodeMaterial {
   })()
 
   const flameMeta = Fn(() => {
-    const out = vec3(1, vert.w, u.dim).toVar()
+    // (heatScale, str, exposureDim, depthFadeSpan)
+    const out = vec4(1, vert.w, u.dim, float(1.8).mul(L.width).mul(0.5)).toVar()
     If(u.mode.lessThan(0.5), () => {
       const birth = slotA.w, randX = slotB.w, randY = slotC.x
       const standing = randY.lessThan(0.34).toVar()
@@ -292,6 +294,7 @@ function buildFlameMaterial(): T.MeshBasicNodeMaterial {
       const age = fract(u.clock.sub(birth).div(lifetime).add(randX.mul(5.7)))
       out.x.assign(select(standing, float(1), float(0.82).sub(age.mul(0.45))))
       out.z.assign(hot)
+      out.w.assign(slotB.x.mul(L.width).mul(0.55))
     })
     return out
   })()
@@ -302,6 +305,7 @@ function buildFlameMaterial(): T.MeshBasicNodeMaterial {
   material.positionNode = vert.xyz
   const vFlame = varying(flameData, 'vLavaFlame')
   const vFlameMeta = varying(flameMeta, 'vLavaFlameMeta')
+  const flameDepthTex = createSoftDepthTexture()
   const lit = Fn(() => {
     const res = vec4(0, 0, 0, 0).toVar()
     const str = vFlameMeta.y.toVar()
@@ -312,7 +316,15 @@ function buildFlameMaterial(): T.MeshBasicNodeMaterial {
       const shape = flameWisp(vec2(uv().x.mul(2).sub(1), uv().y), vFlame.xy, vFlame.z, u.turbulence, spread, loose)
       const cooled = { ...shape, heat: shape.heat.mul(vFlameMeta.x) }
       const out = wispOutput(cooled, str, u.body)
-      res.assign(vec4(out.rgb, out.alpha))
+      // Premultiplied fire blend: scale BOTH RGB light and alpha cover by soft depth factor (#684).
+      const soft = softParticleDepthFactor(vFlameMeta.w, {
+        depthTex: flameDepthTex,
+        nearFade: false,
+        minRange: 0.4,
+        maxRange: 3.5,
+        scaleByFlameSoftness: true,
+      }).toVar()
+      res.assign(vec4(out.rgb.mul(soft), out.alpha.mul(soft)))
     })
     return res
   })().toVar()
@@ -468,6 +480,7 @@ function buildEmbersMaterial(): T.SpriteNodeMaterial {
   sprite.positionNode = vertexStageOnly(emberVert.xyz, vec3(0))
   sprite.scaleNode = vertexStageOnly(vec2(emberSize, emberSize), vec2(0))
   const vEmber = varying(emberShadeVert, 'vLavaEmber')
+  const emberDepthTex = createSoftDepthTexture()
   const ep = uv().mul(2).sub(1).toVar()
   const emberShape = Fn(() => {
     const out = float(0).toVar()
@@ -484,10 +497,20 @@ function buildEmbersMaterial(): T.SpriteNodeMaterial {
         core.assign(axW.mul(ayW))
       })
       const haloBase = invHermite(r2.sqrt(), 0, 1).toVar()
-      out.assign(core.add(haloBase.mul(haloBase).mul(0.22)))
+      const soft = softParticleDepthFactor(float(0.35), {
+        depthTex: emberDepthTex,
+        nearFade: true,
+        nearStart: 0.35,
+        nearEnd: 1.1,
+        minRange: 0.25,
+        maxRange: 1.0,
+        scaleByFlameSoftness: true,
+      })
+      out.assign(core.add(haloBase.mul(haloBase).mul(0.22)).mul(soft))
     })
     return out
   })()
+  // AdditiveBlending: soft factor already multiplies colorNode directly via emberShape (#684).
   sprite.colorNode = vEmber.xyz.mul(emberShape)
   sprite.opacityNode = vEmber.w
   return sprite
@@ -573,7 +596,7 @@ function buildSmokeMaterial(): T.SpriteNodeMaterial {
       const age = fract(time.div(float(5).add(slotA.z.mul(3))).add(slotA.z.mul(7.3))).toVar()
       If(a.greaterThan(0.001).and(age.lessThan(0.5)), () => { second.assign(hermite(age, 0, 2)) })
     })
-    return vec2(a, second)
+    return vec3(a, second, smokeSize)
   })()
 
   const smokeOffVert = Fn(() => {
@@ -604,6 +627,8 @@ function buildSmokeMaterial(): T.SpriteNodeMaterial {
   const vSmokeOff = varying(smokeOffVert, 'vLavaSmokeOff')
   const vWarmCol = varying(smokeWarmVert, 'vLavaSmokeWarm')
   const ventGrey = uniform(new T.Color(0x45414a))
+  const smokeDepthTex = createSoftDepthTexture()
+  const smokeLight = particleLightingNodes()
   const q = uv().mul(2).sub(1).toVar()
   const smokeShade = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -616,25 +641,42 @@ function buildSmokeMaterial(): T.SpriteNodeMaterial {
         const puffBase = invHermite(pIn, 0, 1 / 0.92).toVar()
         const veil = float(fireNoise(q.mul(3.7).add(vSmokeOff.zw)))
         const puff = puffBase.mul(puffBase.sqrt()).mul(veil.mul(0.75).add(0.3))
+        // Volumetric 3D top-down sky/sun crown lighting + warm magma under-bounce (#684).
+        const zBulge = float(1.0).sub(r2).max(0.08).sqrt().toVar()
+        const nView = vec3(q.x, q.y, zBulge).mul(inverseSqrt(r2.add(zBulge.mul(zBulge)))).toVar()
+        const sunView = cameraViewMatrix.mul(vec4(smokeLight.sunDir, 0)).xyz
+        const upView = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
+        const sunWrap = smoothstep(-0.35, 0.85, dot(nView, sunView).clamp(-1, 1))
+        const skyCrown = dot(nView, upView).mul(0.5).add(0.5).clamp(0, 1)
+        const skyShade = mix(vec3(0.66, 0.64, 0.70), vec3(1.16, 1.14, 1.18), skyCrown)
+        const crownLit = mix(vec3(0.85), skyShade.add(vec3(0.32, 0.28, 0.24).mul(sunWrap)), smokeLight.sunDay)
+        const underBounce = smoothstep(0.45, -0.75, q.y)
         const col = vec3(0, 0, 0).toVar()
         If(isVent, () => {
           const warm = float(0).toVar()
           If(vSmokeMeta.y.greaterThan(0.001), () => {
-            const qyW = float(1).toVar()
-            If(q.y.greaterThan(-0.7), () => {
-              If(q.y.lessThan(0.5), () => { qyW.assign(invHermite(q.y, -0.7, 1 / 1.2)) }).Else(() => { qyW.assign(0) })
-            })
-            warm.assign(vSmokeMeta.y.mul(qyW.mul(0.6).add(0.4)))
+            warm.assign(vSmokeMeta.y.mul(underBounce.mul(0.65).add(0.35)))
           })
-          col.assign(mix(ventGrey, vWarmCol, warm).mul(ragged.mul(0.45).add(0.75)))
+          const baseCol = crownLit.mul(ventGrey)
+          col.assign(mix(baseCol, vWarmCol, warm).add(vWarmCol.mul(underBounce.mul(0.22))).mul(ragged.mul(0.45).add(0.75)))
         }).Else(() => {
           const qyMix = float(0).toVar()
           If(q.y.greaterThan(-0.6), () => {
             If(q.y.lessThan(0.5), () => { qyMix.assign(hermite(q.y, -0.6, 1 / 1.1).mul(0.6)) }).Else(() => { qyMix.assign(0.6) })
           })
-          col.assign(mix(vWarmCol, vec3(0.27, 0.25, 0.28), vSmokeMeta.y.max(qyMix)).mul(ragged.mul(0.4).add(0.8)))
+          const coolCol = vec3(0.27, 0.25, 0.28).mul(crownLit)
+          col.assign(mix(vWarmCol, coolCol, vSmokeMeta.y.max(qyMix)).add(vWarmCol.mul(underBounce.mul(0.18))).mul(ragged.mul(0.4).add(0.8)))
         })
-        out.assign(vec4(col, puff.mul(vSmokeMeta.x)))
+        const soft = softParticleDepthFactor(vSmokeMeta.z.mul(0.55), {
+          depthTex: smokeDepthTex,
+          nearFade: true,
+          nearStart: 1.0,
+          nearEnd: 3.5,
+          minRange: 0.45,
+          maxRange: 4.5,
+          scaleByFlameSoftness: true,
+        })
+        out.assign(vec4(col, puff.mul(vSmokeMeta.x).mul(soft)))
       })
     })
     return out

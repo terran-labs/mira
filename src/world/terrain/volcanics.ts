@@ -13,7 +13,9 @@
  * the camera has moved an eighth of a tile.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, float, fract, mix, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, cameraViewMatrix, dot, float, fract, inverseSqrt, mix, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { fastFractalNoise3 } from '../../core/shaderF16'
+import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { worldGravity } from '../../../shared/params'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
@@ -157,7 +159,7 @@ function geyserHash(i: number): number {
 }
 
 /** GPU-animated magma & ash geyser plume drawn with two reusable instanced sprite batches. */
-class GeyserPlume {
+export class GeyserPlume {
   private readonly group = new THREE.Group()
   private readonly origin = uniform(new THREE.Vector3())
   private readonly size = uniform(new THREE.Vector2(10, 55))
@@ -233,6 +235,7 @@ class GeyserPlume {
       // Collapse faded-out geyser sprites to zero size so invisible instances pay zero fill.
       const scale = this.size.x.mul(smoke ? mix(float(0.55), float(1.4), age) : mix(float(0.58), float(0.28), age)).mul(gAlpha.greaterThan(0.001).select(1, 0)).toVar()
       material.scaleNode = vec2(scale, smoke ? scale : scale.mul(2.15))
+      const vGeyserInfo = vec4(seed.x, seed.y, age, scale).toVarying(smoke ? 'vGeyserSmokeInfo' : 'vGeyserFlameInfo')
       const vCA = Fn(() => {
         const out = vec4(0, 0, 0, 0).toVar()
         If(gAlpha.greaterThan(0.001), () => {
@@ -253,22 +256,59 @@ class GeyserPlume {
         })
         return out
       })().toVarying(smoke ? 'vGeyserSmokeCA' : 'vGeyserFlameCA')
-      const disc2 = Fn(() => {
-        const out = float(0).toVar()
-        const pUv = uv().sub(0.5).toVar()
-        const r2 = pUv.dot(pUv).toVar()
-        If(vCA.w.greaterThan(0.001).and(r2.lessThan(0.25)), () => {
-          const d = float(1).toVar()
-          If(r2.greaterThan(0.0036), () => {
-            const t = r2.sqrt().sub(0.06).mul(1 / 0.44).clamp(0, 1).toVar()
-            d.assign(float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2)))))
+      const geyserDepthTex = createSoftDepthTexture()
+      const geyserLight = smoke ? particleLightingNodes() : null
+      // Turbulent multi-octave billowing FBM + soft depth feathering (#684) replacing plain smooth discs.
+      const geyserShaded = Fn(() => {
+        const out = vec4(0, 0, 0, 0).toVar()
+        const q = uv().mul(2).sub(1).toVar()
+        const r2 = q.dot(q).toVar()
+        If(vCA.w.greaterThan(0.001).and(r2.lessThan(1.0)), () => {
+          const gSeed = vGeyserInfo.xy
+          const gAge = vGeyserInfo.z
+          const gScale = vGeyserInfo.w
+          const nCoord = vec3(
+            q.x.mul(smoke ? 1.85 : 2.3).add(gSeed.x.mul(31.7)),
+            q.y.mul(smoke ? 1.85 : 1.5).sub(gAge.mul(smoke ? 2.1 : 3.6)).add(gSeed.y.mul(19.3)),
+            gAge.mul(smoke ? 1.1 : 1.8).add(gSeed.x.mul(11.1)),
+          )
+          const turb = fastFractalNoise3(nCoord, 2, 2, 0.5).mul(0.5).add(0.5).toVar()
+          const rWarp = r2.sqrt().add(turb.sub(0.5).mul(smoke ? 0.42 : 0.36)).toVar()
+          If(rWarp.lessThan(0.96), () => {
+            const env = float(1).toVar()
+            If(rWarp.greaterThan(0.08), () => { env.assign(invHermite(rWarp, 0.96, 1 / 0.88)) })
+            const soft = softParticleDepthFactor(gScale.mul(0.5), {
+              depthTex: geyserDepthTex,
+              nearFade: true,
+              nearStart: 1.0,
+              nearEnd: 3.5,
+              minRange: 0.5,
+              maxRange: 4.5,
+              scaleByFlameSoftness: true,
+            }).toVar()
+            if (smoke) {
+              const zBulge = float(1.0).sub(r2).max(0.08).sqrt().toVar()
+              const nView = vec3(q.x, q.y, zBulge).mul(inverseSqrt(r2.add(zBulge.mul(zBulge)))).toVar()
+              const sunView = cameraViewMatrix.mul(vec4(geyserLight!.sunDir, 0)).xyz
+              const upView = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
+              const sunWrap = smoothstep(-0.35, 0.85, dot(nView, sunView).clamp(-1, 1))
+              const crown = dot(nView, upView).mul(0.5).add(0.5).clamp(0, 1)
+              const skyTint = mix(vec3(0.68, 0.65, 0.70), vec3(1.18, 1.15, 1.18), crown)
+              const volLit = mix(vec3(0.88), skyTint.add(vec3(0.32, 0.26, 0.22).mul(sunWrap)), geyserLight!.sunDay)
+              const magmaUnder = vec3(0.95, 0.30, 0.06).mul(this.dim).mul(smoothstep(0.4, -0.8, q.y)).mul(float(1).sub(gAge).max(0)).mul(0.45)
+              const wispOp = env.mul(env).mul(turb.mul(0.65).add(0.45)).mul(vCA.w).mul(soft)
+              out.assign(vec4(vCA.xyz.mul(volLit).add(magmaUnder).mul(turb.mul(0.35).add(0.82)), wispOp))
+            } else {
+              // AdditiveBlending flame plume: multiply soft factor directly into RGB colorNode (#684).
+              const filament = env.mul(env).mul(turb.mul(0.85).add(0.35))
+              out.assign(vec4(vCA.xyz.mul(turb.mul(0.45).add(0.75)).mul(soft), filament.mul(vCA.w)))
+            }
           })
-          out.assign(d.mul(d))
         })
         return out
-      })()
-      material.opacityNode = disc2.mul(vCA.w)
-      material.colorNode = vCA.xyz
+      })().toVar()
+      material.colorNode = geyserShaded.xyz
+      material.opacityNode = geyserShaded.w
       applyCurve(material)
 
       const mesh = new THREE.Mesh(geometry, material)

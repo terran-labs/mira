@@ -406,7 +406,8 @@ class EffectWorld implements System {
   noise(){return effectNoise(this.serial++)}
   puff(p:T.Vector3,strength=1,color:T.Color=dustColor){
     const n=Math.round((Number(graphicsLevel.value)===0?3:8)*strength)
-    for(let i=0;i<n;i++){const a=this.noise()*Math.PI*2;velocity.set(Math.cos(a)*strength,1+this.noise(),Math.sin(a)*strength);this.dust.emit(p,velocity,1,.4+this.noise()*.4,2,color)}
+    temp.set(p.x,p.y+.35,p.z)
+    for(let i=0;i<n;i++){const a=this.noise()*Math.PI*2;velocity.set(Math.cos(a)*strength*1.35,1.1+this.noise()*1.1,Math.sin(a)*strength*1.35);this.dust.emit(temp,velocity,1.65,.7+this.noise()*.55,2.2,color)}
   }
   /** Carry everything already drawn across a world seam with the local player (see VehicleEffects.onTileShift). */
   shift(dx:number,dz:number){this.dust.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)}
@@ -1131,10 +1132,12 @@ class VehicleEffects {
             if(wet)groundDust.copy(SPRAY)
             else{const c=marsPlume?marsDustTone(look,kind,ds):surfaceTone(look,kind,ds,1);groundDust.setRGB(c[0],c[1],c[2])}
             const n=Math.floor(amount)+(w.noise()<amount%1?1:0),scale=ds.size*(1/.3)
-            const grow=(marsPlume?2.6:2)*scale
+            const grow=(marsPlume?1.85:1.55)*scale
             for(let k=0;k<n;k++){
-              velocity.set(raw.x*-.08+(w.noise()-.5)*slip*.3,ds.rise+w.noise()*ds.rise*1.6,raw.z*-.08)
-              w.dust.emit(wp,velocity,ds.life,(.25+Math.min(1,slip*.08+speed*.008))*scale,grow,groundDust)
+              const birthSize=(.42+Math.min(1,slip*.08+speed*.009))*scale
+              at.copy(wp).addScaledVector(normal,birthSize*.32)
+              velocity.set(raw.x*-.09+(w.noise()-.5)*(0.6+slip*.35),ds.rise+w.noise()*ds.rise*1.5,raw.z*-.09+(w.noise()-.5)*(0.6+slip*.35))
+              w.dust.emit(at,velocity,ds.life*(.85+w.noise()*.3),birthSize,grow,groundDust)
             }
           }
         }
@@ -1143,10 +1146,10 @@ class VehicleEffects {
     }else if(needsHoverWash&&height<(v.kind==='hovercraft'?hoverPadRange.value:20)&&height>0&&isDry){
       const maxDust=v.kind==='hovercraft'?hoverPadRange.value:20
       this.dustTimer=0;const strength=clamp(1-height/maxDust,0,1)*(v.kind==='jet'?this.throttle:1)
-      if(strength>.02){const a=w.noise()*Math.PI*2,r=(v.kind==='hovercraft'?1.8:2)*w.noise();at.set(p.x+Math.cos(a)*r,ground+.15,p.z+Math.sin(a)*r)
+      if(strength>.02){const a=w.noise()*Math.PI*2,r=(v.kind==='hovercraft'?1.9:2.2)*w.noise();at.set(p.x+Math.cos(a)*r,ground+.45,p.z+Math.sin(a)*r)
         // The ground under the craft colours the dust and says how much of it there is.
         const amount=this.dustAt(at,groundDust)
-        if(w.noise()<Math.min(1,amount)){velocity.set(Math.cos(a)*strength*3,.5,Math.sin(a)*strength*3);w.dust.emit(at,velocity,1,.3+strength,2,groundDust)}}
+        if(w.noise()<Math.min(1,amount)){velocity.set(Math.cos(a)*strength*3.6,.75+w.noise()*.55,Math.sin(a)*strength*3.6);w.dust.emit(at,velocity,1.85,.72+strength*1.15,2.4,groundDust)}}
     }
     // Issues 658 & 675: Jet, Hovercraft, and Cyber draw primary thruster plumes procedurally
     // (JetPlume / GameHover / CyberSkin); legacy trailing puff-flame particle emission is deleted fleet-wide.

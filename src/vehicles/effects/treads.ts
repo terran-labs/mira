@@ -125,21 +125,21 @@ export interface DustStyle extends Tone {
 }
 
 export const DUSTS:Readonly<Record<SurfaceKind,DustStyle>>={
-  mud:{shade:.6,sat:.6,frost:0,amount:.08,life:.6,size:.3,rise:.3},
-  dust:{shade:1.15,sat:.7,frost:0,amount:1,life:1,size:.3,rise:.6},
-  // Sand hangs in the air.
-  sand:{shade:1.1,sat:.85,frost:0,amount:1.5,life:1.6,size:.35,rise:.7},
+  mud:{shade:.6,sat:.6,frost:0,amount:.12,life:1.05,size:.42,rise:.45},
+  dust:{shade:1.15,sat:.7,frost:0,amount:1,life:1.75,size:.48,rise:.78},
+  // Sand hangs in the air and billows into sunlit golden plumes.
+  sand:{shade:1.1,sat:.85,frost:0,amount:1.5,life:2.35,size:.56,rise:.88},
   // A few green-brown flecks.
-  grass:{shade:.7,sat:.6,frost:0,earth:.45,amount:.3,life:.7,size:.22,rise:.5},
-  // Fine pale crystals: less, smaller, settling fast.
-  snow:{shade:1,sat:.4,frost:.8,amount:.45,life:.55,size:.2,rise:.4},
-  ice:{shade:1,sat:.3,frost:.85,amount:.3,life:.45,size:.16,rise:.3},
-  glass:{shade:2.5,sat:.3,frost:0,amount:.2,life:.6,size:.2,rise:.4},
-  regolith:{shade:1.1,sat:1,frost:0,amount:1.2,life:1.4,size:.3,rise:.5},
+  grass:{shade:.7,sat:.6,frost:0,earth:.45,amount:.35,life:1.15,size:.34,rise:.62},
+  // Fine pale powder spray: lifts cleanly and catches winter light.
+  snow:{shade:1,sat:.4,frost:.8,amount:.55,life:1.1,size:.38,rise:.58},
+  ice:{shade:1,sat:.3,frost:.85,amount:.32,life:.85,size:.28,rise:.42},
+  glass:{shade:2.5,sat:.3,frost:0,amount:.22,life:.95,size:.30,rise:.50},
+  regolith:{shade:1.1,sat:1,frost:0,amount:1.25,life:2.2,size:.50,rise:.68},
   // Sparse grey grit.
-  rock:{shade:1,sat:.2,frost:0,amount:.2,life:.5,size:.18,rise:.4},
-  road:{shade:1,sat:.3,frost:0,amount:.12,life:.5,size:.2,rise:.4},
-  track:{shade:1.1,sat:.75,frost:0,amount:.9,life:1,size:.3,rise:.6},
+  rock:{shade:1,sat:.2,frost:0,amount:.22,life:.88,size:.28,rise:.48},
+  road:{shade:1,sat:.3,frost:0,amount:.14,life:.85,size:.30,rise:.46},
+  track:{shade:1.1,sat:.75,frost:0,amount:.95,life:1.7,size:.46,rise:.76},
 }
 
 /**
