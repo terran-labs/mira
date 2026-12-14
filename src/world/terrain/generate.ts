@@ -38,7 +38,7 @@ import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
-import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces } from './regionalGeology'
+import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianZone, obsidianCleavageProfile, type BadlandsProvinces } from './regionalGeology'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
 
@@ -155,6 +155,8 @@ let cDetail = 0, kDetail = 0
 let cCragMask = 0, kCragMask = 0
 let cRidge = 0, kRidge = 0
 let cSpireRidge = 0, kSpireRidge = 0
+let cObsCleavage = 0, kObsCleavage = 0
+let cObsShard = 0
 let cDuneU = 0, cDuneW = 0
 let cMassif0 = 0, cMassif1 = 0, cMassif2 = 0
 let cSpire = 0
@@ -167,6 +169,8 @@ function syncTileCache(): void {
   cCragMask = cells(0.009); kCragMask = cCragMask / TILE
   cRidge = cells(0.0052); kRidge = cRidge / TILE
   cSpireRidge = cells(0.014); kSpireRidge = cSpireRidge / TILE
+  cObsCleavage = cells(0.021); kObsCleavage = cObsCleavage / TILE
+  cObsShard = cells(1 / 46)
   cDuneU = cells(0.017)
   cDuneW = cells(0.005)
   cMassif0 = cells(1 / 150)
@@ -841,17 +845,26 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
         } else {
           // Desert mountains are buttes: the peaks are sliced off into flat tops.
           if (s.kind === KIND_DESERT) relief = relief > 0.5 ? 1 : relief * 2
+          const obsCore = kalraithObs * smoothstep(0.28, 0.72, mask)
           if (badlands) {
             const baseTerr = terrace(relief, 9, 0.5)
             const capTerr = terrace(relief, 6, 0.72)
             const hoodooTerr = terrace(relief, 13, 0.58)
             relief = baseTerr + (capTerr - baseTerr) * badlands.basalt + (hoodooTerr - baseTerr) * badlands.hoodoo
+          } else if (obsCore > 0.001) {
+            // Keep Kalraith's volcanic soil hills and massif outer skirts untouched while sculpting
+            // obsidian massif bodies into crisp flat-topped volcanic-glass cleavage benches (#690).
+            const soilTerr = terrace(relief, 9, 0.5)
+            const obsTerr = obsidianCleavageProfile(relief)
+            relief = soilTerr + (obsTerr - soilTerr) * obsCore
           } else {
             relief = terrace(relief, 9, 0.5)
           }
         }
-        // A cliff base from the mask edge, then the peaks on top.
-        const base = s.kind === KIND_ALPINE ? 0.12 : 0.34
+        // A cliff base from the mask edge, then the peaks on top. Inside obsidian massif cores,
+        // lift into steeper angular lava-flow shoulders while keeping outer skirts smooth (#690).
+        const obsCore = kalraithObs * smoothstep(0.28, 0.72, mask)
+        const base = s.kind === KIND_ALPINE ? 0.12 : 0.34 + 0.06 * obsCore
         const alkaliDrop = badlands ? 1 - 0.55 * badlands.alkali : 1
         const scale = (0.75 + 0.45 * smoothstep(-0.2, 0.6, m)) * alkaliDrop
         let body = base * smoothstep(0, 0.6, mask) + (1 - base) * relief * mask
@@ -861,9 +874,21 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
         }
         h += s.mesaHeight * body * scale
         if (kalraithObs > 0.05) {
-          // Fractured volcanic-glass ridge ribs sculpted into Kalraith's obsidian massifs (#690).
-          const glassRidge = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 17, 2, cSpireRidge, cSpireRidge)
-          h += 12 * kalraithObs * glassRidge * glassRidge * mask
+          // Intersecting knife-edge fracture ribs and stepped polygonal obsidian prism blocks
+          // strictly inside obsidian massif cores (outer skirts and open plains stay smooth, #690).
+          const glassA = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 17, 2, cSpireRidge, cSpireRidge)
+          if (obsCore > 0.001) {
+            const glassB = pridged(wx * kObsCleavage, wz * kObsCleavage, S.ridge + 29, 2, cObsCleavage, cObsCleavage)
+            const rib = glassA > glassB ? glassA : glassB
+            const shardCell = cellular(wx + 19, wz - 31, cObsShard, S.spire + 43)
+            const prism = terrace(shardCell, 3, 0.88)
+            const shardWeight = smoothstep(0.24, 0.72, body)
+            const baseRidge = 12 * kalraithObs * glassA * glassA * mask
+            const sculpted = (14 * rib * rib * rib + 12 * prism * shardWeight) * kalraithObs * mask
+            h += baseRidge + (sculpted - baseRidge) * smoothstep(0.28, 0.72, mask)
+          } else {
+            h += 12 * kalraithObs * glassA * glassA * mask
+          }
         } else if (badlands && badlands.basalt > 0.05) {
           // Dark volcanic basalt dykes sculpting Badlands basalt massifs (#690).
           const dyke = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 23, 2, cSpireRidge, cSpireRidge)
@@ -871,25 +896,38 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
         }
         const rockVol = badlands
           ? mask * (0.35 + 0.4 * badlands.basalt)
-          : mask * (0.35 + 0.35 * kalraithObs)
+          : mask * (0.35 + 0.45 * kalraithObs)
         if (rockVol > volcanic) volcanic = rockVol
       }
     }
     if (clear > 0 && s.spireHeight > 0) {
       let sp = spireField(wx, wz, S.spire)
       if (sp > 0) {
-        // Pointed, with a flared foot and a ragged ridge.
-        sp = 0.45 * sp + 0.55 * sp * sp
-        sp *= 0.7 + 0.6 * pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 5, 2, cSpireRidge, cSpireRidge)
+        // Volcanic soil spires keep their soft flared cone; obsidian spires sharpen into
+        // faceted crystalline shards with broken cleavage ledges and dual fracture blades (#690).
+        const spRaw = sp
+        const soilSp = 0.45 * spRaw + 0.55 * spRaw * spRaw
+        const spRidge = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 5, 2, cSpireRidge, cSpireRidge)
+        const spObs = kalraithObs * smoothstep(0.15, 0.48, spRaw)
+        if (spObs > 0.001) {
+          const sharpSp = 0.22 * spRaw + 0.78 * spRaw * spRaw * spRaw
+          const steppedSp = sharpSp * 0.74 + terrace(sharpSp, 4, 0.84) * 0.26
+          const spCross = pridged(wx * kObsCleavage, wz * kObsCleavage, S.ridge + 37, 2, cObsCleavage, cObsCleavage)
+          const blade = spRidge > spCross ? spRidge : spCross
+          const obsSp = steppedSp * (0.62 + 0.76 * blade)
+          sp = soilSp * (0.7 + 0.6 * spRidge) * (1 - spObs) + obsSp * spObs
+        } else {
+          sp = soilSp * (0.7 + 0.6 * spRidge)
+        }
         const spireScale = kalraithObs > 0
-          ? 0.72 + 0.85 * kalraithObs
+          ? 0.72 + 0.85 * kalraithObs + 0.12 * spObs
           : s.look === LOOK_KALRAITH
             ? 0.72
             : badlands
               ? Math.max(0.25, 1 + 0.5 * badlands.hoodoo - 0.6 * badlands.alkali)
               : 1
         h += s.spireHeight * spireScale * sp * band * clear
-        const cv = smoothstep(0.1, 0.5, sp) * (kalraithObs > 0 ? 0.35 + 0.45 * kalraithObs : 0.35)
+        const cv = smoothstep(0.1, 0.5, sp) * (kalraithObs > 0 ? 0.35 + 0.5 * kalraithObs : 0.35)
         if (cv > volcanic) volcanic = cv
       }
     }
@@ -897,10 +935,23 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
 
   // --- Peaks: the extra mountains (landforms.ts), fading out where their foot meets the sea --
   if (L.peaks.length > 0) {
-    const ph = peaksHeight(L.peaks, x, z, L.half * 2, s.roughness, s.look === 0 || s.look === 5)
+    let ph = peaksHeight(L.peaks, x, z, L.half * 2, s.roughness, s.look === 0 || s.look === 5)
     if (ph !== 0) {
+      let pv = peaksVolcanic
+      if (kalraithObs > 0.001 && ph > 18) {
+        // Sculpt upper flanks of standalone peaks in Kalraith's obsidian provinces into stepped,
+        // fracture-ribbed volcanic-glass monoliths while keeping gentle foot skirts smooth (#690).
+        const pkBlend = smoothstep(18, 45, ph) * kalraithObs
+        const pTerr = terrace(Math.min(1, ph / 140), 5, 0.84) * 140
+        ph += (pTerr - ph) * 0.55 * pkBlend
+        const pkMask = smoothstep(26, 56, ph) * kalraithObs
+        const pkRib = pridged(wx * kObsCleavage, wz * kObsCleavage, S.ridge + 41, 2, cObsCleavage, cObsCleavage)
+        ph += 11 * pkMask * pkRib * pkRib
+        const obsPv = 0.55 * pkBlend
+        if (obsPv > pv) pv = obsPv
+      }
       h += ph * smoothstep(1.1, 0.9, rr)
-      if (peaksVolcanic > volcanic) volcanic = peaksVolcanic
+      if (pv > volcanic) volcanic = pv
     }
   }
 
