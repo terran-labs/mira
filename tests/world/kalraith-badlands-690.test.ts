@@ -113,7 +113,7 @@ describe('Kalraith regional obsidian and Martian soil diversity (#690)', () => {
     let rustSoilPx = 0
     for (let i = 0; i < map.data.length; i += 4) {
       const r = map.data[i], g = map.data[i + 1], b = map.data[i + 2]
-      if (r < 48 && g < 44 && b < 58 && (r + g + b) > 12) darkObsidianPx++
+      if (r < 86 && g < 78 && b < 105 && b >= g && (r + g + b) > 18) darkObsidianPx++
       if (r > 120 && r - b > 55 && g < 120) rustSoilPx++
     }
     expect(darkObsidianPx).toBeGreaterThan(150)

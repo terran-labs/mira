@@ -20,12 +20,12 @@ const smooth = (lo: number, hi: number, x: number): number => {
   return t * t * (3 - 2 * t)
 }
 
-/** Palette colors for Kalraith's regional obsidian provinces (hex sRGB, matching `palettes.ts`). */
+/** Palette colors for Kalraith's regional obsidian provinces (hex sRGB, matching #696 `palettes.ts`). */
 export const KALRAITH_OBSIDIAN_COLORS = {
-  groundDark: 0x0d0b13,
-  groundLight: 0x221d2d,
-  rockDark: 0x08070c,
-  rockLight: 0x2d2638,
+  groundDark: 0x262133,
+  groundLight: 0x453d56,
+  rockDark: 0x1d1927,
+  rockLight: 0x4d4460,
   seamGlow: 0xff3278,
 } as const
 
