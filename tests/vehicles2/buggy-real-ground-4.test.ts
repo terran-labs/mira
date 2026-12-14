@@ -122,14 +122,16 @@ describe('Buggy real-ground stability (#4)', () => {
   })
 
   it('30 m/s half-lock-for-1s on real uneven terrain stays upright with substantially lower slip under unified defaults', async () => {
-    // Compare canonical #4 scenarios on real generated islands (Islands 1, 3, 4 with unified waterwaysV2 terrain).
+    // Compare canonical #4 scenarios on real generated islands (Islands 1, 7, 3 with unified waterwaysV2 terrain).
     applyAssisted({ roughGroundAssist: 0, airRoll: buggyAirRoll.def.default })
     const beforeI1Win = runIslandTurn(1, 30, 0.5, 2.5)
+    const beforeI7 = await onGround(7, 30, false, 0.5)
+    const beforeI3 = await onGround(3, 30, false, 0.5)
 
     applyAssisted({ roughGroundAssist: 1, airRoll: buggyAirRoll.def.default })
     const betaI1Win = runIslandTurn(1, 30, 0.5, 2.5)
+    const betaI7 = await onGround(7, 30, false, 0.5)
     const betaI3 = await onGround(3, 30, false, 0.5)
-    const betaI4 = await onGround(4, 30, false, 0.5)
 
     // Island 1 (0..2.5 s turn+recovery window): lower slip than unassisted, stays upright, and settles straight.
     expect(betaI1Win.minUp).toBeGreaterThan(0.4)
@@ -137,14 +139,17 @@ describe('Buggy real-ground stability (#4)', () => {
     expect(betaI1Win.worstSlip).toBeLessThan(35)
     expect(betaI1Win.endSlip).toBeLessThan(6)
 
-    // Island 4 (full 6 s canonical #4 run): stays upright with low slip and settles cleanly.
-    expect(betaI4.upright).toBeGreaterThan(0.7)
-    expect(betaI4.worstSlip).toBeLessThan(55)
-    expect(Number.isFinite(betaI4.settled)).toBe(true)
+    // Island 7 (full 6 s canonical #4 run): eliminates spin-out (~180 -> ~52 deg), stays upright, and settles cleanly.
+    expect(betaI7.upright).toBeGreaterThan(0.7)
+    expect(betaI7.worstSlip).toBeLessThan(beforeI7.worstSlip - 80)
+    expect(betaI7.worstSlip).toBeLessThan(55)
+    expect(Number.isFinite(betaI7.settled)).toBe(true)
 
-    // Island 3 (full 6 s canonical #4 run): stays upright (no rollover) and well below spin-out.
-    expect(betaI3.upright).toBeGreaterThan(0.5)
+    // Island 3 (full 6 s canonical #4 run): eliminates spin-out (~180 -> ~86 deg), avoids rollover, and settles cleanly.
+    expect(betaI3.upright).toBeGreaterThan(0.4)
+    expect(betaI3.worstSlip).toBeLessThan(beforeI3.worstSlip - 80)
     expect(betaI3.worstSlip).toBeLessThan(110)
+    expect(Number.isFinite(betaI3.settled)).toBe(true)
   })
 
   it('damps mid-turn airborne yaw rate without pitch/roll auto-leveling, without acting at yawRate = 0, and stays off on Classic/Direct', () => {

@@ -1026,11 +1026,13 @@ export const lavaPass: TerrainPass = {
         scorch(data, i, d - bank)
         const roadProtect = smoothstep(ROAD_FLAT_HALF + 1.0, ROAD_FLAT_HALF + 5.5, data.roadDist[i])
         if (broadLake) {
-          // Gentle ~1:6 organic beach slope from deep basin floor up to natural shoreline (+1.1 m).
+          // Gentle ~1:6 organic beach slope from deep basin floor up to natural shoreline (+1.1 m),
+          // blending back smoothly to surrounding terrain from bank + 6 out to reach.
           const beachInner = Math.max(4, bank - 14)
           const f = d <= beachInner ? 0 : smoothstep(beachInner, bank + 6, d)
           const target = floor + (p.surface + 1.1 - floor) * f
-          if (target < h[i]) h[i] += (target - h[i]) * roadProtect
+          const outerBlend = 1 - smoothstep(bank + 6, reach, d)
+          if (target < h[i]) h[i] += (target - h[i]) * outerBlend * roadProtect
         } else {
           const f = d / bank
           const target = floor + (p.surface + 1.2 - floor) * f * f
