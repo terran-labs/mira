@@ -36,6 +36,8 @@ import {
   buildGlassBuffer,
   buildMergedSolidBuffer,
   buildSpaceBaseGeometry,
+  type BuiltSpaceBase,
+  type ColliderMeshData,
   type SpaceBaseLod,
 } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
@@ -74,7 +76,15 @@ export function selectSpaceBaseLod(
   return lod as SpaceBaseLod
 }
 
-interface PendingLod0 {
+/** Streaming collider hysteresis radii & polling cadence (`#151`), matching MonumentSystem. */
+const BASE_SYNC_STEP = 6
+const BASE_ACTIVATE_R = 260
+const BASE_PRUNE_R = 340
+const BASE_MOVER_ACTIVATE_R = 160
+const BASE_MOVER_PRUNE_R = 220
+const BASE_MOVER_POLL_TICKS = 15
+
+interface PendingBaseBuild {
   readonly plan: SpaceBasePlan
   readonly acrossMode: 'auto' | 'above'
   readonly localGroundY?: (lx: number, lz: number) => number
@@ -82,14 +92,16 @@ interface PendingLod0 {
 
 interface BaseEntry {
   readonly placement: SpaceBasePlacement
+  readonly isArrival: boolean
   readonly root: THREE.Group
-  readonly solidMeshes: [THREE.Mesh | null, THREE.Mesh, THREE.Mesh, THREE.Mesh]
+  readonly solidMeshes: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh]
   readonly glassMeshes: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null]
   readonly lodTris: [number, number, number, number]
-  pendingLod0: PendingLod0 | null
+  buildCtx: PendingBaseBuild | null
   readonly mistMesh: THREE.Mesh | null
   readonly butterflyMesh: THREE.Mesh | null
-  readonly collider: RAPIER.Collider
+  collider: RAPIER.Collider | null
+  colliderData: ColliderMeshData | null
   readonly height: number
   currentLod: SpaceBaseLod
   colTileX: number
@@ -116,6 +128,9 @@ export class SpaceBaseSystem implements System {
   private lodScale = 1
   private syncX = Infinity
   private syncZ = Infinity
+  private moverCoords = new Float64Array(16)
+  private moverSyncTick = 0
+  private lastMoverCount = 0
   private lastPlaceX = NaN
   private lastPlaceZ = NaN
   private lastPlaceDrawDist = NaN
@@ -132,6 +147,7 @@ export class SpaceBaseSystem implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
+    private readonly streamColliders = false,
   ) {
     this.group.name = 'space-bases'
     this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain)
@@ -174,7 +190,9 @@ export class SpaceBaseSystem implements System {
   lodTriangleCounts(index = 0): readonly [number, number, number, number] | null {
     const entry = this.entries[index]
     if (!entry) return null
-    if (!entry.solidMeshes[0]) this.ensureLod0(entry)
+    if (!entry.solidMeshes[0]) this.ensureLod(entry, 0)
+    if (!entry.solidMeshes[1]) this.ensureLod(entry, 1)
+    if (!entry.solidMeshes[2]) this.ensureLod(entry, 2)
     return entry.lodTris
   }
 
@@ -208,7 +226,8 @@ export class SpaceBaseSystem implements System {
 
   private clear(): void {
     for (const entry of this.entries) {
-      entry.pendingLod0 = null
+      entry.buildCtx = null
+      entry.colliderData = null
       for (const sm of entry.solidMeshes) if (sm) sm.geometry.dispose()
       for (const gm of entry.glassMeshes) {
         if (!gm) continue
@@ -225,23 +244,40 @@ export class SpaceBaseSystem implements System {
       }
       this.group.remove(entry.root)
       retire(entry.root)
-      if (entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
+      if (entry.collider?.isValid()) this.world.removeCollider(entry.collider, true)
+      entry.collider = null
     }
     this.entries.length = 0
     this.syncX = Infinity
     this.syncZ = Infinity
+    this.moverSyncTick = 0
+    this.lastMoverCount = 0
     this.lastPlaceX = NaN
   }
 
-  /** Lazily build Hero LOD0 solid + glass meshes on demand when quality & camera distance actually need them (#151). */
-  private ensureLod0(entry: BaseEntry): void {
-    if (entry.solidMeshes[0] || !entry.pendingLod0) return
-    const pending = entry.pendingLod0
-    entry.pendingLod0 = null
-    const built0 = buildSpaceBaseGeometry(pending.plan, 0, false, pending.localGroundY)
-    const solidGeom = buildMergedSolidBuffer(built0)
+  private maybeReleaseBuildCtx(entry: BaseEntry): void {
+    if (!entry.buildCtx) return
+    if (
+      entry.solidMeshes[0] && entry.solidMeshes[1] && entry.solidMeshes[2]
+      && (!this.streamColliders || entry.isArrival || entry.colliderData !== null)
+    ) {
+      entry.buildCtx = null
+    }
+  }
+
+  /** Lazily build LOD0, LOD1, or LOD2 solid + glass meshes on demand when camera distance needs them (#151). */
+  private ensureLod(entry: BaseEntry, lod: 0 | 1 | 2): void {
+    if (entry.solidMeshes[lod] || !entry.buildCtx) return
+    const ctx = entry.buildCtx
+    // When building LOD1 for a streamed base, capture its collider buffers in the same pass so
+    // collider activation never repeats buildSpaceBaseGeometry(plan, 1).
+    const needCollider = lod === 1 && this.streamColliders && !entry.isArrival && !entry.colliderData
+    const built = buildSpaceBaseGeometry(ctx.plan, lod, needCollider, ctx.localGroundY)
+    if (needCollider) entry.colliderData = built.collider
+
+    const solidGeom = buildMergedSolidBuffer(built)
     const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
-    solidMesh.name = `${entry.root.name}-solid-lod0`
+    solidMesh.name = `${entry.root.name}-solid-lod${lod}`
     solidMesh.castShadow = false
     solidMesh.receiveShadow = true
     solidMesh.visible = false
@@ -249,28 +285,41 @@ export class SpaceBaseSystem implements System {
     entry.root.add(solidMesh)
 
     let glassMesh: THREE.Mesh | null = null
-    const glassGeom = buildGlassBuffer(built0)
+    const glassGeom = buildGlassBuffer(built)
     if (glassGeom) {
       glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
-      glassMesh.name = `${entry.root.name}-glass-lod0`
+      glassMesh.name = `${entry.root.name}-glass-lod${lod}`
       glassMesh.castShadow = false
       glassMesh.receiveShadow = false
       glassMesh.renderOrder = 3
       glassMesh.visible = false
-      registerAcrossWater(glassMesh, pending.acrossMode)
+      registerAcrossWater(glassMesh, ctx.acrossMode)
       freezeMatrix(glassMesh)
       entry.root.add(glassMesh)
     }
 
     markStaticCurveTree(entry.root)
     markStaticCurveTree(this.group)
-    entry.solidMeshes[0] = solidMesh
-    entry.glassMeshes[0] = glassMesh
-    entry.lodTris[0] = built0.triangleCount
+    entry.solidMeshes[lod] = solidMesh
+    entry.glassMeshes[lod] = glassMesh
+    entry.lodTris[lod] = built.triangleCount
+    this.maybeReleaseBuildCtx(entry)
+  }
+
+  /** Ensure cached collider mesh data exists for a streamed station (reuses LOD1 build when deferred). */
+  private ensureColliderData(entry: BaseEntry): ColliderMeshData {
+    if (entry.colliderData) return entry.colliderData
+    if (!entry.solidMeshes[1]) this.ensureLod(entry, 1)
+    if (entry.colliderData) return entry.colliderData
+    const ctx = entry.buildCtx!
+    const built = buildSpaceBaseGeometry(ctx.plan, 1, true, ctx.localGroundY)
+    entry.colliderData = built.collider
+    this.maybeReleaseBuildCtx(entry)
+    return entry.colliderData
   }
 
   private applyEntryLod(entry: BaseEntry, lod: SpaceBaseLod, castShadow: boolean): void {
-    if (lod === 0) this.ensureLod0(entry)
+    if (lod !== 3 && !entry.solidMeshes[lod]) this.ensureLod(entry, lod)
     entry.currentLod = lod
     for (let l = 0; l < 4; l++) {
       const active = l === lod
@@ -312,13 +361,7 @@ export class SpaceBaseSystem implements System {
         const wz = p.z - lx * sinY + lz * cosY
         return this.sampler.heightAt(wx, wz) - p.y
       }
-      // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
-      // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
-      const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY)
-      const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY)
-      const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY)
-      const builtByLod = [null, built1, built2, built3] as const
-
+      const deferDistant = this.streamColliders && !isArrival
       const root = new THREE.Group()
       root.name = isArrival ? 'arrival-court' : `space-base-${p.archetype}-${i}`
       root.position.set(p.x, p.y, p.z)
@@ -326,54 +369,97 @@ export class SpaceBaseSystem implements System {
       root.userData.rigidCurveRoot = true
 
       const acrossMode = isArrival ? 'auto' : 'above'
-      const initLod = Math.max(1, this.minLod) as SpaceBaseLod
-      const solidList: (THREE.Mesh | null)[] = [null]
-      const glassList: (THREE.Mesh | null)[] = [null]
-      const lodTris: [number, number, number, number] = [
-        0,
-        built1.triangleCount,
-        built2.triangleCount,
-        built3.triangleCount,
-      ]
+      const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
+      const glassList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
+      const lodTris: [number, number, number, number] = [0, 0, 0, 0]
+      let initLod: SpaceBaseLod
+      let refBuilt: BuiltSpaceBase
+      let collider: RAPIER.Collider | null = null
 
-      for (let lod = 1; lod < 4; lod++) {
-        const b = builtByLod[lod]!
-        const solidGeom = buildMergedSolidBuffer(b)
+      if (deferDistant) {
+        // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
+        // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
+        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY)
+        refBuilt = built3
+        initLod = 3
+        lodTris[3] = built3.triangleCount
+
+        const solidGeom = buildMergedSolidBuffer(built3)
         const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
-        solidMesh.name = `${root.name}-solid-lod${lod}`
-        solidMesh.castShadow = lod === initLod
+        solidMesh.name = `${root.name}-solid-lod3`
+        solidMesh.castShadow = true
         solidMesh.receiveShadow = true
-        solidMesh.visible = lod === initLod
+        solidMesh.visible = true
         freezeMatrix(solidMesh)
         root.add(solidMesh)
-        solidList.push(solidMesh)
+        solidList[3] = solidMesh
 
-        let glassMesh: THREE.Mesh | null = null
-        const glassGeom = buildGlassBuffer(b)
+        const glassGeom = buildGlassBuffer(built3)
         if (glassGeom) {
-          glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
-          glassMesh.name = `${root.name}-glass-lod${lod}`
+          const glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
+          glassMesh.name = `${root.name}-glass-lod3`
           glassMesh.castShadow = false
           glassMesh.receiveShadow = false
           glassMesh.renderOrder = 3
-          glassMesh.visible = lod === initLod
+          glassMesh.visible = true
           registerAcrossWater(glassMesh, acrossMode)
           freezeMatrix(glassMesh)
           root.add(glassMesh)
+          glassList[3] = glassMesh
         }
-        glassList.push(glassMesh)
+      } else {
+        // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
+        // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
+        const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY)
+        const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY)
+        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY)
+        const builtByLod = [null, built1, built2, built3] as const
+        refBuilt = built1
+        initLod = Math.max(1, this.minLod) as SpaceBaseLod
+        lodTris[1] = built1.triangleCount
+        lodTris[2] = built2.triangleCount
+        lodTris[3] = built3.triangleCount
+
+        for (let lod = 1; lod < 4; lod++) {
+          const b = builtByLod[lod]!
+          const solidGeom = buildMergedSolidBuffer(b)
+          const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
+          solidMesh.name = `${root.name}-solid-lod${lod}`
+          solidMesh.castShadow = lod === initLod
+          solidMesh.receiveShadow = true
+          solidMesh.visible = lod === initLod
+          freezeMatrix(solidMesh)
+          root.add(solidMesh)
+          solidList[lod] = solidMesh
+
+          let glassMesh: THREE.Mesh | null = null
+          const glassGeom = buildGlassBuffer(b)
+          if (glassGeom) {
+            glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
+            glassMesh.name = `${root.name}-glass-lod${lod}`
+            glassMesh.castShadow = false
+            glassMesh.receiveShadow = false
+            glassMesh.renderOrder = 3
+            glassMesh.visible = lod === initLod
+            registerAcrossWater(glassMesh, acrossMode)
+            freezeMatrix(glassMesh)
+            root.add(glassMesh)
+          }
+          glassList[lod] = glassMesh
+        }
+        collider = attachSpaceBaseCollider(this.world, built1, { x: p.x, y: p.y, z: p.z }, p.yaw)
       }
 
       // 3. Swirling procedural interior biosphere atmosphere mist (1 transparent draw call, LOD0..LOD2)
       let mistMesh: THREE.Mesh | null = null
-      const mistGeom = buildBiosphereMistGeometry(built1.biosphereDomes)
+      const mistGeom = buildBiosphereMistGeometry(refBuilt.biosphereDomes)
       if (mistGeom) {
         mistMesh = new THREE.Mesh(mistGeom, this.mistMaterial)
         mistMesh.name = `${root.name}-mist`
         mistMesh.castShadow = false
         mistMesh.receiveShadow = false
         mistMesh.renderOrder = 1
-        mistMesh.visible = this.minLod <= 2
+        mistMesh.visible = initLod <= 2
         registerAcrossWater(mistMesh, acrossMode)
         freezeMatrix(mistMesh)
         root.add(mistMesh)
@@ -381,7 +467,7 @@ export class SpaceBaseSystem implements System {
 
       // 4. GPU-instanced fluttering glowing butterflies inside every biosphere dome (1 draw call, LOD0..LOD1)
       let butterflyMesh: THREE.Mesh | null = null
-      const butterflyGeom = buildBiosphereButterflyGeometry(built1.biosphereDomes)
+      const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes)
       if (butterflyGeom) {
         butterflyMesh = new THREE.Mesh(butterflyGeom, this.butterflyMaterial)
         butterflyMesh.name = `${root.name}-butterflies`
@@ -389,7 +475,7 @@ export class SpaceBaseSystem implements System {
         butterflyMesh.receiveShadow = false
         butterflyMesh.frustumCulled = false
         butterflyMesh.renderOrder = 2
-        butterflyMesh.visible = this.minLod <= 1
+        butterflyMesh.visible = initLod <= 1
         registerAcrossWater(butterflyMesh, acrossMode)
         freezeMatrix(butterflyMesh)
         root.add(butterflyMesh)
@@ -398,24 +484,25 @@ export class SpaceBaseSystem implements System {
       root.updateMatrix()
       this.group.add(root)
 
-      const collider = attachSpaceBaseCollider(this.world, built1, { x: p.x, y: p.y, z: p.z }, p.yaw)
       const shD = 1040 + p.footprintRadius + 24
-      const maxH = Math.max(24, built1.bounds.max[1] + 4)
+      const maxH = Math.max(24, refBuilt.bounds.max[1] + 4)
 
       this.entries.push({
         placement: p,
+        isArrival,
         root,
-        solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh, THREE.Mesh, THREE.Mesh],
-        glassMeshes: glassList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null],
+        solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh],
+        glassMeshes: glassList,
         lodTris,
-        pendingLod0: { plan, acrossMode, localGroundY },
+        buildCtx: { plan, acrossMode, localGroundY },
         mistMesh,
         butterflyMesh,
         collider,
+        colliderData: null,
         height: maxH,
         currentLod: initLod,
-        colTileX: p.x,
-        colTileZ: p.z,
+        colTileX: collider ? p.x : NaN,
+        colTileZ: collider ? p.z : NaN,
         topAngle: 0,
         topAngleInvR: -1,
         horizBase: 0,
@@ -445,28 +532,177 @@ export class SpaceBaseSystem implements System {
     )
   }
 
-  /** Shift Rapier colliders to the toroidal tile image nearest the player (`keepSeam()`). */
-  syncColliders(px: number, pz: number): void {
+  /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     if (this.entries.length === 0) return
-    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
-    this.syncX = px
-    this.syncZ = pz
+    const moved = !(Math.abs(px - this.syncX) < BASE_SYNC_STEP && Math.abs(pz - this.syncZ) < BASE_SYNC_STEP)
+    if (!this.streamColliders) {
+      if (!moved) return
+      this.syncX = px
+      this.syncZ = pz
+      const size = this.sampler.data.size
+      const halfSize = size * 0.5
+      const invSize = 1 / size
+      const pos = this.colPos
+      for (let i = 0; i < this.entries.length; i++) {
+        const entry = this.entries[i]
+        const p = entry.placement
+        const dx = p.x - px, dz = p.z - pz
+        const wx = dx > halfSize || dx < -halfSize ? p.x - size * Math.round(dx * invSize) : p.x
+        const wz = dz > halfSize || dz < -halfSize ? p.z - size * Math.round(dz * invSize) : p.z
+        if (wx === entry.colTileX && wz === entry.colTileZ) continue
+        entry.colTileX = wx
+        entry.colTileZ = wz
+        if (entry.collider?.isValid()) {
+          pos.x = wx; pos.y = p.y; pos.z = wz
+          entry.collider.setTranslation(pos)
+        }
+      }
+      return
+    }
+
+    const moverCount = movers?.length ?? 0
+    if (!moved) {
+      if (moverCount === 0) {
+        if (this.lastMoverCount === 0) return
+        this.lastMoverCount = 0
+        this.moverSyncTick = 0
+      } else if (moverCount === this.lastMoverCount) {
+        if (++this.moverSyncTick < BASE_MOVER_POLL_TICKS) return
+        this.moverSyncTick = 0
+      } else {
+        this.lastMoverCount = moverCount
+        this.moverSyncTick = 0
+      }
+    } else {
+      this.syncX = px
+      this.syncZ = pz
+      this.moverSyncTick = 0
+      this.lastMoverCount = moverCount
+    }
+
+    let activeMovers = 0
+    if (movers && moverCount > 0) {
+      if (this.moverCoords.length < moverCount * 2) this.moverCoords = new Float64Array(moverCount * 2)
+      for (let i = 0; i < moverCount; i++) {
+        const body = movers[i]
+        if (!body.isValid()) continue
+        const t = body.translation()
+        this.moverCoords[activeMovers * 2] = t.x
+        this.moverCoords[activeMovers * 2 + 1] = t.z
+        activeMovers++
+      }
+    }
+
     const size = this.sampler.data.size
     const halfSize = size * 0.5
     const invSize = 1 / size
     const pos = this.colPos
+    const coords = this.moverCoords
+
     for (let i = 0; i < this.entries.length; i++) {
       const entry = this.entries[i]
       const p = entry.placement
       const dx = p.x - px, dz = p.z - pz
       const wx = dx > halfSize || dx < -halfSize ? p.x - size * Math.round(dx * invSize) : p.x
       const wz = dz > halfSize || dz < -halfSize ? p.z - size * Math.round(dz * invSize) : p.z
-      if (wx === entry.colTileX && wz === entry.colTileZ) continue
-      entry.colTileX = wx
-      entry.colTileZ = wz
-      if (entry.collider.isValid()) {
-        pos.x = wx; pos.y = p.y; pos.z = wz
-        entry.collider.setTranslation(pos)
+
+      if (entry.isArrival) {
+        if (wx === entry.colTileX && wz === entry.colTileZ) continue
+        entry.colTileX = wx
+        entry.colTileZ = wz
+        if (entry.collider?.isValid()) {
+          pos.x = wx; pos.y = p.y; pos.z = wz
+          entry.collider.setTranslation(pos)
+        }
+        continue
+      }
+
+      const pdx = wx - px, pdz = wz - pz
+      const pd2 = pdx * pdx + pdz * pdz
+      const r = p.footprintRadius
+
+      if (entry.collider) {
+        let keep = false
+        let tx = wx
+        let tz = wz
+        const pruneR = BASE_PRUNE_R + r
+        if (pd2 <= pruneR * pruneR) {
+          keep = true
+        } else if (activeMovers > 0) {
+          const mPruneR = BASE_MOVER_PRUNE_R + r
+          const mPruneSq = mPruneR * mPruneR
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = coords[j * 2]
+            const mz = coords[j * 2 + 1]
+            const dmx = p.x - mx
+            const dmz = p.z - mz
+            const mwx = dmx > halfSize || dmx < -halfSize ? p.x - size * Math.round(dmx * invSize) : p.x
+            const mwz = dmz > halfSize || dmz < -halfSize ? p.z - size * Math.round(dmz * invSize) : p.z
+            const mdx = mwx - mx
+            const mdz = mwz - mz
+            if (mdx * mdx + mdz * mdz <= mPruneSq) {
+              tx = mwx
+              tz = mwz
+              keep = true
+              break
+            }
+          }
+        }
+        if (!keep) {
+          if (entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
+          entry.collider = null
+          entry.colTileX = NaN
+          entry.colTileZ = NaN
+          continue
+        }
+        if (tx !== entry.colTileX || tz !== entry.colTileZ) {
+          entry.colTileX = tx
+          entry.colTileZ = tz
+          if (entry.collider.isValid()) {
+            pos.x = tx; pos.y = p.y; pos.z = tz
+            entry.collider.setTranslation(pos)
+          }
+        }
+        continue
+      }
+
+      let activate = false
+      let tx = wx
+      let tz = wz
+      const actR = BASE_ACTIVATE_R + r
+      if (pd2 <= actR * actR) {
+        activate = true
+      } else if (activeMovers > 0) {
+        const mActR = BASE_MOVER_ACTIVATE_R + r
+        const mActSq = mActR * mActR
+        for (let j = 0; j < activeMovers; j++) {
+          const mx = coords[j * 2]
+          const mz = coords[j * 2 + 1]
+          const dmx = p.x - mx
+          const dmz = p.z - mz
+          const mwx = dmx > halfSize || dmx < -halfSize ? p.x - size * Math.round(dmx * invSize) : p.x
+          const mwz = dmz > halfSize || dmz < -halfSize ? p.z - size * Math.round(dmz * invSize) : p.z
+          const mdx = mwx - mx
+          const mdz = mwz - mz
+          if (mdx * mdx + mdz * mdz <= mActSq) {
+            tx = mwx
+            tz = mwz
+            activate = true
+            break
+          }
+        }
+      }
+      if (activate) {
+        const colData = this.ensureColliderData(entry)
+        entry.collider = attachSpaceBaseCollider(
+          this.world,
+          { collider: colData } as BuiltSpaceBase,
+          { x: tx, y: p.y, z: tz },
+          p.yaw,
+        )
+        entry.colTileX = tx
+        entry.colTileZ = tz
       }
     }
   }
@@ -541,9 +777,9 @@ export class SpaceBaseSystem implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.entries.length === 0) return
     const first = this.entries[0]
-    yield first.solidMeshes[first.currentLod] ?? first.solidMeshes[1]
-    const glassEntry = this.entries.find(e => e.glassMeshes[e.currentLod] ?? e.glassMeshes[1])
-    const glass = glassEntry ? (glassEntry.glassMeshes[glassEntry.currentLod] ?? glassEntry.glassMeshes[1]) : null
+    yield first.solidMeshes[first.currentLod] ?? first.solidMeshes[3]
+    const glassEntry = this.entries.find(e => e.glassMeshes[e.currentLod] ?? e.glassMeshes[3])
+    const glass = glassEntry ? (glassEntry.glassMeshes[glassEntry.currentLod] ?? glassEntry.glassMeshes[3]) : null
     if (glass) yield glass
     const mist = this.entries.find(e => e.mistMesh)?.mistMesh
     if (mist) yield mist
