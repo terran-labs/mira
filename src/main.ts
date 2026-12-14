@@ -239,18 +239,25 @@ async function main(): Promise<void> {
       }
     }
 
+    // Overlap GlassPost dynamic import/evaluation with createTerrain and createEnvironment (#151).
+    const glassPromise = driveGlassActive()
+      ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
+      : null
+
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
     environment = game.add(createEnvironment(game, terrain, active => shell.setVisualResuming(active)), 'Environment and sky')
     game.add({ dispose: stopMaterial }, 'Interface material preference')
     post = new PostChain(game, environment)
-    if (driveGlassActive()) {
+    if (glassPromise) {
+      await glassPromise
+    } else if (driveGlassActive()) {
       try {
         await loadGlass()
-        if (glass && !post.glassPrepared) post.attachGlass(glass)
       } catch (error) { console.warn('Glass shader unavailable, using CSS', error) }
     }
+    if (driveGlassActive() && glass && !post.glassPrepared) post.attachGlass(glass)
     // ?post=off (core/flashSwitches.ts): the scene straight to the canvas, no post chain.
     game.setPostChain(flashSwitches.post === 'off' ? null : post)
 
