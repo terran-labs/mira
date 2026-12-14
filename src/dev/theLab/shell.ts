@@ -37,6 +37,7 @@ async function mount() {
     section = category === 'FX' ? 'Effects' : category
   }
   if (!section && query.has('archetype')) section = 'Space Bases'
+  if (!section && query.has('atmosphere')) section = 'Atmosphere'
   if (!section && (query.has('planet') || query.has('volcano') || query.has('style'))) section = 'Planets'
   if (!section && (query.has('world') || query.has('variation') || query.has('state'))) section = 'Audio'
   section ??= 'In This Build'
@@ -65,6 +66,12 @@ async function mount() {
     const { mountPlanet } = await import('./planetWorkbench')
     if (signal.aborted) return
     await mountPlanet(panel, query, signal)
+  } else if (section === 'Atmosphere') {
+    const panel = document.querySelector<HTMLElement>('#atmosphere-panel')!
+    panel.hidden = false
+    const { mountAtmosphere } = await import('./atmosphereWorkbench')
+    if (signal.aborted) return
+    await mountAtmosphere(panel, query, signal)
   } else if (section === 'Space Bases') {
     const panel = document.querySelector<HTMLElement>('#space-bases-panel')!
     panel.hidden = false
