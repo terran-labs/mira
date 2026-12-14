@@ -574,7 +574,7 @@ export interface TerrainMaterial {
   setSummit(height: number): void
   setSea(level: number): void
   setSun(dir: THREE.Vector3, daylight: number): void
-  setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number): void
+  setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean): void
   setLake(x: number, z: number, radius: number, surface: number): void
   /** Register road splines and spawn/materialization pad centres for crisp close-up road/pad rendering. */
   setRoads(roads: readonly Road[], worldSize: number, spawns?: readonly { x: number; z: number }[]): void
@@ -958,6 +958,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const snowLine = uniform(1e6)
   const alpine = uniform(0)
   const granite = uniform(0).setGroup(renderGroup).onRenderUpdate(() => alpineGranite.value)
+  const valleyPilot = uniform(0)
   const snowColour = U(0xeef2f6)
   // setSun writes these once a frame for every terrain ring: one shared copy per pass, not one per ring.
   const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7)).setGroup(renderGroup)
@@ -2250,6 +2251,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const fracture = structure.y.mul(smoothstep(-0.44, 0.30, mid)).mul(invHermite(camDist, 980, 1 / 540))
           const face = cliff.mul(float(1).sub(curSnow)).mul(float(1).sub(paved)).mul(0.83)
           c.assign(mix(baseC, rock.mul(float(1).sub(fracture.mul(0.51))), face))
+          If(valleyPilot.greaterThan(0.5), () => {
+            const foothill = invHermite(p.xz.sub(vec2(177, 58)).length(), 90, 1 / 140)
+              .mul(invHermite(p.y, 35, 1 / 65))
+            const mica = smoothstep(-0.35, 0.55, grain).mul(0.13).add(0.09)
+            c.assign(mix(c, c.mul(float(1).add(mica)), foothill.mul(face)))
+          })
         })
         if (!isLeanMobile) {
           const open = meadow.toVar()
@@ -3172,7 +3179,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setSummit(height) {
       summit.value = Math.max(20, height)
     },
-    setLook(look, lavaSea, lavaLake, snowHeight) {
+    setLook(look, lavaSea, lavaLake, snowHeight, pilot = false) {
+      valleyPilot.value = pilot ? 1 : 0
       currentLook = look
       syncVolcanicAccent()
       syncMarsRealism()

@@ -33,6 +33,7 @@ import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
 import type { CavernPlacement } from './caves/cavernShape'
 import { cavernPass } from './caves/cavernLayout'
+import { alpineTurnoutPass } from './alpineTurnout'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
@@ -1036,7 +1037,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, roadsPass, lavaPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, forestPass]
+  return [shapePass, roadsPass, lavaPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, alpineTurnoutPass, forestPass]
 }
 
 /** Only for profiling: never feeds into heights. */

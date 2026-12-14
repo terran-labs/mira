@@ -123,4 +123,5 @@ export const DESCRIPTIONS: Record<string, string> = {
   'audio.omegaAirWhine': 'How strongly the Omega electric motor pitch and inverter harmonic resonance spool up when free-revving wheels in midair.',
   'world.seaCaves': 'Places explorable underwater sea-cave networks lined with procedural coral shelves and faceted crystal walls in open ocean depths.',
   'water.seaCaveGlow': 'Strength of the subtle mineral glow and reef rim shimmer inside underwater coral and crystal caves.',
+  'terrain.alpineValleyPilot': 'Opens the treeless Alpine foothill-to-summit valley, mica-lit granite faces, and raised bedrock lookout turnout on Alpine seed 373048.',
 }

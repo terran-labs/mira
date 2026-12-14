@@ -55,6 +55,8 @@ export interface CavernPlacement {
   centreZ: number
   clearRadius: number
   seed: number
+  /** Inward grade for the surveyed Alpine 373048 cliff spring outlet (#572), rising toward its headwater. */
+  outletPilot?: true
   /** The ground as it was before the carve, under and around the cavern. */
   ground: GroundPatch
   /** Archetype discriminator (`'cavern'` when omitted). */
@@ -162,7 +164,7 @@ export function floorAt(c: CavernPlacement, s: number): number {
     const grade = (c.exitY - c.y) / Math.max(1, c.length)
     return c.y + grade * along
   }
-  return c.y - 0.02 * along
+  return c.y + (c.outletPilot ? 0.025 : -0.02) * along
 }
 
 /** Tunnel half-width at `s`: flared a quarter wider at each open mouth. */
@@ -312,7 +314,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   }
 
   // The collar: a band of rock round the tunnel where it leaves the hill, the portal's brow (at both mouths for through-tunnels).
-  const bandEntry = 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
+  const bandEntry = c.outletPilot ? -4 : 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
   const bandExit = c.through && c.exitPortal !== undefined ? 2.2 - Math.abs(s - (c.exitPortal + 1.5)) * 0.75 : -4
   const band = bandEntry > bandExit ? bandEntry : bandExit
   const shell = 2.1 - Math.abs(tube)
@@ -376,7 +378,7 @@ export function rockFieldColumn(
   const nearPillar2 = hasSecondPillar && pr2b < 81
   const prB = nearPillar2 ? Math.sqrt(pr2b) : 0
 
-  const bandEntry = 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
+  const bandEntry = c.outletPilot ? -4 : 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
   const bandExit = c.through && c.exitPortal !== undefined ? 2.2 - Math.abs(s - (c.exitPortal + 1.5)) * 0.75 : -4
   const band = bandEntry > bandExit ? bandEntry : bandExit
   const floorLow = floor - 0.5

@@ -194,11 +194,12 @@ export class Caverns implements System {
     return out
   }
 
-  private buildLevelMeshes(volume: CavernVolume, voxel: 1 | 2, wx: number, wz: number, visible = true): CavernLevel {
+  private buildLevelMeshes(volume: CavernVolume, voxel: 1 | 2, wx: number, wz: number, visible = true, outletPilot = false): CavernLevel {
     // When terrain.clipmap is active, the clipmap owns its own TerrainMaterial instance;
     // reusing caveRock.material with skin=1 matches the terrain lip via look.groundColour
     // and avoids compiling a second 144 KB non-clipmap fragment_terrain shader on cold entry.
-    const useCaveRock = terrainClipmap.value > 0
+    // The carved Alpine outlet needs the same cliff bands and snow response as the exterior (#572).
+    const useCaveRock = terrainClipmap.value > 0 && !outletPilot
     const receiveShadow = resolvedQualityProfile() !== 'mobile'
     const ground = new THREE.Mesh(groundGeometry(volume, useCaveRock), useCaveRock ? this.caveRock.material : this.look.material)
     const rock = new THREE.Mesh(rockGeometry(volume), this.caveRock.material)
@@ -220,7 +221,7 @@ export class Caverns implements System {
   private ensureNear(entry: CavernEntry, wx: number, wz: number, markCurve = true): void {
     if (entry.near !== null) return
     const volume = buildCavernVolume(this.sampler.data, entry.placement, 1)
-    const near = this.buildLevelMeshes(volume, 1, wx, wz, !this.lazyNear)
+    const near = this.buildLevelMeshes(volume, 1, wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot))
     const sunShare = entry.far.ground.userData.caveSunShare
     if (sunShare !== undefined) {
       near.ground.userData.caveSunShare = sunShare
@@ -267,7 +268,7 @@ export class Caverns implements System {
     for (const c of data.caverns ?? []) {
       const farVol = buildCavernVolume(data, c, 2)
       stats.ms += farVol.ms
-      const far = this.buildLevelMeshes(farVol, 2, c.centreX, c.centreZ, true)
+      const far = this.buildLevelMeshes(farVol, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot))
       stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
       const top = far.ground.geometry.boundingBox!.max.y
       const lodD = LOD_DISTANCE + c.clearRadius

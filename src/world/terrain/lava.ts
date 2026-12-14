@@ -34,7 +34,8 @@ import {
   type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS, randomDirection, volcanoT,
 } from './generate'
 import { perlin, rng, smoothstep, subSeed } from './noise'
-import { KIND_VOLCANIC } from './settings'
+import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
+import { ALPINE_VALLEY_SEED } from './alpineValley'
 import { canyonOffset } from './massifCanyon'
 import { TURN_GENTLE, distanceToPolyline, normalize2, sq, steer, visitNearPolyline } from './raster'
 import { type Road, type RoadFord, rimRoadRadius } from './roads'
@@ -598,6 +599,43 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
         dirX: sx,
         dirZ: sz,
         overflow: true,
+        seaMouth: routed.outcome === 'sea',
+        tributary: routed.outcome === 'tributary',
+        endSurface: routed.endSurface,
+        lakeRadius: routed.lakeRadius,
+      })
+    }
+  }
+
+  // Surveyed Alpine 373048 cliff spring (#572): start at the surveyed granite lip and route
+  // downhill via Pillar 3 watershed so the carved cliff outlet and waterfall reach the sea.
+  if (
+    data.seed === ALPINE_VALLEY_SEED &&
+    data.settings.kind === KIND_ALPINE &&
+    data.settings.look === LOOK_ALPINE &&
+    data.settings.caves > 0 &&
+    data.size === 2048
+  ) {
+    const lipX = 228.59
+    const lipZ = -191.22
+    const dirX = 0.8737703665895385
+    const dirZ = 0.4863387157835405
+    const step1X = lipX + dirX * RIVER_STEP
+    const step1Z = lipZ + dirZ * RIVER_STEP
+    const dropX = lipX + dirX * RIVER_STEP * 2
+    const dropZ = lipZ + dirZ * RIVER_STEP * 2
+    const lipY = s.heightAt(lipX, lipZ) - CHANNEL_DEPTH + RIVER_LAVA_DEPTH
+    const routed = routeWatershed(ctx, dropX, dropZ, lipY, {
+      allowCalderaStart: true,
+      initDirX: dirX,
+      initDirZ: dirZ,
+      existingPools: bookedPools,
+    })
+    if (routed && routed.pts.length >= 6) {
+      registerPlan({
+        pts: [{ x: lipX, z: lipZ }, { x: step1X, z: step1Z }, ...routed.pts],
+        dirX,
+        dirZ,
         seaMouth: routed.outcome === 'sea',
         tributary: routed.outcome === 'tributary',
         endSurface: routed.endSurface,

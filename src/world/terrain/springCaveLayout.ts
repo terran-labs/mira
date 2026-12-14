@@ -20,6 +20,8 @@ import { distanceToPolyline, normalize2, visitNearPolyline } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
+import { planAlpineOutlet, routeAlpineOutlet } from './caves/alpineOutletPilot'
+import { carveCavern } from './caves/cavernLayout'
 
 export const worldSpringCaves = defineParam({
   id: 'world.springCaves',
@@ -272,6 +274,44 @@ export const springCavesPass: TerrainPass = {
       const mouthGround = s.heightAt(p0.x, p0.z)
       const frontLipGround = s.heightAt(p0.x + dirX * depthFront, p0.z + dirZ * depthFront)
       if (floorY - mouthGround > MAX_SPRING_CAVE_MOUTH_HANG || floorY - frontLipGround > MAX_SPRING_CAVE_FRONT_HANG) continue
+
+      // Surveyed Alpine 373048 carved cliff spring outlet (#572): planAlpineOutlet verifies its own
+      // cliff-face overburden and carves under the granite face while preserving the road roof above.
+      if (!data.caverns?.length) {
+        const outletCandidate: SpringCavePlacement = {
+          x: p0.x,
+          y: floorY,
+          z: p0.z,
+          surfaceY: p0.y,
+          frontSurfaceY: sampleSurfaceAlongRiver(r.points, depthFront),
+          dirX,
+          dirZ,
+          halfWidth,
+          archHeight,
+          depthBack: poolCenterBack + chamberRadius,
+          depthFront,
+          poolCenterBack,
+          poolX: p0.x - dirX * poolCenterBack,
+          poolZ: p0.z - dirZ * poolCenterBack,
+          chamberRadius,
+          chamberHeight,
+          poolRadius: Math.max(MIN_SPRING_CAVE_POOL_RADIUS, Math.min(chamberRadius * 0.52, 8.5)),
+          outletHalfWidth,
+          wallThick,
+          roofThick,
+          clearRadius: Math.max(chamberRadius + wallThick + 4, poolCenterBack + chamberRadius + 4),
+          hot,
+          seed: caveSeed,
+        }
+        const pilot = planAlpineOutlet(data, outletCandidate)
+        if (pilot) {
+          carveCavern(data, pilot)
+          routeAlpineOutlet(r, pilot, outletCandidate.poolRadius)
+          data.caverns = [pilot]
+          continue
+        }
+      }
+
       if (v2) {
         if (!hasSpringHeadwaterSupport(s, p0.x, p0.z, dirX, dirZ, p0.y, chamberRadius, chamberHeight, poolCenterBack, halfWidth)) {
           // On water worlds, step down cleanly to a Pillar 2 minimum vaulted cavern (chamberRadius >= 13.5)
@@ -367,7 +407,7 @@ export const springCavesPass: TerrainPass = {
 
       const frontSurfaceY = sampleSurfaceAlongRiver(r.points, depthFront)
       const clearRadius = Math.max(chamberRadius + wallThick + 4, Math.max(depthBack, depthFront) + 4)
-      caves.push({
+      const spring: SpringCavePlacement = {
         x: p0.x,
         y: floorY,
         z: p0.z,
@@ -391,8 +431,9 @@ export const springCavesPass: TerrainPass = {
         clearRadius,
         hot,
         seed: caveSeed,
-      })
-      cavesByRiver.set(r, caves[caves.length - 1])
+      }
+      caves.push(spring)
+      cavesByRiver.set(r, spring)
     }
 
     // Carve the continuous recessed tunnel floor and circular secret chamber floor into data.heights.
@@ -497,7 +538,7 @@ export const springCavesPass: TerrainPass = {
     }
 
     for (const river of data.lava.rivers) {
-      if (!river.overflow && river.points.length > 1) connectSpring(data, river, cavesByRiver.get(river))
+      if (!river.source && !river.overflow && river.points.length > 1) connectSpring(data, river, cavesByRiver.get(river))
     }
     data.caves = caves
   },

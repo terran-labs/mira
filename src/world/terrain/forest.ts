@@ -27,6 +27,7 @@ import { archPierPositions } from './archLayout'
 import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
+import { alpineValleyActive } from './alpineValley'
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
@@ -107,7 +108,7 @@ export const forestPass: TerrainPass = {
     const cover = data.settings.treeCover
     // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn trees or land flora.
     const look = Math.round(data.settings.look)
-    if (!(cover > 0) || look === 7 || look === 9) { data.trees = new Float32Array(0); return }
+    if (alpineValleyActive(data) || !(cover > 0) || look === 7 || look === 9) { data.trees = new Float32Array(0); return }
     const kind = data.settings.kind
     const occupancy = structuralOccupancy(data)
     const L = data.layout
