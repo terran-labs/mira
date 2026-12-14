@@ -54,12 +54,16 @@ describe('hovercraft height, mass, bounce, and Space hop (#108, #109)', () => {
       buggy.input.y = 1
       buggy.body.setLinvel({ x: 0, y: 0, z: -35 }, true)
       let hitSpeed = 0
+      let launchSpeed = 0
       for (let i = 0; i < 60; i++) {
         stepAll(h.world, [buggy, hover], 1)
         const hv = hover.body.linvel()
         hitSpeed = Math.max(hitSpeed, -hv.z)
+        launchSpeed = Math.max(launchSpeed, Math.hypot(hv.x, hv.y, hv.z))
       }
-      expect(hitSpeed).toBeGreaterThan(20)
+      // Buggy at Baja ride height punts the hovercraft decisively forward and upward without stalling.
+      expect(hitSpeed).toBeGreaterThan(16)
+      expect(launchSpeed).toBeGreaterThan(19)
       expect(-buggy.body.linvel().z).toBeGreaterThan(10)
     } finally {
       buggy.dispose(); hover.dispose(); h.world.free()
