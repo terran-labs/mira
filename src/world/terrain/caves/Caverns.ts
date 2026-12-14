@@ -42,17 +42,29 @@ import { freezeMatrix } from '../../staticMatrix'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
 const LOD_DISTANCE = 240
+/** Materialize near mesh + trimesh when any bot or remote vehicle is within clearRadius + this distance (m). */
+const MOVER_BUILD_MARGIN = 160
+/** Ticks between mover checks while the player is stationary and an unbuilt cavern remains. */
+const MOVER_POLL_TICKS = 15
 const _colPos = { x: 0, y: 0, z: 0 }
+
+interface CavernLevel {
+  ground: THREE.Mesh
+  rock: THREE.Mesh
+}
 
 interface CavernEntry {
   placement: CavernPlacement
-  /** Per level of detail: the hill's surface and the rock. */
-  levels: { ground: THREE.Mesh; rock: THREE.Mesh }[]
-  collider: RAPIER.Collider
+  /** Full-detail (1 m) level, built lazily on approach when `lazyNear` is true. */
+  near: CavernLevel | null
+  /** Far (2 m) level, always built at `rebuild()` so covered warmup warms both materials. */
+  far: CavernLevel
+  collider: RAPIER.Collider | null
   colX: number
   colZ: number
   top: number
   lodDSq: number
+  nearBuildDSq: number
   horizBase: number
   topAngleInvR: number
   /** The cave fill's sun share (#602): the sun it was last measured for, and the share drawn and aimed at. */
@@ -120,6 +132,7 @@ export class Caverns implements System {
     private readonly look: TerrainMaterial,
     /** The world's cave rock (rockMaterial.ts), shared with the spring caves. Not owned here. */
     private readonly caveRock: CaveRock,
+    private readonly lazyNear: boolean = Boolean(camera),
   ) {
     this.group.name = 'caverns'
     // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
@@ -134,72 +147,121 @@ export class Caverns implements System {
 
   private clear(): void {
     for (const entry of this.entries) {
-      for (const level of entry.levels) {
-        this.group.remove(level.ground, level.rock)
-        level.ground.geometry.dispose()
-        level.rock.geometry.dispose()
-        retire(level.ground, level.rock)
+      if (entry.near) {
+        this.group.remove(entry.near.ground, entry.near.rock)
+        entry.near.ground.geometry.dispose()
+        entry.near.rock.geometry.dispose()
+        retire(entry.near.ground, entry.near.rock)
       }
-      if (entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
+      this.group.remove(entry.far.ground, entry.far.rock)
+      entry.far.ground.geometry.dispose()
+      entry.far.rock.geometry.dispose()
+      retire(entry.far.ground, entry.far.rock)
+      if (entry.collider && entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
     }
     this.entries.length = 0
     this.placedInvR = NaN
+  }
+
+  private buildLevelMeshes(volume: CavernVolume, voxel: 1 | 2, wx: number, wz: number, visible = true): CavernLevel {
+    // When terrain.clipmap is active, the clipmap owns its own TerrainMaterial instance;
+    // reusing caveRock.material with skin=1 matches the terrain lip via look.groundColour
+    // and avoids compiling a second 144 KB non-clipmap fragment_terrain shader on cold entry.
+    const useCaveRock = terrainClipmap.value > 0
+    const ground = new THREE.Mesh(groundGeometry(volume, useCaveRock), useCaveRock ? this.caveRock.material : this.look.material)
+    const rock = new THREE.Mesh(rockGeometry(volume), this.caveRock.material)
+    for (const mesh of [ground, rock]) {
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      mesh.visible = visible
+      mesh.position.set(wx, 0, wz)
+      freezeMatrix(mesh)
+      this.group.add(mesh)
+    }
+    ground.name = `cavern-ground-${voxel}m`
+    rock.name = `cavern-rock-${voxel}m`
+    return { ground, rock }
+  }
+
+  private ensureNear(entry: CavernEntry, wx: number, wz: number, markCurve = true): void {
+    if (entry.near !== null) return
+    const volume = buildCavernVolume(this.sampler.data, entry.placement, 1)
+    const near = this.buildLevelMeshes(volume, 1, wx, wz, !this.lazyNear)
+    const sunShare = entry.far.ground.userData.caveSunShare
+    if (sunShare !== undefined) {
+      near.ground.userData.caveSunShare = sunShare
+      near.rock.userData.caveSunShare = sunShare
+    }
+    const mouthSky = entry.far.ground.userData.caveMouthSky
+    if (mouthSky !== undefined) {
+      near.ground.userData.caveMouthSky = mouthSky
+      near.rock.userData.caveMouthSky = mouthSky
+    }
+    entry.near = near
+    entry.top = near.ground.geometry.boundingBox!.max.y
+    entry.topAngleInvR = -1
+    const desc = RAPIER.ColliderDesc.trimesh(volume.collider.vertices, volume.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+      .setFriction(1)
+      .setTranslation(wx, 0, wz)
+    entry.collider = this.world.createCollider(desc)
+    entry.colX = wx
+    entry.colZ = wz
+    this.stats.near += (volume.ground.indices.length + volume.rock.indices.length) / 3
+    this.stats.collider += volume.collider.indices.length / 3
+    this.stats.ms += volume.ms
+    if (markCurve) markStaticCurveTree(this.group)
   }
 
   rebuild(): void {
     this.clear()
     const data = this.sampler.data
     const stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
+    this.stats = stats
     for (const c of data.caverns ?? []) {
-      const levels: CavernEntry['levels'] = []
-      let collider: RAPIER.Collider | null = null
-      let top = c.y
-      for (const voxel of [1, 2]) {
-        const volume = buildCavernVolume(data, c, voxel)
-        stats.ms += volume.ms
-        // When terrain.clipmap is active, the clipmap owns its own TerrainMaterial instance;
-        // reusing caveRock.material with skin=1 matches the terrain lip via look.groundColour
-        // and avoids compiling a second 144 KB non-clipmap fragment_terrain shader on cold entry.
-        const useCaveRock = terrainClipmap.value > 0
-        const ground = new THREE.Mesh(groundGeometry(volume, useCaveRock), useCaveRock ? this.caveRock.material : this.look.material)
-        const rock = new THREE.Mesh(rockGeometry(volume), this.caveRock.material)
-        for (const mesh of [ground, rock]) {
-          mesh.castShadow = true
-          mesh.receiveShadow = true
-          mesh.position.set(c.centreX, 0, c.centreZ)
-          freezeMatrix(mesh)
-          this.group.add(mesh)
-        }
-        ground.name = `cavern-ground-${voxel}m`
-        rock.name = `cavern-rock-${voxel}m`
-        levels.push({ ground, rock })
-        const triangles = (volume.ground.indices.length + volume.rock.indices.length) / 3
-        if (voxel === 1) {
-          stats.near += triangles
-          stats.collider += volume.collider.indices.length / 3
-          top = ground.geometry.boundingBox!.max.y
-          const desc = RAPIER.ColliderDesc.trimesh(volume.collider.vertices, volume.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
-            .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-            .setFriction(1)
-            .setTranslation(c.centreX, 0, c.centreZ)
-          collider = this.world.createCollider(desc)
-        } else stats.far += triangles
-      }
+      const farVol = buildCavernVolume(data, c, 2)
+      stats.ms += farVol.ms
+      const far = this.buildLevelMeshes(farVol, 2, c.centreX, c.centreZ, true)
+      stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
+      const top = far.ground.geometry.boundingBox!.max.y
       const lodD = LOD_DISTANCE + c.clearRadius
-      this.entries.push({ placement: c, levels, collider: collider!, colX: c.centreX, colZ: c.centreZ, top, lodDSq: lodD * lodD, horizBase: 0, topAngleInvR: -1, sun: { x: 0, y: -2, z: 0, target: 0, share: 0, measured: false }, mouthSky: [0, 0, 0] })
+      const nearBuildD = lodD + 40
+      const entry: CavernEntry = {
+        placement: c,
+        near: null,
+        far,
+        collider: null,
+        colX: c.centreX,
+        colZ: c.centreZ,
+        top,
+        lodDSq: lodD * lodD,
+        nearBuildDSq: nearBuildD * nearBuildD,
+        horizBase: 0,
+        topAngleInvR: -1,
+        sun: { x: 0, y: -2, z: 0, target: 0, share: 0, measured: false },
+        mouthSky: [0, 0, 0],
+      }
+      if (!this.lazyNear) {
+        this.ensureNear(entry, c.centreX, c.centreZ, false)
+      }
+      this.entries.push(entry)
       stats.count++
     }
-    this.stats = stats
     this.sunCursor = 0
     this.lastSyncX = NaN
     this.lastSyncZ = NaN
+    this.moverSyncTick = 0
+    this.lastMoverCount = 0
     markStaticCurveTree(this.group)
     this.place()
   }
 
   private lastSyncX = NaN
   private lastSyncZ = NaN
+  private moverSyncTick = 0
+  private lastMoverCount = 0
   private placedCamX = NaN
+  private placedCamY = NaN
   private placedCamZ = NaN
   private placedHsX = NaN
   private placedHsZ = NaN
@@ -207,13 +269,34 @@ export class Caverns implements System {
   private placedEyeMargin = NaN
   private placedSeaAngle = NaN
   private placedDrawDist = NaN
-  /** Shift each collider to the tile image nearest the player (`keepSeam()`). */
-  syncColliders(px: number, pz: number): void {
+  /** Shift each collider to the tile image nearest the player (`keepSeam()`), materializing lazy caverns for approaching players or movers. */
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     if (!this.entries.length) return
     const sdx = px - this.lastSyncX, sdz = pz - this.lastSyncZ
-    if (sdx * sdx + sdz * sdz < 36) return
-    this.lastSyncX = px
-    this.lastSyncZ = pz
+    const moved = !(sdx * sdx + sdz * sdz < 36)
+    const moverCount = movers?.length ?? 0
+    let hasUnbuilt = false
+    for (let i = 0; i < this.entries.length; i++) {
+      if (this.entries[i].near === null) { hasUnbuilt = true; break }
+    }
+    if (!moved) {
+      if (!hasUnbuilt || moverCount === 0) {
+        this.lastMoverCount = moverCount
+        return
+      }
+      if (moverCount === this.lastMoverCount) {
+        if (++this.moverSyncTick < MOVER_POLL_TICKS) return
+        this.moverSyncTick = 0
+      } else {
+        this.lastMoverCount = moverCount
+        this.moverSyncTick = 0
+      }
+    } else {
+      this.lastSyncX = px
+      this.lastSyncZ = pz
+      this.moverSyncTick = 0
+      this.lastMoverCount = moverCount
+    }
     const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     for (let i = 0; i < this.entries.length; i++) {
       const entry = this.entries[i]
@@ -221,10 +304,42 @@ export class Caverns implements System {
       const relX = c.centreX - px, relZ = c.centreZ - pz
       const wx = relX >= -half && relX < half ? c.centreX : c.centreX - size * Math.floor(relX * invSize + 0.5)
       const wz = relZ >= -half && relZ < half ? c.centreZ : c.centreZ - size * Math.floor(relZ * invSize + 0.5)
-      if (wx === entry.colX && wz === entry.colZ) continue
+      if (!entry.near) {
+        const dx = wx - px, dz = wz - pz
+        if (dx * dx + dz * dz <= entry.nearBuildDSq) {
+          this.ensureNear(entry, wx, wz)
+          this.placedCamX = NaN
+          continue
+        }
+        if (movers && moverCount > 0) {
+          const moverR = c.clearRadius + MOVER_BUILD_MARGIN
+          const moverRSq = moverR * moverR
+          let triggered = false
+          for (let j = 0; j < moverCount; j++) {
+            const body = movers[j]
+            if (!body.isValid()) continue
+            const t = body.translation()
+            const mRelX = c.centreX - t.x, mRelZ = c.centreZ - t.z
+            const mwx = mRelX >= -half && mRelX < half ? c.centreX : c.centreX - size * Math.floor(mRelX * invSize + 0.5)
+            const mwz = mRelZ >= -half && mRelZ < half ? c.centreZ : c.centreZ - size * Math.floor(mRelZ * invSize + 0.5)
+            const mdx = mwx - t.x, mdz = mwz - t.z
+            if (mdx * mdx + mdz * mdz <= moverRSq) {
+              this.ensureNear(entry, mwx, mwz)
+              this.placedCamX = NaN
+              triggered = true
+              break
+            }
+          }
+          if (triggered) continue
+        }
+        entry.colX = wx
+        entry.colZ = wz
+        continue
+      }
+      if (!moved || (wx === entry.colX && wz === entry.colZ)) continue
       entry.colX = wx
       entry.colZ = wz
-      if (entry.collider.isValid()) {
+      if (entry.collider && entry.collider.isValid()) {
         _colPos.x = wx; _colPos.z = wz
         entry.collider.setTranslation(_colPos)
       }
@@ -238,12 +353,12 @@ export class Caverns implements System {
     const hs = horizonState()
     const hsInvR = hs.invR
     if (
-      cam.x === this.placedCamX && cam.z === this.placedCamZ &&
+      cam.x === this.placedCamX && cam.y === this.placedCamY && cam.z === this.placedCamZ &&
       hs.x === this.placedHsX && hs.z === this.placedHsZ &&
       hsInvR === this.placedInvR && hs.eyeAngleMargin === this.placedEyeMargin &&
       hs.seaHorizonAngle === this.placedSeaAngle && this.drawDistance === this.placedDrawDist
     ) return
-    this.placedCamX = cam.x; this.placedCamZ = cam.z
+    this.placedCamX = cam.x; this.placedCamY = cam.y; this.placedCamZ = cam.z
     this.placedHsX = hs.x; this.placedHsZ = hs.z
     this.placedInvR = hsInvR; this.placedEyeMargin = hs.eyeAngleMargin
     this.placedSeaAngle = hs.seaHorizonAngle; this.placedDrawDist = this.drawDistance
@@ -278,34 +393,45 @@ export class Caverns implements System {
         const hdx = wx - hsX, hdz = wz - hsZ
         visible = hdx * hdx + hdz * hdz <= maxDist * maxDist
       }
-      const levels = entry.levels
       if (!visible) {
-        for (let i = 0; i < levels.length; i++) {
-          const level = levels[i]
-          if (level.ground.visible) level.ground.visible = false
-          if (level.rock.visible) level.rock.visible = false
+        if (entry.near) {
+          if (entry.near.ground.visible) entry.near.ground.visible = false
+          if (entry.near.rock.visible) entry.near.rock.visible = false
         }
+        if (entry.far.ground.visible) entry.far.ground.visible = false
+        if (entry.far.rock.visible) entry.far.rock.visible = false
         continue
       }
       const drawD = drawDist + c.clearRadius
-      const near = distSq <= entry.lodDSq
+      const useNear = distSq <= entry.lodDSq && entry.near !== null
       const rockInRange = distSq <= drawD * drawD
-      for (let i = 0; i < levels.length; i++) {
-        const level = levels[i]
-        const on = (i === 0) === near
-        if (on) {
+      if (entry.near) {
+        const level = entry.near
+        if (useNear) {
           if (level.ground.position.x !== wx || level.ground.position.z !== wz) { level.ground.position.set(wx, 0, wz); level.ground.updateMatrix() }
           if (level.rock.position.x !== wx || level.rock.position.z !== wz) { level.rock.position.set(wx, 0, wz); level.rock.updateMatrix() }
         }
-        if (level.ground.visible !== on) level.ground.visible = on
-        const rockOn = on && rockInRange
+        if (level.ground.visible !== useNear) level.ground.visible = useNear
+        const rockOn = useNear && rockInRange
         if (level.rock.visible !== rockOn) level.rock.visible = rockOn
       }
+      const farOn = !useNear
+      if (farOn) {
+        if (entry.far.ground.position.x !== wx || entry.far.ground.position.z !== wz) { entry.far.ground.position.set(wx, 0, wz); entry.far.ground.updateMatrix() }
+        if (entry.far.rock.position.x !== wx || entry.far.rock.position.z !== wz) { entry.far.rock.position.set(wx, 0, wz); entry.far.rock.updateMatrix() }
+      }
+      if (entry.far.ground.visible !== farOn) entry.far.ground.visible = farOn
+      const farRockOn = farOn && rockInRange
+      if (entry.far.rock.visible !== farRockOn) entry.far.rock.visible = farRockOn
     }
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    for (const entry of this.entries) for (const level of entry.levels) { yield level.ground; yield level.rock }
+    for (const entry of this.entries) {
+      if (entry.near) { yield entry.near.ground; yield entry.near.rock }
+      yield entry.far.ground
+      yield entry.far.rock
+    }
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -353,7 +479,9 @@ export class Caverns implements System {
     for (const entry of this.entries) {
       const sun = entry.sun
       sun.share += (sun.target - sun.share) * ease
-      for (const level of entry.levels) { level.ground.userData.caveSunShare = sun.share; level.rock.userData.caveSunShare = sun.share }
+      if (entry.near) { entry.near.ground.userData.caveSunShare = sun.share; entry.near.rock.userData.caveSunShare = sun.share }
+      entry.far.ground.userData.caveSunShare = sun.share
+      entry.far.rock.userData.caveSunShare = sun.share
     }
   }
 
@@ -367,7 +495,9 @@ export class Caverns implements System {
     for (const entry of this.entries) {
       const c = entry.placement
       const colour = horizonToward(-c.dirX, -c.dirZ, entry.mouthSky)
-      for (const level of entry.levels) { level.ground.userData.caveMouthSky = colour; level.rock.userData.caveMouthSky = colour }
+      if (entry.near) { entry.near.ground.userData.caveMouthSky = colour; entry.near.rock.userData.caveMouthSky = colour }
+      entry.far.ground.userData.caveMouthSky = colour
+      entry.far.rock.userData.caveMouthSky = colour
     }
   }
 

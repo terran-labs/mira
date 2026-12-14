@@ -503,7 +503,7 @@ export class ProceduralTerrain implements Terrain {
     this.sunken.syncColliders(px, pz)
     this.caves.syncColliders(px, pz)
     this.arches.syncColliders(px, pz)
-    this.caverns.syncColliders(px, pz)
+    this.caverns.syncColliders(px, pz, otherBodies)
     this.grottos.syncColliders(px, pz)
     this.marsRocks.syncColliders(px, pz, otherBodies)
     if (scenerySpringPhysics.value > 0) {
