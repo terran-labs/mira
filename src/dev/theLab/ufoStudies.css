@@ -51,7 +51,7 @@
 .ufo-mist-dials { display:grid; gap:8px }
 .bench input[type=range] { width:100% }
 
-.ufo-styles { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px }
+.ufo-styles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px }
 .ufo-style { margin:0; overflow:hidden; border-radius:12px; background:var(--lab-glass); color:#fbf8ef; aspect-ratio:auto }
 .ufo-style .ufo-tile { aspect-ratio:1.15 }
 .ufo-style figcaption { position:static; display:grid; gap:4px; padding:10px 12px 12px; border-radius:0; background:rgb(36 34 30 / .84); font-size:.76rem; line-height:1.4 }

@@ -310,7 +310,8 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   // --------------------------------------------------------------------------------------
   // Hull mist study.
   const MIST_CHOICES: { id: string; label: string; classId: CraftClassId; form: string; seed: number; style: CraftStyleId }[] = [
-    { id: 'seed', label: 'Seed shell', classId: 'monolith', form: 'seed', seed: 17, style: 'weathered-stone' },
+    { id: 'lantern', label: 'Lantern', classId: 'monolith', form: 'lantern', seed: 17, style: 'weathered-stone' },
+    { id: 'pair', label: 'Pair', classId: 'monolith', form: 'pair', seed: 17, style: 'weathered-stone' },
     { id: 'tide', label: 'Tide column', classId: 'monolith', form: 'tide-column', seed: 31, style: 'obsidian-mirror' },
     { id: 'leaf', label: 'Folded leaf', classId: 'monolith', form: 'folded-leaf', seed: 5, style: 'weathered-stone' },
     { id: 'saucer', label: 'Domed saucer', classId: 'saucer', form: 'domed', seed: 21, style: 'pearl-liquid-metal' },
@@ -319,7 +320,7 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   ]
   const mistSelect = $<HTMLSelectElement>('#ufo-mist-craft')
   for (const c of MIST_CHOICES) mistSelect.add(new Option(c.label, c.id))
-  mistSelect.value = MIST_CHOICES.some(c => c.id === query.get('u.mist')) ? query.get('u.mist')! : 'seed'
+  mistSelect.value = MIST_CHOICES.some(c => c.id === query.get('u.mist')) ? query.get('u.mist')! : 'lantern'
   const mistCanvas = $<HTMLCanvasElement>('#ufo-mist-canvas')
   const mistScene = views.makeScene()
   const mistCamera = new THREE.PerspectiveCamera(34, 1.6, 0.1, 1000)
@@ -561,7 +562,7 @@ function NOTES(): string {
   <li><b>Saucer</b>: five profiles: lenticular, domed, bell, flanged hub and temple.</li>
   <li><b>Lens</b>: a flattened lens with small bumps above and below, wrapped in its own aura.</li>
   <li><b>Pyramid</b>: tetrahedron, square pyramid, bipyramid or stepped; sometimes upside down; sometimes with lit edges.</li>
-  <li><b>Monolith shell</b>: our own family. Seed (point down, broad crown), sail (a thin crescent), tide column (a slowly twisting pillar) and folded leaf (two curved faces meeting in a lit seam).</li>
+  <li><b>Monolith shell</b>: our own family. Lantern (a long low body along the horizon, lit from inside through one slot), pair (two blades of unequal height leaning together with a thread of light between them), tide column (a slowly twisting pillar) and folded leaf (two curved faces meeting in a lit seam).</li>
   <li><b>Capsule</b>: a smooth pill or a tapered lozenge, deliberately featureless.</li>
   <li><b>Triangle</b>: a rounded triangle, a chevron or a boomerang, lifted into a smooth lens with lights at the corners.</li>
   <li><b>Cigar</b>: a tapered cigar, a blunt cylinder or a cylinder with lit bands.</li>

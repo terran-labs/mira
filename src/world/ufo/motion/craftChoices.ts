@@ -18,7 +18,7 @@ export const CRAFT_CHOICES = {
   pyramid: { classId: 'pyramid', form: 'square', scale: 60, style: 'weathered-stone', label: 'Pyramid (60 m)' },
   cigar: { classId: 'cigar', form: 'cigar', scale: 80, style: 'pearl-liquid-metal', label: 'Cigar (80 m)' },
   corona: { classId: 'corona', form: 'ring', scale: 300, style: 'obsidian-mirror', label: 'Corona ring (300 m)' },
-  monolith: { classId: 'monolith', form: 'seed', scale: 320, style: 'weathered-stone', label: 'Monolith shell (320 m)' },
+  monolith: { classId: 'monolith', form: 'lantern', scale: 320, style: 'weathered-stone', label: 'Monolith shell (320 m)' },
   cloudship: { classId: 'cloudship', form: 'cloudship', scale: 900, style: 'obsidian-mirror', label: 'Cloud ship (900 m)' },
 } as const satisfies Record<string, { classId: CraftClassId; form: string; scale: number; style: CraftStyleId; label: string }>
 
