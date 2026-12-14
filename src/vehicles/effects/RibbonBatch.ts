@@ -172,6 +172,7 @@ export class RibbonBatch {
     // (waterHalfWeight 'auto', set by attachWaterHalf), so the far half builds nothing of its own.
     const makeMaterial = () => {
       const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:additive?T.AdditiveBlending:T.NormalBlending})
+      m.name=mark?'vehicle-skid-marks':'vehicle-trails'
       if(mark){
         m.blendEquation=T.AddEquation;m.blendSrc=T.ZeroFactor;m.blendDst=T.OneMinusSrcColorFactor
         m.blendEquationAlpha=T.AddEquation;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor

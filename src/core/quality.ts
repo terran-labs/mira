@@ -1955,15 +1955,16 @@ export class QualityController implements QualitySource {
     this.capability = assessCapability({ memoryGB: nav.deviceMemory })
     const saved = loadSavedQuality([this.store, this.session])
     this.firstVisit = saved === null
-    const pending = storageRead(this.session, LOAD_KEY)
-    if (pending !== null) this.crashCap = Math.max(0, levelNumber(Number(pending)) - 1) as QualityLevel
-    const initial = beginLoad(this.session, saved?.level ?? defaultStartLevel(this.capability))
-    // A level in the address (?gfx=) is a choice made by hand for this page load. It pins the
-    // level like setLevel, and nothing is saved until the player changes a setting.
     const override = graphicsOverride(location.search)
     this.transient = override !== undefined
-    const level = override ?? initial
-    storageWrite(this.session, LOAD_KEY, String(level))
+    const pending = storageRead(this.session, LOAD_KEY)
+    // An explicit ?gfx=N override pins the requested level for this load and must not be clamped
+    // by a stale crashCap from an earlier session (#445).
+    if (pending !== null && !this.transient) this.crashCap = Math.max(0, levelNumber(Number(pending)) - 1) as QualityLevel
+    // A level in the address (?gfx=) is a choice made by hand for this page load. It pins the
+    // level like setLevel, and nothing is saved until the player changes a setting.
+    const level: QualityLevel = override !== undefined ? override : beginLoad(this.session, saved?.level ?? defaultStartLevel(this.capability))
+    if (!this.transient) storageWrite(this.session, LOAD_KEY, String(level))
     if (saved) { this.overrides = { ...saved.overrides }; this.write(autoQuality.def.id, saved.auto) }
     // The frame-rate cap and the highest automatic render scale are kept on the device, like the render resolution.
     const savedCap = Number(storageRead(this.store, FRAME_CAP_KEY)); if (Number.isFinite(savedCap) && savedCap >= 0 && storageRead(this.store, FRAME_CAP_KEY) !== null) this.write(frameCap.def.id, savedCap)
@@ -1980,6 +1981,8 @@ export class QualityController implements QualitySource {
     reportLoading('device', 0.05)
     this.probeDisplay()
     window.addEventListener('keydown', this.onKey)
+    window.addEventListener('pagehide', this.onPageLeave)
+    window.addEventListener('beforeunload', this.onPageLeave)
     document.addEventListener('visibilitychange', this.onVisibility)
     window.addEventListener('mira:gamemode', this.onGameMode)
     // The registry reports only the new value. Track preset and pin writes too,
@@ -2217,7 +2220,7 @@ export class QualityController implements QualitySource {
     const s = g.settings
     this.appliedLevel = level
     if (qualityLevel.value !== level) this.write(qualityLevel.def.id, level)
-    if (this.loading) storageWrite(this.session, LOAD_KEY, String(level))
+    if (this.loading && !this.transient) storageWrite(this.session, LOAD_KEY, String(level))
     this.writePreset(by, covered)
     if (s.terrainRadius !== undefined && s.terrainRadius !== terrainLodRadius.value) this.write(terrainLodRadius.def.id, s.terrainRadius)
     if (s.taauScale !== undefined && Math.abs(s.taauScale - Number(params.get('post.taauScale')?.value ?? s.taauScale)) > 1e-4) this.write('post.taauScale', s.taauScale)
@@ -2274,8 +2277,13 @@ export class QualityController implements QualitySource {
     for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
   }
   /** Guard first-entry shader compilation with the same crash marker used during startup. */
-  beginEntryLoad() { storageWrite(this.session, LOAD_KEY, String(this.governor.level)) }
+  beginEntryLoad() { if (!this.transient) storageWrite(this.session, LOAD_KEY, String(this.governor.level)) }
   finishEntryLoad() { finishLoad(this.session) }
+  private readonly onPageLeave = () => {
+    // Normal reloads, tab closes, and Android WebView app switches fire pagehide/beforeunload,
+    // whereas real GPU/OOM renderer crashes terminate without firing either (#445).
+    finishLoad(this.session)
+  }
   /**
    * Once per rendered frame. `judge` is false while a lobby or menu is on screen: those
    * frames are spent on the lobby's own drawing, so they must not step the game's quality
@@ -2338,9 +2346,8 @@ export class QualityController implements QualitySource {
   dispose() {
     this.disposed=true;this.unsubscribe?.();this.unsubscribeThermal?.();this.performanceListeners.clear();this.qualityListeners.clear();this.environment=null
     if (this.thermalHeadroomTimer !== null) { clearInterval(this.thermalHeadroomTimer); this.thermalHeadroomTimer = null }
-    if(typeof window!=='undefined')window.removeEventListener('keydown',this.onKey)
+    if(typeof window!=='undefined'){window.removeEventListener('keydown',this.onKey);window.removeEventListener('pagehide',this.onPageLeave);window.removeEventListener('beforeunload',this.onPageLeave);window.removeEventListener('mira:gamemode',this.onGameMode)}
     if(typeof document!=='undefined')document.removeEventListener('visibilitychange',this.onVisibility)
-    if(typeof window!=='undefined')window.removeEventListener('mira:gamemode',this.onGameMode)
     if(this.displayFrame!==null&&typeof cancelAnimationFrame!=='undefined')cancelAnimationFrame(this.displayFrame)
     this.hud?.remove()
   }
