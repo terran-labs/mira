@@ -43,12 +43,12 @@ const group = 'Weather'
 /** Extinction per metre at sea level. 0.001 hides about two thirds of a hill 1 km away at the shore. */
 export const hazeDensity = defineParam({
   id: 'weather.hazeDensity', label: 'Haze at sea level', group, scope: w,
-  default: 0.0024, min: 0, max: 0.006, step: 0.00001,
+  default: 0.00075, min: 0, max: 0.006, step: 0.00001,
 })
 /** Metres over which the haze thins to a third. Low for valley mist, high for a dust storm. */
 export const hazeHeight = defineParam({
   id: 'weather.hazeHeight', label: 'Haze height (m)', group, scope: w,
-  default: 40, min: 5, max: 400, step: 1,
+  default: 80, min: 5, max: 400, step: 1,
 })
 /** Haze colour as a hue shift of the sky's own fog colour, so night stays dark. */
 export const hazeTintR = defineParam({ id: 'weather.hazeTintR', label: 'Haze tint red', group, scope: w, default: 0.72, min: 0, max: 1, step: 0.01 })
@@ -181,6 +181,10 @@ export interface FogSun {
   litFn?: () => N
   /** The sky's light on an upward face (Environment's hemisphere light colour), for lit mist. */
   sky?: () => THREE.Color
+  /** Real solar elevation sin(elev) in [-1, 1], distinct from night starlight key direction (#683). */
+  sunElevation?: () => number
+  /** True ambient night-sky/haze horizon radiance (fogState.side), free of terrain albedo fill (#683). */
+  nightAmbient?: () => THREE.Vector3
   /**
    * This surface's share of the camera's sky light (terminatorNodes.fogScaleAt), for the air's own
    * light (weather.aerialScattering). Passed in: this module is in the planet map worker's bundle,
@@ -297,49 +301,80 @@ fn bankProfileF16(lo : f32, hi : f32, topV : f32, invSoft : f32) -> f32 {
 
 const bankDepthF16 = wgslFn(`
 fn bankDepthF16(
-  camY : f32, y : f32, sea : f32, rayL : f32,
+  camY : f32, endY : f32, surfaceY : f32, sea : f32, rayL : f32,
   weights : vec2<f32>, bridgeWeight : f32,
   atCam : vec3<f32>, bridgeAtCam : f32,
   atPixel : vec4<f32>, hasMid : f32, mid : vec4<f32>,
   invValleySoft : f32, invCoastSoft : f32, invBridgeReach : f32,
   bankHeight : f32, invSummitSpan : f32, unifiedOn : f32, isOpen : f32
 ) -> f32 {
-  let lo = min(camY, y);
-  let hi = max(camY, y);
   let hasCoast = weights.x > 0.0001;
   let hasValley = weights.y > 0.0001;
   let hasBridge = bridgeWeight > 0.000001;
-  var coastSum : f16 = 0.0h;
-  if (hasCoast) { coastSum = f16(atCam.x + atPixel.x); }
-  var valleySum : f32 = 0.0;
-  if (hasValley) {
-    if (atCam.y > 0.0) { valleySum += atCam.y * bankProfileF16(lo, hi, sea + atCam.z, invValleySoft); }
-    if (atPixel.y > 0.0) { valleySum += atPixel.y * bankProfileF16(lo, hi, sea + atPixel.z, invValleySoft); }
-  }
-  var bridgeSum : f32 = 0.0;
-  if (hasBridge) {
-    if (bridgeAtCam > 0.0) { bridgeSum += bridgeAtCam * bankProfileF16(lo, hi, sea + atCam.z, invBridgeReach); }
-    if (atPixel.w > 0.0) { bridgeSum += atPixel.w * bankProfileF16(lo, hi, sea + atPixel.z, invBridgeReach); }
-  }
-  var invParts : f32 = 0.5;
-  if (hasMid > 0.5) {
-    if (hasCoast) { coastSum += f16(mid.x * 4.0); }
-    if (hasValley && mid.y > 0.0) { valleySum += mid.y * bankProfileF16(lo, hi, sea + mid.z, invValleySoft) * 4.0; }
-    if (hasBridge && mid.w > 0.0) { bridgeSum += mid.w * bankProfileF16(lo, hi, sea + mid.z, invBridgeReach) * 4.0; }
-    invParts = 0.16666667;
-  }
   var coast : f32 = 0.0;
-  if (hasCoast && coastSum > 0.0h) {
-    coast = f32(coastSum) * invParts * weights.x * bankProfileF16(lo, hi, sea, invCoastSoft);
+  var valley : f32 = 0.0;
+  var bridge : f32 = 0.0;
+  if (hasMid > 0.5) {
+    let yMid = (camY + endY) * 0.5;
+    let lo1 = min(camY, yMid);
+    let hi1 = max(camY, yMid);
+    let lo2 = min(yMid, endY);
+    let hi2 = max(yMid, endY);
+    if (hasCoast) {
+      let c1 = f16(atCam.x + mid.x);
+      let c2 = f16(mid.x + atPixel.x);
+      if (c1 > 0.0h) { coast += f32(c1) * bankProfileF16(lo1, hi1, sea, invCoastSoft); }
+      if (c2 > 0.0h) { coast += f32(c2) * bankProfileF16(lo2, hi2, sea, invCoastSoft); }
+      coast *= 0.25 * weights.x;
+    }
+    if (hasValley) {
+      var vSum : f32 = 0.0;
+      if (atCam.y > 0.0) { vSum += atCam.y * bankProfileF16(lo1, hi1, sea + atCam.z, invValleySoft); }
+      if (mid.y > 0.0) {
+        let midTop = sea + mid.z;
+        vSum += mid.y * (bankProfileF16(lo1, hi1, midTop, invValleySoft) + bankProfileF16(lo2, hi2, midTop, invValleySoft));
+      }
+      if (atPixel.y > 0.0) { vSum += atPixel.y * bankProfileF16(lo2, hi2, sea + atPixel.z, invValleySoft); }
+      valley = vSum * 0.25 * weights.y;
+    }
+    if (hasBridge) {
+      var bSum : f32 = 0.0;
+      if (bridgeAtCam > 0.0) { bSum += bridgeAtCam * bankProfileF16(lo1, hi1, sea + atCam.z, invBridgeReach); }
+      if (mid.w > 0.0) {
+        let midTop = sea + mid.z;
+        bSum += mid.w * (bankProfileF16(lo1, hi1, midTop, invBridgeReach) + bankProfileF16(lo2, hi2, midTop, invBridgeReach));
+      }
+      if (atPixel.w > 0.0) { bSum += atPixel.w * bankProfileF16(lo2, hi2, sea + atPixel.z, invBridgeReach); }
+      bridge = bSum * 0.25 * bridgeWeight;
+    }
+  } else {
+    let lo = min(camY, endY);
+    let hi = max(camY, endY);
+    if (hasCoast) {
+      let cSum = f16(atCam.x + atPixel.x);
+      if (cSum > 0.0h) { coast = f32(cSum) * 0.5 * weights.x * bankProfileF16(lo, hi, sea, invCoastSoft); }
+    }
+    if (hasValley) {
+      var vSum : f32 = 0.0;
+      if (atCam.y > 0.0) { vSum += atCam.y * bankProfileF16(lo, hi, sea + atCam.z, invValleySoft); }
+      if (atPixel.y > 0.0) { vSum += atPixel.y * bankProfileF16(lo, hi, sea + atPixel.z, invValleySoft); }
+      valley = vSum * 0.5 * weights.y;
+    }
+    if (hasBridge) {
+      var bSum : f32 = 0.0;
+      if (bridgeAtCam > 0.0) { bSum += bridgeAtCam * bankProfileF16(lo, hi, sea + atCam.z, invBridgeReach); }
+      if (atPixel.w > 0.0) { bSum += atPixel.w * bankProfileF16(lo, hi, sea + atPixel.z, invBridgeReach); }
+      bridge = bSum * 0.5 * bridgeWeight;
+    }
   }
-  let total = coast + valleySum * invParts * weights.y + bridgeSum * invParts * bridgeWeight;
+  let total = coast + valley + bridge;
   // Skip empty air. A density epsilon here becomes visible when multiplied by a long ray.
   if (total <= 0.0) { return 0.0; }
   let raw = min(rayL * total, ${FOG_BANK_TAU_MAX.toFixed(1)});
   if (isOpen > 0.5 || unifiedOn > 0.5) { return raw; }
   let bankTop = sea + max(bankHeight, max(atPixel.z, atCam.z));
-  if (y <= bankTop) { return raw; }
-  return raw * (1.0 - smoothstep(0.0, 1.0, (y - bankTop) * invSummitSpan));
+  if (surfaceY <= bankTop) { return raw; }
+  return raw * (1.0 - smoothstep(0.0, 1.0, (surfaceY - bankTop) * invSummitSpan));
 }
 `, [bankProfileF16 as N])
 
@@ -525,6 +560,57 @@ const invFogLen = inverseSqrt(fogLenSq).toVar() as N
 export const fogLength = fogLenSq.mul(invFogLen).toVar() as N
 export const fogDir = (fogRay as N).mul(invFogLen).toVar() as N
 
+/**
+ * Lit fog-bank mist colour on the CPU (#683): by day and at sunrise, fog banks scatter sky + sun
+ * light directly; once the real sun drops below the horizon, bank radiance eases smoothly into
+ * true ambient night-sky/haze radiance (`nightSide`) instead of ingesting the fixed-angle starlight
+ * key or terrain `starlightAlbedoScale` compensation.
+ */
+export function computeBankLitColor(
+  skyC: { r: number; g: number; b: number },
+  sunC: { r: number; g: number; b: number },
+  sunY: number,
+  scatter: { x: number; y: number; z: number },
+  nightSide?: { x: number; y: number; z: number } | null,
+  out = new THREE.Vector3(),
+): THREE.Vector3 {
+  const dT = Math.max(0, Math.min(1, (sunY + 0.05) / 0.11))
+  const dayW = dT * dT * (3 - 2 * dT)
+  let dr = 0, dg = 0, db = 0
+  if (dayW > 0) {
+    const t = Math.max(0, Math.min(1, sunY * (1 / 0.18)))
+    const onTop = Math.max(sunY, 0) + t * t * (3 - 2 * t) * FOG_BANK_SUN_FLOOR
+    const lr = (skyC.r + sunC.r * onTop) * FOG_BANK_ALBEDO
+    const lg = (skyC.g + sunC.g * onTop) * FOG_BANK_ALBEDO
+    const lb = (skyC.b + sunC.b * onTop) * FOG_BANK_ALBEDO
+    const lum = lr * 0.2126 + lg * 0.7152 + lb * 0.0722
+    dr = lum + (lr - lum) * FOG_BANK_LIT_SATURATION + scatter.x
+    dg = lum + (lg - lum) * FOG_BANK_LIT_SATURATION + scatter.y
+    db = lum + (lb - lum) * FOG_BANK_LIT_SATURATION + scatter.z
+  }
+  if (dayW >= 1) return out.set(dr, dg, db)
+  let nr: number, ng: number, nb: number
+  if (nightSide) {
+    const nLum = nightSide.x * 0.2126 + nightSide.y * 0.7152 + nightSide.z * 0.0722
+    nr = nLum + (nightSide.x - nLum) * FOG_BANK_LIT_SATURATION
+    ng = nLum + (nightSide.y - nLum) * FOG_BANK_LIT_SATURATION
+    nb = nLum + (nightSide.z - nLum) * FOG_BANK_LIT_SATURATION
+  } else {
+    const lr = skyC.r * FOG_BANK_ALBEDO
+    const lg = skyC.g * FOG_BANK_ALBEDO
+    const lb = skyC.b * FOG_BANK_ALBEDO
+    const lum = lr * 0.2126 + lg * 0.7152 + lb * 0.0722
+    nr = lum + (lr - lum) * FOG_BANK_LIT_SATURATION + scatter.x
+    ng = lum + (lg - lum) * FOG_BANK_LIT_SATURATION + scatter.y
+    nb = lum + (lb - lum) * FOG_BANK_LIT_SATURATION + scatter.z
+  }
+  return out.set(
+    nr + (dr - nr) * dayW,
+    ng + (dg - ng) * dayW,
+    nb + (db - nb) * dayW,
+  )
+}
+
 export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: FogBanksInput): FogLayers {
   const state = hazeNow()
   // Pre-normalize tint by its Rec. 709 luminance once per frame on CPU so every fragment skips
@@ -557,6 +643,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   const tintAmountU = live(tintAmount, () => (tintAmount = hazeTintAmount.value))
 
   let lastValleyFalloff = NaN, cachedInvValleyFalloff = 1
+  const valleySoftU = live(Math.max(fogValleyFalloff.value, 1e-4), () => Math.max(fogValleyFalloff.value, 1e-4))
   const invValleyFalloff = live(1 / Math.max(fogValleyFalloff.value, 1e-4), () => {
     const v = fogValleyFalloff.value
     if (v !== lastValleyFalloff) { lastValleyFalloff = v; cachedInvValleyFalloff = 1 / Math.max(v, 1e-4) }
@@ -614,19 +701,50 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       const hereBridge: N = banks.bridgeAtCamera ?? float(0)
       If(banks.detail.greaterThan(0.5).and(banks.weights.x.add(banks.weights.y).add(bridgeWeight).greaterThan(0)), () => {
         const mapAtXZ = (xz: N): N => banks.map.sample(xz.mul(banks.invSize).add(0.5)).level(float(0)) as N
+        const hasCoast = banks.weights.x.greaterThan(0.0001).toVar()
+        const hasValley = banks.weights.y.greaterThan(0.0001).toVar()
+        const hasBridge = bridgeWeight.greaterThan(0.000001).toVar()
+        const camXZ = vec2(cam.x, cam.z)
+        // Bound rising surface rays to the active fog-bank ceiling so distant dry summits never
+        // sample outside the foreground bank and invert near-vs-far optical depth (#683).
+        // Sample the surface first so perched upland valleys (`atPixel.g > 0`) raise the active
+        // ceiling to their own top and skip any extra map lookup; only dry summits above the
+        // ceiling (`tActive < 0.999`) resample at the ceiling-exit point `pEndXZ`.
         const atPixel = (open ? vec4(banks.atCamera, hereBridge) : mapAtXZ(pXZ)).toVar()
+        let activeL: N = rayL
+        let endY: N = y
+        let pEndXZ: N = pXZ
+        if (!open) {
+          const camValleyTop = select(banks.atCamera.y.greaterThan(0).or(hereBridge.greaterThan(0)), banks.atCamera.z, float(0))
+          const surfValleyTop = select(atPixel.g.greaterThan(0).or(atPixel.a.greaterThan(0)), atPixel.b, float(0))
+          const valleyTopRef = max(camValleyTop, surfValleyTop)
+          const coastCeil = select(hasCoast, sea.add(banks.height.mul(3)), float(-1e9))
+          const valleyCeil = select(hasValley, sea.add(valleyTopRef).add(valleySoftU.mul(3)), float(-1e9))
+          const bridgeCeil = select(hasBridge, sea.add(valleyTopRef).add(float(3).div(max(invReach, float(1e-4)))), float(-1e9))
+          const rawCeil = max(max(coastCeil, valleyCeil), bridgeCeil)
+          const ceilSoft = max(select(hasCoast, banks.height, float(0)), max(select(hasValley, valleySoftU, float(0)), float(1)))
+          const activeCeil = max(rawCeil, cam.y.add(ceilSoft))
+          const dyRay = y.sub(cam.y).toVar() as N
+          const tActive = select(dyRay.greaterThan(1e-4), clamp(activeCeil.sub(cam.y).div(max(dyRay, float(1e-4))), float(0), float(1)), float(1)).toVar() as N
+          activeL = rayL.mul(tActive).toVar() as N
+          endY = cam.y.add(dyRay.mul(tActive)).toVar() as N
+          pEndXZ = mix(camXZ, pXZ, tActive).toVar() as N
+          If(tActive.lessThan(0.999), () => {
+            atPixel.assign(mapAtXZ(pEndXZ))
+          })
+        }
         if (useShaderF16(builder)) {
           enableF16(builder)
           const hasMid = float(0).toVar() as N
           const midVal = vec4(0, 0, 0, 0).toVar() as N
           if (!open) {
-            If(banks.detail.greaterThan(1.5).and(rayL.greaterThan(28)), () => {
+            If(banks.detail.greaterThan(1.5).and(activeL.greaterThan(28)), () => {
               hasMid.assign(1)
-              midVal.assign(mapAtXZ(vec2(cam.x, cam.z).add(pXZ).mul(0.5)))
+              midVal.assign(mapAtXZ(camXZ.add(pEndXZ).mul(0.5)))
             })
           }
           out.assign(bankDepthF16({
-            camY: cam.y, y, sea, rayL,
+            camY: cam.y, endY, surfaceY: y, sea, rayL: activeL,
             weights: banks.weights, bridgeWeight,
             atCam: banks.atCamera, bridgeAtCam: hereBridge,
             atPixel, hasMid, mid: midVal,
@@ -635,56 +753,97 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           }))
           return
         }
-        const lo = min(cam.y, y).toVar() as N, hi = max(cam.y, y).toVar() as N
         const invValleySoft = invValleyFalloff as N
-        const profile = (top: N, invSoft: N): N => callBankProfile(lo, hi, top, invSoft) as N
-        const hasCoast = banks.weights.x.greaterThan(0).toVar()
-        const hasValley = banks.weights.y.greaterThan(0).toVar()
-        const coastSum = float(0).toVar() as N
-        If(hasCoast, () => {
-          coastSum.assign(banks.atCamera.x.add(atPixel.r))
-        })
-        const valleySum = float(0).toVar() as N
-        If(hasValley, () => {
-          If(banks.atCamera.y.greaterThan(0), () => {
-            valleySum.addAssign(banks.atCamera.y.mul(profile(sea.add(banks.atCamera.z), invValleySoft)))
-          })
-          If(atPixel.g.greaterThan(0), () => {
-            valleySum.addAssign(atPixel.g.mul(profile(sea.add(atPixel.b), invValleySoft)))
-          })
-        })
-        const hasBridge = bridgeWeight.greaterThan(0.000001).toVar()
-        const bridgeSum = float(0).toVar() as N
-        If(hasBridge, () => {
-          If(hereBridge.greaterThan(0), () => { bridgeSum.addAssign(hereBridge.mul(profile(sea.add(banks.atCamera.z), invReach))) })
-          If(atPixel.a.greaterThan(0), () => { bridgeSum.addAssign(atPixel.a.mul(profile(sea.add(atPixel.b), invReach))) })
-        })
-        const invParts = float(0.5).toVar() as N
-        if (!open) If(banks.detail.greaterThan(1.5).and(rayL.greaterThan(28)), () => {
-          const mid = mapAtXZ(vec2(cam.x, cam.z).add(pXZ).mul(0.5)).toVar()
-          If(hasCoast, () => { coastSum.addAssign(mid.r.mul(4)) })
-          If(hasValley.and(mid.g.greaterThan(0)), () => {
-            valleySum.addAssign(mid.g.mul(profile(sea.add(mid.b), invValleySoft)).mul(4))
-          })
-          If(hasBridge.and(mid.a.greaterThan(0)), () => { bridgeSum.addAssign(mid.a.mul(profile(sea.add(mid.b), invReach)).mul(4)) })
-          invParts.assign(1 / 6)
-        })
         const coast = float(0).toVar() as N
-        If(hasCoast.and(coastSum.greaterThan(0)), () => {
-          coast.assign(coastSum.mul(invParts).mul(banks.weights.x).mul(profile(sea, invCoastSoft)))
-        })
-        const valley = valleySum.mul(invParts).mul(banks.weights.y)
-        const total = coast.add(valley).add(bridgeSum.mul(invParts).mul(bridgeWeight)).toVar() as N
+        const valley = float(0).toVar() as N
+        const bridge = float(0).toVar() as N
+        const evalTwoEnd = () => {
+          const lo = min(cam.y, endY).toVar() as N, hi = max(cam.y, endY).toVar() as N
+          If(hasCoast, () => {
+            const cSum = banks.atCamera.x.add(atPixel.r).toVar() as N
+            If(cSum.greaterThan(0), () => {
+              coast.assign(cSum.mul(0.5).mul(banks.weights.x).mul(callBankProfile(lo, hi, sea, invCoastSoft)))
+            })
+          })
+          If(hasValley, () => {
+            const vSum = float(0).toVar() as N
+            If(banks.atCamera.y.greaterThan(0), () => {
+              vSum.addAssign(banks.atCamera.y.mul(callBankProfile(lo, hi, sea.add(banks.atCamera.z), invValleySoft)))
+            })
+            If(atPixel.g.greaterThan(0), () => {
+              vSum.addAssign(atPixel.g.mul(callBankProfile(lo, hi, sea.add(atPixel.b), invValleySoft)))
+            })
+            valley.assign(vSum.mul(0.5).mul(banks.weights.y))
+          })
+          If(hasBridge, () => {
+            const bSum = float(0).toVar() as N
+            If(hereBridge.greaterThan(0), () => {
+              bSum.addAssign(hereBridge.mul(callBankProfile(lo, hi, sea.add(banks.atCamera.z), invReach)))
+            })
+            If(atPixel.a.greaterThan(0), () => {
+              bSum.addAssign(atPixel.a.mul(callBankProfile(lo, hi, sea.add(atPixel.b), invReach)))
+            })
+            bridge.assign(bSum.mul(0.5).mul(bridgeWeight))
+          })
+        }
+        // Compile-time JS guard keeps open sky-bank shaders (PostChain) free of any dead mapAtXZ fetch.
+        if (open) {
+          evalTwoEnd()
+        } else {
+          If(banks.detail.greaterThan(1.5).and(activeL.greaterThan(28)), () => {
+            const mid = mapAtXZ(camXZ.add(pEndXZ).mul(0.5)).toVar()
+            const yMid = cam.y.add(endY).mul(0.5).toVar() as N
+            const lo1 = min(cam.y, yMid).toVar() as N, hi1 = max(cam.y, yMid).toVar() as N
+            const lo2 = min(yMid, endY).toVar() as N, hi2 = max(yMid, endY).toVar() as N
+            If(hasCoast, () => {
+              const c1 = banks.atCamera.x.add(mid.r).toVar() as N
+              const c2 = mid.r.add(atPixel.r).toVar() as N
+              const cSum = float(0).toVar() as N
+              If(c1.greaterThan(0), () => { cSum.addAssign(c1.mul(callBankProfile(lo1, hi1, sea, invCoastSoft))) })
+              If(c2.greaterThan(0), () => { cSum.addAssign(c2.mul(callBankProfile(lo2, hi2, sea, invCoastSoft))) })
+              coast.assign(cSum.mul(0.25).mul(banks.weights.x))
+            })
+            If(hasValley, () => {
+              const vSum = float(0).toVar() as N
+              If(banks.atCamera.y.greaterThan(0), () => {
+                vSum.addAssign(banks.atCamera.y.mul(callBankProfile(lo1, hi1, sea.add(banks.atCamera.z), invValleySoft)))
+              })
+              If(mid.g.greaterThan(0), () => {
+                const midTop = sea.add(mid.b).toVar() as N
+                vSum.addAssign(mid.g.mul(callBankProfile(lo1, hi1, midTop, invValleySoft).add(callBankProfile(lo2, hi2, midTop, invValleySoft))))
+              })
+              If(atPixel.g.greaterThan(0), () => {
+                vSum.addAssign(atPixel.g.mul(callBankProfile(lo2, hi2, sea.add(atPixel.b), invValleySoft)))
+              })
+              valley.assign(vSum.mul(0.25).mul(banks.weights.y))
+            })
+            If(hasBridge, () => {
+              const bSum = float(0).toVar() as N
+              If(hereBridge.greaterThan(0), () => {
+                bSum.addAssign(hereBridge.mul(callBankProfile(lo1, hi1, sea.add(banks.atCamera.z), invReach)))
+              })
+              If(mid.a.greaterThan(0), () => {
+                const midTop = sea.add(mid.b).toVar() as N
+                bSum.addAssign(mid.a.mul(callBankProfile(lo1, hi1, midTop, invReach).add(callBankProfile(lo2, hi2, midTop, invReach))))
+              })
+              If(atPixel.a.greaterThan(0), () => {
+                bSum.addAssign(atPixel.a.mul(callBankProfile(lo2, hi2, sea.add(atPixel.b), invReach)))
+              })
+              bridge.assign(bSum.mul(0.25).mul(bridgeWeight))
+            })
+          }).Else(evalTwoEnd)
+        }
+        const total = coast.add(valley).add(bridge).toVar() as N
         If(total.greaterThan(0), () => {
           if (open) {
-            out.assign(min(rayL.mul(total), float(FOG_BANK_TAU_MAX)))
+            out.assign(min(activeL.mul(total), float(FOG_BANK_TAU_MAX)))
           } else {
             const bankTop = sea.add(max(banks.height, max(atPixel.b, banks.atCamera.z))).toVar()
             If(y.lessThanEqual(bankTop).or(unifiedFogOn.greaterThan(0.5)), () => {
-              out.assign(min(rayL.mul(total), float(FOG_BANK_TAU_MAX)))
+              out.assign(min(activeL.mul(total), float(FOG_BANK_TAU_MAX)))
             }).Else(() => {
               const keep = float(1).sub(smoothstep(0, 1, y.sub(bankTop).mul(invSummitSpan)))
-              out.assign(min(rayL.mul(total), float(FOG_BANK_TAU_MAX)).mul(keep))
+              out.assign(min(activeL.mul(total), float(FOG_BANK_TAU_MAX)).mul(keep))
             })
           }
         })
@@ -787,20 +946,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       const rid = frame?.renderId
       if (rid !== undefined && rid === lastBankRenderId) return bankLitValue
       if (rid !== undefined) lastBankRenderId = rid
-      const skyC = sun.sky!()
-      const sunD = sun.direction()
-      const sunC = sun.color()
-      const t = Math.max(0, Math.min(1, sunD.y * (1 / 0.18)))
-      const onTop = Math.max(sunD.y, 0) + t * t * (3 - 2 * t) * FOG_BANK_SUN_FLOOR
-      const lr = (skyC.r + sunC.r * onTop) * FOG_BANK_ALBEDO
-      const lg = (skyC.g + sunC.g * onTop) * FOG_BANK_ALBEDO
-      const lb = (skyC.b + sunC.b * onTop) * FOG_BANK_ALBEDO
-      const lum = lr * 0.2126 + lg * 0.7152 + lb * 0.0722
-      return bankLitValue.set(
-        lum + (lr - lum) * FOG_BANK_LIT_SATURATION,
-        lum + (lg - lum) * FOG_BANK_LIT_SATURATION,
-        lum + (lb - lum) * FOG_BANK_LIT_SATURATION,
-      ).add(fogLighting.scatter)
+      const sunY = sun.sunElevation ? sun.sunElevation() : sun.direction().y
+      return computeBankLitColor(sun.sky!(), sun.color(), sunY, fogLighting.scatter, sun.nightAmbient?.(), bankLitValue)
     })
   } else {
     bankColor = banks ? mix(vec3(dot(fogged, vec3(0.2126, 0.7152, 0.0722))), fogged, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow) : fogged

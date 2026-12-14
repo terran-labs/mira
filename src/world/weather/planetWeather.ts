@@ -37,8 +37,8 @@ function air(rayleigh = 0.5, mie = 0.9): Record<string, ParamValue> {
 }
 
 export const PLANET_WEATHER: Record<string, Record<string, ParamValue>> = {
-  /** Ash haze: grey brown, over the plains, with the cone standing out of it. */
-  volcanic: { ...haze(0.0024, 40, [0.72, 0.62, 0.56], 0.35), ...banks(0.23, 25, 0.6, 0.6), ...air() },
+  /** Dry volcanic ash haze, thin and tall, with no wet coastal or valley fog banks over lava (#683). */
+  volcanic: { ...haze(0.00075, 80, [0.72, 0.62, 0.56], 0.35), ...banks(0, 25, 0, 0), ...air() },
   /** Warm dust, low and thick over the dunes. */
   desert: { ...haze(0.0022, 35, [1, 0.8, 0.55], 0.45), ...banks(0.15, 20, 1, 0.4), ...air() },
   /** Cool valley mist that the peak rises out of. */
@@ -47,8 +47,8 @@ export const PLANET_WEATHER: Record<string, Record<string, ParamValue>> = {
   archipelago: { ...haze(0.0024, 26, [0.8, 0.9, 0.95], 0.25), ...banks(0.2, 30, 1, 0.5), ...air() },
   /** Pale winter crystal haze; sea smoke over the frozen sea. */
   ice: { ...haze(0.0015, 42, [0.78, 0.9, 1], 0.45), ...banks(0.44, 20, 1, 1), ...air() },
-  /** Dark ember-ash smoke hugging the lava shore over black glass: restrained Rayleigh & Mie so spires and volcano stay razor-sharp (#496, #666, #677). */
-  obsidian: { ...haze(0.00105, 22, [0.48, 0.36, 0.38], 0.45), ...banks(0.10, 18, 0.5, 0.7), ...air(0.14, 0.14) },
+  /** Crisp dry ember-ash veil over black glass with zero wet coastal or valley banks over lava (#496, #666, #677, #683). */
+  obsidian: { ...haze(0.00035, 55, [0.48, 0.36, 0.38], 0.45), ...banks(0, 18, 0, 0), ...air(0.14, 0.14) },
   /** Ochre dust. */
   badlands: { ...haze(0.002, 45, [1, 0.7, 0.45], 0.45), ...banks(0.15, 20, 0.5, 0.8), ...air() },
   /** The Mire's warm green mist, thick and low over the water, there all day. */

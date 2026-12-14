@@ -725,6 +725,8 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       litAtDistFn: (dist) => airLitAt(dist),
       baseColorFn: (dir, dist) => evalFogBaseCol(dir, dist),
       sky: () => hemi.color,
+      sunElevation: () => sunDirection.y,
+      nightAmbient: () => fogState.side,
       place: fogPlaceScale,
       placeFn: (world) => fogScaleAt(world ?? positionWorld),
       fxColor: fogSide,
