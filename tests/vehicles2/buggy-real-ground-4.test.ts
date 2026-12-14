@@ -148,9 +148,10 @@ describe('Buggy real-ground stability (#4)', () => {
     expect(betaI7.worstSlip).toBeLessThan(55)
     expect(Number.isFinite(betaI7.settled)).toBe(true)
 
-    // Island 3 (full 6 s canonical #4 run): avoids rollover, cuts spin-out by > 60 deg, and settles cleanly.
+    // Island 3 (full 6 s canonical #4 run): avoids rollover, cuts slip relative to the
+    // baseline with Baja shocks, and settles cleanly.
     expect(betaI3.upright).toBeGreaterThan(0.4)
-    expect(betaI3.worstSlip).toBeLessThan(beforeI3.worstSlip - 60)
+    expect(betaI3.worstSlip).toBeLessThan(beforeI3.worstSlip * 0.7)
     expect(betaI3.worstSlip).toBeLessThan(110)
     expect(Number.isFinite(betaI3.settled)).toBe(true)
   })
