@@ -20,8 +20,10 @@ import { LOBBY_ORBIT_HIDDEN, PLANETS, applyPlanet, currentPlanet, decodeWorld, l
 import { paintPlanetMap } from '../../src/world/planetMap'
 import { generatedWorldName, worldName } from '../../src/world/worldName'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { uniform } from 'three/tsl'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
+import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
@@ -302,7 +304,43 @@ describe('Terrain shader compilation for Kalraith and Badlands (#690)', () => {
     }
   }, 60_000)
 
-  it('applies Kalraith obsidian tint to cavern ground/rock via groundColourPair without adding pipelines or leaking onto non-lava worlds', () => {
+function buildCaveRockFullWgsl(mesh: THREE.Mesh, f16: boolean): { vertex: string; fragment: string } {
+  const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  Object.assign(renderer, { _bindings: undefined })
+  Object.assign(renderer.backend, { renderer })
+  renderer.hasFeature = (f: string) => f16 && f === 'shader-f16'
+  ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
+  renderer.shadowMap.enabled = true
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  const sky = new THREE.HemisphereLight()
+  const sun = new THREE.DirectionalLight()
+  sun.castShadow = true
+  const fogCol = uniform(new THREE.Color(0x6ea0cc))
+  const sunDir = new THREE.Vector3(0.4, 0.6, 0.5).normalize()
+  const sunCol = new THREE.Color(1, 0.96, 0.9)
+  scene.fogNode = weatherFog(heightFog(fogCol, uniform(0.0002), {
+    direction: () => sunDir, color: () => sunCol, sky: () => sky.color, fxColor: fogCol,
+  }))
+  scene.add(mesh, sky, sun)
+  try {
+    const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
+      scene: THREE.Scene; camera: THREE.Camera; lightsNode: THREE.LightsNode; fogNode: unknown; build(): void; fragmentShader: string; vertexShader: string
+    }
+    b.scene = scene; b.camera = camera; b.lightsNode = new THREE.LightsNode().setLights([sky, sun]); b.fogNode = scene.fogNode
+    b.build()
+    return { vertex: b.vertexShader, fragment: b.fragmentShader }
+  } finally {
+    scene.remove(mesh)
+  }
+}
+
+function wgslVaryingLocations(vertexWgsl: string): number[] {
+  const m = vertexWgsl.match(/struct\s+VaryingsStruct\s*\{([\s\S]*?)\}/)
+  if (!m) return []
+  return Array.from(m[1].matchAll(/@location\(\s*(\d+)\s*\)/g), x => Number(x[1]))
+}
+
+  it('applies Kalraith obsidian tint to cavern ground/rock via groundColourPair within WebGPU <= 16 inter-stage outputs and zero new pipelines', () => {
     const prevProfile = qualityProfile.value
     const geo = new THREE.PlaneGeometry(16, 16, 2, 2)
     const count = geo.getAttribute('position').count
@@ -325,11 +363,24 @@ describe('Terrain shader compilation for Kalraith and Badlands (#690)', () => {
         const kalMesh = new THREE.Mesh(geo, kalCave.material)
         const obsMesh = new THREE.Mesh(geo, obsCave.material)
         const archMesh = new THREE.Mesh(geo, archCave.material)
+        kalMesh.receiveShadow = prof === 2
+        obsMesh.receiveShadow = prof === 2
+        archMesh.receiveShadow = prof === 2
         try {
           // Zero new cave-rock pipelines: Kalraith and legacy Obsidian share exact -lava cache key.
           expect(kalraithLook.groundBiomeKey).toBe('-lava')
           expect(obsidianLook.groundBiomeKey).toBe('-lava')
           expect(kalCave.material.customProgramCacheKey()).toBe(obsCave.material.customProgramCacheKey())
+
+          // Blocking WebGPU hardware-limit invariant: cave-rock on Volcanic with full shadows + fog
+          // must stay strictly within maxInterStageShaderVariables = 16 (max @location <= 15).
+          const kalFull = buildCaveRockFullWgsl(kalMesh, prof === 1)
+          expect(shaderScopeErrors(kalFull.vertex, kalFull.fragment, 'wgsl'), `kalraith cave full prof=${prof}`).toEqual([])
+          const locs = wgslVaryingLocations(kalFull.vertex)
+          expect(locs.length, `kalraith cave @location count prof=${prof}`).toBeGreaterThan(0)
+          expect(locs.length, `kalraith cave @location count <= 16 prof=${prof}`).toBeLessThanOrEqual(16)
+          expect(Math.max(...locs), `kalraith cave max @location <= 15 prof=${prof}`).toBeLessThanOrEqual(15)
+          expect(kalFull.vertex).not.toContain('vCaveKalraithObs')
 
           const kalF16 = buildWgslF16(kalMesh)
           const obsF16 = buildWgslF16(obsMesh)
@@ -339,14 +390,12 @@ describe('Terrain shader compilation for Kalraith and Badlands (#690)', () => {
           expect(shaderScopeErrors(archF16.vertex, archF16.fragment, 'wgsl'), `archipelago cave f16 prof=${prof}`).toEqual([])
 
           // Kalraith and legacy Obsidian produce byte-identical cave-rock-lava WGSL (runtime uniform gate).
-          expect(kalF16.vertex).toContain('vCaveKalraithObs')
-          expect(kalF16.fragment).toContain('vCaveKalraithObs')
+          expect(kalF16.fragment).toContain('0.47, 0.67')
           expect(kalF16.vertex).toBe(obsF16.vertex)
           expect(kalF16.fragment).toBe(obsF16.fragment)
 
-          // Non-lava worlds (Archipelago) omit vCaveKalraithObs completely (zero WGSL overhead).
-          expect(archF16.vertex).not.toContain('vCaveKalraithObs')
-          expect(archF16.fragment).not.toContain('vCaveKalraithObs')
+          // Non-lava worlds (Archipelago) omit Kalraith obsidian evaluation completely (zero WGSL overhead).
+          expect(archF16.fragment).not.toContain('0.47, 0.67')
 
           const kalF32 = buildStages(kalMesh, THREE.WGSLNodeBuilder)
           const kalGlsl = buildStages(kalMesh, THREE.GLSLNodeBuilder)
