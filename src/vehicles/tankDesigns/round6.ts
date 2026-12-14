@@ -50,13 +50,15 @@ function tread(m: Mats, kind: Kind, z: number) {
   const shell = new THREE.Group(), hx = -(PX - ARM_X)
   shell.add(at(blob(m.paint, FENDER[kind], 8, 36), .15, 0, 0))
   shell.add(blob(m.paint, [[-1.02, .04, .03, .03, .3, 5, hx], [-.86, .24, .19, .17, .3, 5, hx], [-.5, .3, .19, .15, .42, 5, hx + .2], [-.12, .36, .15, .12, .56, 5, hx + .42], [.2, .04, .03, .03, .6, 5, hx + .5]], 6, 28))
-  shell.add(blob(m.accent, [[-.9, .02, .02, .02, .5, 3, hx], [-.78, .07, .05, .03, .51, 3, hx], [-.45, .07, .05, .03, .63, 3, hx + .23], [-.1, .07, .05, .03, .73, 3, hx + .43], [.05, .02, .02, .02, .74, 3, hx + .5]], 4, 12))
+  const accent = blob(m.accent, [[-.9, .02, .02, .02, .5, 3, hx], [-.78, .07, .05, .03, .51, 3, hx], [-.45, .07, .05, .03, .63, 3, hx + .23], [-.1, .07, .05, .03, .73, 3, hx + .43], [.05, .02, .02, .02, .74, 3, hx + .5]], 4, 12)
+  accent.castShadow = false
+  shell.add(accent)
   arm.add(at(shell, PX - ARM_X, 0, ARM, -REST))
   g.add(at(arm, ARM_X, pivotY, pivotZ, REST))
   // Coilover, modelled one unit long along +Z and stretched between its two mounts each frame.
-  const coil = new THREE.Group(), cyl = (mat: THREE.Material, r: number, a: number, b: number) => { const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, b - a, 12).rotateX(Math.PI / 2).translate(0, 0, (a + b) / 2), mat); c.castShadow = true; return c }
-  coil.add(cyl(m.dark, .07, 0, 1), cyl(m.chrome, .12, 0, .13), cyl(m.chrome, .12, .87, 1))
-  for (let i = 0; i < 5; i++) { const ring = new THREE.Mesh(new THREE.TorusGeometry(.135, .04, 6, 14), m.accent); ring.position.z = .22 + i * .14; ring.castShadow = true; coil.add(ring) }
+  const coil = new THREE.Group(), cyl = (mat: THREE.Material, r: number, a: number, b: number, cast = true) => { const c = new THREE.Mesh(new THREE.CylinderGeometry(r, r, b - a, 12).rotateX(Math.PI / 2).translate(0, 0, (a + b) / 2), mat); c.castShadow = cast; return c }
+  coil.add(cyl(m.dark, .07, 0, 1, true), cyl(m.chrome, .12, 0, .13, false), cyl(m.chrome, .12, .87, 1, false))
+  for (let i = 0; i < 5; i++) { const ring = new THREE.Mesh(new THREE.TorusGeometry(.135, .04, 6, 14), m.accent); ring.position.z = .22 + i * .14; ring.castShadow = false; coil.add(ring) }
   coil.position.set(1.04, BASE + .7, pivotZ + .2); g.add(coil)
   // Flags, not references: mirrored() clones this group, and a clone's userData is a JSON copy.
   coil.userData.coil = true; arm.userData.pivot = [ARM_X, pivotY, pivotZ]

@@ -34,8 +34,10 @@ function bumper(g: THREE.Group, m: Mats, half: number) {
   const h = half, beam = blob(m.dark, [[-h - .12, .06, .05, .05, 0, 4, .34], [-h, .2, .2, .2, 0, 4, .26], [-h * .72, .23, .22, .22, 0, 4, .04], [0, .23, .22, .22, 0, 4, 0], [h * .72, .23, .22, .22, 0, 4, .04], [h, .2, .2, .2, 0, 4, .26], [h + .12, .06, .05, .05, 0, 4, .34]], 8, 28)
   g.add(at(beam, 0, .84, 4.02, 0, Math.PI / 2))
   mirrored(g, rod(m.dark, V(.7, .84, 3.86), V(.7, 1.3, 3.55), .11))
-  mirrored(g, at(slab(m.tail, h * .42, .08, .04, 4), h * .5, .88, 4.25))
-  g.add(at(slab(m.chrome, h * 1.3, .03, .3, 4), 0, 1.07, 4.02))
+  const lamp = at(slab(m.tail, h * .42, .08, .04, 4), h * .5, .88, 4.25); lamp.castShadow = false
+  mirrored(g, lamp)
+  const trim = at(slab(m.chrome, h * 1.3, .03, .3, 4), 0, 1.07, 4.02); trim.castShadow = false
+  g.add(trim)
 }
 
 type Kind = 'front' | 'mid' | 'rear'
@@ -96,8 +98,9 @@ function lunokhod(m: Mats) {
   g.add(body(m, { z0: -4, z1: 4, W: narrow, C: () => BASE,
     T: (x, z) => .07 + .13 * knuckle(x, z) + deck(x, z) + .78 * hump(d(x, z), 8) + .08 * bell((d(x, z) - 1.02) / .09) + cab(x, z, -2.35, .95, .84, 1.2),
     B: (x, z) => .06 + .12 * knuckle(x, z) + .6 * hump(Math.hypot(x / 1.22, z / 2.9), 4) }, livery))
-  const cone = new THREE.Mesh(new THREE.ConeGeometry(.2, .42, 24, 1, true), m.chrome); cone.castShadow = true
-  g.add(rod(m.chrome, V(-.9, BASE + 1.1, 2.6), V(-.9, BASE + 1.75, 2.6), .025), at(cone, -.9, BASE + 1.92, 2.6, Math.PI))
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(.2, .42, 24, 1, true), m.chrome)
+  const mast = rod(m.chrome, V(-.9, BASE + 1.1, 2.6), V(-.9, BASE + 1.75, 2.6), .025); mast.castShadow = false
+  g.add(mast, at(cone, -.9, BASE + 1.92, 2.6, Math.PI))
   bumper(g, m, 1.6); runningFendered(g, m)
   return g
 }
@@ -131,8 +134,9 @@ function lab(m: Mats) {
   g.add(body(m, { z0: -4, z1: 4, W: narrow, C: () => BASE, rings: 150,
     T: (x, z) => .07 + .13 * knuckle(x, z) + Math.max(deck(x, z), arc(x, z) + .02) + cab(x, z, -2.3, 1.0, .84, 1.22),
     B: (x, z) => .06 + .12 * knuckle(x, z) + .5 * hump(x / 1.25, 8) * hump(z / 3.6, 10) }, livery))
-  const dish = new THREE.Mesh(new THREE.LatheGeometry([[0, 0], [.16, .02], [.32, .08], [.46, .2]].map(p => new THREE.Vector2(p[0], p[1])), 32), m.chrome); dish.castShadow = true
-  g.add(rod(m.chrome, V(0, BASE + 1.05, 2.4), V(0, BASE + 1.7, 2.4), .03), at(dish, 0, BASE + 1.7, 2.4, -.6))
+  const dish = new THREE.Mesh(new THREE.LatheGeometry([[0, 0], [.16, .02], [.32, .08], [.46, .2]].map(p => new THREE.Vector2(p[0], p[1])), 32), m.chrome)
+  const mast = rod(m.chrome, V(0, BASE + 1.05, 2.4), V(0, BASE + 1.7, 2.4), .03); mast.castShadow = false
+  g.add(mast, at(dish, 0, BASE + 1.7, 2.4, -.6))
   bumper(g, m, 1.6); runningFendered(g, m)
   return g
 }

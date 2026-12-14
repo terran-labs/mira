@@ -95,7 +95,7 @@ export class NextHover {
         const w = kit.gimbal.halfWidth ?? .18, h = kit.gimbal.halfHeight ?? .18, chord = .15
         const vanes = mergeGeometries([-.45, .45].map(f => new THREE.BoxGeometry(.018, h * 1.7, chord).translate(f * w, 0, chord / 2 - .02)))
         this.geometries.push(vanes)
-        const mesh = new THREE.Mesh(vanes, this.materials.chrome); mesh.name = 'hover-thruster-vanes'; mesh.castShadow = true; this.thruster.add(mesh)
+        const mesh = new THREE.Mesh(vanes, this.materials.chrome); mesh.name = 'hover-thruster-vanes'; mesh.castShadow = false; this.thruster.add(mesh)
       }
     }
 
