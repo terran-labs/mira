@@ -633,15 +633,16 @@ export class MiraBuggy extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
-    // Physic material "Vehicle Slick": dynamic friction 0 (static 0.5) with Multiply, bounce 0.25
-    // Average. Rapier has one friction coefficient: we use the dynamic one, 0.
+    // Physic material "Vehicle Slick": dynamic friction 0 (static 0.5) with Multiply, bounce 0.05
+    // Average (tuned low so extreme bottom-outs thud cleanly without belly-pan rebound; #688).
+    // Rapier has one friction coefficient: we use the dynamic one, 0.
     this.skid = world.createCollider(
       RAPIER.ColliderDesc.cuboid(this.chassis.skid.half.x, this.chassis.skid.half.y, this.chassis.skid.half.z)
         .setTranslation(this.chassis.skid.center.x, this.chassis.skid.center.y, this.chassis.skid.center.z)
         .setDensity(0)
         .setFriction(0)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
-        .setRestitution(0.25)
+        .setRestitution(0.05)
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
