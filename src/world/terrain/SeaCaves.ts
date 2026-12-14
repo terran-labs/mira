@@ -3,7 +3,7 @@
  * faceted mineral crystal walls (#694).
  *
  * Purely procedural: zero baked meshes, zero bitmaps, zero extra render passes, and zero
- * `betaDefault` divergence (#680). Strict open-ocean gating (#689) places caves exclusively along
+ * beta/production default divergence (#680). Strict open-ocean gating (#689) places caves exclusively along
  * deep coastal shelves and abyssal slopes on ocean-bearing worlds (never in inland lakes, rivers,
  * perched pools, oases, or spring caverns, and never on dry or lava worlds).
  *
@@ -44,7 +44,7 @@ import { useAdaptiveRoughEnvironment } from './vegBlend'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** Unified toggle for submerged coral and crystal sea-cave networks (#694, zero betaDefault). */
+/** Unified toggle for submerged coral and crystal sea-cave networks (#694, unified channel default). */
 export const worldSeaCaves = defineParam<number>({
   id: 'world.seaCaves',
   label: 'Underwater coral and crystal caves',
