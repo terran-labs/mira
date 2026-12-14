@@ -85,6 +85,39 @@ export function nightAmbientShare(glow: number): number {
  */
 export const FLAT_CLOUD_MOON = 2, FLAT_CLOUD_FILL = 0.6
 
+/** Cool blue-silver tint of indirect starlight illuminating clouds on the dark side of a planet (#614). */
+export const STARLIGHT_CLOUD_COLOR: readonly [number, number, number] = [0.66, 0.8, 1.0]
+/** Gentle indirect starlight radiance on night clouds at ground night exposure (camDayShare = 0). */
+export const STARLIGHT_GROUND_LEVEL = 0.016
+/** Calibrated indirect starlight radiance on dark-side clouds seen across the terminator from daylight/orbit (camDayShare = 1). */
+export const STARLIGHT_ORBIT_LEVEL = 0.078
+
+/**
+ * Indirect starlight illumination on clouds on a planet's dark side (#614).
+ * Strictly zero on sunlit clouds (`placeNight <= 0`) or when night clouds are turned off (`nightGlow <= 0`),
+ * preserving midday look and #649 sunrise warmth untouched while lifting dark-side clouds into soft,
+ * legible starlit volume from both the ground and orbit.
+ */
+export function cloudStarlightFill(
+  placeNight: number,
+  nightGlow: number,
+  camDayShare = 0,
+  out: RGB = [0, 0, 0],
+): RGB {
+  const n = Number.isFinite(placeNight) ? Math.max(0, Math.min(1, placeNight)) : 0
+  const g = Number.isFinite(nightGlow) ? Math.max(0, Math.min(2, nightGlow)) : 0
+  if (!(n > 0) || !(g > 0)) {
+    out[0] = 0; out[1] = 0; out[2] = 0
+    return out
+  }
+  const d = Number.isFinite(camDayShare) ? Math.max(0, Math.min(1, camDayShare)) : 0
+  const level = (STARLIGHT_GROUND_LEVEL + (STARLIGHT_ORBIT_LEVEL - STARLIGHT_GROUND_LEVEL) * d) * n * g
+  out[0] = STARLIGHT_CLOUD_COLOR[0] * level
+  out[1] = STARLIGHT_CLOUD_COLOR[1] * level
+  out[2] = STARLIGHT_CLOUD_COLOR[2] * level
+  return out
+}
+
 /** Night clouds scatter a fraction of the sky and the surface's moonlight. The glow
  * dial controls moonlit detail. */
 export function cloudNightScattering(sunY: number, glow: number, out = { ambient: 1, moon: 1, night: 0 }) {
