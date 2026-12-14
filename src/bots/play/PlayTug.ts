@@ -37,7 +37,7 @@ export class PlayTug {
     if (this.phase === 'hook') {
       this.brake(input)
       if (this.gear.attachedTo(this.target)) this.set('reel')
-      else if (!this.gear.flying() && this.phaseTime > HOOK_WAIT_S) this.letGo()
+      else if (!this.gear.flying() && (this.phaseTime > 0.15 || this.phaseTime > HOOK_WAIT_S)) this.letGo()
       return
     }
     const b = this.bot.body.translation()

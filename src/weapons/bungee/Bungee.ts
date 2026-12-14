@@ -238,7 +238,8 @@ export function isTransparentOnlyHit(root: THREE.Object3D, origin: THREE.Vector3
   root.updateMatrixWorld(true)
   raycasterScratch.set(origin, dir)
   raycasterScratch.near = 0
-  raycasterScratch.far = maxDist + 6
+  // Cover full vehicle length (e.g. 7.2 m Cyber Leviathan) along axial shots behind glass.
+  raycasterScratch.far = maxDist + 10
   const hits = raycasterScratch.intersectObjects(meshesScratch, false)
   if (!hits.length) return false
   for (const hit of hits) {

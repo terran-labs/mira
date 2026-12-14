@@ -69,6 +69,22 @@ const TROUBLE_RADII = [30, 60, 100, 150] as const
 const TROUBLE_COS = Float64Array.from({ length: 16 }, (_, k) => Math.cos((k / 16) * Math.PI * 2))
 const TROUBLE_SIN = Float64Array.from({ length: 16 }, (_, k) => Math.sin((k / 16) * Math.PI * 2))
 
+/**
+ * Vertical offset above `target.body.translation().y` (metres) for bot grapple aim (#693).
+ * Aims squarely into each vehicle's opaque lower-middle structural hull instead of the old
+ * `+0.9 m` offset that sailed over Cyber's nose/vault or grazed transparent cabin glass.
+ */
+export function botGrappleAimUp(target: Pick<Vehicle, 'kind'>): number {
+  switch (target.kind) {
+    case 'cyber': return 0.25
+    case 'hovercraft': return 0.2
+    case 'jet':
+    case 'rey': return 0.15
+    case 'omega': return 0.3
+    default: return 0.35
+  }
+}
+
 export type RescueEvent =
   | { kind: 'stuck'; stuck: number; clumsy: boolean; count: number }
   | { kind: 'pointed'; stuck: number }
@@ -566,7 +582,7 @@ export class HostRescue {
   private gearFor(id: number, v: Vehicle): TowGear {
     const hooks = this.net.botGearHooks
     const act = (target: Vehicle, phase: 'press' | 'hold' | 'release', reel = true, slack = false) =>
-      hooks.act(v, { gear: 'bungee', target, phase, aimUp: 0.9, reel, slack })
+      hooks.act(v, { gear: 'bungee', target, phase, aimUp: botGrappleAimUp(target), reel, slack })
     return {
       fire: (t) => act(t, 'press'),
       reel: (t) => act(t, 'hold'),
