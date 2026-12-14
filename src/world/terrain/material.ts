@@ -34,7 +34,7 @@ import {
 } from './marsRegolith'
 import {
   BADLANDS_ALKALI_ROUGHNESS, BADLANDS_BASALT_ROUGHNESS, BADLANDS_PROVINCE_COLORS,
-  KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, LOOK_BADLANDS, LOOK_KALRAITH,
+  KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
 } from './regionalGeology'
 import {
   BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, RIB_FROM, RIB_FULL,
@@ -1444,18 +1444,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const gChannel = invHermite(gOff, 0.16, 1 / 0.49).mul(nearRoadFade).mul(fade)
           out.assign(vec4(m.mul(rf), m, float(0), gChannel))
         } else {
-          const ragged = d.add(mid.mul(1.2)).add(fine.mul(0.42)).toVar()
-          If(ragged.lessThan(5.2), () => {
-            const worn = invHermite(ragged, 1.6, 1 / 2.8)
+          // Organic multi-scale shoulder breakup (broad wind-drift + medium gravel + fine grit)
+          // so natural tracks feather organically into local ground instead of ruler-straight stripes (#690).
+          const gritDrift = mid.mul(1.55).add(fine.mul(0.75)).add(big.mul(0.45))
+          const ragged = d.add(gritDrift).toVar()
+          If(ragged.lessThan(5.6), () => {
+            const worn = invHermite(ragged, 1.1, 1 / 3.8)
             const r = float(0).toVar()
-            If(d.lessThan(3.2).and(fade.greaterThan(0.01)), () => {
-              const wobble = mx_noise_float(p.mul(0.21)).mul(0.11)
+            If(d.lessThan(3.4).and(fade.greaterThan(0.01)), () => {
+              const wobble = mx_noise_float(p.mul(0.21)).mul(0.16)
               const rOff = d.sub(RUT_HALF_TRACK).add(wobble).abs()
-              r.assign(invHermite(rOff, 0.12, 2).mul(fade))
+              const dustBreak = float(0.68).add(fine.mul(0.18)).clamp(0.45, 0.92)
+              r.assign(invHermite(rOff, 0.16, 1 / 0.58).mul(fade).mul(dustBreak))
             })
-            const crown = invHermite(d, 0.2, 1 / 0.55)
-            const edgeFade = invHermite(ragged, 3.6, 1 / 1.6)
-            const trackAmount = worn.mul(wear).mul(float(1).sub(crown.mul(0.55))).mul(0.82).max(r.mul(0.95)).mul(edgeFade)
+            const crown = invHermite(d, 0.25, 1 / 0.65)
+            const edgeFade = invHermite(ragged, 2.8, 1 / 2.6)
+            const trackAmount = worn.mul(wear).mul(float(1).sub(crown.mul(0.28))).mul(0.76).add(r.mul(0.32)).clamp(0, 0.92).mul(edgeFade)
             out.assign(vec4(trackAmount.mul(rf), float(0), r, float(0)))
           })
         }
@@ -2311,9 +2315,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         : pAmt.greaterThan(0.001).or(shAmt.greaterThan(0.001))
       If(roadOrLook, () => {
         // Procedural road & pad aggregate base colour: dark slate-basalt composite on Alpine/made roads,
-        // biome-matched compacted mineral earth/sand/ash/regolith on track worlds.
-        const rawPacked = mix(pal.roadDark, pal.roadLight, hermite(mid.add(fine.mul(0.35)), -0.6, 1 / 1.2)).toVar()
-        const baseCol = mix(baseG, mix(baseG.mul(0.8), rawPacked, 0.45), shAmt).toVar()
+        // biome-matched compacted mineral earth/sand/ash/regolith on track worlds (Kalraith volcanic
+        // soil uses darker compacted volcanic earth instead of bright pale tan, #690).
+        const packedGrain = hermite(mid.add(fine.mul(0.45)), -0.6, 1 / 1.2)
+        const rawPacked = (withKalraith
+          ? mix(color(KALRAITH_SOIL_ROAD_COLORS.roadDark), color(KALRAITH_SOIL_ROAD_COLORS.roadLight), packedGrain)
+          : mix(pal.roadDark, pal.roadLight, packedGrain)
+        ).toVar()
+        const baseCol = mix(baseG, mix(baseG.mul(0.82), rawPacked, 0.42), shAmt).toVar()
         c.assign(baseCol)
         If(pAmt.greaterThan(0.001), () => {
           // Compile-time split of made-road (withTrack=false) vs natural-track (withTrack=true) shading.
@@ -2333,16 +2342,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               .mul(float(1).sub(padSeam.mul(0.16).mul(roadProfile.y)))
             roadShade = mix(madeDetailed, madePad, padMask)
           } else {
-            // Track worlds: compacted ground with crisp parallel wheel ruts + fine tread variation (zero diamonds).
-            const compactedTrack = mix(baseCol.mul(0.64), rawPacked, 0.62).toVar()
+            // Track worlds: couple compacted track closely to underlying local ground colour so roads
+            // belong organically to soil, rock slopes, sand, and gravel, with subtle wheel ruts (#690).
+            const gravelMix = float(0.42).add(hermite(fine.mul(0.75).add(mid.mul(0.45)), -0.65, 1 / 1.3).mul(0.16))
+            const compactedTrack = mix(baseCol.mul(0.76), rawPacked, gravelMix).toVar()
             const cleatShade = mix(float(0.94), float(1.02), ribWave)
             const trackWithRuts = mix(compactedTrack, compactedTrack.mul(0.84).mul(cleatShade), rut.mul(0.75).mul(nearRoadFade))
             // Circular pad staging texture on natural/track worlds: compacted mineral aggregate matching the planet.
             const radialGrade = invHermite(padDist, 7.0, 1 / (PAD_SURFACE_RADIUS - 7.0)).mul(0.14).add(0.86)
-            const wornPad = mix(baseCol.mul(0.58), rawPacked, 0.78).mul(radialGrade).mul(float(1).sub(padCollar.mul(0.08)))
+            const wornPad = mix(baseCol.mul(0.66), rawPacked, 0.72).mul(radialGrade).mul(float(1).sub(padCollar.mul(0.08)))
             roadShade = mix(trackWithRuts, wornPad, padMask)
           }
-          c.assign(mix(baseCol, roadShade, withTrack ? pAmt : pAmt.mul(0.94)))
+          const trackBlend = withTrack
+            ? smoothstep(0.06, 0.9, pAmt.add(fine.mul(0.1)).clamp(0, 1))
+            : pAmt.mul(0.94)
+          c.assign(mix(baseCol, roadShade, trackBlend))
         })
         if (withRouteLook) {
           If(lookAmt!.greaterThan(0.001), () => {
@@ -2473,41 +2487,55 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       if (withKalraith) {
-        // Kalraith dual-geology (#690): regional glassy black obsidian fields beside Volfana's Martian rust soil.
+        // Kalraith dual-geology (#690): regional glassy black obsidian fields beside Volfana's Martian rust soil,
+        // with roads smoothly shifting from compacted dark volcanic earth into crushed dark obsidian gravel.
         const obs = curKalraithObs.toVar()
         If(obs.greaterThan(0.005), () => {
-          const notRoad = float(1).sub(paved).toVar()
-          const shadeT = smoothstep(-0.85, 0.85, big.mul(0.6).add(mid.mul(0.4)).add(fine.mul(0.2)))
+          const shadeT = smoothstep(-0.85, 0.85, big.mul(0.6).add(mid.mul(0.4)).add(fine.mul(0.2))).toVar()
           const obsGround = mix(color(KALRAITH_OBSIDIAN_COLORS.groundDark), color(KALRAITH_OBSIDIAN_COLORS.groundLight), shadeT)
-          const obsCliff = mix(color(KALRAITH_OBSIDIAN_COLORS.rockDark), color(KALRAITH_OBSIDIAN_COLORS.rockLight), shadeT)
-          const obsCol = mix(obsGround, obsCliff, max(cliff, base.rockAmount.mul(0.75)))
-          out.assign(mix(out, obsCol, obs.mul(notRoad).mul(0.92)))
+          const obsCliffRaw = mix(color(KALRAITH_OBSIDIAN_COLORS.rockDark), color(KALRAITH_OBSIDIAN_COLORS.rockLight), shadeT)
+          // Deepen sheared vertical obsidian cleavage faces and pick out crisp fracture bands (#690).
+          const facetWave = sin(p.y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)
+          const facetBand = smoothstep(0.62, 0.92, facetWave).mul(cliff)
+          const obsCliffDeep = mix(obsCliffRaw, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), cliff.mul(0.32))
+          const obsCliff = mix(obsCliffDeep, color(KALRAITH_OBSIDIAN_COLORS.facetEdge), facetBand.mul(0.45))
+          const obsTerrain = mix(obsGround, obsCliff, max(cliff, base.rockAmount.mul(0.75)))
+          const obsRoadRaw = mix(color(KALRAITH_OBSIDIAN_COLORS.roadDark), color(KALRAITH_OBSIDIAN_COLORS.roadLight), shadeT).toVar()
+          const obsRoad = mix(obsRoadRaw, obsRoadRaw.mul(0.78), rut.mul(0.75).mul(nearRoadFade))
+          const obsRoadBlend = smoothstep(0.06, 0.9, paved.add(fine.mul(0.1)).clamp(0, 1))
+          const obsCol = mix(obsTerrain, obsRoad, obsRoadBlend.mul(0.92))
+          out.assign(mix(out, obsCol, obs.mul(0.94)))
         })
       }
       if (withBadlands) {
-        // Badlands regional geological variety (#690): alkali salt flats, dark basalt caprock, and ribbed hoodoo strata.
+        // Badlands regional geological variety (#690): alkali salt flats, dark basalt caprock, and ribbed
+        // hoodoo strata, harmonizing roads gently with each province so tracks never look pasted on.
         const bp = curBadlandsProv.toVar()
-        const notRoad = float(1).sub(paved).toVar()
-        const alkaliAmt = bp.y.mul(float(1).sub(cliff.mul(0.85))).mul(notRoad).toVar()
+        const roadMix = smoothstep(0.06, 0.9, paved.add(fine.mul(0.1)).clamp(0, 1)).toVar()
+        const rutDim = mix(float(1), float(0.84), rut.mul(0.75).mul(nearRoadFade)).toVar()
+        const alkaliAmt = bp.y.mul(float(1).sub(cliff.mul(0.85))).toVar()
         If(alkaliAmt.greaterThan(0.005), () => {
           const saltMottle = smoothstep(-0.7, 0.7, mid.mul(0.65).add(fine.mul(0.35)))
           const saltCol = mix(color(BADLANDS_PROVINCE_COLORS.alkaliRim), color(BADLANDS_PROVINCE_COLORS.alkaliFlat), saltMottle)
-          out.assign(mix(out, saltCol, alkaliAmt.mul(0.82)))
+          const saltFinal = mix(saltCol, color(BADLANDS_PROVINCE_COLORS.alkaliRoad).mul(rutDim), roadMix.mul(0.78))
+          out.assign(mix(out, saltFinal, alkaliAmt.mul(0.82)))
         })
-        const basaltAmt = bp.z.mul(max(cliff, base.rockAmount).mul(0.72).add(0.22)).mul(notRoad).toVar()
+        const basaltAmt = bp.z.mul(max(cliff, base.rockAmount).mul(0.72).add(0.22)).toVar()
         If(basaltAmt.greaterThan(0.005), () => {
           const capTone = smoothstep(-0.75, 0.75, big.mul(0.55).add(mid.mul(0.45)))
           const basaltCol = mix(color(BADLANDS_PROVINCE_COLORS.basaltDark), color(BADLANDS_PROVINCE_COLORS.basaltLight), capTone)
-          out.assign(mix(out, basaltCol, basaltAmt.clamp(0, 0.88)))
+          const basaltFinal = mix(basaltCol, color(BADLANDS_PROVINCE_COLORS.basaltRoad).mul(rutDim), roadMix.mul(0.78))
+          out.assign(mix(out, basaltFinal, basaltAmt.clamp(0, 0.88)))
         })
-        const hoodooAmt = bp.w.mul(notRoad).toVar()
+        const hoodooAmt = bp.w.toVar()
         If(hoodooAmt.greaterThan(0.005), () => {
           const bandPhase = p.y.mul(0.52).add(big.mul(5.2)).add(mid.mul(1.7))
           const creamBand = smoothstep(0.15, 0.85, sin(bandPhase).mul(0.5).add(0.5))
           const roseBand = smoothstep(0.35, 0.9, sin(bandPhase.mul(0.47).add(1.9)).mul(0.5).add(0.5))
           const sandCol = mix(color(BADLANDS_PROVINCE_COLORS.hoodooOchre), color(BADLANDS_PROVINCE_COLORS.hoodooCream), creamBand.mul(0.65)).toVar()
           sandCol.assign(mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRose), roseBand.mul(0.35)))
-          out.assign(mix(out, sandCol, hoodooAmt.mul(cliff.mul(0.55).add(0.35)).clamp(0, 0.82)))
+          const hoodooFinal = mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRoad).mul(rutDim), roadMix.mul(0.72))
+          out.assign(mix(out, hoodooFinal, hoodooAmt.mul(cliff.mul(0.55).add(0.35)).clamp(0, 0.82)))
         })
       }
       if (withWetShore) {
@@ -2770,10 +2798,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           })
         }
         if (withKalraith) {
-          // Volcanic glass sheen strictly in Kalraith's obsidian provinces; Martian rust stays matte (#690).
+          // Volcanic glass sheen strictly in Kalraith's obsidian provinces: steep sheared obsidian
+          // cliff facets polish glossier than flat ash-dusted obsidian plains, and crushed obsidian
+          // road gravel carries subtle worn-glass sheen while Martian rust stays matte (#690).
           const obs = curKalraithObs.toVar()
           If(obs.greaterThan(0.005), () => {
-            r.assign(r.sub(obs.mul(KALRAITH_OBSIDIAN_GLOSS).mul(float(1).sub(paved))).max(0.14))
+            const notRoad = float(1).sub(paved)
+            const offRoadGloss = float(0.78).add(cliff.mul(0.52)).mul(notRoad)
+            const roadGloss = paved.mul(0.5)
+            const facetGloss = float(KALRAITH_OBSIDIAN_GLOSS).mul(offRoadGloss.add(roadGloss))
+            r.assign(r.sub(obs.mul(facetGloss)).max(0.11))
           })
         }
         if (withBadlands) {

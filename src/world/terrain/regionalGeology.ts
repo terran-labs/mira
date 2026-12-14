@@ -26,24 +26,56 @@ export const KALRAITH_OBSIDIAN_COLORS = {
   groundLight: 0x453d56,
   rockDark: 0x1d1927,
   rockLight: 0x4d4460,
+  facetDeep: 0x13101c,
+  facetEdge: 0x5c5378,
+  /** Compacted dark crushed obsidian / slate-basalt gravel for roads crossing obsidian provinces (#690). */
+  roadDark: 0x3b3449,
+  roadLight: 0x564c68,
   seamGlow: 0xff3278,
+} as const
+
+/** Compacted dark volcanic earth / ash tones for roads across Kalraith's Martian-rust soil provinces (#690). */
+export const KALRAITH_SOIL_ROAD_COLORS = {
+  roadDark: 0x5d2c1b,
+  roadLight: 0x7a3d24,
 } as const
 
 /** Palette colors for Badlands' four geological provinces (hex sRGB, matching `palettes.ts`). */
 export const BADLANDS_PROVINCE_COLORS = {
   alkaliFlat: 0xded2be,
   alkaliRim: 0xc2ab8d,
+  alkaliRoad: 0xa89b84,
   basaltDark: 0x2b2524,
   basaltLight: 0x4b403a,
+  basaltRoad: 0x3a3230,
   hoodooOchre: 0xdc9954,
   hoodooCream: 0xedd3a6,
   hoodooRose: 0xb27d77,
+  hoodooRoad: 0x9b6844,
 } as const
 
 /** Surface roughness targets for Kalraith obsidian glass and Badlands regional geologies. */
 export const KALRAITH_OBSIDIAN_GLOSS = 0.34
 export const BADLANDS_ALKALI_ROUGHNESS = 0.68
 export const BADLANDS_BASALT_ROUGHNESS = 0.60
+
+/**
+ * Stepped volcanic-glass cleavage profile for Kalraith obsidian massifs (`0..1` -> `0..1`):
+ * keeps the lowest foot skirt smooth (`r < 0.14`) while carving mid and upper slopes into
+ * five bold flat-topped obsidian flow benches with crisp sheared cleavage risers (#690).
+ */
+export function obsidianCleavageProfile(relief: number): number {
+  const r = clamp01(relief)
+  const steps = 5
+  const steepness = 0.86
+  const f = r * steps
+  const i = Math.floor(f)
+  const t = f - i
+  const tread = (1 - steepness) * 0.35
+  const terraced = (i + t * tread + smooth(1 - steepness, 1, t) * (1 - tread)) / steps
+  const footBlend = smooth(0.08, 0.28, r)
+  return r + (terraced - r) * footBlend
+}
 
 export interface BadlandsProvinces {
   /** Classic painted terracotta / oxblood clay mesas and canyons. */

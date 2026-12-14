@@ -28,7 +28,9 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
 import { classifySurface } from '../../src/world/terrain/surface'
-import { badlandsProvinces, kalraithObsidianZone } from '../../src/world/terrain/regionalGeology'
+import {
+  KALRAITH_OBSIDIAN_COLORS, KALRAITH_SOIL_ROAD_COLORS, badlandsProvinces, kalraithObsidianZone, obsidianCleavageProfile,
+} from '../../src/world/terrain/regionalGeology'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 afterEach(() => {
@@ -121,6 +123,91 @@ describe('Kalraith regional obsidian and Martian soil diversity (#690)', () => {
     }
     expect(darkObsidianPx).toBeGreaterThan(150)
     expect(rustSoilPx).toBeGreaterThan(300)
+  })
+
+  it('sculpts Kalraith obsidian hills with sharper faceted cliffs and cleavage benches than volcanic soil hills while keeping open plains smooth', () => {
+    // Verify pure obsidian cleavage profile is monotonic, finite, and steeper than linear soil.
+    expect(obsidianCleavageProfile(0)).toBe(0)
+    expect(obsidianCleavageProfile(1)).toBeCloseTo(1, 6)
+    let prev = -1
+    for (let i = 0; i <= 40; i++) {
+      const v = obsidianCleavageProfile(i / 40)
+      expect(Number.isFinite(v)).toBe(true)
+      expect(v).toBeGreaterThanOrEqual(prev - 1e-6)
+      prev = v
+    }
+
+    applyPlanet('volcanic', 7)
+    const data = generateTerrain(7, currentTerrainSettings(), { resolution: 257 })
+    const n = data.resolution
+    const cell = data.cell
+    const half = data.size / 2
+    const v = data.layout.volcano
+    const vClearSq = (v.radius * 1.15) * (v.radius * 1.15)
+    const obsHillSlopes: number[] = []
+    const soilHillSlopes: number[] = []
+    const obsHillCurv: number[] = []
+    const soilHillCurv: number[] = []
+    const obsPlainSlopes: number[] = []
+
+    for (let iz = 1; iz < n - 1; iz++) {
+      const z = -half + iz * cell
+      for (let ix = 1; ix < n - 1; ix++) {
+        const x = -half + ix * cell
+        const idx = iz * n + ix
+        const h = data.heights[idx]
+        if (!Number.isFinite(h) || h < 6) continue
+        if (data.roadDist[idx] < 24) continue
+        const dxV = x - v.x, dzV = z - v.z
+        if (dxV * dxV + dzV * dzV < vClearSq) continue
+
+        const gx = (data.heights[idx + 1] - data.heights[idx - 1]) / (2 * cell)
+        const gz = (data.heights[idx + n] - data.heights[idx - n]) / (2 * cell)
+        const slope = Math.hypot(gx, gz)
+        const curv = Math.abs(
+          data.heights[idx + 1] + data.heights[idx - 1] + data.heights[idx + n] + data.heights[idx - n] - 4 * h,
+        ) / (cell * cell)
+        const obs = kalraithObsidianZone(x, z, data.size)
+        if (obs >= 0.8) {
+          if (h > 30) { obsHillSlopes.push(slope); obsHillCurv.push(curv) }
+          else if (h < 22 && data.volcanic[idx] < 0.15) obsPlainSlopes.push(slope)
+        } else if (obs <= 0.1 && h > 30) {
+          soilHillSlopes.push(slope)
+          soilHillCurv.push(curv)
+        }
+      }
+    }
+
+    expect(obsHillSlopes.length).toBeGreaterThan(200)
+    expect(soilHillSlopes.length).toBeGreaterThan(200)
+    expect(obsPlainSlopes.length).toBeGreaterThan(200)
+
+    const pct = (arr: number[], q: number) => {
+      const sorted = [...arr].sort((a, b) => a - b)
+      return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))]
+    }
+    const obsFacetShare = obsHillSlopes.filter(s => s > 1.0).length / obsHillSlopes.length
+    const soilFacetShare = soilHillSlopes.filter(s => s > 1.0).length / soilHillSlopes.length
+
+    // Obsidian hills carry noticeably sharper sheared facets and cleavage curvature than volcanic soil hills.
+    expect(obsFacetShare).toBeGreaterThan(soilFacetShare + 0.06)
+    expect(pct(obsHillSlopes, 0.9)).toBeGreaterThan(pct(soilHillSlopes, 0.9) + 0.4)
+    expect(pct(obsHillCurv, 0.9)).toBeGreaterThan(pct(soilHillCurv, 0.9) * 1.25)
+    // Open obsidian plains outside rock massifs stay smooth and drivable.
+    expect(pct(obsPlainSlopes, 0.5)).toBeLessThan(0.14)
+
+    // Province-aware road palettes: obsidian roads use cool dark slate-obsidian gravel (never orange soil),
+    // and volcanic soil roads use darker compacted earth instead of bright pale tan.
+    const rgb = (hex: number) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255] as const
+    const [ordR, ordG, ordB] = rgb(KALRAITH_OBSIDIAN_COLORS.roadDark)
+    const [orlR, orlG, orlB] = rgb(KALRAITH_OBSIDIAN_COLORS.roadLight)
+    expect(ordB).toBeGreaterThan(ordR)
+    expect(orlB).toBeGreaterThan(orlR)
+    expect(ordG).toBeLessThan(ordB)
+    expect(orlG).toBeLessThan(orlB)
+    expect(orlR).toBeLessThan(96)
+    const [srlR] = rgb(KALRAITH_SOIL_ROAD_COLORS.roadLight)
+    expect(srlR).toBeLessThan(136)
   })
 })
 
