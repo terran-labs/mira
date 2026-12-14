@@ -92,6 +92,11 @@ export function packClipmap(data: TerrainData, cavity = false): Float32Array {
   return rgba
 }
 
+export interface ClipmapUpdateOptions {
+  /** Defer `bakeCavity(data)` into `warmCavity()` / `ensureCavityBuilt()` (#151). Default `false`. */
+  deferCavity?: boolean
+}
+
 export class ClipmapField {
   readonly atlas = new T.DataTexture(new Float32Array(4), 1, 1, T.RGBAFormat, T.FloatType)
   /** The camera's ground position, set once a frame by the clipmap update; one shared copy per pass, not one per ring. */
@@ -119,15 +124,30 @@ export class ClipmapField {
   private microInGraph = false
   private readonly microListeners = new Set<() => void>()
   private data: TerrainData | null = null
+  private _cavityPending = false
+  private revision = 0
+  private disposed = false
   constructor() {
     this.atlas.wrapS = this.atlas.wrapT = T.RepeatWrapping
     this.atlas.minFilter = this.atlas.magFilter = T.NearestFilter
   }
-  update(data: TerrainData) {
+
+  /** True while cavity AO is wanted and deferred awaiting `warmCavity()` or `ensureCavityBuilt()`. */
+  get cavityPending(): boolean {
+    return this._cavityPending
+  }
+
+  update(data: TerrainData, options?: ClipmapUpdateOptions) {
+    if (this.disposed) return
     const n = data.resolution - 1
     if (this.atlas.image.width !== n) this.atlas.dispose()
     this.data = data
-    this.atlas.image = { data: packClipmap(data, this.cavity.value > 0.5), width: n, height: n }
+    this.revision++
+    const deferCavity = Boolean(options?.deferCavity)
+    const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
+    this._cavityPending = deferCavity
+    this.cavity.value = wantCavity ? 1 : 0
+    this.atlas.image = { data: packClipmap(data, wantCavity), width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n
     this.invPeriod.value = 1 / n
@@ -142,14 +162,71 @@ export class ClipmapField {
     this.harmonics.value.fromArray(reliefHarmonics(data.settings?.look ?? 0))
   }
 
+  private applyCavityInPlace(): void {
+    const data = this.data
+    const rgba = this.atlas.image.data as Float32Array | null | undefined
+    if (this.disposed || !data || !rgba || this.cavity.value > 0.5) return
+    const baked = bakeCavity(data)
+    for (let i = 0; i < baked.ao.length; i++) {
+      rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
+    }
+    this._cavityPending = false
+    this.cavity.value = 1
+    this.revision++
+    this.atlas.needsUpdate = true
+  }
+
+  /** Synchronously bake and patch deferred cavity into the existing atlas if still pending. */
+  ensureCavityBuilt(): void {
+    if (!this._cavityPending || this.disposed) return
+    this.applyCavityInPlace()
+  }
+
+  /** Bake deferred cavity asynchronously during covered pipeline compilation and patch the atlas in place (#151). */
+  async warmCavity(yieldFrame?: (label: string) => Promise<void>): Promise<void> {
+    if (!this._cavityPending || this.disposed) return
+    const rev = this.revision
+    if (yieldFrame) await yieldFrame('Baking terrain cavity')
+    if (this.disposed || !this._cavityPending || this.revision !== rev) return
+    this.applyCavityInPlace()
+  }
+
   /**
    * Turn the baked cavity light on or off: the atlas is packed again and the shader told in the
    * same call, so no frame reads one layout as the other. A texture upload, never a shader build.
    */
   setCavity(on: boolean): void {
-    if ((this.cavity.value > 0.5) === on) return
-    this.cavity.value = on ? 1 : 0
-    if (this.data) this.update(this.data)
+    if (this.disposed) return
+    if (!on) {
+      if (!this._cavityPending && this.cavity.value <= 0.5) return
+      if (this._cavityPending) {
+        this._cavityPending = false
+        this.cavity.value = 0
+        this.revision++
+        return
+      }
+      this._cavityPending = false
+      this.cavity.value = 0
+      this.revision++
+      if (this.data) this.update(this.data)
+      return
+    }
+    if (this.cavity.value > 0.5 && !this._cavityPending) return
+    if (this.data) {
+      this.applyCavityInPlace()
+      return
+    }
+    this._cavityPending = false
+    this.cavity.value = 1
+    this.revision++
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this._cavityPending = false
+    this.revision++
+    this.data = null
+    this.atlas.dispose()
   }
 
   /** Whether vertex micro-displacement is latched into the compiled clipmap vertex graph. */

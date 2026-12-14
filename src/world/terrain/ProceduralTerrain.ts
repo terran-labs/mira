@@ -146,7 +146,7 @@ export class ProceduralTerrain implements Terrain {
   private disposed = false
   private waterLevelMapVersion = -1
 
-  private makeMeshes(): TerrainMeshes {
+  private makeMeshes(deferCavity = false): TerrainMeshes {
     if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material)
     const field = new ClipmapField()
     const look = createTerrainMaterial(field.nodes(), this.look.roadField)
@@ -156,7 +156,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
     this.lightLake()
-    return createClipmap(this.data, look.material, field)
+    return createClipmap(this.data, look.material, field, undefined, deferCavity ? { deferCavity: true } : undefined)
   }
 
   private replaceMeshes() {
@@ -244,7 +244,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setSummit(this.summitHeight())
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
-    this.meshes = this.makeMeshes()
+    this.meshes = this.makeMeshes(true)
     game.scene.add(this.meshes.group)
     this.collider = createTerrainCollider(game.world, this.data)
     this.syncIce()
@@ -252,17 +252,28 @@ export class ProceduralTerrain implements Terrain {
     // Warm the actual pool objects so a later rung can reuse their GPU bindings.
     // An inactive clipmap mesh contributes a single triangle under the entry veil.
     const warmClipmap = () => this.clip ? this.meshes.group.children as THREE.Mesh[] : []
+    const isCoveredIdle = () => (this.game as { coveredIdle?: boolean }).coveredIdle === true
     this.lodSystem = game.add({
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
       precompileMeshes: warmClipmap,
       precompileQualityMeshes: warmClipmap,
+      warmCpuDuringBatch: async yieldFrame => {
+        if (this.disposed) return
+        await this.clip?.field.warmCavity(yieldFrame)
+      },
       // Bots and their LOD materials may arrive after the camera update in the same frame.
-      prepareWorldDraw: () => this.syncSceneCurve(),
+      prepareWorldDraw: () => {
+        if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
+        this.syncSceneCurve()
+      },
       // Before each physics step, and before the vehicles' own steps: carry things across
       // the seam and keep the ground under them.
       fixedUpdate: dt => { this.keepSeam(dt); this.syncIce() },
       // Until something calls afterCamera() itself, do the camera-dependent work here.
-      update: () => { if (!this.cameraLed) this.followCamera() },
+      update: () => {
+        if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
+        if (!this.cameraLed) this.followCamera()
+      },
     }, 'Terrain and collider')
     this.followCamera = () => {
       {
