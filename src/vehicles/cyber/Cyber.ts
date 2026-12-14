@@ -696,6 +696,7 @@ export class Cyber extends Vehicle {
       skin.setTyreScale?.(this.tyre, 1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
       this.applyColors()
       this.placeWheels(1)
+      this.object.userData.ridePartsVersion = ((this.object.userData.ridePartsVersion as number) || 0) + 1
     }).catch(() => {
       if (this.skin === skin) this.skin = null
       skin.object.removeFromParent()

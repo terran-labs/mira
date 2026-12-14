@@ -497,6 +497,7 @@ export class Omega extends Vehicle {
           if (this.linkage) this.linkage.object.visible = this.level === 0
         }
         this.placeWheels(1)
+        this.object.userData.ridePartsVersion = ((this.object.userData.ridePartsVersion as number) || 0) + 1
       }
     } finally { restoreOverlays() }
   }
