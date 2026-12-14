@@ -26,9 +26,71 @@ function makeDummyColor(): THREE.DataTexture {
   tex.generateMipmaps = false
   tex.minFilter = THREE.LinearFilter
   tex.magFilter = THREE.LinearFilter
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
   tex.needsUpdate = true
   return tex
 }
+
+function makeDummyDepth(): THREE.DepthTexture {
+  const tex = new THREE.DepthTexture(1, 1)
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  return tex
+}
+
+/**
+ * Pure view-space distance `|z|` from screen UV, depth sample, and inverse projection (#151, #445).
+ * Delegates to Three's `getViewPosition` once in a shared WGSL/GLSL function so WebGPU `[0, 1]`
+ * and WebGL 2 `[-1, 1]` depth conventions (standard-Z and reversed-Z) stay 100% exact without
+ * inlining 5x mat4*vec4 + perspective divides.
+ */
+const rideViewZ = Fn(([at, d, projInv]: [N, N, N]) => abs(getViewPosition(at, d, projInv).z)).setLayout({
+  name: 'rideViewZ',
+  type: 'float',
+  inputs: [
+    { name: 'at', type: 'vec2' },
+    { name: 'd', type: 'float' },
+    { name: 'projInv', type: 'mat4' },
+  ],
+})
+
+/** Pure axial depth-jump step: updates `curMax` with `|zC - rideViewZ(pNbr, dNbr, projInv)|` when `aNbr > 0.5`. */
+const rideDepthJump = Fn(([zC, aNbr, pNbr, dNbr, projInv, curMax]: [N, N, N, N, N, N]) => {
+  const out = float(curMax).toVar()
+  If(aNbr.greaterThan(0.5), () => {
+    out.assign(max(out, abs(zC.sub(rideViewZ(pNbr, dNbr, projInv)))))
+  })
+  return out
+}).setLayout({
+  name: 'rideDepthJump',
+  type: 'float',
+  inputs: [
+    { name: 'zC', type: 'float' },
+    { name: 'aNbr', type: 'float' },
+    { name: 'pNbr', type: 'vec2' },
+    { name: 'dNbr', type: 'float' },
+    { name: 'projInv', type: 'mat4' },
+    { name: 'curMax', type: 'float' },
+  ],
+})
+
+/** Pure radial screen-space vignette hull alpha (`rideA * solid * (1 - vignetteClear)`). */
+const rideHullAlpha = Fn(([at, rideA, solid, centreClear, edgeClear]: [N, N, N, N, N]) => {
+  const r = length(at.sub(0.5).mul(vec2(2, 2))).min(1)
+  const vignetteClear = mix(centreClear, edgeClear, smoothstep(0, 1, r))
+  return rideA.mul(solid).mul(float(1).sub(vignetteClear))
+}).setLayout({
+  name: 'rideHullAlpha',
+  type: 'float',
+  inputs: [
+    { name: 'at', type: 'vec2' },
+    { name: 'rideA', type: 'float' },
+    { name: 'solid', type: 'float' },
+    { name: 'centreClear', type: 'float' },
+    { name: 'edgeClear', type: 'float' },
+  ],
+})
 
 function createRideOverlayUniforms(dummyColor: THREE.DataTexture, dummyDepth: THREE.DepthTexture) {
   return {
@@ -71,10 +133,19 @@ export function buildRideOverlayCompositeNode(
 ): N {
   const projInv = opts.projInv ?? u.projInv
   const invExposure = opts.invExposure ?? float(1)
-  const sampleCol = (at: N): N => (u.colorTex as N).sample(clamp(at, vec2(0), vec2(1))).level(float(0))
-  const sampleDep = (at: N): N => (u.depthTex as N).sample(clamp(at, vec2(0), vec2(1))).level(float(0)).r
+  // Both ride-hull-color and ride-hull-depth use ClampToEdgeWrapping (and WebGPU depth textureLoad
+  // already clamps via tsl_coord_clampS_clampT_2d), so explicit clamp(at, 0, 1) is redundant (#151).
+  // Typed Fn wrappers keep textureLoad + textureDimensions emitted once instead of 14x inline.
+  const sampleCol = (at: N): N => (u.colorTex as N).sample(at).level(float(0))
+  const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
+  const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
   const farDepth = float(opts.reversedDepth ? 0 : 1)
   const closerDepth = (a: N, b: N) => (opts.reversedDepth ? max(a, b) : min(a, b))
+  const foldDepthIfHit = Fn(([curD, aNbr, pNbr]: [N, N, N]) => {
+    const out = float(curD).toVar()
+    If(aNbr.greaterThan(0.5), () => { out.assign(closerDepth(out, sampleDep(pNbr))) })
+    return out
+  }, { curD: 'float', aNbr: 'float', pNbr: 'vec2', return: 'float' })
 
   return Fn(() => {
     const out = vec3(inHdr).toVar()
@@ -96,9 +167,7 @@ export function buildRideOverlayCompositeNode(
               unoccluded.assign(step(rideD, sceneD.add(1e-4)))
             }
           }
-          const r = length(p.sub(0.5).mul(vec2(2, 2))).min(1)
-          const vignetteClear = mix(u.centreClear, u.edgeClear, smoothstep(0, 1, r))
-          const hullAlpha = rideC.a.mul(u.solid).mul(float(1).sub(vignetteClear)).mul(unoccluded)
+          const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).mul(unoccluded)
           out.assign(mix(out, rideC.rgb, hullAlpha))
         })
       }).Else(() => {
@@ -119,14 +188,14 @@ export function buildRideOverlayCompositeNode(
         const pSE = p.add(dx).sub(dy).toVar()
         const pSW = p.sub(dx).sub(dy).toVar()
 
-        const aN = sampleCol(pN).a.toVar()
-        const aS = sampleCol(pS).a.toVar()
-        const aE = sampleCol(pE).a.toVar()
-        const aW = sampleCol(pW).a.toVar()
-        const aNE = sampleCol(pNE).a.toVar()
-        const aNW = sampleCol(pNW).a.toVar()
-        const aSE = sampleCol(pSE).a.toVar()
-        const aSW = sampleCol(pSW).a.toVar()
+        const aN = sampleColA(pN).toVar()
+        const aS = sampleColA(pS).toVar()
+        const aE = sampleColA(pE).toVar()
+        const aW = sampleColA(pW).toVar()
+        const aNE = sampleColA(pNE).toVar()
+        const aNW = sampleColA(pNW).toVar()
+        const aSE = sampleColA(pSE).toVar()
+        const aSW = sampleColA(pSW).toVar()
 
         // Subtle ~2.2 CSS px dark contrast halo footprint alphas: mathematically dead on solid
         // hull pixels (rideC.a >= 0.99 => farMaxA - rideC.a <= 0), so fetch strictly outside (#445).
@@ -141,10 +210,10 @@ export function buildRideOverlayCompositeNode(
         const aHW = float(0).toVar()
         const farMaxA = float(0).toVar()
         If(rideC.a.lessThan(0.99), () => {
-          aHN.assign(sampleCol(pHN).a)
-          aHS.assign(sampleCol(pHS).a)
-          aHE.assign(sampleCol(pHE).a)
-          aHW.assign(sampleCol(pHW).a)
+          aHN.assign(sampleColA(pHN))
+          aHS.assign(sampleColA(pHS))
+          aHE.assign(sampleColA(pHE))
+          aHW.assign(sampleColA(pHW))
           farMaxA.assign(max(max(aHN, aHS), max(aHE, aHW)))
         })
 
@@ -161,25 +230,19 @@ export function buildRideOverlayCompositeNode(
           const outerEdge = smoothstep(0.06, 1.45, gradMag).toVar()
 
           // Fetch hull depth taps strictly where their corresponding alpha > 0.5 (never used otherwise).
-          const rideD = farDepth.toVar()
-          If(rideC.a.greaterThan(0.5), () => { rideD.assign(sampleDep(p)) })
-          const dN = farDepth.toVar()
-          If(aN.greaterThan(0.5), () => { dN.assign(sampleDep(pN)) })
-          const dS = farDepth.toVar()
-          If(aS.greaterThan(0.5), () => { dS.assign(sampleDep(pS)) })
-          const dE = farDepth.toVar()
-          If(aE.greaterThan(0.5), () => { dE.assign(sampleDep(pE)) })
-          const dW = farDepth.toVar()
-          If(aW.greaterThan(0.5), () => { dW.assign(sampleDep(pW)) })
+          const rideD = foldDepthIfHit(farDepth, rideC.a, p).toVar()
+          const dN = foldDepthIfHit(farDepth, aN, pN).toVar()
+          const dS = foldDepthIfHit(farDepth, aS, pS).toVar()
+          const dE = foldDepthIfHit(farDepth, aE, pE).toVar()
+          const dW = foldDepthIfHit(farDepth, aW, pW).toVar()
 
           const depthEdge = float(0).toVar()
           If(rideC.a.greaterThan(0.5), () => {
-            const zC = abs(getViewPosition(p, rideD, projInv).z).toVar()
-            const maxJump = float(0).toVar()
-            If(aN.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pN, dN, projInv).z))))) })
-            If(aS.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pS, dS, projInv).z))))) })
-            If(aE.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pE, dE, projInv).z))))) })
-            If(aW.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pW, dW, projInv).z))))) })
+            const zC = rideViewZ(p, rideD, projInv).toVar()
+            let maxJump: N = rideDepthJump(zC, aN, pN, dN, projInv, float(0))
+            maxJump = rideDepthJump(zC, aS, pS, dS, projInv, maxJump)
+            maxJump = rideDepthJump(zC, aE, pE, dE, projInv, maxJump)
+            maxJump = rideDepthJump(zC, aW, pW, dW, projInv, maxJump)
             depthEdge.assign(smoothstep(0.22, 0.55, maxJump).mul(0.5))
           })
 
@@ -195,18 +258,16 @@ export function buildRideOverlayCompositeNode(
             const sceneD = opts.sampleSceneDepth(p).toVar()
             const hullD = rideD.toVar()
             If(rideC.a.lessThan(0.99), () => {
-              hullD.assign(closerDepth(hullD, dN))
-              hullD.assign(closerDepth(hullD, dS))
-              hullD.assign(closerDepth(hullD, dE))
-              hullD.assign(closerDepth(hullD, dW))
-              If(aNE.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pNE))) })
-              If(aNW.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pNW))) })
-              If(aSE.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pSE))) })
-              If(aSW.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pSW))) })
-              If(aHN.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pHN))) })
-              If(aHS.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pHS))) })
-              If(aHE.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pHE))) })
-              If(aHW.greaterThan(0.5), () => { hullD.assign(closerDepth(hullD, sampleDep(pHW))) })
+              let hd: N = closerDepth(closerDepth(hullD, dN), closerDepth(dS, closerDepth(dE, dW)))
+              hd = foldDepthIfHit(hd, aNE, pNE)
+              hd = foldDepthIfHit(hd, aNW, pNW)
+              hd = foldDepthIfHit(hd, aSE, pSE)
+              hd = foldDepthIfHit(hd, aSW, pSW)
+              hd = foldDepthIfHit(hd, aHN, pHN)
+              hd = foldDepthIfHit(hd, aHS, pHS)
+              hd = foldDepthIfHit(hd, aHE, pHE)
+              hd = foldDepthIfHit(hd, aHW, pHW)
+              hullD.assign(hd)
             })
             if (opts.reversedDepth) {
               unoccluded.assign(step(sceneD.sub(1e-4), hullD))
@@ -216,9 +277,7 @@ export function buildRideOverlayCompositeNode(
           }
 
           // Radial screen-space vignette clear (centreClear -> edgeClear).
-          const r = length(p.sub(0.5).mul(vec2(2, 2))).min(1)
-          const vignetteClear = mix(u.centreClear, u.edgeClear, smoothstep(0, 1, r))
-          const hullAlpha = rideC.a.mul(u.solid).mul(float(1).sub(vignetteClear)).mul(unoccluded)
+          const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).mul(unoccluded)
 
           out.assign(mix(out, rideC.rgb, hullAlpha))
 
@@ -243,8 +302,9 @@ export function buildRideFallbackFragmentNode(
   toneMap: THREE.ToneMapping,
   colorSpace: THREE.ColorSpace,
 ): N {
-  const sampleCol = (at: N): N => (u.colorTex as N).sample(clamp(at, vec2(0), vec2(1))).level(float(0))
-  const sampleDep = (at: N): N => (u.depthTex as N).sample(clamp(at, vec2(0), vec2(1))).level(float(0)).r
+  const sampleCol = (at: N): N => (u.colorTex as N).sample(at).level(float(0))
+  const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
+  const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
   return Fn(() => {
     const res = vec4(0, 0, 0, 0).toVar()
     const p = uv().toVar()
@@ -254,9 +314,7 @@ export function buildRideFallbackFragmentNode(
     // 1 texture fetch per pixel across both empty sky and solid hull.
     If(u.contour.lessThanEqual(0.001), () => {
       If(rideC.a.greaterThan(0.001), () => {
-        const r = length(p.sub(0.5).mul(vec2(2, 2))).min(1)
-        const vignetteClear = mix(u.centreClear, u.edgeClear, smoothstep(0, 1, r))
-        const hullA = rideC.a.mul(u.solid).mul(float(1).sub(vignetteClear))
+        const hullA = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear)
         const mappedHull = renderOutput(vec4(rideC.rgb, 1), toneMap, colorSpace).rgb
         res.assign(vec4(mappedHull.mul(hullA), clamp(hullA, 0, 1)))
       })
@@ -269,22 +327,22 @@ export function buildRideFallbackFragmentNode(
       const pS = p.sub(dy).toVar()
       const pE = p.add(dx).toVar()
       const pW = p.sub(dx).toVar()
-      const aN = sampleCol(pN).a.toVar()
-      const aS = sampleCol(pS).a.toVar()
-      const aE = sampleCol(pE).a.toVar()
-      const aW = sampleCol(pW).a.toVar()
-      const aNE = sampleCol(p.add(dx).add(dy)).a.toVar()
-      const aNW = sampleCol(p.sub(dx).add(dy)).a.toVar()
-      const aSE = sampleCol(p.add(dx).sub(dy)).a.toVar()
-      const aSW = sampleCol(p.sub(dx).sub(dy)).a.toVar()
+      const aN = sampleColA(pN).toVar()
+      const aS = sampleColA(pS).toVar()
+      const aE = sampleColA(pE).toVar()
+      const aW = sampleColA(pW).toVar()
+      const aNE = sampleColA(p.add(dx).add(dy)).toVar()
+      const aNW = sampleColA(p.sub(dx).add(dy)).toVar()
+      const aSE = sampleColA(p.add(dx).sub(dy)).toVar()
+      const aSW = sampleColA(p.sub(dx).sub(dy)).toVar()
 
       // Skip the 4 halo color taps on solid hull pixels (farMaxA - rideC.a <= 0 when rideC.a >= 0.99).
       const farMaxA = float(0).toVar()
       If(rideC.a.lessThan(0.99), () => {
         const haloUV = u.invSize.mul(max(float(1.5), u.dpr.mul(2.2))).toVar()
         farMaxA.assign(max(
-          max(sampleCol(p.add(vec2(0, haloUV.y))).a, sampleCol(p.sub(vec2(0, haloUV.y))).a),
-          max(sampleCol(p.add(vec2(haloUV.x, 0))).a, sampleCol(p.sub(vec2(haloUV.x, 0))).a),
+          max(sampleColA(p.add(vec2(0, haloUV.y))), sampleColA(p.sub(vec2(0, haloUV.y)))),
+          max(sampleColA(p.add(vec2(haloUV.x, 0))), sampleColA(p.sub(vec2(haloUV.x, 0)))),
         ))
       })
 
@@ -299,20 +357,18 @@ export function buildRideFallbackFragmentNode(
 
         const depthEdge = float(0).toVar()
         If(rideC.a.greaterThan(0.5), () => {
-          const zC = abs(getViewPosition(p, sampleDep(p), u.projInv).z).toVar()
+          const zC = rideViewZ(p, sampleDep(p), u.projInv).toVar()
           const maxJump = float(0).toVar()
-          If(aN.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pN, sampleDep(pN), u.projInv).z))))) })
-          If(aS.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pS, sampleDep(pS), u.projInv).z))))) })
-          If(aE.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pE, sampleDep(pE), u.projInv).z))))) })
-          If(aW.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(abs(getViewPosition(pW, sampleDep(pW), u.projInv).z))))) })
+          If(aN.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(rideViewZ(pN, sampleDep(pN), u.projInv))))) })
+          If(aS.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(rideViewZ(pS, sampleDep(pS), u.projInv))))) })
+          If(aE.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(rideViewZ(pE, sampleDep(pE), u.projInv))))) })
+          If(aW.greaterThan(0.5), () => { maxJump.assign(max(maxJump, abs(zC.sub(rideViewZ(pW, sampleDep(pW), u.projInv))))) })
           depthEdge.assign(smoothstep(0.22, 0.55, maxJump).mul(0.5))
         })
         const contourMask = max(outerEdge, depthEdge).toVar()
         const haloMask = clamp(max(contourMask, farMaxA.sub(rideC.a).max(0).mul(0.85)), 0, 1)
 
-        const r = length(p.sub(0.5).mul(vec2(2, 2))).min(1)
-        const vignetteClear = mix(u.centreClear, u.edgeClear, smoothstep(0, 1, r))
-        const hullA = rideC.a.mul(u.solid).mul(float(1).sub(vignetteClear)).toVar()
+        const hullA = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).toVar()
         const mappedHull = renderOutput(vec4(rideC.rgb, 1), toneMap, colorSpace).rgb
 
         const haloA = haloMask.mul(u.contour).mul(0.52).toVar()
@@ -339,7 +395,7 @@ export function buildRideFallbackFragmentNode(
  */
 export class RideHullOverlayPass {
   private readonly dummyColor = makeDummyColor()
-  private readonly dummyDepth = new THREE.DepthTexture(1, 1)
+  private readonly dummyDepth = makeDummyDepth()
   private target: THREE.RenderTarget | null = null
   private readonly drawSize = new THREE.Vector2()
   private readonly savedClearColor = new THREE.Color()
@@ -363,12 +419,16 @@ export class RideHullOverlayPass {
         generateMipmaps: false,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
+        wrapS: THREE.ClampToEdgeWrapping,
+        wrapT: THREE.ClampToEdgeWrapping,
         depthBuffer: true,
         samples: 0,
       })
       rt.texture.name = 'ride-hull-color'
       const depthTex = new THREE.DepthTexture(w, h)
       depthTex.name = 'ride-hull-depth'
+      depthTex.wrapS = THREE.ClampToEdgeWrapping
+      depthTex.wrapT = THREE.ClampToEdgeWrapping
       rt.depthTexture = depthTex
       this.target = rt
     } else if (this.target.width !== w || this.target.height !== h) {

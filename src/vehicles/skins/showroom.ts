@@ -1100,6 +1100,13 @@ const hash3 = Fn(([c]: [N]) => fract(sin(vec3(dot(c, vec3(127.1, 311.7, 74.7)), 
  * it built a showroom graph of its own (per-surface uniforms and varyings, about 59 KB of WGSL).
  */
 const MERGED_PALETTE_SLOTS = PALETTE_SLOTS
+
+/** Pure safe 3D normalizer shared across metallicSparkle vector normalizations (#151, #445). */
+const safeNorm3 = Fn(([v]: [N]) => v.mul(inverseSqrt(max(dot(v, v), float(1e-8))))).setLayout({
+  name: 'showroomSafeNorm3',
+  type: 'vec3',
+  inputs: [{ name: 'v', type: 'vec3' }],
+})
 /** Materials with `userData.noScales === true` (e.g. Cyber & Omega) skip the hexagonal scale pattern while sharing the flat showroom shader pool. */
 function scaleCellOf(s: Standard, role: SurfaceRole): number {
   return s.userData.noScales === true ? 0 : LOOK[role].cell
@@ -1249,9 +1256,10 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // noScales parts, metallic paint (Omega), and non-metallic bodies share one pipeline.
     material.userData.mergedPalette = true
     const MATS = MERGED_PALETTE_SLOTS / 4
+    const needsCt = physical || flaky || hasMetallic
     const crMats = Array.from({ length: MATS }, () => new T.Matrix4())
     const emMats = Array.from({ length: MATS }, () => new T.Matrix4())
-    const ctMats = Array.from({ length: MATS }, () => new T.Matrix4())
+    const ctMats = needsCt ? Array.from({ length: MATS }, () => new T.Matrix4()) : null
     const scMats = Array.from({ length: MATS }, () => new T.Matrix4())
     let lastFillObject: T.Object3D | null | undefined = undefined
     let lastFillRenderId = -1
@@ -1266,23 +1274,29 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         const s = list[i], md = meta[i], lk = md.look
         const metal = tier >= 2 && isMetallicPaint(s, md.role)
         const m = i >> 2, o = (i & 3) << 2
-        const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
+        const cre = crMats[m].elements, eme = emMats[m].elements, sce = scMats[m].elements
         cre[o] = s.color.r; cre[o + 1] = s.color.g; cre[o + 2] = s.color.b
         cre[o + 3] = metal ? METALLIC_BASE.roughness : (md.own ? s.roughness : lk.roughness)
         const ei = s.emissiveIntensity
         eme[o] = s.emissive.r * ei; eme[o + 1] = s.emissive.g * ei; eme[o + 2] = s.emissive.b * ei
         eme[o + 3] = metal ? METALLIC_BASE.metalness : (md.own ? s.metalness : lk.metalness)
-        cte[o] = metal ? 1 : (md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat)
-        cte[o + 1] = metal ? METALLIC_COAT_ROUGHNESS : (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS)
-        cte[o + 2] = md.flake; cte[o + 3] = metal ? 1 : 0
+        if (ctMats) {
+          const cte = ctMats[m].elements
+          cte[o] = metal ? 1 : (md.own ? (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoat : 0) : lk.coat)
+          cte[o + 1] = metal ? METALLIC_COAT_ROUGHNESS : (md.isPhys ? (s as T.MeshPhysicalMaterial).clearcoatRoughness : LACQUER_ROUGHNESS)
+          cte[o + 2] = md.flake; cte[o + 3] = metal ? 1 : 0
+        }
         sce[o] = md.cell; sce[o + 1] = md.invCell; sce[o + 2] = md.cell > 0 ? lk.relief : 0; sce[o + 3] = 0
       }
       for (let i = count; i < MERGED_PALETTE_SLOTS; i++) {
         const m = i >> 2, o = (i & 3) << 2
-        const cre = crMats[m].elements, eme = emMats[m].elements, cte = ctMats[m].elements, sce = scMats[m].elements
+        const cre = crMats[m].elements, eme = emMats[m].elements, sce = scMats[m].elements
         cre[o] = 0; cre[o + 1] = 0; cre[o + 2] = 0; cre[o + 3] = .5
         eme[o] = 0; eme[o + 1] = 0; eme[o + 2] = 0; eme[o + 3] = 0
-        cte[o] = 0; cte[o + 1] = LACQUER_ROUGHNESS; cte[o + 2] = 0; cte[o + 3] = 0
+        if (ctMats) {
+          const cte = ctMats[m].elements
+          cte[o] = 0; cte[o + 1] = LACQUER_ROUGHNESS; cte[o + 2] = 0; cte[o + 3] = 0
+        }
         sce[o] = 0; sce[o + 1] = 0; sce[o + 2] = 0; sce[o + 3] = 0
       }
     }
@@ -1290,18 +1304,21 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Binding fill to scU[0] keeps scMats current during leanInNormalsPrePass (where crU/emU/ctU are pruned, #678).
     const crU = crMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
     const emU = emMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
-    const ctU = ctMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
     const w = paletteWeights(id!)
-    const cr = paletteSum(crU, w), em = paletteSum(emU, w), ct = paletteSum(ctU, w)
+    const cr = paletteSum(crU, w), em = paletteSum(emU, w)
     color = cr.xyz
-    flake = ct.z
-    flip = flake
     hasEmission = true
     emission = em.xyz
     metalness = em.w
-    coat = ct.x
-    coatRoughness = ct.y
-    if (physical) paletteMetalMask = ct.w
+    if (ctMats) {
+      const ctU = ctMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
+      const ct = paletteSum(ctU, w)
+      flake = ct.z
+      flip = flake
+      coat = ct.x
+      coatRoughness = ct.y
+      if (physical) paletteMetalMask = ct.w
+    }
     const scU = scMats.map((mat, m) => uniform(mat).onObjectUpdate(m === 0 ? ({ object, renderId }) => { fill(object, renderId); return mat } : () => mat))
     const sc: N = paletteSum(scU, w)
     // Slot layout: cell, 1 / cell, relief, unused (it held the scale lean until #503).
@@ -1606,8 +1623,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   let metallicSparkle: N | null = null
   if (metalMask) {
     const mMask = metalMask.toVar()
-    // Safe normalizer: guards opposing-sun or degenerate vectors against 0/0 NaN smears on GLSL/WGSL.
-    const safeNorm = (v: N): N => v.mul(inverseSqrt(max(dot(v, v), float(1e-8))))
+    const safeNorm = (v: N): N => safeNorm3(v)
     metallicSparkle = Fn(([baseCol, m]: [N, N]) => {
       const res = vec3(0).toVar()
       If(m.greaterThan(0.001), () => {
