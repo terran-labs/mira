@@ -482,14 +482,27 @@ function findThroughTunnel(
           }
 
           // Clear of roads, liquid, spawns, volcano rim, and built landmarks across the full corridor.
-          // Sample 5 lateral lanes every 14 m so narrow rivers, cascade shelves, or pool rims cannot
-          // slip between checks and sit inside CAVERN_REACH on ocean/river biomes (#662, #521, #571).
-          const latCheck = Math.max(32, spec.chamberWide + 20)
+          // Check dry ground (`>= 3.5 m`) across the full carved reach (`CAVERN_REACH + 4 m`) in 5
+          // lateral lanes every 14 m, and check `clearOfEverything` (which already carries 34..120 m
+          // radial margins for roads, rivers, cascades, pools, monuments, arches, architectures, and
+          // Space Bases) across the actual local cavity width (`tunnelHalf` along bores/portals,
+          // `chamberWide` at the chamber) so narrow portals do not double-count clearance margins (#662).
+          const hasCh = hasChamber(cand)
+          const chS = cand.chamberS ?? L * 0.5
           for (let ls = -20; ls <= L + 20 && ok; ls += 14) {
             const cMid = centreline(cand, ls)
+            const inCh = hasCh && Math.abs(ls - chS) <= spec.chamberLong + 10
+            const halfCav = inCh ? spec.chamberWide : spec.tunnelHalf
+            const dryHalf = halfCav + CAVERN_REACH + 4
             for (let li = -2; li <= 2; li++) {
-              toWorld(cand, ls, cMid + li * 0.5 * latCheck, w)
-              if (s.heightAt(w.x, w.z) < 3.5 || !clearOfEverything(data, w.x, w.z)) { ok = false; break }
+              toWorld(cand, ls, cMid + li * 0.5 * dryHalf, w)
+              if (s.heightAt(w.x, w.z) < 3.5) { ok = false; break }
+            }
+            if (!ok) break
+            const clearHalf = halfCav + 6
+            for (let li = -1; li <= 1; li++) {
+              toWorld(cand, ls, cMid + li * clearHalf, w)
+              if (!clearOfEverything(data, w.x, w.z)) { ok = false; break }
             }
           }
           if (!ok) continue
