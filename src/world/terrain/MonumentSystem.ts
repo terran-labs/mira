@@ -457,12 +457,21 @@ const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSp
 const invHermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number): THREE.Node<'float'> =>
   float(1).sub(hermite(x, lo, invSpan))
 
+const MONUMENT_ACTIVATE_R = 220
+const MONUMENT_PRUNE_R = 280
+const MONUMENT_SYNC_STEP = 6
+const MONUMENT_MOVER_ACTIVATE_R = 120
+const MONUMENT_MOVER_PRUNE_R = 160
+const MONUMENT_MOVER_POLL_TICKS = 15
+
 interface ArchEntry {
   placement: ArchitecturePlacement
   mesh: THREE.Mesh
   /** Its draped paving, bent with the ground rather than with the structure (#484). */
   paving: THREE.Mesh | null
   height: number
+  specs: MonumentCollider[]
+  yaw: number
   colliders: PlacedCollider[]
   colTileX: number
   colTileZ: number
@@ -534,6 +543,8 @@ export class Monument implements System {
   private pavingMesh: THREE.Mesh | null = null
   private fxMesh: THREE.Mesh | null = null
   private placement: MonumentPlacement | null = null
+  private mainColliderSpecs: MonumentCollider[] = []
+  private mainYaw = 0
   private colliders: PlacedCollider[] = []
   private archEntries: ArchEntry[] = []
   private archEnabled: boolean = Boolean(worldArchitecture.value)
@@ -541,6 +552,9 @@ export class Monument implements System {
   private colTileZ = NaN
   private syncX = Infinity
   private syncZ = Infinity
+  private moverSyncTick = 0
+  private lastMoverCount = 0
+  private moverCoords = new Float64Array(0)
   private drawDistance = 1600
   private builtVariant = -1
   private height = 24
@@ -550,6 +564,7 @@ export class Monument implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
+    private readonly streamColliders = false,
   ) {
     this.group.name = 'monument'
     this.mainGroup.name = 'monument-primary'
@@ -813,6 +828,8 @@ export class Monument implements System {
       if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
     }
     this.colliders = []
+    this.mainColliderSpecs = []
+    this.mainYaw = 0
     for (const entry of this.archEntries) {
       this.archGroup.remove(entry.mesh)
       entry.mesh.geometry.dispose()
@@ -831,6 +848,8 @@ export class Monument implements System {
     this.colTileZ = NaN
     this.syncX = Infinity
     this.syncZ = Infinity
+    this.moverSyncTick = 0
+    this.lastMoverCount = 0
     this.placement = null
     landmarkResonance.active = false
     clearSanctuary()
@@ -936,11 +955,16 @@ export class Monument implements System {
       this.mainGroup.add(fxMesh)
       this.fxMesh = fxMesh
 
-      for (const spec of [...shape.colliders, ...shape.fitted]) {
-        this.colliders.push(this.buildCollider(spec, m, yaw, true))
+      const mainSpecs = [...shape.colliders, ...shape.fitted]
+      this.mainColliderSpecs = mainSpecs
+      this.mainYaw = yaw
+      if (!this.streamColliders) {
+        for (const spec of mainSpecs) {
+          this.colliders.push(this.buildCollider(spec, m, yaw, true))
+        }
+        this.colTileX = m.x
+        this.colTileZ = m.z
       }
-      this.colTileX = m.x
-      this.colTileZ = m.z
       // The landmark's voice and answer (landmarkResonance.ts): its core sits at vehicle height
       // in the courtyard, where a car passing through it is.
       const r = landmarkResonance
@@ -979,16 +1003,19 @@ export class Monument implements System {
         this.archGroup.add(paving)
       }
 
-      const colliders = [...shape.colliders, ...shape.fitted].map(spec => this.buildCollider(spec, a, yaw, this.archEnabled))
+      const specs = [...shape.colliders, ...shape.fitted]
+      const colliders = this.streamColliders ? [] : specs.map(spec => this.buildCollider(spec, a, yaw, this.archEnabled))
       const shD = 1040 + a.radius + 16
       this.archEntries.push({
         placement: a,
         mesh,
         paving,
         height: shape.height,
+        specs,
+        yaw,
         colliders,
-        colTileX: a.x,
-        colTileZ: a.z,
+        colTileX: this.streamColliders ? NaN : a.x,
+        colTileZ: this.streamColliders ? NaN : a.z,
         topAngle: 0,
         topAngleInvR: -1,
         horizBase: 0,
@@ -1005,6 +1032,22 @@ export class Monument implements System {
     if (enabled === this.archEnabled) return enabled
     this.archEnabled = enabled
     this.archGroup.visible = enabled
+    if (this.streamColliders) {
+      if (!enabled) {
+        for (const entry of this.archEntries) {
+          for (const c of entry.colliders) {
+            if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
+          }
+          entry.colliders.length = 0
+          entry.colTileX = NaN
+          entry.colTileZ = NaN
+        }
+      } else {
+        this.syncX = Infinity
+        this.syncZ = Infinity
+      }
+      return enabled
+    }
     for (const entry of this.archEntries) {
       for (const c of entry.colliders) {
         if (c.collider.isValid()) c.collider.setEnabled(enabled)
@@ -1014,41 +1057,231 @@ export class Monument implements System {
   }
 
   private readonly colPos = { x: 0, y: 0, z: 0 }
+  private readonly streamTileOut = { x: NaN, z: NaN }
 
-  /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
-  syncColliders(px: number, pz: number): void {
-    this.syncArchEnabled()
-    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
-    this.syncX = px
-    this.syncZ = pz
-    const size = this.sampler.data.size
-    const halfSize = size * 0.5
-    const invSize = 1 / size
-    const pos = this.colPos
-    const m = this.placement
-    if (m && this.colliders.length) {
-      const dmx = m.x - px, dmz = m.z - pz
-      const wx = dmx > halfSize || dmx < -halfSize ? m.x - size * Math.round(dmx * invSize) : m.x
-      const wz = dmz > halfSize || dmz < -halfSize ? m.z - size * Math.round(dmz * invSize) : m.z
-      if (wx !== this.colTileX || wz !== this.colTileZ) {
-        this.colTileX = wx
-        this.colTileZ = wz
-        for (const c of this.colliders) {
-          if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = m.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
+  private syncStreamSite(
+    site: { x: number; y: number; z: number; scale: number; radius: number },
+    specs: readonly MonumentCollider[],
+    yaw: number,
+    active: PlacedCollider[],
+    curTileX: number,
+    curTileZ: number,
+    enabled: boolean,
+    px: number,
+    pz: number,
+    size: number,
+    halfSize: number,
+    invSize: number,
+    activeMovers: number,
+  ): { x: number; z: number } {
+    const out = this.streamTileOut
+    if (!enabled || !specs.length) {
+      if (active.length > 0) {
+        for (let i = 0; i < active.length; i++) {
+          const col = active[i].collider
+          if (col.isValid()) this.world.removeCollider(col, true)
+        }
+        active.length = 0
+      }
+      out.x = NaN
+      out.z = NaN
+      return out
+    }
+    const dsx = site.x - px
+    const dsz = site.z - pz
+    const wx = dsx > halfSize || dsx < -halfSize ? site.x - size * Math.round(dsx * invSize) : site.x
+    const wz = dsz > halfSize || dsz < -halfSize ? site.z - size * Math.round(dsz * invSize) : site.z
+    const pdx = wx - px
+    const pdz = wz - pz
+    const pd2 = pdx * pdx + pdz * pdz
+    const coords = this.moverCoords
+    let tx = wx
+    let tz = wz
+    let keep = false
+
+    if (active.length > 0) {
+      const pruneR = MONUMENT_PRUNE_R + site.radius
+      if (pd2 <= pruneR * pruneR) {
+        keep = true
+      } else if (activeMovers > 0) {
+        const mPruneR = MONUMENT_MOVER_PRUNE_R + site.radius
+        const mPruneSq = mPruneR * mPruneR
+        for (let j = 0; j < activeMovers; j++) {
+          const mx = coords[j * 2]
+          const mz = coords[j * 2 + 1]
+          const dmx = site.x - mx
+          const dmz = site.z - mz
+          const mwx = dmx > halfSize || dmx < -halfSize ? site.x - size * Math.round(dmx * invSize) : site.x
+          const mwz = dmz > halfSize || dmz < -halfSize ? site.z - size * Math.round(dmz * invSize) : site.z
+          const mdx = mwx - mx
+          const mdz = mwz - mz
+          if (mdx * mdx + mdz * mdz <= mPruneSq) {
+            tx = mwx
+            tz = mwz
+            keep = true
+            break
+          }
+        }
+      }
+      if (!keep) {
+        for (let i = 0; i < active.length; i++) {
+          const col = active[i].collider
+          if (col.isValid()) this.world.removeCollider(col, true)
+        }
+        active.length = 0
+        out.x = NaN
+        out.z = NaN
+        return out
+      }
+      if (tx !== curTileX || tz !== curTileZ) {
+        const pos = this.colPos
+        for (let i = 0; i < active.length; i++) {
+          const c = active[i]
+          if (c.collider.isValid()) {
+            pos.x = tx + c.ox
+            pos.y = site.y + c.oy
+            pos.z = tz + c.oz
+            c.collider.setTranslation(pos)
+          }
+        }
+      }
+      out.x = tx
+      out.z = tz
+      return out
+    }
+
+    const actR = MONUMENT_ACTIVATE_R + site.radius
+    if (pd2 <= actR * actR) {
+      keep = true
+    } else if (activeMovers > 0) {
+      const mActR = MONUMENT_MOVER_ACTIVATE_R + site.radius
+      const mActSq = mActR * mActR
+      for (let j = 0; j < activeMovers; j++) {
+        const mx = coords[j * 2]
+        const mz = coords[j * 2 + 1]
+        const dmx = site.x - mx
+        const dmz = site.z - mz
+        const mwx = dmx > halfSize || dmx < -halfSize ? site.x - size * Math.round(dmx * invSize) : site.x
+        const mwz = dmz > halfSize || dmz < -halfSize ? site.z - size * Math.round(dmz * invSize) : site.z
+        const mdx = mwx - mx
+        const mdz = mwz - mz
+        if (mdx * mdx + mdz * mdz <= mActSq) {
+          tx = mwx
+          tz = mwz
+          keep = true
+          break
         }
       }
     }
-    for (const entry of this.archEntries) {
-      const a = entry.placement
-      const dax = a.x - px, daz = a.z - pz
-      const wx = dax > halfSize || dax < -halfSize ? a.x - size * Math.round(dax * invSize) : a.x
-      const wz = daz > halfSize || daz < -halfSize ? a.z - size * Math.round(daz * invSize) : a.z
-      if (wx === entry.colTileX && wz === entry.colTileZ) continue
-      entry.colTileX = wx
-      entry.colTileZ = wz
-      for (const c of entry.colliders) {
-        if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = a.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
+    if (keep) {
+      const origin = { x: tx, y: site.y, z: tz, scale: site.scale }
+      for (let i = 0; i < specs.length; i++) {
+        active.push(this.buildCollider(specs[i], origin, yaw, true))
       }
+      out.x = tx
+      out.z = tz
+      return out
+    }
+    out.x = NaN
+    out.z = NaN
+    return out
+  }
+
+  /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    this.syncArchEnabled()
+    const moved = !(Math.abs(px - this.syncX) < MONUMENT_SYNC_STEP && Math.abs(pz - this.syncZ) < MONUMENT_SYNC_STEP)
+    if (!this.streamColliders) {
+      if (!moved) return
+      this.syncX = px
+      this.syncZ = pz
+      const size = this.sampler.data.size
+      const halfSize = size * 0.5
+      const invSize = 1 / size
+      const pos = this.colPos
+      const m = this.placement
+      if (m && this.colliders.length) {
+        const dmx = m.x - px, dmz = m.z - pz
+        const wx = dmx > halfSize || dmx < -halfSize ? m.x - size * Math.round(dmx * invSize) : m.x
+        const wz = dmz > halfSize || dmz < -halfSize ? m.z - size * Math.round(dmz * invSize) : m.z
+        if (wx !== this.colTileX || wz !== this.colTileZ) {
+          this.colTileX = wx
+          this.colTileZ = wz
+          for (const c of this.colliders) {
+            if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = m.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
+          }
+        }
+      }
+      for (const entry of this.archEntries) {
+        const a = entry.placement
+        const dax = a.x - px, daz = a.z - pz
+        const wx = dax > halfSize || dax < -halfSize ? a.x - size * Math.round(dax * invSize) : a.x
+        const wz = daz > halfSize || daz < -halfSize ? a.z - size * Math.round(daz * invSize) : a.z
+        if (wx === entry.colTileX && wz === entry.colTileZ) continue
+        entry.colTileX = wx
+        entry.colTileZ = wz
+        for (const c of entry.colliders) {
+          if (c.collider.isValid()) { pos.x = wx + c.ox; pos.y = a.y + c.oy; pos.z = wz + c.oz; c.collider.setTranslation(pos) }
+        }
+      }
+      return
+    }
+
+    const moverCount = movers?.length ?? 0
+    if (!moved) {
+      if (moverCount === 0) {
+        if (this.lastMoverCount === 0) return
+        this.lastMoverCount = 0
+        this.moverSyncTick = 0
+      } else if (moverCount === this.lastMoverCount) {
+        if (++this.moverSyncTick < MONUMENT_MOVER_POLL_TICKS) return
+        this.moverSyncTick = 0
+      } else {
+        this.lastMoverCount = moverCount
+        this.moverSyncTick = 0
+      }
+    } else {
+      this.syncX = px
+      this.syncZ = pz
+      this.moverSyncTick = 0
+      this.lastMoverCount = moverCount
+    }
+
+    let activeMovers = 0
+    if (movers && moverCount > 0) {
+      if (this.moverCoords.length < moverCount * 2) this.moverCoords = new Float64Array(moverCount * 2)
+      for (let i = 0; i < moverCount; i++) {
+        const body = movers[i]
+        if (!body.isValid()) continue
+        const t = body.translation()
+        this.moverCoords[activeMovers * 2] = t.x
+        this.moverCoords[activeMovers * 2 + 1] = t.z
+        activeMovers++
+      }
+    }
+
+    const size = this.sampler.data.size
+    const halfSize = size * 0.5
+    const invSize = 1 / size
+    const m = this.placement
+    if (m) {
+      const res = this.syncStreamSite(
+        m, this.mainColliderSpecs, this.mainYaw, this.colliders,
+        this.colTileX, this.colTileZ, true,
+        px, pz, size, halfSize, invSize, activeMovers,
+      )
+      this.colTileX = res.x
+      this.colTileZ = res.z
+    }
+    for (let i = 0; i < this.archEntries.length; i++) {
+      const entry = this.archEntries[i]
+      const res = this.syncStreamSite(
+        entry.placement, entry.specs, entry.yaw, entry.colliders,
+        entry.colTileX, entry.colTileZ, this.archEnabled,
+        px, pz, size, halfSize, invSize, activeMovers,
+      )
+      entry.colTileX = res.x
+      entry.colTileZ = res.z
     }
   }
 
@@ -1185,7 +1418,8 @@ export class Monument implements System {
   update(dt: number): void {
     // A new design is new geometry and colliders on the same material: no shader is built.
     if (clampMonumentVariant(worldMonumentVariant.value) !== this.builtVariant) {
-      const px = this.colTileX, pz = this.colTileZ
+      const px = Number.isFinite(this.syncX) ? this.syncX : this.colTileX
+      const pz = Number.isFinite(this.syncZ) ? this.syncZ : this.colTileZ
       this.rebuild()
       if (Number.isFinite(px) && Number.isFinite(pz)) this.syncColliders(px, pz)
     }
