@@ -98,8 +98,8 @@ fn bloomKaris5F16(
   let kw4 = 0.125h / (1.0h + mix(dot(g4, lumW), max(g4.x, max(g4.y, g4.z)), cw));
 
   let wSum = max(kw0 + kw1 + kw2 + kw3 + kw4, 1e-4h);
-  let out = (g0 * kw0 + g1 * kw1 + g2 * kw2 + g3 * kw3 + g4 * kw4) / wSum;
-  return vec4<f32>(vec3<f32>(out), 1.0);
+  let res = (g0 * kw0 + g1 * kw1 + g2 * kw2 + g3 * kw3 + g4 * kw4) / wSum;
+  return vec4<f32>(vec3<f32>(res), 1.0);
 }
 `)
 
@@ -150,7 +150,7 @@ export const ANAMORPHIC_HOT_FLOOR = 0.85
 
 export interface FastBloomOptions {
   /**
-   * Optional UV-parameterized source sampler for the Pass 1 Jimenez 13-tap Karis prefilter.
+   * Optional UV-parameterized source sampler for the Pass 1 Karis prefilter.
    * When omitted, Pass 1 falls back to sampling `inputNode` once with the same chroma-aware
    * soft-knee threshold.
    */
@@ -158,6 +158,12 @@ export interface FastBloomOptions {
   chromaWeight?: N
   knee?: N
   anamorphic?: N
+  /**
+   * Lean 5-tap prefilter (center 0.5 + 4 inner diagonals 0.125 each) for `lite` / `base` post
+   * tiers, cutting Pass 1 full-res fetches by 61.5% (26 -> 10 taps/px) while feeding the exact
+   * same 5-group Karis firefly suppression and uniform-field energy preservation (#445).
+   */
+  leanPrefilter?: boolean
 }
 
 /** Pure CPU reference for the chroma-aware brightness metric (`mix(luma, max3, chromaWeight)`). */
@@ -235,6 +241,39 @@ export function evalKaris13Tap(
   return [sr * inv, sg * inv, sb * inv]
 }
 
+/**
+ * Pure CPU reference for the lean 5-tap Karis prefilter `[g, d, e, i, j]`
+ * (center weight 0.5 + four inner diagonals 0.125 each), verifying firefly suppression
+ * and uniform-field energy preservation.
+ */
+export function evalKaris5Tap(
+  taps: readonly (readonly [number, number, number])[],
+  threshold: number,
+  knee: number,
+  chromaWeight: number,
+): [number, number, number] {
+  const [g, d, e, i, j] = taps
+  const groups: readonly [readonly [number, number, number], number][] = [
+    [g, 0.5],
+    [d, 0.125],
+    [e, 0.125],
+    [i, 0.125],
+    [j, 0.125],
+  ]
+  let sr = 0, sg = 0, sb = 0, wSum = 0
+  for (const [grp, weight] of groups) {
+    const t = evalBloomSoftKnee(grp[0], grp[1], grp[2], threshold, knee, chromaWeight)
+    const peak = bloomChromaMetric(t[0], t[1], t[2], chromaWeight)
+    const kw = weight / (1 + peak)
+    sr += t[0] * kw
+    sg += t[1] * kw
+    sb += t[2] * kw
+    wSum += kw
+  }
+  const inv = 1 / Math.max(wSum, 1e-5)
+  return [sr * inv, sg * inv, sb * inv]
+}
+
 export class FastBloomNode extends Node {
   static get type(): string { return 'FastBloomNode' }
 
@@ -248,6 +287,7 @@ export class FastBloomNode extends Node {
   readonly updateBeforeType = NodeUpdateType.FRAME
 
   private readonly _sampleAt?: (uvNode: N) => N
+  private readonly _leanPrefilter: boolean
   private _resolutionScale = 0.25
   private _maxBaseSize = 0
   private _activeMips = BLOOM_MIPS
@@ -294,6 +334,7 @@ export class FastBloomNode extends Node {
     this.chromaWeight = options.chromaWeight?.isNode ? options.chromaWeight : uniform(options.chromaWeight ?? 0)
     this.anamorphic = options.anamorphic?.isNode ? options.anamorphic : uniform(options.anamorphic ?? 0)
     this._sampleAt = options.sampleAt
+    this._leanPrefilter = Boolean(options.leanPrefilter)
 
     const opts = {
       depthBuffer: false,
@@ -503,25 +544,34 @@ export class FastBloomNode extends Node {
       const dx = srcInv.x
       const dy = srcInv.y
       const sample = this._sampleAt
-      const a = sample(p.add(vec2(dx.mul(-2), dy.mul(2)))).toVar()
-      const b = sample(p.add(vec2(float(0), dy.mul(2)))).toVar()
-      const c = sample(p.add(vec2(dx.mul(2), dy.mul(2)))).toVar()
-      const d = sample(p.add(vec2(dx.negate(), dy))).toVar()
-      const e = sample(p.add(vec2(dx, dy))).toVar()
-      const f = sample(p.add(vec2(dx.mul(-2), float(0)))).toVar()
-      const g = sample(p).toVar()
-      const h = sample(p.add(vec2(dx.mul(2), float(0)))).toVar()
-      const i = sample(p.add(vec2(dx.negate(), dy.negate()))).toVar()
-      const j = sample(p.add(vec2(dx, dy.negate()))).toVar()
-      const k = sample(p.add(vec2(dx.mul(-2), dy.mul(-2)))).toVar()
-      const l = sample(p.add(vec2(float(0), dy.mul(-2)))).toVar()
-      const m = sample(p.add(vec2(dx.mul(2), dy.mul(-2)))).toVar()
+      let b0: N, b1: N, b2: N, b3: N, b4: N
+      if (this._leanPrefilter) {
+        b0 = sample(p).toVar()
+        b1 = sample(p.add(vec2(dx.negate(), dy))).toVar()
+        b2 = sample(p.add(vec2(dx, dy))).toVar()
+        b3 = sample(p.add(vec2(dx.negate(), dy.negate()))).toVar()
+        b4 = sample(p.add(vec2(dx, dy.negate()))).toVar()
+      } else {
+        const a = sample(p.add(vec2(dx.mul(-2), dy.mul(2)))).toVar()
+        const b = sample(p.add(vec2(float(0), dy.mul(2)))).toVar()
+        const c = sample(p.add(vec2(dx.mul(2), dy.mul(2)))).toVar()
+        const d = sample(p.add(vec2(dx.negate(), dy))).toVar()
+        const e = sample(p.add(vec2(dx, dy))).toVar()
+        const f = sample(p.add(vec2(dx.mul(-2), float(0)))).toVar()
+        const g = sample(p).toVar()
+        const h = sample(p.add(vec2(dx.mul(2), float(0)))).toVar()
+        const i = sample(p.add(vec2(dx.negate(), dy.negate()))).toVar()
+        const j = sample(p.add(vec2(dx, dy.negate()))).toVar()
+        const k = sample(p.add(vec2(dx.mul(-2), dy.mul(-2)))).toVar()
+        const l = sample(p.add(vec2(float(0), dy.mul(-2)))).toVar()
+        const m = sample(p.add(vec2(dx.mul(2), dy.mul(-2)))).toVar()
 
-      const b0 = d.add(e).add(i).add(j).mul(0.25)
-      const b1 = a.add(b).add(f).add(g).mul(0.25)
-      const b2 = b.add(c).add(g).add(h).mul(0.25)
-      const b3 = f.add(g).add(k).add(l).mul(0.25)
-      const b4 = g.add(h).add(l).add(m).mul(0.25)
+        b0 = d.add(e).add(i).add(j).mul(0.25)
+        b1 = a.add(b).add(f).add(g).mul(0.25)
+        b2 = b.add(c).add(g).add(h).mul(0.25)
+        b3 = f.add(g).add(k).add(l).mul(0.25)
+        b4 = g.add(h).add(l).add(m).mul(0.25)
+      }
 
       if (useShaderF16(bNode)) {
         enableF16(bNode)
