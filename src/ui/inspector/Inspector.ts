@@ -231,6 +231,8 @@ export interface ExtraCardOptions {
   owns?(): readonly string[]
   /** Called after every rebuild (rows are rebuilt when properties register) to refill rows. */
   fill?(): void
+  /** Called when the card body becomes visible inside an open inspector (to flush deferred DOM). */
+  onOpen?(): void
 }
 interface ExtraCard extends ExtraCardOptions { id: string; card: HTMLElement; summary(): string }
 
@@ -431,6 +433,9 @@ export class Inspector {
     if (value) {
       this.ensureBuilt()
       this.park(false)
+      for (const extra of this.extras.values()) {
+        if (extra.card.classList.contains('is-open')) extra.onOpen?.()
+      }
     }
     // Closing stops hit testing immediately, even while the panel fades away.
     this.element.inert = !value
@@ -1522,6 +1527,7 @@ export class Inspector {
     const body = card.querySelector<HTMLElement>('.wi-body')!
     const toggleButton = card.querySelector(':scope > .wi-head [data-wi="toggle"]') ?? card.querySelector(':scope > .wi-head')!
     card.classList.toggle('is-open', open); body.hidden = !open; body.inert = !open; toggleButton.setAttribute('aria-expanded', String(open))
+    if (open && this.shown) this.extras.get(id)?.onOpen?.()
     if (open !== (at >= 0)) this.remember()
     this.syncSingle()
   }

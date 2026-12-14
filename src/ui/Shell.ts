@@ -1427,6 +1427,12 @@ export class Shell implements System {
     this.minimap = new Minimap(terrain, this.element)
     this.minimap.setVisible(effectiveMapShow(hasCreatorAccess()))
   }
+  /** Overlap the deferred minimap terrain bake with entry pipeline compilation (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (!this.minimap?.needsTerrainBake) return
+    this.minimap.warmTerrain()
+    await yieldFrame('Minimap terrain')
+  }
   /** The camera the descent from the galaxy drives. */
   setCinematicCamera(camera: CinematicCamera): void { this.cinematic = camera }
   /**
@@ -4915,14 +4921,17 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
   }
   frameId = requestAnimationFrame(preTick)
 
+  let stackLayoutDirty = false
   const resetStackLayout = () => {
+    if (!stackLayoutDirty) return
+    stackLayoutDirty = false
     for (const prop of ['bottom', 'left', 'max-width']) stack.style.removeProperty(prop)
   }
   // Keep `.bottom-stack` clear of the lobby's corner docks while `.entry-wait` is showing:
   // between them where wide enough (>= 300 px), else above them (upright phones).
   const clearControls = () => {
     resetStackLayout()
-    if (!line.isConnected || shell.playing) return
+    if (!pending || !line.isConnected || shell.playing) return
     const box = stack.getBoundingClientRect()
     let top = innerHeight, from = 0, to = innerWidth, hit = false
     for (const el of shell.element.querySelectorAll<HTMLElement>('.lobby-gear-dock, .lobby-version-dock')) {
@@ -4935,10 +4944,11 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
     }
     if (!hit) return
     const room = to - from - 32
+    stackLayoutDirty = true
     if (room >= 300) { stack.style.left = `${Math.round(from + 16 + room / 2)}px`; stack.style.maxWidth = `${Math.round(room)}px` }
     else stack.style.bottom = `${Math.round(innerHeight - top + 12)}px`
   }
-  addEventListener('resize', () => { if (line.isConnected) clearControls() }, { signal: events.signal })
+  addEventListener('resize', () => { if (pending && line.isConnected) clearControls() }, { signal: events.signal })
 
   const show = () => {
     clearInterval(countdown); countdown = undefined
