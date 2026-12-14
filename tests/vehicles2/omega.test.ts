@@ -163,7 +163,9 @@ describe('the Omega\'s builds', () => {
     expect(v.craft.triangles + v.gear.triangles).toBeLessThanOrEqual(12000)
     for (const mesh of v.gear.meshes) {
       expect(Array.from(mesh.geometry.attributes.position.array).every(Number.isFinite)).toBe(true)
-      expect(Array.from(mesh.instanceMatrix.array).every(Number.isFinite)).toBe(true)
+      if (mesh instanceof THREE.InstancedMesh) {
+        expect(Array.from(mesh.instanceMatrix.array).every(Number.isFinite)).toBe(true)
+      }
     }
     v.dispose()
   })
@@ -463,7 +465,7 @@ describe('the Omega\'s tracks', () => {
     const { h, v, input } = truck(2)
     h.step(v, 150)
     v.update(0.02, 1)
-    const belt = v.gear.meshes[0]
+    const belt = v.gear.meshes[0] as THREE.InstancedMesh
     expect(belt.count).toBe(v.wheelCount * BELT_LINKS)
     const parked = Array.from(belt.instanceMatrix.array)
     Object.assign(input.state, { y: 1 })

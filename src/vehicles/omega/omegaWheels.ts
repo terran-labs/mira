@@ -21,6 +21,7 @@
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
+import { DynamicMeshBatch } from '../skins/dynamicBatch'
 import { mergedMaterial, mergedSurfaces } from '../skins/mergeStatic'
 import { meshToHubMatrix, treadPoints, treadReach } from '../skins/treadReach'
 import { Batch, craftMaterial, disposeCraft } from './craftKit'
@@ -169,8 +170,8 @@ export function beltAt(s: number, out: BeltPlace): BeltPlace {
 
 export class OmegaWheels {
   readonly object = new T.Group()
-  /** The rubber, then the metal. */
-  readonly meshes: T.InstancedMesh[] = []
+  /** The rubber (InstancedMesh), then the metal (plain DynamicMeshBatch sharing merged16|s). */
+  readonly meshes: (T.InstancedMesh | DynamicMeshBatch)[] = []
   private readonly matrix = new T.Matrix4()
   private readonly place = new T.Vector3()
   private readonly turn = new T.Quaternion()
@@ -196,7 +197,9 @@ export class OmegaWheels {
    * builds is replaced in a browser before it is seated, so it is left to the first seat.
    */
   private warmTread(): void {
-    if (this.seatsTyres) for (const mesh of this.meshes) treadPoints(mesh.geometry)
+    if (this.seatsTyres) {
+      for (const mesh of this.meshes) if (mesh instanceof T.InstancedMesh) treadPoints(mesh.geometry)
+    }
   }
 
   /** True when this running gear seats its drawn tyres or track pods on the drawn ground (issues 592, 639). */
@@ -241,7 +244,10 @@ export class OmegaWheels {
     else this.euler.set(spin, steer, 0)
     this.matrix.compose(this.place.set(0, 0, 0), this.turn.setFromEuler(this.euler), this.size.set(width, size, size))
     let reach = -Infinity
-    for (const mesh of this.meshes) reach = Math.max(reach, treadReach(treadPoints(mesh.geometry), normal, this.matrix))
+    for (const mesh of this.meshes) {
+      if (!(mesh instanceof T.InstancedMesh)) continue
+      reach = Math.max(reach, treadReach(treadPoints(mesh.geometry), normal, this.matrix))
+    }
     return reach
   }
 
@@ -257,12 +263,20 @@ export class OmegaWheels {
     else this.wheel(b, rubber, steel, gear === 'offroad')
     const holder = new T.Group()
     for (const part of b.build(holder, this.object.name)) {
-      // A pod's rubber is its belt: one instance a link. Everything else is one instance a wheel.
-      const mesh = new T.InstancedMesh(part.geometry, part.material, gear === 'tracks' && part.material === rubber ? count * BELT_LINKS : count)
+      const isSteel = part.material === steel
+      // A pod's rubber is its belt: one instance a link. Steel hub/frame uses plain DynamicMeshBatch
+      // so it shares the non-instanced merged16|s showroom PBR pipeline instead of compiling a duplicate
+      // instanced shader during stageFleet / drawCoveredGear (#151).
+      const mesh: T.InstancedMesh | DynamicMeshBatch = isSteel
+        ? new DynamicMeshBatch(part.geometry, steel, count)
+        : new T.InstancedMesh(part.geometry, part.material, gear === 'tracks' && part.material === rubber ? count * BELT_LINKS : count)
+      if (isSteel) part.geometry.dispose()
       mesh.name = part.name
       mesh.castShadow = mesh.receiveShadow = true
-      // The wheels never leave the body: one fixed sphere round it, so no instance is measured each frame.
-      mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)
+      // The wheels never leave the body: one fixed sphere round it, so no bounds scan runs each frame.
+      const sphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)
+      if (mesh instanceof T.InstancedMesh) mesh.boundingSphere = sphere
+      else mesh.geometry.boundingSphere = sphere
       this.meshes.push(mesh)
       this.object.add(mesh)
     }
@@ -333,9 +347,16 @@ export class OmegaWheels {
     if (this.mirrored && x > 0) this.euler.set(-spin, steer + Math.PI, 0)
     else this.euler.set(spin, steer, 0)
     this.matrix.compose(this.place.set(x, y, z), this.turn.setFromEuler(this.euler), this.size.set(width, size, size))
-    if (this.gear !== 'tracks') { for (const mesh of this.meshes) mesh.setMatrixAt(i, this.matrix); return }
+    if (this.gear !== 'tracks') {
+      for (const mesh of this.meshes) {
+        if (mesh instanceof DynamicMeshBatch) mesh.setMatrixAt(i, this.matrix, false)
+        else mesh.setMatrixAt(i, this.matrix)
+      }
+      return
+    }
     const [belt, frame] = this.meshes
-    frame.setMatrixAt(i, this.matrix)
+    if (frame instanceof DynamicMeshBatch) frame.setMatrixAt(i, this.matrix, false)
+    else frame.setMatrixAt(i, this.matrix)
     for (let k = 0; k < BELT_LINKS; k++) {
       const at = beltAt(k * LINK - run / size, this.beltPlace)
       this.link.compose(this.place.set(0, at.y, at.z), this.linkTurn.setFromAxisAngle(OmegaWheels.X, at.turn), OmegaWheels.ONE).premultiply(this.matrix)
@@ -359,7 +380,7 @@ export class OmegaWheels {
       mesh.removeFromParent()
       releaseVehicleGeometry(mesh.geometry)
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
-      mesh.dispose()
+      if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }
     this.meshes.length = 0
     for (let i = 0; i < this.count; i++) {
@@ -399,7 +420,7 @@ export class OmegaWheels {
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
         if (!keepSharedMaterials || mergedSurfaces.has(m)) m.dispose()
       }
-      mesh.dispose()
+      if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }
     this.meshes.length = 0
     for (const { geometry, roles } of surfaces) {
@@ -427,13 +448,19 @@ export class OmegaWheels {
 
   /** Send this frame's placements to the renderer. */
   commit(): void {
-    for (const mesh of this.meshes) mesh.instanceMatrix.needsUpdate = true
+    for (const mesh of this.meshes) {
+      if (mesh instanceof DynamicMeshBatch) mesh.commit()
+      else mesh.instanceMatrix.needsUpdate = true
+    }
   }
 
-  /** Triangles drawn: each instanced mesh times its instances, plus any mounted GLB track pods. */
+  /** Triangles drawn: each instanced mesh times its instances, plus any plain batch or mounted GLB track pods. */
   get triangles(): number {
     let n = 0
-    for (const mesh of this.meshes) n += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3 * mesh.count
+    for (const mesh of this.meshes) {
+      const mult = mesh instanceof T.InstancedMesh ? mesh.count : 1
+      n += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3 * mult
+    }
     for (const pod of this.glbPods) {
       pod.root.traverse(o => {
         if (o instanceof T.Mesh) n += (o.geometry.index?.count ?? o.geometry.attributes.position.count) / 3
@@ -443,7 +470,7 @@ export class OmegaWheels {
   }
 
   dispose(): { geometries: number; materials: number } {
-    for (const mesh of this.meshes) mesh.dispose()
+    for (const mesh of this.meshes) if (mesh instanceof T.InstancedMesh) mesh.dispose()
     // Body materials belong to OmegaBody. Each pod corner retained its own geometry reference.
     for (const pod of this.glbPods) pod.root.removeFromParent()
     for (const geo of this.ownedPodGeos) releaseVehicleGeometry(geo)
