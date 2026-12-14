@@ -19,7 +19,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, normalView, normalWorld, normalWorldGeometry, positionGeometry,
+  Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, positionGeometry,
   positionLocal, positionPrevious, positionView, positionViewDirection, positionWorld, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -278,14 +278,14 @@ fn stoneBodyRoughF16(
 const stonePaintSiltF16 = wgslFn(`
 fn stonePaintSiltF16(baseIn: vec3<f32>, bodyIn: vec3<f32>, siltIn: f32, gritIn: f32) -> vec3<f32> {
   let bCol = vec3<f16>(baseIn);
-  var out = bCol * vec3<f16>(bodyIn);
+  var result = bCol * vec3<f16>(bodyIn);
   let s = f16(siltIn);
   if (s > 0.001h) {
     let lum = dot(bCol, vec3<f16>(0.3h, 0.55h, 0.15h));
     let pale = vec3<f16>(1.5h, 1.46h, 1.3h);
-    out = mix(out, mix(bCol, vec3<f16>(lum), 0.6h) * pale * (f16(gritIn) * 0.1h + 1.0h), s);
+    result = mix(result, mix(bCol, vec3<f16>(lum), 0.6h) * pale * (f16(gritIn) * 0.1h + 1.0h), s);
   }
-  return vec3<f32>(out);
+  return vec3<f32>(result);
 }
 `)
 
@@ -498,7 +498,7 @@ export function stoneLook(at: N, opt: StoneOptions = {}): StoneLook {
     })
     return out
   })()
-  const anchor: N = (hasLaminae ? fineNoise.x.add(bedData.x).add(laminae) : fineNoise.x.add(bedData.x)).add(patina).add(silt).add(height).mul(0)
+  const anchor: N = (hasLaminae ? fineNoise.x.add(bedData.x).add(laminae) : fineNoise.x.add(bedData.x)).add(patina).add(silt).add(height).add(bodyRough.w).mul(0)
   return { gain, paint, roughness, normal, anchor }
 }
 
@@ -598,12 +598,19 @@ export function createOpaqueStoneMaterial(opts: {
   const fineMottleW = vReefVert.x
   const colony = vReefVert.y
   const flare = vReefVert.z
-  const mottleFn = Fn(([pos, w]: [N, N]) => {
-    const fine = float(0).toVar()
-    If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(pos.mul(6.5)).mul(0.07).mul(w)) })
-    return mx_noise_float(pos.mul(1.7)).mul(0.16).add(fine).add(1)
-  }, { pos: 'vec3', w: 'float', return: 'float' })
-  const makeMottle = () => mottleFn(positionLocal, fineMottleW)
+  const mobileStone = resolvedQualityProfile() === 'mobile'
+  const makeMottle = (() => {
+    if (mobileStone) {
+      const fn = Fn(([pos]: [N]) => mx_noise_float(pos.mul(1.7)).mul(0.16).add(1), { pos: 'vec3', return: 'float' })
+      return () => fn(positionLocal)
+    }
+    const fn = Fn(([pos, w]: [N, N]) => {
+      const fine = float(0).toVar()
+      If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(pos.mul(6.5)).mul(0.07).mul(w)) })
+      return mx_noise_float(pos.mul(1.7)).mul(0.16).add(fine).add(1)
+    }, { pos: 'vec3', w: 'float', return: 'float' })
+    return () => fn(positionLocal, fineMottleW)
+  })()
   const tint = attribute('color', 'vec3')
   const surf = attribute('surf', 'vec2')
   const bio = attribute('bio', 'vec4')
@@ -640,7 +647,9 @@ export function createOpaqueStoneMaterial(opts: {
   mat.normalNode = stone.normal(bare)
   const glow = surf.x
   const sight = positionWorld.sub(cameraPosition).normalize().toVar()
-  const facing = normalView.dot(positionViewDirection).toVar()
+  // Use geometric view normal here so emissive mineral core glow does not force Three.js to
+  // re-emit the entire stone.normal() dFdx/dFdy Mikkelsen block inside the emissive branch (#151).
+  const facing = normalViewGeometry.dot(positionViewDirection).toVar()
   mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     If(glow.greaterThan(0.001), () => {
@@ -761,20 +770,26 @@ export class BenthicReef implements System {
     // Every material: a mottle drawn from position, so a 10 m spire is not flat paint. The
     // colour node multiplies the vertex and instance colours; it does not replace them.
     // Pack fine-mottle fade, colony phase, and wake flare into one vec3 varying to stay well under WebGPU's 16-varying limit.
+    const mobileCrystal = resolvedQualityProfile() === 'mobile'
     const viewDist = positionView.length().toVar()
-    const vReefVert = vec3(
-      float(1).sub(smoothstep(35, 75, viewDist)),
-      float(instanceIndex).mul(0.6180339887).fract(),
-      wakeFlare(positionWorld),
-    ).toVarying('vReefVert')
-    const fineMottleW = vReefVert.x
-    const colony = vReefVert.y
-    const makeMottle = () => Fn(() => {
-      const fine = float(0).toVar()
-      const w = fineMottleW.toVar()
-      If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
-      return mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fine).add(1)
-    })()
+    // Crystals do not react to wakeFlare; pack only the fields crystalMaterial actually reads
+    // (colony + crystalNear on mobile; plus fineMottleW on desktop) to drop dead wakeFlare VS WGSL (#151).
+    const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, viewDist))
+    const colonyExpr = float(instanceIndex).mul(0.6180339887).fract()
+    const vCrystalVert: N = mobileCrystal
+      ? vec2(colonyExpr, crystalNear).toVarying('vCrystalVert')
+      : vec3(float(1).sub(smoothstep(35, 75, viewDist)), colonyExpr, crystalNear).toVarying('vCrystalVert')
+    const fineMottleW = mobileCrystal ? float(0) : vCrystalVert.x
+    const colony = mobileCrystal ? vCrystalVert.x : vCrystalVert.y
+    const crystalNearV = mobileCrystal ? vCrystalVert.y : vCrystalVert.z
+    const makeMottle = mobileCrystal
+      ? () => mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(1)
+      : () => Fn(() => {
+        const fine = float(0).toVar()
+        const w = fineMottleW.toVar()
+        If(w.greaterThan(0.001), () => { fine.assign(mx_noise_float(positionLocal.mul(6.5)).mul(0.07).mul(w)) })
+        return mx_noise_float(positionLocal.mul(1.7)).mul(0.16).add(fine).add(1)
+      })()
 
 
     // Translucent spires (#314): the crystal's own colour, its fracture light set drifting
@@ -786,15 +801,14 @@ export class BenthicReef implements System {
     const glow = surf.x
     const sight = positionWorld.sub(cameraPosition).normalize().toVar()
     const facing = normalView.dot(positionViewDirection).toVar()
-    const crystalNear = float(1).sub(smoothstep(CRYSTAL.lightNear, CRYSTAL.lightFar, viewDist)).toVarying('vCrystalNear')
     this.crystalMaterial.name = 'benthic-crystal'
     this.crystalMaterial.userData.leanFog = 'underwater'
     this.crystalMaterial.colorNode = vec3(makeMottle())
     this.crystalMaterial.emissiveNode = crystalGlow({
       color: tint.mul(1.1), mask: glow, world: positionWorld, sight, normal: normalWorld,
-      along: bio.x, organ: bio.z.add(colony), facing, near: crystalNear,
+      along: bio.x, organ: bio.z.add(colony), facing, near: crystalNearV,
     })
-    this.crystalMaterial.opacityNode = crystalOpacityNode({ facing, around: bio.y, along: bio.x, near: crystalNear })
+    this.crystalMaterial.opacityNode = crystalOpacityNode({ facing, around: bio.y, along: bio.x, near: crystalNearV })
     applyCurve(this.crystalMaterial, 'instance')
     scene.add(this.group)
     if (deferInitialRebuild) {
