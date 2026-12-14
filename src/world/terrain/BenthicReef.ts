@@ -743,6 +743,7 @@ export class BenthicReef implements System {
   private activeMobile = false
   private drawDistance = 260
   private requestedDrawDistance = 260
+  private warmMeshes: THREE.InstancedMesh[] = []
   count = 0
 
   constructor(
@@ -751,6 +752,7 @@ export class BenthicReef implements System {
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
     private readonly streamColliders = false,
+    deferInitialRebuild = false,
   ) {
     this.group.name = 'benthic-reef'
     this.group.matrixAutoUpdate = false
@@ -795,7 +797,67 @@ export class BenthicReef implements System {
     this.crystalMaterial.opacityNode = crystalOpacityNode({ facing, around: bio.y, along: bio.x, near: crystalNear })
     applyCurve(this.crystalMaterial, 'instance')
     scene.add(this.group)
+    if (deferInitialRebuild) {
+      this.group.visible = false
+    } else {
+      this.rebuild()
+    }
+  }
+
+  /** Overlap the deferred reef layout & patch population with entry shader compilation (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (this.built) return
     this.rebuild()
+    if (this.streamColliders && Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
+      this.syncColliders(this.lastSyncX, this.lastSyncZ)
+    }
+    await yieldFrame('Benthic reef')
+  }
+
+  private clearWarmMeshes(): void {
+    for (const mesh of this.warmMeshes) {
+      this.group.remove(mesh)
+      mesh.geometry.dispose()
+      mesh.dispose()
+      retire(mesh)
+    }
+    this.warmMeshes = []
+  }
+
+  /** Build 1-triangle placeholder InstancedMeshes with exact reef vertex layouts for async precompile while deferred. */
+  private ensureWarmMeshes(): readonly THREE.InstancedMesh[] {
+    if (this.warmMeshes.length > 0) return this.warmMeshes
+    const receiveShadow = resolvedQualityProfile() !== 'mobile'
+    const makeWarm = (material: THREE.MeshStandardNodeMaterial, name: string, flexKind?: number, renderOrder?: number): THREE.InstancedMesh => {
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0]), 3))
+      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3))
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1]), 3))
+      g.setAttribute('surf', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 1, 0, 1]), 2))
+      g.setAttribute('bio', new THREE.BufferAttribute(new Float32Array(12), 4))
+      g.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
+      const mesh = new THREE.InstancedMesh(g, material, 1)
+      mesh.setMatrixAt(0, new THREE.Matrix4())
+      mesh.setColorAt(0, new THREE.Color(1, 1, 1))
+      mesh.instanceMatrix.needsUpdate = true
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      mesh.castShadow = false
+      mesh.receiveShadow = receiveShadow
+      mesh.visible = false
+      mesh.name = name
+      if (flexKind !== undefined) mesh.userData.reefFlex = { kind: flexKind, invTop: 1, v: new THREE.Vector4() }
+      if (renderOrder !== undefined) mesh.renderOrder = renderOrder
+      this.group.add(mesh)
+      return mesh
+    }
+    this.warmMeshes = [
+      makeWarm(this.rockMaterial, 'benthic-rock'),
+      makeWarm(this.polypMaterial, 'benthic-coral', 0),
+    ]
+    if (crystalTranslucency.value > 0) {
+      this.warmMeshes.push(makeWarm(this.crystalMaterial, 'benthic-crystal', undefined, CRYSTAL_RENDER_ORDER))
+    }
+    return this.warmMeshes
   }
 
   setDrawDistance(metres: number): void {
@@ -864,6 +926,7 @@ export class BenthicReef implements System {
   }
 
   private clear(): void {
+    this.clearWarmMeshes()
     this.soft = []
     this.softCount = 0
     for (const p of this.patches) {
@@ -1122,6 +1185,12 @@ export class BenthicReef implements System {
 
   /** One mesh of each material this world drew. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (!this.built) {
+      const data = this.sampler.data
+      if (data.settings.dry > 0 || (worldSeaKind.value as number) !== 1) return
+      for (const mesh of this.ensureWarmMeshes()) yield mesh
+      return
+    }
     const warmed = new Set<THREE.Material>()
     for (const p of this.patches) {
       const mat = p.mesh.material as THREE.Material
@@ -1137,6 +1206,11 @@ export class BenthicReef implements System {
 
   /** Keep each collider on the tile image nearest the player (`keepSeam()`), streaming nearby specs when enabled. */
   syncColliders(px: number, pz: number): void {
+    if (!this.built) {
+      this.lastSyncX = px
+      this.lastSyncZ = pz
+      return
+    }
     const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     if (!this.streamColliders) {
       // An image changes only for a formation half a world away, so a few metres of travel

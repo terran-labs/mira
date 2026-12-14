@@ -1947,6 +1947,9 @@ export class SeabedLife implements System {
   }
 
   syncColliders(px: number, pz: number): void {
+    this.lastSyncX = px
+    this.lastSyncZ = pz
+    if (!this.built) return
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))
     const dpx = px - this.anchorX, dpz = pz - this.anchorZ
     const flexible = waterShaftContact.value > 0
@@ -2117,6 +2120,9 @@ export class SeabedLife implements System {
   private builtSea = NaN
   private builtSeaKind = -1
   private builtFrozen = false
+  private lastSyncX = NaN
+  private lastSyncZ = NaN
+  private warmMeshes: THREE.Mesh[] = []
   private drawDistance = 240
   cobbleCount = 0
   grassCount = 0
@@ -2132,6 +2138,7 @@ export class SeabedLife implements System {
     private readonly world?: RAPIER.World,
     /** The terrain's material: rooted plants take the bed's colour from it at their feet (terrain.vegBlend). */
     look: TerrainMaterial | null = null,
+    deferInitialRebuild = false,
   ) {
     this.group.name = 'seabed-life'
     // The group never moves; its meshes keep their own matrices (matrixAutoUpdate false and
@@ -2577,7 +2584,82 @@ export class SeabedLife implements System {
     this.fishMat = fishMat
 
     scene.add(this.group)
+    if (deferInitialRebuild) {
+      this.worldSizeVal = sampler.data.size
+      this.group.visible = false
+    } else {
+      this.rebuild()
+    }
+  }
+
+  /** Overlap the deferred seabed layout, base geometry, and patch builds with entry shader compilation (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (this.built) return
     this.rebuild()
+    if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
+      this.syncColliders(this.lastSyncX, this.lastSyncZ)
+    }
+    await yieldFrame('Seabed life')
+  }
+
+  private clearWarmMeshes(): void {
+    for (const mesh of this.warmMeshes) {
+      this.group.remove(mesh)
+      mesh.geometry.dispose()
+      retire(mesh)
+    }
+    this.warmMeshes = []
+  }
+
+  /** Build 1-triangle placeholder meshes matching flora and fish vertex layouts for async precompile while deferred. */
+  private ensureWarmMeshes(): readonly THREE.Mesh[] {
+    if (this.warmMeshes.length > 0) return this.warmMeshes
+    const receiveShadow = resolvedQualityProfile() !== 'mobile'
+
+    const floraGeom = new THREE.InstancedBufferGeometry()
+    const floraBuf = new THREE.InterleavedBuffer(new Float32Array(3 * FLORA_STRIDE), FLORA_STRIDE)
+    const part = (size: number, offset: number) => new THREE.InterleavedBufferAttribute(floraBuf, size, offset)
+    floraGeom.setAttribute('position', part(3, 0))
+    floraGeom.setAttribute('normal', part(3, 3))
+    floraGeom.setAttribute('color', part(3, 6))
+    floraGeom.setAttribute('floraSurf', part(FLORA_SURF, 9))
+    floraGeom.setAttribute('floraMorphPos', part(3, 13))
+    floraGeom.setAttribute('floraMorphNor', part(3, 16))
+    floraGeom.setAttribute('floraMorphCol', part(3, 19))
+    floraGeom.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
+    floraGeom.instanceCount = 1
+    floraGeom.setAttribute('floraOrigin', new THREE.InstancedBufferAttribute(new Float32Array(4), 4))
+    floraGeom.setAttribute('floraSpin', new THREE.InstancedBufferAttribute(new Float32Array(4), 4))
+    floraGeom.setAttribute('floraTint', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1]), 3))
+    floraGeom.setAttribute('floraGlow', new THREE.InstancedBufferAttribute(new Float32Array(3), 3))
+    const floraMesh = new THREE.Mesh(floraGeom, this.floraMat)
+    floraMesh.userData.floraSpecies = FLORA_SPECIES.grass
+    floraMesh.castShadow = false
+    floraMesh.receiveShadow = receiveShadow
+    floraMesh.visible = false
+    floraMesh.name = 'seabed-grass'
+    this.group.add(floraMesh)
+
+    const fishGeom = new THREE.InstancedBufferGeometry()
+    fishGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0]), 3))
+    fishGeom.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3))
+    fishGeom.setAttribute('color', new THREE.BufferAttribute(new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1]), 3))
+    fishGeom.setAttribute('fishSurf', new THREE.BufferAttribute(new Float32Array(3 * FISH_SURF), FISH_SURF))
+    fishGeom.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
+    fishGeom.instanceCount = 1
+    fishGeom.setAttribute('shoalCenter', new THREE.InstancedBufferAttribute(new Float32Array(3), 3))
+    fishGeom.setAttribute('fishOrbit', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 0, 0]), 4))
+    fishGeom.setAttribute('fishTint', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1, 1]), 4))
+    fishGeom.setAttribute('fishSeparation', new THREE.InstancedBufferAttribute(new Float32Array(2), 2))
+    const fishMesh = new THREE.Mesh(fishGeom, this.fishMat)
+    fishMesh.castShadow = false
+    fishMesh.receiveShadow = receiveShadow
+    fishMesh.visible = false
+    fishMesh.name = 'seabed-fish'
+    this.group.add(fishMesh)
+
+    this.warmMeshes = [floraMesh, fishMesh]
+    return this.warmMeshes
   }
 
   /** Update the canonical tile coordinates of the active player vehicle for interactive parting swish. */
@@ -2598,6 +2680,7 @@ export class SeabedLife implements System {
   }
 
   private clear(): void {
+    this.clearWarmMeshes()
     for (const collider of this.holdfasts.values()) this.world?.removeCollider(collider, true)
     this.holdfasts.clear()
     this.visibleFrom.clear()
@@ -2971,6 +3054,14 @@ export class SeabedLife implements System {
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (!this.built) {
+      const data = this.sampler.data
+      if (data.settings.dry > 0 || (worldSeaKind.value as number) !== 1 || seaFrozen()) return
+      // Chimneys share cobbleMat and exact stone vertex attributes with seabed-cobbles.
+      yield this.chimneys.mesh
+      for (const mesh of this.ensureWarmMeshes()) yield mesh
+      return
+    }
     if (this.sites.length > 0) yield this.chimneys.mesh
     const seen = new Set<string>()
     for (const entry of this.patches) {
@@ -3078,7 +3169,9 @@ export class SeabedLife implements System {
     const frozen = seaFrozen()
     // Never from inside a rebuild, and never because the sea's level is not a number both times (issue 419).
     if (!this.rebuilding && (!this.built || seaKind !== this.builtSeaKind || frozen !== this.builtFrozen || (!Object.is(sea, this.builtSea) && seaSettled()))) {
+      const hadSync = Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)
       this.rebuild()
+      if (hadSync) this.syncColliders(this.lastSyncX, this.lastSyncZ)
       return
     }
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))
