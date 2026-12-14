@@ -131,6 +131,8 @@ function rockGeometry(v: CavernVolume): THREE.BufferGeometry {
 export class Caverns implements System {
   private readonly group = new THREE.Group()
   private readonly entries: CavernEntry[] = []
+  private pendingFar: CavernPlacement[] = []
+  private warmRevision = 0
   private crystalGeo: THREE.BufferGeometry | null = null
   private crystalMat: THREE.MeshStandardNodeMaterial | null = null
   private drawDistance = 1600
@@ -146,6 +148,8 @@ export class Caverns implements System {
     /** The world's cave rock (rockMaterial.ts), shared with the spring caves. Not owned here. */
     private readonly caveRock: CaveRock,
     private readonly lazyNear: boolean = Boolean(camera),
+    /** Defer non-nearest cavern far volumes from synchronous boot into warmCpuDuringBatch() (#151). */
+    private readonly deferFar: boolean = false,
   ) {
     this.group.name = 'caverns'
     // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
@@ -159,6 +163,8 @@ export class Caverns implements System {
   }
 
   private clear(): void {
+    this.warmRevision++
+    this.pendingFar.length = 0
     for (const entry of this.entries) {
       if (entry.near) {
         this.group.remove(entry.near.ground, entry.near.rock)
@@ -259,41 +265,110 @@ export class Caverns implements System {
     if (markCurve) markStaticCurveTree(this.group)
   }
 
+  private buildFarEntry(c: CavernPlacement): CavernEntry {
+    const data = this.sampler.data
+    const farVol = buildCavernVolume(data, c, 2)
+    this.stats.ms += farVol.ms
+    const far = this.buildLevelMeshes(farVol, 2, c.centreX, c.centreZ, true)
+    this.stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
+    const top = far.ground.geometry.boundingBox!.max.y
+    const lodD = LOD_DISTANCE + c.clearRadius
+    const nearBuildD = lodD + 40
+    const entry: CavernEntry = {
+      placement: c,
+      near: null,
+      far,
+      crystals: null,
+      unregisterCrystalsSkip: null,
+      collider: null,
+      colX: c.centreX,
+      colZ: c.centreZ,
+      top,
+      lodDSq: lodD * lodD,
+      nearBuildDSq: nearBuildD * nearBuildD,
+      horizBase: 0,
+      topAngleInvR: -1,
+      sun: { x: 0, y: -2, z: 0, target: 0, share: 0, measured: false },
+      mouthSky: [0, 0, 0],
+    }
+    if (!this.lazyNear) {
+      this.ensureNear(entry, c.centreX, c.centreZ, false)
+    }
+    this.entries.push(entry)
+    this.stats.count++
+    return entry
+  }
+
+  private flushPendingFar(): void {
+    if (!this.pendingFar.length) return
+    while (this.pendingFar.length > 0) {
+      const next = this.pendingFar.shift()
+      if (next) this.buildFarEntry(next)
+    }
+    markStaticCurveTree(this.group)
+    this.placedInvR = NaN
+    this.place()
+    if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
+      const px = this.lastSyncX, pz = this.lastSyncZ
+      this.lastSyncX = NaN
+      this.lastSyncZ = NaN
+      this.syncColliders(px, pz)
+    }
+  }
+
+  /** Build deferred distant cavern far volumes while entry shaders compile (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (!this.pendingFar.length) return
+    const rev = this.warmRevision
+    while (this.pendingFar.length > 0) {
+      await yieldFrame('Building caverns')
+      if (rev !== this.warmRevision) return
+      const next = this.pendingFar.shift()
+      if (!next) break
+      this.buildFarEntry(next)
+    }
+    if (rev !== this.warmRevision) return
+    markStaticCurveTree(this.group)
+    this.placedInvR = NaN
+    this.place()
+    if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
+      const px = this.lastSyncX, pz = this.lastSyncZ
+      this.lastSyncX = NaN
+      this.lastSyncZ = NaN
+      this.syncColliders(px, pz)
+    }
+  }
+
   rebuild(): void {
     this.clear()
     const data = this.sampler.data
     const stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
     this.stats = stats
-    for (const c of data.caverns ?? []) {
-      const farVol = buildCavernVolume(data, c, 2)
-      stats.ms += farVol.ms
-      const far = this.buildLevelMeshes(farVol, 2, c.centreX, c.centreZ, true)
-      stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
-      const top = far.ground.geometry.boundingBox!.max.y
-      const lodD = LOD_DISTANCE + c.clearRadius
-      const nearBuildD = lodD + 40
-      const entry: CavernEntry = {
-        placement: c,
-        near: null,
-        far,
-        crystals: null,
-        unregisterCrystalsSkip: null,
-        collider: null,
-        colX: c.centreX,
-        colZ: c.centreZ,
-        top,
-        lodDSq: lodD * lodD,
-        nearBuildDSq: nearBuildD * nearBuildD,
-        horizBase: 0,
-        topAngleInvR: -1,
-        sun: { x: 0, y: -2, z: 0, target: 0, share: 0, measured: false },
-        mouthSky: [0, 0, 0],
+    const caverns = data.caverns ?? []
+    if (this.deferFar && caverns.length > 1) {
+      // Build ONLY the spawn-nearest cavern's 2 m far volume synchronously so precompileMeshes()
+      // immediately has real cavern-ground-2m + cavern-rock-2m; defer remaining caverns into
+      // warmCpuDuringBatch() (#151).
+      const spawn = data.layout.spawns?.[0]
+      const refX = spawn ? spawn.x : 0
+      const refZ = spawn ? spawn.z : 0
+      const size = data.size, halfSize = size * 0.5, invSize = 1 / size
+      let nearestIdx = 0
+      let bestDistSq = Infinity
+      for (let i = 0; i < caverns.length; i++) {
+        const c = caverns[i]
+        const dx = c.centreX - refX, dz = c.centreZ - refZ
+        const wx = dx > halfSize || dx < -halfSize ? dx - size * Math.round(dx * invSize) : dx
+        const wz = dz > halfSize || dz < -halfSize ? dz - size * Math.round(dz * invSize) : dz
+        const d2 = wx * wx + wz * wz
+        if (d2 < bestDistSq) { bestDistSq = d2; nearestIdx = i }
       }
-      if (!this.lazyNear) {
-        this.ensureNear(entry, c.centreX, c.centreZ, false)
+      this.buildFarEntry(caverns[nearestIdx])
+      for (let i = 0; i < caverns.length; i++) {
+        if (i !== nearestIdx) this.pendingFar.push(caverns[i])
       }
-      this.entries.push(entry)
-      stats.count++
+    } else {
+      for (const c of caverns) this.buildFarEntry(c)
     }
     this.sunCursor = 0
     this.lastSyncX = NaN
@@ -512,6 +587,7 @@ export class Caverns implements System {
   }
 
   update(): void {
+    if (this.pendingFar.length > 0) this.flushPendingFar()
     this.place()
   }
 
