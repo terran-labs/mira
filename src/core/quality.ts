@@ -99,8 +99,8 @@ export const MOBILE_LEVELS: readonly LevelBudget[] = [
   { name: 'Minimal', pixelRatio: 0.8, targetFps: 30, shadows: 0, shading: 0, particles: 180, bots: 2, drawDistance: 600, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
   { name: 'Low', pixelRatio: 0.85, targetFps: 30, shadows: 0, shading: 0, particles: 480, bots: 4, drawDistance: 1000, detail: 0.65, groundCover: true, effectsRate: 0.4, cheapShield: false, uiFrost: true, postTier: 'base' },
   { name: 'Medium', pixelRatio: 0.9, targetFps: 60, shadows: 1, shading: 2, particles: 720, bots: 4, drawDistance: 1200, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
-  { name: 'High', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 2, particles: 1000, bots: 6, drawDistance: 1600, detail: 0.8, groundCover: true, effectsRate: 0.8, cheapShield: false, uiFrost: true, postTier: 'lite' },
-  { name: 'Cinematic', pixelRatio: 1.2, targetFps: 60, shadows: 2, shading: 2, particles: 1600, bots: 8, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
+  { name: 'High', pixelRatio: 1.25, targetFps: 60, shadows: 1, shading: 2, particles: 1000, bots: 6, drawDistance: 1600, detail: 0.8, groundCover: true, effectsRate: 0.8, cheapShield: false, uiFrost: true, postTier: 'lite' },
+  { name: 'Cinematic', pixelRatio: 1.25, targetFps: 60, shadows: 2, shading: 2, particles: 1600, bots: 8, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'Ultra', pixelRatio: 1.35, targetFps: 60, shadows: 2, shading: 3, particles: 2400, bots: MAX_WORLD_BOTS, drawDistance: 2600, detail: 1, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'full' },
 ]
 export function levelsForProfile(profile: QualityProfile = resolvedQualityProfile()): readonly LevelBudget[] {
@@ -744,7 +744,8 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
   const budget = levelsForProfile(profile)[level], top = topRatio(devicePixelRatio, resolution, maxRatio), start = startRatio(level, devicePixelRatio, resolution, maxRatio, profile)
   const baseRadius = Number(presetCell('terrain.lodRadius', level, profile) ?? PRESET_TABLE['terrain.lodRadius'][level])
   // A pinned level can still earn the next prebuilt terrain radius on sustained headroom.
-  let terrainRadius = terrainAuto ? TERRAIN_LOD_RADII.find(radius => radius > baseRadius) ?? baseRadius : undefined
+  const boostTerrain = terrainAuto ? TERRAIN_LOD_RADII.find(radius => radius > baseRadius) ?? baseRadius : undefined
+  let terrainRadius = terrainAuto ? baseRadius : undefined
   const chosen = renderResolution(resolution)
   const dynamicTaau = taauAuto
   const taauFloor = chosen !== null && start >= 1.75 ? TAAU_HIGH_DPR_FLOOR : TAAU_SCALE_FLOOR
@@ -767,14 +768,15 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
   )
   const ladder: RungSettings[] = []
   const push = (next: RungSettings) => { const last = ladder.at(-1); if (!last || !sameSettings(next, last)) ladder.push(next) }
-  // Above the level's start: climb output pixelRatio up to top (sharper TAAU output canvas)
-  // before climbing to the next quality level.
-  if (top > start + 1e-9) push(at(top, postActive ? 1 : 0, 'resolution', baseTaau))
-  for (const step of RESOLUTION_LADDER) if (step < top - 1e-9 && step > start + 1e-9) push(at(step, postActive ? 1 : 0, 'resolution', baseTaau))
-  if (terrainRadius !== undefined && terrainRadius > baseRadius) {
-    push(at(start, postActive ? 1 : 0, 'terrain', baseTaau))
+  // Above the level's start (richest first): climbing upward from `base` boosts output
+  // pixelRatio up to `top` BEFORE expanding terrainRadius so cool headroom goes to sharpness first (#445).
+  if (boostTerrain !== undefined && boostTerrain > baseRadius) {
+    terrainRadius = boostTerrain
+    push(at(top, postActive ? 1 : 0, 'terrain', baseTaau))
     terrainRadius = baseRadius
   }
+  if (top > start + 1e-9) push(at(top, postActive ? 1 : 0, 'resolution', baseTaau))
+  for (const step of RESOLUTION_LADDER) if (step < top - 1e-9 && step > start + 1e-9) push(at(step, postActive ? 1 : 0, 'resolution', baseTaau))
   // The level's start. On a high-DPR manual resolution (>= 1.75x) with dynamic TAAU, shed
   // internal TAAU scale first while keeping post effects intact, then fade post at minTaau.
   // Otherwise fade post first, then slide TAAU scale down before shrinking output pixelRatio.
@@ -1232,6 +1234,9 @@ export class QualityGovernor {
     const baseRung = this.startRung()
     const base = this.ladder[baseRung]
     const cur = this.settings
+    // Warm mobile ceiling: allow full recovery back to the level's own base pixelRatio
+    // (1.25 on Mobile High, >= 1.0 on lower tiers) while blocking surplus boosts above base (#445).
+    const warmRatioCap = Math.max(1, base.pixelRatio)
     // Battery mode can restore shed quality, but spends no extra power climbing above the preset.
     if (this.gameMode === 'battery' && this.rung <= baseRung && !this.postHeldOff && this.heldTerrainRadius === null) return null
 
@@ -1245,7 +1250,7 @@ export class QualityGovernor {
       if (needSharpness && (next.post > 0 || warmTerrainBlocked)) {
         for (let r = this.rung - 1; r >= baseRung; r--) {
           const cand = this.ladder[r]
-          if (this.thermallyWarm && cand.pixelRatio > 1 && cand.pixelRatio > cur.pixelRatio) continue
+          if (this.thermallyWarm && cand.pixelRatio > warmRatioCap && cand.pixelRatio > cur.pixelRatio) continue
           if ((cand.taauScale ?? 0) > (cur.taauScale ?? 0)) {
             const holdPost = cand.post > 0
             const holdTerrain = this.thermallyWarm && (cand.terrainRadius ?? 0) > (cur.terrainRadius ?? 0)
@@ -1262,7 +1267,7 @@ export class QualityGovernor {
         const held = this.heldTerrainRadius ?? cur.terrainRadius ?? null
         for (let r = this.rung - 1; r >= baseRung; r--) {
           const cand = this.ladder[r]
-          if (cand.pixelRatio > 1 && cand.pixelRatio > cur.pixelRatio) continue
+          if (cand.pixelRatio > warmRatioCap && cand.pixelRatio > cur.pixelRatio) continue
           if ((cand.taauScale ?? 0) > (base.taauScale ?? 1) && (cand.taauScale ?? 0) > (cur.taauScale ?? 0)) continue
           const holdPost = needSharpness && cand.post > 0
           const eff = this.settingsAt(r, holdPost, held)
@@ -1276,7 +1281,7 @@ export class QualityGovernor {
       if (this.thermallyWarm) {
         if (warmTerrainBlocked) return null
         if (this.mobile) {
-          if (next.pixelRatio > 1 && next.pixelRatio > cur.pixelRatio) return null
+          if (next.pixelRatio > warmRatioCap && next.pixelRatio > cur.pixelRatio) return null
           if ((next.taauScale ?? 0) > (base?.taauScale ?? 1) && (next.taauScale ?? 0) > (cur.taauScale ?? 0)) return null
         }
       }
@@ -1306,9 +1311,9 @@ export class QualityGovernor {
       if (this.thermallyWarm) {
         if ((next.terrainRadius ?? 0) > (cur.terrainRadius ?? 0)) return null
         // Thermal-safe mobile boost: once warm (thermalHoldAt or predictive headroom >= 0.90), a phone may still
-        // recover shed rungs back to 1.0 / base TAAU scale, but never boosts above 1.0 or base TAAU.
+        // recover shed rungs back to its base pixelRatio / base TAAU scale, but never boosts above base.
         if (this.mobile) {
-          if (next.pixelRatio > 1 && next.pixelRatio > cur.pixelRatio) return null
+          if (next.pixelRatio > warmRatioCap && next.pixelRatio > cur.pixelRatio) return null
           if ((next.taauScale ?? 0) > (base?.taauScale ?? 1) && (next.taauScale ?? 0) > (cur.taauScale ?? 0)) return null
         }
       }

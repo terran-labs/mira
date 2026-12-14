@@ -33,13 +33,13 @@ function run(g: QualityGovernor, ms: number, frameMs: number) {
 }
 
 describe('thermal-safe mobile maxPixelRatio and dynamic TAAU scaling', () => {
-  it('lets a cool phone climb up to defaultMaxPixelRatio(1.5), and blocks >1.0 boosts while warm', () => {
+  it('lets a cool phone climb up to defaultMaxPixelRatio(1.5), and blocks boosts above base while warm', () => {
     mobile()
     expect(defaultMaxPixelRatio('phone')).toBe(1.5)
 
-    // Cool phone (thermal 0): climbs 1.0 -> 1.25 -> 1.5 with sustained headroom.
+    // Cool phone (thermal 0): Mobile High starts at crisp 1.25 (#445) and climbs to 1.5 with sustained headroom.
     const cool = new QualityGovernor({ level: 3, ceiling: 3, devicePixelRatio: 3, maxRatio: defaultMaxPixelRatio('phone'), taauAuto: true })
-    expect(cool.settings.pixelRatio).toBe(1)
+    expect(cool.settings.pixelRatio).toBe(1.25)
     run(cool, 120_000, VSYNC / 2)
     expect(cool.settings.pixelRatio).toBe(1.5)
     expect(cool.boosted).toBe(true)
@@ -49,21 +49,22 @@ describe('thermal-safe mobile maxPixelRatio and dynamic TAAU scaling', () => {
     expect(drop?.reason).toBe('thermal')
     expect(cool.settings.pixelRatio).toBeLessThanOrEqual(1)
 
-    // Warm phone (thermalHoldAt): refuses to boost above 1.0 even with abundant headroom.
+    // Warm phone (thermalHoldAt): holds at High base (1.25) and refuses to boost above base even with abundant headroom.
     const warm = new QualityGovernor({ level: 3, ceiling: 3, devicePixelRatio: 3, maxRatio: defaultMaxPixelRatio('phone'), taauAuto: true })
     warm.noteThermal(GOVERNOR.thermalHoldAt)
     run(warm, 120_000, VSYNC / 2)
-    expect(warm.settings.pixelRatio).toBe(1)
+    expect(warm.settings.pixelRatio).toBe(1.25)
     expect(warm.boosted).toBe(false)
 
-    // Warm phone that shed below 1.0 inside level 3 still recovers back up to 1.0 @ base taauScale, then stops at 1.0.
+    // Warm phone that shed below 1.25 inside level 3 still recovers back up to base (1.25 @ base taauScale), then stops.
     const recovering = new QualityGovernor({ level: 3, ceiling: 3, levelPinned: true, devicePixelRatio: 3, maxRatio: defaultMaxPixelRatio('phone'), taauAuto: true })
     run(recovering, 40_000, 35)
-    expect(recovering.settings.pixelRatio).toBeLessThan(1)
+    expect(recovering.settings.pixelRatio).toBeLessThan(1.25)
     recovering.noteThermal(GOVERNOR.thermalHoldAt)
     run(recovering, 180_000, VSYNC / 2)
-    expect(recovering.settings.pixelRatio).toBe(1)
+    expect(recovering.settings.pixelRatio).toBe(1.25)
     expect(recovering.settings.taauScale).toBe(presetTaauScale(3, 'mobile'))
+    expect(recovering.boosted).toBe(false)
   })
 
   it('slides taauScale down to TAAU_SCALE_FLOOR at crisp pixelRatio before shedding pixelRatio', () => {
@@ -71,20 +72,20 @@ describe('thermal-safe mobile maxPixelRatio and dynamic TAAU scaling', () => {
     const ladder = buildLadder(3, 3, true, null, 1.5, false, 'mobile', true)
     const base = ladder.findIndex(r => r.kind === 'base')
     const baseScale = presetTaauScale(3, 'mobile')
-    expect(ladder[base].pixelRatio).toBe(1)
+    expect(ladder[base].pixelRatio).toBe(1.25)
     expect(ladder[base].taauScale).toBe(baseScale)
     expect(ladder[base + 1].kind).toBe('post')
-    expect(ladder[base + 1].pixelRatio).toBe(1)
+    expect(ladder[base + 1].pixelRatio).toBe(1.25)
     expect(ladder[base + 1].taauScale).toBe(baseScale)
 
-    // Immediately after post shed, taauScale steps down while output pixelRatio stays at 1.0.
-    const taauRungs = ladder.slice(base + 2).filter(r => r.pixelRatio === 1 && (r.taauScale ?? 1) < baseScale)
+    // Immediately after post shed, taauScale steps down while output pixelRatio stays at 1.25.
+    const taauRungs = ladder.slice(base + 2).filter(r => r.pixelRatio === 1.25 && (r.taauScale ?? 1) < baseScale)
     expect(taauRungs.length).toBeGreaterThanOrEqual(2)
     expect(taauRungs.at(-1)!.taauScale).toBe(TAAU_SCALE_FLOOR)
 
-    // Only after reaching TAAU_SCALE_FLOOR does pixelRatio shed below 1.0.
-    const resRungs = ladder.slice(base + 2).filter(r => r.pixelRatio < 1)
-    expect(resRungs.length).toBeGreaterThanOrEqual(2)
+    // Only after reaching TAAU_SCALE_FLOOR does pixelRatio shed below 1.25 (1.0 -> 0.85 -> 0.8).
+    const resRungs = ladder.slice(base + 2).filter(r => r.pixelRatio < 1.25)
+    expect(resRungs.length).toBeGreaterThanOrEqual(3)
     for (const r of resRungs) expect(r.taauScale).toBe(TAAU_SCALE_FLOOR)
   })
 
