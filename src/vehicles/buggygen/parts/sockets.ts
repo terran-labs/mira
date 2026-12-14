@@ -151,13 +151,22 @@ export function buildSockets(detail: 0 | 1 | 2, body?: THREE.BufferGeometry[] | 
 function swell(m: Mesh, body: Surface | undefined, centre: V3, out: V3, along: V3, s: { a: number; b: number; h: number }, seg: number, rings: number): void {
   const u = unit(add(along, out, -dot(along, out))), w = cross(out, u)
   const negOut: V3 = [-out[0], -out[1], -out[2]]
+  // Tight conservative AABB around all swell ray segments (flat +/- 0.5 * out).
+  const rayBody = body ? body.nearBox(
+    centre[0] - (s.a * Math.abs(u[0]) + s.b * Math.abs(w[0]) + .5 * Math.abs(out[0]) + 1e-4),
+    centre[1] - (s.a * Math.abs(u[1]) + s.b * Math.abs(w[1]) + .5 * Math.abs(out[1]) + 1e-4),
+    centre[2] - (s.a * Math.abs(u[2]) + s.b * Math.abs(w[2]) + .5 * Math.abs(out[2]) + 1e-4),
+    centre[0] + (s.a * Math.abs(u[0]) + s.b * Math.abs(w[0]) + .5 * Math.abs(out[0]) + 1e-4),
+    centre[1] + (s.a * Math.abs(u[1]) + s.b * Math.abs(w[1]) + .5 * Math.abs(out[1]) + 1e-4),
+    centre[2] + (s.a * Math.abs(u[2]) + s.b * Math.abs(w[2]) + .5 * Math.abs(out[2]) + 1e-4),
+  ) : undefined
   const cosTab = new Float64Array(seg), sinTab = new Float64Array(seg)
   const step = 2 * Math.PI / seg
   for (let j = 0; j < seg; j++) { const a = step * j; cosTab[j] = Math.cos(a); sinTab[j] = Math.sin(a) }
   const at = (r: number, c: number, sn: number): V3 => {
     const uScale = s.a * r * c, wScale = s.b * r * sn
     const flat: V3 = [centre[0] + u[0] * uScale + w[0] * wScale, centre[1] + u[1] * uScale + w[1] * wScale, centre[2] + u[2] * uScale + w[2] * wScale]
-    const ground = body?.ray([flat[0] + out[0] * .5, flat[1] + out[1] * .5, flat[2] + out[2] * .5], negOut, 1)?.point ?? body?.nearest(flat)?.point ?? flat
+    const ground = rayBody?.ray([flat[0] + out[0] * .5, flat[1] + out[1] * .5, flat[2] + out[2] * .5], negOut, 1)?.point ?? body?.nearest(flat)?.point ?? flat
     const oneMinusR2 = 1 - r * r
     const f = oneMinusR2 * oneMinusR2
     const lift = -SWELL.sink + (s.h + SWELL.sink) * f
@@ -190,9 +199,10 @@ export function seatLamp(body: Surface, side: number): { centre: V3; axis: V3 } 
   const L = LAMP, cx = L.seat[0] * side, cy = L.seat[1]
   const rx = L.rx * 1.15, rz = L.rz * 1.15
   const dir: V3 = [0, 0, 1]
+  const lampBody = body.nearBox(cx - rx - 1e-4, cy - rz - 1e-4, -4, cx + rx + 1e-4, cy + rz + 1e-4, 4)
   let n = 0, sxx = 0, sxy = 0, sx = 0, syy = 0, sy = 0, sxz = 0, syz = 0, sz = 0
   for (let k = 0; k < 12; k++) {
-    const h = body.ray([cx + rx * COS_12[k], cy + rz * SIN_12[k], -4], dir, 8)
+    const h = lampBody.ray([cx + rx * COS_12[k], cy + rz * SIN_12[k], -4], dir, 8)
     if (!h) continue
     const [x, y, z] = h.point
     n++; sxx += x * x; sxy += x * y; sx += x; syy += y * y; sy += y; sxz += x * z; syz += y * z; sz += z
@@ -249,11 +259,15 @@ function ductLamp(lens: Mesh, side: number, detail: 0 | 1 | 2, body?: Surface): 
   let c: V3 = [L.centre[0] * side, L.centre[1], L.centre[2]]
   if (body) {
     const negN: V3 = [-n[0], -n[1], -n[2]]
+    const hx = L.a * .9 * Math.abs(u[0]) + L.b * .9 * Math.abs(w[0]) + .2 * Math.abs(n[0]) + 1e-4
+    const hy = L.a * .9 * Math.abs(u[1]) + L.b * .9 * Math.abs(w[1]) + .2 * Math.abs(n[1]) + 1e-4
+    const hz = L.a * .9 * Math.abs(u[2]) + L.b * .9 * Math.abs(w[2]) + .2 * Math.abs(n[2]) + 1e-4
+    const ductBody = body.nearBox(c[0] - hx, c[1] - hy, c[2] - hz, c[0] + hx, c[1] + hy, c[2] + hz)
     let lift = -Infinity
     for (let k = 0; k <= 12; k++) {
       const r = k ? .9 : 0, ck = COS_12[k % 12], sk = SIN_12[k % 12]
       const uScale = L.a * r * ck, wScale = L.b * r * sk
-      const h = body.ray([c[0] + u[0] * uScale + w[0] * wScale + n[0] * .2, c[1] + u[1] * uScale + w[1] * wScale + n[1] * .2, c[2] + u[2] * uScale + w[2] * wScale + n[2] * .2], negN, .3)
+      const h = ductBody.ray([c[0] + u[0] * uScale + w[0] * wScale + n[0] * .2, c[1] + u[1] * uScale + w[1] * wScale + n[1] * .2, c[2] + u[2] * uScale + w[2] * wScale + n[2] * .2], negN, .3)
       if (h) lift = Math.max(lift, (h.point[0] - c[0]) * n[0] + (h.point[1] - c[1]) * n[1] + (h.point[2] - c[2]) * n[2])
     }
     if (lift > -Infinity) c = add(c, n, lift + L.clear)
