@@ -1,8 +1,8 @@
 import type { Node, Texture } from 'three/webgpu'
 import { Color, DoubleSide, MeshBasicNodeMaterial, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
-  Discard, Fn, If, attribute, cameraPosition, exp, faceDirection, float, floor, fract, length, max, min, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, select, sin,
-  smoothstep, texture, uniform, uv, vec2, vec3, vec4, wgslFn,
+  Break, Discard, Fn, If, Loop, attribute, cameraPosition, exp, faceDirection, float, floor, fract, length, max, min, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, select, sin,
+  smoothstep, texture, uniform, uniformArray, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
 import { NO_BED } from '../world/water/bed'
@@ -378,9 +378,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     return (vertex ? s.level(float(0)) : s).r.add(bedFrame.z)
   }
   /** Active vehicles intersecting lava: (x, surfaceY, z, radius); radius 0 when unused. */
-  const contacts = Array.from({ length: LAVA_CONTACTS }, () => lavaUniform(new Vector4(0, -1e6, 0, 0)))
+  const contactData = Array.from({ length: LAVA_CONTACTS }, () => new Vector4(0, -1e6, 0, 0))
   /** Each contact's wake: (back along its travel x, z in metres, motion 0..1, 1 / max(|w|^2, 1e-4)). */
-  const wakes = Array.from({ length: LAVA_CONTACTS }, () => lavaUniform(new Vector4()))
+  const wakeData = Array.from({ length: LAVA_CONTACTS }, () => new Vector4())
+  const contactsU = (uniformArray(contactData, 'vec4') as unknown as { setGroup(g: typeof renderGroup): ReturnType<typeof uniformArray<'vec4'>> }).setGroup(renderGroup)
+  const wakesU = (uniformArray(wakeData, 'vec4') as unknown as { setGroup(g: typeof renderGroup): ReturnType<typeof uniformArray<'vec4'>> }).setGroup(renderGroup)
   // Which of the two contact looks runs, as uniforms: a vehicle stopping or starting, or the
   // preview toggling, changes a number and builds nothing. `haloOn` is the shipped collar;
   // `crackOn` is 1 only while the preview is on and some vehicle in lava is moving.
@@ -433,6 +435,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // DoubleSide so a sub-lava camera (Omega, #477) sees the incandescent molten ceiling overhead;
   // from above, back faces curving past the horizon are discarded via cameraInLavaNode.
   const material = new MeshBasicNodeMaterial({ side: DoubleSide })
+  material.name = 'lava-surface'
   lavaSurfaceMaterials.add(material)
   if (unified) {
     const grid = clipmapNodes()
@@ -572,20 +575,23 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // Cheap squared-distance pre-check skips sin() + 2x 2D value noises on >99.9% of lava sea pixels
       // that are far from every vehicle contact collar.
       const nearAny = float(0).toVar()
-      for (const c of contacts) {
+      Loop(LAVA_CONTACTS, ({ i }: { i: Node<'int'> }) => {
+        const c = contactsU.element(i).toVar() as Node<'vec4'>
         If(c.w.greaterThan(0), () => {
           const d = positionWorld.xz.sub(c.xz).toVar()
           const reach = max(c.w, float(0.25)).mul(1.8).toVar()
           If(d.dot(d).lessThan(reach.mul(reach)).and(positionWorld.y.sub(c.y).abs().lessThan(3.5)), () => {
             nearAny.assign(1)
+            Break()
           })
         })
-      }
+      })
       If(nearAny.greaterThan(0.5), () => {
         const pulse = sin(clock.mul(3.4).add(pulseAt.x.mul(0.85)).add(pulseAt.y.mul(0.72))).mul(0.14).add(1.0).toVar()
         const broken = noise(positionWorld.xz.mul(1.6).add(clock.mul(0.22))).mul(0.6).add(noise(positionWorld.xz.mul(4.1).sub(clock.mul(0.35))).mul(0.4)).toVar()
         const veins = hermite(broken, 0.42, 1 / 0.28).toVar()
-        for (const c of contacts) {
+        Loop(LAVA_CONTACTS, ({ i }: { i: Node<'int'> }) => {
+          const c = contactsU.element(i).toVar() as Node<'vec4'>
           If(c.w.greaterThan(0), () => {
             const d = positionWorld.xz.sub(c.xz).toVar()
             const safeR = max(c.w, float(0.25)).toVar()
@@ -604,7 +610,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
               If(coreStrength.greaterThan(hCore), () => { hCore.assign(coreStrength) })
             })
           })
-        }
+        })
       })
     })
     return vec2(hRim, hCore)
@@ -621,8 +627,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const crackBand = Fn(() => {
     const band = float(0).toVar()
     If(crackOn.greaterThan(0.5), () => {
-      for (let i = 0; i < LAVA_CONTACTS; i++) {
-        const c = contacts[i], w = wakes[i]
+      Loop(LAVA_CONTACTS, ({ i }: { i: Node<'int'> }) => {
+        const c = contactsU.element(i).toVar() as Node<'vec4'>, w = wakesU.element(i).toVar() as Node<'vec4'>
         If(c.w.greaterThan(0).and(w.z.greaterThan(0)), () => {
           const dy = positionWorld.y.sub(c.y).abs().toVar()
           If(dy.lessThan(3.5), () => {
@@ -640,7 +646,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
             })
           })
         })
-      }
+      })
     })
     return band
   })().toVar()
@@ -1190,14 +1196,14 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     for (let i = 0; i < LAVA_CONTACTS; i++) {
       const c = list[i]
       if (c && c.radius > 0) {
-        contacts[i].value.set(c.x, c.y, c.z, c.radius); anyContact = true
+        contactData[i].set(c.x, c.y, c.z, c.radius); anyContact = true
         const motion = c.motion ?? 0
         if (motion > 0) {
           const wx = c.wx ?? 0, wz = c.wz ?? 0
-          wakes[i].value.set(wx, wz, motion, 1 / Math.max(wx * wx + wz * wz, 1e-4))
+          wakeData[i].set(wx, wz, motion, 1 / Math.max(wx * wx + wz * wz, 1e-4))
           anyMotion = true
-        } else wakes[i].value.set(0, 0, 0, 0)
-      } else { contacts[i].value.w = 0; wakes[i].value.set(0, 0, 0, 0) }
+        } else wakeData[i].set(0, 0, 0, 0)
+      } else { contactData[i].w = 0; wakeData[i].set(0, 0, 0, 0) }
     }
     const cracks = lavaCrustCracks.value >= 0.5
     haloOn.value = anyContact && !cracks ? 1 : 0
@@ -1212,7 +1218,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   // Drawn first among opaque/liquid things before flames and smoke.
   const renderOrder = -10
   /** The numbers that decide what a contact draws, for tests: the shader reads nothing else. */
-  const contactState = () => ({ halo: haloOn.value, cracks: crackOn.value, wakes: wakes.map((w) => ({ wx: w.value.x, wz: w.value.y, motion: w.value.z })) })
+  const contactState = () => ({ halo: haloOn.value, cracks: crackOn.value, wakes: wakeData.map((w) => ({ wx: w.x, wz: w.y, motion: w.z })) })
   return { material, update, setBed, setWaveSource, setSunk, setContacts, contactState, renderOrder }
 }
 
