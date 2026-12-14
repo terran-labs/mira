@@ -1,5 +1,6 @@
 import { RECIPE_IDS } from '../../../shared/recipes'
 import { GAMEPLAY_STATES } from '../../audio/score/soundscapes'
+import { ATMOSPHERE_CAMERA_IDS, DEFAULT_ATMOSPHERE_PLANET, normalizeAtmospherePlanet } from './atmospherePresets'
 import { sections } from './routes'
 import {
   SPACE_BASE_DESIGN_IDS,
@@ -17,6 +18,7 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
   const studies = ['jet-headlights', 'buggy-headlights', 'hover-sub-morph']
   const section = studies.includes(exhibit) ? 'vehicles'
     : slug === 'volcanoes' ? 'planets'
+    : slug === 'atmosphere' || slug === 'atmospheric-studies' || slug === 'skies' ? 'atmosphere'
     : slug === 'space-bases' || slug === 'spacebases' || slug === 'arrival-court' ? 'space bases'
     : slug === 'audio' || slug === 'music' || slug === 'soundscapes' ? 'audio'
     : exhibit === 'water-splashes' ? 'effects'
@@ -46,6 +48,13 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
     number('seed', 1, 999998, true); number('hour', 0, 23.75)
     number('height', 0.4, 1.6); number('angle', -180, 180); number('sharpness', 0, 1)
     number('erosion', 0, 1); number('vents', 0, 12, true); number('depth', 0, 1)
+  } else if (section === 'atmosphere') {
+    const normalized = normalizeAtmospherePlanet(query.get('planet'))
+    result.set('planet', normalized ?? DEFAULT_ATMOSPHERE_PLANET)
+    id('style')
+    choice('camera', ATMOSPHERE_CAMERA_IDS)
+    number('seed', 1, 999998, true)
+    number('hour', 0, 23.75)
   } else if (section === 'space bases') {
     choice('archetype', SPACE_BASE_DESIGN_IDS, slug === 'arrival-court' ? 'arrival-court' : undefined)
     const rawBiome = query.get('biome') === 'mire' ? 'swamp' : query.get('biome')

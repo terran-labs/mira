@@ -17,6 +17,15 @@ it('opens the actual workbench exhibits with their valid options', () => {
   for (const alias of ['hover-sub','hover-sub-morph']) expect(route('forge=' + alias + '&scheme=veil&morph=51')).toEqual({ section: 'vehicles', vehicle: 'hover-sub-morph', scheme: 'veil', morph: '51' })
   for (const alias of ['volcanoes', 'planets']) expect(route('forge=' + alias)).toEqual({ section: 'planets', planet: 'volcanic', volcano: 'breached-caldera' })
   expect(route('forge=planets&planet=ice&volcano=rift-spine&hour=5')).toMatchObject({ planet: 'ice', volcano: 'rift-spine', hour: '5' })
+  for (const alias of ['atmosphere', 'atmospheric-studies', 'skies']) expect(route('forge=' + alias)).toEqual({ section: 'atmosphere', planet: 'obsidian' })
+  expect(route('forge=atmosphere&planet=karaith&style=jade-ember&camera=orbit&hour=5.75&seed=685348')).toEqual({
+    section: 'atmosphere',
+    planet: 'obsidian',
+    style: 'jade-ember',
+    camera: 'orbit',
+    hour: '5.75',
+    seed: '685348',
+  })
   expect(route('forge=effects&lineup=0&item=waterfall&biome=alpine')).toMatchObject({ item: 'waterfall', lineup: '0', biome: 'alpine' })
   for (const alias of ['audio', 'music', 'soundscapes']) expect(route('forge=' + alias)).toEqual({ section: 'audio' })
   expect(route('forge=audio&world=mire&variation=2&state=battle&seed=42')).toEqual({
