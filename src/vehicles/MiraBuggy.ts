@@ -249,9 +249,10 @@ interface ChassisParts {
 /**
  * Build the waxed-toboggan underbody convex hull for a buggy chassis (#697):
  * a flat central gliding sole at the skid floor (`y = center.y - half.y`) with beveled side
- * chines and progressive multi-station upturned bow/tail rockers that shield the protruding
- * lower hull chin and tail across ramp angle transitions without reaching past the upper side
- * flanks needed for side/roof tumbling.
+ * chines, progressive multi-station upturned bow/tail rockers that shield the protruding lower
+ * hull chin and tail across 0 to 45 deg ramp transitions, and a buried central CCD cap inside
+ * the lower hull waist keeping vertical thickness >= 0.385 m (above `this.hull`'s 0.378 m) so
+ * Rapier CCD thickness and upper side/roof tumbling stay unchanged.
  */
 export function buildTobogganSkidPoints(
   skid: ChassisSpec['skid'],
@@ -261,6 +262,9 @@ export function buildTobogganSkidPoints(
   const { half, center } = skid
   const yFloor = center.y - half.y
   const yTop = Math.min(hullCut - 0.15, center.y + half.y * 0.55)
+  // Buried central cap keeps the collider's vertical span >= 0.385 m (above this.hull's 0.378 m)
+  // so Rapier CCD's minimum rigid-body thickness stays unchanged without altering outer faces (#697).
+  const yCap = Math.min(hullCut - 0.12, Math.max(yTop, yFloor + 0.385))
   const skidFront = center.z - half.z
   const skidRear = center.z + half.z
 
@@ -313,6 +317,9 @@ export function buildTobogganSkidPoints(
     // Beveled outer front chine and top shoulder
     [chineX, yChine, zChineF],
     [topX, yTop, zChineF + 0.07],
+    // Buried central CCD cap strictly inside the lower hull waist
+    [half.x * 0.4, yCap, center.z - half.z * 0.48],
+    [half.x * 0.4, yCap, center.z + half.z * 0.48],
     // Progressive upturned rear departure rocker and rear chine (17 -> 35 deg)
     [soleX, yTail1, zTail1],
     [chineX, yChine, zTailTip],
@@ -1768,7 +1775,11 @@ export class MiraBuggy extends Vehicle {
     const cosSteer = Math.cos(this.steerFront)
     const deltaOmega = THREE.MathUtils.clamp((this.motorSpeed - prevMotorSpeed) * invRadius, -30, 30)
     BUGGY_GYRO_IN.throttle = gyroThrottle
-    BUGGY_GYRO_IN.brakes = this.brakes || this.handbrake
+    // Braking spinning wheels in mid-air arrests wheel angular momentum and tugs the nose down,
+    // but holding brakes on already-stopped wheels must not invent continuous pitch torque and
+    // front-flip an airborne buggy onto its roof (reverse throttle S drives active nose-down pitch).
+    const wheelsSpinning = Math.abs(prevMotorSpeed) > 1 || Math.abs(this.motorSpeed) > 1
+    BUGGY_GYRO_IN.brakes = (this.brakes || this.handbrake) && wheelsSpinning
     BUGGY_GYRO_IN.steerRate = 0
     BUGGY_GYRO_IN.steerAngle = this.steerFront
     BUGGY_GYRO_IN.wheelSpin = this.motorSpeed * invRadius
@@ -2212,12 +2223,15 @@ export class MiraBuggy extends Vehicle {
    */
   private drivetrain(dt: number, y: number, vf: number): void {
     this.drive = this.driveMode(y, vf)
-    if (this.serviceBrake) {
+    if (this.serviceBrake && this.wheelsGrounded > 0) {
       this.motorSpeed = Math.abs(vf) > HOLD_SPEED ? vf * (1 - 0.18 * buggyFrontBrakeBias.value) : 0
       return
     }
     if (this.brakes) {
-      this.motorSpeed = 0
+      // On the ground the hubs lock immediately; in free air calipers bleed off unloaded wheel
+      // momentum smoothly so braking arrests spinning wheels (nose-down gyro) without inventing
+      // perpetual pitch torque once the wheels have stopped.
+      this.motorSpeed = this.wheelsGrounded > 0 ? 0 : moveToward(this.motorSpeed, 0, 32 * dt)
       return
     }
 

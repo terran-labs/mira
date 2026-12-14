@@ -129,8 +129,10 @@ describe('Buggy waxed toboggan underbody skid (#697)', () => {
       maxX = Math.max(maxX, Math.abs(pts[i]))
     }
     expect(minY).toBeCloseTo(expectedFloor, 5)
-    // Stays below HULL_CUT (0.55) and inboard of upper fenders (+/-1.369) so side/roof tumbling stays intact.
-    expect(maxY).toBeLessThan(0.35)
+    // Buried central cap stays well below HULL_CUT (0.55) and inboard of upper fenders (+/-1.369)
+    // while keeping vertical span >= 0.385 m (above this.hull's 0.378 m) for Rapier CCD parity.
+    expect(maxY).toBeLessThan(0.40)
+    expect(maxY - minY).toBeGreaterThanOrEqual(0.38)
     expect(maxX).toBeLessThan(1.34)
 
     // Support-function check: for every approach ramp slope (0..45 deg) and departure slope
