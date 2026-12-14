@@ -56,7 +56,7 @@ import { longFrames } from '../../core/longFrames'
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, abs, sin, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
+  Fn, If, Loop, abs, cos, sin, sqrt, clamp, dot, exp, float, interleavedGradientNoise, inverseSqrt, length, max, min, mix, pass,
   builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, reference, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -2639,27 +2639,34 @@ export class PostChain {
       const probeOpen = (p: N, direction: N) => cloudLook
         ? sunProbeCloudOpen(cloudAt(p, direction), STRATA_THIN, STRATA_SOLID)
         : sunProbeCloudOpen(cloudAt(p, direction), CLOUD_THIN, CLOUD_SOLID)
-      // How much of the sun's disc is seen (r) and the peak HDR sun colour (gba), once a frame
-      // in a 1x1 pass: reads full-res depth at SUN_TAPS points over the disc plus a tight 5-tap
-      // HDR cross around sunUv so lens flare avoids repeating those 5 taps on every screen pixel.
+      // How much of the sun's disc is seen (r) and, when lens flare is enabled, the clamped
+      // in-air HDR sun light (gba), once a frame in a 1x1 pass: reads full-res depth at SUN_TAPS
+      // sunflower points over the disc via a TSL Loop (#151, #445).
       const sunSeen = Fn(() => {
         const sum = float(0).toVar()
         const invAspect = u.invAspect
-        for (let i = 0; i < SUN_TAPS; i++) {
-          const r = Math.sqrt((i + 0.5) / SUN_TAPS) * SUN_PROBE, a = i * 2.39996323
-          sum.addAssign(hermite(depth.sample(u.sunUv.add(vec2(invAspect.mul(Math.cos(a) * r), Math.sin(a) * r))).level(float(0)).r, 0.99995, 20000))
-        }
+        Loop(SUN_TAPS, ({ i }) => {
+          const fi = float(i)
+          const r = sqrt(fi.add(0.5).mul(1 / SUN_TAPS)).mul(SUN_PROBE).toVar()
+          const a = fi.mul(2.39996323).toVar()
+          sum.addAssign(hermite(depth.sample(u.sunUv.add(vec2(invAspect.mul(cos(a).mul(r)), sin(a).mul(r)))).level(float(0)).r, 0.99995, 20000))
+        })
         const seenVal: N = sum.mul(1 / SUN_TAPS).mul(probeOpen(u.sunUv, skyDirection(u.sunUv)) as N)
+        if (!flareOn) return vec4(seenVal, 0, 0, 1)
         const stepU = invAspect.mul(SUN_PROBE * 0.5)
         const stepV = float(SUN_PROBE * 0.5)
-        const rawSun = min(max(
+        const rawSun = max(
           max(color.sample(u.sunUv).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb),
           max(
             max(color.sample(clamp(u.sunUv.sub(vec2(stepU, 0)), 0, 1)).level(float(0)).rgb, color.sample(clamp(u.sunUv.add(vec2(0, stepV)), 0, 1)).level(float(0)).rgb),
             color.sample(clamp(u.sunUv.sub(vec2(0, stepV)), 0, 1)).level(float(0)).rgb,
           ),
-        ), vec3(60000)).toVar()
-        return vec4(seenVal, rawSun.r, rawSun.g, rawSun.b)
+        )
+        // Hoist frame-constant screenMedium(u.sunUv) and exposure clamp out of full-res applySunEffects
+        // into this 1x1 pass; clamped to [0, SHAFT_CLAMP] (1.5) so HalfFloatType stores it cleanly.
+        const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
+        const sunLightAir = min(rawSun.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(sunInAir).toVar()
+        return vec4(seenVal, sunLightAir.r, sunLightAir.g, sunLightAir.b)
       })
       const sunSeenTex: N = rtt(sunSeen(), 1, 1, { type: THREE.HalfFloatType, depthBuffer: false })
       disposables.push(sunSeenTex)
@@ -2990,7 +2997,7 @@ export class PostChain {
                 const inB = dB2.lessThan(0.022 * 0.022).toVar()
                 const inC = dC2.greaterThan(0.045 * 0.045).and(dC2.lessThan(0.09 * 0.09)).toVar()
                 const flarePattern = vec3(0).toVar()
-                // Skip 2x exp(), 3x sqrt(), screenMedium(), and exposure divide on ~85% of screen pixels.
+                // Skip 2x exp(), 3x sqrt(), and exposure divide on ~85% of screen pixels.
                 If(inStreak.or(inA).or(inB).or(inC), () => {
                   if (flareRework) If(inStreak, () => {
                     // No line: two soft layers, the tighter one still tens of pixels tall, both gone within a third of the frame's width.
@@ -3024,10 +3031,8 @@ export class PostChain {
               })()
               const flarePattern = (evalFlarePattern as N).toVar()
               If(dot(flarePattern, vec3(1)).greaterThan(0), () => {
-                const sunLight = min(sunSample.gba.mul(u.exposure), vec3(SHAFT_CLAMP)).mul(seenSun)
-                // A sun seen from under the line throws no flare; above it, as in air.
-                const sunInAir = float(1).sub(screenMedium(u.sunUv, u.projInv, u.camWorld, float(0)))
-                out.addAssign(sunLight.mul(flarePattern).mul(u.flare).mul(u.sunVis).mul(sunInAir).mul(u.invExposure))
+                // sunSample.gba already holds min(rawSun * exposure, SHAFT_CLAMP) * sunInAir from the 1x1 sunSeen pass.
+                out.addAssign(sunSample.gba.mul(seenSun).mul(flarePattern).mul(u.flare).mul(u.sunVis).mul(u.invExposure))
               })
             })
           }
