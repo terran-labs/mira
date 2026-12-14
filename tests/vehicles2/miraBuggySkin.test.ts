@@ -83,7 +83,7 @@ it('builds without any network request, with finite geometry, and moves its part
     expect(skin.getWingTip(-1, tip)).toBe(true)
     expect(tip.x).toBeLessThan(0)
     skin.setDrive(0, 1); skin.setLights(true); skin.setColors(0xff0000, 0x00ff00)
-    // #107: wing energy and tint layers split per fragment across the water surface instead of whole-mesh flipping.
+    // #107 + Wave 38C (#151): unified single-pass wing material splits per fragment across the water surface instead of whole-mesh flipping.
     const across = new AcrossSurface()
     across.begin(false, () => 0)
     skin.object.position.y = -4
@@ -98,11 +98,8 @@ it('builds without any network request, with finite geometry, and moves its part
       const oBeyond = o.children.find(c => c.name.endsWith('-beyond-water') && c.renderOrder === -32)
       const under = o.children.find(c => !c.name.endsWith('-beyond-water') && c.renderOrder === -1)
       expect(oBeyond?.userData.splitAcrossWater).toBe(true)
-      expect(under?.userData.splitAcrossWater).toBe(true)
-      const underBeyond = under?.children.find(c => c.name.endsWith('-beyond-water'))
-      expect(underBeyond?.userData.splitAcrossWater).toBe(true)
-      expect(underBeyond!.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
-      expect(under!.renderOrder).toBe(-1)
+      expect(oBeyond!.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+      expect(under).toBeUndefined()
     }
   } finally {
     skin.dispose()
