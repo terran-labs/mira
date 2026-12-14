@@ -19,6 +19,7 @@ import { enableF16, useShaderF16 } from '../core/shaderF16'
 import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
+import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
 import { flashSwitches } from '../core/flashSwitches'
 import { params, sunNightSkyFill } from '../../shared/params'
 import type { Game, System } from '../core/Game'
@@ -556,15 +557,16 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     // Three listens for disposal on this light to invalidate its old shadow node.
     if (csm) light.dispose()
     cascadeCount = cascades
+    const activeShadowFar = effectiveShadowFar(SHADOW_FAR)
     light.castShadow = true
     light.shadow.camera.near = 1
-    light.shadow.camera.far = 3000
+    light.shadow.camera.far = Math.max(3000, activeShadowFar + 1200)
     // Bias is in normalised depth over the 3 km shadow range, so this is about 6 cm.
     // CSM multiplies it by the cascade number, matching the coarser far texels.
     light.shadow.bias = -0.00002
     light.shadow.normalBias = 0.06
     csm = new QualitySunShadow(light, {
-      cascades, maxFar: SHADOW_FAR, lightMargin: 600, mode: 'custom',
+      cascades, maxFar: activeShadowFar, lightMargin: 600, mode: 'custom',
       // Practical split leaning hard toward logarithmic: a near cascade of about 20 m
       // gives centimetre texels around the vehicle, the last one reaches a kilometre.
       customSplitsCallback(n, near, far, breaks) {
@@ -880,6 +882,15 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     }
     if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
+    else if (id === captureShadowFar.def.id) {
+      if (csm) {
+        const nextFar = effectiveShadowFar(SHADOW_FAR)
+        csm.maxFar = nextFar
+        light.shadow.camera.far = Math.max(3000, nextFar + 1200)
+        csm.resetCadence()
+        if (csm.camera) csm.updateFrustums()
+      }
+    }
     else if (id === landShadow.def.id) { if (csm?.land !== landInGraph()) buildLight(P.shadowQuality.value); rebuildHemi() }
     else if (id === weatherCloudShadows.def.id) { if (csm?.clouds !== cloudsInGraph()) buildLight(P.shadowQuality.value) }
     else if (id === P.skyPresetPicker.def.id) {

@@ -6,6 +6,7 @@ import * as THREE from 'three/webgpu'
 import { params, worldSeed } from '../../../shared/params'
 import { seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { captureFarObjects, effectiveFarObjectCap } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '../weather/waterLevelMap'
 import { recordInitialTerrainGeneration } from '../../core/diagnostics'
@@ -135,8 +136,9 @@ export class ProceduralTerrain implements Terrain {
     snowHeight: 1e6, volcanic: 0, roadDist: 1e6, madeRoad: true, padDist: Infinity,
   }
   private meshes: TerrainMeshes
-  /** The last render quality request, re-applied when the meshes are rebuilt. */
+  /** The last render quality request, re-applied when the meshes are rebuilt or capture far-object reach changes. */
   private lod: [number, number] | null = null
+  private lastRenderQuality: TerrainRenderQuality | null = null
   private readonly look: TerrainMaterial
   private clip: { field: ClipmapField; look: TerrainMaterial } | null = null
 
@@ -398,6 +400,10 @@ export class ProceduralTerrain implements Terrain {
       }
       if (id === 'post.froxelSlices' || id === 'post.froxelFog') {
         this.ensureWaterLevelMap()
+        return
+      }
+      if (id === captureFarObjects.def.id) {
+        if (this.lastRenderQuality) this.setRenderQuality(this.lastRenderQuality)
         return
       }
       // The sea kind only recolours: no regeneration.
@@ -1586,27 +1592,32 @@ export class ProceduralTerrain implements Terrain {
    * because the volcano has to stay visible from everywhere, and physics is untouched.
    */
   setRenderQuality(quality: TerrainRenderQuality): void {
+    this.lastRenderQuality = quality
     const detail = Math.max(0.25, Math.min(1, quality.detail))
     // Full detail shrinks with the square of the detail share: 250 m, 140 m, 62 m.
     const near = LOD_NEAR * detail * detail
     const far = Math.max(near, Math.min(LOD_FAR * detail, quality.drawDistance * 0.6))
     this.lod = [near, far]
     this.meshes.setLodDistances(near, far)
-    // Forest out to the level's draw distance: 700 m on the weakest phones.
-    this.trees.setDrawDistance(Math.min(1800, quality.drawDistance))
-    this.monument.setDrawDistance(Math.min(1800, quality.drawDistance))
+    const objFar = effectiveFarObjectCap(1800, quality.drawDistance)
+    const sunkenFar = effectiveFarObjectCap(1200, quality.drawDistance)
+    const seaCaveFar = effectiveFarObjectCap(900, quality.drawDistance)
+    const wideDraw = Math.max(quality.drawDistance, objFar)
+    // Forest out to the level's draw distance: 700 m on the weakest phones, or capture.farObjects when active.
+    this.trees.setDrawDistance(objFar)
+    this.monument.setDrawDistance(objFar)
     this.spaceBases.setRenderQuality(quality)
-    this.spawnPad.setDrawDistance(Math.min(1800, quality.drawDistance))
-    this.benthic.setDrawDistance(quality.drawDistance)
-    this.seabed.setDrawDistance(quality.drawDistance)
-    this.sunken.setDrawDistance(Math.min(1200, quality.drawDistance))
-    this.seaCaves.setDrawDistance(Math.min(900, quality.drawDistance))
-    this.caves.setDrawDistance(Math.min(1800, quality.drawDistance))
-    this.grottos.setDrawDistance(quality.drawDistance)
-    this.succulents.setDrawDistance(quality.drawDistance)
-    this.arches.setDrawDistance(Math.min(1800, quality.drawDistance))
-    this.caverns.setDrawDistance(Math.min(1800, quality.drawDistance))
-    this.marsRocks.setDrawDistance(quality.drawDistance)
+    this.spawnPad.setDrawDistance(objFar)
+    this.benthic.setDrawDistance(wideDraw)
+    this.seabed.setDrawDistance(wideDraw)
+    this.sunken.setDrawDistance(sunkenFar)
+    this.seaCaves.setDrawDistance(seaCaveFar)
+    this.caves.setDrawDistance(objFar)
+    this.grottos.setDrawDistance(wideDraw)
+    this.succulents.setDrawDistance(wideDraw)
+    this.arches.setDrawDistance(objFar)
+    this.caverns.setDrawDistance(objFar)
+    this.marsRocks.setDrawDistance(wideDraw)
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
     this.detail = quality.detail
     this.look.setDetail(quality.detail)

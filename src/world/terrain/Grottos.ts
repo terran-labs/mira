@@ -50,6 +50,7 @@ import {
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { defineParam } from '../../../shared/params'
+import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
@@ -625,7 +626,7 @@ export class Grottos implements System {
     this.rebuild()
   }
 
-  setDrawDistance(metres: number): void { this.drawDistance = Math.max(200, Math.min(900, metres)) }
+  setDrawDistance(metres: number): void { this.drawDistance = Math.max(200, Math.min(effectiveSubsystemCeiling(900), metres)) }
 
   /** What is planted now, for capture tools and tests. */
   layout(): readonly GrottoSite[] { return this.sites }
