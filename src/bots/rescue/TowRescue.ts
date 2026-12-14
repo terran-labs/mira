@@ -189,13 +189,19 @@ export class TowRescue {
         return this.phase
       case 'fire': {
         this.brake(input)
-        this.gear.reel(this.stuck)
         if (this.gear.attachedTo(this.stuck)) {
+          this.gear.reel(this.stuck)
           this.pulled = true
           this.freedFor = 0; this.checkAt = 0; this.pullUntil = 0
           const s0 = this.stuck.body.translation()
           this.checkAlong = (s0.x - this.start.x) * this.pull.x + (s0.z - this.start.z) * this.pull.z
           return this.set('tow')
+        }
+        // Do not reel while the hook is still flying or anchored to a missed ground obstacle (#693).
+        if (this.gear.flying()) {
+          this.gear.hold(this.stuck)
+        } else if (this.inPhase > 0.15) {
+          return this.retry()
         }
         if (this.inPhase > HOOK_WAIT_S && !this.gear.flying()) return this.retry()
         return this.phase
