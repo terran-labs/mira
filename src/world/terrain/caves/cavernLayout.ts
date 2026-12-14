@@ -22,8 +22,8 @@ import { distanceToPolyline } from '../raster'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
-  CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernPlacement,
-  centreline, floorAt, groundBefore, planDistance, toLocal, toWorld,
+  CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
+  centreline, floorAt, groundBefore, hasChamber, planDistance, toLocal, toWorld,
 } from './cavernShape'
 
 /**
@@ -64,8 +64,10 @@ export function nearCavern(data: TerrainData, x: number, z: number, margin: numb
     const cx = c.centreX - dx, cz = c.centreZ - dz
     toLocal(c, cx, cz, nearCavernLocal)
     if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) >= margin) continue
-    // From the portal inward, the hillside roofs the tunnel. A vehicle on top is in daylight.
-    if (belowRoofAt === undefined || (nearCavernLocal.s >= c.portal && belowRoofAt < groundBefore(c, data.cell, data.size / 2, cx, cz))) return true
+    // From the entry portal to the exit portal (or chamber back), the hillside roofs the tunnel.
+    // A vehicle on top of the mountain is in daylight.
+    const insideSpan = nearCavernLocal.s >= c.portal && (c.exitPortal === undefined || nearCavernLocal.s <= c.exitPortal)
+    if (belowRoofAt === undefined || (insideSpan && belowRoofAt < groundBefore(c, data.cell, data.size / 2, cx, cz))) return true
   }
   return false
 }
@@ -220,7 +222,294 @@ export function findCavernSite(data: TerrainData): CavernPlacement | null {
   c.centreX = w.x
   c.centreZ = w.z
   c.clearRadius = (c.length + c.chamberLong + c.apron) / 2 + Math.abs(c.bend) + c.chamberWide
+  c.archetype = 'cavern'
+  c.hasCrystals = true
+  c.crystalTheme = (seed >>> 5) & 3
   return c
+}
+
+interface TunnelArchetypeSpec {
+  archetype: CavernArchetype
+  seedSalt: number
+  minLen: number
+  maxLen: number
+  tunnelHalf: number
+  tunnelHeight: number
+  chamberLong: number
+  chamberWide: number
+  chamberHeight: number
+  apron: number
+  bendMag: number
+  minOverburden: number
+  maxGrade: number
+}
+
+const GRAND_CATHEDRAL_SPEC: TunnelArchetypeSpec = {
+  archetype: 'grand-cathedral',
+  seedSalt: 6621,
+  minLen: 130,
+  maxLen: 250,
+  tunnelHalf: 5.8,
+  tunnelHeight: 11.2,
+  chamberLong: 20,
+  chamberWide: 16,
+  chamberHeight: 16.0,
+  apron: 12,
+  bendMag: 12,
+  minOverburden: 8.5,
+  maxGrade: 0.11,
+}
+
+const GRAND_CATHEDRAL_FALLBACK_SPEC: TunnelArchetypeSpec = {
+  archetype: 'grand-cathedral',
+  seedSalt: 6623,
+  minLen: 115,
+  maxLen: 220,
+  tunnelHalf: 5.4,
+  tunnelHeight: 10.0,
+  chamberLong: 17,
+  chamberWide: 14,
+  chamberHeight: 13.5,
+  apron: 12,
+  bendMag: 10,
+  minOverburden: 8.0,
+  maxGrade: 0.11,
+}
+
+const TIGHT_BORE_SPEC: TunnelArchetypeSpec = {
+  archetype: 'tight-tunnel',
+  seedSalt: 6622,
+  minLen: 70,
+  maxLen: 130,
+  tunnelHalf: 4.8,
+  tunnelHeight: 5.2,
+  chamberLong: 0,
+  chamberWide: 0,
+  chamberHeight: 0,
+  apron: 10,
+  bendMag: 6.5,
+  minOverburden: 8.0,
+  maxGrade: 0.11,
+}
+
+function clearOfExistingCaverns(
+  existing: readonly CavernPlacement[],
+  cx: number, cz: number, clearRadius: number, size: number,
+): boolean {
+  for (let i = 0; i < existing.length; i++) {
+    const ex = existing[i]
+    const minD = ex.clearRadius + clearRadius + 40
+    const dx = wrapDelta(cx, ex.centreX, size)
+    const dz = wrapDelta(cz, ex.centreZ, size)
+    if (dx * dx + dz * dz < minD * minD) return false
+  }
+  return true
+}
+
+/**
+ * Scan mountain ridges separating two valley floors for a valley-to-valley through-tunnel matching
+ * `spec`, verifying drivable grade, rock overburden across the ridge (and over any mid-mountain
+ * cathedral chamber), and open drivable valley aprons on both sides (#662).
+ */
+function findThroughTunnel(
+  data: TerrainData,
+  s: HeightSampler,
+  spec: TunnelArchetypeSpec,
+  existing: readonly CavernPlacement[],
+): CavernPlacement | null {
+  const half = data.size / 2
+  const seed = subSeed(data.seed, spec.seedSalt)
+  const pad = data.layout.spawns[0]
+  const edge = spec.maxLen + spec.apron + CAVERN_REACH + 36
+  if (edge >= half - 24) return null
+  const maxG = data.layout.summitHeight * 0.62
+  const STEP = 24
+  const w = { x: 0, z: 0 }
+  const tunnelOff = spec.tunnelHalf + 3
+  const chamberLongPad = spec.chamberLong + 3.5
+  const chamberWidePad = spec.chamberWide + 3.5
+  const bendSigns = ((seed >>> 2) & 1) ? [1, -1] : [-1, 1]
+
+  let best: CavernPlacement | null = null
+  let bestScore = Infinity
+
+  const cand: CavernPlacement = {
+    x: 0, z: 0, y: 0, dirX: 0, dirZ: 0,
+    length: spec.minLen, bend: spec.bendMag,
+    tunnelHalf: spec.tunnelHalf, tunnelHeight: spec.tunnelHeight,
+    chamberLong: spec.chamberLong, chamberWide: spec.chamberWide, chamberHeight: spec.chamberHeight,
+    apron: spec.apron, exitApron: spec.apron, portal: 0, exitPortal: 0,
+    centreX: 0, centreZ: 0, clearRadius: 0, seed,
+    archetype: spec.archetype, through: true, exitY: 0, chamberS: 0,
+    hasCrystals: true, crystalTheme: (seed >>> 5) & 3,
+    ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
+  }
+
+  for (let z = -half + edge; z <= half - edge; z += STEP) {
+    for (let x = -half + edge; x <= half - edge; x += STEP) {
+      const gA = s.heightAt(x, z)
+      if (gA < 6 || gA > maxG) continue
+      const gx = (s.heightAt(x + 8, z) - s.heightAt(x - 8, z)) / 16
+      const gz = (s.heightAt(x, z + 8) - s.heightAt(x, z - 8)) / 16
+      const slopeSq = gx * gx + gz * gz
+      if (slopeSq < 0.06 || slopeSq > 6.25) continue
+      const slope = Math.sqrt(slopeSq)
+      const dirX = gx / slope, dirZ = gz / slope
+
+      // Open Valley A approach apron in front of entry mouth, not a vertical cliff or knife edge.
+      const ap12 = s.heightAt(x - dirX * 12, z - dirZ * 12)
+      if (ap12 > gA - 1.0 || ap12 < gA - 18 || ap12 < 3.5) continue
+      const ap24 = s.heightAt(x - dirX * 24, z - dirZ * 24)
+      if (ap24 > gA + 1.5 || ap24 < 3.5) continue
+      const sideL = s.heightAt(x - dirZ * 10, z + dirX * 10)
+      const sideR = s.heightAt(x + dirZ * 10, z - dirX * 10)
+      if (Math.abs(sideL - gA) > 9.0 || Math.abs(sideR - gA) > 9.0) continue
+
+      // Quick ridge probe: ground must rise meaningfully above gA along the forward chord.
+      let sawRidge = false
+      for (let d = 24; d <= spec.maxLen - 20; d += 16) {
+        if (s.heightAt(x + dirX * d, z + dirZ * d) >= gA + spec.tunnelHeight + spec.minOverburden - 2) {
+          sawRidge = true
+          break
+        }
+      }
+      if (!sawRidge) continue
+
+      cand.x = x; cand.z = z; cand.y = gA - 0.35; cand.dirX = dirX; cand.dirZ = dirZ
+
+      // Search candidate exit mouth lengths where the mountain drops back down to a Valley B floor.
+      for (let L = spec.minLen; L <= spec.maxLen; L += 12) {
+        const exX = x + dirX * L, exZ = z + dirZ * L
+        if (Math.abs(exX) > half - 36 || Math.abs(exZ) > half - 36) break
+        const gB = s.heightAt(exX, exZ)
+        if (gB < 6 || gB > maxG) continue
+        const dH = Math.abs(gB - gA)
+        if (dH > 18 || dH / L > spec.maxGrade) continue
+        // Confirm mountain descends toward Valley B at exit mouth, and exit apron stays open.
+        const beforeExit = s.heightAt(x + dirX * (L - 12), z + dirZ * (L - 12))
+        if (beforeExit < gB + 2.2) continue
+        const out12 = s.heightAt(x + dirX * (L + 12), z + dirZ * (L + 12))
+        if (out12 > gB + 0.8 || out12 < gB - 18 || out12 < 3.5) continue
+        const out24 = s.heightAt(x + dirX * (L + 24), z + dirZ * (L + 24))
+        if (out24 > gB + 2.5 || out24 < 3.5) continue
+        const exSideL = s.heightAt(exX - dirZ * 10, exZ + dirX * 10)
+        const exSideR = s.heightAt(exX + dirZ * 10, exZ - dirX * 10)
+        if (Math.abs(exSideL - gB) > 9.0 || Math.abs(exSideR - gB) > 9.0) continue
+
+        cand.length = L
+        cand.exitY = gB - 0.35
+        cand.chamberS = spec.chamberLong > 0 ? L * 0.5 : L
+
+        for (let bi = 0; bi < bendSigns.length; bi++) {
+          const bend = bendSigns[bi] * spec.bendMag
+          cand.bend = bend
+          const clearRadius = (L + spec.apron * 2) * 0.5 + Math.abs(bend) + Math.max(spec.chamberWide, spec.tunnelHalf * 1.25)
+          const mid = L * 0.5
+          toWorld(cand, mid, bend * 0.5, w)
+          const candCX = w.x, candCZ = w.z
+          if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size)) continue
+
+          // Verify solid rock overburden across the full interior ridge and over any cathedral chamber.
+          let ok = true
+          let coreCount = 0
+          let peakCover = 0
+          const coreStart = Math.min(28, L * 0.22)
+          const coreEnd = L - coreStart
+          for (let ls = 14; ls <= L - 14 && ok; ls += 10) {
+            const cMid = centreline(cand, ls)
+            const inCore = ls >= coreStart && ls <= coreEnd
+            const need = inCore ? spec.tunnelHeight + spec.minOverburden : spec.tunnelHeight + 2.8
+            const h0 = cover(s, cand, ls, cMid - tunnelOff, w)
+            if (h0 < need || h0 > 130) { ok = false; break }
+            const h1 = cover(s, cand, ls, cMid, w)
+            if (h1 < need || h1 > 130) { ok = false; break }
+            const h2 = cover(s, cand, ls, cMid + tunnelOff, w)
+            if (h2 < need || h2 > 130) { ok = false; break }
+            if (inCore) coreCount++
+            if (h1 > peakCover) peakCover = h1
+          }
+          if (!ok || coreCount < 2) continue
+
+          if (hasChamber(cand)) {
+            const cs = cand.chamberS!
+            const ct = centreline(cand, cs)
+            for (let k = 0; k < 9 && ok; k++) {
+              const rs = cs + CHAMBER_RING_COS[k] * chamberLongPad
+              const rt = ct + CHAMBER_RING_SIN[k] * chamberWidePad
+              const h = cover(s, cand, rs, rt, w)
+              if (h < spec.chamberHeight + 5.5 || h > 135) ok = false
+            }
+            if (!ok) continue
+          }
+
+          // Clear of roads, liquid, spawns, volcano rim, and built landmarks across the full corridor.
+          const latCheck = Math.max(32, spec.chamberWide + 20)
+          for (let ls = -20; ls <= L + 20 && ok; ls += 18) {
+            const cMid = centreline(cand, ls)
+            for (let li = -1; li <= 1; li++) {
+              toWorld(cand, ls, cMid + li * latCheck, w)
+              if (s.heightAt(w.x, w.z) < 3 || !clearOfEverything(data, w.x, w.z)) { ok = false; break }
+            }
+          }
+          if (!ok) continue
+
+          // Locate exact entry and exit portals where rock cover first/last clears the tunnel crown.
+          let entryPortal = 4
+          for (let ls = 1; ls <= L * 0.4; ls += 0.5) {
+            if (cover(s, cand, ls, centreline(cand, ls), w) >= spec.tunnelHeight + 1.5) { entryPortal = ls; break }
+          }
+          let exitPortal = L - 4
+          for (let ls = L - 1; ls >= L * 0.6; ls -= 0.5) {
+            if (cover(s, cand, ls, centreline(cand, ls), w) >= spec.tunnelHeight + 1.5) { exitPortal = ls; break }
+          }
+          if (exitPortal - entryPortal < Math.max(30, spec.chamberLong * 2 + 10)) continue
+
+          // Prefer accessible ridges near spawn with dramatic rock overburden and gentle grades.
+          let score = 40 * Math.abs(slope - 0.75) + 180 * (dH / L) - Math.min(35, peakCover) * 1.4
+          if (pad) {
+            const dx = wrapDelta(pad.x, candCX, data.size), dz = wrapDelta(pad.z, candCZ, data.size)
+            score += Math.sqrt(dx * dx + dz * dz) * 0.55
+          }
+          if (score < bestScore) {
+            bestScore = score
+            best = {
+              ...cand,
+              portal: entryPortal,
+              exitPortal,
+              centreX: candCX,
+              centreZ: candCZ,
+              clearRadius,
+              ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
+            }
+          }
+          break // First valid bend sign at this (x, z, L) suffices
+        }
+      }
+    }
+  }
+  return best
+}
+
+/** Find valley-to-valley through-mountain tunnels (grand cathedral + tight bore) alongside existing caverns (#662). */
+export function findMountainTunnels(data: TerrainData, existing: readonly CavernPlacement[]): CavernPlacement[] {
+  const s = new HeightSampler(data)
+  const placed: CavernPlacement[] = []
+  const all = [...existing]
+  // Place the larger grand vaulted cathedral tunnel first so it gets the premier mountain ridge
+  // (falling back to a slightly more compact cathedral bore on lower-relief mesas like Badlands/Mars),
+  // then place the tight exploratory bore on a second distinct ridge.
+  const grand = findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all)
+    ?? findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all)
+  if (grand) {
+    placed.push(grand)
+    all.push(grand)
+  }
+  const tight = findThroughTunnel(data, s, TIGHT_BORE_SPEC, all)
+  if (tight) {
+    placed.push(tight)
+    all.push(tight)
+  }
+  return placed
 }
 
 /** Keep the ground under the cavern, then cut the cavern's floor and the ring round it. */
@@ -256,8 +545,11 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
       const target = floor + (ring - floor) * smoothstep(FLOOR_MARGIN, PIT_EDGE, d)
       // Only ever downward: the cut never raises ground, so nothing is buried by it.
       if (target < before) data.heights[i] = target
-      // Dark, damp rock underfoot once inside the portal.
-      const dark = 0.9 * smoothstep(4, -1, d) * smoothstep(c.portal - 4, c.portal + 6, local.s)
+      // Dark, damp rock underfoot once inside either open portal.
+      const distIn = c.through && c.exitPortal !== undefined
+        ? Math.min(local.s - c.portal, c.exitPortal - local.s)
+        : local.s - c.portal
+      const dark = 0.9 * smoothstep(4, -1, d) * smoothstep(-4, 6, distIn)
       if (dark > data.volcanic[i]) data.volcanic[i] = dark
     }
   }
@@ -268,9 +560,17 @@ export const cavernPass: TerrainPass = {
   run(data: TerrainData): void {
     data.caverns = []
     if (!data.settings.caves || !CAVERN_LOOKS.includes(data.settings.look)) return
+    const placed: CavernPlacement[] = []
     const site = findCavernSite(data)
-    if (!site) return
-    carveCavern(data, site)
-    data.caverns = [site]
+    if (site) {
+      carveCavern(data, site)
+      placed.push(site)
+    }
+    const tunnels = findMountainTunnels(data, placed)
+    for (const t of tunnels) {
+      carveCavern(data, t)
+      placed.push(t)
+    }
+    data.caverns = placed
   },
 }

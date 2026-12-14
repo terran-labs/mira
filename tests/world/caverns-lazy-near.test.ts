@@ -39,6 +39,8 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
     params.set(terrainCaves.def.id, 1)
     const data = generateTerrain(3, currentTerrainSettings()); sealSeam(data)
     const ground = new HeightSampler(data)
+    const cavernCount = data.caverns!.length
+    expect(cavernCount).toBeGreaterThanOrEqual(1)
     const scene = new THREE.Scene()
     const physics = createWorld(9.81)
     const look = createTerrainMaterial()
@@ -46,12 +48,12 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
 
     try {
       const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
-      expect(caverns.stats.count).toBe(1)
+      expect(caverns.stats.count).toBe(cavernCount)
       expect(caverns.stats.near).toBeGreaterThan(0)
       expect(caverns.stats.far).toBeGreaterThan(0)
       expect(caverns.stats.collider).toBeGreaterThan(0)
-      expect(physics.colliders.len()).toBe(1)
-      expect([...caverns.precompileMeshes()]).toHaveLength(4)
+      expect(physics.colliders.len()).toBe(cavernCount)
+      expect([...caverns.precompileMeshes()]).toHaveLength(cavernCount * 4)
       caverns.dispose()
       expect(physics.colliders.len()).toBe(0)
     } finally {
@@ -64,10 +66,11 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
   it('defers 1 m mesh and trimesh collider until approach, copies lighting userData, wraps across seam, and cleans up cleanly', () => {
     applyPlanet('volcanic', 3, { nameSeed: 1 })
     params.set(terrainCaves.def.id, 1)
-    const data = generateTerrain(3, currentTerrainSettings()); sealSeam(data)
-    const ground = new HeightSampler(data)
-    const c = data.caverns![0]
+    const fullData = generateTerrain(3, currentTerrainSettings()); sealSeam(fullData)
+    const c = fullData.caverns![0]
     expect(c).toBeDefined()
+    const data = { ...fullData, caverns: [c] }
+    const ground = new HeightSampler(data)
 
     const scene = new THREE.Scene()
     const physics = createWorld(9.81)
@@ -173,10 +176,11 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
   it('does not materialize near mesh from origin camera during rebuild before syncColliders sets real player position', () => {
     applyPlanet('volcanic', 4, { nameSeed: 1 })
     params.set(terrainCaves.def.id, 1)
-    const data = generateTerrain(4, currentTerrainSettings()); sealSeam(data)
-    const ground = new HeightSampler(data)
-    const c = data.caverns![0]
+    const fullData = generateTerrain(4, currentTerrainSettings()); sealSeam(fullData)
+    const c = fullData.caverns![0]
     expect(c).toBeDefined()
+    const data = { ...fullData, caverns: [c] }
+    const ground = new HeightSampler(data)
 
     const scene = new THREE.Scene()
     const physics = createWorld(9.81)
@@ -223,10 +227,11 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
     const { RAPIER } = await import('../../src/core/physics')
     applyPlanet('volcanic', 4, { nameSeed: 1 })
     params.set(terrainCaves.def.id, 1)
-    const data = generateTerrain(4, currentTerrainSettings()); sealSeam(data)
-    const ground = new HeightSampler(data)
-    const c = data.caverns![0]
+    const fullData = generateTerrain(4, currentTerrainSettings()); sealSeam(fullData)
+    const c = fullData.caverns![0]
     expect(c).toBeDefined()
+    const data = { ...fullData, caverns: [c] }
+    const ground = new HeightSampler(data)
 
     const scene = new THREE.Scene()
     const physics = createWorld(9.81)

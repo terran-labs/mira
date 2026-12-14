@@ -33,8 +33,10 @@ export function cavernSunShare(data: TerrainData, c: CavernPlacement, sun: { x: 
   if (!(len > 0) || sun.y <= 0) return 0
   const dx = sun.x / len, dy = sun.y / len, dz = sun.z / len
   let lit = 0
+  const sStart = c.portal + 2
+  const sEnd = c.through && c.exitPortal !== undefined ? Math.max(sStart + 2, c.exitPortal - 2) : c.length
   for (let i = 0; i < SAMPLES; i++) {
-    const s = c.portal + 2 + (c.length - c.portal - 2) * (i / (SAMPLES - 1))
+    const s = sStart + (sEnd - sStart) * (i / (SAMPLES - 1))
     toWorld(c, s, centreline(c, s), _w)
     const x0 = _w.x, z0 = _w.z, y0 = floorAt(c, s) + LIFT
     let open = true

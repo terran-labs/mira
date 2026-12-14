@@ -20,12 +20,18 @@
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
+import { registerPrePassSkip } from '../../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import type { CavernPlacement } from './cavernShape'
 import { type CavernVolume, buildCavernVolume } from './cavernVolume'
+import {
+  buildCavernCrystalData, createCavernCrystalMaterial, createCavernCrystalMesh,
+  createCrystalClusterGeometry,
+} from './cavernCrystals'
 import { terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
@@ -59,6 +65,9 @@ interface CavernEntry {
   near: CavernLevel | null
   /** Far (2 m) level, always built at `rebuild()` so covered warmup warms both materials. */
   far: CavernLevel
+  /** Lazily built instanced crystal clusters inside the cavern/cathedral, strictly LOD-culled outside (#662). */
+  crystals: THREE.InstancedMesh | null
+  unregisterCrystalsSkip: (() => void) | null
   collider: RAPIER.Collider | null
   colX: number
   colZ: number
@@ -69,9 +78,11 @@ interface CavernEntry {
   topAngleInvR: number
   /** The cave fill's sun share (#602): the sun it was last measured for, and the share drawn and aimed at. */
   sun: { x: number; y: number; z: number; target: number; share: number; measured: boolean }
-  /** The horizon colour this cavern's mouth looks at (#644). */
+  /** The horizon colour this cavern's mouth(s) look at (#644, #662). */
   mouthSky: [number, number, number]
 }
+
+const _mouthSkyB: [number, number, number] = [0, 0, 0]
 
 export interface CavernStats {
   count: number
@@ -120,6 +131,8 @@ function rockGeometry(v: CavernVolume): THREE.BufferGeometry {
 export class Caverns implements System {
   private readonly group = new THREE.Group()
   private readonly entries: CavernEntry[] = []
+  private crystalGeo: THREE.BufferGeometry | null = null
+  private crystalMat: THREE.MeshStandardNodeMaterial | null = null
   private drawDistance = 1600
   /** What the last rebuild made, for diagnostics and the capture tool. */
   stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
@@ -153,6 +166,14 @@ export class Caverns implements System {
         entry.near.rock.geometry.dispose()
         retire(entry.near.ground, entry.near.rock)
       }
+      if (entry.crystals) {
+        entry.unregisterCrystalsSkip?.()
+        entry.unregisterCrystalsSkip = null
+        this.group.remove(entry.crystals)
+        entry.crystals.dispose()
+        retire(entry.crystals)
+        entry.crystals = null
+      }
       this.group.remove(entry.far.ground, entry.far.rock)
       entry.far.ground.geometry.dispose()
       entry.far.rock.geometry.dispose()
@@ -163,18 +184,31 @@ export class Caverns implements System {
     this.placedInvR = NaN
   }
 
+  /** Instanced crystal meshes currently built for nearby caverns (diagnostics and tests). */
+  crystalMeshes(): readonly THREE.InstancedMesh[] {
+    const out: THREE.InstancedMesh[] = []
+    for (let i = 0; i < this.entries.length; i++) {
+      const m = this.entries[i].crystals
+      if (m) out.push(m)
+    }
+    return out
+  }
+
   private buildLevelMeshes(volume: CavernVolume, voxel: 1 | 2, wx: number, wz: number, visible = true): CavernLevel {
     // When terrain.clipmap is active, the clipmap owns its own TerrainMaterial instance;
     // reusing caveRock.material with skin=1 matches the terrain lip via look.groundColour
     // and avoids compiling a second 144 KB non-clipmap fragment_terrain shader on cold entry.
     const useCaveRock = terrainClipmap.value > 0
+    const receiveShadow = resolvedQualityProfile() !== 'mobile'
     const ground = new THREE.Mesh(groundGeometry(volume, useCaveRock), useCaveRock ? this.caveRock.material : this.look.material)
     const rock = new THREE.Mesh(rockGeometry(volume), this.caveRock.material)
     for (const mesh of [ground, rock]) {
       mesh.castShadow = true
-      mesh.receiveShadow = true
+      mesh.receiveShadow = receiveShadow
       mesh.visible = visible
       mesh.position.set(wx, 0, wz)
+      mesh.updateMatrix()
+      mesh.updateMatrixWorld(true)
       freezeMatrix(mesh)
       this.group.add(mesh)
     }
@@ -198,6 +232,18 @@ export class Caverns implements System {
       near.rock.userData.caveMouthSky = mouthSky
     }
     entry.near = near
+    // Lazily materialize instanced crystal formations inside the cavern when near detail loads (#662).
+    if (entry.placement.hasCrystals) {
+      const crystalData = buildCavernCrystalData(this.sampler.data, entry.placement, volume)
+      if (crystalData.count > 0) {
+        if (!this.crystalGeo) this.crystalGeo = createCrystalClusterGeometry()
+        if (!this.crystalMat) this.crystalMat = createCavernCrystalMaterial()
+        const crystals = createCavernCrystalMesh(this.crystalGeo, this.crystalMat, crystalData, wx, wz, !this.lazyNear)
+        this.group.add(crystals)
+        entry.crystals = crystals
+        entry.unregisterCrystalsSkip = registerPrePassSkip(this.scene, crystals)
+      }
+    }
     entry.top = near.ground.geometry.boundingBox!.max.y
     entry.topAngleInvR = -1
     const desc = RAPIER.ColliderDesc.trimesh(volume.collider.vertices, volume.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
@@ -230,6 +276,8 @@ export class Caverns implements System {
         placement: c,
         near: null,
         far,
+        crystals: null,
+        unregisterCrystalsSkip: null,
         collider: null,
         colX: c.centreX,
         colZ: c.centreZ,
@@ -398,6 +446,7 @@ export class Caverns implements System {
           if (entry.near.ground.visible) entry.near.ground.visible = false
           if (entry.near.rock.visible) entry.near.rock.visible = false
         }
+        if (entry.crystals && entry.crystals.visible) entry.crystals.visible = false
         if (entry.far.ground.visible) entry.far.ground.visible = false
         if (entry.far.rock.visible) entry.far.rock.visible = false
         continue
@@ -408,17 +457,41 @@ export class Caverns implements System {
       if (entry.near) {
         const level = entry.near
         if (useNear) {
-          if (level.ground.position.x !== wx || level.ground.position.z !== wz) { level.ground.position.set(wx, 0, wz); level.ground.updateMatrix() }
-          if (level.rock.position.x !== wx || level.rock.position.z !== wz) { level.rock.position.set(wx, 0, wz); level.rock.updateMatrix() }
+          if (level.ground.position.x !== wx || level.ground.position.z !== wz) {
+            level.ground.position.set(wx, 0, wz)
+            level.ground.updateMatrix()
+            level.ground.updateMatrixWorld(true)
+          }
+          if (level.rock.position.x !== wx || level.rock.position.z !== wz) {
+            level.rock.position.set(wx, 0, wz)
+            level.rock.updateMatrix()
+            level.rock.updateMatrixWorld(true)
+          }
         }
         if (level.ground.visible !== useNear) level.ground.visible = useNear
         const rockOn = useNear && rockInRange
         if (level.rock.visible !== rockOn) level.rock.visible = rockOn
+        if (entry.crystals) {
+          if (rockOn && (entry.crystals.position.x !== wx || entry.crystals.position.z !== wz)) {
+            entry.crystals.position.set(wx, 0, wz)
+            entry.crystals.updateMatrix()
+            entry.crystals.updateMatrixWorld(true)
+          }
+          if (entry.crystals.visible !== rockOn) entry.crystals.visible = rockOn
+        }
       }
       const farOn = !useNear
       if (farOn) {
-        if (entry.far.ground.position.x !== wx || entry.far.ground.position.z !== wz) { entry.far.ground.position.set(wx, 0, wz); entry.far.ground.updateMatrix() }
-        if (entry.far.rock.position.x !== wx || entry.far.rock.position.z !== wz) { entry.far.rock.position.set(wx, 0, wz); entry.far.rock.updateMatrix() }
+        if (entry.far.ground.position.x !== wx || entry.far.ground.position.z !== wz) {
+          entry.far.ground.position.set(wx, 0, wz)
+          entry.far.ground.updateMatrix()
+          entry.far.ground.updateMatrixWorld(true)
+        }
+        if (entry.far.rock.position.x !== wx || entry.far.rock.position.z !== wz) {
+          entry.far.rock.position.set(wx, 0, wz)
+          entry.far.rock.updateMatrix()
+          entry.far.rock.updateMatrixWorld(true)
+        }
       }
       if (entry.far.ground.visible !== farOn) entry.far.ground.visible = farOn
       const farRockOn = farOn && rockInRange
@@ -486,15 +559,21 @@ export class Caverns implements System {
   }
 
   /**
-   * The sky each cavern's mouth looks at (#644): the horizon colour in its outward direction this
-   * frame, put on its meshes for rockMaterial.ts. A few multiplies a cavern; called only while
-   * light.caveMouthSky is on.
+   * The sky each cavern's mouth(s) look at (#644, #662): the horizon colour in the outward portal
+   * direction(s) this frame, put on its meshes for rockMaterial.ts. Through-tunnels blend both
+   * valley horizons so dual portals tint the rock smoothly from either end.
    */
   setMouthSky(): void {
     if (!horizonSky.valid) return
     for (const entry of this.entries) {
       const c = entry.placement
       const colour = horizonToward(-c.dirX, -c.dirZ, entry.mouthSky)
+      if (c.through) {
+        const b = horizonToward(c.dirX, c.dirZ, _mouthSkyB)
+        colour[0] = (colour[0] + b[0]) * 0.5
+        colour[1] = (colour[1] + b[1]) * 0.5
+        colour[2] = (colour[2] + b[2]) * 0.5
+      }
       if (entry.near) { entry.near.ground.userData.caveMouthSky = colour; entry.near.rock.userData.caveMouthSky = colour }
       entry.far.ground.userData.caveMouthSky = colour
       entry.far.rock.userData.caveMouthSky = colour
@@ -503,6 +582,10 @@ export class Caverns implements System {
 
   dispose(): void {
     this.clear()
+    this.crystalGeo?.dispose()
+    this.crystalMat?.dispose()
+    this.crystalGeo = null
+    this.crystalMat = null
     this.scene.remove(this.group)
   }
 }

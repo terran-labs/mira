@@ -23,7 +23,7 @@ import { ROAD_DIST_CAP } from '../generate'
 import { smoothstep } from '../noise'
 import {
   CAVERN_REACH, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
-  centreline, floorAt, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld,
+  centreline, floorAt, hasChamber, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { fieldGradient, surfaceNets } from './surfaceNets'
 
@@ -123,11 +123,18 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   }
 
   // --- The meshed volume's box, in the cavern's own frame ------------------------------------
-  const s0 = -c.apron - VOLUME_MARGIN, s1 = c.length + c.chamberLong + VOLUME_MARGIN
-  const reachT = Math.max(c.chamberWide, c.tunnelHalf * 1.25) + VOLUME_MARGIN
+  const endS = tunnelEndS(c)
+  const s0 = -c.apron - VOLUME_MARGIN
+  const s1 = c.through ? endS + VOLUME_MARGIN : c.length + c.chamberLong + VOLUME_MARGIN
+  const reachT = Math.max(hasChamber(c) ? c.chamberWide : 0, c.tunnelHalf * 1.25) + VOLUME_MARGIN
   const t0 = Math.min(0, c.bend) - reachT, t1 = Math.max(0, c.bend) + reachT
-  const y0 = floorAt(c, c.length) - 2.5
-  const yTop = c.y + Math.max(c.tunnelHeight, c.chamberHeight) + VOLUME_HEADROOM
+  const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
+  const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
+  const y0 = minFloorY - 2.5
+  // Extra vertical headroom on through-tunnels ensures steep mountain cliff cells straddling
+  // either valley portal mouth sit cleanly inside the meshed volume (no hanging grid triangles).
+  const headroom = c.through ? VOLUME_HEADROOM + 10 : VOLUME_HEADROOM
+  const yTop = maxFloorY + Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0) + headroom
   const nx = Math.ceil((s1 - s0) / voxel) + 1, ny = Math.ceil((yTop - y0) / voxel) + 1, nz = Math.ceil((t1 - t0) / voxel) + 1
   /** How far the meshed skin is sunk at (s, t): only near the box's sides, to dive under what covers it. */
   const boxSink = (s: number, t: number) => {
@@ -185,13 +192,22 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const field = new Float32Array(nx * ny * nz)
   const sample: RockSample = { value: 0, skin: 0 }
   const sliceStride = ny * nx
+  const fastSkipPlan = VOLUME_MARGIN + 3
   for (let k = 0; k < nz; k++) {
     const t = t0 + k * voxel
     const kBase = k * sliceStride
     for (let i = 0; i < nx; i++) {
       const s = s0 + i * voxel
       toWorld(c, s, t, world)
-      const ground = fieldGround(s, t, heightBefore(world.x, world.z))
+      const before = heightBefore(world.x, world.z)
+      const pd = planDistance(c, s, t)
+      const ground = before - Math.max(
+        boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, pd))
+      // Tight corridor skip: outside cavity + collar reach, the field is strictly the hill skin (ground - y).
+      if (pd > fastSkipPlan) {
+        for (let j = 0, fi = kBase + i; j < ny; j++, fi += nx) field[fi] = ground - (y0 + j * voxel)
+        continue
+      }
       rockFieldColumn(c, s, t, y0, voxel, ny, ground, field, kBase + i, nx)
     }
   }
@@ -214,10 +230,13 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     toWorld(c, s, t, world)
     const ground = fieldGround(s, t, heightBefore(world.x, world.z))
     const hillSkin = rockField(c, s, t, y, ground, sample).skin
+    const distIn = c.through && c.exitPortal !== undefined
+      ? Math.min(s - c.portal, c.exitPortal - s)
+      : s - c.portal
     let skin = hillSkin
     let onFloor = false, underFloor = false
     if (hillSkin < 0.5) {
-      const sc = s < -c.apron ? -c.apron : s > c.length ? c.length : s
+      const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
       const floorY = floorAt(c, sc)
       const nearFloor = y < floorY + 0.3 && y > floorY - 0.3
       const belowFloor = y < floorY - 0.45
@@ -226,7 +245,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
         if (nearFloor && pd < 0) {
           onFloor = true
           floorVertex[v] = 1
-          skin = 0.99 * smoothstep(c.portal + 12, c.portal - 2, s)
+          skin = 0.99 * smoothstep(12, -2, distIn)
         } else if (belowFloor && pd < 2.5) {
           underFloor = true
         }
@@ -247,14 +266,14 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
     vVol[v] = samplePatch(g, g.volcanic, cell, half, world.x, world.z, false)
     vSkin[v] = skin
-    const depth = smoothstep(c.portal - 3, c.portal + 16, s)
+    const depth = smoothstep(-3, 16, distIn)
     vOcc[v] = onFloor ? 1 - 0.62 * depth : 1 - 0.62 * depth * (1 - skin)
-    // The bounce off the sunlit ground in front of the mouth is strongest at the threshold, so it
-    // is full a couple of metres past the portal (#602 review), not as slowly as the darkening.
-    vFill[v] = smoothstep(c.portal - 3, c.portal + 2, s) * (onFloor ? 1 : 1 - skin)
-    // The mouth's sky reaches a little further out than the fill, onto the collar's rock, so its
-    // lip takes the same colour as the rock inside; never the hill's skin (#644).
-    vMouth[v] = smoothstep(c.portal - 8, c.portal - 2, s) * (1 - skin)
+    // The bounce off the sunlit ground in front of each open mouth is strongest at the threshold, so it
+    // is full a couple of metres past either portal (#602, #662), not as slowly as the darkening.
+    vFill[v] = smoothstep(-3, 2, distIn) * (onFloor ? 1 : 1 - skin)
+    // The mouth's sky reaches a little further out than the fill, onto each collar's rock, so both
+    // portal lips take the same colour as the rock inside; never the hill's skin (#644, #662).
+    vMouth[v] = smoothstep(-8, -2, distIn) * (1 - skin)
     if (underFloor) under[v] = 1
     // Skin well inside the grid's cells is hidden under them: only a 1.5 m lap is kept.
     else if (hillSkin > 0.999 && coveredAt(world.x + 1.5, world.z + 1.5) && coveredAt(world.x - 1.5, world.z + 1.5)
