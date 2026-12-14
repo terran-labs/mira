@@ -19,6 +19,7 @@ describe('lava opacity and contact collars', () => {
 
   it('builds an opaque depth-writing lava material', () => {
     const surface = createLavaMaterial({ clipmap: true, far: true })
+    expect(surface.material.name).toBe('lava-surface')
     expect(surface.material.transparent).toBe(false)
     expect(surface.material.depthWrite).toBe(true)
   })

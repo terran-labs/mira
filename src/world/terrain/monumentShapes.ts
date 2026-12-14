@@ -584,28 +584,58 @@ export class ShapeBuilder {
    */
   solidMesh(fromIdx: number): this {
     const end = this.idx.length
-    if (end - fromIdx < 3) return this
-    const map = new Map<string, number>()
-    const verts: number[] = []
-    const triIdx: number[] = []
+    const count = end - fromIdx
+    if (count < 3) return this
+    // Open-addressed numeric hash table over exact quantized integer triples (Math.round(v * 1e4)):
+    // bit-for-bit identical to the previous string-keyed Map without per-vertex string allocations.
+    let cap = 16
+    while (cap < count * 2) cap <<= 1
+    const mask = cap - 1
+    const slots = new Int32Array(cap).fill(-1)
+    const qxArr = new Int32Array(count)
+    const qyArr = new Int32Array(count)
+    const qzArr = new Int32Array(count)
+    const verts = new Float32Array(count * 3)
+    const triIdx = new Uint32Array(count)
+    const pos = this.pos
+    const srcIdx = this.idx
+    let unique = 0
     for (let k = fromIdx; k < end; k++) {
-      const i = this.idx[k] * 3
-      const x = this.pos[i], y = this.pos[i + 1], z = this.pos[i + 2]
-      const key = `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`
-      let idx = map.get(key)
-      if (idx === undefined) {
-        idx = verts.length / 3
-        map.set(key, idx)
-        verts.push(x, y, z)
+      const i = srcIdx[k] * 3
+      const x = pos[i], y = pos[i + 1], z = pos[i + 2]
+      const qx = Math.round(x * 1e4) | 0
+      const qy = Math.round(y * 1e4) | 0
+      const qz = Math.round(z * 1e4) | 0
+      let h = (Math.imul(qx, 73856093) ^ Math.imul(qy, 19349663) ^ Math.imul(qz, 83492791)) & mask
+      let idx = -1
+      while (true) {
+        const s = slots[h]
+        if (s === -1) {
+          idx = unique++
+          slots[h] = idx
+          qxArr[idx] = qx
+          qyArr[idx] = qy
+          qzArr[idx] = qz
+          const o = idx * 3
+          verts[o] = x
+          verts[o + 1] = y
+          verts[o + 2] = z
+          break
+        }
+        if (qxArr[s] === qx && qyArr[s] === qy && qzArr[s] === qz) {
+          idx = s
+          break
+        }
+        h = (h + 1) & mask
       }
-      triIdx.push(idx)
+      triIdx[k - fromIdx] = idx
     }
     this.fitted.push({
       kind: 'trimesh',
       p: [0, 0, 0],
       h: [1, 1, 1],
-      points: new Float32Array(verts),
-      indices: new Uint32Array(triIdx),
+      points: verts.slice(0, unique * 3),
+      indices: triIdx,
     })
     return this
   }

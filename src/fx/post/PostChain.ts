@@ -2212,7 +2212,7 @@ export class PostChain {
             const cloudNeed = hasCloud.and(d0.lessThan(0.99995)).toVar()
             const far = float(d0).toVar()
             const edge = float(1).toVar()
-            if (tier !== 'base') If(aboveSea.and(far.lessThan(0.99995)), () => {
+            if (tier === 'full') If(aboveSea.and(far.lessThan(0.99995)), () => {
               edge.assign(0.5)
               const t = u.invScreenSize
               far.assign(max(
@@ -2269,7 +2269,7 @@ export class PostChain {
               ctx.ensureDepth()
               const far = ctx.d0.toVar()
               const edge = float(1).toVar()
-              if (tier !== 'base') If(far.lessThan(0.99995), () => {
+              if (tier === 'full') If(far.lessThan(0.99995), () => {
                 edge.assign(0.5)
                 const t = u.invScreenSize
                 far.assign(max(
@@ -2824,14 +2824,22 @@ export class PostChain {
                     })
                   })
                   If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
-                    // Four taps half a texel of the quarter-size target apart: the first blur's jitter never shows.
+                    // Four taps half a texel of the quarter-size target apart on Desktop `full`;
+                    // two diagonal taps on `lite` since quarter-res raysTex is already double-blurred.
                     const texel = u.invScreenSize.mul(2).toVar()
-                    const flip = vec2(texel.x, texel.y.negate()).toVar()
-                    const blurred = raysTex.sample(at.add(texel)).level(float(0))
-                      .add(raysTex.sample(at.sub(texel)).level(float(0)))
-                      .add(raysTex.sample(at.add(flip)).level(float(0)))
-                      .add(raysTex.sample(at.sub(flip)).level(float(0)))
-                      .mul(0.25).toVar()
+                    const blurred = (tier === 'full'
+                      ? (() => {
+                        const flip = vec2(texel.x, texel.y.negate()).toVar()
+                        return raysTex.sample(at.add(texel)).level(float(0))
+                          .add(raysTex.sample(at.sub(texel)).level(float(0)))
+                          .add(raysTex.sample(at.add(flip)).level(float(0)))
+                          .add(raysTex.sample(at.sub(flip)).level(float(0)))
+                          .mul(0.25)
+                      })()
+                      : raysTex.sample(at.add(texel)).level(float(0))
+                        .add(raysTex.sample(at.sub(texel)).level(float(0)))
+                        .mul(0.5)
+                    ).toVar()
                     // Only where the way to the sun is shut somewhere along it: an open ray's two blurs are equal.
                     If(blurred.b.sub(blurred.r).greaterThan(1e-5), () => {
                       const skyOpen = float(0).toVar()
@@ -2868,19 +2876,29 @@ export class PostChain {
                       // pixels next to the sky. Solid pixels take only the haze share, never the mask's own.
                       // Open sky keeps RAY_SKY_FLOOR of the burst even where the march finds the way shut, so a
                       // sun just behind a ridge still throws rays past it; the march shapes the rest into beams.
-                      // A small cross blur at the rays target's own texel size hides the march's dither, which
-                      // otherwise shows as a fixed screen-door pattern over the sky as the camera moves.
-                      const raysStep = u.invScreenSize.mul(tier === 'full' ? 3 : 6).toVar()
-                      const stepX = vec2(raysStep.x, 0).toVar()
-                      const stepY = vec2(0, raysStep.y).toVar()
-                      const blurred = raysTex.sample(at).level(float(0)).mul(0.4)
-                        .add(
-                          raysTex.sample(at.add(stepX)).level(float(0))
-                            .add(raysTex.sample(at.sub(stepX)).level(float(0)))
-                            .add(raysTex.sample(at.add(stepY)).level(float(0)))
-                            .add(raysTex.sample(at.sub(stepY)).level(float(0)))
-                            .mul(0.15),
-                        ).toVar()
+                      // A small blur at the rays target's own texel size hides the march's dither (5-tap cross on
+                      // Desktop `full`, 2-tap diagonal on `lite` to cut full-res texture bandwidth on mobile).
+                      const blurred = (tier === 'full'
+                        ? (() => {
+                          const raysStep = u.invScreenSize.mul(3).toVar()
+                          const stepX = vec2(raysStep.x, 0).toVar()
+                          const stepY = vec2(0, raysStep.y).toVar()
+                          return raysTex.sample(at).level(float(0)).mul(0.4)
+                            .add(
+                              raysTex.sample(at.add(stepX)).level(float(0))
+                                .add(raysTex.sample(at.sub(stepX)).level(float(0)))
+                                .add(raysTex.sample(at.add(stepY)).level(float(0)))
+                                .add(raysTex.sample(at.sub(stepY)).level(float(0)))
+                                .mul(0.15),
+                            )
+                        })()
+                        : (() => {
+                          const diag = u.invScreenSize.mul(3).toVar()
+                          return raysTex.sample(at.add(diag)).level(float(0))
+                            .add(raysTex.sample(at.sub(diag)).level(float(0)))
+                            .mul(0.5)
+                        })()
+                      ).toVar()
                       const marched = blurred.r
                       // Beams through gaps and past edges are stronger and crisper; open sky keeps the shipped
                       // burst (post.gapShafts, post.gapContrast).
