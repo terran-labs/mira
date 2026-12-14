@@ -37,7 +37,7 @@
  *
  *  - `zorb.morph` 1 to 3 (#226) replace the one-second grow and the 1.4 s shrink with a fast
  *    eased morph over `zorb.morphTime`, the car carried on the ball's base (`carry`), drawn by
- *    the morph shell (`morphMaterial`). 0 selects the original transition.
+ *    the morph shell (the `zorbMorph` mode of `shieldMaterial`). 0 selects the original transition.
  *
  * Frames: Unity is left handed with +Z forward, ours is right handed with -Z forward and a
  * three.js camera looks down its -Z. A Unity camera-local direction (x, y, z) is (x, y, -z) in
@@ -50,7 +50,7 @@ import {
 import * as THREE from 'three/webgpu'
 import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
-  Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, min, mix, mx_noise_vec3, normalView,
+  Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, mix, mx_noise_vec3, normalView,
   positionLocal, positionViewDirection, positionWorld, round, sin, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
 import { fastFractal3 } from './effects/fastFractal'
 import { defineParam } from '../../shared/params'
@@ -58,7 +58,6 @@ import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } fro
 import { RayCaster } from './rayCast'
 import type { Game, System } from '../core/Game'
 import { coverPose } from '../core/coveredFleet'
-import { graphicsLevel, levelNumber } from '../core/quality'
 import { type InputState, KEEP_SPECIAL_ON_EXIT, emptyInput } from '../core/Input'
 import type { Terrain } from '../world/Terrain'
 import { applyWaterForces, planingFactor, skipFactors, waterSinking } from './buoyancy'
@@ -1253,7 +1252,7 @@ export class ZorbBall {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Visual: one additive sphere per zorbed vehicle, sharing two materials and one geometry.
+// Visual: one additive sphere per zorbed vehicle, sharing one unified material and one geometry.
 // ---------------------------------------------------------------------------------------------
 
 /** Brightness calibration for our tone mapped pipeline; Unity 2 drew it untonemapped. */
@@ -1271,7 +1270,7 @@ interface ShieldData {
   /** Active Energy Grapple outer-shell contact intensity and outward unit direction (#515). */
   tether?: number
   tetherDir?: THREE.Vector3
-  /** The morph shell (see `morphMaterial`): how much of the shell has unfolded, 0 to 1. */
+  /** The morph shell (`zorbMorph` mode of `shieldMaterial`): how much of the shell has unfolded, 0 to 1. */
   fold?: number
   /** Its brightness now: the morph's own envelope times `zorb.morphGlow`. */
   morphLight?: number
@@ -1307,106 +1306,6 @@ const facingRamp = Fn(() => {
   return out
 })
 
-function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMaterial {
-  const tint = uniform(new THREE.Color()).onObjectUpdate(({ object }) => shieldData(object)?.tint)
-  const alpha = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.alpha ?? 0)
-  const contact = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.contact ?? 0)
-  const contactDir = uniform(new THREE.Vector3(0, -1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.contactDir)
-  const tether = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.tether ?? 0)
-  const tetherDir = uniform(new THREE.Vector3(0, 1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.tetherDir)
-  const isCheap = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.cheap ?? 0)
-  // The domain warp has spatial frequency 1.92 on a 64x32 unit sphere (~34 triangles per
-  // wavelength), so evaluating it per vertex halves fragment 3D Perlin noise cost (3 vs 6).
-  // Minimal and distant (>120 m) shields set cheap=1 and skip the warp in the vertex stage too.
-  const vWarp = Fn(() => {
-    const out = vec3(0).toVar()
-    If(isCheap.lessThan(0.5), () => {
-      const vP = positionLocal.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0))
-      out.assign(mx_noise_vec3(vP.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05)))))
-    })
-    return out
-  })().toVarying('vZorbWarp')
-  // Guard waterHalfWeight, plasma fBM, and ramp behind alpha > 0 so transparent shields skip
-  // the 10-sine wave split check and non-visible water halves skip 6x 3D Perlin noise.
-  const shieldEval = Fn(() => {
-    const out = vec2(0, 0).toVar()
-    If(alpha.greaterThan(0.001), () => {
-      const wHalf = waterHalfWeight(positionWorld, half).toVar()
-      If(wHalf.greaterThan(0.001), () => {
-        // The mesh keeps world rotation identity (RamoSphere.js Update), so the local position is a
-        // world direction from the centre: no UVs, so no pinching at the poles.
-        const dir = positionLocal.mul(inverseSqrt(positionLocal.dot(positionLocal).max(1e-8))).toVar()
-        const patch = float(0).toVar()
-        // Skip ground-contact dot/smoothstep on airborne/hopping zorbs and the 96.5% of the sphere away from contactDir.
-        If(contact.greaterThan(0.001), () => {
-          const cd = dot(dir, contactDir).toVar()
-          If(cd.greaterThan(0.93), () => {
-            patch.assign(zorbHermite(cd, 0.93, 1 / 0.07).mul(contact))
-          })
-        })
-        // Glowing outer-shell energy contact field and soft ring where an Energy Grapple tether anchors (#515).
-        const tetherPatch = float(0).toVar()
-        If(tether.greaterThan(0.001), () => {
-          const td = dot(dir, tetherDir).toVar()
-          If(td.greaterThan(0.91), () => {
-            const core = zorbHermite(td, 0.91, 1 / 0.09).toVar()
-            const ringDist = td.sub(0.965).mul(1 / 0.014).toVar()
-            const ringSq = ringDist.mul(ringDist).toVar()
-            const ringGlow = float(0).toVar()
-            If(ringSq.lessThan(9), () => { ringGlow.assign(exp(ringSq.negate())) })
-            tetherPatch.assign(core.mul(0.55).add(ringGlow.mul(0.95)).mul(tether))
-          })
-        })
-        const ramp = facingRamp().toVar()
-        const luminous = luminousEnergyNode()
-        const rimGlow = ramp.mul(ramp).mul(0.28).mul(luminous)
-        If(isCheap.greaterThan(0.5), () => {
-          // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
-          out.assign(vec2(ramp.mul(0.45).add(rimGlow.mul(0.85)).add(patch.mul(0.35)).add(tetherPatch.mul(0.55)).mul(alpha), wHalf))
-        }).Else(() => {
-          // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
-          // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
-          // drifts slowly, so the pattern swirls rather than just sliding.
-          const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
-          const n = fastFractal3(p.add(vWarp.mul(1.3)), 3, 2, 0.5).toVar()
-          const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
-          const b2 = base.mul(base).toVar()
-          const ridge = b2.mul(b2).mul(base).toVar()
-          const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
-          // Where the ball meets the ground or an Energy Grapple tether, the ridges brighten into an energy field.
-          const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(0.9).add(0.55)))
-          out.assign(vec2(marble.mul(ramp).add(rimGlow).add(totalPatch).mul(alpha), wHalf))
-        })
-      })
-    })
-    return out
-  })().toVar()
-  const strength = shieldEval.x
-  const w = shieldEval.y
-  const material = new THREE.MeshBasicNodeMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
-  })
-  material.fog = false
-  // Transparent double sided materials otherwise draw back faces then front faces. Additive
-  // light without depth writes does not depend on that order, so one draw is enough.
-  material.forceSinglePass = true
-  // The original was pure additive in an untonemapped frame. Over a sunlit scene here that
-  // washes toward white, so the shield also holds back a little of what is behind it
-  // (premultiplied: source + destination * (1 - coverage)). The tint then survives at noon,
-  // and at night, where there is little behind it, the result is the additive look as before.
-  material.blending = THREE.CustomBlending
-  material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
-  material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
-  // Tint * SHIELD_GAIN * luminous HDR bloom lift * hotExposure is constant across the whole sphere: evaluate once per vertex.
-  const vZorbColor = tint.mul(SHIELD_GAIN).mul(float(1).add(luminousEnergyNode().mul(0.85))).mul(hotExposureNode()).toVarying('vZorbCol')
-  material.colorNode = vZorbColor.mul(strength).mul(w)
-  material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(w)
-  material.name = 'zorb-shield' + (half === 'far' ? '-beyond-water' : '')
-  // Unfogged (premultiplied): dims with the water as the ball inside does (issue 501).
-  fadeGlowWithWater(material, 'premultiplied')
-  return material
-}
-
 /** Half width of a morph front's soft edge, as a fraction of its sweep. */
 const MORPH_EDGE = 0.07
 /** Meridian ribs in a quarter turn, lattice cells across the ball, and petals, at `zorb.morphDetail` 1. */
@@ -1433,210 +1332,285 @@ const WOBBLE_STEP = 1 / 120
 const LOCK_SHIELD_FLARE = 0.5
 
 /**
- * The morph shell (#226): the light a fast open or close is drawn with, in the vehicle's own
- * frame, so it starts from and returns to the wings. One material holds the three looks and a
- * uniform picks between them, so switching `zorb.morph` in play builds no shader, and the one
- * pipeline is drawn during the covered warm-up (`warmZorbShields`). All three are a soft front
- * crossing the ball, `fold` 0 (nothing) to 1 (the whole shell), with light behind it that
- * fades as it ages, and they differ in where the front starts and what it leaves:
+ * Unified Zorb force-field and morph-shell material (#151, #226, #445): one shared pipeline covers
+ * the plasma shield (full and cheap/distant modes), all three morph looks (`zorb.morph` 1 to 3),
+ * and both water halves (`waterHalfWeight 'auto'`), switched per draw via per-object uniforms.
  *
- *  1. Meridian fold. The front leaves the wing plane and sweeps up and down around the nose to
- *     tail axis until it meets over the roof and under the floor, as a fan opens: the wings
- *     become the first two meridians, and ribs of longitude are left behind them.
- *  2. Lattice bloom. The front leaves the belt at wing height and runs to both poles; behind
- *     it the canopy's hexagonal lattice lights cell by cell.
- *  3. Petal unfurl. Petals rise from under the floor with a quarter twist and close over the
- *     roof, the gaps between them trailing their tips.
+ * The morph shell (`object.userData.zorbMorph = true`) turns in the vehicle's own frame so it
+ * starts from and returns to the wings; all three looks are a soft front crossing the ball
+ * (`fold` 0 to 1) with light behind it that fades as it ages:
+ *  1. Meridian fold: sweeps from the wing plane around the nose-to-tail axis, leaving longitude ribs.
+ *  2. Lattice bloom: sweeps from the wing belt to both poles, lighting a hexagonal lattice cell by cell.
+ *  3. Petal unfurl: petals rise from under the floor with a quarter twist and close over the roof.
  *
  * Soft throughout (docs/ART-STYLE.md section 7): every front is a wide falloff wobbled by a
  * slow noise, lines are faded before they pinch at a pole or thin to a pixel, and nothing has
  * a hard silhouette.
  */
-function morphMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMaterial {
+function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMaterial {
+  const isMorph = uniform(0).onObjectUpdate(({ object }) => object?.userData.zorbMorph ? 1 : 0)
   const tint = uniform(new THREE.Color()).onObjectUpdate(({ object }) => shieldData(object)?.tint)
+  const alpha = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.alpha ?? 0)
+  const contact = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.contact ?? 0)
+  const contactDir = uniform(new THREE.Vector3(0, -1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.contactDir)
+  const tether = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.tether ?? 0)
+  const tetherDir = uniform(new THREE.Vector3(0, 1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.tetherDir)
+  const isCheap = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.cheap ?? 0)
   const fold = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.fold ?? 0)
   const light = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.morphLight ?? 0)
   const style = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphStyle ?? 1)
   const detail = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphDetail ?? 1)
-  // The mesh turns with the vehicle: x across the wings, y up through the roof, z nose to tail.
+  // Shared per-vertex noise varying on the 64x32 unit sphere:
+  //  - morph (`isMorph = 1`): `.x` holds slow drifting wisp noise (freq 2.3), skipping domain warp.
+  //  - full shield (`isMorph = 0, isCheap = 0`): `.xyz` holds domain warp (freq 1.92), halving
+  //    fragment 3D Perlin noise cost (3 vs 6) and skipping morph wisp noise.
+  //  - cheap/distant (>120 m) shield (`isMorph = 0, isCheap = 1`): skips both vertex noises.
+  const vZorbAux = Fn(() => {
+    const out = vec3(0).toVar()
+    If(isMorph.greaterThan(0.5), () => {
+      out.x.assign(fastNoise3(positionLocal.mul(2.3).add(vec3(0, time.mul(0.6), time.mul(-0.4)))))
+    }).ElseIf(isCheap.lessThan(0.5), () => {
+      const vP = positionLocal.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0))
+      out.assign(mx_noise_vec3(vP.mul(0.6).add(vec3(time.mul(0.07), 0, time.mul(-0.05)))))
+    })
+    return out
+  })().toVarying('vZorbAux')
   const w = MORPH_EDGE
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   type N = any
-  const styleResult: N = Fn(() => {
+  // Guard shared waterHalfWeight, plasma fBM, and morph styles behind the active uniform envelope
+  // so transparent draws skip the 10-sine wave split check and inactive modes skip the other branch.
+  const zorbEval: N = Fn(() => {
     const out = vec3(0, 0, 0).toVar() // (hot, strength, waterWeight)
-    // Both light and style are per-object uniforms, so dir normalization and style-2 fwidth stay in uniform control flow.
-    If(light.greaterThan(0.001), () => {
+    // isMorph, alpha, light, and style are per-object uniforms (never copied into a var<function>),
+    // so dir normalization and style-2 fwidth stay in strict WGSL uniform control flow.
+    const active = mix(alpha, light, isMorph)
+    If(active.greaterThan(0.001), () => {
+      // Shield keeps world rotation identity (local pos = world dir, no UVs / pole pinching);
+      // morph turns with the vehicle (x across wings, y up through roof, z nose to tail).
       const dir = positionLocal.mul(inverseSqrt(positionLocal.dot(positionLocal).max(1e-8))).toVar()
       const dirFootprint: N = float(0).toVar()
-      If(abs(style.sub(2)).lessThan(0.5), () => {
+      If(isMorph.greaterThan(0.5).and(abs(style.sub(2)).lessThan(0.5)), () => {
         dirFootprint.assign(length(fwidth(dir)))
       })
       const wHalf = waterHalfWeight(positionWorld, half).toVar()
       If(wHalf.greaterThan(0.001), () => {
-        // A slow drifting low-frequency noise (freq 2.3 on a 64x32 unit sphere): evaluate per vertex.
-        const wisp = fastNoise3(positionLocal.mul(2.3).add(vec3(0, time.mul(0.6), time.mul(-0.4)))).toVarying('vZorbMorphWisp').toVar()
-        /** For a sweep coordinate `u` (0 where the front starts, `span` where it ends): covered, the front's glow, and light that fades behind it. */
-        const sweep = (u: N, span: number) => {
-          const at: N = u.add(wisp.mul(0.035)).toVar()
-          const front: N = fold.mul(span + 4 * w).sub(2 * w).toVar()
-          const covered: N = float(0).toVar()
-          // Outside the thin [front - w, front + w] band (~85% of sphere), covered is 0 or 1 without Hermite.
-          const frontLo: N = front.sub(w).toVar()
-          If(at.lessThan(front.add(w)), () => {
-            If(at.greaterThan(frontLo), () => {
-              covered.assign(zorbInvHermite(at, frontLo, 1 / (2 * w)))
-            }).Else(() => {
-              covered.assign(1)
+        If(isMorph.greaterThan(0.5), () => {
+          const wisp: N = vZorbAux.x
+          /** For a sweep coordinate `u` (0 where the front starts, `span` where it ends): covered, the front's glow, and light that fades behind it. */
+          const sweep = (u: N, span: number) => {
+            const at: N = u.add(wisp.mul(0.035)).toVar()
+            const front: N = fold.mul(span + 4 * w).sub(2 * w).toVar()
+            const covered: N = float(0).toVar()
+            // Outside the thin [front - w, front + w] band (~85% of sphere), covered is 0 or 1 without Hermite.
+            const frontLo: N = front.sub(w).toVar()
+            If(at.lessThan(front.add(w)), () => {
+              If(at.greaterThan(frontLo), () => {
+                covered.assign(zorbInvHermite(at, frontLo, 1 / (2 * w)))
+              }).Else(() => {
+                covered.assign(1)
+              })
             })
-          })
-          const d: N = at.sub(front).mul(1 / w).toVar()
-          const d2: N = d.mul(d).toVar()
-          const edge: N = float(0).toVar()
-          // exp(-12.25) < 5e-6: skip exp() on ~85% of sphere away from the thin morph edge.
-          If(d2.lessThan(12.25), () => { edge.assign(exp(d2.negate())) })
-          const behind: N = max(front.sub(at), 0).toVar()
-          const trail: N = float(0).toVar()
-          // exp(-12.25) < 5e-6: skip exp() once well behind the morph front.
-          If(covered.greaterThan(0.001).and(behind.lessThan(3.5)), () => { trail.assign(exp(behind.mul(-3.5))) })
-          const fresh = () => {
-            const fVal: N = float(0).toVar()
-            If(covered.greaterThan(0.001).and(behind.lessThan(1.4)), () => { fVal.assign(exp(behind.mul(-9))) })
-            return fVal
+            const d: N = at.sub(front).mul(1 / w).toVar()
+            const d2: N = d.mul(d).toVar()
+            const edge: N = float(0).toVar()
+            // exp(-12.25) < 5e-6: skip exp() on ~85% of sphere away from the thin morph edge.
+            If(d2.lessThan(12.25), () => { edge.assign(exp(d2.negate())) })
+            const behind: N = max(front.sub(at), 0).toVar()
+            const trail: N = float(0).toVar()
+            // exp(-12.25) < 5e-6: skip exp() once well behind the morph front.
+            If(covered.greaterThan(0.001).and(behind.lessThan(3.5)), () => { trail.assign(exp(behind.mul(-3.5))) })
+            const fresh = () => {
+              const fVal: N = float(0).toVar()
+              If(covered.greaterThan(0.001).and(behind.lessThan(1.4)), () => { fVal.assign(exp(behind.mul(-9))) })
+              return fVal
+            }
+            return { covered, edge, trail, fresh }
           }
-          return { covered, edge, trail, fresh }
-        }
-        const pat = vec2(0, 0).toVar()
-        If(abs(style.sub(1)).lessThan(0.5), () => {
-          // 1. Meridian fold: angle around the nose to tail axis, 0 on the wing plane, 1 at the roof.
-          const turn: N = atan(abs(dir.y), abs(dir.x).add(1e-4)).toVar()
-          const a = sweep(turn.mul(2 / Math.PI), 1)
-          const meridian: N = float(0).toVar()
-          If(a.edge.greaterThan(0.001).or(a.covered.greaterThan(0.001)), () => {
-            // Ribs of longitude, faded where they run together at the nose and tail.
-            // Away from the poles (dir.z^2 <= 0.84, ~84% of sphere), axial >= 0.4 so hub == 1 (skip sqrt + Hermite).
-            const dz2: N = dir.z.mul(dir.z).toVar()
-            const hub: N = float(1).toVar()
-            If(dz2.greaterThan(0.84), () => {
-              hub.assign(zorbHermite(sqrt(max(float(1).sub(dz2), 0)), 0.04, 1 / 0.36))
-            })
-            const body: N = float(0).toVar()
-            If(a.covered.greaterThan(0.001), () => {
-              const ribBase: N = cos(turn.mul(round(detail.mul(MORPH_RIBS)).mul(2))).mul(0.5).add(0.5).toVar()
-              const r2: N = ribBase.mul(ribBase).toVar()
-              const ribs: N = r2.mul(r2).mul(r2).mul(ribBase)
-              const run: N = sin(dir.z.mul(8).sub(time.mul(13))).mul(0.25).add(0.75)
-              body.assign(a.covered.mul(ribs.mul(run).mul(hub).mul(a.trail.mul(0.95).add(0.22)).add(0.05)))
-            })
-            meridian.assign(a.edge.mul(1.5).mul(hub).add(body))
-          })
-          pat.assign(vec2(a.edge, meridian))
-        }).ElseIf(abs(style.sub(2)).lessThan(0.5), () => {
-          // 2. Lattice bloom: height from the belt, either way.
-          const b = sweep(abs(dir.y), 1)
-          const bloom: N = float(0).toVar()
-          // Skip triplanar hexCell evaluations on uncovered sphere regions ahead of the morph front,
-          // and when both sub-pixel lattice fade and panel flash have vanished.
-          If(b.edge.greaterThan(0.001).or(b.covered.greaterThan(0.001)), () => {
-            const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS).toVar()
-            const footFade: N = float(0).toVar()
-            If(footprint.lessThan(0.7), () => {
-              If(footprint.greaterThan(0.3), () => { footFade.assign(zorbInvHermite(footprint, 0.3, 2.5)) })
-                .Else(() => { footFade.assign(1) })
-            })
-            const freshVal: N = b.fresh().toVar()
-            const lattice: N = float(0).toVar()
-            const panel: N = float(0).toVar()
-            If(footFade.greaterThan(0.001).or(freshVal.greaterThan(0.001)), () => {
-              const aDir: N = abs(dir).toVar()
-              const n2: N = aDir.mul(aDir).toVar()
-              const n4: N = n2.mul(n2).toVar(), tri: N = n4.mul(float(1).div(n4.x.add(n4.y).add(n4.z))).toVar()
-              const cell: N = dir.mul(detail.mul(MORPH_CELLS)).toVar()
-              const wall = float(0).toVar()
-              If(tri.x.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.zy).x.mul(tri.x)) })
-              If(tri.y.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xz).x.mul(tri.y)) })
-              If(tri.z.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xy).x.mul(tri.z)) })
-              If(footFade.greaterThan(0.001).and(wall.lessThan(0.085)), () => {
-                lattice.assign(zorbInvHermite(wall, 0, 1 / 0.085).mul(footFade))
+          const pat = vec2(0, 0).toVar()
+          If(abs(style.sub(1)).lessThan(0.5), () => {
+            // 1. Meridian fold: angle around the nose to tail axis, 0 on the wing plane, 1 at the roof.
+            const turn: N = atan(abs(dir.y), abs(dir.x).add(1e-4)).toVar()
+            const a = sweep(turn.mul(2 / Math.PI), 1)
+            const meridian: N = float(0).toVar()
+            If(a.edge.greaterThan(0.001).or(a.covered.greaterThan(0.001)), () => {
+              // Ribs of longitude, faded where they run together at the nose and tail.
+              // Away from the poles (dir.z^2 <= 0.84, ~84% of sphere), axial >= 0.4 so hub == 1 (skip sqrt + Hermite).
+              const dz2: N = dir.z.mul(dir.z).toVar()
+              const hub: N = float(1).toVar()
+              If(dz2.greaterThan(0.84), () => {
+                hub.assign(zorbHermite(sqrt(max(float(1).sub(dz2), 0)), 0.04, 1 / 0.36))
               })
-              // A cell flashes whole as the front reaches it, then only its walls stay lit.
-              If(freshVal.greaterThan(0.001).and(wall.greaterThan(0.02)), () => {
-                const ph: N = float(1).toVar()
-                If(wall.lessThan(0.3), () => { ph.assign(zorbHermite(wall, 0.02, 1 / 0.28)) })
-                panel.assign(ph.mul(freshVal).mul(0.5))
+              const body: N = float(0).toVar()
+              If(a.covered.greaterThan(0.001), () => {
+                const ribBase: N = cos(turn.mul(round(detail.mul(MORPH_RIBS)).mul(2))).mul(0.5).add(0.5).toVar()
+                const r2: N = ribBase.mul(ribBase).toVar()
+                const ribs: N = r2.mul(r2).mul(r2).mul(ribBase)
+                const run: N = sin(dir.z.mul(8).sub(time.mul(13))).mul(0.25).add(0.75)
+                body.assign(a.covered.mul(ribs.mul(run).mul(hub).mul(a.trail.mul(0.95).add(0.22)).add(0.05)))
               })
+              meridian.assign(a.edge.mul(1.5).mul(hub).add(body))
             })
-            bloom.assign(b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04))))
+            pat.assign(vec2(a.edge, meridian))
+          }).ElseIf(abs(style.sub(2)).lessThan(0.5), () => {
+            // 2. Lattice bloom: height from the belt, either way.
+            const b = sweep(abs(dir.y), 1)
+            const bloom: N = float(0).toVar()
+            // Skip triplanar hexCell evaluations on uncovered sphere regions ahead of the morph front,
+            // and when both sub-pixel lattice fade and panel flash have vanished.
+            If(b.edge.greaterThan(0.001).or(b.covered.greaterThan(0.001)), () => {
+              const footprint: N = dirFootprint.mul(detail).mul(MORPH_CELLS).toVar()
+              const footFade: N = float(0).toVar()
+              If(footprint.lessThan(0.7), () => {
+                If(footprint.greaterThan(0.3), () => { footFade.assign(zorbInvHermite(footprint, 0.3, 2.5)) })
+                  .Else(() => { footFade.assign(1) })
+              })
+              const freshVal: N = b.fresh().toVar()
+              const lattice: N = float(0).toVar()
+              const panel: N = float(0).toVar()
+              If(footFade.greaterThan(0.001).or(freshVal.greaterThan(0.001)), () => {
+                const aDir: N = abs(dir).toVar()
+                const n2: N = aDir.mul(aDir).toVar()
+                const n4: N = n2.mul(n2).toVar(), tri: N = n4.mul(float(1).div(n4.x.add(n4.y).add(n4.z))).toVar()
+                const cell: N = dir.mul(detail.mul(MORPH_CELLS)).toVar()
+                const wall = float(0).toVar()
+                If(tri.x.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.zy).x.mul(tri.x)) })
+                If(tri.y.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xz).x.mul(tri.y)) })
+                If(tri.z.greaterThan(0.001), () => { wall.addAssign(hexCell(cell.xy).x.mul(tri.z)) })
+                If(footFade.greaterThan(0.001).and(wall.lessThan(0.085)), () => {
+                  lattice.assign(zorbInvHermite(wall, 0, 1 / 0.085).mul(footFade))
+                })
+                // A cell flashes whole as the front reaches it, then only its walls stay lit.
+                If(freshVal.greaterThan(0.001).and(wall.greaterThan(0.02)), () => {
+                  const ph: N = float(1).toVar()
+                  If(wall.lessThan(0.3), () => { ph.assign(zorbHermite(wall, 0.02, 1 / 0.28)) })
+                  panel.assign(ph.mul(freshVal).mul(0.5))
+                })
+              })
+              bloom.assign(b.edge.mul(lattice.mul(1.2).add(0.45)).add(b.covered.mul(lattice.mul(b.trail.mul(1.3).add(0.28)).add(panel).add(0.04))))
+            })
+            pat.assign(vec2(b.edge, bloom))
+          }).Else(() => {
+            // 3. Petal unfurl: height from the floor, the petals' centres leading the gaps between them.
+            const rise: N = dir.y.mul(0.5).add(0.5).toVar()
+            // The petals run together into a plain ring where they meet at the floor and the roof.
+            // Away from poles (dir.y^2 <= 0.75, ~75% of sphere), crown == 1 (skip sqrt + Hermite).
+            const dy2: N = dir.y.mul(dir.y).toVar()
+            const crown: N = float(1).toVar()
+            If(dy2.greaterThan(0.75), () => {
+              crown.assign(zorbHermite(sqrt(max(float(1).sub(dy2), 0)), 0.08, 1 / 0.42))
+            })
+            const petal: N = float(0.5).toVar()
+            If(crown.greaterThan(0.001), () => {
+              const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
+              petal.assign(mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown))
+            })
+            const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
+            const unfurl: N = c.edge.mul(1.45).toVar()
+            If(c.covered.greaterThan(0.001), () => {
+              // Each petal's midrib.
+              const p2: N = petal.mul(petal).toVar()
+              const p4: N = p2.mul(p2).toVar()
+              const midrib: N = p4.mul(p4).mul(petal).mul(crown)
+              unfurl.addAssign(c.covered.mul(midrib.mul(c.trail.mul(0.8).add(0.2)).add(petal.mul(c.fresh()).mul(0.3)).add(0.05)))
+            })
+            pat.assign(vec2(c.edge, unfurl))
           })
-          pat.assign(vec2(b.edge, bloom))
+          // Seen edge on the shell thickens, as the shield does, but its face keeps more of its light.
+          const strengthVal: N = float(0).toVar()
+          If(pat.y.greaterThan(0.0001), () => {
+            strengthVal.assign(pat.y.mul(facingRamp().mul(0.6).add(0.4)).mul(wisp.mul(0.22).add(0.86)).mul(light))
+          })
+          out.assign(vec3(pat.x, strengthVal, wHalf))
         }).Else(() => {
-          // 3. Petal unfurl: height from the floor, the petals' centres leading the gaps between them.
-          const rise: N = dir.y.mul(0.5).add(0.5).toVar()
-          // The petals run together into a plain ring where they meet at the floor and the roof.
-          // Away from poles (dir.y^2 <= 0.75, ~75% of sphere), crown == 1 (skip sqrt + Hermite).
-          const dy2: N = dir.y.mul(dir.y).toVar()
-          const crown: N = float(1).toVar()
-          If(dy2.greaterThan(0.75), () => {
-            crown.assign(zorbHermite(sqrt(max(float(1).sub(dy2), 0)), 0.08, 1 / 0.42))
+          const patch = float(0).toVar()
+          // Skip ground-contact dot/smoothstep on airborne/hopping zorbs and the 96.5% of the sphere away from contactDir.
+          If(contact.greaterThan(0.001), () => {
+            const cd = dot(dir, contactDir).toVar()
+            If(cd.greaterThan(0.93), () => {
+              patch.assign(zorbHermite(cd, 0.93, 1 / 0.07).mul(contact))
+            })
           })
-          const petal: N = float(0.5).toVar()
-          If(crown.greaterThan(0.001), () => {
-            const around: N = atan(dir.x, dir.z).add(rise.mul(Math.PI / 2))
-            petal.assign(mix(float(0.5), cos(around.mul(round(detail.mul(MORPH_PETALS)))).mul(0.5).add(0.5), crown))
+          // Glowing outer-shell energy contact field and soft ring where an Energy Grapple tether anchors (#515).
+          const tetherPatch = float(0).toVar()
+          If(tether.greaterThan(0.001), () => {
+            const td = dot(dir, tetherDir).toVar()
+            If(td.greaterThan(0.91), () => {
+              const core = zorbHermite(td, 0.91, 1 / 0.09).toVar()
+              const ringDist = td.sub(0.965).mul(1 / 0.014).toVar()
+              const ringSq = ringDist.mul(ringDist).toVar()
+              const ringGlow = float(0).toVar()
+              If(ringSq.lessThan(9), () => { ringGlow.assign(exp(ringSq.negate())) })
+              tetherPatch.assign(core.mul(0.55).add(ringGlow.mul(0.95)).mul(tether))
+            })
           })
-          const c = sweep(rise.add(float(1).sub(petal).mul(PETAL_LAG)), 1 + PETAL_LAG)
-          const unfurl: N = c.edge.mul(1.45).toVar()
-          If(c.covered.greaterThan(0.001), () => {
-            // Each petal's midrib.
-            const p2: N = petal.mul(petal).toVar()
-            const p4: N = p2.mul(p2).toVar()
-            const midrib: N = p4.mul(p4).mul(petal).mul(crown)
-            unfurl.addAssign(c.covered.mul(midrib.mul(c.trail.mul(0.8).add(0.2)).add(petal.mul(c.fresh()).mul(0.3)).add(0.05)))
+          const ramp = facingRamp().toVar()
+          const luminous = luminousEnergyNode()
+          const rimGlow = ramp.mul(ramp).mul(0.28).mul(luminous)
+          If(isCheap.greaterThan(0.5), () => {
+            // Fresnel only: the ramp at the Plasma texture's mean grey, plus a plain contact glow.
+            out.assign(vec3(0, ramp.mul(0.45).add(rimGlow.mul(0.85)).add(patch.mul(0.35)).add(tetherPatch.mul(0.55)).mul(alpha), wHalf))
+          }).Else(() => {
+            // Plasma.png: grey marble with thin bright ridges. A domain-warped noise field, banded by a
+            // sine, gives the same ridged swirl. It scrolls downward at the original rate and the warp
+            // drifts slowly, so the pattern swirls rather than just sliding.
+            const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
+            const n = fastFractal3(p.add(vZorbAux.mul(1.3)), 3, 2, 0.5).toVar()
+            const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
+            const b2 = base.mul(base).toVar()
+            const ridge = b2.mul(b2).mul(base).toVar()
+            const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
+            // Where the ball meets the ground or an Energy Grapple tether, the ridges brighten into an energy field.
+            const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(0.9).add(0.55)))
+            out.assign(vec3(0, marble.mul(ramp).add(rimGlow).add(totalPatch).mul(alpha), wHalf))
           })
-          pat.assign(vec2(c.edge, unfurl))
         })
-        // Seen edge on the shell thickens, as the shield does, but its face keeps more of its light.
-        const strengthVal: N = float(0).toVar()
-        If(pat.y.greaterThan(0.0001), () => {
-          strengthVal.assign(pat.y.mul(facingRamp().mul(0.6).add(0.4)).mul(wisp.mul(0.22).add(0.86)).mul(light))
-        })
-        out.assign(vec3(pat.x, strengthVal, wHalf))
       })
     })
     return out
   })().toVar()
-  const hot: N = styleResult.x
-  const strength: N = styleResult.y
-  const weight: N = styleResult.z
-  const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  const hot: N = zorbEval.x
+  const strength: N = zorbEval.y
+  const weight: N = zorbEval.z
+  const material = new THREE.MeshBasicNodeMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  })
   material.fog = false
+  // Transparent double sided materials otherwise draw back faces then front faces. Additive
+  // light without depth writes does not depend on that order, so one draw is enough.
   material.forceSinglePass = true
-  // The shield's own blend: additive light that also holds back a little of what is behind it.
+  // The original was pure additive in an untonemapped frame. Over a sunlit scene here that
+  // washes toward white, so the shield also holds back a little of what is behind it
+  // (premultiplied: source + destination * (1 - coverage)). The tint then survives at noon,
+  // and at night, where there is little behind it, the result is the additive look as before.
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
-  const vMorphGain = hotExposureNode().mul(SHIELD_GAIN).mul(float(1).add(luminousEnergyNode().mul(0.35))).toVarying('vZorbMorphGain')
-  // The front itself runs toward white, like the rim of a wing.
-  material.colorNode = mix(tint, vec3(1), clamp(hot.mul(0.4), 0, 0.4)).mul(strength).mul(vMorphGain).mul(weight)
+  // SHIELD_GAIN * luminous HDR bloom lift * hotExposure is constant across the whole sphere: evaluate once per vertex.
+  const vZorbGain = hotExposureNode()
+    .mul(SHIELD_GAIN)
+    .mul(float(1).add(luminousEnergyNode().mul(mix(float(0.85), float(0.35), isMorph))))
+    .toVarying('vZorbGain')
+  // For the shield (hot = 0) this resolves to tint; for the morph front it runs toward white.
+  material.colorNode = mix(tint, vec3(1), clamp(hot.mul(0.4), 0, 0.4)).mul(strength).mul(vZorbGain).mul(weight)
   material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(weight)
-  material.name = 'zorb-morph' + (half === 'far' ? '-beyond-water' : '')
+  material.name = 'zorb-shield' + (half === 'far' ? '-beyond-water' : '')
   // Unfogged (premultiplied): dims with the water as the ball inside does (issue 501).
   return fadeGlowWithWater(material, 'premultiplied')
 }
 
 let shared: {
-  morph: THREE.MeshBasicNodeMaterial
-  full: THREE.MeshBasicNodeMaterial
+  shield: THREE.MeshBasicNodeMaterial
   geometry: THREE.SphereGeometry
   users: number
 } | null = null
 
 function acquireShared() {
   shared ??= {
-    // One material each for both water halves and both full/cheap modes: which half a draw is
-    // comes from its mesh (waterHalfWeight 'auto'), and cheap vs full is a per-object uniform,
-    // so far halves and distant/Minimal shields build no extra shaders or pipelines.
-    morph: morphMaterial('auto'),
-    full: shieldMaterial('auto'),
+    // One unified material for shield (full/cheap), morph (all 3 styles), and both water halves:
+    // which half a draw is comes from its mesh (waterHalfWeight 'auto'), and morph vs shield and
+    // cheap vs full are per-object uniforms, so every mode shares one shader and one pipeline.
+    shield: shieldMaterial('auto'),
     geometry: new THREE.SphereGeometry(1, 64, 32),
     users: 0,
   }
@@ -1646,11 +1620,11 @@ function acquireShared() {
 
 function releaseShared(): void {
   if (!shared || --shared.users > 0) return
-  shared.morph.dispose(); shared.full.dispose(); shared.geometry.dispose()
+  shared.shield.dispose(); shared.geometry.dispose()
   shared = null
 }
 
-/** Real shield layouts for the first local Zorb and a distant remote Zorb. Keep one
+/** Real shield layout for local and remote Zorbs (shield + morph unified in one pipeline). Keep one
  * material lease for the session so the last fading shield cannot evict the warm state. */
 export function warmZorbShields(game: Game): System {
   let materials: ReturnType<typeof acquireShared> | undefined = acquireShared()
@@ -1658,9 +1632,9 @@ export function warmZorbShields(game: Game): System {
   let earlyDraw = true
   const prepare = (index?: number): THREE.Mesh[] => {
     if (!materials) return []
-    const { geometry } = materials
-    // One shield pipeline (full/cheap + both water halves) and one morph pipeline (all 3 styles + both halves).
-    const variants = [materials.full, materials.morph]
+    const { geometry, shield } = materials
+    // One unified pipeline covers shield (full/cheap), morph (all 3 styles), and both water halves.
+    const variants = [shield]
     const forward = game.camera.getWorldDirection(tmpV)
     const selected = index === undefined ? variants : variants.slice(index, index + 1)
     return selected.map((material, offset) => {
@@ -1691,7 +1665,7 @@ export function warmZorbShields(game: Game): System {
       return prepare()
     },
     async warmCovered(warm) {
-      const variants = 2
+      const variants = 1
       for (let i = 0; i < variants; i++) {
         const key = `zorb:${variants}:${i}`
         if (warm.prepared?.(key)) continue
@@ -1721,7 +1695,7 @@ export const ZORB_CHEAP_DISTANCE = 120
 export class ZorbShield implements ShieldData {
   readonly mesh: THREE.Mesh
   readonly beyond: THREE.Mesh
-  /** The morph shell (see `morphMaterial`): a child of `mesh`, turned with the vehicle, shown only while a fast morph's light lasts. */
+  /** The morph shell (`zorbMorph` mode of `shieldMaterial`): a child of `mesh`, turned with the vehicle, shown only while a fast morph's light lasts. */
   readonly morph: THREE.Mesh
   readonly morphBeyond: THREE.Mesh
   fold = 0
@@ -1759,24 +1733,26 @@ export class ZorbShield implements ShieldData {
   private disposed = false
 
   constructor(private readonly scene: THREE.Object3D) {
-    this.mesh = new THREE.Mesh(this.materials.geometry, this.materials.full)
+    this.mesh = new THREE.Mesh(this.materials.geometry, this.materials.shield)
     this.mesh.name = 'zorb-shield'
     this.mesh.castShadow = false
     this.mesh.receiveShadow = false
     this.mesh.renderOrder = 2
     this.mesh.userData.zorbShield = this
-    this.beyond = new THREE.Mesh(this.materials.geometry, this.materials.full)
+    this.beyond = new THREE.Mesh(this.materials.geometry, this.materials.shield)
     this.beyond.userData.zorbShield = this
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2, 8)
-    this.morph = new THREE.Mesh(this.materials.geometry, this.materials.morph)
+    this.morph = new THREE.Mesh(this.materials.geometry, this.materials.shield)
     this.morph.name = 'zorb-morph'
     this.morph.castShadow = false
     this.morph.receiveShadow = false
     this.morph.renderOrder = 2
     this.morph.visible = false
     this.morph.userData.zorbShield = this
-    this.morphBeyond = new THREE.Mesh(this.materials.geometry, this.materials.morph)
+    this.morph.userData.zorbMorph = true
+    this.morphBeyond = new THREE.Mesh(this.materials.geometry, this.materials.shield)
     this.morphBeyond.userData.zorbShield = this
+    this.morphBeyond.userData.zorbMorph = true
     this.detachMorphHalf = attachWaterHalf(this.morph, this.morphBeyond, 2, 8)
     this.mesh.add(this.morph)
     scene.add(this.mesh)
