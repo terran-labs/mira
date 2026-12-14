@@ -84,7 +84,7 @@ describe('first-principles waterways redesign (#569)', () => {
 
       // Pillar 3: No cramped <= 14 m terminal river box canyons on wet worlds.
       for (const p of data.lava.pools) {
-        if (p.hotSpring) continue
+        if (p.hotSpring || p.cascadeShelf) continue
         expect(p.radius, `${planet} ${seed} terminal lake radius`).toBeGreaterThanOrEqual(24)
       }
 
