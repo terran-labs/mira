@@ -265,7 +265,7 @@ export const surfaceCoverage = defineParam<number>({
   id: 'hud.surfaceCoverage', label: 'Tint', group: 'Interface', scope: 'client', default: 65, min: 0, max: 100, step: 1,
 })
 
-/** Airborne wheel-inertia pitch authority (rad/s²) under throttle or braking (#513). */
+/** Airborne wheel-inertia pitch authority (rad/s²) under throttle or braking (#513, #692). */
 export const buggyAirGyroPitch = defineParam({
   id: 'buggy.airGyroPitch', label: 'Airborne pitch authority', group: 'Buggy', scope: 'world',
   default: 4.8, min: 0, max: 15, step: 0.1,
