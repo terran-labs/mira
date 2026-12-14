@@ -555,7 +555,19 @@ export class Underwater {
         const invDist = inverseSqrt(max(distSq, 1e-10)).toVar()
         const dist = distSq.mul(invDist).toVar()
         const fx = fogLayersOf(this.savedFog)?.fxFog
-        const airKeep = fx ? evalLeanAirKeep(fx, dist).toVar() : float(1)
+        // Keep full height-aware leanAirKeepFn on explicit leanFog='fx' props (trees, flora, rocks,
+        // waterfalls, vehicle/biosphere glass) and water/lava surfaces; use CPU-hoisted camera-altitude
+        // camFog for short-range unlit sprites, beams, particles, sparks, spray, and bubbles (~1.8 KB smaller).
+        const useFullLeanAir = leanFog === 'fx' || waterSurfaceMaterials.has(mat) || lavaSurfaceMaterials.has(mat)
+        const airKeep = fx
+          ? (useFullLeanAir
+            ? evalLeanAirKeep(fx, dist).toVar()
+            : (() => {
+              const u = dist.mul(fx.camFog.y)
+              const tau = dist.mul(fx.camFog.x).add(u.mul(u))
+              return float(1).sub(float(1).sub(exp(min(tau, float(14)).negate())).mul(fx.camFog.z)).toVar()
+            })())
+          : float(1)
         const uwKeep = exp(dist.mul(extinction).negate()).toVar()
         if (waterSurfaceMaterials.has(mat)) {
           // Mobile water:sea tier: lean height-aware haze + grazing horizon melt above water,
