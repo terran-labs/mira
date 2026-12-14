@@ -24,10 +24,10 @@ import {
   type CampfireGhostStory,
 } from './campfireStories'
 
-/** Nominal campfire circle radius around the Leviathan centre, metres (clears deployed 3x3 wings + bot half-length). */
-export const CAMPFIRE_RADIUS = 12.5
-/** Keep-out radius around the Leviathan during approach so bots arc cleanly around the canopy. */
-export const CAMPFIRE_KEEP_OUT = 9.5
+/** Nominal campfire circle radius around the Leviathan centre, metres (clears deployed 3x3 wings + Hovercraft half-length + drift, #695). */
+export const CAMPFIRE_RADIUS = 13.5
+/** Keep-out radius around the Leviathan during approach and station-keeping so bots stay clear of the canopy. */
+export const CAMPFIRE_KEEP_OUT = 11.0
 /** Maximum distance from a deployed Leviathan within which free bots join the campfire, metres. */
 export const CAMPFIRE_RANGE = 160
 /** Maximum bots gathered in one campfire circle. */
@@ -622,7 +622,7 @@ export class SolarCampfireDirector {
         }
 
         // Hold calmly at the campfire circle slot during both 'hook' and 'charge'.
-        this.holdAtSlot(member, sx, sz, isJet, isHover, goal, input, dt)
+        this.holdAtSlot(member, sx, sz, lx, lz, isJet, isHover, goal, input, dt)
 
         if (member.phase === 'hook') {
           hookElapsed += dt
@@ -686,6 +686,8 @@ export class SolarCampfireDirector {
     member: CampfireMember,
     sx: number,
     sz: number,
+    lx: number,
+    lz: number,
     isJet: boolean,
     isHover: boolean,
     goal: DriveGoal,
@@ -693,11 +695,14 @@ export class SolarCampfireDirector {
     dt: number,
   ): void {
     if (isJet || isHover) {
+      const p = member.vehicle.body.translation()
+      const dHost = Math.hypot(p.x - lx, p.z - lz)
+      const tooClose = isHover && dHost < CAMPFIRE_KEEP_OUT
       goal.x = sx
       goal.z = sz
-      goal.speed = 6
-      goal.stopWithin = isJet ? 3.0 : 2.5
-      goal.noReverse = true
+      goal.speed = tooClose ? 8 : 6
+      goal.stopWithin = tooClose ? 1.5 : isJet ? 3.0 : 2.2
+      goal.noReverse = !tooClose
       goal.special = false
       goal.keepWings = false
       goal.tow = false
