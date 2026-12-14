@@ -431,10 +431,15 @@ interface GraphSpec {
   key: string
   tier: PostTier
   glowOn: boolean
+  /** 1x1 sun visibility probe: active whenever shafts, flare, or sun glare is enabled (#151). */
+  sunProbeOn: boolean
+  /** Quarter/half-res god-ray mask and radial blur passes: active only when post.shafts > 0. */
   shaftsOn: boolean
   /** post.shaftRework: the cascaded shafts of issue 360 in place of the shipped burst. */
   shaftRework: boolean
   flareOn: boolean
+  /** Warm reworked lens flare look (follows post.shaftRework even when post.shafts == 0). */
+  flareRework: boolean
   aoOn: boolean
   aoStub: boolean
   focusScale: number
@@ -536,7 +541,7 @@ export class PostChain {
   private readonly sharedMergedContextCache = new Map<string, N>()
   private readonly rideOverlay = new RideHullOverlayPass()
   private readonly liveSpec: GraphSpec = {
-    glassOnly: false, key: '', tier: 'off', glowOn: false, shaftsOn: false, shaftRework: false, flareOn: false,
+    glassOnly: false, key: '', tier: 'off', glowOn: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
     aoOn: false, aoStub: false, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
     debug: 0, giOn: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0,
     cloudHighRes: false, cloudTemporal: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
@@ -1220,9 +1225,11 @@ export class PostChain {
     const vPostShaftRework = preset ? postValue(P.postShaftRework, preset) : P.postShaftRework.value
 
     const glowOn = effects && vPostBloom > 0
-    const shaftsOn = effects && (vPostShafts > 0 || vPostFlare > 0 || vPostSunGlare > 0)
+    const sunProbeOn = effects && (vPostShafts > 0 || vPostFlare > 0 || vPostSunGlare > 0)
+    const shaftsOn = effects && vPostShafts > 0
     const flareOn = effects && vPostFlare > 0
     const shaftRework = shaftsOn && Number(vPostShaftRework) > 0
+    const flareRework = flareOn && Number(vPostShaftRework) > 0
     const aoOn = effects && vPostAO > 0
     const focusScale = Number(vPostUnderwaterFocusScale)
     const focusOn = effects && vPostUnderwaterFocus > 0
@@ -1282,18 +1289,18 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}|${aoOn}${aoStub ? 's' : ''}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}`
     if (!preset) {
       const s = this.liveSpec
-      s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
-      s.flareOn = flareOn; s.aoOn = aoOn; s.aoStub = aoStub; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
+      s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
+      s.flareOn = flareOn; s.flareRework = flareRework; s.aoOn = aoOn; s.aoStub = aoStub; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
       s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
       s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal
       s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn
       return s
     }
-    return { glassOnly, key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, aoStub, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn }
+    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn }
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -1736,7 +1743,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, shaftsOn, shaftRework, flareOn, aoOn, aoStub, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
     if (aoOn && !giOn) this.aoStubEverOn = true
     if (light) this.contactStubEverOn = true
     if (velocityMrt) this.velocityMrtEverOn = true
@@ -2596,7 +2603,7 @@ export class PostChain {
       hdrStages.push((inHdr) => addBloom(inHdr))
     }
 
-    if (shaftsOn) {
+    if (sunProbeOn) {
       // Clouds block the sun as terrain does: the volumetric layer's cover when it runs,
       // otherwise the sky shader's own cloud field.
       const skyClouds = (this.sun as SunSource).clouds
@@ -2610,12 +2617,8 @@ export class PostChain {
       } : null
       const volumeCover = cloudCover
       const sky = this.sky
-      // Mask: rgb is the low sun's forward glow toward this pixel (AlienSkyMesh.skyScatter),
-      // alpha how open the path is here: open sky, less any cloud. Terrain, vehicles and
-      // smoke are 0.
       // u.camWorld is an orthonormal rigid transform, so rotating a unit vector preserves unit length.
       const skyDirection = (p: N) => u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz
-      const skyDirectionVarying = (name: string) => u.camWorld.mul(vec4(getViewPosition(uv(), float(0.5), u.projInv), 0)).xyz.toVarying(name).normalize()
       // Cloud that looks solid blocks the sun outright; only thin edges let some through.
       const cloudAt = (p: N, direction: N) => {
         const cloud = float(0).toVar()
@@ -2630,68 +2633,6 @@ export class PostChain {
       const probeOpen = (p: N, direction: N) => cloudLook
         ? sunProbeCloudOpen(cloudAt(p, direction), STRATA_THIN, STRATA_SOLID)
         : sunProbeCloudOpen(cloudAt(p, direction), CLOUD_THIN, CLOUD_SOLID)
-      const cloudOpen = (p: N, direction: N) => {
-        const cloud = cloudAt(p, direction)
-        // With the strata preview the thin mid and cirrus layers veil the sun without hiding
-        // it (their opacity is capped, cloudStrata.ts THIN_LAYER_CAP): only the low deck's
-        // body blocks it outright.
-        // Reworked: the cloud's own transmittance, continuous, so a beam's edge is as soft as the cloud's.
-        if (shaftRework) return float(godRayCloudOpen(cloud, this.godRays))
-        return cloudLook ? invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN)) : invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
-      }
-      // Reworked mask (issue 360): r the sun's light into the air toward this pixel (the warm
-      // corona and forward lobe, godRays.ts) times how open the pixel is; g and a that openness.
-      const emitterMask = Fn(() => {
-        const p = uv().toVar()
-        const direction = skyDirectionVarying('vGodRayMaskDir').toVar()
-        const cosAngle = dot(direction, this.burst.sun).toVar()
-        const out = vec4(0).toVar()
-        // godRayShade only acts inside 45 deg of the sun and radial blurs march strictly toward the sun
-        // (with <= 2.6 deg spread), so pixels beyond 60 deg (cos <= 0.5) are never read except in debug 3.
-        const computeMask = () => {
-          const open = hermite(depth.sample(p).level(float(0)).r, 0.99995, 20000).toVar()
-          // The emitter as if nothing stood in the way (b), on every pixel, terrain and cloud included: the
-          // reference the shade measures against (godRays.ts godRayShade, issue 493). The occluded light (r)
-          // is the same number times the openness, so an open ray's two blurs are equal by construction.
-          const reference = godRayEmitter(cosAngle, this.godRays).toVar()
-          If(open.greaterThan(0.001), () => {
-            // Far-plane depth is the sky only where the sea is not in the way (water/seaShield.ts, #414).
-            open.mulAssign(seaShieldOpen(u.camPos.y, direction.y))
-            open.mulAssign(cloudOpen(p, direction))
-          })
-          out.assign(vec4(reference.mul(open), open, reference, open))
-        }
-        if (debug !== 3) If(cosAngle.greaterThan(0.5), computeMask)
-        else computeMask()
-        return out
-      })
-      const mask = shaftRework ? emitterMask : Fn(() => {
-        const p = uv().toVar()
-        const open = hermite(depth.sample(p).level(float(0)).r, 0.99995, 20000).toVar()
-        const glow = vec3(0).toVar()
-        // Skip skyDirection (projInv + normalize + camWorld) on solid ground pixels when rayShare is 0.
-        const needDir = sky ? open.greaterThan(0.001).or(u.rayShare.greaterThan(0.0001)) : open.greaterThan(0.001)
-        If(needDir, () => {
-          const direction = skyDirectionVarying('vGodRayMaskDir').toVar()
-          // Far-plane depth is the sky only where the sea is not in the way (water/seaShield.ts, #414).
-          open.mulAssign(seaShieldOpen(u.camPos.y, direction.y))
-          // Skip cloud field evaluation on solid ground/vehicle pixels (~55% of the screen).
-          If(open.greaterThan(0.001), () => { open.mulAssign(cloudOpen(p, direction)) })
-          // maskTex.rgb is only read inside applySunEffects where burstSwing is non-zero (dot > cosCutoff);
-          // pad cosCutoff slightly for bilinear sampling and skip Preetham skyScatter on the rest of the mask.
-          if (sky) {
-            const inCone = dot(direction, this.burst.sun).greaterThan(this.burst.cosCutoff.sub(0.04))
-            If(u.rayShare.greaterThan(0.0001).and(inCone), () => {
-              glow.assign(rayLight(skyScatter(direction, sky, false), u.rayShare, u.rayFill))
-            })
-          }
-        })
-        return vec4(glow, open)
-      })
-      // Half resolution on the full tier keeps narrow beams; a quarter elsewhere.
-      const maskTex: N = rtt(mask(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, type: THREE.HalfFloatType, depthBuffer: false })
-      disposables.push(maskTex)
-      maskRef = maskTex
       // How much of the sun's disc is seen (r) and the peak HDR sun colour (gba), once a frame
       // in a 1x1 pass: reads full-res depth at SUN_TAPS points over the disc plus a tight 5-tap
       // HDR cross around sunUv so lens flare avoids repeating those 5 taps on every screen pixel.
@@ -2718,70 +2659,140 @@ export class PostChain {
       disposables.push(sunSeenTex)
       sunSeenRef = sunSeenTex
       const sunProbe = sunSeenTex.sample(vec2(0.5, 0.5))
-      const seen = sunProbe.r
-      const taps = shaftRework ? godRayTaps(tier) : shaftTaps(tier)
-      // Reworked: two radial blurs toward the sun at a quarter of the frame, the second reading
-      // the first, so taps squared evenly spaced samples shape each beam (godRays.ts).
-      // Guard each 12-tap loop to a generous cone around the sun (56.6 deg for pass 1, 51.7 deg for pass 2)
-      // because godRayShade only reads within 45 deg and all taps march toward the sun.
-      const raysFirst: N = shaftRework
-        ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null, dot(skyDirectionVarying('vGodRayBlur1Dir'), this.burst.sun).greaterThan(0.55), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
-        : null
-      if (raysFirst) { disposables.push(raysFirst); raysFirstRef = raysFirst }
-      // How open the way to the sun is, judged near the sun: the march averages the mask's
-      // alpha weighted toward the sun's end, where the light comes from, so every pixel on a
-      // line out from the sun shares the gap or cloud it passed through. That is a beam.
-      const rays = Fn(() => {
-        const p = uv().toVar()
-        const delta = p.sub(u.sunUv).toVar()
-        const kStep = u.shaftLength.mul(1 / taps).toVar()
-        const step = delta.mul(kStep.negate()).toVar()
-        const dither = interleavedGradientNoise(screenCoordinate.add(u.ditherOffset)).toVar()
-        p.addAssign(step.mul(dither))
-        // Distance to the sun shrinks linearly along the straight march (post.shaftLength <= 1),
-        // so exp(-fromSun / shaftReach) advances as a geometric progression (1 sqrt + 2 exp vs 24 each).
-        const dist0 = length(delta.mul(vec2(u.aspect, 1))).toVar()
-        const invReach = u.invShaftReach
-        const w = exp(dist0.mul(float(1).sub(kStep.mul(dither))).mul(invReach).negate()).toVar()
-        const wMul = exp(dist0.mul(kStep).mul(invReach)).toVar()
-        const sum = float(0).toVar()
-        const squares = float(0).toVar()
-        const total = float(1e-4).toVar()
-        Loop(taps, () => {
-          const a = maskTex.sample(p).level(float(0)).a.toVar()
-          const aw = a.mul(w).toVar()
-          sum.addAssign(aw)
-          squares.addAssign(aw.mul(a))
-          total.addAssign(w)
-          p.addAssign(step)
-          w.mulAssign(wMul)
+
+      let maskTex: N = null
+      let raysTex: N = null
+      if (shaftsOn) {
+        const skyDirectionVarying = (name: string) => u.camWorld.mul(vec4(getViewPosition(uv(), float(0.5), u.projInv), 0)).xyz.toVarying(name).normalize()
+        const cloudOpen = (p: N, direction: N) => {
+          const cloud = cloudAt(p, direction)
+          // With the strata preview the thin mid and cirrus layers veil the sun without hiding
+          // it (their opacity is capped, cloudStrata.ts THIN_LAYER_CAP): only the low deck's
+          // body blocks it outright.
+          // Reworked: the cloud's own transmittance, continuous, so a beam's edge is as soft as the cloud's.
+          if (shaftRework) return float(godRayCloudOpen(cloud, this.godRays))
+          return cloudLook ? invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN)) : invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
+        }
+        // Reworked mask (issue 360): r the sun's light into the air toward this pixel (the warm
+        // corona and forward lobe, godRays.ts) times how open the pixel is; g and a that openness.
+        const emitterMask = Fn(() => {
+          const p = uv().toVar()
+          const direction = skyDirectionVarying('vGodRayMaskDir').toVar()
+          const cosAngle = dot(direction, this.burst.sun).toVar()
+          const out = vec4(0).toVar()
+          // godRayShade only acts inside 45 deg of the sun and radial blurs march strictly toward the sun
+          // (with <= 2.6 deg spread), so pixels beyond 60 deg (cos <= 0.5) are never read except in debug 3.
+          const computeMask = () => {
+            const open = hermite(depth.sample(p).level(float(0)).r, 0.99995, 20000).toVar()
+            // The emitter as if nothing stood in the way (b), on every pixel, terrain and cloud included: the
+            // reference the shade measures against (godRays.ts godRayShade, issue 493). The occluded light (r)
+            // is the same number times the openness, so an open ray's two blurs are equal by construction.
+            const reference = godRayEmitter(cosAngle, this.godRays).toVar()
+            If(open.greaterThan(0.001), () => {
+              // Far-plane depth is the sky only where the sea is not in the way (water/seaShield.ts, #414).
+              open.mulAssign(seaShieldOpen(u.camPos.y, direction.y))
+              open.mulAssign(cloudOpen(p, direction))
+            })
+            out.assign(vec4(reference.mul(open), open, reference, open))
+          }
+          if (debug !== 3) If(cosAngle.greaterThan(0.5), computeMask)
+          else computeMask()
+          return out
         })
-        // Squared: a path half blocked passes a quarter, so beams keep their edges; a clear
-        // path is still 1, so open sky still balances.
-        const invTotal = float(1).div(total).toVar()
-        const open = sum.mul(invTotal).toVar()
-        // How mixed the way is, from the same taps: their weighted variance, 0 when all open or
-        // all shut, a quarter when half and half. Scaled to 0..1 in g. An edge on the way to the
-        // sun (a ridge, a gap in cloud) is where a beam belongs.
-        const edged = clamp(squares.mul(invTotal).sub(open.mul(open)).mul(4), 0, 1)
-        return vec4(open.mul(open), edged, 0, 1)
-      })
-      const raysTex: N = shaftRework
-        ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z, dot(skyDirectionVarying('vGodRayBlur2Dir'), this.burst.sun).greaterThan(0.62), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
-        : rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, depthBuffer: false })
-      disposables.push(raysTex)
-      raysRef = raysTex
+        const mask = shaftRework ? emitterMask : Fn(() => {
+          const p = uv().toVar()
+          const open = hermite(depth.sample(p).level(float(0)).r, 0.99995, 20000).toVar()
+          const glow = vec3(0).toVar()
+          // Skip skyDirection (projInv + normalize + camWorld) on solid ground pixels when rayShare is 0.
+          const needDir = sky ? open.greaterThan(0.001).or(u.rayShare.greaterThan(0.0001)) : open.greaterThan(0.001)
+          If(needDir, () => {
+            const direction = skyDirectionVarying('vGodRayMaskDir').toVar()
+            // Far-plane depth is the sky only where the sea is not in the way (water/seaShield.ts, #414).
+            open.mulAssign(seaShieldOpen(u.camPos.y, direction.y))
+            // Skip cloud field evaluation on solid ground/vehicle pixels (~55% of the screen).
+            If(open.greaterThan(0.001), () => { open.mulAssign(cloudOpen(p, direction)) })
+            // maskTex.rgb is only read inside applySunEffects where burstSwing is non-zero (dot > cosCutoff);
+            // pad cosCutoff slightly for bilinear sampling and skip Preetham skyScatter on the rest of the mask.
+            if (sky) {
+              const inCone = dot(direction, this.burst.sun).greaterThan(this.burst.cosCutoff.sub(0.04))
+              If(u.rayShare.greaterThan(0.0001).and(inCone), () => {
+                glow.assign(rayLight(skyScatter(direction, sky, false), u.rayShare, u.rayFill))
+              })
+            }
+          })
+          return vec4(glow, open)
+        })
+        // Half resolution on the full tier keeps narrow beams; a quarter elsewhere.
+        maskTex = rtt(mask(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+        disposables.push(maskTex)
+        maskRef = maskTex
+        const taps = shaftRework ? godRayTaps(tier) : shaftTaps(tier)
+        // Reworked: two radial blurs toward the sun at a quarter of the frame, the second reading
+        // the first, so taps squared evenly spaced samples shape each beam (godRays.ts).
+        // Guard each 12-tap loop to a generous cone around the sun (56.6 deg for pass 1, 51.7 deg for pass 2)
+        // because godRayShade only reads within 45 deg and all taps march toward the sun.
+        const raysFirst: N = shaftRework
+          ? rtt(godRayBlur(maskTex, u.sunUv, this.godRays.march.x, this.godRays.march.z, this.godRays.norm.x, taps, u.aspect, u.invAspect, null, dot(skyDirectionVarying('vGodRayBlur1Dir'), this.burst.sun).greaterThan(0.55), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+          : null
+        if (raysFirst) { disposables.push(raysFirst); raysFirstRef = raysFirst }
+        // How open the way to the sun is, judged near the sun: the march averages the mask's
+        // alpha weighted toward the sun's end, where the light comes from, so every pixel on a
+        // line out from the sun shares the gap or cloud it passed through. That is a beam.
+        const rays = Fn(() => {
+          const p = uv().toVar()
+          const delta = p.sub(u.sunUv).toVar()
+          const kStep = u.shaftLength.mul(1 / taps).toVar()
+          const step = delta.mul(kStep.negate()).toVar()
+          const dither = interleavedGradientNoise(screenCoordinate.add(u.ditherOffset)).toVar()
+          p.addAssign(step.mul(dither))
+          // Distance to the sun shrinks linearly along the straight march (post.shaftLength <= 1),
+          // so exp(-fromSun / shaftReach) advances as a geometric progression (1 sqrt + 2 exp vs 24 each).
+          const dist0 = length(delta.mul(vec2(u.aspect, 1))).toVar()
+          const invReach = u.invShaftReach
+          const w = exp(dist0.mul(float(1).sub(kStep.mul(dither))).mul(invReach).negate()).toVar()
+          const wMul = exp(dist0.mul(kStep).mul(invReach)).toVar()
+          const sum = float(0).toVar()
+          const squares = float(0).toVar()
+          const total = float(1e-4).toVar()
+          Loop(taps, () => {
+            const a = maskTex.sample(p).level(float(0)).a.toVar()
+            const aw = a.mul(w).toVar()
+            sum.addAssign(aw)
+            squares.addAssign(aw.mul(a))
+            total.addAssign(w)
+            p.addAssign(step)
+            w.mulAssign(wMul)
+          })
+          // Squared: a path half blocked passes a quarter, so beams keep their edges; a clear
+          // path is still 1, so open sky still balances.
+          const invTotal = float(1).div(total).toVar()
+          const open = sum.mul(invTotal).toVar()
+          // How mixed the way is, from the same taps: their weighted variance, 0 when all open or
+          // all shut, a quarter when half and half. Scaled to 0..1 in g. An edge on the way to the
+          // sun (a ridge, a gap in cloud) is where a beam belongs.
+          const edged = clamp(squares.mul(invTotal).sub(open.mul(open)).mul(4), 0, 1)
+          return vec4(open.mul(open), edged, 0, 1)
+        })
+        raysTex = shaftRework
+          ? rtt(godRayBlur(raysFirst, u.sunUv, this.godRays.march.y, this.godRays.march.w, this.godRays.norm.y, taps, u.aspect, u.invAspect, this.godRays.shape.z, dot(skyDirectionVarying('vGodRayBlur2Dir'), this.burst.sun).greaterThan(0.62), u.ditherOffset), null, null, { resolutionScale: 0.25, type: THREE.HalfFloatType, depthBuffer: false })
+          : rtt(rays(), null, null, { resolutionScale: tier === 'full' ? 0.5 : 0.25, depthBuffer: false })
+        disposables.push(raysTex)
+        raysRef = raysTex
+      }
       // Guard shafts, glare, and lens flare on live uniform strength so frames with the sun
       // off-screen or below the horizon skip 12+ full-resolution texture taps and math.
       const applySunEffects = (inHdr: N, ctx: HdrPixelCtx): N => {
         const out = vec3(inHdr).toVar()
+        const glareOrShaft = shaftsOn
+          ? u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005))
+          : u.glare.greaterThan(0.0005)
         const anySunFx = flareOn
-          ? u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005)).or(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)))
-          : u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005))
+          ? glareOrShaft.or(u.sunVis.greaterThan(0.0005).and(u.flare.greaterThan(0.0005)))
+          : glareOrShaft
         If(anySunFx, () => {
           const sunSample = sunProbe.toVar()
           const seenSun = sunSample.r
-          If(u.shafts.greaterThan(0.0005).or(u.glare.greaterThan(0.0005)), () => {
+          If(glareOrShaft, () => {
             // Light through air: at a surface the rays stop per pixel at the waterline (the whole-lens
             // case is the CPU's dryness, already in u.shafts). Check inAir, glareActive, and the 45 deg
             // sun cone (using vertex-interpolated ctx.ray) BEFORE touching the full-res depth buffer so
@@ -2791,12 +2802,12 @@ export class PostChain {
               const at = ctx.p
               const glareRaw = u.glare.mul(float(1).sub(seenSun)).mul(inAir).toVar()
               const glareActive = glareRaw.greaterThan(0.0005).toVar()
-              const reworkEligible = shaftRework
-                ? u.shafts.greaterThan(0.0005).and(this.godRays.light.y.greaterThan(1e-5)).toVar()
-                : float(0).greaterThan(1)
-              const cosSun = float(0).toVar()
-              const reworkInCone = float(0).greaterThan(1).toVar()
+              let cosSun: N = null
+              let reworkInCone: N = null
               if (shaftRework) {
+                const reworkEligible = u.shafts.greaterThan(0.0005).and(this.godRays.light.y.greaterThan(1e-5)).toVar()
+                cosSun = float(0).toVar()
+                reworkInCone = float(0).greaterThan(1).toVar()
                 If(reworkEligible, () => {
                   ctx.ensureRay()
                   cosSun.assign(dot(ctx.ray, this.burst.sun))
@@ -2805,7 +2816,7 @@ export class PostChain {
               }
               const needsSunDepth = shaftRework
                 ? glareActive.or(reworkInCone)
-                : glareActive.or(u.shafts.greaterThan(0.0005))
+                : (shaftsOn ? glareActive.or(u.shafts.greaterThan(0.0005)) : glareActive)
               If(needsSunDepth, () => {
                 ctx.ensureDepth()
                 const d = ctx.d0
@@ -2859,7 +2870,7 @@ export class PostChain {
                     })
                   })
                 })
-                if (!shaftRework) If(u.shafts.greaterThan(0.0005), () => {
+                if (shaftsOn && !shaftRework) If(u.shafts.greaterThan(0.0005), () => {
                   // The burst: the streak pattern round the sun, fixed in the world (burstAcross and
                   // burstUp span the plane square to the sun), mean 1. It moves the glow up in bright
                   // streaks and down in dark ones, as far as the way to the sun is open, so where it is
@@ -2953,7 +2964,7 @@ export class PostChain {
               const evalFlarePattern = Fn((_: unknown[], builder: N) => {
                 if (useShaderF16(builder)) {
                   enableF16(builder)
-                  return (shaftRework ? flarePatternReworkF16 : flarePatternClassicF16)({
+                  return (flareRework ? flarePatternReworkF16 : flarePatternClassicF16)({
                     pIn: uv(), sunUvIn: u.sunUv, aspectIn: u.aspect,
                   })
                 }
@@ -2968,14 +2979,14 @@ export class PostChain {
                 const dC = view.add(sunView.mul(0.8)).toVar(), dC2 = dot(dC, dC).toVar()
                 // Reworked: a wide soft warm glow along the lens's axis in place of the thin blue streak.
                 const ay = abs(toSun.y).toVar()
-                const inStreak = ay.lessThan(shaftRework ? 0.3 : 0.11).toVar()
+                const inStreak = ay.lessThan(flareRework ? 0.3 : 0.11).toVar()
                 const inA = dA2.lessThan(0.05 * 0.05).toVar()
                 const inB = dB2.lessThan(0.022 * 0.022).toVar()
                 const inC = dC2.greaterThan(0.045 * 0.045).and(dC2.lessThan(0.09 * 0.09)).toVar()
                 const flarePattern = vec3(0).toVar()
                 // Skip 2x exp(), 3x sqrt(), screenMedium(), and exposure divide on ~85% of screen pixels.
                 If(inStreak.or(inA).or(inB).or(inC), () => {
-                  if (shaftRework) If(inStreak, () => {
+                  if (flareRework) If(inStreak, () => {
                     // No line: two soft layers, the tighter one still tens of pixels tall, both gone within a third of the frame's width.
                     const ax = abs(toSun.x).toVar()
                     const soft = exp(ay.mul(-24).add(ax.mul(-3.6))).mul(0.05).add(exp(ay.mul(-70).add(ax.mul(-6))).mul(0.05))
@@ -3033,7 +3044,7 @@ export class PostChain {
 
     // Evaluate the drawn-surface waterline state, center depth, and lazy shared view/ray/distance
     // once at root scope so clouds, sky banks, froxels, and shafts never repeat getViewPosition or camWorld*vec4.
-    const needsSharedView = Boolean(froxelFog || shaftsOn || skyBanks?.openBank || inlineCloud)
+    const needsSharedView = Boolean(froxelFog || sunProbeOn || skyBanks?.openBank || inlineCloud)
     const needsSharedVis = Boolean(inlineCloud || skyBanks?.openBank || fogSteps > 0 || froxelFog)
     // Unproject a finite-depth view ray once per fullscreen vertex and linearly interpolate across
     // the screen: normalizing yields the exact world view ray with zero depth load and zero mat4
@@ -3153,7 +3164,8 @@ export class PostChain {
     if (debug === 1 && aoDebugTex) out = vec4(vec3(aoFilterNode || aoNode ? aoDebugTex.sample(uv()).r : aoDebugTex.sample(uv()).a), 1)
     // 4 to 9 are the contact march's own diagnostics (ContactShadowNode CONTACT_DEBUG), seen the same way.
     if ((debug === 2 || debug >= 4) && contactTex) out = vec4(vec3(contactTex), 1)
-    if (debug === 3 && raysRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
+    if (debug === 3 && raysRef && maskRef && sunSeenRef) out = vec4(raysRef.sample(uv()).r, maskRef.sample(uv()).a, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
+    else if (debug === 3 && sunSeenRef) out = vec4(0, 0, sunSeenRef.sample(vec2(0.5, 0.5)).r, 1)
     // In flatMode, composeFlatGlass outputs `out` bit-identically when bounds are empty.
     // Reuse its pipeline so we skip compiling a duplicate ~170 KB PostChain composite shader.
     const reuseFlat = Boolean(glass?.flatMode && !debug)
