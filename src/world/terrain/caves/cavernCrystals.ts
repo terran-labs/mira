@@ -42,10 +42,18 @@ const CAVERN_MINERAL_PALETTES: Record<number, readonly PaletteRGB[]> = {
   0: [rgbHex(0xf2a74b), rgbHex(0xe86b7a), rgbHex(0xa86de0), rgbHex(0xffd27a)],
   // Desert: sunlit honey-calcite, desert amethyst, warm golden topaz
   1: [rgbHex(0xf0b854), rgbHex(0xb47ce8), rgbHex(0x52c4cc), rgbHex(0xfae09e)],
+  // Alpine: crisp glacier-quartz, alpine emerald-beryl, smoky alpine amethyst, frosted crystal
+  2: [rgbHex(0x8fd8ff), rgbHex(0x56d89e), rgbHex(0xa68cf5), rgbHex(0xd8f0ff)],
+  // Archipelago: tropical sea-emerald, lagoon aquamarine, coral-citrine, reef jade
+  3: [rgbHex(0x3cd9a8), rgbHex(0x46c8e8), rgbHex(0xf5b858), rgbHex(0x66e088)],
+  // Ice moon: deep glacier-sapphire, aurora-cyan ice crystal, frost-amethyst, crystalline ice-white
+  4: [rgbHex(0x58b8ff), rgbHex(0x6ef0e8), rgbHex(0x9e94ff), rgbHex(0xdaf4ff)],
   // Obsidian: deep royal amethyst, luminous violet-indigo, pale silver-lavender quartz
   5: [rgbHex(0xa368f2), rgbHex(0x6d8ef7), rgbHex(0xd49eff), rgbHex(0x5ec7e6)],
   // Badlands: carnelian amber, desert turquoise-chrysocolla, warm rose calcite
   6: [rgbHex(0xed8b4a), rgbHex(0x4bc2b4), rgbHex(0xe37698), rgbHex(0xf5c869)],
+  // Mire: bioluminescent jade-emerald, mossy chartreuse-peridot, bog-amethyst, warm amber-resin
+  8: [rgbHex(0x52e082), rgbHex(0xb4e856), rgbHex(0xb672f0), rgbHex(0xe8b84a)],
   // Mars: rust-garnet, pale ice-quartz, warm champagne citrine
   9: [rgbHex(0xe06868), rgbHex(0xb8d8f0), rgbHex(0xf0b875), rgbHex(0xc98be6)],
 }

@@ -27,11 +27,12 @@ import {
 } from './cavernShape'
 
 /**
- * Biomes that get the prototype: bare rock and sand, where a roof without grass on it reads as
- * the hill it is. Volcanic, Desert, Obsidian, Badlands, Ares IV (indices into shared/recipes.ts
- * BIOME_NAMES). Grassed worlds wait for ground cover that can grow on a cavern's roof.
+ * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
+ * (#288, #662): Volcanic (0), Desert (1), Alpine (2), Archipelago (3), Ice (4), Obsidian (5),
+ * Badlands (6), Mire (8), and Mars (9). Exterior mountain roofs use biome-matched ground shading
+ * via `groundColourPair` while keeping dry-portal and water-clearance invariants on ocean/river worlds.
  */
-export const CAVERN_LOOKS: readonly number[] = [0, 1, 5, 6, 9]
+export const CAVERN_LOOKS: readonly number[] = [0, 1, 2, 3, 4, 5, 6, 8, 9]
 
 /** Sizes of the prototype, in metres. */
 const SHAPE = {
@@ -114,14 +115,20 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
   if (lake && !far(lake.x, lake.z, lake.radius + 45)) return false
   for (const p of data.lava.pools) if (!far(p.x, p.z, p.radius + 34)) return false
   for (const r of data.lava.rivers) {
+    const pad = r.cascade ? 56 : 40
     const b = r.bounds
-    if (x < b.minX - 40 || x > b.maxX + 40 || z < b.minZ - 40 || z > b.maxZ + 40) continue
-    if (distanceToPolyline(r.points, false, x, z) - r.width * 0.5 < 34) return false
+    if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) {
+      const minR = r.cascade ? r.width * 0.5 + 48 : r.width * 0.5 + 34
+      if (distanceToPolyline(r.points, false, x, z) < minR) return false
+    }
+    if (r.source && !far(r.source.x, r.source.z, r.source.radius + 36)) return false
+    if (r.pool && !far(r.pool.x, r.pool.z, r.pool.radius + 36)) return false
   }
   for (const pad of data.layout.spawns) if (!far(pad.x, pad.z, 120)) return false
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 60)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 60)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 60)) return false
+  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, sb.footprintRadius + 50)) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 50)) return false
   return true
 }
@@ -276,6 +283,22 @@ const GRAND_CATHEDRAL_FALLBACK_SPEC: TunnelArchetypeSpec = {
   maxGrade: 0.11,
 }
 
+const ISLAND_CATHEDRAL_SPEC: TunnelArchetypeSpec = {
+  archetype: 'grand-cathedral',
+  seedSalt: 6624,
+  minLen: 88,
+  maxLen: 180,
+  tunnelHalf: 5.2,
+  tunnelHeight: 8.6,
+  chamberLong: 14,
+  chamberWide: 12,
+  chamberHeight: 11.5,
+  apron: 10,
+  bendMag: 8,
+  minOverburden: 6.5,
+  maxGrade: 0.11,
+}
+
 const TIGHT_BORE_SPEC: TunnelArchetypeSpec = {
   archetype: 'tight-tunnel',
   seedSalt: 6622,
@@ -289,6 +312,22 @@ const TIGHT_BORE_SPEC: TunnelArchetypeSpec = {
   apron: 10,
   bendMag: 6.5,
   minOverburden: 8.0,
+  maxGrade: 0.11,
+}
+
+const TIGHT_BORE_FALLBACK_SPEC: TunnelArchetypeSpec = {
+  archetype: 'tight-tunnel',
+  seedSalt: 6625,
+  minLen: 54,
+  maxLen: 110,
+  tunnelHalf: 4.6,
+  tunnelHeight: 5.0,
+  chamberLong: 0,
+  chamberWide: 0,
+  chamberHeight: 0,
+  apron: 10,
+  bendMag: 5.5,
+  minOverburden: 6.5,
   maxGrade: 0.11,
 }
 
@@ -443,12 +482,14 @@ function findThroughTunnel(
           }
 
           // Clear of roads, liquid, spawns, volcano rim, and built landmarks across the full corridor.
+          // Sample 5 lateral lanes every 14 m so narrow rivers, cascade shelves, or pool rims cannot
+          // slip between checks and sit inside CAVERN_REACH on ocean/river biomes (#662, #521, #571).
           const latCheck = Math.max(32, spec.chamberWide + 20)
-          for (let ls = -20; ls <= L + 20 && ok; ls += 18) {
+          for (let ls = -20; ls <= L + 20 && ok; ls += 14) {
             const cMid = centreline(cand, ls)
-            for (let li = -1; li <= 1; li++) {
-              toWorld(cand, ls, cMid + li * latCheck, w)
-              if (s.heightAt(w.x, w.z) < 3 || !clearOfEverything(data, w.x, w.z)) { ok = false; break }
+            for (let li = -2; li <= 2; li++) {
+              toWorld(cand, ls, cMid + li * 0.5 * latCheck, w)
+              if (s.heightAt(w.x, w.z) < 3.5 || !clearOfEverything(data, w.x, w.z)) { ok = false; break }
             }
           }
           if (!ok) continue
@@ -462,7 +503,7 @@ function findThroughTunnel(
           for (let ls = L - 1; ls >= L * 0.6; ls -= 0.5) {
             if (cover(s, cand, ls, centreline(cand, ls), w) >= spec.tunnelHeight + 1.5) { exitPortal = ls; break }
           }
-          if (exitPortal - entryPortal < Math.max(30, spec.chamberLong * 2 + 10)) continue
+          if (exitPortal - entryPortal < Math.max(24, spec.chamberLong * 2 + 6)) continue
 
           // Prefer accessible ridges near spawn with dramatic rock overburden and gentle grades.
           let score = 40 * Math.abs(slope - 0.75) + 180 * (dH / L) - Math.min(35, peakCover) * 1.4
@@ -496,15 +537,17 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
   const placed: CavernPlacement[] = []
   const all = [...existing]
   // Place the larger grand vaulted cathedral tunnel first so it gets the premier mountain ridge
-  // (falling back to a slightly more compact cathedral bore on lower-relief mesas like Badlands/Mars),
+  // (falling back to more compact cathedral bores on lower-relief ridges like Archipelago/Mire/Badlands),
   // then place the tight exploratory bore on a second distinct ridge.
   const grand = findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all)
     ?? findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all)
+    ?? findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all)
   if (grand) {
     placed.push(grand)
     all.push(grand)
   }
   const tight = findThroughTunnel(data, s, TIGHT_BORE_SPEC, all)
+    ?? findThroughTunnel(data, s, TIGHT_BORE_FALLBACK_SPEC, all)
   if (tight) {
     placed.push(tight)
     all.push(tight)

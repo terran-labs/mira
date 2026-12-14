@@ -131,11 +131,11 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
   const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
   const y0 = minFloorY - 2.5
+  const maxCavityH = Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0)
   // Extra vertical headroom on through-tunnels ensures steep mountain cliff cells straddling
   // either valley portal mouth sit cleanly inside the meshed volume (no hanging grid triangles).
   const headroom = c.through ? VOLUME_HEADROOM + 10 : VOLUME_HEADROOM
-  const yTop = maxFloorY + Math.max(c.tunnelHeight, hasChamber(c) ? c.chamberHeight : 0) + headroom
-  const nx = Math.ceil((s1 - s0) / voxel) + 1, ny = Math.ceil((yTop - y0) / voxel) + 1, nz = Math.ceil((t1 - t0) / voxel) + 1
+  const baseYTop = maxFloorY + maxCavityH + headroom
   /** How far the meshed skin is sunk at (s, t): only near the box's sides, to dive under what covers it. */
   const boxSink = (s: number, t: number) => {
     const edge = Math.min(s - s0, s1 - s, t - t0, t1 - t)
@@ -161,10 +161,35 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     }
   }
   const cellsX = gNx - 1, cellsZ = gNz - 1
+  const sMinIn = s0 + 3, sMaxIn = s1 - 3, tMinIn = t0 + 3, tMaxIn = t1 - 3
+  let yTop = baseYTop
+  if (c.through) {
+    // On sheer glacier/mountain cliffs, a single 4 m cell straddling the portal lip can jump
+    // 40+ m vertically; ensure yTop clears the upper corner of any cell dipping into the mouth.
+    const portalBandY = maxFloorY + maxCavityH + 8
+    const maxYTop = baseYTop + 44
+    for (let iz = 1; iz < cellsZ - 1; iz++) {
+      for (let ix = 1; ix < cellsX - 1; ix++) {
+        const a = iz * gNx + ix, b = a + 1, c0 = a + gNx, d0 = c0 + 1
+        if (Math.min(pv[a], pv[b], pv[c0], pv[d0]) >= BREACH_REACH) continue
+        if (
+          ps[a] < sMinIn || ps[a] > sMaxIn || pt[a] < tMinIn || pt[a] > tMaxIn ||
+          ps[b] < sMinIn || ps[b] > sMaxIn || pt[b] < tMinIn || pt[b] > tMaxIn ||
+          ps[c0] < sMinIn || ps[c0] > sMaxIn || pt[c0] < tMinIn || pt[c0] > tMaxIn ||
+          ps[d0] < sMinIn || ps[d0] > sMaxIn || pt[d0] < tMinIn || pt[d0] > tMaxIn
+        ) continue
+        const lo = Math.min(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0])
+        if (lo >= portalBandY) continue
+        const hi = Math.max(g.heights[a], g.heights[b], g.heights[c0], g.heights[d0]) + 2
+        if (hi > yTop) yTop = hi < maxYTop ? hi : maxYTop
+      }
+    }
+  }
+  const nx = Math.ceil((s1 - s0) / voxel) + 1, ny = Math.ceil((yTop - y0) / voxel) + 1, nz = Math.ceil((t1 - t0) / voxel) + 1
   /** 1 where a grid cell of the hill's surface is drawn. */
   const covered = new Uint8Array(cellsX * cellsZ)
   const limit = CAVERN_REACH - 2
-  const sMinIn = s0 + 3, sMaxIn = s1 - 3, tMinIn = t0 + 3, tMaxIn = t1 - 3, yTopLim = yTop - 1
+  const yTopLim = yTop - 1
   for (let iz = 1; iz < cellsZ - 1; iz++) {
     for (let ix = 1; ix < cellsX - 1; ix++) {
       const a = iz * gNx + ix, b = a + 1, c0 = a + gNx, d0 = c0 + 1
@@ -236,9 +261,9 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
       : s - c.portal
     let skin = hillSkin
     let onFloor = false, underFloor = false
+    const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
+    const floorY = floorAt(c, sc)
     if (hillSkin < 0.5) {
-      const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
-      const floorY = floorAt(c, sc)
       const nearFloor = y < floorY + 0.3 && y > floorY - 0.3
       const belowFloor = y < floorY - 0.45
       if (nearFloor || belowFloor) {
@@ -251,6 +276,10 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
           underFloor = true
         }
       }
+    } else if (c.through && distIn < 0 && y < floorY - 0.45 && planDistance(c, s, t) < 2.0) {
+      // Outside a steep through-tunnel portal, drop the sunk openGroundSink vertical skirt below the floor
+      // so vehicles driving off a convex valley lip never clip a buried skin triangle (#662).
+      underFloor = true
     }
     fieldGradient(field, nx, ny, nz, gx, gy, gz, grad)
     // Out of the rock, turned from the cavern's frame into the world's.

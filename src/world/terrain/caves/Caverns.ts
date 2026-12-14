@@ -201,12 +201,13 @@ export class Caverns implements System {
   }
 
   private buildLevelMeshes(volume: CavernVolume, voxel: 1 | 2, wx: number, wz: number, visible = true, outletPilot = false): CavernLevel {
-    // When terrain.clipmap is active, the clipmap owns its own TerrainMaterial instance;
-    // reusing caveRock.material with skin=1 matches the terrain lip via look.groundColour
-    // and avoids compiling a second 144 KB non-clipmap fragment_terrain shader on cold entry.
-    // The carved Alpine outlet needs the same cliff bands and snow response as the exterior (#572).
-    const useCaveRock = terrainClipmap.value > 0 && !outletPilot
-    const receiveShadow = resolvedQualityProfile() !== 'mobile'
+    const isMobile = resolvedQualityProfile() === 'mobile'
+    // On mobile with terrain.clipmap active, reuse caveRock.material with skin=1 so cold entry
+    // avoids compiling a second 144 KB non-clipmap fragment_terrain shader (#151). On desktop
+    // (and Alpine's carved cliff outlet #572), use the terrain material directly so exterior
+    // mountain roofs match surrounding cliff geology strata, snowlines, and grass seamlessly (#662).
+    const useCaveRock = terrainClipmap.value > 0 && isMobile && !outletPilot
+    const receiveShadow = !isMobile
     const ground = new THREE.Mesh(groundGeometry(volume, useCaveRock), useCaveRock ? this.caveRock.material : this.look.material)
     const rock = new THREE.Mesh(rockGeometry(volume), this.caveRock.material)
     for (const mesh of [ground, rock]) {
