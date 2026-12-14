@@ -36,7 +36,7 @@ try {
       page.on('pageerror', e => errors.push(`${view.name} ${count}: ${e.message}`)); page.on('console', m => { if (m.type() === 'error') errors.push(`${view.name} ${count}: ${m.text()}`) })
       await page.goto(`${base}?room=crowd-${view.name}-${count}-${Date.now()}${count === 'default' ? '' : `&worlds=${count}`}`, { waitUntil: 'load' }); await ready(page)
       await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400) })
-      await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.PLANETS.length, null, { timeout: 60000 })
+      await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 60000 })
       // Measured in the settled lobby: the opening over and a few frames drawn since.
       const drawn = await page.evaluate(() => window.mira.shell.galaxy.frames)
       await waitForState(page, 'the settled lobby (opening over, frames drawn)', drawn => !window.mira.shell.galaxy.opening && window.mira.shell.galaxy.frames > drawn + 3, drawn, 60)
@@ -76,7 +76,7 @@ try {
     const page = await safari.newPage({ viewport: { width: 1024, height: 1366 }, deviceScaleFactor: 2 })
     page.on('pageerror', e => errors.push(`webkit: ${e.message}`))
     await page.goto(`${base}?room=crowd-webkit-${Date.now()}&worlds=10`, { waitUntil: 'load' })
-    await page.waitForFunction(() => window.mira?.shell?.graphics.planetMaps >= 9, null, { timeout: 120000 })
+    await page.waitForFunction(() => window.mira?.shell?.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 120000 })
     await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400) })
     assert.equal(await page.evaluate(() => window.mira.shell.graphics.galaxyLive), true, 'webkit: the galaxy runs')
     await page.waitForTimeout(1500); await page.screenshot({ path: `${out}/webkit-ipad-10.png` })

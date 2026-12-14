@@ -27,7 +27,7 @@ try {
     page.on('pageerror', e => errors.push(`${view.name}: ${e.message}`)); page.on('console', m => { if (m.type() === 'error') errors.push(`${view.name}: ${m.text()}`) })
     await page.goto(`${base}?room=drop-${view.name}-${Date.now()}`, { waitUntil: 'load' }); await ready(page)
     await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400) })
-    await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.PLANETS.length, null, { timeout: 60000 })
+    await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 60000 })
     // Watch from the tap: every frame gap, and whether any panel other than the index opened.
     await page.evaluate(() => {
       const w = window; w.__gaps = []; w.__panels = new Set(); let last = performance.now()
@@ -121,7 +121,7 @@ try {
     const page = await safari.newPage({ viewport: { width: 1024, height: 1366 }, deviceScaleFactor: 2 })
     page.on('pageerror', e => errors.push(`webkit: ${e.message}`))
     await page.goto(`${base}?room=drop-webkit-${Date.now()}`, { waitUntil: 'load' })
-    await page.waitForFunction(() => window.mira?.shell?.graphics.planetMaps >= window.mira.planets.PLANETS.length, null, { timeout: 120000 })
+    await page.waitForFunction(() => window.mira?.shell?.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 120000 })
     await page.evaluate(() => { window.__pin = setInterval(() => window.mira.params.set('gfx.level', 2), 400) })
     const t0 = Date.now()
     await page.locator('.galaxy-label[data-world="desert"]').dispatchEvent('click')

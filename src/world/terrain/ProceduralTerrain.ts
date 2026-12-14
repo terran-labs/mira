@@ -60,6 +60,7 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, currentTerrainSettings, terrainRoadSt
 import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
+import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
 import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { Grottos } from './Grottos'
@@ -662,6 +663,7 @@ export class ProceduralTerrain implements Terrain {
     } else {
       q.waterDepth = 0
     }
+    q.obsidianZone = look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, data.size) : 0
     return classifySurface(q)
   }
 

@@ -8,6 +8,10 @@ import { Vector3 } from 'three/webgpu'
 import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
 import { paletteFor, SEA_ICE } from './palettes'
+import {
+  BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
+  badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
+} from './regionalGeology'
 import { ROAD_WIDTH } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
@@ -48,6 +52,9 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
   const rockDark = pal.rockDark, shore = pal.shore, snow = pal.snow
   const seaDeep = pal.seaDeep, seaShallow = pal.seaShallow
   const lavaData = data.lava
+  const isKalraith = data.settings.look === LOOK_KALRAITH
+  const isBadlands = data.settings.look === LOOK_BADLANDS
+  const badProv: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
   for (let iz = 0; iz < n; iz++) {
     const z = ((iz + 0.5) * invN - 0.5) * size
     const rowOffset = iz * n
@@ -68,6 +75,15 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
         const slope = 1 - sampler.normalAt(x, z, normal).y
         c = mixHex(groundDark, groundLight, 0.3 + 0.6 * (h > 0 ? h : 0) * invSummit)
         if (slope > 0.12) c = mixHex(c, rockDark, (slope - 0.12) * 4)
+        if (isKalraith) {
+          const obs = kalraithObsidianZone(x, z, size)
+          if (obs > 0.01) c = mixHex(c, slope > 0.16 ? KALRAITH_OBSIDIAN_COLORS.rockDark : KALRAITH_OBSIDIAN_COLORS.groundLight, obs * 0.9)
+        } else if (isBadlands) {
+          badlandsProvinces(x, z, size, badProv)
+          if (badProv.alkali > 0.02 && slope < 0.25) c = mixHex(c, BADLANDS_PROVINCE_COLORS.alkaliFlat, badProv.alkali * 0.8)
+          if (badProv.basalt > 0.02) c = mixHex(c, BADLANDS_PROVINCE_COLORS.basaltDark, badProv.basalt * (slope > 0.14 ? 0.85 : 0.45))
+          if (badProv.hoodoo > 0.02) c = mixHex(c, BADLANDS_PROVINCE_COLORS.hoodooOchre, badProv.hoodoo * 0.65)
+        }
         if (!dry && h < shoreTop) c = mixHex(c, shore, (shoreTop - h) * 0.25)
         if (h > snowLine && slope < 0.48) {
           const snowSlope = (0.48 - slope) / 0.26

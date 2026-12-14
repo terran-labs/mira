@@ -36,6 +36,7 @@ import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
+import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces } from './regionalGeology'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
 
@@ -699,6 +700,7 @@ function terrace(v: number, steps: number, steepness: number): number {
 
 /** Volcanic influence of the last `shapeHeight` call. */
 export let shapeVolcanic = 0
+const BADLANDS_SCRATCH: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
 
 /** The analytic height field. Exported so tests and tools can sample between grid points. */
 export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: number): number {
@@ -735,10 +737,18 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   const wx = x + field(F.warpX)
   const wz = z + field(F.warpZ)
 
+  // Regional geological provinces (#690): Kalraith blends obsidian glass fields with Martian
+  // Volfana soil; Badlands blends painted mesas, alkali salt flats, basalt caprock, and hoodoos.
+  const worldSize = L.half * 2
+  const kalraithObs = s.look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, worldSize) : 0
+  const isBadlands = s.look === LOOK_BADLANDS
+  const badlands = isBadlands ? badlandsProvinces(x, z, worldSize, BADLANDS_SCRATCH) : null
+
   // --- Plains: rolling, lightly stepped ground -------------------------------------------
   let roll = 0.5 + 0.5 * field(F.roll)
   roll = terrace(roll, 6, 0.35)
-  h += (4 + 12 * s.roughness) * 2 * (roll - 0.35) * land
+  const plainRollScale = badlands ? 1 - 0.68 * badlands.alkali : 1
+  h += (4 + 12 * s.roughness) * 2 * (roll - 0.35) * land * plainRollScale
 
   // --- Volcano ------------------------------------------------------------------------------
   let gentle = ux * v.gentleX + uz * v.gentleZ
@@ -829,18 +839,27 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
         } else {
           // Desert mountains are buttes: the peaks are sliced off into flat tops.
           if (s.kind === KIND_DESERT) relief = relief > 0.5 ? 1 : relief * 2
-          relief = terrace(relief, 9, 0.5)
+          if (badlands) {
+            const baseTerr = terrace(relief, 9, 0.5)
+            const capTerr = terrace(relief, 6, 0.72)
+            const hoodooTerr = terrace(relief, 13, 0.58)
+            relief = baseTerr + (capTerr - baseTerr) * badlands.basalt + (hoodooTerr - baseTerr) * badlands.hoodoo
+          } else {
+            relief = terrace(relief, 9, 0.5)
+          }
         }
         // A cliff base from the mask edge, then the peaks on top.
         const base = s.kind === KIND_ALPINE ? 0.12 : 0.34
-        const scale = 0.75 + 0.45 * smoothstep(-0.2, 0.6, m)
+        const alkaliDrop = badlands ? 1 - 0.55 * badlands.alkali : 1
+        const scale = (0.75 + 0.45 * smoothstep(-0.2, 0.6, m)) * alkaliDrop
         let body = base * smoothstep(0, 0.6, mask) + (1 - base) * relief * mask
         if (granite) {
           const exposure = smoothstep(0.12, 0.28, body) * smoothstep(0.52, 0.86, mask)
           body = graniteBench(body, m, exposure, x, h + s.mesaHeight * body * scale, z, L.half * 2)
         }
         h += s.mesaHeight * body * scale
-        if (mask * 0.35 > volcanic) volcanic = mask * 0.35
+        const rockVol = badlands ? mask * (0.35 + 0.4 * badlands.basalt) : mask * 0.35
+        if (rockVol > volcanic) volcanic = rockVol
       }
     }
     if (clear > 0 && s.spireHeight > 0) {
@@ -849,10 +868,30 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
         // Pointed, with a flared foot and a ragged ridge.
         sp = 0.45 * sp + 0.55 * sp * sp
         sp *= 0.7 + 0.6 * pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 5, 2, cSpireRidge, cSpireRidge)
-        h += s.spireHeight * sp * band * clear
-        const cv = smoothstep(0.1, 0.5, sp) * 0.35
+        const spireScale = kalraithObs > 0
+          ? 0.72 + 0.85 * kalraithObs
+          : s.look === LOOK_KALRAITH
+            ? 0.72
+            : badlands
+              ? Math.max(0.25, 1 + 0.5 * badlands.hoodoo - 0.6 * badlands.alkali)
+              : 1
+        h += s.spireHeight * spireScale * sp * band * clear
+        const cv = smoothstep(0.1, 0.5, sp) * (kalraithObs > 0 ? 0.35 + 0.45 * kalraithObs : 0.35)
         if (cv > volcanic) volcanic = cv
       }
+    }
+    if (clear > 0 && kalraithObs > 0.05) {
+      // Fractured volcanic-glass ridge ribs inside Kalraith's obsidian provinces (#690).
+      const glassRidge = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 17, 2, cSpireRidge, cSpireRidge)
+      h += 10 * kalraithObs * glassRidge * glassRidge * band * clear
+      const obsVol = kalraithObs * 0.45 * band
+      if (obsVol > volcanic) volcanic = obsVol
+    } else if (clear > 0 && badlands && badlands.basalt > 0.05) {
+      // Dark volcanic basalt dykes cutting across Badlands basalt provinces (#690).
+      const dyke = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 23, 2, cSpireRidge, cSpireRidge)
+      h += 11 * badlands.basalt * dyke * dyke * band * clear
+      const dykeVol = badlands.basalt * 0.42 * dyke * band
+      if (dykeVol > volcanic) volcanic = dykeVol
     }
   }
 

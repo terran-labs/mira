@@ -5,7 +5,11 @@ export function recipeIdForLook(look: unknown): RecipeId | null {
   return typeof look === 'number' && Number.isInteger(look) ? RECIPE_IDS[look] ?? null : null
 }
 export function cleanRecipeId(id: unknown): RecipeId | null {
-  return RECIPE_IDS.includes(id as RecipeId) ? id as RecipeId : null
+  if (typeof id !== 'string') return null
+  if (RECIPE_IDS.includes(id as RecipeId)) return id as RecipeId
+  // Kalraith merges Volfana (volcanic) and Karaith (obsidian) onto the unified volcanic world (#690).
+  if (id.toLowerCase() === 'kalraith') return 'volcanic'
+  return null
 }
 /**
  * What players call each biome (`terrain.look`), by its stored number. The one list for
