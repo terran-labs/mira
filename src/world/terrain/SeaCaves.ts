@@ -22,8 +22,9 @@ import {
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { registerPrePassSkip, skipInNormalsPrePass } from '../../core/prePassSkip'
 import { defineParam } from '../../../shared/params'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
@@ -1315,6 +1316,7 @@ export class SeaCaves implements System {
   private lastSyncZ = NaN
   private moverTick = 0
   private landmarkCache: { x: number; z: number; kind: 'cavern'; color: string }[] = []
+  private readonly unregisterPrePassSkip: () => void
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -1326,6 +1328,7 @@ export class SeaCaves implements System {
     this.group.name = 'sea-caves'
     freezeMatrix(this.group)
     scene.add(this.group)
+    this.unregisterPrePassSkip = registerPrePassSkip(scene, this.group)
     this.rebuild()
   }
 
@@ -1362,11 +1365,14 @@ export class SeaCaves implements System {
       const e = this.entries[i]
       if (e.root) {
         this.group.remove(e.root)
+        e.rockMesh?.geometry.dispose()
+        e.coralMesh?.geometry.dispose()
+        e.crystalMesh?.geometry.dispose()
         retire(e.root)
         e.root = e.rockMesh = e.coralMesh = e.crystalMesh = null
       }
       if (e.collider) {
-        this.world.removeCollider(e.collider, false)
+        if (e.collider.isValid()) this.world.removeCollider(e.collider, false)
         e.collider = null
       }
       e.colVertices = e.colIndices = null
@@ -1427,21 +1433,23 @@ export class SeaCaves implements System {
     root.name = `sea-cave-${entry.site.seed}`
     root.position.set(entry.tileX, 0, entry.tileZ)
 
+    const receiveShadow = resolvedQualityProfile() !== 'mobile'
+
     const rockMesh = new THREE.Mesh(built.rockGeo, this.materials.rock)
     rockMesh.name = 'sea-cave-rock'
-    rockMesh.receiveShadow = true
+    rockMesh.receiveShadow = receiveShadow
     rockMesh.castShadow = false
     rockMesh.frustumCulled = false
 
     const coralMesh = new THREE.Mesh(built.coralGeo, this.materials.coral)
     coralMesh.name = 'sea-cave-coral'
-    coralMesh.receiveShadow = true
+    coralMesh.receiveShadow = receiveShadow
     coralMesh.castShadow = false
     coralMesh.frustumCulled = false
 
     const crystalMesh = new THREE.Mesh(built.crystalGeo, this.materials.crystal)
     crystalMesh.name = 'sea-cave-crystal'
-    crystalMesh.receiveShadow = true
+    crystalMesh.receiveShadow = receiveShadow
     crystalMesh.castShadow = false
     crystalMesh.frustumCulled = false
 
@@ -1481,7 +1489,7 @@ export class SeaCaves implements System {
 
   private deactivateCollider(entry: SeaCaveEntry): void {
     if (!entry.collider) return
-    this.world.removeCollider(entry.collider, false)
+    if (entry.collider.isValid()) this.world.removeCollider(entry.collider, false)
     entry.collider = null
     entry.colX = NaN
     entry.colZ = NaN
@@ -1588,12 +1596,14 @@ export class SeaCaves implements System {
         e.tileX = wx
         e.tileZ = wz
         root.position.set(wx, 0, wz)
+        root.updateMatrix()
         root.updateMatrixWorld(true)
       }
     }
   }
 
   dispose(): void {
+    this.unregisterPrePassSkip()
     this.clear()
     this.materials.dispose()
     this.scene.remove(this.group)

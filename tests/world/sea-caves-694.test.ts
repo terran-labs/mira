@@ -219,6 +219,26 @@ describe('Underwater coral and crystal sea caves (#694)', () => {
       caves.update(1 / 60)
       expect(caves.builtMeshCount).toBeGreaterThanOrEqual(1)
 
+      // Wrapping the camera across a toroidal tile seam must refresh frozen root + child world matrices.
+      const caveRoot = scene.getObjectByName(`sea-cave-${s0.seed}`)
+      expect(caveRoot, 'materialized sea-cave root in scene').toBeTruthy()
+      expect(caveRoot!.matrixWorld.elements[12]).toBeCloseTo(s0.x, 3)
+      expect(caveRoot!.matrixWorld.elements[14]).toBeCloseTo(s0.z, 3)
+
+      const wrappedX = s0.x + data.size
+      const wrappedZ = s0.z - data.size
+      cam.position.set(wrappedX, s0.y + 5, wrappedZ)
+      caves.update(1 / 60)
+      expect(caveRoot!.matrixWorld.elements[12]).toBeCloseTo(wrappedX, 3)
+      expect(caveRoot!.matrixWorld.elements[14]).toBeCloseTo(wrappedZ, 3)
+      for (const child of caveRoot!.children) {
+        expect(child.matrixWorld.elements[12]).toBeCloseTo(wrappedX, 3)
+        expect(child.matrixWorld.elements[14]).toBeCloseTo(wrappedZ, 3)
+      }
+
+      // Return to base tile and verify lazy collider activation + distant pruning.
+      cam.position.set(s0.x, s0.y + 5, s0.z)
+      caves.update(1 / 60)
       caves.syncColliders(s0.x, s0.z)
       expect(caves.activeColliderCount).toBeGreaterThanOrEqual(1)
 
