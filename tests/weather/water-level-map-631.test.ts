@@ -4,8 +4,14 @@
  */
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
+import { params } from '../../shared/params'
+import { postFroxelFog, postFroxelSlices } from '../../src/fx/post/params'
 import { curveOffsetAt } from '../../src/world/curve'
-import { WATER_LEVEL_DRY, WATER_LEVEL_SEA, flatFromDrawnCpu, inlandAirStopCpu, waterLevelTexel } from '../../src/world/weather/waterLevelMap'
+import { waterLevelMapWanted } from '../../src/world/terrain/ProceduralTerrain'
+import {
+  WATER_LEVEL_CHECK_CELLS, WATER_LEVEL_DRY, WATER_LEVEL_SEA, clearWaterLevelMap,
+  flatFromDrawnCpu, inlandAirStopCpu, waterLevelMapData, waterLevelTexel,
+} from '../../src/world/weather/waterLevelMap'
 import { seaShieldDistance } from '../../src/world/water/seaShield'
 
 const norm = (x: number, y: number, z: number) => { const l = Math.hypot(x, y, z); return { x: x / l, y: y / l, z: z / l } }
@@ -81,5 +87,34 @@ describe('building the inland level map without a long frame (#631)', () => {
     while (!boxed.next().done) { /* slices */ }
     expect(Array.from(waterLevelMapData())).toEqual(all)
     expect(all.some((v) => THREE.DataUtils.fromHalfFloat(v) === 20)).toBe(true)
+  })
+
+  it('checks elapsed time every 64 cells and defers map builds while froxel fog is inactive (#151)', () => {
+    expect(WATER_LEVEL_CHECK_CELLS).toBe(64)
+    const prevSlices = postFroxelSlices.value
+    const prevFog = postFroxelFog.value
+    try {
+      clearWaterLevelMap()
+      expect(waterLevelMapData()).toHaveLength(1)
+
+      // Minimal..High (froxelSlices === 0) skip the 262K-cell map completely.
+      params.set(postFroxelSlices.def.id, 0)
+      params.set(postFroxelFog.def.id, 1)
+      expect(waterLevelMapWanted(false)).toBe(false)
+      expect(waterLevelMapWanted(true)).toBe(false)
+
+      // Disabling post.froxelFog also skips the map even with slices > 0.
+      params.set(postFroxelSlices.def.id, 64)
+      params.set(postFroxelFog.def.id, 0)
+      expect(waterLevelMapWanted(false)).toBe(false)
+
+      // Cinematic/Ultra (froxelSlices > 0 && froxelFog > 0) wants the map on wet worlds only.
+      params.set(postFroxelFog.def.id, 1)
+      expect(waterLevelMapWanted(false)).toBe(true)
+      expect(waterLevelMapWanted(true)).toBe(false)
+    } finally {
+      params.set(postFroxelSlices.def.id, prevSlices)
+      params.set(postFroxelFog.def.id, prevFog)
+    }
   })
 })

@@ -98,6 +98,13 @@ export function configureWorldWater(size: number, seed: number): void {
   configureLiquidWaves(size)
 }
 
+/** Whether the 262K-cell inland waterLevelMap (#631) is read by active froxel fog on a wet world. */
+export function waterLevelMapWanted(flowsAreLava: boolean): boolean {
+  if (flowsAreLava) return false
+  return Number(params.get('post.froxelSlices')?.value ?? 0) > 0
+    && Number(params.get('post.froxelFog')?.value ?? 1) > 0
+}
+
 export class ProceduralTerrain implements Terrain {
   /** Side of the current tile in metres. Changes with the planet size setting. */
   get size(): number {
@@ -130,6 +137,7 @@ export class ProceduralTerrain implements Terrain {
 
   private detail = 1
   private disposed = false
+  private waterLevelMapVersion = -1
 
   private makeMeshes(): TerrainMeshes {
     if (!terrainClipmap.value) return createTerrainMeshes(this.data, this.look.material)
@@ -326,13 +334,10 @@ export class ProceduralTerrain implements Terrain {
     ), 'Lava and sea')
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
     // The boot world is built in one synchronous pass with no yields; build its inland water level map
-    // (weather/waterLevelMap.ts, #631) in slices from the first frames, under the entry cover. Later
-    // worlds build it inside the staged rebuild (rebuildSteps).
-    if (!this.volcanics.flowsAreLava) {
-      const bootVersion = this.version
-      void runSliced(buildWaterLevelMapSteps(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z),
-        (x, z) => this.sampler.heightAt(x, z), this.inlandBounds(), undefined, undefined, () => this.version === bootVersion), 5).catch(error => { console.warn('Water level map failed', error) })
-    }
+    // (weather/waterLevelMap.ts, #631) in slices from the first frames ONLY when froxel fog is active.
+    // On Minimal..High (froxelSlices === 0), skip the 262K-cell build completely until promoted (#151).
+    if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
+    else clearWaterLevelMap()
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
     this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true), 'Landmark')
     this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera), 'Space bases')
@@ -376,8 +381,17 @@ export class ProceduralTerrain implements Terrain {
         else apply()
         return
       }
+      if (id === 'post.froxelSlices' || id === 'post.froxelFog') {
+        this.ensureWaterLevelMap()
+        return
+      }
       // The sea kind only recolours: no regeneration.
-      if (id === worldSeaKind.def.id) this.lightLake()
+      if (id === worldSeaKind.def.id) {
+        this.lightLake()
+        this.waterLevelMapVersion = -1
+        if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
+        else clearWaterLevelMap()
+      }
       if (!TERRAIN_PARAM_IDS.has(id)) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
       // A preset or a late-join snapshot sets several values at once: regenerate once.
@@ -827,17 +841,27 @@ export class ProceduralTerrain implements Terrain {
     if (superseded()) return
     mark = performance.now()
     // Where the air ends over inland water (weather/waterLevelMap.ts, #631): from the liquid bodies
-    // just built, inside the covered rebuild. Lava worlds have no water to stop at.
+    // just built, inside the covered rebuild. Skipped on lava worlds and whenever froxel fog is off (#151).
+    this.waterLevelMapVersion = -1
+    const needWaterMap = this.needsWaterLevelMap()
     const levelStart = longFrames.start()
     try {
-      if (this.volcanics.flowsAreLava) clearWaterLevelMap()
+      if (!needWaterMap) clearWaterLevelMap()
     } finally {
       longFrames.end('terrain.rebuild.waterLevel', levelStart)
     }
-    if (!this.volcanics.flowsAreLava) {
+    if (needWaterMap) {
+      const ver = this.version
+      this.waterLevelMapVersion = ver
       // Row bands between the rebuild's own yields: no slice carries the whole map.
       for (const _ of buildWaterLevelMapSteps(this.data.size, seaLevel(), (x, z) => this.liquidLevelAt(x, z),
-        (x, z) => this.sampler.heightAt(x, z), this.inlandBounds())) { yield; if (superseded()) return }
+        (x, z) => this.sampler.heightAt(x, z), this.inlandBounds(), undefined, undefined, () => !this.disposed && this.version === ver)) {
+        yield
+        if (superseded()) {
+          if (this.waterLevelMapVersion === ver) this.waterLevelMapVersion = -1
+          return
+        }
+      }
     }
     stage('waterLevel')
     yield
@@ -1564,6 +1588,27 @@ export class ProceduralTerrain implements Terrain {
     // core/quality.ts), and writing them again here would undo a player's own fine-tuning
     // on every automatic level change.
     if ((quality as { quality?: number }).quality === undefined) this.cover.setLevel(quality.level)
+    this.ensureWaterLevelMap()
+  }
+
+  private needsWaterLevelMap(): boolean {
+    return waterLevelMapWanted(this.volcanics.flowsAreLava)
+  }
+
+  private ensureWaterLevelMap(): void {
+    if (this.disposed || this.waterLevelMapVersion === this.version || !this.needsWaterLevelMap()) return
+    const ver = this.version
+    this.waterLevelMapVersion = ver
+    void runSliced(buildWaterLevelMapSteps(
+      this.data.size,
+      seaLevel(),
+      (x, z) => this.liquidLevelAt(x, z),
+      (x, z) => this.sampler.heightAt(x, z),
+      this.inlandBounds(),
+      undefined,
+      undefined,
+      () => !this.disposed && this.version === ver,
+    ), 5).catch(error => { console.warn('Water level map failed', error) })
   }
 
   /** Terrain triangles in view at the current levels of detail, versus at full detail. */
