@@ -2180,8 +2180,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let curMarsSignal: GroundNode = vec4(0, 0, 0, 0)
 
   /**
-   * Kalraith regional obsidian province mask (`look === 0`, #690): exact periodic TSL mirror of
-   * `kalraithObsidianZone(at.x, at.z, worldSize)`. Terrain hoists this to `vKalraithObs` (Wave 37C),
+   * Kalraith coalesced obsidian lava-flow vein mask (`look === 0`, #690): exact periodic TSL mirror
+   * of `kalraithObsidianZone(at.x, at.z, worldSize)`. Terrain hoists this to `vKalraithObs` (Wave 37C),
    * while `groundColourPair` evaluates it in fragment space from existing `at` so `cave-rock` adds
    * zero inter-stage `@location` varyings (WebGPU `maxInterStageShaderVariables = 16`).
    */
@@ -2189,13 +2189,22 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const k = uInvWorldSize.mul(Math.PI * 2)
     const u = at.x.mul(k).toVar()
     const v = at.z.mul(k).toVar()
-    const wu = u.add(sin(u.add(v).add(0.7)).mul(0.55)).add(cos(v.mul(2).sub(0.9)).mul(0.3)).toVar()
-    const wv = v.add(cos(u.sub(v).add(1.3)).mul(0.55)).add(sin(u.mul(2).add(0.4)).mul(0.3)).toVar()
-    const raw = float(0.5)
-      .add(sin(wu.add(0.4)).mul(cos(wv.sub(0.3))).mul(0.27))
-      .add(cos(wu.mul(2).sub(wv).add(1.1)).mul(0.17))
-      .add(sin(wu.add(wv.mul(2)).sub(0.6)).mul(0.12))
-    return smoothstep(0.47, 0.67, raw)
+    const u1 = u.add(sin(v.add(0.6)).mul(0.64)).add(cos(u.mul(2).sub(v).sub(0.5)).mul(0.36)).toVar()
+    const v1 = v.add(cos(u.sub(0.9)).mul(0.64)).add(sin(u.add(v.mul(2)).add(0.7)).mul(0.36)).toVar()
+    const wu = u1.add(sin(v1.mul(2).add(u1).add(0.4)).mul(0.32)).add(cos(u1.mul(3).sub(v1.mul(2)).sub(1.2)).mul(0.14)).toVar()
+    const wv = v1.add(cos(u1.mul(2).sub(v1).sub(0.9)).mul(0.32)).add(sin(u1.mul(2).add(v1.mul(3)).add(0.6)).mul(0.14)).toVar()
+    const rA = float(1).sub(sin(wu.add(wv.mul(2)).add(0.15)).abs())
+    const rB = float(1).sub(sin(wu.mul(2).sub(wv).sub(0.65)).abs())
+    const vA = rA.mul(float(0.84).add(sin(wu.mul(2).sub(wv).add(0.4)).mul(0.16))).toVar()
+    const vB = rB.mul(float(0.84).add(cos(wu.add(wv.mul(2)).sub(0.7)).mul(0.16))).toVar()
+    const trunk = max(vA, vB).toVar()
+    const junction = vA.mul(vB)
+    const rC = float(1).sub(sin(wu.mul(3).add(wv.mul(2)).add(0.85).add(sin(wu.mul(2).sub(wv.mul(3))).mul(0.52))).abs())
+    const corridor = smoothstep(0.26, 0.72, trunk)
+    const trib = smoothstep(0.68, 0.94, rC).mul(float(0.28).add(corridor.mul(0.72)))
+    const splay = sin(wu.mul(5).sub(wv.mul(4)).sub(0.3)).mul(0.55).add(cos(wu.mul(4).add(wv.mul(6)).add(1.1)).mul(0.45))
+    const raw = max(trunk, trib.mul(0.90)).add(junction.mul(0.25)).add(splay.mul(smoothstep(0.32, 0.86, trunk)).mul(0.085))
+    return smoothstep(0.57, 0.75, raw)
   })()
   const makeKalraithObsidian = () => evalKalraithObsidian(p).toVarying('vKalraithObs')
   /** Runtime gate (0 off, 1 Kalraith) so cave-rock-lava shares one pipeline across Volcanic & Obsidian (#690). */
@@ -2487,24 +2496,32 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       if (withKalraith) {
-        // Kalraith dual-geology (#690): regional glassy black obsidian fields beside Volfana's Martian rust soil,
-        // with roads smoothly shifting from compacted dark volcanic earth into crushed dark obsidian gravel.
+        // Kalraith dual-geology (#690): coalesced black obsidian lava-flow veins interwoven through
+        // Volfana's Martian rust soil, with crisp cooled-lava tongues at vein edges and dark
+        // crushed-obsidian slate roads where routes cross veins.
         const obs = curKalraithObs.toVar()
         If(obs.greaterThan(0.005), () => {
+          const edgeMask = obs.mul(float(1).sub(obs)).mul(4)
+          const marginTongue = mid.mul(0.15).add(fine.mul(0.08)).mul(edgeMask)
+          const obsCrisp = smoothstep(0.08, 0.86, obs.add(marginTongue)).toVar()
+          const scorchedRim = obsCrisp.mul(float(1).sub(obsCrisp)).mul(4)
           const shadeT = smoothstep(-0.85, 0.85, big.mul(0.6).add(mid.mul(0.4)).add(fine.mul(0.2))).toVar()
-          const obsGround = mix(color(KALRAITH_OBSIDIAN_COLORS.groundDark), color(KALRAITH_OBSIDIAN_COLORS.groundLight), shadeT)
+          const veinCore = smoothstep(0.55, 0.96, obsCrisp)
+          const obsApron = mix(color(KALRAITH_OBSIDIAN_COLORS.groundDark), color(KALRAITH_OBSIDIAN_COLORS.groundLight), shadeT)
+          const obsGround = mix(obsApron, color(KALRAITH_OBSIDIAN_COLORS.rockDark), veinCore.mul(0.42))
           const obsCliffRaw = mix(color(KALRAITH_OBSIDIAN_COLORS.rockDark), color(KALRAITH_OBSIDIAN_COLORS.rockLight), shadeT)
           // Deepen sheared vertical obsidian cleavage faces and pick out crisp fracture bands (#690).
           const facetWave = sin(p.y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)
-          const facetBand = smoothstep(0.62, 0.92, facetWave).mul(cliff)
-          const obsCliffDeep = mix(obsCliffRaw, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), cliff.mul(0.32))
-          const obsCliff = mix(obsCliffDeep, color(KALRAITH_OBSIDIAN_COLORS.facetEdge), facetBand.mul(0.45))
+          const facetBand = smoothstep(0.58, 0.90, facetWave).mul(cliff)
+          const obsCliffDeep = mix(obsCliffRaw, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), cliff.mul(0.38))
+          const obsCliff = mix(obsCliffDeep, color(KALRAITH_OBSIDIAN_COLORS.facetEdge), facetBand.mul(0.50))
           const obsTerrain = mix(obsGround, obsCliff, max(cliff, base.rockAmount.mul(0.75)))
           const obsRoadRaw = mix(color(KALRAITH_OBSIDIAN_COLORS.roadDark), color(KALRAITH_OBSIDIAN_COLORS.roadLight), shadeT).toVar()
           const obsRoad = mix(obsRoadRaw, obsRoadRaw.mul(0.78), rut.mul(0.75).mul(nearRoadFade))
           const obsRoadBlend = smoothstep(0.06, 0.9, paved.add(fine.mul(0.1)).clamp(0, 1))
           const obsCol = mix(obsTerrain, obsRoad, obsRoadBlend.mul(0.92))
-          out.assign(mix(out, obsCol, obs.mul(0.94)))
+          const soilScorched = mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32).mul(float(1).sub(paved)))
+          out.assign(mix(soilScorched, obsCol, obsCrisp.mul(0.95)))
         })
       }
       if (withBadlands) {
@@ -2653,12 +2670,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const kalraithVein = Fn(() => {
         const out = float(0).toVar()
         const obs = curKalraithObs.toVar()
-        If(obs.greaterThan(0.25), () => {
+        If(obs.greaterThan(0.42), () => {
           const seamOff = big.add(mid.mul(0.12)).abs().toVar()
           const maskVal = terrainMidSlow.y.toVar()
           If(seamOff.lessThan(0.015).and(maskVal.greaterThan(-0.2)), () => {
             const maskH = hermite(maskVal, -0.2, 1 / 0.55)
-            const obsFade = smoothstep(0.25, 0.7, obs)
+            const obsFade = smoothstep(0.42, 0.84, obs)
             out.assign(invHermite(seamOff, 0, 1 / 0.015).mul(maskH).mul(obsFade).mul(float(1).sub(curRoadPad.paved)))
           })
         })

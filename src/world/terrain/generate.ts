@@ -38,7 +38,7 @@ import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
-import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianZone, obsidianCleavageProfile, type BadlandsProvinces } from './regionalGeology'
+import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
 
@@ -707,6 +707,7 @@ function terrace(v: number, steps: number, steepness: number): number {
 /** Volcanic influence of the last `shapeHeight` call. */
 export let shapeVolcanic = 0
 const BADLANDS_SCRATCH: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
+const KALRAITH_GEO_SCRATCH: KalraithObsidianGeology = { zone: 0, spine: 0, junction: 0, benchEdge: 0 }
 
 /** The analytic height field. Exported so tests and tools can sample between grid points. */
 export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: number): number {
@@ -743,10 +744,11 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
   const wx = x + field(F.warpX)
   const wz = z + field(F.warpZ)
 
-  // Regional geological provinces (#690): Kalraith blends obsidian glass fields with Martian
-  // Volfana soil; Badlands blends painted mesas, alkali salt flats, basalt caprock, and hoodoos.
+  // Regional geological provinces (#690): Kalraith weaves coalesced obsidian lava-flow veins
+  // through Martian Volfana soil; Badlands blends painted mesas, alkali salt flats, basalt caprock, and hoodoos.
   const worldSize = L.half * 2
-  const kalraithObs = s.look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, worldSize) : 0
+  const kalraithGeo = s.look === LOOK_KALRAITH ? kalraithObsidianGeology(x, z, worldSize, KALRAITH_GEO_SCRATCH) : null
+  const kalraithObs = kalraithGeo ? kalraithGeo.zone : 0
   const isBadlands = s.look === LOOK_BADLANDS
   const badlands = isBadlands ? badlandsProvinces(x, z, worldSize, BADLANDS_SCRATCH) : null
 
@@ -832,6 +834,36 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
       const m = field(F.mask) + 0.35 * pperlin(x * kCragMask, z * kCragMask, S.cragMask + 9, cCragMask, cCragMask)
       const edge0 = 0.52 - s.cragDensity * 1.15
       const mask = smoothstep(edge0, edge0 + 0.11, m) * band * clear
+      if (kalraithGeo && kalraithObs > 0.02) {
+        // Coupled 3D obsidian vein landforms (#690): strictly outside wide open driving basins
+        // (m < edge0 - 0.015 stays smooth for 30 m/s turns), radiating along obsidian veins into
+        // stepped cooled lava-flow benches, channel levees, and sheared obsidian fissure dikes.
+        const foothill = smoothstep(edge0 - 0.015, edge0 + 0.08, m) * band * clear
+        if (foothill > 0.001) {
+          const flowStep = smoothstep(0.12, 0.62, kalraithObs)
+          const benchHeight = (4.2 + 3.2 * kalraithGeo.junction) * flowStep
+          const leveeLip = 1.05 * kalraithGeo.benchEdge * (0.45 + 0.55 * fine)
+          h += (benchHeight + leveeLip) * foothill
+          const benchVol = smoothstep(0.05, 0.35, foothill) * (0.28 * flowStep + 0.38 * kalraithGeo.benchEdge)
+          if (benchVol > volcanic) volcanic = benchVol
+          const spineForce = kalraithGeo.spine > kalraithGeo.junction * 0.85
+            ? kalraithGeo.spine
+            : kalraithGeo.junction * 0.85
+          if (spineForce > 0.22) {
+            const dikeA = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 19, 2, cSpireRidge, cSpireRidge)
+            const dikeB = pridged(wx * kObsCleavage, wz * kObsCleavage, S.ridge + 31, 2, cObsCleavage, cObsCleavage)
+            const dikeRib = dikeA > dikeB ? dikeA : dikeB
+            const dikeShard = terrace(cellular(wx + 29, wz - 17, cObsShard, S.spire + 53), 3, 0.88)
+            const core = smoothstep(0.22, 0.90, spineForce)
+            const dikeBench = obsidianCleavageProfile(core * (0.35 + 0.65 * dikeRib))
+            const dikeBlade = dikeRib * dikeRib * dikeRib * (0.52 + 0.48 * dikeShard)
+            const dikeAmp = (24 + 24 * kalraithGeo.junction) * foothill
+            h += dikeAmp * (0.32 * dikeBench + 0.68 * dikeBlade)
+            const dikeVol = smoothstep(0.18, 0.56, core) * 0.82 * foothill
+            if (dikeVol > volcanic) volcanic = dikeVol
+          }
+        }
+      }
       if (mask > 0) {
         let relief = massifField(wx, wz, S.crag)
         if (s.kind === KIND_ALPINE) {
@@ -884,7 +916,7 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
             const prism = terrace(shardCell, 3, 0.88)
             const shardWeight = smoothstep(0.24, 0.72, body)
             const baseRidge = 12 * kalraithObs * glassA * glassA * mask
-            const sculpted = (14 * rib * rib * rib + 12 * prism * shardWeight) * kalraithObs * mask
+            const sculpted = (22 * rib * rib * rib + 16 * prism * shardWeight) * kalraithObs * mask
             h += baseRidge + (sculpted - baseRidge) * smoothstep(0.28, 0.72, mask)
           } else {
             h += 12 * kalraithObs * glassA * glassA * mask
@@ -920,7 +952,7 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
           sp = soilSp * (0.7 + 0.6 * spRidge)
         }
         const spireScale = kalraithObs > 0
-          ? 0.72 + 0.85 * kalraithObs + 0.12 * spObs
+          ? 0.72 + 0.97 * spObs
           : s.look === LOOK_KALRAITH
             ? 0.72
             : badlands
