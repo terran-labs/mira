@@ -2177,11 +2177,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   /**
    * Kalraith regional obsidian province mask (`look === 0`, #690): exact periodic TSL mirror of
-   * `kalraithObsidianZone(at.x, at.z, worldSize)`. Hoisted to a vertex varying because its
-   * 300-1000 m harmonic wavelength is slower than `terrainSlow`/`terrainMidSlow`, moving 8 sin/cos
-   * ops out of every Volcanic fragment.
+   * `kalraithObsidianZone(at.x, at.z, worldSize)`. Terrain hoists this to `vKalraithObs` (Wave 37C),
+   * while `groundColourPair` evaluates it in fragment space from existing `at` so `cave-rock` adds
+   * zero inter-stage `@location` varyings (WebGPU `maxInterStageShaderVariables = 16`).
    */
-  const evalKalraithObsidian = (at: GroundNode, varyingName: string) => Fn(() => {
+  const evalKalraithObsidian = (at: GroundNode) => Fn(() => {
     const k = uInvWorldSize.mul(Math.PI * 2)
     const u = at.x.mul(k).toVar()
     const v = at.z.mul(k).toVar()
@@ -2192,8 +2192,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       .add(cos(wu.mul(2).sub(wv).add(1.1)).mul(0.17))
       .add(sin(wu.add(wv.mul(2)).sub(0.6)).mul(0.12))
     return smoothstep(0.47, 0.67, raw)
-  })().toVarying(varyingName)
-  const makeKalraithObsidian = () => evalKalraithObsidian(p, 'vKalraithObs')
+  })()
+  const makeKalraithObsidian = () => evalKalraithObsidian(p).toVarying('vKalraithObs')
   /** Runtime gate (0 off, 1 Kalraith) so cave-rock-lava shares one pipeline across Volcanic & Obsidian (#690). */
   const uKalraithObs = uniform(0)
   let curKalraithObs: GroundNode = float(0)
@@ -3284,9 +3284,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const huge = slow.x
       const big = mx_noise_float(at.mul(0.012)).toVarying()
       const mid = mx_noise_float(at.mul(0.09)).toVar()
-      // Hoist Kalraith obsidian mask to vertex varying on lava worlds only (0 cost on non-lava worlds;
-      // gated at runtime by uKalraithObs so cave-rock-lava adds zero new pipelines, #690/#662).
-      const kalraithObs = biomeLava ? evalKalraithObsidian(at, 'vCaveKalraithObs').mul(uKalraithObs) : null
+      // Evaluate Kalraith obsidian mask in fragment space from existing interpolated `at` on lava
+      // worlds only (0 extra @location vertex varyings so cave-rock stays <= 16 inter-stage outputs;
+      // gated at runtime by uKalraithObs so cave-rock-lava adds zero new pipelines and skips on Obsidian).
+      const kalraithObs = biomeLava
+        ? Fn(() => {
+          const o = float(0).toVar()
+          If(uKalraithObs.greaterThan(0.5), () => {
+            o.assign(evalKalraithObsidian(at))
+          })
+          return o
+        })().toVar()
+        : null
       const slope = float(1).sub(normalY).toVar()
       const grit = float(0).toVar()
       const snow = biomeSnow ? float(0).toVar() : null
