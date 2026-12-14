@@ -528,3 +528,71 @@ export function rollAssist(state: RollAssistState, input: RollAssistInput, dt: n
   const room = Math.max(0, 1 - rate / Math.max(1e-3, tune.maxRate))
   return tune.strength * c * pulse * fade * into * rev * room
 }
+
+export interface PitchRockTune {
+  /** Angular acceleration toward level at full charge, rad/s^2 (0 off). */
+  strength: number
+  /** Seconds of revving while steeply propped before reaching full charge. */
+  chargeTime: number
+  /** Seconds a charge takes to drain once the driver lets go or clears the prop. */
+  drainTime: number
+  /** Rocking pulse frequency (Hz) and modulation depth (0 steady, 1 to nothing between pushes). */
+  pulseHz: number
+  pulseDepth: number
+  /** Magnitude of sin(pitch) above which full assist acts (`fadeFrom`) down to `fadeTo` where it fades out. */
+  fadeFrom: number
+  fadeTo: number
+  /** Pitch rate toward level past which the assist stops pushing, rad/s. */
+  maxRate: number
+}
+export const DEFAULT_PITCH_ROCK: Readonly<PitchRockTune> = {
+  strength: 0,
+  chargeTime: 0.75,
+  drainTime: 0.4,
+  pulseHz: 1.8,
+  pulseDepth: 0.35,
+  fadeFrom: 0.50,
+  fadeTo: 0.25,
+  maxRate: 1.6,
+}
+
+export interface PitchRockInput {
+  /** True while propped steeply on tail/nose on dry ground with that end's axle off the ground. */
+  engaged: boolean
+  /** Driver throttle, -1 to 1. */
+  throttle: number
+  /** Magnitude of body nose world-Y (|sin(pitch)|, 0 level to 1 vertical). */
+  pitchSin: number
+  /** Angular velocity already pitching toward level, rad/s (positive toward level). */
+  rate: number
+}
+
+/**
+ * Pitch rock-back counterpart to `rollAssist` (#642): when a truck sits propped steeply on its rear
+ * tail or front nose past its departure angle with that axle hanging in the air, revving throttle
+ * builds a pulsing rock-back charge that pitches the chassis back onto all wheels. Strictly driven
+ * by player throttle (drains immediately on release), never active in liquids or midair, and fades
+ * out past the departure angle so gravity and tyres finish the recovery naturally.
+ * Returns the angular acceleration toward level, rad/s^2, never negative. Updates `state`.
+ */
+export function pitchRockAssist(state: RollAssistState, input: PitchRockInput, dt: number, tune: PitchRockTune = DEFAULT_PITCH_ROCK): number {
+  if (!(dt > 0)) return 0
+  const rev = Math.max(0, Math.min(1, Math.abs(Number.isFinite(input.throttle) ? input.throttle : 0)))
+  const pitchSin = Number.isFinite(input.pitchSin) ? Math.max(0, Math.min(1, input.pitchSin)) : 0
+  const asking = input.engaged && rev > 0 && pitchSin > tune.fadeTo
+  if (asking) {
+    state.charge = Math.min(1, state.charge + dt / Math.max(1e-3, tune.chargeTime) * rev)
+    state.t += dt
+  } else {
+    state.charge = Math.max(0, state.charge - dt / Math.max(1e-3, tune.drainTime))
+    if (state.charge === 0) state.t = 0
+  }
+  if (!(tune.strength > 0) || state.charge <= 0 || !asking) return 0
+  const c = state.charge * state.charge * (3 - 2 * state.charge)
+  const pulse = 1 - tune.pulseDepth * (0.5 - 0.5 * Math.cos(2 * Math.PI * tune.pulseHz * state.t))
+  const u = Math.max(0, Math.min(1, (pitchSin - tune.fadeTo) / Math.max(1e-3, tune.fadeFrom - tune.fadeTo)))
+  const fade = u * u * (3 - 2 * u)
+  const rate = Number.isFinite(input.rate) ? input.rate : 0
+  const room = Math.max(0, 1 - rate / Math.max(1e-3, tune.maxRate))
+  return tune.strength * c * pulse * fade * rev * room
+}

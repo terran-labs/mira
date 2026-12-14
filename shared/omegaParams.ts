@@ -77,3 +77,10 @@ export const omegaSealLookahead = omega('sealLookahead', 'Close windows before w
 export const omegaRollAssist = omega('rollAssist', 'Side roll assist, rad/s^2', 18, 0, 30, 0.5)
 /** Seconds of revving and digging in on its side before the roll assist is at full strength. */
 export const omegaRollAssistCharge = omega('rollAssistCharge', 'Side roll assist build-up, seconds', 1.2, 0.2, 4, 0.1)
+/**
+ * Propped steeply on its tail or nose past the departure angle with that axle off the ground (#642),
+ * revving throttle rocks the truck back onto its wheels (chassis pitchRockAssist), rad/s^2 (0 off).
+ */
+export const omegaPitchAssist = omega('pitchAssist', 'Steep pitch rock-back assist, rad/s^2', 16, 0, 30, 0.5)
+/** Seconds of revving while propped steeply on tail or nose before the pitch rock-back reaches full strength. */
+export const omegaPitchAssistCharge = omega('pitchAssistCharge', 'Steep pitch rock-back build-up, seconds', 0.75, 0.2, 3, 0.05)

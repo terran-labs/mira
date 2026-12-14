@@ -49,13 +49,14 @@ import {
   omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaFrontBrakeBias, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
   omegaHandbrakeStop, omegaPower, omegaRearSteer, omegaSpeed, omegaSteerAngle, omegaSteerFollow, omegaSuspensionLift,
   omegaTireScale, omegaTurnShare, omegaSteerFloor, omegaRearSteerFade, omegaFinCoeff, omegaAirGyro, omegaAirRoll, omegaAirSteerReach,
-  omegaGravityPreload, omegaSealLookahead, omegaRollAssist, omegaRollAssistCharge,
+  omegaGravityPreload, omegaSealLookahead, omegaRollAssist, omegaRollAssistCharge, omegaPitchAssist, omegaPitchAssistCharge,
 } from '../../../shared/omegaParams'
 import { DEFAULT_SUSPENSION, droopLoad, springRates, suspensionLoad, tyreProbe, effectiveBumpY, type SpringRates, type TyreSample } from '../chassis/WheelSuspension'
 import {
-  AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER, airborneGyro, brushForce,
-  createAirGyroState, frictionCircle, lateralPriorityBrake, motorForce, resetAirGyroState, rollAssist, shoulderCatch, stepAirGyroState,
-  type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type RollAssistInput, type RollAssistState, type RollAssistTune, type ShoulderContact, type ShoulderOut,
+  AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_PITCH_ROCK, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER,
+  airborneGyro, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, motorForce, pitchRockAssist, resetAirGyroState, rollAssist,
+  shoulderCatch, stepAirGyroState, type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type PitchRockInput, type PitchRockTune,
+  type RollAssistInput, type RollAssistState, type RollAssistTune, type ShoulderContact, type ShoulderOut,
 } from '../chassis/BrushDrivetrain'
 import { smoothWheelSteer, steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
 import { finStability, reliefArm, type FinOut, type FinState, type FinTune } from '../chassis/ChassisStability'
@@ -189,6 +190,8 @@ const GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelS
 const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
 const ROLL_IN: RollAssistInput = { biting: false, engaged: false, into: 0, throttle: 0, upY: 1, rate: 0 }
 const ROLL_TUNE: RollAssistTune = { ...DEFAULT_ROLL_ASSIST }
+const PITCH_IN: PitchRockInput = { engaged: false, throttle: 0, pitchSin: 0, rate: 0 }
+const PITCH_TUNE: PitchRockTune = { ...DEFAULT_PITCH_ROCK }
 /** On a side, not its roof: the body's right axis this far from level. */
 const ROLL_SIDE = 0.3
 const SHOULDER_IN: ShoulderContact = { depth: 0, vN: 0, throttle: 0, share: 0, g: 9.81, grip: 1 }
@@ -296,6 +299,9 @@ export class Omega extends Vehicle {
   /** The roll assist's charge, 0 to 1 (chassis rollAssist), for the engine note and tests. */
   rollCharge = 0
   private readonly rollState: RollAssistState = { charge: 0, t: 0 }
+  /** The pitch rock-back assist's charge, 0 to 1 (chassis pitchRockAssist, #642). */
+  pitchCharge = 0
+  private readonly pitchState: RollAssistState = { charge: 0, t: 0 }
   /** True while the truck is about to go under and is closing up ahead of it (omega.sealLookahead). */
   sealAhead = false
   private steerInput = 0
@@ -795,7 +801,7 @@ export class Omega extends Vehicle {
       : 0
     DOWN.set(-r01, -r11, -r21)
 
-    let grounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
+    let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
       const groundYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, STEER), -trackMaxYaw, trackMaxYaw)
@@ -876,6 +882,7 @@ export class Omega extends Vehicle {
       }
       const yaw = this.steer[i] = smoothWheelSteer(this.steer[i], groundYaw, dt)
       grounded++
+      if (wheel.front) frontGrounded++; else rearGrounded++
       this.drop[i] = clamp(dist - radius, 0, travel + droop)
       eff.grounded = true; eff.point.copy(POINT); eff.normal.copy(NORMAL); eff.width = build.width
 
@@ -1111,6 +1118,46 @@ export class Omega extends Vehicle {
       }
     }
     this.rollCharge = this.rollState.charge
+    // Pitch rock-back assist (#642): counterpart of rollAssist when propped steeply on the tail
+    // (rear axle off the ground) or nose (front axle off the ground) past the departure angle.
+    // Strictly driven by player throttle, never active in water/lava or midair, and fades out past
+    // the departure angle so gravity and the newly grounded tyres finish the recovery naturally.
+    const noseY = -r12
+    const pitchSin = Math.abs(noseY)
+    const proppedEnd = (noseY > PITCH_TUNE.fadeTo && rearGrounded === 0)
+      || (noseY < -PITCH_TUNE.fadeTo && frontGrounded === 0)
+      || (pitchSin > 0.64 && grounded <= 2)
+    let endResting = false
+    if (human && !inLiquid && grounded < n && proppedEnd && horizSpeed < 3.0 && Math.abs(vy) < 3.0) {
+      const endZ = noseY > 0 ? 2.5 + (this.build.is6x6 ? 1.05 : 0) : -2.5
+      const endY = -0.42
+      const ex = p.x + r01 * endY + r02 * endZ
+      const ey = p.y + r11 * endY + r12 * endZ
+      const ez = p.z + r21 * endY + r22 * endZ
+      endResting = ey - this.terrain.heightAt(ex, ez) <= 1.2
+        || this.rays.cast(this.game.world, ORIGIN.set(ex, ey + 0.5, ez), FWD.set(0, -1, 0), 1.7, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT) !== null
+    }
+    const pitchDir = noseY >= 0 ? -1 : 1
+    PITCH_IN.engaged = endResting
+    PITCH_IN.throttle = Math.abs(rawThrottle) > DEADZONE ? rawThrottle : 0
+    PITCH_IN.pitchSin = pitchSin
+    PITCH_IN.rate = (avx * r00 + avy * r10 + avz * r20) * pitchDir
+    PITCH_TUNE.strength = omegaPitchAssist.value; PITCH_TUNE.chargeTime = omegaPitchAssistCharge.value
+    const pitchAccel = pitchRockAssist(this.pitchState, PITCH_IN, dt, PITCH_TUNE)
+    if (pitchAccel > 0) {
+      const k = pitchAccel * this.inertia.x * pitchDir
+      tx += r00 * k; ty += r10 * k; tz += r20 * k
+      // Horizontal un-wedge reaction along the chassis length toward the resting end so static
+      // bumper friction breaks cleanly as the truck rocks back down onto all wheels.
+      const hLen = Math.hypot(r02, r22)
+      if (hLen > 1e-4) {
+        const awaySign = noseY >= 0 ? 1 : -1
+        const rockPush = m * G0 * 0.65 * Math.min(1, pitchAccel / Math.max(1e-3, PITCH_TUNE.strength))
+        fx += (r02 / hLen) * awaySign * rockPush
+        fz += (r22 / hLen) * awaySign * rockPush
+      }
+    }
+    this.pitchCharge = this.pitchState.charge
     // High-speed drift stability (issue 473, chassis finStability): tail-fin restoring force and a
     // yaw-rate damper, eased while the handbrake is held so slides initiate crisply and settle
     // straight back down when released. The fin's strength is on the registry (omega.finCoeff).
@@ -1133,7 +1180,7 @@ export class Omega extends Vehicle {
     // throttle lifts the nose, the brake drops it, steering spinning fronts rolls it a little.
     // Strict grounded === 0 ECU gate + smooth drivetrain spin-up envelope (AIR_GYRO_GRACE + AIR_GYRO_SPOOL)
     // resets immediately if even one wheel contacts ground, and never acts while lying in the dirt.
-    const gyroAirborne = grounded === 0 && !this.creep && !inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0
+    const gyroAirborne = grounded === 0 && !this.creep && !inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0 && this.pitchState.charge === 0
     const gyroThrottle = rawThrottle !== 0 ? rawThrottle : throttle
     const gyroCommand = brakes || Math.abs(gyroThrottle) > DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
@@ -1239,6 +1286,7 @@ export class Omega extends Vehicle {
     this.rimSpeed.fill(0)
     this.sealAhead = false
     this.rollState.charge = 0; this.rollState.t = 0; this.rollCharge = 0
+    this.pitchState.charge = 0; this.pitchState.t = 0; this.pitchCharge = 0
     this.windS.fill(0); this.windF.fill(0)
     this.steer.fill(0); this.lastSteer.fill(0)
     this.steerInput = this.crabInput = this.throttle = 0
