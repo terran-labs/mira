@@ -20,6 +20,7 @@ import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds } from './params'
 import { cloudVolumeStrata, type CloudSharedView } from './cloudStrata'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from './cloudOrbit'
+import { cloudCompositeHdr } from './sunGlare'
 import { fastPeriodicNoise3 } from '../../core/shaderF16'
 
 type N = any
@@ -134,7 +135,7 @@ export function sampleCompositeCloud(
 export function compositeClouds(surface: N, volume: N, depth: N, projInv: N, visibility: N = float(1)): N {
   return rtt(Fn(() => {
     const cloud = sampleCompositeCloud(volume, depth, projInv, visibility).toVar()
-    return vec4(surface.sample(uv()).rgb.mul(float(1).sub(cloud.a)).add(cloud.rgb), 1)
+    return vec4(cloudCompositeHdr(surface.sample(uv()).rgb, cloud), 1)
   })(), null, null, { depthBuffer: false })
 }
 
@@ -459,6 +460,9 @@ export function cloudVolume(
           })
           if (tFrac && tStep) tFrac.addAssign(tStep)
           point.addAssign(stepVec)
+        })
+        If(transmission.lessThan(0.025), () => {
+          transmission.mulAssign(smoothstep(0.009, 0.025, transmission))
         })
       })
       out.assign(vec4(radiance, float(1).sub(transmission)).mul(deckVisibility))

@@ -35,7 +35,7 @@ import type { DataTexture } from 'three/webgpu'
 type N = any // TSL node
 
 /** Share of direct sunlight the thickest cloud takes at full strength. The rest always arrives. */
-export const CLOUD_SHADOW_DARKEST = 0.62
+export const CLOUD_SHADOW_DARKEST = 0.68
 /**
  * Least sine of the sun's height the shadow is projected with. Below it the reach along the
  * ground stops growing (5.5 times the deck's height), so a low sun cannot throw a shadow from

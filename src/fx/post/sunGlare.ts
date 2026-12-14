@@ -14,19 +14,115 @@
  * thin high veil at a low sun the disc's glow went dark. The shafts keep their transmittance for
  * their beams; the probe now uses these thresholds on every path.
  */
-import { float, smoothstep } from 'three/tsl'
+import { Fn, If, clamp, exp, float, max, smoothstep } from 'three/tsl'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+/**
+ * Linear HDR radiance ceiling of ordinary sunlit sky, terrain, aurora, and stars.
+ * Only the direct solar disc (~60,800 linear in AlienSkyMesh.ts) and intense inner solar corona
+ * exceed this ceiling and require physical dense-cloud optical extinction (#699).
+ */
+export const CLOUD_SUN_HDR_CEIL = 1.1
+/** Cloud opacity up to which thin veils (cirrus/mid) keep linear transmittance so the sun shows softly. */
+export const CLOUD_SUN_THIN = 0.20
+/** Cumulus opacity at which direct solar-disc HDR excess is fully extinguished. */
+export const CLOUD_SUN_SOLID = 0.46
+/** Optical extinction exponent over dense clouds so 60,800-radiance sun discs fade smoothly to zero. */
+export const CLOUD_SUN_EXTINCTION = 15.0
 
 /** Openness of the sun's disc behind cloud of this opacity: 1 up to `thin`, 0 from `solid`, smooth between. */
 export function sunProbeCloudOpen(opacity: N, thin: number, solid: number): N {
   return float(1).sub(smoothstep(thin, solid, opacity))
 }
 
+const cloudSolarExcessTransFn = Fn(([opacity]: [N]) => {
+  const a = clamp(opacity, 0, 1).toVar()
+  const t = float(1).sub(a).toVar()
+  const trans = t.toVar()
+  If(a.greaterThan(CLOUD_SUN_THIN), () => {
+    const dense = smoothstep(CLOUD_SUN_THIN, CLOUD_SUN_SOLID, a).toVar()
+    trans.assign(t.mul(exp(dense.mul(-CLOUD_SUN_EXTINCTION))).mul(float(1).sub(dense)))
+  })
+  return trans
+}, { opacity: 'float', return: 'float' })
+
+/**
+ * Physical Beer-Lambert transmittance of direct solar-disc HDR radiance through cloud of `opacity`.
+ * Exact linear `(1 - opacity)` up to `CLOUD_SUN_THIN`, smoothly dropping to `0` by `CLOUD_SUN_SOLID`
+ * so `60,800` sun-disc pixels cannot punch through opaque cumulus cores (#699).
+ */
+export function cloudSolarExcessTrans(opacity: N): N {
+  return cloudSolarExcessTransFn(opacity)
+}
+
+const cloudCompositeHdrFn = Fn(([bg, cloud]: [N, N]) => {
+  const a = clamp(cloud.a, 0, 1).toVar()
+  const t = float(1).sub(a).toVar()
+  const scale = t.toVar()
+  const peak = max(bg.r, max(bg.g, bg.b)).toVar()
+  If(a.greaterThan(CLOUD_SUN_THIN).and(peak.greaterThan(CLOUD_SUN_HDR_CEIL)), () => {
+    const dense = smoothstep(CLOUD_SUN_THIN, CLOUD_SUN_SOLID, a).toVar()
+    const solarTrans = t.mul(exp(dense.mul(-CLOUD_SUN_EXTINCTION))).mul(float(1).sub(dense))
+    const baseShare = float(CLOUD_SUN_HDR_CEIL).div(peak)
+    scale.assign(baseShare.mul(t).add(float(1).sub(baseShare).mul(solarTrans)))
+  })
+  return bg.mul(scale).add(cloud.rgb)
+}, { bg: 'vec3', cloud: 'vec4', return: 'vec3' })
+
+/**
+ * Composite premultiplied volumetric `cloud` over HDR background `bg` with physical dense-cloud
+ * solar-disc extinction (#699). Clear sky (`cloud.a === 0`), thin veils (`<= CLOUD_SUN_THIN`), and
+ * ordinary sky/terrain/aurora/stars (`peak <= CLOUD_SUN_HDR_CEIL`) use exact linear `1 - cloud.a`.
+ */
+export function cloudCompositeHdr(bg: N, cloud: N): N {
+  return cloudCompositeHdrFn(bg, cloud)
+}
+
 const smooth = (e0: number, e1: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
   return t * t * (3 - 2 * t)
+}
+
+/** CPU mirror of cloudSolarExcessTrans. */
+export function cloudSolarExcessTransCpu(opacity: number): number {
+  const a = Number.isFinite(opacity) ? Math.min(1, Math.max(0, opacity)) : 0
+  const t = 1 - a
+  if (a <= CLOUD_SUN_THIN) return t
+  const dense = smooth(CLOUD_SUN_THIN, CLOUD_SUN_SOLID, a)
+  return t * Math.exp(-CLOUD_SUN_EXTINCTION * dense) * (1 - dense)
+}
+
+/** CPU mirror of the background multiplier inside cloudCompositeHdr. */
+export function cloudHdrBackgroundScaleCpu(r: number, g: number, b: number, opacity: number): number {
+  const a = Number.isFinite(opacity) ? Math.min(1, Math.max(0, opacity)) : 0
+  const t = 1 - a
+  const peak = Math.max(Number.isFinite(r) ? r : 0, Number.isFinite(g) ? g : 0, Number.isFinite(b) ? b : 0)
+  if (!(a > CLOUD_SUN_THIN) || !(peak > CLOUD_SUN_HDR_CEIL)) return t
+  const solarTrans = cloudSolarExcessTransCpu(a)
+  const baseShare = CLOUD_SUN_HDR_CEIL / peak
+  return baseShare * t + (1 - baseShare) * solarTrans
+}
+
+/** Smooth quadratic visibility weight for optical lens flare behind diffusing cloud edges (#699). */
+export function cloudFlareVisibilityCpu(seenSun: number): number {
+  const s = Number.isFinite(seenSun) ? Math.min(1, Math.max(0, seenSun)) : 0
+  return s * s
+}
+
+/**
+ * CPU mirror of the backlit thick-core scattering attenuation in cloudStrata.ts (#699).
+ * Returns extra multipliers on single forward/silver scatter and multiple-scattered direct light.
+ */
+export function cloudBacklitCoreOcclusionCpu(tau: number, cosSun: number): { single: number; multi: number } {
+  const t = Number.isFinite(tau) ? Math.max(0, tau) : 0
+  const bk = Number.isFinite(cosSun) ? smooth(0.45, 0.94, cosSun) : 0
+  if (!(bk > 0.001)) return { single: 1, multi: 1 }
+  const single = Math.exp(-t * bk * 2.6)
+  const coreOcc = smooth(0.25, 1.3, t) * bk
+  const multi = 1 - coreOcc * 0.78
+  return { single, multi }
 }
 
 /** CPU mirror of sunProbeCloudOpen. */

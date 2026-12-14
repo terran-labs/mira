@@ -172,17 +172,23 @@ fn cloudAtlasDetailF16(wisps : vec3<f32>, denseIn : f32, hbIn : f32, detailWeigh
 
 const cloudAtlasDirectF16 = wgslFn(`
 fn cloudAtlasDirectF16(
-  tauIn: f32, rhoIn: f32, lowerIn: f32, powderIn: f32,
+  tauIn: f32, rhoIn: f32, lowerIn: f32, powderIn: f32, backlitIn: f32,
   singleIn: vec3<f32>, oct1In: vec3<f32>, oct2In: vec3<f32>, floorIn: vec3<f32>, bleedIn: vec3<f32>
 ) -> vec4<f32> {
   let tau = f16(min(max(tauIn, 0.0), 64.0));
+  let bk = f16(clamp(backlitIn, 0.0, 1.0));
   var e0: f16 = 1.0h;
   var e1: f16 = 1.0h;
   var e2: f16 = 1.0h;
+  var e0Fwd: f16 = 1.0h;
   if (tau > 0.0001h) {
     e0 = exp(-tau);
     e1 = ${MS_ATTENUATION === 0.5 ? 'sqrt(e0)' : `exp(tau * f16(${-MS_ATTENUATION}))`};
     e2 = ${MS_ATTENUATION === 0.5 ? 'sqrt(e1)' : `exp(tau * f16(${-MS_ATTENUATION * MS_ATTENUATION}))`};
+    e0Fwd = e0;
+    if (bk > 0.001h) {
+      e0Fwd = e0 * exp(-tau * bk * 2.6h);
+    }
   }
   let s0 = vec3<f16>(min(singleIn, vec3<f32>(60000.0)));
   let s1 = vec3<f16>(min(oct1In, vec3<f32>(60000.0)));
@@ -195,35 +201,41 @@ fn cloudAtlasDirectF16(
     let sugar = 1.0h - exp((tau + f16(rhoIn) * 0.5h) * -2.0h);
     many = many * (1.0h + (sugar * 1.7h - 1.0h) * powShare);
   }
+  if (bk > 0.001h) {
+    let ct = clamp((tau - 0.25h) * ${(1 / 1.05).toFixed(6)}h, 0.0h, 1.0h);
+    let coreOcc = ct * ct * (3.0h - ct * 2.0h) * bk;
+    many = many * (1.0h - coreOcc * 0.78h);
+  }
   let low = f16(lowerIn);
   let shaded = low * (1.0h - e1);
   many = many * (1.0h - shaded * f16(${BASE_SHADE}));
   let ambScale = 1.0h - shaded * f16(${BASE_SHADE * 0.6});
-  let direct = s0 * e0 + many + bl * (low * (1.0h - e2));
+  let direct = s0 * e0Fwd + many + bl * (low * (1.0h - e2));
   return vec4<f32>(vec3<f32>(direct), f32(ambScale));
 }
 `)
 
 function cloudAtlasDirectNode(
-  tau: N, rho: N, lower: N, powderShare: N, hasPowder: N,
+  tau: N, rho: N, lower: N, powderShare: N, hasPowder: N, backlit: N,
   lowSunSingle: N, lowSunOctave1: N, lowSunOctave2: N, lowSunFloor: N, bleed: N,
 ): N {
   return Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
       return cloudAtlasDirectF16({
-        tauIn: tau, rhoIn: rho, lowerIn: lower, powderIn: powderShare,
+        tauIn: tau, rhoIn: rho, lowerIn: lower, powderIn: powderShare, backlitIn: backlit,
         singleIn: lowSunSingle, oct1In: lowSunOctave1, oct2In: lowSunOctave2, floorIn: lowSunFloor, bleedIn: bleed,
       })
     }
     // Octaves: each reaches MS_ATTENUATION (a half) times as deep as the one before,
     // so exp(-tau/2) and exp(-tau/4) are square roots of the first.
-    const e0 = float(1).toVar(), e1 = float(1).toVar(), e2 = float(1).toVar()
+    const e0 = float(1).toVar(), e1 = float(1).toVar(), e2 = float(1).toVar(), e0Fwd = float(1).toVar()
     If(tau.greaterThan(0.0001), () => {
       const e = exp(tau.negate()).toVar()
       const half = (MS_ATTENUATION === 0.5 ? sqrt(e) : exp(tau.mul(-MS_ATTENUATION))).toVar()
       e0.assign(e); e1.assign(half)
       e2.assign(MS_ATTENUATION === 0.5 ? sqrt(half) : exp(tau.mul(-MS_ATTENUATION * MS_ATTENUATION)))
+      e0Fwd.assign(select(backlit.greaterThan(0.001), e.mul(exp(tau.mul(backlit).mul(-2.6))), e))
     })
     // Light that has scattered often: the later octaves and the even floor. The
     // powder term darkens it on thin sunward edges, as in look 1.
@@ -232,12 +244,18 @@ function cloudAtlasDirectNode(
       const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
       many.mulAssign(float(1).add(sugar.mul(1.7).sub(1).mul(powderShare)))
     })
+    // Backlit thick cumulus cores block direct forward/silver scatter and diffuse multi-scatter (#699),
+    // keeping thin rims bright with silver linings and leaving side/front-lit clouds untouched.
+    If(backlit.greaterThan(0.001), () => {
+      const coreOcc = smoothstep(0.25, 1.3, tau).mul(backlit)
+      many.mulAssign(float(1).sub(coreOcc.mul(0.78)))
+    })
     // Under a thick body the base is shaded: less of the scattered light and of the sky's.
     const shaded = lower.mul(float(1).sub(e1)).toVar()
     many.mulAssign(float(1).sub(shaded.mul(BASE_SHADE)))
     const ambScale = float(1).sub(shaded.mul(BASE_SHADE * 0.6))
     // And what the lit body above sends down into its own base.
-    const direct = lowSunSingle.mul(e0).add(many).add(bleed.mul(lower).mul(float(1).sub(e2)))
+    const direct = lowSunSingle.mul(e0Fwd).add(many).add(bleed.mul(lower).mul(float(1).sub(e2)))
     return vec4(direct, ambScale)
   })()
 }
@@ -1363,6 +1381,7 @@ export function cloudVolumeStrata(
             : deck.sunlight.toVar()
           const deckDir = deck.toward.toVar()
           const cos = dot(direction, deckDir).toVar()
+          const backlit = smoothstep(0.45, 0.94, cos).toVar()
           // Light scattered once keeps its direction: the forward lobe and the silver lining
           // reach the eye only through thin cloud (Beer's law alone). Light scattered many times
           // has lost its direction and comes out of deep cloud too: the backward lobe and the
@@ -1476,19 +1495,19 @@ export function cloudVolumeStrata(
                 const tau = depthToSun.mul(lightKMarch).toVar()
                 if (atlasLook) {
                   const litStep = cloudAtlasDirectNode(
-                    tau, rho, lower, powderShare, hasPowder,
+                    tau, rho, lower, powderShare, hasPowder, backlit,
                     lowSunSingle, lowSunOctave1, lowSunOctave2, lowSunFloor, bleed,
                   ).toVar()
                   ambient.mulAssign(litStep.w)
                   directLight.assign(litStep.xyz)
                 } else {
-                  // Look 1, as it was.
+                  // Look 1, as it was, plus backlit thick-core occlusion (#699).
                   const expNegTau = float(1).toVar()
                   const beer = float(Math.max(1, DEEP_SHARE)).toVar()
                   // Sunlit cloud tops/edges with zero shadow depth skip exp() and 2x sqrt().
                   If(tau.greaterThan(0.0001), () => {
                     const e = exp(tau.negate()).toVar()
-                    expNegTau.assign(e)
+                    expNegTau.assign(select(backlit.greaterThan(0.001), e.mul(exp(tau.mul(backlit).mul(-2.6))), e))
                     // DEEP_REACH = 0.25 -> exp(-0.25 * tau) === sqrt(sqrt(exp(-tau))) (saves 1 exp per lit step).
                     const deepExp = DEEP_REACH === 0.25 ? sqrt(sqrt(e)) : exp(tau.mul(-DEEP_REACH))
                     beer.assign(max(e, deepExp.mul(DEEP_SHARE)))
@@ -1497,6 +1516,10 @@ export function cloudVolumeStrata(
                   If(hasPowder, () => {
                     const sugar = float(1).sub(exp(tau.add(rho.mul(0.5)).mul(-2)))
                     energy.assign(beer.mul(float(1).add(sugar.mul(1.7).sub(1).mul(powderShare))))
+                  })
+                  If(backlit.greaterThan(0.001), () => {
+                    const coreOcc = smoothstep(0.25, 1.3, tau).mul(backlit)
+                    energy.mulAssign(float(1).sub(coreOcc.mul(0.78)))
                   })
                   directLight.assign(lowSunForward.mul(expNegTau).add(lowSunDiffuse.mul(energy)))
                 }
@@ -1514,6 +1537,20 @@ export function cloudVolumeStrata(
               transmission.mulAssign(float(1).sub(alpha))
             })
           })
+          // Close the early-out floor (< 0.02) smoothly to 0 so thick cumulus cores reach true
+          // opacity 1.0 instead of permanently leaking ~2% of background sun/sky radiance (#699).
+          const deckTauRaw = transmission.div(frontTransmission.max(1e-6)).clamp(0, 1).toVar()
+          If(deckTauRaw.lessThan(0.045), () => {
+            transmission.assign(frontTransmission.mul(deckTauRaw.mul(smoothstep(0.018, 0.045, deckTauRaw))))
+          })
+          // Shade optically thick backlit cumulus bellies directly in front of the sun so overhead
+          // cumulus bodies (cloud.a >= 0.30..0.65) do not blow out into pure-white lightbulbs while
+          // thin edges keep bright silver linings and side/front-lit clouds stay untouched (#699).
+          If(backlit.greaterThan(0.001), () => {
+            const deckAlpha = float(1).sub(transmission.div(frontTransmission.max(1e-6)).clamp(0, 1))
+            const bellyShade = smoothstep(0.26, 0.62, deckAlpha).mul(backlit)
+            radiance.assign(frontRadiance.add(radiance.sub(frontRadiance).mul(float(1).sub(bellyShade.mul(0.55)))))
+          })
           // Apply the limb weight to the deck's premultiplied contribution, including transmission.
           // The thin layers already composited in front of it keep their own opacity and light.
           If(deckVisibility.lessThan(1), () => {
@@ -1524,7 +1561,7 @@ export function cloudVolumeStrata(
             // tau becomes tau^k, and its light grows with its opacity, (1 - tau^k) / (1 - tau), so each part of
             // the cloud keeps its colour and lit cloud never passes its own brightness.
             const tau = transmission.div(frontTransmission.max(1e-6)).clamp(0, 1).toVar()
-            const tauK = pow(tau, deckVisibility).toVar()
+            const tauK = select(tau.greaterThan(1e-5), pow(tau.max(1e-6), deckVisibility), float(0)).toVar()
             const gain = float(1).sub(tauK).div(float(1).sub(tau).max(1e-4)).min(deckVisibility)
             radiance.assign(frontRadiance.add(radiance.sub(frontRadiance).mul(gain)))
             transmission.assign(frontTransmission.mul(tauK))
