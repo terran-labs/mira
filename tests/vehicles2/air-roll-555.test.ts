@@ -151,6 +151,14 @@ describe('cooperative held midair air-roll primitive (BrushDrivetrain.airborneGy
       airTime: 1, spool: 1, steer: 1, rightY: 0.6, upY: 0.8, rollRate: 0, airRollStrength: 3.0,
     }, 1.6, undefined, undefined, 4.5)
     expect(undriven.roll).toBe(0)
+
+    // Off-throttle coasting with wheels still spinning from launch keeps roll authority after AIR_GYRO_GRACE.
+    const coastingSpin = airborneGyro({
+      throttle: 0, brakes: false, steerRate: 0, wheelSpin: 40,
+      airTime: 1, spool: 0, steer: 1, rightY: 0, upY: 1, rollRate: 0, airRollStrength: 3.0,
+    }, 1.6, undefined, undefined, 4.5)
+    expect(coastingSpin.roll).toBeLessThan(-2.5)
+    expect(coastingSpin.pitch).toBe(0)
   })
 
   it('gives asymmetric recovery leverage and cooperative damping ONLY when steering back toward horizon-up', () => {

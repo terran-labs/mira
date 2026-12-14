@@ -125,7 +125,10 @@ export function springCavePoolSurfaceAt(
     if (!(c.poolRadius > 0) || c.surfaceY <= y) continue
     const dx = x - c.poolX
     const dz = z - c.poolZ
-    if (dx * dx + dz * dz < c.poolRadius * c.poolRadius) {
+    // Match volcanics.ts Pillar 2 drawn disc tuck (+1.25 m into the rising interior shore ramp)
+    // and carved outlet throat width (+1.5 m) so bilinear submerged cells agree with drawn water (#569, #629).
+    const r = c.outletHalfWidth !== undefined ? c.poolRadius + 1.25 : c.poolRadius
+    if (dx * dx + dz * dz < r * r) {
       y = c.surfaceY
       continue
     }
@@ -134,7 +137,7 @@ export function springCavePoolSurfaceAt(
       const mdz = z - c.z
       const lx = mdx * c.dirZ - mdz * c.dirX
       const lz = mdx * c.dirX + mdz * c.dirZ
-      if (lz >= -c.poolCenterBack && lz <= c.depthFront && Math.abs(lx) <= c.outletHalfWidth) {
+      if (lz >= -c.poolCenterBack && lz <= c.depthFront + 1.0 && Math.abs(lx) <= c.outletHalfWidth + 1.5) {
         y = c.surfaceY
       }
     }
@@ -165,9 +168,10 @@ function connectSpring(data: TerrainData, river: LavaRiver, cave?: SpringCavePla
   const next = river.points[1]
   const [dx, dz] = normalize2(next.x - mouth.x, next.z - mouth.z)
   const radius = cave?.poolRadius ?? Math.max(river.width * 0.8, data.cell * 2)
+  const backDist = Math.max(0, radius - 0.5)
   const source = {
-    x: cave?.poolX ?? mouth.x - dx * radius,
-    z: cave?.poolZ ?? mouth.z - dz * radius,
+    x: cave?.poolX ?? mouth.x - dx * backDist,
+    z: cave?.poolZ ?? mouth.z - dz * backDist,
     radius,
     surface: mouth.y,
   }
@@ -256,7 +260,7 @@ export const springCavesPass: TerrainPass = {
       const archHeight = v2 ? 8.0 + next() * 1.8 : 6.2 + next() * 1.1
       let poolCenterBack = v2 ? 20.0 + next() * 5.0 : 13.5 + next() * 3.5
       let chamberRadius = v2 ? 15.5 + next() * 4.0 : 9.5 + next() * 2.2
-      const chamberHeight = v2
+      let chamberHeight = v2
         ? Math.max(archHeight + 3.2, 13.5 + next() * 2.5)
         : Math.max(archHeight + 2.2, 8.8 + next() * 1.8)
       const depthFront = v2 ? 3.5 + next() * 1.5 : 3.0 + next() * 1.2
@@ -270,7 +274,18 @@ export const springCavesPass: TerrainPass = {
       if (floorY - mouthGround > MAX_SPRING_CAVE_MOUTH_HANG || floorY - frontLipGround > MAX_SPRING_CAVE_FRONT_HANG) continue
       if (v2) {
         if (!hasSpringHeadwaterSupport(s, p0.x, p0.z, dirX, dirZ, p0.y, chamberRadius, chamberHeight, poolCenterBack, halfWidth)) {
-          continue
+          // On water worlds, step down cleanly to a Pillar 2 minimum vaulted cavern (chamberRadius >= 13.5)
+          // and re-verify hillside support; narrow volcanic cones fall back to open-air lava springs.
+          if (hot) continue
+          const compactRadius = 13.5
+          const compactBack = 16.5
+          const compactHeight = Math.max(archHeight + 2.6, 12.2)
+          if (!hasSpringHeadwaterSupport(s, p0.x, p0.z, dirX, dirZ, p0.y, compactRadius, compactHeight, compactBack, halfWidth)) {
+            continue
+          }
+          chamberRadius = compactRadius
+          poolCenterBack = compactBack
+          chamberHeight = compactHeight
         }
       } else {
         const backGround = s.heightAt(p0.x - dirX * 14, p0.z - dirZ * 14)
@@ -462,9 +477,12 @@ export const springCavesPass: TerrainPass = {
             const target = h[i] + (floorTarget - h[i]) * mask
             if (target < h[i]) {
               h[i] = target
-            } else if (rawMask > 0.65 && throat < 0.05 && chamberDist > c.poolRadius + 0.6 && target > h[i]) {
+            } else if (rawMask > 0.15 && throat < 0.05 && chamberDist > c.poolRadius + 0.6) {
               // Ensure both the interior perimeter ring and front entrance walkways stay cleanly above `surfaceY`.
-              h[i] = target
+              const floorMin = chamberDist <= c.chamberRadius + 1.0
+                ? h[i] + (Math.max(target, c.surfaceY + 0.25) - h[i]) * roadGuard
+                : target
+              if (floorMin > h[i]) h[i] = floorMin
             }
           } else {
             // Only carve downward to `c.y` (`surfaceY - RIVER_LAVA_DEPTH`) so stream drape and vehicle safety never break.

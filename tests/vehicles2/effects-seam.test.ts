@@ -9,6 +9,7 @@ import {ParticleBatch} from '../../src/vehicles/effects/ParticleBatch'
 import {dustSprite} from '../../src/vehicles/effects/sprites'
 import {attachVehicleEffects,writeVehicleLamps} from '../../src/vehicles/effects'
 import {buggyHeadlights,HeadlightFade,headlightFadeIn,headlightFadeOut,headlightsEnabled} from '../../src/vehicles/effects/headlights'
+import {lightTwilightReadability} from '../../shared/previewParams'
 import {headlightCones} from '../../src/vehicles/effects/cones'
 import {qualityLevel} from '../../src/core/quality'
 import {params} from '../../shared/params'
@@ -156,9 +157,9 @@ describe('shared vehicle headlight fade', () => {
   expect(fade.sample(.01)).toBeUndefined()
  })
  it('shares the manual fade with spots, remote pools, cones and optics in a dark world', ({onTestFinished}) => {
-  const up=headlightFadeIn.value, down=headlightFadeOut.value, optics=headlampOptics.value, enabled=headlightsEnabled.value, cones=headlightCones.value
-  onTestFinished(()=>{headlightFadeIn.value=up;headlightFadeOut.value=down;headlampOptics.value=optics;headlightsEnabled.value=enabled;headlightCones.value=cones})
-  headlightFadeIn.value=.2;headlightFadeOut.value=.2;headlampOptics.value=1;headlightCones.value=1
+  const up=headlightFadeIn.value, down=headlightFadeOut.value, optics=headlampOptics.value, enabled=headlightsEnabled.value, cones=headlightCones.value, twilight=lightTwilightReadability.value
+  onTestFinished(()=>{headlightFadeIn.value=up;headlightFadeOut.value=down;headlampOptics.value=optics;headlightsEnabled.value=enabled;headlightCones.value=cones;lightTwilightReadability.value=twilight})
+  headlightFadeIn.value=.2;headlightFadeOut.value=.2;headlampOptics.value=1;headlightCones.value=1;lightTwilightReadability.value=0
   const s=scene(), own=stand(), remote=stand()
   let submerged=false, sheltered=false
   s.terrain.liquidKindAt=()=>submerged?'water':null
@@ -402,8 +403,8 @@ describe('independent headlight cones',()=>{
   return {kind,object,body:{translation:()=>({x,y:.5,z:0}),linvel:()=>({x:0,y:0,z:0})},prevPos:new T.Vector3(),currPos:new T.Vector3(),input:{x:0,y:0,z:0,brakes:false,special:false},colors:{accent:'#40c0ff'},wheelsGrounded:4,wingsOpen:false,landedThisStep:false,landingImpact:0,zorbed:false} as unknown as Vehicle
  }
  it('draws cones for player, bot and remote vehicles at Low quality even when Headlights is off',({onTestFinished})=>{
-  const initialHeadlights=headlightsEnabled.value,initialCones=headlightCones.value,initialQuality=qualityLevel.value
-  onTestFinished(()=>{headlightsEnabled.value=initialHeadlights;params.set(headlightCones.def.id,initialCones);qualityLevel.value=initialQuality})
+  const initialHeadlights=headlightsEnabled.value,initialCones=headlightCones.value,initialQuality=qualityLevel.value,initialTwilight=lightTwilightReadability.value
+  onTestFinished(()=>{headlightsEnabled.value=initialHeadlights;params.set(headlightCones.def.id,initialCones);qualityLevel.value=initialQuality;lightTwilightReadability.value=initialTwilight})
   headlightsEnabled.value=false;params.set(headlightCones.def.id,1);qualityLevel.value=1
   const s=scene()
   s.game.scene.userData.headlightLevel=1
@@ -421,8 +422,14 @@ describe('independent headlight cones',()=>{
    s.world().update(1)
    s.game.scene.updateMatrixWorld()
    expect(cones.visible).toBe(true)
-   expect(poolsCount(s)).toBe(0)
+   // Graduated #549 (light.twilightReadability = 1) adds 1 zero-SpotLight local ground pool at Low quality; 0 when off.
+   expect(poolsCount(s)).toBe(1)
    expect(collectBeams()).toHaveLength(0)
+   lightTwilightReadability.value=0
+   s.world().update(1)
+   expect(poolsCount(s)).toBe(0)
+   lightTwilightReadability.value=initialTwilight
+   s.world().update(1)
    cones.onBeforeRender({} as never,s.game.scene,s.game.camera,cones.geometry,cones.material as T.Material,s.game.scene as never)
    const m=new T.Matrix4()
    // Four vehicles * 2 front lamps = 8 cone slots; every vehicle draws non-zero cones.

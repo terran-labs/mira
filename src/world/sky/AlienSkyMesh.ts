@@ -888,7 +888,8 @@ export class AlienSkyMesh extends Mesh {
   syncCelestialMeta(slotIndex: number, id: string | undefined, spin: number, budget: { remaining: number }): void {
     const slot = this.bodies[slotIndex]
     if (!slot) return
-    const active = skyTexturedPlanetsActive()
+    const leanMobile = resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
+    const active = !leanMobile && skyTexturedPlanetsActive()
     const atlasSlot = this.skyPlanetAtlas.syncSlot(slotIndex, id, active, budget)
     const style = skyBodyStyleForId(id)
     slot.meta.value.set(spin, atlasSlot, style.style, style.nightGlow)
@@ -2127,7 +2128,7 @@ export class AlienSkyMesh extends Mesh {
       const useViewLut = skyViewLut.value > 0
       const includePreethamFallback = !leanMobile || skyPlanetaryAtmo.value <= 0
       const includeLegacyStars = !leanMobile || skyOrbitalStars.value <= 0
-      const includeTexturedPlanets = skyTexturedPlanetsActive()
+      const includeTexturedPlanets = !leanMobile && skyTexturedPlanetsActive()
       const milkyWayLookMode: 0 | 1 = Math.round(milkyWayLook.value) >= 1 ? 1 : 0
       const dry = Number(params.get('terrain.dry')?.value ?? 0) > 0
       const seaKind = Number(params.get('world.seaKind')?.value ?? 1)

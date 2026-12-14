@@ -331,7 +331,12 @@ export function airborneGyro(
         clearanceWeight = u * u * (3 - 2 * u)
       }
     }
-    const driveEnvelope = (hasSpool ? spoolSmooth : airWeight) * clearanceWeight
+    // Under throttle, drive follows the ECU drivetrain spool ramp; while coasting off-throttle with
+    // wheels already spinning from a jump, angular momentum still couples smoothly after AIR_GYRO_GRACE.
+    const coastSpinDrive = !input.brakes && Math.abs(t) <= 0.05 && Math.abs(spin) > 4
+      ? airWeight * Math.min(1, Math.abs(spin) / 35)
+      : 0
+    const driveEnvelope = (hasSpool ? Math.max(spoolSmooth, coastSpinDrive) : airWeight) * clearanceWeight
     const wheelsDriven = !input.brakes && (Math.abs(t) > 0.05 || Math.abs(spin) > 4)
     if (absSteer > 0.02 && driveEnvelope > 1e-4 && wheelsDriven) {
       const rollCmd = -steer // +steer (right) -> -Z roll right; -steer (left) -> +Z roll left.

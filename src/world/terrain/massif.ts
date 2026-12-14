@@ -57,7 +57,7 @@ export function massifRelief(layout: TerrainLayout, x: number, dz: number, rough
     const basin = smoothstep(rim * 1.1, rim * 1.7, edge)
     const drainage = 1 - smoothstep(-0.13, -0.48, u) * smoothstep(0.16, 0.045, Math.abs(w))
     const exposure = 0.88 * basin * drainage * smoothstep(0.95, 0.72, edge)
-    flank = graniteBench(flank, noise + 0.45 * w, exposure, x, baseY + flank * v.height, dz + v.z)
+    flank = graniteBench(flank, noise + 0.45 * w, exposure, x, baseY + flank * v.height, dz + v.z, layout.half * 2)
   }
   // The arrival flank is a sloping fan. Skip fan/shoulder math outside the fan envelope.
   if (u <= 0.02 || Math.abs(w) >= 0.82) return v.height * flank

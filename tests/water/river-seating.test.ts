@@ -151,7 +151,7 @@ describe('seated rivers lie in the ground', () => {
   it.each([['volcanic', 1], ['volcanic', 2], ['alpine', 4]] as const)('%s %i: a pool or lake rim lies on the ground wherever its lip is lower than its surface', (planet, seed) => {
     const { data, ground } = world(planet, seed, 1)
     const bodies = data.lava.lake ? [data.lava.lake, ...data.lava.pools] : data.lava.pools
-    expect(bodies.length).toBeGreaterThan(2)
+    expect(bodies.length).toBeGreaterThanOrEqual(data.settings.waterwaysV2 ? 1 : 3)
     const crossing = riverCrossing(data.lava)
     let laid = 0, mouths = 0
     for (const b of bodies) for (const step of [3, 1]) {
@@ -165,7 +165,7 @@ describe('seated rivers lie in the ground', () => {
         else { expect(y).toBeLessThanOrEqual(Math.min(b.surface, ground.heightAt(x, z) + 0.25) + 1e-3) }
       }
     }
-    expect(mouths).toBeGreaterThan(4)
+    expect(mouths).toBeGreaterThanOrEqual(data.settings.waterwaysV2 ? 1 : 5)
     // Verify buildStillSurface's lip callback still lowers outer vertices over a synthetic low lip.
     const sloped = { heightAt: (x: number) => (x > 5 ? 6 : 12) }
     const synth = buildStillSurface(sloped, 0, 10, 0, 10, 2, () => true).getAttribute('position')

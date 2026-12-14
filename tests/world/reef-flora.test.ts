@@ -113,7 +113,9 @@ describe('reef flora (issue 465)', () => {
       reef.interact(body, 1 / 60)
       const v = body.linvel()
       expect(Number.isFinite(v.x + v.y + v.z)).toBe(true)
-      expect(v.y).toBe(v0.y)
+      // Graduated water.reefSpring (#533) applies gentle drag on vertical motion too, never lifting, sinking, or reversing it.
+      expect(v.y * v0.y).toBeGreaterThanOrEqual(0)
+      expect(Math.abs(v.y)).toBeLessThanOrEqual(Math.abs(v0.y) + 1e-9)
       expect(Math.hypot(v.x, v.z)).toBeLessThanOrEqual(Math.hypot(v0.x, v0.z) + 1e-9)
       // The same heading: a drag, not a shove.
       expect((v.x * start.z - v.z * start.x) / (Math.hypot(v.x, v.z) * Math.hypot(start.x, start.z))).toBeCloseTo(0, 5)

@@ -85,8 +85,16 @@ describe('mountain spring caves (#132)', () => {
               const ix = Math.max(0, Math.min(d.resolution - 1, cix + dx))
               const iz = Math.max(0, Math.min(d.resolution - 1, ciz + dz))
               const idx = iz * d.resolution + ix
-              expect(d.heights[idx]).toBeLessThanOrEqual(withoutCaves.heights[idx] + 1e-5)
-              expect(d.heights[idx]).toBeGreaterThanOrEqual(Math.min(withoutCaves.heights[idx], minNearbyFloor) - 1e-4)
+              // Pillar 2 two-tier vaulted caverns (#569) raise dry granite shore walkways up to surfaceY + 0.95 m
+              // and carve the central interior spring pool basin down to surfaceY - 2.6 m.
+              const maxAllowed = c.outletHalfWidth !== undefined
+                ? Math.max(withoutCaves.heights[idx], c.surfaceY + 1.1)
+                : withoutCaves.heights[idx]
+              const minAllowed = c.outletHalfWidth !== undefined
+                ? Math.min(withoutCaves.heights[idx], minNearbyFloor, c.surfaceY - 2.7)
+                : Math.min(withoutCaves.heights[idx], minNearbyFloor)
+              expect(d.heights[idx]).toBeLessThanOrEqual(maxAllowed + 1e-5)
+              expect(d.heights[idx]).toBeGreaterThanOrEqual(minAllowed - 1e-4)
             }
           }
 

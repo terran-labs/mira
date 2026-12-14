@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { DETAIL_HYSTERESIS, detailDistances } from '../../src/vehicles/skins/mergeStatic'
 import * as THREE from 'three/webgpu'
-import { jetTailFold } from '../../shared/previewParams'
+import { fxLuminousEnergy, jetTailFold } from '../../shared/previewParams'
+import { pickEnergyTint } from '../../src/vehicles/effects/energyTint'
 import { RIDE_HULL_LAYER, RideVehicleLook } from '../../src/vehicles/effects/rideVisibility'
 import { GameJet, jetArticulation } from '../../src/vehicles/jetgen/GameJet'
 import { Builder, COLLAR, GROUND_Y, PETAL } from '../../src/vehicles/jetgen/shapes'
@@ -100,7 +101,7 @@ it('shares fixed jet resources across concurrent actors and retains them when al
   a.update(0, 1, undefined, false)
   expect(a.plume.levels).not.toEqual(idle)
   expect(b.plume.levels).toEqual(idle)
-  expect(plume.userData.plumeColor.getHex()).toBe(0xabcdef)
+  expect(plume.userData.plumeColor.getHex()).toBe(new THREE.Color(pickEnergyTint(0xabcdef, [0x123456])).getHex())
   expect(b.plume.mesh.userData.plumeColor.getHex()).toBe(b.design.accent)
   expect(b.far.material.color.getHex()).toBe(b.design.paint)
 
@@ -394,10 +395,18 @@ describe('Mk2 thrust plume', () => {
     jet.update(0, 1, v, false); const full = jet.plume.levels
     // The last 15 percent of throttle adds a flare beyond the straight line.
     expect(full[1] - cruise[1]).toBeGreaterThan(1.1 * .4 + .5); expect(full[0]).toBeGreaterThan(1.2)
-    // One draw, never culled short, coloured by the player's accent.
+    // One draw, never culled short, coloured by the player's luminous accent (#558).
     expect(jet.plume.mesh.geometry.boundingSphere!.radius).toBeGreaterThan(8)
     jet.setColors('#123456', '#00ff80')
-    expect((jet.plume.mesh.userData.plumeColor as THREE.Color).getHexString()).toBe('00ff80')
+    expect((jet.plume.mesh.userData.plumeColor as THREE.Color).getHexString()).toBe(new THREE.Color(pickEnergyTint('#00ff80', ['#123456'])).getHexString())
+    const prevLuminous = fxLuminousEnergy.value
+    try {
+      fxLuminousEnergy.value = 0
+      jet.setColors('#123456', '#00ff80')
+      expect((jet.plume.mesh.userData.plumeColor as THREE.Color).getHexString()).toBe('00ff80')
+    } finally {
+      fxLuminousEnergy.value = prevLuminous
+    }
     jet.dispose()
   })
 

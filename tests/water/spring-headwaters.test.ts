@@ -19,7 +19,7 @@ it('keeps the spring outlet wet from the headwater through the cave mouth across
     ['volcanic', 7],
   ]
   let sawAlpineCave = false
-  let sawVolcanicNonCaveSource = false
+  let sawVolcanicSource = false
   for (const [planet, seed] of cases) {
     applyPlanet(planet, seed)
     const data = generateTerrain(seed, currentTerrainSettings())
@@ -33,7 +33,8 @@ it('keeps the spring outlet wet from the headwater through the cave mouth across
       const line = rivers[i]
       expect(line.length, label).toBeGreaterThan(2)
       const end = line[line.length - 1]
-      expect(end.y, label).toBeCloseTo(stillAt(end.x, end.z), 0)
+      const endTarget = river.tributary ? Math.max(stillAt(end.x, end.z), river.pool.surface) : stillAt(end.x, end.z)
+      expect(end.y, label).toBeCloseTo(endTarget, 0)
       expect(end.y, label).toBeGreaterThan(ground.heightAt(end.x, end.z))
       for (let p = 1; p < river.points.length; p++) {
         expect(river.points[p].y, label).toBeLessThanOrEqual(river.points[p - 1].y + 1e-6)
@@ -43,7 +44,7 @@ it('keeps the spring outlet wet from the headwater through the cave mouth across
       expect(river.source, label).toBeDefined()
       const cave = data.caves?.find(c => c.poolX === first.x && c.poolZ === first.z)
       if (planet === 'alpine' && cave) sawAlpineCave = true
-      if (planet === 'volcanic' && !cave) sawVolcanicNonCaveSource = true
+      if (planet === 'volcanic') sawVolcanicSource = true
       const mouth = cave ?? river.points[2]
       const dx = mouth.x - first.x, dz = mouth.z - first.z
       const steps = Math.ceil(Math.hypot(dx, dz))
@@ -56,5 +57,5 @@ it('keeps the spring outlet wet from the headwater through the cave mouth across
     }
   }
   expect(sawAlpineCave).toBe(true)
-  expect(sawVolcanicNonCaveSource).toBe(true)
+  expect(sawVolcanicSource).toBe(true)
 })

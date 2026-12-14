@@ -1945,7 +1945,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const strike = pos.x.mul(f.strikeX).add(pos.y.mul(f.strikeY)).add(pos.z.mul(f.strikeZ))
       .add(sin(pos.x.mul(f.bendX).add(pos.z.mul(f.bendZ))).mul(f.bend)).toVar()
     const into = strike.fract().toVar()
-    const variation = sin(strike.floor().mul(f.panelPhase)).toVar()
+    const variation = sin(wrap(strike.floor(), float(8)).mul(f.panelPhase)).toVar()
     const end = float(f.closeOfGroup).add(variation.mul(f.groupVariation)).toVar()
     const sheets = smoothstep(f.jointCore, f.fullSheet, into)
       .mul(float(1).sub(smoothstep(end, end.add(f.feather), into)))

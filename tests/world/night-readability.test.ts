@@ -41,9 +41,23 @@ it.each(PLANETS)('keeps $label terrain readable at midnight', recipe => {
         else expect(ambient.g).toBeGreaterThan(0)
         return direct.g + ambient.g
       })
-      if (celestial) expect(samples[1]).toBeGreaterThan(samples[0])
-      else expect(samples[1]).toBe(samples[0]) // Legacy sky has a fixed moon.
+      // Graduated uniform starlight night (#659, sky.starlightNight = 1) keeps midnight steady across moon phases.
+      expect(samples[1]).toBeCloseTo(samples[0], 9)
     }
+    // Legacy moon-phase path (sky.starlightNight = 0) still scales midnight brightness with phase.
+    params.set('sky.starlightNight', 0)
+    params.set('sky.lobbyCelestial', 1)
+    params.set('sky.planetaryAtmo', 1)
+    const legacy = [0, 1].map(phase => {
+      orbitSpy.mockImplementation((_id, _time, _hour, _lat, _az, sun) => {
+        sun.splice(0, 3, 0, -1, 0)
+        return [{ id: 'moon', direction: [0, 1, 0], light: [0, -1, 0], phase,
+          radius: 0.25, orbitalRadius: 0.25, color: 0xffffff, parent: false }]
+      })
+      env.update!(1, 0)
+      return env.sunColor.clone().multiply(basalt).g + hemi.color.clone().multiply(basalt).g
+    })
+    expect(legacy[1]).toBeGreaterThan(legacy[0])
   } finally {
     nowSpy.mockRestore()
     orbitSpy.mockRestore()
@@ -72,14 +86,17 @@ it.each(PLANETS)('lights the road through dusk on $label', recipe => {
       const level = scene.userData.headlightLevel
       if (y === 1) {
         expect(level).toBe(0)
-        // Keep the sun overhead and extinguish the light reaching the ground.
+        // Keep the sun overhead and extinguish all light reaching the ground (including the #510 airless starlight floor).
         const direct = params.get('sun.intensity')!.value, ambient = params.get('sun.ambient')!.value
+        const airless = params.get('light.airlessFloor')!.value
         params.set('sun.intensity', 0)
         params.set('sun.ambient', 0)
+        params.set('light.airlessFloor', 0)
         env.update!(1, 0)
         expect(scene.userData.headlightLevel).toBe(1)
         params.set('sun.intensity', direct)
         params.set('sun.ambient', ambient)
+        params.set('light.airlessFloor', airless)
       } else expect(level).toBe(1)
     }
   } finally {

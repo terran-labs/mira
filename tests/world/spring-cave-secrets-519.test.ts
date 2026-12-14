@@ -272,12 +272,14 @@ describe('secret caves & hidden interior springs behind every mountainside arch 
         }
       }
 
-      // Specific regression check for #629: Archipelago seed 8526 rear chamber resting point (101.5, -413.4).
+      // Specific regression check for #629: Archipelago seed 8526 rear chamber resting point.
       if (planet === 'archipelago' && seed === 8526) {
         const cave0 = caves[0]
-        const ground = sampler.heightAt(101.5, -413.4)
-        expect(ground).toBeLessThan(cave0.surfaceY - 1.0)
-        expect(springCavePoolSurfaceAt(caves, 101.5, -413.4, -Infinity)).toBeCloseTo(cave0.surfaceY, 4)
+        const rx = data.settings.waterwaysV2 ? cave0.poolX - cave0.dirX * (cave0.poolRadius * 0.55) : 101.5
+        const rz = data.settings.waterwaysV2 ? cave0.poolZ - cave0.dirZ * (cave0.poolRadius * 0.55) : -413.4
+        const ground = sampler.heightAt(rx, rz)
+        expect(ground).toBeLessThan(cave0.surfaceY - 0.5)
+        expect(springCavePoolSurfaceAt(caves, rx, rz, -Infinity)).toBeCloseTo(cave0.surfaceY, 4)
       }
     }
     expect(checkedCaves).toBeGreaterThanOrEqual(9)

@@ -775,7 +775,8 @@ class VehicleEffects {
     const hull=slot.hull
     const wetHull=this.terrain.liquidKindAt?.(hull.x,hull.z)==='water' && hull.y<(this.terrain.liquidHeightAt?.(hull.x,hull.z)??-Infinity)
     slot.velocity.set(v.x*inv,v.y*inv,v.z*inv,wetHull?T.MathUtils.smoothstep(speed,.1,5):0)
-    light=this.coneFade.value===undefined?light:this.coneFade.value*headlightBrightness.value
+    const lampsOn=headlightsEnabled.value||headlightCones.value>0
+    light=!lampsOn?0:(this.coneFade.value===undefined?light:this.coneFade.value*headlightBrightness.value)
     if(!light||this.vehicle.zorbed||!hasCone(this.vehicle.kind))return
     const pose=lampPoseFor(this.vehicle.kind)
     this.root.getWorldQuaternion(coneQuat)
@@ -957,7 +958,7 @@ class VehicleEffects {
     const raw=v.body.linvel(),speed=Math.sqrt(raw.x*raw.x+raw.y*raw.y+raw.z*raw.z)
     rawVelocity.set(raw.x,raw.y,raw.z)
     this.throttle=T.MathUtils.lerp(this.throttle,Math.max(0,v.kind==='hovercraft'?v.input.y:v.input.z),Math.min(1,dt*10))
-    const trailAccent = fxLuminousEnergy.value > 0 ? v.energyTint() : v.colors.accent
+    const trailAccent = fxLuminousEnergy.value > 0 && typeof v.energyTint === 'function' ? v.energyTint() : v.colors.accent
     if(trailAccent!==this.lastAccent){this.lastAccent=trailAccent;this.color.set(trailAccent)}
     const braking=Boolean(v.input.brakes)
     this.lastTailBraking=braking

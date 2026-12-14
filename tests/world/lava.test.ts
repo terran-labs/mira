@@ -23,8 +23,8 @@ describe('lava and vents', () => {
       expect(rivers.length).toBeGreaterThanOrEqual(2)
       expect(rivers.length).toBeLessThanOrEqual(9)
       for (const river of rivers) {
-        if (river.overflow && river.pool.surface === 0) {
-          // The sea receives this outflow directly.
+        if (river.seaMouth || river.tributary || (river.overflow && river.pool.surface === 0)) {
+          // The sea or a host river confluence receives this flow directly (no inland terminal pool disc).
           expect(pools).not.toContain(river.pool)
         } else {
           expect(pools).toContain(river.pool)
@@ -143,8 +143,9 @@ describe('lava and vents', () => {
     const d = sharedTerrain(3, settings)
     const lake = d.lava.lake!
     expect(lavaSurfaceAt(d.lava, lake.x, lake.z, 0)).toBe(lake.surface)
-    const pool = d.lava.pools[0]
-    expect(lavaSurfaceAt(d.lava, pool.x, pool.z, 0)).toBe(pool.surface)
+    const pool = d.lava.pools[0] ?? d.lava.rivers.find(r => r.source)?.source
+    expect(pool).toBeDefined()
+    expect(lavaSurfaceAt(d.lava, pool!.x, pool!.z, 0)).toBe(pool!.surface)
     const mid = d.lava.rivers[0].points[10]
     expect(lavaSurfaceAt(d.lava, mid.x, mid.z, 0)).toBeCloseTo(mid.y, 3)
     // Open sea, far from the volcano: only the sea level applies.

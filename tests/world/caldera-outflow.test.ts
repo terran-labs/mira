@@ -18,7 +18,9 @@ it.each(PLANETS.filter(p => p.id === 'volcanic' || p.id === 'obsidian'))(
     const inlet = river.points[0], mouth = river.points[river.points.length - 1]
     expect(Math.hypot(inlet.x - lake.x, inlet.z - lake.z)).toBeLessThan(lake.radius)
     expect(inlet.y).toBeCloseTo(lake.surface)
-    expect(mouth.y).toBeCloseTo(0)
+    // Under waterwaysV2 (#569), ocean mouths extend ~20 m below sea level for clean coastal clipping.
+    if (data.settings.waterwaysV2) expect(mouth.y).toBeLessThanOrEqual(0.05)
+    else expect(mouth.y).toBeCloseTo(0)
     expect(sampler.heightAt(mouth.x, mouth.z)).toBeLessThan(0)
     for (let i = 1; i < river.points.length; i++) {
       const a = river.points[i - 1], b = river.points[i]

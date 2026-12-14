@@ -318,13 +318,13 @@ function clearCascadeBed(ribbon: THREE.BufferGeometry, bankTucked = false, inner
   const slope = ribbon.getAttribute("slope")
   const edge = ribbon.getAttribute("edge")
   const uvAttr = bankTucked ? ribbon.getAttribute("uv") : null
-  const safeHalf = innerHalf * 0.65
+  const safeHalf = innerHalf + 0.05
   for (let i = 0; i < positions.count; i++) {
     if (bankTucked) {
-      // Bank-tucked rivers (#569): only lift interior wet cascade centreline vertices,
-      // never outer edges or buried bank-tuck skirt vertices.
-      if (slope.getX(i) > 0.3 && edge.getX(i) > 1.25 && (!uvAttr || Math.abs(uvAttr.getX(i)) <= safeHalf)) {
-        positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.18))
+      // Bank-tucked rivers (#569): lift all interior wet cascade vertices (edge >= 1.25) above the
+      // bed while leaving buried bank-tuck outer skirts (edge <= RIVER_SKIRT = 0.75) inside raised banks.
+      if (slope.getX(i) > 0.3 && edge.getX(i) > 0.8) {
+        positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.45))
       }
     } else if (slope.getX(i) > 0.3 && edge.getX(i) > 0) {
       positions.setY(i, Math.max(positions.getY(i), bed.getX(i) + 0.45))
@@ -689,10 +689,10 @@ export class Volcanics implements System {
       // Water: still surfaces with the bed under them, rivers at their true surface.
       // Skip inland pool or lake discs submerged at/below ocean sea level (#518).
       const still = this.newStill.material
-      if (lava.lake && aboveSea(lava.lake.surface)) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip), still, true); this.hasStillMesh = true }
+      if (lava.lake && aboveSea(lava.lake.surface)) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing, lip, false, seaLevel), still, true); this.hasStillMesh = true }
       for (const p of lava.pools) {
         if (!aboveSea(p.surface)) continue
-        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
+        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), still, true)
         this.hasStillMesh = true
       }
       const caves = data.caves ?? []
@@ -703,14 +703,14 @@ export class Volcanics implements System {
           // Under waterwaysV2 (#569), tuck the disc 0.85 m into the rising interior stone ramp
           // and mark `calm = true` so sheltered cave pools stay glassy calm.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
-          add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, discR, stillSpacing, undefined, v2), still, true)
+          add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, discR, stillSpacing, undefined, v2, seaLevel), still, true)
           this.hasStillMesh = true
         }
       }
       for (const { source: p } of lava.rivers) {
         if (!p || !aboveSea(p.surface)) continue
         if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
-        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip), still, true)
+        add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), still, true)
         this.hasStillMesh = true
       }
       const waterAt = receivingWater(lava, seaLevel)
@@ -731,9 +731,16 @@ export class Volcanics implements System {
         const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri], v2)
         if (pieces.points.length < 2) continue
         const spacing = pieces.drops.length ? Math.min(riverStep, 1) : riverStep
+        const riverBlendAt = r.tributary
+          ? (x: number, z: number) => {
+            const dx = x - r.pool.x, dz = z - r.pool.z
+            const base = blendAt(x, z)
+            return dx * dx + dz * dz < r.pool.radius * r.pool.radius ? Math.max(base, r.pool.surface) : base
+          }
+          : blendAt
         // Seated: the mouth runs on over the water it reaches and thins away there, and the
         // lake is still water for an overflow river's head (it is only draped past it).
-        const rawLine = seated ? confluenceLine(pieces.points, blendAt, bodyAt) : pieces.points
+        const rawLine = seated ? confluenceLine(pieces.points, riverBlendAt, bodyAt) : pieces.points
         const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
         if (riverLine.length < 2) continue
         const ribbon = v2
@@ -741,11 +748,11 @@ export class Volcanics implements System {
             ground, riverLine, r.width + 2.5,
             (slope) => riverSpeed(slope, waterRiverMaxSpeed.value), spacing,
             {
-              seat: seatLevel(r, blendAt),
+              seat: seatLevel(r, riverBlendAt),
               minY: seaLevel,
               bankTucked: true,
               skirt: 1.25,
-              halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, blendAt),
+              halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt),
             },
           )
           : buildRiverSurface(
@@ -779,10 +786,10 @@ export class Volcanics implements System {
     const hotSeaLevel = data.settings.dry ? -Infinity : this.builtSea
     const aboveHotSea = (surface: number) => data.settings.dry > 0 || surface > hotSeaLevel + 0.02
     // Lava lakes and pools use the same rings as water, so they can carry a slow swell too.
-    if (lava.lake && aboveHotSea(lava.lake.surface)) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5); this.hasStillMesh = true }
+    if (lava.lake && aboveHotSea(lava.lake.surface)) { add(buildStillSurface(ground, lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, stillSpacing * 1.5, lip, false, hotSeaLevel), still, true, stillSpacing * 1.5); this.hasStillMesh = true }
     for (const p of lava.pools) {
       if (!aboveHotSea(p.surface)) continue
-      add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip), still, true, stillSpacing * 1.5)
+      add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing * 1.5, lip, false, hotSeaLevel), still, true, stillSpacing * 1.5)
       this.hasStillMesh = true
     }
     const hotCaves = data.caves ?? []
@@ -820,16 +827,19 @@ export class Volcanics implements System {
       if (lines) {
         if (lines[ri].length < 2) continue
         strips.push({ points: lines[ri], half: (r.width + 1.5) * 0.5 })
-        const riverLine = confluenceLine(lines[ri], stillAt)
+        const rawRiverLine = confluenceLine(lines[ri], stillAt)
+        const riverLine = clipRiverAboveLevel(rawRiverLine, hotSeaLevel)
+        if (riverLine.length < 2) continue
         const ribbon = v2
           ? buildRiverSurface(ground, riverLine, r.width + 2.5, () => 0, riverStep, {
             seat: seatLevel(r, stillAt),
+            minY: hotSeaLevel,
             alongSurface: true,
             bankTucked: true,
             skirt: 1.25,
             halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, stillAt),
           })
-          : buildRiverSurface(ground, riverLine, r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), alongSurface: true })
+          : buildRiverSurface(ground, riverLine, r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), minY: hotSeaLevel, alongSurface: true })
         clearCascadeBed(ribbon, v2, r.width * 0.5)
         // Unlit lava material does not use vertex normals; omitting them matches buildStillSurface
         // so lava rivers and lava pools share one GPUShaderModule and render pipeline.
@@ -838,8 +848,10 @@ export class Volcanics implements System {
         continue
       }
       // The liquid centreline reaches the pool level. Drape only the edges onto the banks.
-      strips.push({ points: r.points, half: (r.width + 1.5) * 0.5 })
-      const ribbon = buildRiverSurface(ground, r.points, r.width + 1.5, () => 0, riverStep)
+      const unseatedLine = clipRiverAboveLevel(r.points, hotSeaLevel)
+      if (unseatedLine.length < 2) continue
+      strips.push({ points: unseatedLine, half: (r.width + 1.5) * 0.5 })
+      const ribbon = buildRiverSurface(ground, unseatedLine, r.width + 1.5, () => 0, riverStep, { minY: hotSeaLevel })
       add(ribbon, this.lavaRiver.material, false, riverStep)
       this.hasRiverMesh = true
     }
