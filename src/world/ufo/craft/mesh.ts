@@ -272,3 +272,31 @@ export function splineProfile(ctrl: ProfilePoint[], count: number): ProfilePoint
   })
   return resampleProfile(dense, count)
 }
+
+/** Smooth cubic Hermite segment, for the onion dome curve below. */
+function hermite1D(p0: number, m0: number, p1: number, m1: number, u: number): number {
+  const u2 = u * u, u3 = u2 * u
+  return (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * m1
+}
+
+/**
+ * The procedural architecture's onion dome curve (`onionDomeProfile` in
+ * `src/world/architecture/meshBuilder.ts`), copied here so the craft generator's plan stage
+ * needs neither three.js nor the physics engine that module brings in. Same control points:
+ * a radius factor at normalised height t, swelling past the drum and sweeping to a point.
+ */
+export function onionDomeProfile(t: number, swell = 1.18): number {
+  const c = Math.max(0, Math.min(1, t))
+  if (c <= 0.28) return hermite1D(0.93, 0.42, swell, 0.0, c / 0.28)
+  if (c <= 0.64) return hermite1D(swell, 0.0, 0.56, -0.74, (c - 0.28) / 0.36)
+  return Math.max(0, hermite1D(0.56, -0.74, 0.0, -0.14, (c - 0.64) / 0.36))
+}
+
+/** Turn what a builder wrote since `start` about +Z by -90 degrees: its +Y axis becomes +X. */
+export function turnUpToNose(m: CraftMeshes, role: PartRole, start: number): void {
+  const p = m.parts[role].positions, n = m.parts[role].normals
+  for (let i = start; i < p.length; i += 3) {
+    const x = p[i], y = p[i + 1]; p[i] = y; p[i + 1] = -x
+    const nx = n[i], ny = n[i + 1]; n[i] = ny; n[i + 1] = -nx
+  }
+}

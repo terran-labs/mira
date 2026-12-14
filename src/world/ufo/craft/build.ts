@@ -191,7 +191,9 @@ function veilMesh(v: VeilSpec, inv: number, seed: number): THREE.Mesh {
     const rim = rng() < 0.75
     const r = rim ? v.radius * (0.78 + rng() * 0.4) : v.radius * Math.sqrt(rng()) * 0.8
     const y = rim ? (rng() - 0.6) * v.height : v.height * (0.15 + rng() * 0.35)
-    puff.set([Math.cos(a) * r * inv, y * inv, Math.sin(a) * r * inv, v.radius * (0.22 + rng() * 0.22) * inv], i * 4)
+    // Fewer puffs at the far levels, each larger in proportion, so the bank keeps its cover.
+    const grow = Math.sqrt(220 / Math.max(1, v.count))
+    puff.set([Math.cos(a) * r * inv, y * inv, Math.sin(a) * r * inv, v.radius * (0.26 + rng() * 0.22) * grow * inv], i * 4)
     seeds.set([rng(), rng(), rng(), y < 0 ? 1 : 0.2], i * 4)
   }
   g.setAttribute('aPuff', new THREE.InstancedBufferAttribute(puff, 4))
@@ -216,23 +218,36 @@ export function generateCraft(options: CraftOptions): Craft {
   const meshes = new CraftMeshes()
   const result = CLASS_BUILDERS[classId](meshes, rng, form, scale, DETAIL[lod])
 
-  // Recentre on the bounding box of everything solid (lights alone for an orb formation).
+  // Recentre on the bounding box of everything solid (lights alone for an orb formation), and
+  // size it so its greatest extent is exactly `scale`: builders draw proportions, and a few
+  // forms (an orb with satellites, a bipyramid) reach past the size they were asked for.
   const solid = [meshes.parts.hull, meshes.parts.trim, meshes.parts.glow]
   const b = boundsOf(solid)
   const centre: V3 = b ? [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2] : [0, 0, 0]
-  const shift = (p: Vec3): V3 => [p[0] - centre[0], p[1] - centre[1], p[2] - centre[2]]
+  const extent = b ? Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) : 0
+  const fit = extent > 0 && Number.isFinite(extent) ? scale / extent : 1
+  const shift = (p: Vec3): V3 => [(p[0] - centre[0]) * fit, (p[1] - centre[1]) * fit, (p[2] - centre[2]) * fit]
   for (const m of solid) for (let i = 0; i < m.positions.length; i += 3) {
-    m.positions[i] -= centre[0]; m.positions[i + 1] -= centre[1]; m.positions[i + 2] -= centre[2]
+    m.positions[i] = (m.positions[i] - centre[0]) * fit
+    m.positions[i + 1] = (m.positions[i + 1] - centre[1]) * fit
+    m.positions[i + 2] = (m.positions[i + 2] - centre[2]) * fit
   }
-  const lights: CraftLight[] = result.lights.map(l => ({ ...l, position: shift(l.position) }))
-  const veils: VeilSpec[] = result.veils.map(v => ({ ...v, centre: shift(v.centre) }) as VeilSpec)
+  const lights: CraftLight[] = result.lights.map(l => ({ ...l, position: shift(l.position), size: l.size * fit }))
+  const veils: VeilSpec[] = result.veils.map(v => {
+    if (v.kind === 'aura') return { ...v, centre: shift(v.centre), radii: [v.radii[0] * fit, v.radii[1] * fit, v.radii[2] * fit] as V3 }
+    if (v.kind === 'disc') return { ...v, centre: shift(v.centre), radius: v.radius * fit }
+    return { ...v, centre: shift(v.centre), radius: v.radius * fit, height: v.height * fit }
+  })
 
   // The envelope comes from the hull and its second surface; an orb's body is its glow.
   const bodies = [meshes.parts.hull, meshes.parts.trim].filter(m => m.positions.length)
   const env = measureEnvelope(bodies.length ? bodies : [meshes.parts.glow], lights)
   let boundingRadius = 0
   for (const m of solid) for (let i = 0; i < m.positions.length; i += 3) boundingRadius = Math.max(boundingRadius, Math.hypot(m.positions[i], m.positions[i + 1], m.positions[i + 2]))
-  for (const l of lights) boundingRadius = Math.max(boundingRadius, Math.hypot(...l.position) + l.size * ufoParams.haloReach.param.value)
+  // Halos reach the slider's largest setting, so the radius holds whatever it is set to and
+  // the anchors stay a pure function of the options.
+  const haloReach = ufoParams.haloReach.param.def.max ?? 14
+  for (const l of lights) boundingRadius = Math.max(boundingRadius, Math.hypot(...l.position) + l.size * haloReach)
   for (const v of veils) {
     const reach = v.kind === 'aura' ? Math.max(...v.radii) : v.kind === 'disc' ? v.radius : v.radius * 1.5
     boundingRadius = Math.max(boundingRadius, Math.hypot(...v.centre) + reach)
@@ -241,7 +256,7 @@ export function generateCraft(options: CraftOptions): Craft {
   const hb = boundsOf(bodies.length ? bodies : [meshes.parts.glow])
   const centreOfLift: V3 = hb ? [(hb.min[0] + hb.max[0]) / 2, (hb.min[1] + hb.max[1]) / 2, (hb.min[2] + hb.max[2]) / 2] : [0, 0, 0]
   const emitter = result.emitter
-    ? { position: shift(result.emitter.position), normal: result.emitter.normal, radius: result.emitter.radius }
+    ? { position: shift(result.emitter.position), normal: result.emitter.normal, radius: result.emitter.radius * fit }
     : { position: [centreOfLift[0], env.bottomY, centreOfLift[2]] as Vec3, normal: [0, -1, 0] as Vec3, radius: scale * 0.1 }
 
   // Three objects at unit size under a group scaled to metres.

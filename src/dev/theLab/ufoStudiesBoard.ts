@@ -36,12 +36,12 @@ export const SPECIMENS: readonly Specimen[] = [
     sources: [{ label: 'Hudson Valley sightings (Wikipedia)', href: 'https://en.wikipedia.org/wiki/1984_Hudson_Valley_UFO_sightings' }, AARO_2024],
   },
   {
-    id: 'capsule', name: 'Capsule', classId: 'capsule', form: 'tic-tac', seed: 3, style: 'pearl-liquid-metal', basis: 'Witness report',
+    id: 'capsule', name: 'Capsule', classId: 'capsule', form: 'tic-tac', seed: 3, style: 'porcelain', basis: 'Witness report',
     line: 'A smooth white pill with no wings or openings, about 12 m long by one pilot\'s estimate, off Baja California in 2004.',
     sources: [PENTAGON_VIDEOS, { label: 'History.com on the 2004 encounter', href: 'https://www.history.com/news/uss-nimitz-2004-tic-tac-ufo-encounter' }],
   },
   {
-    id: 'cigar', name: 'Cigar', classId: 'cigar', form: 'cigar', seed: 9, style: 'obsidian-mirror', basis: 'Witness report',
+    id: 'cigar', name: 'Cigar', classId: 'cigar', form: 'cigar', seed: 9, style: 'pure-light', basis: 'Witness report',
     line: 'A long glowing body with rounded ends, reported by two airline pilots over Alabama in 1948; later judged a bright meteor.',
     sources: [{ label: 'Chiles and Whitted (Wikipedia)', href: 'https://en.wikipedia.org/wiki/Chiles-Whitted_UFO_encounter' }],
   },
@@ -81,8 +81,8 @@ export const SPECIMENS: readonly Specimen[] = [
     sources: [{ label: 'Hearing transcript', href: 'https://www.govinfo.gov/content/pkg/CHRG-118hhrg53022/html/CHRG-118hhrg53022.htm' }],
   },
   {
-    id: 'monolith', name: 'Monolith shell', classId: 'monolith', form: 'seed', seed: 17, style: 'weathered-stone', basis: 'Fiction',
-    line: 'A vast smooth curved shell standing on end, hanging still in mist for days. The mood of films the owner loves; the forms are our own.',
+    id: 'monolith', name: 'Lantern', classId: 'monolith', form: 'lantern', seed: 17, style: 'weathered-stone', basis: 'Fiction',
+    line: 'A vast still body lying along the horizon, lit from inside through one long slot, hanging in mist for days. Mood from fiction; the form is our own.',
     sources: [],
   },
   {

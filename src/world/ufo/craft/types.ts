@@ -22,7 +22,7 @@ export type CraftClassId =
   | 'saucer'
   /** Pyramids and other faceted solids, up to kilometres across. Facets are the design. */
   | 'pyramid'
-  /** Tall smooth curved shells standing on end, hovering above the ground. */
+  /** Vast smooth still forms of our own: a lantern, a pair, a column, a folded leaf. */
   | 'monolith'
   /** Smooth featureless capsules and lozenges. */
   | 'capsule'
@@ -55,7 +55,7 @@ export const CRAFT_FORMS: Readonly<Record<CraftClassId, readonly string[]>> = {
   saucer: ['lenticular', 'domed', 'bell', 'flanged', 'temple'],
   lens: ['gimbal'],
   pyramid: ['tetrahedron', 'square', 'bipyramid', 'stepped'],
-  monolith: ['seed', 'sail', 'tide-column', 'folded-leaf'],
+  monolith: ['lantern', 'pair', 'tide-column', 'folded-leaf'],
   capsule: ['tic-tac', 'lozenge'],
   triangle: ['black-triangle', 'chevron', 'boomerang'],
   cigar: ['cigar', 'cylinder', 'banded'],
@@ -72,9 +72,10 @@ export type CraftStyleId =
   | 'pearl-liquid-metal'
   | 'pure-light'
   | 'veiled-glass'
+  | 'porcelain'
 
 export const CRAFT_STYLE_IDS: readonly CraftStyleId[] = [
-  'obsidian-mirror', 'weathered-stone', 'pearl-liquid-metal', 'pure-light', 'veiled-glass',
+  'obsidian-mirror', 'weathered-stone', 'pearl-liquid-metal', 'pure-light', 'veiled-glass', 'porcelain',
 ] as const
 
 /** Discrete levels of detail: 0 close, 1 middle distance, 2 far. Never one mesh thinned. */
@@ -87,8 +88,10 @@ export interface CraftOptions {
   /** A named form from `CRAFT_FORMS[classId]`. Omit to draw one from the seed. */
   readonly form?: string
   /**
-   * The craft's greatest extent in metres. Omit for a size drawn from the seed within the
-   * class's natural range (`CRAFT_SCALE_RANGE`).
+   * The craft's greatest extent in metres: the longest side of the box around its hull, trim
+   * and lit bodies (halos and veils, which are light, reach past it). Every form is sized so
+   * this holds exactly. Omit for a size drawn from the seed within the class's natural range
+   * (`CRAFT_SCALE_RANGE`).
    */
   readonly scale?: number
   /** Defaults to 'obsidian-mirror'. */
@@ -149,7 +152,7 @@ export interface Craft {
   readonly seed: number
   readonly style: CraftStyleId
   readonly lod: CraftLod
-  /** The greatest extent in metres, as built. */
+  /** The greatest extent in metres, as built: exactly the requested or drawn size. */
   readonly scale: number
   /** The form built, one of `CRAFT_FORMS[classId]`. */
   readonly form: string

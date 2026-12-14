@@ -49,6 +49,7 @@ export const STYLE_INFO: Readonly<Record<CraftStyleId, StyleInfo>> = {
   'pearl-liquid-metal': { id: 'pearl-liquid-metal', label: 'Pearl liquid metal', summary: 'A mirror metal with a thin-film sheen that shifts hue with the angle, its surface slowly rippling. Iridescence and one moving noise.' },
   'pure-light': { id: 'pure-light', label: 'Pure light', summary: 'No surface at all: the form is only light, brightest at its edges, with filaments drifting through it. Additive, no lighting.' },
   'veiled-glass': { id: 'veiled-glass', label: 'Veiled glass', summary: 'Clear at the centre and milky at the edges, so the craft\'s inner lights show through. Transparent, sorted, no refraction pass.' },
+  porcelain: { id: 'porcelain', label: 'Porcelain', summary: 'Plain white with a soft satin sheen and no detail at all, like the smooth white pill pilots described. One lobe and a light clear coat, no noise.' },
 }
 
 export interface StyleMaterials {
@@ -173,12 +174,21 @@ function veiled(): StyleMaterials {
   return { hull: m }
 }
 
+function porcelain(): StyleMaterials {
+  const m = new THREE.MeshPhysicalNodeMaterial({ color: 0xeeebe4, roughness: 0.4, metalness: 0, clearcoat: 0.35, clearcoatRoughness: 0.25 })
+  // A faint warmth where the surface turns away, as thick glaze does; no texture at all.
+  m.emissiveNode = color(0xfff2e0).mul(pow(float(1).sub(facing()), float(3)).mul(0.04))
+  m.name = 'ufo-porcelain'
+  return { hull: m }
+}
+
 const BUILD: Record<CraftStyleId, () => StyleMaterials> = {
   'obsidian-mirror': () => ({ hull: withPresence(obsidian().hull, 'opaque') }),
   'weathered-stone': () => ({ hull: withPresence(stone().hull, 'opaque') }),
   'pearl-liquid-metal': () => ({ hull: withPresence(pearl().hull, 'opaque') }),
   'pure-light': () => ({ hull: withPresence(pureLight().hull, 'additive') }),
   'veiled-glass': () => ({ hull: withPresence(veiled().hull, 'transparent') }),
+  porcelain: () => ({ hull: withPresence(porcelain().hull, 'opaque') }),
 }
 
 export function styleMaterials(style: CraftStyleId): StyleMaterials {
@@ -252,12 +262,14 @@ export function sharedMaterials(): SharedMaterials {
   cloud.scaleNode = vec2(aPuff.w, aPuff.w)
   cloud.rotationNode = aSeed.z.mul(6.28).add(time.mul(0.01))
   const cq = uv().mul(2).sub(1)
-  const density = mx_fractal_noise_float(vec3(cq.mul(1.6), aSeed.x.mul(9).add(time.mul(0.015))), 3, 2, 0.5).mul(0.5).add(0.5)
-  const fall = pow(clamp(float(1).sub(dot(cq, cq)), 0, 1), float(1.6))
+  // A gaussian body broken gently by slow, broad noise: neighbouring puffs melt into one bank
+  // instead of reading as separate lumps (no threshold, so no edge anywhere inside a puff).
+  const density = mx_fractal_noise_float(vec3(cq.mul(0.8), aSeed.x.mul(9).add(time.mul(0.012))), 2, 2, 0.5).mul(0.5).add(0.6)
+  const fall = exp(dot(cq, cq).mul(-3.2)).sub(0.0408).max(0)
   const under = clamp(aSeed.w, 0, 1)
   const cloudTint = attribute('color', 'vec3').toVarying('vCloudTint')
   cloud.colorNode = vec4(mix(color(0xd8d4cc), cloudTint.mul(1.6), under.mul(0.6)), 1)
-  cloud.opacityNode = smoothstep(0.35, 0.85, density.mul(fall).mul(1.6)).mul(0.55).mul(ufoParams.cloudDensity.uniform).mul(presenceNodes().presence)
+  cloud.opacityNode = clamp(fall.mul(density).mul(density), 0, 1).mul(0.5).mul(ufoParams.cloudDensity.uniform).mul(presenceNodes().presence)
   cloud.name = 'ufo-cloud'
 
   shared = { glow, shell, halo, aura, disc, cloud }
