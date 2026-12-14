@@ -89,26 +89,35 @@ describe('the setting', () => {
 })
 
 describe('the portal cut', () => {
-  it('places one cavern, the same on every build of the world', () => {
+  it('places caverns deterministically, the same on every build of the world', () => {
     const { data } = world('volcanic', 3, 1)
-    expect(data.caverns).toHaveLength(1)
+    expect(data.caverns!.length).toBeGreaterThanOrEqual(1)
     const again = generateTerrain(3, data.settings); sealSeam(again)
     expect(terrainChecksum(again)).toBe(terrainChecksum(data))
-    const { ground: _a, ...first } = data.caverns![0], { ground: _b, ...second } = again.caverns![0]
-    expect(second).toEqual(first)
+    expect(again.caverns!.length).toBe(data.caverns!.length)
+    for (let i = 0; i < data.caverns!.length; i++) {
+      const { ground: _a, ...first } = data.caverns![i], { ground: _b, ...second } = again.caverns![i]
+      expect(second).toEqual(first)
+    }
   })
 
-  it('only lowers ground, only near the cavern, and never under a road', () => {
+  it('only lowers ground, only near a cavern, and never under a road', () => {
     const on = world('volcanic', 3, 1).data, off = world('volcanic', 3, 0).data
-    const c = on.caverns![0], local = { s: 0, t: 0 }
+    const caverns = on.caverns!, local = { s: 0, t: 0 }
     const n = on.resolution, half = on.size / 2
     let changed = 0
     for (let i = 0; i < on.heights.length; i++) {
       if (on.heights[i] === off.heights[i]) continue
       changed++
       expect(on.heights[i]).toBeLessThan(off.heights[i])
-      toLocal(c, -half + (i % n) * on.cell, -half + Math.floor(i / n) * on.cell, local)
-      expect(planDistance(c, local.s, local.t)).toBeLessThan(CAVERN_REACH)
+      const wx = -half + (i % n) * on.cell, wz = -half + Math.floor(i / n) * on.cell
+      let minDist = Infinity
+      for (const c of caverns) {
+        toLocal(c, wx, wz, local)
+        const d = planDistance(c, local.s, local.t)
+        if (d < minDist) minDist = d
+      }
+      expect(minDist).toBeLessThan(CAVERN_REACH)
       expect(on.roadDist[i]).toBeGreaterThan(20)
     }
     expect(changed).toBeGreaterThan(200)
@@ -293,9 +302,11 @@ describe('rebuilds', () => {
     const springs = new SpringCaves(scene, physics, ground, undefined, look, rock)
     const count = () => ({ colliders: physics.colliders.len(), meshes: scene.children.reduce((sum, group) => sum + group.children.length, 0) })
     const first = count()
-    expect(first.colliders).toBe(before + 1 + (data.caves?.length ?? 0))
-    expect(caverns.stats).toMatchObject({ count: 1 })
-    expect([...caverns.precompileMeshes()]).toHaveLength(4)
+    const cavernCount = data.caverns?.length ?? 0
+    expect(cavernCount).toBeGreaterThanOrEqual(1)
+    expect(first.colliders).toBe(before + cavernCount + (data.caves?.length ?? 0))
+    expect(caverns.stats).toMatchObject({ count: cavernCount })
+    expect([...caverns.precompileMeshes()]).toHaveLength(cavernCount * 4)
     for (let i = 0; i < 3; i++) { caverns.rebuild(); springs.rebuild() }
     expect(count()).toEqual(first)
     caverns.dispose(); springs.dispose()

@@ -23,29 +23,32 @@ export interface GroundPatch {
   volcanic: Float32Array
 }
 
+/** Archetype of a carved hillside cavern or through-mountain tunnel (#288, #662). */
+export type CavernArchetype = 'cavern' | 'tight-tunnel' | 'grand-cathedral'
+
 export interface CavernPlacement {
-  /** The mouth: where the tunnel's axis meets the slope, in canonical tile metres. */
+  /** The entry mouth: where the tunnel's axis meets the slope, in canonical tile metres. */
   x: number
   z: number
-  /** Floor height at the mouth. The floor falls gently from here into the hill. */
+  /** Floor height at the entry mouth. */
   y: number
-  /** Unit vector into the hill, along the tunnel. */
+  /** Unit vector into the hill/mountain, along the tunnel. */
   dirX: number
   dirZ: number
-  /** Metres from the mouth to the chamber's centre. */
+  /** Metres from entry mouth to chamber centre (single-mouth) or to exit mouth (through-tunnel). */
   length: number
-  /** Sideways shift of the tunnel by the time it reaches the chamber: the bend. */
+  /** Sideways shift of the tunnel centreline: at the chamber (single-mouth) or mid-mountain (through-tunnel). */
   bend: number
   /** Tunnel half-width and crown height above its floor. */
   tunnelHalf: number
   tunnelHeight: number
-  /** Chamber radii along and across the axis, and its crown height. */
+  /** Chamber radii along and across the axis, and its crown height (0 for tight bores without a hall). */
   chamberLong: number
   chamberWide: number
   chamberHeight: number
-  /** How far the cut runs out in front of the mouth. */
+  /** How far the cut runs out in front of the entry mouth. */
   apron: number
-  /** Distance along the axis where the hill first covers the tunnel's crown: the portal. */
+  /** Distance along the axis where the hill first covers the tunnel's crown: the entry portal. */
   portal: number
   /** Centre and radius of everything the cavern touches, for clearing scenery. */
   centreX: number
@@ -54,6 +57,22 @@ export interface CavernPlacement {
   seed: number
   /** The ground as it was before the carve, under and around the cavern. */
   ground: GroundPatch
+  /** Archetype discriminator (`'cavern'` when omitted). */
+  archetype?: CavernArchetype
+  /** True for valley-to-valley through-mountain tunnels with open portals at both ends (#662). */
+  through?: boolean
+  /** Floor height at the exit mouth (`s = length`) for through-tunnels. */
+  exitY?: number
+  /** How far the cut runs out past the exit mouth into the far valley (defaults to `apron`). */
+  exitApron?: number
+  /** Distance along the axis where the mountain last covers the crown before the exit portal. */
+  exitPortal?: number
+  /** Axial position of the interior chamber centre along `[0, length]` (defaults to `length`). */
+  chamberS?: number
+  /** True when procedural crystal formations grow along the interior cave walls and vault (#662). */
+  hasCrystals?: boolean
+  /** Deterministic mineral palette index (0..3) for interior crystal clusters. */
+  crystalTheme?: number
 }
 
 /** Outside this plan distance from the cavity the ground is untouched. */
@@ -76,9 +95,29 @@ export function openGroundSink(burial: number): number {
   return 2.5 * (1 - smoothstep(0.15, 1, burial))
 }
 
-/** Depth of the cavity's bottom under the driven floor at `s`: hidden in front, a seen floor inside. */
+/** Axial end of the cut tunnel spine (`length` for single-mouth, `length + exitApron` for through-tunnels). */
+export function tunnelEndS(c: CavernPlacement): number {
+  return c.through ? c.length + (c.exitApron ?? c.apron) : c.length
+}
+
+/** Axial position of the interior chamber centre (`chamberS` when set, else `length`). */
+export function chamberCentreS(c: CavernPlacement): number {
+  return c.chamberS ?? c.length
+}
+
+/** True when this cavern carves a widened interior chamber (false for tight through-bores). */
+export function hasChamber(c: CavernPlacement): boolean {
+  return c.chamberLong > 0.5 && c.chamberWide > 0.5 && c.chamberHeight > 0.5
+}
+
+/** Depth of the cavity's bottom under the driven floor at `s`: hidden outside open portals, a seen floor inside. */
 function bottomAt(c: CavernPlacement, s: number): number {
-  return -FLOOR_LIFT + (UNDER_FLOOR + FLOOR_LIFT) * smoothstep(c.portal + 2, c.portal - 4, s)
+  const entryOpen = smoothstep(c.portal + 2, c.portal - 4, s)
+  const exitOpen = c.through && c.exitPortal !== undefined
+    ? smoothstep(c.exitPortal - 2, c.exitPortal + 4, s)
+    : 0
+  const open = entryOpen > exitOpen ? entryOpen : exitOpen
+  return -FLOOR_LIFT + (UNDER_FLOOR + FLOOR_LIFT) * open
 }
 /** Rock kept between the highest crown and the top of the meshed volume. */
 export const VOLUME_HEADROOM = 12
@@ -100,10 +139,15 @@ export function toWorld(c: CavernPlacement, s: number, t: number, out: { x: numb
 
 /** Sideways position of the tunnel's centreline at `s`. */
 export function centreline(c: CavernPlacement, s: number): number {
+  if (c.through) {
+    if (s <= 0 || s >= c.length) return 0
+    const bell = Math.sin((s / Math.max(1, c.length)) * Math.PI)
+    return c.bend * bell * bell
+  }
   return c.bend * smoothstep(c.length * 0.2, c.length * 0.9, s)
 }
 
-/** The driven floor's height at `s`: a 2 per cent fall into the hill, level inside the chamber. */
+/** The driven floor's height at `s`: gentle constant grade between mouths (or 2% fall into a single-mouth chamber). */
 export function floorAt(c: CavernPlacement, s: number): number {
   // Round both grade changes over 16 m. On a 4 m grid even a diagonal
   // triangle then interpolates the floor to within a centimetre.
@@ -114,12 +158,19 @@ export function floorAt(c: CavernPlacement, s: number): number {
     return (distance + halfBlend) ** 2 / (4 * halfBlend)
   }
   const along = roundedRise(s) - roundedRise(s - c.length)
+  if (c.through && c.exitY !== undefined) {
+    const grade = (c.exitY - c.y) / Math.max(1, c.length)
+    return c.y + grade * along
+  }
   return c.y - 0.02 * along
 }
 
-/** Tunnel half-width at `s`: flared a quarter wider at the mouth. */
+/** Tunnel half-width at `s`: flared a quarter wider at each open mouth. */
 function tunnelHalfAt(c: CavernPlacement, s: number): number {
-  return c.tunnelHalf * (1 + 0.25 * smoothstep(10, -4, s))
+  const entryFlare = smoothstep(10, -4, s)
+  const exitFlare = c.through ? smoothstep(c.length - 10, c.length + 4, s) : 0
+  const flare = entryFlare > exitFlare ? entryFlare : exitFlare
+  return c.tunnelHalf * (1 + 0.25 * flare)
 }
 
 /**
@@ -127,11 +178,15 @@ function tunnelHalfAt(c: CavernPlacement, s: number): number {
  * positive outside. Without the rock's relief, so it is cheap and smooth.
  */
 export function planDistance(c: CavernPlacement, s: number, t: number): number {
-  const sc = s < -c.apron ? -c.apron : s > c.length ? c.length : s
+  const endS = tunnelEndS(c)
+  const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
   const ds = s - sc
   const dt = t - centreline(c, sc)
   const tube = Math.sqrt(ds * ds + dt * dt) - tunnelHalfAt(c, sc)
-  const es = (s - c.length) / c.chamberLong, et = (t - c.bend) / c.chamberWide
+  if (!hasChamber(c)) return tube
+  const cs = chamberCentreS(c)
+  const ct = centreline(c, cs)
+  const es = (s - cs) / c.chamberLong, et = (t - ct) / c.chamberWide
   const chamber = (Math.sqrt(es * es + et * et) - 1) * Math.min(c.chamberLong, c.chamberWide)
   return tube < chamber ? tube : chamber
 }
@@ -181,7 +236,8 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   if (hill < -6) { out.value = hill; out.skin = 0; return out }
 
   // Tunnel: an arch on the floor, with upright walls below floor level and round ends.
-  const sc = s < -c.apron ? -c.apron : s > c.length ? c.length : s
+  const endS = tunnelEndS(c)
+  const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
   const ds = s - sc
   const dt = t - centreline(c, sc)
   const across = Math.sqrt(ds * ds + dt * dt)
@@ -194,21 +250,26 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     tube = (Math.sqrt(ea * ea + ey * ey) - 1) * Math.min(half, c.tunnelHeight)
   } else tube = across - half
 
-  // Chamber: half an ellipsoid on the floor.
-  // On the tunnel's own floor line, so the two floors are one plane where they meet.
-  const chamberFloor = floor
-  const es = (s - c.length) / c.chamberLong, et = (t - c.bend) / c.chamberWide
-  const plan2 = es * es + et * et
-  const planScale = Math.min(c.chamberLong, c.chamberWide)
-  let chamber: number
-  if (y >= chamberFloor + FLOOR_LIFT) {
-    const ey = (y - chamberFloor - FLOOR_LIFT) / c.chamberHeight
-    chamber = (Math.sqrt(plan2 + ey * ey) - 1) * Math.min(planScale, c.chamberHeight)
-  } else chamber = (Math.sqrt(plan2) - 1) * planScale
-
-  // One floor under both, cut after they are joined: rounding two floors together would dig a
-  // trench across the chamber's doorway.
-  let cavity = smoothMin(tube, chamber, 3)
+  // Chamber: half an ellipsoid on the floor (present for single-mouth caverns and grand cathedrals;
+  // omitted for tight exploratory through-bores).
+  let cavity = tube
+  const withChamber = hasChamber(c)
+  const cs = chamberCentreS(c)
+  const ct = withChamber ? centreline(c, cs) : 0
+  if (withChamber) {
+    const chamberFloor = floor
+    const es = (s - cs) / c.chamberLong, et = (t - ct) / c.chamberWide
+    const plan2 = es * es + et * et
+    const planScale = Math.min(c.chamberLong, c.chamberWide)
+    let chamber: number
+    if (y >= chamberFloor + FLOOR_LIFT) {
+      const ey = (y - chamberFloor - FLOOR_LIFT) / c.chamberHeight
+      chamber = (Math.sqrt(plan2 + ey * ey) - 1) * Math.min(planScale, c.chamberHeight)
+    } else chamber = (Math.sqrt(plan2) - 1) * planScale
+    // One floor under both, cut after they are joined: rounding two floors together would dig a
+    // trench across the chamber's doorway.
+    cavity = smoothMin(tube, chamber, 3)
+  }
   const under = tubeBase - y
   if (under > cavity) cavity = under
   // Deep in the rock the surface is out of reach: skip the relief.
@@ -217,22 +278,43 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   // where it can move the surface: it is most of the cost of a sample.
   // It fades out at the floor, which stays the level plane the wheels are on.
   const lift = smoothstep(0.2, 2.6, y - floor)
-  if (lift > 0 && cavity < 4.5 && cavity > -4.5) cavity += lift * ( 1.15 * fbm3(s * 0.085, y * 0.11, t * 0.085, c.seed, 3) + 0.3 * noise3(s * 0.31, y * 0.31, t * 0.31, c.seed + 977))
+  if (lift > 0 && cavity < 4.5 && cavity > -4.5) cavity += lift * (1.15 * fbm3(s * 0.085, y * 0.11, t * 0.085, c.seed, 3) + 0.3 * noise3(s * 0.31, y * 0.31, t * 0.31, c.seed + 977))
 
-  // A pillar left standing in the chamber, flared into floor and roof.
-  const ps = s - (c.length + c.chamberLong * 0.22), pt = t - (c.bend - Math.sign(c.bend || 1) * c.chamberWide * 0.3)
-  const pr2 = ps * ps + pt * pt
-  if (pr2 < 81) {
-    const pr = Math.sqrt(pr2)
-    let pu = (y - chamberFloor) / c.chamberHeight
-    pu = pu < -0.1 ? -0.1 : pu > 1.1 ? 1.1 : pu
-    const flare = (2 * pu - 1) * (2 * pu - 1)
-    const pillar = 1.9 + 2.6 * flare * flare + 0.5 * noise3(s * 0.2, y * 0.16, t * 0.2, c.seed + 311) - pr
-    cavity = smoothMax(cavity, pillar, 2)
+  // Natural rock pillar(s) left standing inside the chamber, offset cleanly away from the driving centreline.
+  if (withChamber) {
+    const sideSign = Math.sign(c.bend || 1)
+    // Single-mouth cavern keeps its exact original pillar placement; grand cathedral offsets its pillars
+    // to the side flanks of the vaulted hall so the through-mountain drive lane stays wide open.
+    const ps = s - (c.through ? cs + c.chamberLong * 0.18 : cs + c.chamberLong * 0.22)
+    const pt = t - (ct - sideSign * (c.through ? Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.56) : c.chamberWide * 0.3))
+    const pr2 = ps * ps + pt * pt
+    if (pr2 < 81) {
+      const pr = Math.sqrt(pr2)
+      let pu = (y - floor) / c.chamberHeight
+      pu = pu < -0.1 ? -0.1 : pu > 1.1 ? 1.1 : pu
+      const flare = (2 * pu - 1) * (2 * pu - 1)
+      const pillar = 1.9 + 2.6 * flare * flare + 0.5 * noise3(s * 0.2, y * 0.16, t * 0.2, c.seed + 311) - pr
+      cavity = smoothMax(cavity, pillar, 2)
+    }
+    if (c.through && c.chamberWide >= 14) {
+      const ps2 = s - (cs - c.chamberLong * 0.20)
+      const pt2 = t - (ct + sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.58))
+      const pr2b = ps2 * ps2 + pt2 * pt2
+      if (pr2b < 81) {
+        const pr = Math.sqrt(pr2b)
+        let pu = (y - floor) / c.chamberHeight
+        pu = pu < -0.1 ? -0.1 : pu > 1.1 ? 1.1 : pu
+        const flare = (2 * pu - 1) * (2 * pu - 1)
+        const pillar = 1.7 + 2.4 * flare * flare + 0.5 * noise3(s * 0.2, y * 0.16, t * 0.2, c.seed + 547) - pr
+        cavity = smoothMax(cavity, pillar, 2)
+      }
+    }
   }
 
-  // The collar: a band of rock round the tunnel where it leaves the hill, the portal's brow.
-  const band = 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
+  // The collar: a band of rock round the tunnel where it leaves the hill, the portal's brow (at both mouths for through-tunnels).
+  const bandEntry = 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
+  const bandExit = c.through && c.exitPortal !== undefined ? 2.2 - Math.abs(s - (c.exitPortal + 1.5)) * 0.75 : -4
+  const band = bandEntry > bandExit ? bandEntry : bandExit
   const shell = 2.1 - Math.abs(tube)
   let collar = shell < band ? shell : band
   if (y < floor - 0.5) collar = -4
@@ -254,7 +336,8 @@ export function rockFieldColumn(
   c: CavernPlacement, s: number, t: number, y0: number, voxel: number, ny: number,
   ground: number, out: Float32Array, start: number, stride: number,
 ): void {
-  const sc = s < -c.apron ? -c.apron : s > c.length ? c.length : s
+  const endS = tunnelEndS(c)
+  const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
   const ds = s - sc
   const dt = t - centreline(c, sc)
   const across = Math.sqrt(ds * ds + dt * dt)
@@ -266,18 +349,36 @@ export function rockFieldColumn(
   const invTubeH = 1 / (c.tunnelHeight + floor - tubeBase)
   const tubeScale = Math.min(half, c.tunnelHeight)
   const tubeBelow = across - half
-  const es = (s - c.length) / c.chamberLong, et = (t - c.bend) / c.chamberWide
+
+  const withChamber = hasChamber(c)
+  const cs = chamberCentreS(c)
+  const ct = withChamber ? centreline(c, cs) : 0
+  const es = withChamber ? (s - cs) / c.chamberLong : 0
+  const et = withChamber ? (t - ct) / c.chamberWide : 0
   const plan2 = es * es + et * et
-  const planScale = Math.min(c.chamberLong, c.chamberWide)
-  const chamberScale = Math.min(planScale, c.chamberHeight)
-  const chamberBelow = (Math.sqrt(plan2) - 1) * planScale
+  const planScale = withChamber ? Math.min(c.chamberLong, c.chamberWide) : 1
+  const chamberScale = withChamber ? Math.min(planScale, c.chamberHeight) : 1
+  const chamberBelow = withChamber ? (Math.sqrt(plan2) - 1) * planScale : 1e6
   const chamberFloorTop = floor + FLOOR_LIFT
-  const invChamberH = 1 / c.chamberHeight
-  const ps = s - (c.length + c.chamberLong * 0.22), pt = t - (c.bend - Math.sign(c.bend || 1) * c.chamberWide * 0.3)
+  const invChamberH = withChamber ? 1 / c.chamberHeight : 0
+
+  const sideSign = Math.sign(c.bend || 1)
+  const ps = withChamber ? s - (c.through ? cs + c.chamberLong * 0.18 : cs + c.chamberLong * 0.22) : 100
+  const pt = withChamber ? t - (ct - sideSign * (c.through ? Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.56) : c.chamberWide * 0.3)) : 100
   const pr2 = ps * ps + pt * pt
-  const nearPillar = pr2 < 81
+  const nearPillar = withChamber && pr2 < 81
   const pr = nearPillar ? Math.sqrt(pr2) : 0
-  const band = 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
+
+  const hasSecondPillar = withChamber && !!c.through && c.chamberWide >= 14
+  const ps2 = hasSecondPillar ? s - (cs - c.chamberLong * 0.20) : 100
+  const pt2 = hasSecondPillar ? t - (ct + sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.58)) : 100
+  const pr2b = ps2 * ps2 + pt2 * pt2
+  const nearPillar2 = hasSecondPillar && pr2b < 81
+  const prB = nearPillar2 ? Math.sqrt(pr2b) : 0
+
+  const bandEntry = 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
+  const bandExit = c.through && c.exitPortal !== undefined ? 2.2 - Math.abs(s - (c.exitPortal + 1.5)) * 0.75 : -4
+  const band = bandEntry > bandExit ? bandEntry : bandExit
   const floorLow = floor - 0.5
   const s085 = s * 0.085, t085 = t * 0.085
   const s31 = s * 0.31, t31 = t * 0.31
@@ -298,12 +399,15 @@ export function rockFieldColumn(
       const ey = (y - tubeBase) * invTubeH
       tube = (Math.sqrt(ea2 + ey * ey) - 1) * tubeScale
     } else tube = tubeBelow
-    let chamber: number
-    if (y >= chamberFloorTop) {
-      const ey = (y - chamberFloorTop) * invChamberH
-      chamber = (Math.sqrt(plan2 + ey * ey) - 1) * chamberScale
-    } else chamber = chamberBelow
-    let cavity = smoothMin(tube, chamber, 3)
+    let cavity = tube
+    if (withChamber) {
+      let chamber: number
+      if (y >= chamberFloorTop) {
+        const ey = (y - chamberFloorTop) * invChamberH
+        chamber = (Math.sqrt(plan2 + ey * ey) - 1) * chamberScale
+      } else chamber = chamberBelow
+      cavity = smoothMin(tube, chamber, 3)
+    }
     const under = tubeBase - y
     if (under > cavity) cavity = under
     if (cavity > 6 && hill > 6) { out[fi] = cavity < hill ? cavity : hill; continue }
@@ -316,6 +420,13 @@ export function rockFieldColumn(
       pu = pu < -0.1 ? -0.1 : pu > 1.1 ? 1.1 : pu
       const flare = (2 * pu - 1) * (2 * pu - 1)
       const pillar = 1.9 + 2.6 * flare * flare + 0.5 * noise3(s20, y * 0.16, t20, c.seed + 311) - pr
+      cavity = smoothMax(cavity, pillar, 2)
+    }
+    if (nearPillar2) {
+      let pu = (y - floor) * invChamberH
+      pu = pu < -0.1 ? -0.1 : pu > 1.1 ? 1.1 : pu
+      const flare = (2 * pu - 1) * (2 * pu - 1)
+      const pillar = 1.7 + 2.4 * flare * flare + 0.5 * noise3(s20, y * 0.16, t20, c.seed + 547) - prB
       cavity = smoothMax(cavity, pillar, 2)
     }
     let collar = -4
