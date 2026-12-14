@@ -15,7 +15,7 @@ import { createGeodesicGlassMaterial, createSpaceBaseSolidMaterial } from '../..
 import { headlampMaterial } from '../../src/vehicles/effects/headlampOptics'
 import { applyShowroom } from '../../src/vehicles/skins/showroom'
 import { params } from '../../shared/params'
-import { vehicleShading } from '../../src/core/quality'
+import { qualityProfile, vehicleShading } from '../../src/core/quality'
 import { shaderScopeErrors } from '../lib/shaderScope'
 
 function buildWithFog(
@@ -152,7 +152,8 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
     }
   })
 
-  it('tags production materials with the right leanFog tier and keeps terrain on full weatherFog', () => {
+  it('tags production materials with the right leanFog tier and gates horizon materials to mobile', () => {
+    const prevProfile = qualityProfile.value
     const fallMat = createFallMaterial()
     const stoneMat = createOpaqueStoneMaterial({ name: 'test-stone' })
     const opticsMat = headlampMaterial(uniform(1), uniform(0))
@@ -177,8 +178,29 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
       expect((glassMesh.material as THREE.Material).userData.leanFog).toBe('fx')
       expect(terrainLook.material.userData.leanFog).toBeUndefined()
 
-      // Local world props: cave-rock, architectural-solid, space-base-solid -> 'underwater'; space-base-glass -> 'fx'.
       terrainLook.setLook(0, false, false, 1e6)
+
+      // Desktop profile: horizon-spanning / terrain-welded materials stay on full planetary weatherFog.
+      params.set(qualityProfile.def.id, 2) // desktop
+      const deskCave = createCaveRock(terrainLook)
+      const deskArch = createArchitecturalSolidMaterial()
+      const deskSbSolid = createSpaceBaseSolidMaterial(uniform(0))
+      const deskSbGlass = createGeodesicGlassMaterial(uniform(new THREE.Color(0x88ccff)))
+      try {
+        expect(deskCave.material.userData.leanFog).toBeUndefined()
+        expect(deskArch.name).toBe('architectural-solid')
+        expect(deskArch.userData.leanFog).toBeUndefined()
+        expect(deskSbSolid.userData.leanFog).toBeUndefined()
+        expect(deskSbGlass.userData.leanFog).toBeUndefined()
+      } finally {
+        deskCave.dispose()
+        deskArch.dispose()
+        deskSbSolid.dispose()
+        deskSbGlass.dispose()
+      }
+
+      // Mobile profile: horizon-spanning / terrain-welded props opt into leanFog ('underwater' / 'fx').
+      params.set(qualityProfile.def.id, 1) // mobile
       const cave = createCaveRock(terrainLook)
       const archSolid = createArchitecturalSolidMaterial()
       const sbSolid = createSpaceBaseSolidMaterial(uniform(0))
@@ -237,6 +259,7 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
       opticsMat.dispose()
       terrainLook.dispose()
       params.set(vehicleShading.def.id, prevShade)
+      params.set(qualityProfile.def.id, prevProfile)
     }
   })
 })

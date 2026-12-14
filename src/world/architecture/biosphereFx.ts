@@ -36,6 +36,7 @@ import {
 import type { BiosphereDomeAnchor } from './meshBuilder'
 import { archRng, range } from './grammar'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 
 const _sampleFloatUniform = () => uniform(0)
@@ -59,7 +60,7 @@ export function createSpaceBaseSolidMaterial(
   mat.name = 'space-base-solid'
   // Share the existing FrontSide Sun cascade depth pipeline instead of compiling a separate DoubleSide shadow shader (#151).
   mat.shadowSide = THREE.FrontSide
-  mat.userData.leanFog = 'underwater'
+  if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.84)
   const baseCol = attribute('color', 'vec3')
   const surfAttr = attribute('aSurface', 'vec4')
@@ -89,7 +90,7 @@ export function createGeodesicGlassMaterial(
   })
   mat.name = 'space-base-glass'
   mat.forceSinglePass = true
-  mat.userData.leanFog = 'fx'
+  if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
   const ndv = clamp(abs(dot(normalView.normalize(), positionViewDirection.normalize())), 0.0, 1.0)
   const fresnel = pow(float(1.0).sub(ndv), 2.4)
   const poolMask = smoothstep(0.82, 0.96, abs(normalLocal.y))

@@ -11,6 +11,7 @@ import type { System } from '../../core/Game'
 // same MaterialX noise as before on WebGL 2 and on GPUs without it (core/shaderF16.ts).
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../core/quality'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
@@ -166,7 +167,7 @@ export function sharedArchitecturalSolidMaterial(scene: THREE.Scene): {
 export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniforms & { archMode?: THREE.UniformNode<'float', number> } = {}): THREE.MeshStandardNodeMaterial {
   const solid = new THREE.MeshStandardNodeMaterial()
   solid.name = 'architectural-solid'
-  solid.userData.leanFog = 'underwater'
+  if (resolvedQualityProfile() === 'mobile') solid.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(solid, 0.84)
   const archMode = opts.archMode ?? uniform(opts.mode ?? 0)
   const isPadOn = archMode.greaterThan(0.5).and(archMode.lessThan(1.5))

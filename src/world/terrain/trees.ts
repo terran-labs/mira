@@ -17,6 +17,7 @@ import { vertexColor } from 'three/tsl'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { useRoughEnvironment } from './vegBlend'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { resolvedQualityProfile } from '../../core/quality'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
 import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
@@ -349,9 +350,11 @@ export class Trees implements System {
     useRoughEnvironment(this.material)
     this.group.name = 'trees'
     this.material.name = 'trees'
-    this.material.userData.leanFog = 'fx'
     this.glow.name = 'tree-crystals'
-    this.glow.userData.leanFog = 'fx'
+    if (resolvedQualityProfile() === 'mobile') {
+      this.material.userData.leanFog = 'fx'
+      this.glow.userData.leanFog = 'fx'
+    }
     this.group.matrixAutoUpdate = false
     this.group.matrixWorldAutoUpdate = false
     applyCurve(this.material, 'instance')

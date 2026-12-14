@@ -2091,7 +2091,7 @@ export class AlienSkyMesh extends Mesh {
       // Mobile 2 <-> 3 Auto transitions never recompile the sky dome (#151).
       const leanMobile = resolvedQualityProfile() === 'mobile' && level <= 3
       const sunLookMode = Math.max(0, Math.min(4, Math.round(skySunLook.value)))
-      const auroraActive = auroraFrequency.value > 0 || skyAuroraActivity.value > 0
+      const auroraActive = auroraFrequency.value > 0 || skyAuroraActivity.value > 0 || skyAuroraConfluence.value > 0
       const includeIono = auroraActive && !leanMobile && skyIonosphereAurora.value > 0 && skyIonoLayers.value >= 1
       let domeAuroraMask = 0
       if (!includeIono && auroraActive) {
@@ -2198,6 +2198,7 @@ export class AlienSkyMesh extends Mesh {
         || id === skyAuroraStyle.def.id
         || id === auroraFrequency.def.id
         || id === skyAuroraActivity.def.id
+        || id === skyAuroraConfluence.def.id
         || id === 'terrain.look'
         || id === 'terrain.dry'
         || id === 'terrain.kind'
