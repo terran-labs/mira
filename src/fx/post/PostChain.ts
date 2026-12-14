@@ -2095,6 +2095,7 @@ export class PostChain {
       invDist: N
       dist: N
       ray: N
+      builder: N
       sampleDepth: (at: N) => N
       ensureDepth: () => void
       ensureView: () => void
@@ -2149,33 +2150,38 @@ export class PostChain {
     }
     if (sharpenOn) {
       // Inline 5-tap Contrast-Adaptive Sharpening (RCAS, zero extra render pass).
-      // Guard on live u.sharpen so setting sharpening to 0 skips all 4 full-res neighbor taps.
-      const rcas = Fn(([c]: [N], b: N) => {
+      // Guard on live u.sharpen and skip far-plane sky pixels (depth >= 0.99995) so ~35-45%
+      // sky/horizon pixels skip all 4 full-res RGBA16F neighbor reads and RCAS ALU while
+      // caching ctx.d0 for downstream skyBanks and sun effects (#445).
+      const rcas = (c: N, ctx: HdrPixelCtx): N => {
         const out = vec3(c).toVar()
         If(u.sharpen.greaterThan(0.001), () => {
-          const p = uv().toVar()
-          const n = color.sample(vec2(p.x, vNbrUv.z)).level(float(0)).rgb.toVar()
-          const s = color.sample(vec2(p.x, vNbrUv.w)).level(float(0)).rgb.toVar()
-          const w = color.sample(vec2(vNbrUv.x, p.y)).level(float(0)).rgb.toVar()
-          const e = color.sample(vec2(vNbrUv.y, p.y)).level(float(0)).rgb.toVar()
-          if (useShaderF16(b)) {
-            enableF16(b)
-            out.assign(rcasCombineF16({ cIn: c, nIn: n, sIn: s, wIn: w, eIn: e, sharpenIn: u.sharpen }))
-          } else {
-            const mn = min(c, min(min(n, s), min(w, e))).toVar()
-            const mx = max(c, max(max(n, s), max(w, e))).toVar()
-            // Flat sky/water/road neighborhoods have zero contrast to sharpen: skip vec3 div + sqrt + div.
-            If(dot(mx.sub(mn) as N, vec3(1)).greaterThan(0.003), () => {
-              // Adaptive weight suppresses ringing on high-contrast specular edges.
-              const amp = clamp(min(mn, vec3(2).sub(mx)).div(max(mx, vec3(1e-4))), vec3(0), vec3(1)).sqrt()
-              const k = amp.mul(u.sharpen.mul(-0.22)).toVar()
-              out.assign(max(c.add(n.add(s).add(w).add(e).mul(k)).div(vec3(1).add(k.mul(4))), vec3(0)))
-            })
-          }
+          ctx.ensureDepth()
+          If(ctx.d0.lessThan(0.99995), () => {
+            const p = ctx.p
+            const n = color.sample(vec2(p.x, vNbrUv.z)).level(float(0)).rgb.toVar()
+            const s = color.sample(vec2(p.x, vNbrUv.w)).level(float(0)).rgb.toVar()
+            const w = color.sample(vec2(vNbrUv.x, p.y)).level(float(0)).rgb.toVar()
+            const e = color.sample(vec2(vNbrUv.y, p.y)).level(float(0)).rgb.toVar()
+            if (useShaderF16(ctx.builder)) {
+              enableF16(ctx.builder)
+              out.assign(rcasCombineF16({ cIn: out, nIn: n, sIn: s, wIn: w, eIn: e, sharpenIn: u.sharpen }))
+            } else {
+              const mn = min(out, min(min(n, s), min(w, e))).toVar()
+              const mx = max(out, max(max(n, s), max(w, e))).toVar()
+              // Flat sky/water/road neighborhoods have zero contrast to sharpen: skip vec3 div + sqrt + div.
+              If(dot(mx.sub(mn) as N, vec3(1)).greaterThan(0.003), () => {
+                // Adaptive weight suppresses ringing on high-contrast specular edges.
+                const amp = clamp(min(mn, vec3(2).sub(mx)).div(max(mx, vec3(1e-4))), vec3(0), vec3(1)).sqrt()
+                const k = amp.mul(u.sharpen.mul(-0.22)).toVar()
+                out.assign(max(out.add(n.add(s).add(w).add(e).mul(k)).div(vec3(1).add(k.mul(4))), vec3(0)))
+              })
+            }
+          })
         })
         return out
-      })
-      hdrStages.push((inHdr) => rcas(inHdr))
+      }
+      hdrStages.push((inHdr, ctx) => rcas(inHdr, ctx))
     }
     // Composite inline clouds and distant fog banks across the sky (unifiedFog.ts, issue 389).
     // When both are active, share one depth read, one view ray, one waterline visibility, and
@@ -2569,6 +2575,7 @@ export class PostChain {
         chromaWeight: u.bloomChroma,
         knee: u.bloomKnee,
         anamorphic: u.bloomAnamorphic,
+        leanPrefilter: tier !== 'full',
       })
       // Quarter-res Dual-Kawase bloom on lite/base tiers and 0.35x on full Cinematic/Ultra
       // cuts 5 full render passes per frame (12 -> 7) without depending on live taauScale.
@@ -3034,7 +3041,7 @@ export class PostChain {
     const vPostWorldRay: N = needsSharedView
       ? u.camWorld.mul(vec4(getViewPosition(uv(), float(0.5), u.projInv), 0)).xyz.toVarying('vPostWorldRay')
       : null
-    const hdr: N = Fn(() => {
+    const hdr: N = Fn((_: unknown[], builder: N) => {
       const p = uv().toVar()
       const pw = evalPostWaterSurface(p, u.projInv, u.camWorld).toVar()
       const d0 = float(1).toVar()
@@ -3070,7 +3077,7 @@ export class PostChain {
           hasRay.assign(1)
         })
       }
-      const ctx: HdrPixelCtx = { p, pw, d0, vis, view, invDist, dist, ray, sampleDepth: sampleDepthFn, ensureDepth, ensureView, ensureRay }
+      const ctx: HdrPixelCtx = { p, pw, d0, vis, view, invDist, dist, ray, builder, sampleDepth: sampleDepthFn, ensureDepth, ensureView, ensureRay }
       let cur: N = composeOn ? base() : color.rgb
       for (const stage of hdrStages) cur = stage(cur, ctx)
       return cur

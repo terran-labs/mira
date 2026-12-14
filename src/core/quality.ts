@@ -323,6 +323,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.cloudHighRes': [false, false, false, false, false, D],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
+  // Underwater murk focus: off on Mobile High so High drops 3 focus passes and shares
+  // Mobile Medium's post graph shape without focus pipeline rebuilds (#445, #151).
+  'post.underwaterFocus': [0, 0, 0, 0, D, D],
   'post.volumetricFog': [0, 0, 0, 0, 0, 0],
   // Mobile froxel volume budget: 32 slices (64x36x32 = 73k cells) at Cinematic and 40 at Ultra,
   // 3.4x lighter than Desktop's 48-slice atlas while keeping smooth volumetric headlight beams.
