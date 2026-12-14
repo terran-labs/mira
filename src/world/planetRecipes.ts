@@ -141,8 +141,8 @@ export const PLANETS: readonly PlanetRecipe[] = [
       'sky.rayleighR': 13, 'sky.rayleighG': 14.5, 'sky.rayleighB': 28, 'sky.rayleigh': 1.0,
       'sky.turbidity': 3.4, 'sky.mieCoefficient': 0.0085, 'sky.mieDirectionalG': 0.78, 'sky.nightBrightness': 1.15,
       'sky.aurora': 1.15, 'sky.meteors': 1.25, 'weather.cloudCoverage': 0.12, 'weather.fogDensity': 0.00010, 'sun.timeOfDay': 16.3, 'world.atmosphere': 1.12,
-      // Black glass reflects less skylight than lighter rock; keep ridges readable without chalky starlight glare (#683).
-      'sun.nightSkyFill': 1.35,
+      // The black glass reflects much less skylight than the other ground palettes.
+      'sun.nightSkyFill': 1.8,
       'terrain.kind': 0, 'terrain.look': 5, 'world.seaKind': 0, 'world.lavaAltitude': 0,
       'terrain.islandRadius': 800, 'terrain.coastWobble': 0.28,
       'terrain.volcanoHeight': 600, 'terrain.volcanoRadius': 330, 'terrain.calderaSize': 62,
