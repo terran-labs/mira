@@ -66,6 +66,12 @@ test('MainActivity uses singleTask launch mode, caches finite thermalHeadroom, a
     'applyRequestedFrameRate',
     'preferredRefreshRate',
     'setRequestedFrameRate',
+    'setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)',
+    '@JavascriptInterface fun setGameState(isLoading: Boolean, mode: Int)',
+    'GameState(isLoading, clamped)',
+    'uiFrameHints',
+    'gameStateHints',
+    'removeCallbacks(displayLog)',
   ]) {
     assert.ok(mainActivity.includes(required), `MainActivity.kt missing ${required}`)
   }

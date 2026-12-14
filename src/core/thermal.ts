@@ -18,6 +18,7 @@ interface NativeBridge {
   thermalStatus?: () => number
   thermalHeadroom?: (seconds: number) => number
   setFrameRate?: (hz: number) => void
+  setGameState?: (isLoading: boolean, mode: number) => void
 }
 const bridge = (): NativeBridge | undefined => (typeof window === 'undefined' ? undefined : (window as Window & { MiraNative?: NativeBridge }).MiraNative)
 
@@ -26,6 +27,9 @@ export const THERMAL_HEADROOM_CACHE_MS = 11_000
 const headroomCache = new Map<number, { value: number; at: number; native: NativeBridge }>()
 let lastFrameRateBridge: NativeBridge | null = null
 let lastNativeFrameRate = -1
+let lastGameStateBridge: NativeBridge | null = null
+let lastNativeGameLoading: boolean | null = null
+let lastNativeGameMode = -1
 
 /** Clear cached thermal headroom readings (for unit tests). */
 export function resetThermalHeadroomCache(): void { headroomCache.clear() }
@@ -42,6 +46,25 @@ export function setNativeFrameRate(hz: number): void {
   lastFrameRateBridge = native
   lastNativeFrameRate = target
   try { native.setFrameRate(target) } catch { /* Native refresh-rate hint is optional. */ }
+}
+
+export type NativeGameStateMode = 'none' | 'gameplay' | 'content'
+const GAME_STATE_MODES: Record<NativeGameStateMode, number> = {
+  none: 1,     // Android GameState.MODE_NONE
+  gameplay: 3, // Android GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE
+  content: 4,  // Android GameState.MODE_CONTENT
+}
+
+/** Report loading and gameplay state to Android 13+ GameManager (safe no-op in plain browsers). */
+export function setNativeGameState(isLoading: boolean, mode: NativeGameStateMode): void {
+  const native = bridge()
+  if (!native?.setGameState) return
+  const code = GAME_STATE_MODES[mode]
+  if (native === lastGameStateBridge && isLoading === lastNativeGameLoading && code === lastNativeGameMode) return
+  lastGameStateBridge = native
+  lastNativeGameLoading = isLoading
+  lastNativeGameMode = code
+  try { native.setGameState(isLoading, code) } catch { /* Native GameState hint is optional. */ }
 }
 
 export type AndroidGameMode = 'standard' | 'battery' | 'performance'

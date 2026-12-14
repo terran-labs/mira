@@ -3,6 +3,7 @@ package cc.mira.app
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.GameManager
+import android.app.GameState
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -59,8 +60,18 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val reportScript by lazy { resources.openRawResource(R.raw.report_bridge).bufferedReader().use { it.readText() } }
     @Volatile private var requestedRate: Float = 0f
+    private var uiFrameHintsEnabled = false
+    private var gameStateHintsEnabled = true
+    private var lastGameStateLoading: Boolean? = null
+    private var lastGameStateMode: Int? = null
     private val thermalHeadroomLock = Any()
     private val thermalHeadroomCache = HashMap<Int, Pair<Float, Long>>()
+    private val displayLog = object : Runnable {
+        override fun run() {
+            Log.i(TAG, "display ${display?.refreshRate} Hz mode ${display?.mode?.modeId} thermal ${power?.currentThermalStatus}")
+            if (::web.isInitialized) web.postDelayed(this, 5000)
+        }
+    }
 
     private var frameHints: PerformanceHintManager.Session? = null
     private var hintTargetNs = 0L
@@ -85,21 +96,40 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun applyGameState(isLoading: Boolean, mode: Int) {
+        if (Build.VERSION.SDK_INT < 33 || !gameStateHintsEnabled) return
+        val clamped = mode.coerceIn(0, 4)
+        if (lastGameStateLoading == isLoading && lastGameStateMode == clamped) return
+        lastGameStateLoading = isLoading
+        lastGameStateMode = clamped
+        try {
+            getSystemService(GameManager::class.java)?.setGameState(GameState(isLoading, clamped))
+            Log.i(TAG, "gameState isLoading=$isLoading mode=$clamped")
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "setGameState failed", error)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         // Game Dashboard can change modes in an overlay while the page stays visible.
         val mode = MiraNative().gameMode()
         web.evaluateJavascript("window.dispatchEvent(new Event('mira:gamemode'))", null)
-        val rate = display?.refreshRate ?: return
-        if (rate <= 0) return
-        hintTargetNs = (1_000_000_000.0 / rate).toLong()
-        frameHints = getSystemService(PerformanceHintManager::class.java)
-            ?.createHintSession(intArrayOf(Process.myTid()), hintTargetNs)
-        if (frameHints != null) window.addOnFrameMetricsAvailableListener(onFrameMetrics, main)
-        Log.i(TAG, "resumed gameMode=$mode frameHints=${frameHints != null}")
+        web.removeCallbacks(displayLog)
+        web.postDelayed(displayLog, 2000)
+        val rate = display?.refreshRate
+        if (uiFrameHintsEnabled && rate != null && rate > 0) {
+            hintTargetNs = (1_000_000_000.0 / rate).toLong()
+            frameHints = getSystemService(PerformanceHintManager::class.java)
+                ?.createHintSession(intArrayOf(Process.myTid()), hintTargetNs)
+            if (frameHints != null) window.addOnFrameMetricsAvailableListener(onFrameMetrics, main)
+        }
+        Log.i(TAG, "resumed gameMode=$mode frameHints=${frameHints != null} uiFrameHints=$uiFrameHintsEnabled gameStateHints=$gameStateHintsEnabled")
     }
 
     override fun onPause() {
+        if (::web.isInitialized) web.removeCallbacks(displayLog)
+        if (Build.VERSION.SDK_INT >= 33) applyGameState(false, GameState.MODE_NONE)
         frameHints?.let {
             window.removeOnFrameMetricsAvailableListener(onFrameMetrics)
             it.close()
@@ -164,6 +194,10 @@ class MainActivity : Activity() {
         @JavascriptInterface fun displayRefreshRate(): Float = display?.refreshRate ?: 0f
         /** Game Mode the system runs us in: 0 unsupported, 1 standard, 2 performance, 3 battery, 4 custom. */
         @JavascriptInterface fun gameMode(): Int = getSystemService(GameManager::class.java)?.gameMode ?: 0
+        /** Report Android 13+ GameState loading and gameplay mode hints to GameManager. */
+        @JavascriptInterface fun setGameState(isLoading: Boolean, mode: Int) {
+            main.post { applyGameState(isLoading, mode) }
+        }
         @JavascriptInterface fun version(): String = "mira-android ${BuildConfig.VERSION_NAME}"
     }
 
@@ -336,6 +370,8 @@ class MainActivity : Activity() {
         power = getSystemService(PowerManager::class.java)
         val initialRate = intent.getFloatExtra("rate", 0f)
         requestedRate = if (initialRate.isFinite() && initialRate > 0f) initialRate.coerceIn(24f, 240f) else 0f
+        uiFrameHintsEnabled = intent.getBooleanExtra("uiFrameHints", false)
+        gameStateHintsEnabled = intent.getBooleanExtra("gameStateHints", true)
         // WebView sets its own frame-rate vote (the High category, 90 to 120 Hz) on every draw on
         // Android 15 and later; voting again right after its draw makes the explicit rate stick.
         web = object : WebView(this) {
@@ -347,6 +383,7 @@ class MainActivity : Activity() {
                 }
             }
         }
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false
@@ -487,9 +524,6 @@ class MainActivity : Activity() {
             web.evaluateJavascript("window.dispatchEvent(new CustomEvent('mira:thermal', { detail: { status: $status } }))", null)
         }
         thermalListener?.let { power?.addThermalStatusListener(mainExecutor, it) }
-        // The display's actual rate every five seconds, to compare with what the page measures.
-        val log = object : Runnable { override fun run() { Log.i(TAG, "display ${display?.refreshRate} Hz mode ${display?.mode?.modeId} thermal ${power?.currentThermalStatus}"); web.postDelayed(this, 5000) } }
-        web.postDelayed(log, 2000)
         web.loadUrl("https://${BuildConfig.HOST}/")
     }
 
@@ -498,6 +532,12 @@ class MainActivity : Activity() {
         setIntent(intent)
         if (intent.hasExtra("rate")) {
             applyRequestedFrameRate(intent.getFloatExtra("rate", 0f))
+        }
+        if (intent.hasExtra("uiFrameHints")) {
+            uiFrameHintsEnabled = intent.getBooleanExtra("uiFrameHints", false)
+        }
+        if (intent.hasExtra("gameStateHints")) {
+            gameStateHintsEnabled = intent.getBooleanExtra("gameStateHints", true)
         }
     }
 
@@ -543,6 +583,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (::web.isInitialized) web.removeCallbacks(displayLog)
         dismissPopup?.invoke()
         disconnectReports()
         reportWorker.shutdown()
