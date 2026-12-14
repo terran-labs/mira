@@ -60,7 +60,7 @@ import {
   builtinAOContext, getViewPosition, builtinShadowContext, context, mrt, nodeObject, normalView, output, reference, screenUV, renderOutput, renderGroup, rtt, screenCoordinate, smoothstep, step, texture, toneMappingExposure, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { acesToSrgbF16, enableF16, useShaderF16 } from '../../core/shaderF16'
-import { fastBloom } from './FastBloomNode'
+import { BLOOM_MIPS, fastBloom } from './FastBloomNode'
 import { sunProbeCloudOpen } from './sunGlare'
 import { PreparedGTAONode } from './PreparedGTAONode'
 import { BilateralAONode, bilateralAoSample, heatShimmerFactor, setTemporalDitherActive, submergedAoFactor, temporalDitherOffset } from './aoFilter'
@@ -2583,6 +2583,7 @@ export class PostChain {
         knee: u.bloomKnee,
         anamorphic: u.bloomAnamorphic,
         leanPrefilter: tier !== 'full',
+        maxMips: tier === 'full' ? BLOOM_MIPS : 3,
       })
       // Quarter-res Dual-Kawase bloom on lite/base tiers and 0.35x on full Cinematic/Ultra
       // cuts 5 full render passes per frame (12 -> 7) without depending on live taauScale.
