@@ -26,10 +26,20 @@ import { placeSystems, sampleSystems } from './synoptic'
 
 /** Cells per side of the map. */
 export const WEATHER_MAP_CELLS = 256
+/** Coarse cells per side when GPU cloud, cloud-shadow, and limb-shaft passes are all off (#151). */
+export const WEATHER_MAP_COARSE_CELLS = 128
 /** Cells per side the terrain is read at for the lift channel: peaks are broad, heightAt is not free. */
 export const WEATHER_GROUND_CELLS = 64
 /** Ground this far above the sea, at least, counts as the world's full height (m): low hills lift no cap cloud. */
 export const WEATHER_MIN_RELIEF = 60
+
+/**
+ * Target WeatherMap resolution (#151): 128x128 when GPU clouds, cloud shadows, and limb shafts
+ * are all off (4x fewer cells across the 7 tileNoise passes + sampleSystems), 256x256 otherwise.
+ */
+export function weatherMapTargetCells(clouds: number, cloudShadows: number, limbShafts: number): number {
+  return clouds > 0 || cloudShadows > 0 || limbShafts > 0 ? WEATHER_MAP_CELLS : WEATHER_MAP_COARSE_CELLS
+}
 
 export interface WeatherGround {
   size: number
@@ -46,7 +56,7 @@ export interface WeatherMapData {
 
 /** What Environment exposes on `clouds.weatherMap`. */
 export interface WeatherMap {
-  /** One texture for the life of the Environment; each world's map is written into it. */
+  /** Active DataTexture (replaced cleanly if resolution upgrades from 128 to 256). */
   readonly texture: THREE.DataTexture
   /** World tile side (m) the texture covers, centred on the origin. */
   readonly worldSize: number
@@ -58,6 +68,8 @@ export interface WeatherMap {
   readonly version: number
   /** Build the map again in place (fogBridge.ts, to take back what it fed). */
   rebuild(): void
+  /** Lazily upgrade to 256x256 if target resolution grew (e.g. clouds, cloud shadows, or limb shafts enabled). */
+  ensureResolution(): boolean
   /** Upload the bytes again after they were changed in place. */
   refresh(): void
   /** Counts every change to the bytes, a build or a change in place. */
@@ -282,33 +294,57 @@ export function neutralWeatherTexture(): THREE.DataTexture {
 }
 
 /** The weather map at run time: built for the terrain, rebuilt in place when it regenerates. */
-export function createWeatherMap(terrain: Pick<Terrain, 'size' | 'heightAt' | 'onRegenerate'>): WeatherMap {
-  const data = new Uint8Array(WEATHER_MAP_CELLS * WEATHER_MAP_CELLS * 4)
-  const texture = mapTexture(data, WEATHER_MAP_CELLS, 'Weather map')
-  let map: WeatherMapData = { data, cells: WEATHER_MAP_CELLS, size: Math.max(1, terrain.size) }
+export function createWeatherMap(
+  terrain: Pick<Terrain, 'size' | 'heightAt' | 'onRegenerate'>,
+  wantCells?: () => number,
+): WeatherMap {
+  const resolveCells = (): number => {
+    const n = wantCells ? wantCells() : WEATHER_MAP_CELLS
+    return n === WEATHER_MAP_COARSE_CELLS ? WEATHER_MAP_COARSE_CELLS : WEATHER_MAP_CELLS
+  }
+  let cells = resolveCells()
+  let data = new Uint8Array(cells * cells * 4)
+  let texture = mapTexture(data, cells, 'Weather map')
+  let map: WeatherMapData = { data, cells, size: Math.max(1, terrain.size) }
   let buildMs = 0, version = 0, revision = 0
-  const build = () => {
+  const build = (targetCells = resolveCells()) => {
     if (!(terrain.size > 0)) return
+    if (targetCells !== cells) {
+      // WebGPU DataTexture dimensions are immutable once uploaded: swap to a fresh DataTexture
+      // and dispose the previous one so promotion from 128 -> 256 never hits a writeTexture extent error.
+      const prev = texture
+      cells = targetCells
+      data = new Uint8Array(cells * cells * 4)
+      texture = mapTexture(data, cells, 'Weather map')
+      prev.dispose()
+    }
     version++; revision++
     const from = performance.now()
     const seed = Number(params.get('world.seed')?.value ?? 0), look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
-    map = buildWeatherMap(terrain, seed, look, seaLevel(), WEATHER_MAP_CELLS, data, weatherSynoptic.value > 0)
+    map = buildWeatherMap(terrain, seed, look, seaLevel(), cells, data, weatherSynoptic.value > 0)
     texture.needsUpdate = true
     buildMs = performance.now() - from
     try { performance.measure('weather-map-build', { start: from, duration: buildMs }) } catch { /* an engine without User Timing */ }
   }
-  build()
-  const unsubscribeTerrain = terrain.onRegenerate?.(build) ?? (() => {})
+  const ensureResolution = (): boolean => {
+    const want = resolveCells()
+    if (want <= cells) return false
+    build(want)
+    return true
+  }
+  build(cells)
+  const unsubscribeTerrain = terrain.onRegenerate?.(() => build()) ?? (() => {})
   // The setting lays the same world's weather out again, in place.
   const unsubscribeSetting = params.onChange(id => { if (id === weatherSynoptic.def.id) build() })
   const unsubscribe = () => { unsubscribeTerrain(); unsubscribeSetting() }
   return {
-    texture,
+    get texture() { return texture },
     get worldSize() { return map.size },
     get map() { return map },
     get buildMs() { return buildMs },
     get version() { return version },
-    rebuild: build,
+    rebuild: () => build(),
+    ensureResolution,
     refresh() { revision++; texture.needsUpdate = true },
     get revision() { return revision },
     dispose() { unsubscribe(); texture.dispose() },

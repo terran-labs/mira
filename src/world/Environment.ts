@@ -66,7 +66,7 @@ import { horizonHaze } from './weather/haze'
 import { curveFactor, lowestHeight, setWorldLowest } from './curve'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
-import { createWeatherMap, type WeatherMap } from './weather/weatherMap'
+import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
 import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sunDogFrequency } from './weather/params'
 import { AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
@@ -820,7 +820,10 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     sky.cloudNightGlow.value = nightClouds.value
   }
   applyUniforms()
-  const weatherMap = createWeatherMap(_terrain)
+  const weatherMap = createWeatherMap(
+    _terrain,
+    () => weatherMapTargetCells(postClouds.value, weatherCloudShadows.value, skyLimbShafts.value),
+  )
   // Fog and cloud read each other once, when either map is rebuilt (fogBridge.ts, post.cloudFogBridge).
   const fogCloudBridge = createFogCloudBridge(banks, weatherMap)
   fogCloudBridge.update()
@@ -848,6 +851,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
 
   // A paused capture can switch the cloud graph between simulation updates.
   const syncCloudShadow = () => {
+    weatherMap.ensureResolution()
     const f = cloudShadowFrame, look = clouds.look ?? 2, strata = strataFor(look, clouds.atmosphere)
     f.setting = weatherCloudShadows.value
     f.lightY = lightDirection.y
@@ -869,6 +873,9 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
   }
 
   const unlisten = params.onChange((id, value) => {
+    if (id === postClouds.def.id || id === weatherCloudShadows.def.id || id === skyLimbShafts.def.id) {
+      weatherMap.ensureResolution()
+    }
     if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
     else if (id === landShadow.def.id) { if (csm?.land !== landInGraph()) buildLight(P.shadowQuality.value); rebuildHemi() }
@@ -1090,6 +1097,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     atmoShade.skyFloor = Math.max(0, Math.min(1, skyShaftSkyFloor.value))
     atmoShade.cloudMost = Math.max(0, Math.min(1, skyShaftCloudShade.value))
     if (shafts > 0) {
+      weatherMap.ensureResolution()
       terrainShade.refresh(sunDirection)
       setAtmoShadeMaps(terrainShade.map.value, weatherMap.texture)
       atmoShade.invSize = 1 / Math.max(1, _terrain.size)
