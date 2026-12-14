@@ -17,8 +17,9 @@ import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
 import { registerVehicleConfigs, resolveVehicleConfig } from '../configs'
-import { RayCaster } from '../rayCast'
+import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
+import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { gripAt } from '../surfaceGrip'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG } from '../trackPod'
 import { Vehicle, createWaterWheels, createWheelEffects, type WaterWheel, type WheelEffect } from '../Vehicle'
@@ -335,6 +336,8 @@ const UP_AXIS = new THREE.Vector3(0, 1, 0)
 
 // Reused scratch structs: zero per-step allocations.
 const ORIGIN = { x: 0, y: 0, z: 0 }
+const CYBER_VOL_HIT = createWheelVolumeHit()
+const CYBER_VOL_Q = {} as WheelVolumeQuery
 const DOWN = { x: 0, y: -1, z: 0 }
 const FWD = { x: 0, y: 0, z: -1 }
 const SIDE = { x: 1, y: 0, z: 0 }
@@ -443,7 +446,10 @@ export class Cyber extends Vehicle {
   private readonly comLocal: { x: number; y: number; z: number }
   private readonly inertia: { x: number; y: number; z: number }
   private readonly rays = new RayCaster(CLIMB_SLOT + 1)
+  private readonly shapes = new ShapeCaster()
+  private readonly contactNormals = new ContactNormalSmoother(8)
   private readonly probe: readonly TyreSample[]
+  private readonly botProbe: readonly TyreSample[]
 
   override readonly ridePosition = new THREE.Object3D()
   private readonly fallback = new THREE.Group()
@@ -626,7 +632,8 @@ export class Cyber extends Vehicle {
     this.body.setLinearDamping(0.02)
     this.body.setAngularDamping(0.35)
 
-    this.probe = tyreProbe(1, build.tyreHalfWidth * 2, build.contactRays)
+    this.probe = tyreProbe(1, build.tyreHalfWidth * 2, build.isTracks ? build.contactRays : Math.max(5, build.contactRays))
+    this.botProbe = this.probe.slice(0, Math.min(3, this.probe.length))
 
     // Ride camera sits at the driver's eye in the left front seat; CyberSkin tags glass/driver seat hideInRide.
     this.object.userData.cockpit = false
@@ -760,6 +767,7 @@ export class Cyber extends Vehicle {
       this.handbrake = false
       this.creep = false
       this.airReach = 0
+      this.contactNormals.resetAll()
       resetAirGyroState(this.airGyro)
       this.setThrust('off', 0)
       for (let i = 0; i < n; i++) {
@@ -856,6 +864,8 @@ export class Cyber extends Vehicle {
 
     DOWN.x = -r01; DOWN.y = -r11; DOWN.z = -r21
     const podReach = build.isTracks ? (build.chassis.dualRayReach ?? 0.52) * this.tyre : 0
+    const cyberWidthScale = 1 + (this.tyre / build.tyreMul - 1) * 0.5
+    const cyberHalfWidth = build.tyreHalfWidth * cyberWidthScale
     let grounded = 0
     let fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0
 
@@ -873,12 +883,13 @@ export class Cyber extends Vehicle {
       const bz = p.z + r20 * lx + r21 * bumpY + r22 * lz
 
       let bestDrop = Infinity
-      let bestHit: RAPIER.RayColliderIntersection | null = null
-      let hitOx = bx, hitOy = by, hitOz = bz
+      let groundedWheel = false
 
       if (podReach > 0) {
         // Dual-ray + centre ground sampling for triangular track pods, recording winning ray origin (#639).
         const maxD = travel + droop + radius
+        let bestHit: RAPIER.RayColliderIntersection | null = null
+        let hitOx = bx, hitOy = by, hitOz = bz
         for (let s = 0; s < 3; s++) {
           const offset = s === 0 ? 0 : (s === 1 ? podReach : -podReach)
           const ox = bx + wfx * offset, oy = by + wfy * offset, oz = bz + wfz * offset
@@ -891,26 +902,48 @@ export class Cyber extends Vehicle {
             hitOx = ox; hitOy = oy; hitOz = oz
           }
         }
+        if (bestHit) {
+          groundedWheel = true
+          const toi = bestHit.timeOfImpact
+          POINT.x = hitOx + DOWN.x * toi
+          POINT.y = hitOy + DOWN.y * toi
+          POINT.z = hitOz + DOWN.z * toi
+          NORMAL.x = bestHit.normal.x; NORMAL.y = bestHit.normal.y; NORMAL.z = bestHit.normal.z
+        }
       } else {
-        for (let s = 0; s < this.probe.length; s++) {
-          const sample = this.probe[s]
-          const sdx = sample.dx * radius, sdz = sample.dz * radius, sdepth = sample.depth * radius
-          const ox = bx + wsx * sdx - wfx * sdz
-          const oy = by + wsy * sdx - wfy * sdz
-          const oz = bz + wsz * sdx - wfz * sdz
-          ORIGIN.x = ox; ORIGIN.y = oy; ORIGIN.z = oz
-          const hit = this.cast(travel + droop + sdepth, s)
-          if (!hit) continue
-          const d = hit.timeOfImpact - sdepth
-          if (d < bestDrop) {
-            bestDrop = d; bestHit = hit
-            hitOx = ox; hitOy = oy; hitOz = oz
-          }
+        // Swept RoundCylinder wheel-volume contact with steered multi-ray fallback (also fixes
+        // lateral sample.dx width scaling and wall-normal filtering, #691).
+        CYBER_VOL_Q.world = this.game.world
+        CYBER_VOL_Q.body = b
+        CYBER_VOL_Q.rays = this.rays
+        CYBER_VOL_Q.shapes = this.shapes
+        CYBER_VOL_Q.bx = bx; CYBER_VOL_Q.by = by; CYBER_VOL_Q.bz = bz
+        CYBER_VOL_Q.qx = q.x; CYBER_VOL_Q.qy = q.y; CYBER_VOL_Q.qz = q.z; CYBER_VOL_Q.qw = q.w
+        CYBER_VOL_Q.downX = DOWN.x; CYBER_VOL_Q.downY = DOWN.y; CYBER_VOL_Q.downZ = DOWN.z
+        CYBER_VOL_Q.wsx = wsx; CYBER_VOL_Q.wsy = wsy; CYBER_VOL_Q.wsz = wsz
+        CYBER_VOL_Q.wfx = wfx; CYBER_VOL_Q.wfy = wfy; CYBER_VOL_Q.wfz = wfz
+        CYBER_VOL_Q.yaw = yaw
+        CYBER_VOL_Q.radius = radius
+        CYBER_VOL_Q.halfWidth = cyberHalfWidth
+        CYBER_VOL_Q.reach = travel + droop
+        CYBER_VOL_Q.probe = this.botDriven ? this.botProbe : this.probe
+        CYBER_VOL_Q.widthScale = cyberWidthScale
+        CYBER_VOL_Q.filterGroups = RAY_GROUPS
+        CYBER_VOL_Q.groundMin = DEFAULT_GROUND_MIN
+        CYBER_VOL_Q.botDriven = this.botDriven
+        CYBER_VOL_Q.smoother = this.contactNormals
+        CYBER_VOL_Q.wheelIndex = i
+        CYBER_VOL_Q.dt = dt
+        if (castWheelVolume(CYBER_VOL_Q, CYBER_VOL_HIT)) {
+          groundedWheel = true
+          bestDrop = CYBER_VOL_HIT.drop
+          POINT.x = CYBER_VOL_HIT.px; POINT.y = CYBER_VOL_HIT.py; POINT.z = CYBER_VOL_HIT.pz
+          NORMAL.x = CYBER_VOL_HIT.nx; NORMAL.y = CYBER_VOL_HIT.ny; NORMAL.z = CYBER_VOL_HIT.nz
         }
       }
 
       const eff = this.wheelEffects[i]
-      if (!bestHit) {
+      if (!groundedWheel) {
         this.drop[i] = moveToward(this.drop[i], travel + droop * 0.5, dt * 3)
         this.load[i] = 0
         this.windS[i] = this.windF[i] = 0
@@ -924,11 +957,6 @@ export class Cyber extends Vehicle {
       const dropNow = clamp(bestDrop, 0, travel + droop)
       this.drop[i] = dropNow
       const squeeze = travel - bestDrop
-      const toi = bestHit.timeOfImpact
-      POINT.x = hitOx + DOWN.x * toi
-      POINT.y = hitOy + DOWN.y * toi
-      POINT.z = hitOz + DOWN.z * toi
-      NORMAL.x = bestHit.normal.x; NORMAL.y = bestHit.normal.y; NORMAL.z = bestHit.normal.z
 
       eff.grounded = true
       eff.point.set(POINT.x, POINT.y, POINT.z)
@@ -1465,6 +1493,7 @@ export class Cyber extends Vehicle {
     const extra = this.wheelRadius - this.build.baseRadius
     const floor = extra === 0 && this.lift === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
     super.teleport(new THREE.Vector3(position.x, Math.max(position.y, floor), position.z), heading)
+    this.contactNormals.resetAll()
     this.thrusters.refill()
     this.thrusterFuel = 1
     this.handbrake = false
@@ -1496,6 +1525,7 @@ export class Cyber extends Vehicle {
   override dispose(): void {
     this.disposed = true
     this.rays.dispose()
+    this.shapes.dispose()
     this.skin?.dispose()
     this.skin = null
     for (const m of this.fbMaterials) m.dispose()

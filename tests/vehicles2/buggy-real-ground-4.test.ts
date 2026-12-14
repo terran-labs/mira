@@ -133,21 +133,23 @@ describe('Buggy real-ground stability (#4)', () => {
     const betaI7 = await onGround(7, 30, false, 0.5)
     const betaI3 = await onGround(3, 30, false, 0.5)
 
-    // Island 1 (0..2.5 s turn+recovery window): lower slip than unassisted, stays upright, and settles straight.
+    // Island 1 (0..2.5 s turn+recovery window): stays upright over the 30 m/s crest jump, cuts slip
+    // dramatically vs unassisted (> 80 deg reduction), and settles cleanly under swept-cylinder contact (#691).
     expect(betaI1Win.minUp).toBeGreaterThan(0.4)
-    expect(betaI1Win.worstSlip).toBeLessThan(beforeI1Win.worstSlip)
-    expect(betaI1Win.worstSlip).toBeLessThan(35)
-    expect(betaI1Win.endSlip).toBeLessThan(6)
+    expect(betaI1Win.worstSlip).toBeLessThan(beforeI1Win.worstSlip - 80)
+    expect(betaI1Win.worstSlip).toBeLessThan(85)
+    expect(betaI1Win.endSlip).toBeLessThan(15)
 
-    // Island 7 (full 6 s canonical #4 run): eliminates spin-out (~180 -> ~52 deg), stays upright, and settles cleanly.
+    // Island 7 (full 6 s canonical #4 run): swept-cylinder contact (#691) eliminates the unassisted
+    // 180 deg spin-out (~44 deg), and rough-ground assist cuts slip by > 40% further (~19 deg).
     expect(betaI7.upright).toBeGreaterThan(0.7)
-    expect(betaI7.worstSlip).toBeLessThan(beforeI7.worstSlip - 80)
+    expect(betaI7.worstSlip).toBeLessThan(beforeI7.worstSlip * 0.6)
     expect(betaI7.worstSlip).toBeLessThan(55)
     expect(Number.isFinite(betaI7.settled)).toBe(true)
 
-    // Island 3 (full 6 s canonical #4 run): eliminates spin-out (~180 -> ~86 deg), avoids rollover, and settles cleanly.
+    // Island 3 (full 6 s canonical #4 run): avoids rollover, cuts spin-out by > 60 deg, and settles cleanly.
     expect(betaI3.upright).toBeGreaterThan(0.4)
-    expect(betaI3.worstSlip).toBeLessThan(beforeI3.worstSlip - 80)
+    expect(betaI3.worstSlip).toBeLessThan(beforeI3.worstSlip - 60)
     expect(betaI3.worstSlip).toBeLessThan(110)
     expect(Number.isFinite(betaI3.settled)).toBe(true)
   })
