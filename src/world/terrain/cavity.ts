@@ -83,7 +83,6 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
   const h = new Float32Array(count), tmp = new Float32Array(count), mean = new Float32Array(count), colSum = new Float64Array(n)
   const ao = new Float32Array(count), cavity = new Float32Array(count)
   for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) { const v = data.heights[z * row + x]; h[z * n + x] = Number.isFinite(v) ? v : 0 }
-  const occluded = new Float32Array(count)
   let fine = 0
   for (const [r, share] of CAVITY_RADII) fine += r <= 5 ? share : 0
   for (const [r, share] of CAVITY_RADII) {
@@ -95,12 +94,12 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
       // How steeply the ground round this cell rises above it, on average: above 0 in a hollow.
       const slope = (mean[i] - h[i]) * perSlope
       const t = slope * (1 / CAVITY_FULL_SLOPE)
-      occluded[i] += share * (t <= 0 ? 0 : t >= 1 ? 1 : t)
+      ao[i] += share * (t <= 0 ? 0 : t >= 1 ? 1 : t)
       if (sign > 0) { const c = slope * (1 / CREVICE_FULL_SLOPE); cavity[i] += sign * (c <= -1 ? -1 : c >= 1 ? 1 : c) }
     }
   }
   for (let i = 0; i < count; i++) {
-    const o = occluded[i] > 1 ? 1 : occluded[i]
+    const o = ao[i] > 1 ? 1 : ao[i]
     // Eased, so shallow ground keeps its light and only real hollows go dark.
     ao[i] = 1 - (1 - AO_LEAST) * o * o * (3 - 2 * o)
   }
