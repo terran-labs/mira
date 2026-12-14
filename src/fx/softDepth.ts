@@ -57,7 +57,7 @@ export const flameSoftness = defineParam<number>({
   label: 'Flame and smoke softness',
   group: FX_GROUP,
   scope: 'client',
-  default: 1,
+  default: 1.35,
   min: 0.3,
   max: 2,
   step: 0.05,
@@ -74,18 +74,18 @@ export function softParticlesActiveNow(): boolean {
 /** Clamped live dust cloud scale value. */
 export function dustScaleNow(): number {
   const v = Number(dustScale.value)
-  return Number.isFinite(v) ? Math.max(0.4, Math.min(2.2, v)) : 1
+  return Number.isFinite(v) ? Math.max(0.4, Math.min(2.2, v)) : 1.35
 }
 
 /** Clamped live flame/smoke softness scale value. */
 export function flameSoftnessNow(): number {
   const v = Number(flameSoftness.value)
-  return Number.isFinite(v) ? Math.max(0.3, Math.min(2, v)) : 1
+  return Number.isFinite(v) ? Math.max(0.3, Math.min(2, v)) : 1.35
 }
 
 const sharedSoftActive: THREE.Node<'float'> = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (softParticlesActiveNow() ? 1 : 0))
 const sharedDustScale: THREE.Node<'float'> = uniform(1.35).setGroup(renderGroup).onRenderUpdate(dustScaleNow)
-const sharedFlameSoftness: THREE.Node<'float'> = uniform(1).setGroup(renderGroup).onRenderUpdate(flameSoftnessNow)
+const sharedFlameSoftness: THREE.Node<'float'> = uniform(1.35).setGroup(renderGroup).onRenderUpdate(flameSoftnessNow)
 
 /** Render-group uniform: 1 when soft depth fading is active, 0 on Minimal or when toggled off. */
 export function softParticlesActiveNode(): THREE.Node<'float'> { return sharedSoftActive }
