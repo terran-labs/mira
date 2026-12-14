@@ -2017,9 +2017,9 @@ export class SeabedLife implements System {
   private shafts: SeaShafts | null = null
 
   private readonly group = new THREE.Group()
-  private readonly cobbleGeo = buildCobbleGeometry()
-  private readonly grassBase = buildSeagrassBase()
-  private readonly kelpForms = buildKelpForms()
+  private cobbleGeo: THREE.BufferGeometry | null = null
+  private grassBase: IndexedBase | null = null
+  private kelpForms: ReturnType<typeof buildKelpForms> | null = null
   /**
    * One vertex buffer a kelp form, shared by every patch that draws it: under 1 MB for the
    * whole sea, where a copy a patch was 0.5 MB each (0.9 MB with the morph) for up to 64
@@ -2043,11 +2043,24 @@ export class SeabedLife implements System {
     }
     return entry
   }
-  private readonly kelpBase = this.kelpForms.plain
-  private readonly kelpDetailBase = this.kelpForms.full
-  private readonly seaweedBase = buildSeaweedBase()
-  private readonly lanternBase = buildLanternPlumeBase()
-  private readonly fishBase = buildFishBase()
+  private kelpBase: IndexedBase | null = null
+  private kelpDetailBase: IndexedBase | null = null
+  private seaweedBase: IndexedBase | null = null
+  private lanternBase: IndexedBase | null = null
+  private fishBase: IndexedBase | null = null
+
+  /** Lazily build seabed base geometries only on worlds that actually plant seabed items (#151). */
+  private ensureBaseShapes(): void {
+    if (this.cobbleGeo) return
+    this.cobbleGeo = buildCobbleGeometry()
+    this.grassBase = buildSeagrassBase()
+    this.kelpForms = buildKelpForms()
+    this.kelpBase = this.kelpForms.plain
+    this.kelpDetailBase = this.kelpForms.full
+    this.seaweedBase = buildSeaweedBase()
+    this.lanternBase = buildLanternPlumeBase()
+    this.fishBase = buildFishBase()
+  }
   private readonly cobbleMat: THREE.MeshStandardNodeMaterial
   /** Single shared material across grass, kelp, seaweed, and lantern plumes (species params read per mesh). */
   private readonly floraMat: THREE.MeshStandardNodeMaterial
@@ -2748,6 +2761,7 @@ export class SeabedLife implements System {
       this.group.visible = false
       return
     }
+    this.ensureBaseShapes()
 
     const half = data.size / 2
     const cell = data.size / PATCHES
@@ -2773,7 +2787,7 @@ export class SeabedLife implements System {
     const tint = new THREE.Color()
     for (const list of cobbleBuckets) {
       if (!list.length) continue
-      const mesh = new THREE.InstancedMesh(this.cobbleGeo, this.cobbleMat, list.length)
+      const mesh = new THREE.InstancedMesh(this.cobbleGeo!, this.cobbleMat, list.length)
       const box = new THREE.Box3()
       let maxY = -Infinity
       list.forEach((c, idx) => {
@@ -2801,7 +2815,7 @@ export class SeabedLife implements System {
     // 2. Seagrass meadows (InstancedBufferGeometry sharing the unified flora interleaved layout)
     const grassBuckets: SeabedGrassItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
     for (const g of layout.grass) grassBuckets[patchIdx(g.x, g.z)].push(g)
-    const { buffer: grassBuf, index: grassIdx } = this.floraBuffer(this.grassBase)
+    const { buffer: grassBuf, index: grassIdx } = this.floraBuffer(this.grassBase!)
     for (const list of grassBuckets) {
       if (!list.length) continue
       const geom = new THREE.InstancedBufferGeometry()
@@ -2878,9 +2892,9 @@ export class SeabedLife implements System {
       for (const plant of list) buckets[patchIdx(plant.x, plant.z)].push(plant)
       for (const bucket of buckets) bucket.forEach((plant, index) => shafts.add({ x: plant.x, y: plant.y, z: plant.z, height: plant.height, scale: plant.scaleXZ, kind, from: (index + 0.5) / bucket.length }))
     }
-    this.buildFloraPatches(layout.kelp, this.kelpBase, FLORA_SPECIES.kelp, 'seabed-kelp', item => item.girth, patchIdx, 14, this.kelpDetailBase)
-    this.buildFloraPatches(layout.seaweed, this.seaweedBase, FLORA_SPECIES.seaweed, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)
-    this.buildFloraPatches(layout.lanterns, this.lanternBase, FLORA_SPECIES.lantern, 'seabed-lanterns', item => item.scaleXZ, patchIdx, 9)
+    this.buildFloraPatches(layout.kelp, this.kelpBase!, FLORA_SPECIES.kelp, 'seabed-kelp', item => item.girth, patchIdx, 14, this.kelpDetailBase!)
+    this.buildFloraPatches(layout.seaweed, this.seaweedBase!, FLORA_SPECIES.seaweed, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)
+    this.buildFloraPatches(layout.lanterns, this.lanternBase!, FLORA_SPECIES.lantern, 'seabed-lanterns', item => item.scaleXZ, patchIdx, 9)
 
     // 4. Fish shoals (InstancedBufferGeometry per patch)
     const fishBuckets: SeabedFishItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
@@ -2888,11 +2902,12 @@ export class SeabedLife implements System {
     for (const list of fishBuckets) {
       if (!list.length) continue
       const geom = new THREE.InstancedBufferGeometry()
-      geom.setAttribute('position', new THREE.BufferAttribute(this.fishBase.pos, 3))
-      geom.setAttribute('normal', new THREE.BufferAttribute(this.fishBase.nor, 3))
-      geom.setAttribute('color', new THREE.BufferAttribute(this.fishBase.col, 3))
-      geom.setAttribute('fishSurf', new THREE.BufferAttribute(this.fishBase.surf, FISH_SURF))
-      geom.setIndex(new THREE.BufferAttribute(this.fishBase.index!, 1))
+      const fishBase = this.fishBase!
+      geom.setAttribute('position', new THREE.BufferAttribute(fishBase.pos, 3))
+      geom.setAttribute('normal', new THREE.BufferAttribute(fishBase.nor, 3))
+      geom.setAttribute('color', new THREE.BufferAttribute(fishBase.col, 3))
+      geom.setAttribute('fishSurf', new THREE.BufferAttribute(fishBase.surf, FISH_SURF))
+      geom.setIndex(new THREE.BufferAttribute(fishBase.index!, 1))
       geom.instanceCount = list.length
 
       const centers = new Float32Array(list.length * 3)
@@ -3433,7 +3448,7 @@ export class SeabedLife implements System {
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)
     this.chimneys.dispose()
-    this.cobbleGeo.dispose()
+    this.cobbleGeo?.dispose()
     this.cobbleMat.dispose()
     this.floraMat.dispose()
     this.fishMat.dispose()
