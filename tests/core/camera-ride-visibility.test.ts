@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BoxGeometry, GLSLNodeBuilder, Group, InstancedMesh, type Material, Matrix4, Mesh, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, PlaneGeometry, WGSLNodeBuilder } from 'three/webgpu'
+import { BoxGeometry, GLSLNodeBuilder, Group, InstancedMesh, type Material, Matrix4, Mesh, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, PerspectiveCamera, PlaneGeometry, WGSLNodeBuilder } from 'three/webgpu'
 import { float, uv, vec3, vec4 } from 'three/tsl'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { params } from '../../shared/params'
-import { camMode, cockpitZoomDial } from '../../src/core/ChaseCamera'
+import { ChaseCamera, camMode, cockpitZoomDial, type CameraVehicle } from '../../src/core/ChaseCamera'
+import type { Game } from '../../src/core/Game'
+import type { Terrain } from '../../src/world/Terrain'
 import { cameraModeToastText } from '../../src/ui/ToastStack'
 import { cameraHelp } from '../../src/ui/VehicleHelp'
 import { DESCRIPTIONS } from '../../src/ui/inspector/descriptions'
@@ -29,6 +31,8 @@ import { MovingBatch } from '../../src/vehicles/jetgen/MovingBatch'
 import { NextJet } from '../../src/vehicles/jetgen/NextJet'
 import { SHIPPED_JET } from '../../src/vehicles/jetgen/shipped'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
+import { GeckoDriver } from '../../src/vehicles/drivers/GeckoDriver'
+import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { ExpeditionTank, SOLIDS } from '../../src/vehicles/tank/kit'
 import { round7 } from '../../src/vehicles/tankDesigns/round7'
@@ -37,7 +41,8 @@ const id = rideVehicleVisibility.def.id
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  params.set(id, 100)
+  params.set(id, rideVehicleVisibility.def.default)
+  params.set(camMode.def.id, 0)
   params.set(rideCentreClear.def.id, 0)
   params.set(rideEdgeClear.def.id, 0)
   resetRideOverlayState()
@@ -82,7 +87,8 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
     expect(rideVignetteClear(99, 70, 10).centre).toBeLessThan(0.02)
     expect(rideVignetteClear(55, 70, 10)).toEqual({ centre: 0.7, edge: 0.1 })
 
-    // Unified defaults enable the calibrated ride vignette across beta and production (#680).
+    // Global Ride visibility default is 80% (#679) and calibrated ride vignette is unified across beta and production (#680).
+    expect(rideVehicleVisibility.def.default).toBe(80)
     expect(rideCentreClear.def.default).toBe(70)
     expect(rideEdgeClear.def.default).toBe(10)
   })
@@ -162,25 +168,35 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
     }
   })
 
-  it('remembers each vehicle across swaps and a fresh preference instance', () => {
-    const entries = new Map<string, string>()
+  it('shares ride visibility globally across all vehicles with an 80% default and persists across reload (#679)', () => {
+    const entries = new Map<string, string>([
+      // Legacy per-vehicle entries must not pin players back to 100% or cause per-vehicle resets.
+      ['mira.camera.rideVehicleVisibility.buggy', '100'],
+      ['mira.camera.rideVehicleVisibility.omega', '100'],
+    ])
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => entries.get(key) ?? null,
       setItem: (key: string, value: string) => entries.set(key, value),
     })
+    params.set(id, rideVehicleVisibility.def.default)
     const prefs = new RideVisibilityPreference()
     prefs.select('buggy')
-    expect(rideVehicleVisibility.value).toBe(100)
-    params.set(id, 25)
-    prefs.select('jet')
-    expect(rideVehicleVisibility.value).toBe(100)
-    params.set(id, 75)
-    prefs.select('buggy')
-    expect(rideVehicleVisibility.value).toBe(25)
+    expect(rideVehicleVisibility.value).toBe(80)
+
+    params.set(id, 40)
+    for (const kind of ['omega', 'cyber', 'hovercraft', 'jet', 'rey', 'buggy']) {
+      prefs.select(kind)
+      expect(rideVehicleVisibility.value, `preserved across swap to ${kind}`).toBe(40)
+    }
+    expect(entries.get('mira.camera.rideVehicleVisibility')).toBe('40')
     prefs.dispose()
+
+    // Simulate a fresh page load starting from the default 80%.
+    params.set(id, rideVehicleVisibility.def.default)
     const reloaded = new RideVisibilityPreference()
-    reloaded.select('jet')
-    expect(rideVehicleVisibility.value).toBe(75)
+    expect(rideVehicleVisibility.value).toBe(40)
+    reloaded.select('omega')
+    expect(rideVehicleVisibility.value).toBe(40)
     reloaded.dispose()
   })
 
@@ -365,6 +381,161 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
     expect(cameraHelp.join(' ').toLowerCase()).not.toContain('cockpit')
     expect(cameraHelp[1]).toContain('ride')
     expect(DESCRIPTIONS['camera.mode'].toLowerCase()).not.toContain('cockpit')
+    expect(DESCRIPTIONS['camera.rideVehicleVisibility']).toContain('80%')
     expect(DESCRIPTIONS['camera.rideVehicleVisibility']).toContain('100%')
+  })
+
+  it('hides seated GeckoDriver in local Ride view at 80% and 100%, survives LOD/remount, restores in Chase, and never hides remote drivers (#679)', () => {
+    const camera = new PerspectiveCamera(60)
+    const chase = new ChaseCamera(
+      { camera, input: { suspended: false } } as unknown as Game,
+      { heightAt: () => 0 } as unknown as Terrain,
+    )
+    const localOmega = new OmegaBody()
+    const remoteOmega = new OmegaBody()
+    const localRoot = new Group().add(localOmega.object)
+    const lateGlass = new Mesh(new BoxGeometry(), new MeshStandardNodeMaterial({ color: 0x88bbdd }))
+    lateGlass.userData.hideInRide = true
+    const vehicle = {
+      kind: 'omega',
+      camOffset: 3,
+      object: localRoot,
+      colors: { accent: 0x49e6ff, body: 0x112231 },
+      body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }) },
+    } as unknown as CameraVehicle
+
+    try {
+      expect(localOmega.driver.object.userData.hideInRide).toBe(true)
+      expect(localOmega.driver.object.userData.rideDriver).toBe(true)
+      expect(localOmega.driver.object.visible).toBe(true)
+      expect(remoteOmega.driver.object.visible).toBe(true)
+
+      chase.setVehicle(vehicle)
+      params.set(camMode.def.id, 1)
+      params.set(id, 80)
+      chase.update(1 / 60)
+
+      // Driver is hidden AND excluded from RIDE_HULL_LAYER at the 80% global default.
+      expect(localOmega.driver.object.visible).toBe(false)
+      expect(remoteOmega.driver.object.visible).toBe(true)
+      localOmega.driver.object.traverse(o => {
+        if (o instanceof Mesh) expect(o.layers.mask, 'driver mesh suppressed at 80%').toBe(0)
+      })
+
+      // Bug caught (#679): LOD setLevel(0) or async sculpted mount flipping near parts visible while in Ride view.
+      localOmega.setLevel(0)
+      expect(localOmega.driver.object.visible).toBe(false)
+      localRoot.add(lateGlass)
+      localRoot.userData.ridePartsVersion = 1
+      chase.update(1 / 60)
+      expect(localOmega.driver.object.visible).toBe(false)
+      expect(lateGlass.visible).toBe(false)
+      expect(lateGlass.layers.mask).toBe(0)
+
+      // At 100% solid Ride view, seated driver stays hidden (including after an explicit setLevel(0)).
+      params.set(id, 100)
+      chase.update(1 / 60)
+      expect(localOmega.driver.object.visible).toBe(false)
+      localOmega.setLevel(0)
+      chase.update(1 / 60)
+      expect(localOmega.driver.object.visible).toBe(false)
+
+      // Leaving Ride view restores the local driver immediately.
+      params.set(camMode.def.id, 0)
+      chase.update(1 / 60)
+      expect(localOmega.driver.object.visible).toBe(true)
+      expect(lateGlass.visible).toBe(true)
+      localOmega.driver.object.traverse(o => {
+        if (o instanceof Mesh) expect(o.layers.mask, 'driver mesh layer restored in Chase').toBe(1)
+      })
+      expect(remoteOmega.driver.object.visible).toBe(true)
+    } finally {
+      chase.dispose()
+      localOmega.dispose()
+      remoteOmega.dispose()
+      lateGlass.geometry.dispose()
+      ;(lateGlass.material as Material).dispose()
+    }
+  })
+
+  it('hides seated GeckoDriver even inside cockpit-flagged vehicles and preserves Rey-on-foot head-only hiding (#679)', () => {
+    const camera = new PerspectiveCamera(60)
+    const chase = new ChaseCamera(
+      { camera, input: { suspended: false } } as unknown as Game,
+      { heightAt: () => 0 } as unknown as Terrain,
+    )
+    const cockpitRoot = new Group()
+    cockpitRoot.userData.cockpit = true
+    const canopy = new Mesh(new BoxGeometry(), new MeshStandardNodeMaterial({ color: 0x336699 }))
+    canopy.userData.hideInRide = true
+    const driver = new GeckoDriver()
+    cockpitRoot.add(canopy, driver.object)
+    const cockpitVehicle = {
+      kind: 'buggy',
+      camOffset: 3,
+      object: cockpitRoot,
+      colors: { accent: 0x49e6ff, body: 0x112231 },
+      body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }) },
+    } as unknown as CameraVehicle
+
+    const reyRig = new ReyRig()
+    reyRig.head.userData.hideInRide = true
+    const reyRoot = new Group().add(reyRig.object)
+    const reyVehicle = {
+      kind: 'rey',
+      camOffset: 3,
+      object: reyRoot,
+      colors: { accent: 0x49e6ff, body: 0x112231 },
+      body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }) },
+    } as unknown as CameraVehicle
+
+    try {
+      params.set(camMode.def.id, 1)
+      params.set(id, 80)
+
+      chase.setVehicle(cockpitVehicle)
+      chase.update(1 / 60)
+      expect(canopy.visible).toBe(true)
+      expect(canopy.layers.mask).toBe(1 << RIDE_HULL_LAYER)
+      expect(driver.object.visible).toBe(false)
+      driver.object.traverse(o => {
+        if (o instanceof Mesh) expect(o.layers.mask).toBe(0)
+      })
+
+      // Playable Rey on foot keeps body visible on RIDE_HULL_LAYER while hiding only rig.head.
+      chase.setVehicle(reyVehicle)
+      chase.update(1 / 60)
+      expect(driver.object.visible).toBe(true)
+      expect(reyRig.head.visible).toBe(false)
+      expect(reyRoot.visible).toBe(true)
+      let headMeshes = 0, bodyHullMeshes = 0
+      reyRig.head.traverse(o => {
+        if (o instanceof Mesh) { headMeshes++; expect(o.layers.mask).toBe(0) }
+      })
+      reyRig.torso.traverse(o => {
+        if (o instanceof Mesh && o.parent !== reyRig.head) {
+          let inHead = false
+          for (let p = o.parent; p; p = p.parent) if (p === reyRig.head) { inHead = true; break }
+          if (!inHead) { bodyHullMeshes++; expect(o.layers.mask).toBe(1 << RIDE_HULL_LAYER) }
+        }
+      })
+      expect(headMeshes).toBeGreaterThan(0)
+      expect(bodyHullMeshes).toBeGreaterThan(0)
+
+      params.set(camMode.def.id, 0)
+      chase.update(1 / 60)
+      expect(reyRig.head.visible).toBe(true)
+    } finally {
+      chase.dispose()
+      canopy.geometry.dispose()
+      ;(canopy.material as Material).dispose()
+      driver.object.traverse(o => {
+        if (o instanceof Mesh) {
+          o.geometry.dispose()
+          for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.dispose()
+        }
+      })
+      reyRig.dispose()
+    }
   })
 })

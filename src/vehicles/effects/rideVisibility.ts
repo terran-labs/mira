@@ -14,7 +14,7 @@ export { RIDE_HULL_LAYER, resetRideOverlayState, rideOverlayState, type RideOver
 
 export const rideVehicleVisibility = defineParam<number>({
   id: 'camera.rideVehicleVisibility', label: 'Ride vehicle visibility (%)', group: 'Camera',
-  scope: 'client', default: 100, min: 0, max: 100, step: 1,
+  scope: 'client', default: 80, min: 0, max: 100, step: 1,
 })
 
 /**
@@ -33,34 +33,32 @@ export const rideEdgeClear = defineParam<number>({
   scope: 'client', default: 10, min: 0, max: 100, step: 1,
 })
 
-const storagePrefix = 'mira.camera.rideVehicleVisibility.'
+const storageKey = 'mira.camera.rideVehicleVisibility'
 
-/** The registry row follows the local vehicle; each vehicle kind keeps its own value. */
+/** Persists the shared ride vehicle visibility setting globally across all vehicles (#679). */
 export class RideVisibilityPreference {
-  private kind: string | undefined
   private loading = false
-  private readonly values = new Map<string, number>()
   private readonly unsubscribe = params.onChange((id, value) => {
-    if (id !== rideVehicleVisibility.def.id || !this.kind || this.loading || typeof value !== 'number') return
-    this.values.set(this.kind, value)
-    try { localStorage.setItem(storagePrefix + this.kind, String(value)) } catch { /* Storage is optional. */ }
+    if (id !== rideVehicleVisibility.def.id || this.loading || typeof value !== 'number' || !Number.isFinite(value)) return
+    try { localStorage.setItem(storageKey, String(value)) } catch { /* Storage is optional. */ }
   })
 
-  select(kind: string | undefined): void {
-    if (kind === this.kind) return
-    this.kind = kind
-    let value = kind ? this.values.get(kind) : undefined
-    if (kind && value === undefined) {
-      try {
-        const raw = localStorage.getItem(storagePrefix + kind)
-        const saved = raw === null || raw.trim() === '' ? NaN : Number(raw)
-        if (Number.isFinite(saved) && saved >= 0 && saved <= 100) value = saved
-      } catch { /* Storage is optional. */ }
+  constructor() {
+    let value: number | undefined
+    try {
+      const raw = localStorage.getItem(storageKey)
+      const saved = raw === null || raw.trim() === '' ? NaN : Number(raw)
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 100) value = saved
+    } catch { /* Storage is optional. */ }
+    if (value !== undefined) {
+      this.loading = true
+      try { params.set(rideVehicleVisibility.def.id, value) }
+      finally { this.loading = false }
     }
-    this.loading = true
-    try { params.set(rideVehicleVisibility.def.id, value ?? rideVehicleVisibility.def.default) }
-    finally { this.loading = false }
   }
+
+  /** Kept for vehicle-switch callers; global ride visibility never resets when switching vehicles. */
+  select(_kind: string | undefined): void { /* Shared across all vehicles. */ }
 
   dispose(): void { this.unsubscribe() }
 }
@@ -127,11 +125,22 @@ export function markRideInterior(root: T.Object3D, isInterior: (material: T.Mate
 type MaterialSet = T.Material | T.Material[]
 type RideTarget = {
   object: T.Object3D
-  colors: { accent: T.ColorRepresentation; body: T.ColorRepresentation; trim?: T.ColorRepresentation }
+  colors?: { accent: T.ColorRepresentation; body: T.ColorRepresentation; trim?: T.ColorRepresentation }
   energyTint?: () => string
 }
 
-type PartRole = 'hull' | 'interior' | 'transparent'
+type PartRole = 'hull' | 'interior' | 'transparent' | 'hidden'
+
+/** True when a mesh (or any ancestor up to the vehicle root) is hidden in Ride view (#679). */
+function isRideHiddenDescendant(mesh: T.Mesh, root: T.Object3D): boolean {
+  const hasCockpit = root.userData.cockpit === true
+  for (let o: T.Object3D | null = mesh; o; o = o.parent) {
+    if (o.userData.rideDriver === true) return true
+    if (!hasCockpit && o.userData.hideInRide === true) return true
+    if (o === root) break
+  }
+  return false
+}
 
 interface Part {
   source: T.Mesh
@@ -228,7 +237,8 @@ export class RideVehicleLook {
     return original as T.Material & { curved?: boolean; curveBatch?: Parameters<typeof applyCurve>[1] }
   }
 
-  private static classify(source: T.Mesh, original: MaterialSet): PartRole {
+  private static classify(source: T.Mesh, original: MaterialSet, root: T.Object3D): PartRole {
+    if (isRideHiddenDescendant(source, root)) return 'hidden'
     if (source.userData.rideInterior === true) return 'interior'
     const entries = Array.isArray(original) ? original : [original]
     return entries.some(m => m.visible && !m.transparent) ? 'hull' : 'transparent'
@@ -259,12 +269,12 @@ export class RideVehicleLook {
     return fade
   }
 
-  private addPart(source: T.Mesh): Part {
+  private addPart(source: T.Mesh, root: T.Object3D): Part {
     const original = source.material
-    const role = RideVehicleLook.classify(source, original)
+    const role = RideVehicleLook.classify(source, original, root)
     if (role !== 'transparent') {
       // Opaque hull meshes render directly on RIDE_HULL_LAYER using their native PBR materials;
-      // interior meshes are hidden when percent < 100. Zero cloned shaders or depth copies!
+      // interior and ride-hidden meshes (seated drivers, glass) are suppressed when percent < 100.
       return { source, role, original }
     }
     const fade = Array.isArray(original)
@@ -304,15 +314,15 @@ export class RideVehicleLook {
       live.add(mesh)
       if (part) {
         const materialMatches = mesh.material === part.original || (part.fade !== undefined && mesh.material === part.fade)
-        const roleMatches = part.role === RideVehicleLook.classify(mesh, part.original)
+        const roleMatches = part.role === RideVehicleLook.classify(mesh, part.original, root)
         const geomMatches = !part.warm || mesh.geometry === part.warm.geometry
         if (materialMatches && roleMatches && geomMatches) return
         this.restorePart(part)
         this.removePart(part)
-        this.parts.set(mesh, this.addPart(mesh))
+        this.parts.set(mesh, this.addPart(mesh, root))
         return
       }
-      this.parts.set(mesh, this.addPart(mesh))
+      this.parts.set(mesh, this.addPart(mesh, root))
     })
     for (const [mesh, part] of this.parts) {
       if (live.has(mesh)) continue
@@ -386,11 +396,13 @@ export class RideVehicleLook {
     // Fittings drawn by VehicleEffects (HeadlampBatch bezels & lamp blobs) hide as soon as fade begins.
     this.target.object.userData.rideSolid = solid
 
+    const accent = this.target.colors?.accent ?? 0xffffff
+    const body = this.target.colors?.body ?? 0xffffff
     const contourAccent = fxLuminousEnergy.value > 0
       ? (this.target.energyTint
         ? this.target.energyTint()
-        : pickEnergyTint(this.target.colors.accent, [this.target.colors.body, this.target.colors.trim]))
-      : this.target.colors.accent
+        : pickEnergyTint(accent, [body, this.target.colors?.trim]))
+      : accent
     rideOverlayState.contourColor.set(contourAccent).lerp(WHITE, 0.3)
 
     const wantOverlay = percent > 0 && (solid > 0 || contour > 0)
@@ -398,8 +410,9 @@ export class RideVehicleLook {
 
     for (const part of this.parts.values()) {
       const { source, role, original, fade } = part
-      if (role === 'interior') {
-        // Suppress cabin interior meshes whenever percent < 100 so nothing ghosts through the nose.
+      if (role === 'interior' || role === 'hidden') {
+        // Suppress cabin interior and ride-hidden meshes (seated drivers, glass) whenever percent < 100
+        // so neither interiors nor the driver ever enter RIDE_HULL_LAYER or ghost through the view (#653, #679).
         if (part.savedLayers === undefined && source.layers.mask === 0) continue
         this.saveLayers(part)
         source.layers.disableAll()
