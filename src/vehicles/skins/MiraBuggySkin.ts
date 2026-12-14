@@ -7,6 +7,7 @@ import { BUGGY_TYRE_SEGMENTS, buggyTreadExtent } from './buggyTread'
 import {hotExposureNode} from './hotExposure'
 
 import {addStatorGlow,applyShowroom,markReducedShowroomDetail,setRole} from './showroom'
+import { DynamicMeshBatch } from './dynamicBatch'
 import { createForceFieldState, forceField, hitForceFieldState, type ForceFieldState } from './forceField'
 import { graphicsLevel, levelNumber, resolvedQualityProfile } from '../../core/quality'
 import * as THREE from 'three/webgpu'
@@ -579,18 +580,18 @@ export class MiraBuggySkin implements BuggySkin {
   private detachShowroom=()=>{}
   private tyreBatch?: THREE.InstancedMesh
   private midTyres?: THREE.InstancedMesh
-  private midArms?: THREE.InstancedMesh
+  private midArms?: DynamicMeshBatch
   private readonly distantBodies: THREE.Group[] = []
   /** Spinning part of each wheel (tyre and rotor ring). The wheel group itself only steers. */
   private readonly rollers = Array.from({length: 4}, () => new THREE.Group())
   // Mira hub motors: wing struts, stators (near and far detail), glow and sparks.
-  private struts?: THREE.InstancedMesh
+  private struts?: DynamicMeshBatch
   /**
    * Shock absorbers, one per wheel: each runs from its foot on the swinging arm (`shockFoot`,
    * in the arm's frame) to an anchor fixed inside the body (`shockTops`), and is scaled along
    * its length, so the spring closes up as the wheel rises. The parts supply the tops.
    */
-  private shocks?: THREE.InstancedMesh
+  private shocks?: DynamicMeshBatch
   private readonly shockFoot = new THREE.Vector3()
   private readonly shockTops: THREE.Vector3[] = []
   private stators: THREE.InstancedMesh[] = []
@@ -749,10 +750,9 @@ export class MiraBuggySkin implements BuggySkin {
     // Shadows land on the mid detail as on the full one (the near tyres): the same shader as theirs.
     this.midTyres.receiveShadow = true
     this.midTyres.instanceMatrix.setUsage(THREE.StreamDrawUsage)
-    this.midArms = new THREE.InstancedMesh(getSharedMidArmGeometry(), createMidArmMaterial(), 4)
+    this.midArms = new DynamicMeshBatch(getSharedMidArmGeometry(), createMidArmMaterial(), 4)
     this.midArms.name = 'Mid suspension'; this.midArms.frustumCulled = false
-    this.midArms.receiveShadow = true
-    this.midArms.instanceMatrix.setUsage(THREE.StreamDrawUsage)
+    this.midArms.castShadow = false; this.midArms.receiveShadow = true
     this.object.add(this.midTyres, this.midArms)
     midBody.visible = farBody.visible = this.midTyres.visible = this.midArms.visible = false
     this.wheels.forEach((w, i) => this.setWheel(i, w.position, w.rotation.y, this.rollers[i].rotation.x))
@@ -940,8 +940,8 @@ export class MiraBuggySkin implements BuggySkin {
     if (posChanged && (wantStrut || wantMidArm || wantShock)) {
       const mount = LAYOUT.mounts[index]
       this.strutMatrix(localPosition, mount, scratch.matrix)
-      if (wantStrut) { this.struts!.setMatrixAt(index, scratch.matrix); this.struts!.instanceMatrix.needsUpdate = true }
-      if (wantMidArm) { this.midArms!.setMatrixAt(index, scratch.matrix); this.midArms!.instanceMatrix.needsUpdate = true }
+      if (wantStrut) this.struts!.setMatrixAt(index, scratch.matrix)
+      if (wantMidArm) this.midArms!.setMatrixAt(index, scratch.matrix)
       if (wantShock) {
         // Foot carried by the arm, top fixed in the body; unit length along +Y in between.
         const foot = scratch.foot.copy(this.shockFoot).applyMatrix4(scratch.matrix)
@@ -950,7 +950,7 @@ export class MiraBuggySkin implements BuggySkin {
         if (side.lengthSq() < 1e-8) side.set(1, 0, 0)
         side.normalize()
         scratch.shock.makeBasis(side, axis, scratch.span.crossVectors(side, axis).normalize()).setPosition(foot)
-        this.shocks!.setMatrixAt(index, scratch.shock); this.shocks!.instanceMatrix.needsUpdate = true
+        this.shocks!.setMatrixAt(index, scratch.shock)
       }
     }
     // Rotor speed for the spark direction, from successive spin angles.
@@ -1026,11 +1026,10 @@ export class MiraBuggySkin implements BuggySkin {
     const strutMaterial = template.strut.keys
       ? mergedMaterial(template.strut.keys.map(makeStrutMat))
       : makeStrutMat(template.strut.key!)
-    this.struts = new THREE.InstancedMesh(template.strut.geometry, strutMaterial, 4)
+    this.struts = new DynamicMeshBatch(template.strut.geometry, strutMaterial, 4)
     this.struts.name = 'Suspension arms'
     this.struts.castShadow = false; this.struts.receiveShadow = true
     this.struts.frustumCulled = false
-    this.struts.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.object.add(this.struts)
     // The shock: chrome rod and collar, spring in the accent colour, one instanced draw.
     if (template.shockTops.length !== 4) throw new Error('Buggy parts gave no shock anchors')
@@ -1046,11 +1045,10 @@ export class MiraBuggySkin implements BuggySkin {
     const shockMaterial = template.shock.keys
       ? mergedMaterial(template.shock.keys.map(makeShockMat))
       : makeShockMat(template.shock.key!)
-    this.shocks = new THREE.InstancedMesh(template.shock.geometry, shockMaterial, 4)
+    this.shocks = new DynamicMeshBatch(template.shock.geometry, shockMaterial, 4)
     this.shocks.name = 'Shocks'
     this.shocks.castShadow = false; this.shocks.receiveShadow = true
     this.shocks.frustumCulled = false
-    this.shocks.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     this.object.add(this.shocks)
     this.sparks = new MotorSparks(8, 48)
     this.object.add(this.sparks.mesh)

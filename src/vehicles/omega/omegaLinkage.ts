@@ -13,6 +13,7 @@
  * Frame: the body's (+X right, +Y up, -Z forward), metres.
  */
 import * as T from 'three/webgpu'
+import { DynamicMeshBatch } from '../skins/dynamicBatch'
 import { craftMaterial } from './craftKit'
 import { OMEGA_COLOURS } from './omegaBody'
 
@@ -44,40 +45,44 @@ const TURN = new T.Quaternion(), UP = new T.Vector3(0, 1, 0), M = new T.Matrix4(
 
 export class OmegaLinkage {
   readonly object = new T.Group()
-  readonly steel: T.InstancedMesh
-  readonly shocks: T.InstancedMesh
+  readonly steel: DynamicMeshBatch
+  readonly shocks: DynamicMeshBatch
 
   constructor(readonly count: number) {
     this.object.name = 'omega-linkage'
     const steel = craftMaterial('frame', 0x2b2e33, { roughness: 0.5, metalness: 0.75 }); steel.name = 'linkage-steel'
     const coil = craftMaterial('chrome', OMEGA_COLOURS.steel, { roughness: 0.3, metalness: 0.9 }); coil.name = 'linkage-coil'
     // A unit cylinder along +Y from 0 to 1: a link is this, stretched between its two ends.
+    // Built as a plain DynamicMeshBatch so it shares the non-instanced showroom PBR pipeline (#151).
     const rod = new T.CylinderGeometry(1, 1, 1, 8, 1, false).translate(0, 0.5, 0)
-    this.steel = new T.InstancedMesh(rod, steel, count * STEEL_PER_WHEEL)
+    this.steel = new DynamicMeshBatch(rod, steel, count * STEEL_PER_WHEEL)
+    rod.dispose()
     // The coilover: its body, and the spring as a ring stack round it (one shape, so one draw).
     const shock = new T.CylinderGeometry(0.55, 0.55, 1, 10, 1, false).translate(0, 0.5, 0)
     const spring: T.BufferGeometry[] = [shock]
     for (let k = 0; k < 6; k++) spring.push(new T.TorusGeometry(1, 0.16, 5, 12).rotateX(Math.PI / 2).translate(0, 0.25 + k * 0.1, 0))
-    this.shocks = new T.InstancedMesh(mergeGeometries(spring), coil, count)
+    const mergedSpring = mergeGeometries(spring)
+    this.shocks = new DynamicMeshBatch(mergedSpring, coil, count)
+    mergedSpring.dispose()
     for (const mesh of [this.steel, this.shocks]) {
       // Underbody links sit in the wheel well under the chassis (matching MiraBuggySkin suspension):
-      // skip shadow casting to cut 4 instanced shadow draws while keeping received chassis shadows (#445).
+      // skip shadow casting to cut shadow draws while keeping received chassis shadows (#445).
       mesh.castShadow = false
       mesh.receiveShadow = true
-      // The links never leave the body: one fixed sphere round it, so no instance is measured each frame.
-      mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)
+      // The links never leave the body: one fixed sphere round it, so no geometry scan runs each frame.
+      mesh.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 0, 0.6), 5.5)
       this.object.add(mesh)
     }
   }
 
-  /** Stretch instance `i` of `mesh` from A to B at radius `r`. */
-  private link(mesh: T.InstancedMesh, i: number, a: T.Vector3, b: T.Vector3, r: number): void {
+  /** Stretch slot `i` of `mesh` from A to B at radius `r`. */
+  private link(mesh: DynamicMeshBatch, i: number, a: T.Vector3, b: T.Vector3, r: number): void {
     DIR.subVectors(b, a)
     const length = DIR.length()
-    if (length < 1e-6) { M.makeScale(0, 0, 0); mesh.setMatrixAt(i, M); return }
+    if (length < 1e-6) { M.makeScale(0, 0, 0); mesh.setMatrixAt(i, M, false); return }
     TURN.setFromUnitVectors(UP, DIR.divideScalar(length))
     M.compose(a, TURN, SCALE.set(r, length, r))
-    mesh.setMatrixAt(i, M)
+    mesh.setMatrixAt(i, M, false)
   }
 
   /** Place wheel `i`'s links from its hub. `side` is -1 left, 1 right. */
@@ -98,12 +103,12 @@ export class OmegaLinkage {
   }
 
   /** Send this frame's placements to the renderer. */
-  commit(): void { this.steel.instanceMatrix.needsUpdate = true; this.shocks.instanceMatrix.needsUpdate = true }
+  commit(): void { this.steel.commit(); this.shocks.commit() }
 
   /** Triangles drawn, for the budget. */
   get triangles(): number {
     let n = 0
-    for (const mesh of [this.steel, this.shocks]) n += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3 * mesh.count
+    for (const mesh of [this.steel, this.shocks]) n += (mesh.geometry.index?.count ?? mesh.geometry.attributes.position.count) / 3
     return n
   }
 
@@ -111,7 +116,6 @@ export class OmegaLinkage {
     for (const mesh of [this.steel, this.shocks]) {
       mesh.geometry.dispose()
       for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose()
-      mesh.dispose()
     }
   }
 }
