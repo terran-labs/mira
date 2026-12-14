@@ -52,7 +52,7 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { defineParam } from '../../../shared/params'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { qualityLevel } from '../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
@@ -386,7 +386,7 @@ export class Grottos implements System {
   ) {
     this.group.name = 'grottos'
     this.material.name = 'grotto-mushrooms'
-    this.material.userData.leanFog = 'fx'
+    if (resolvedQualityProfile() === 'mobile') this.material.userData.leanFog = 'fx'
     // Never moved; each stand's meshes are placed once with updateMatrix(). Kept out of the
     // per-render matrix walk with the scene's static root (Game.ts).
     this.group.matrixAutoUpdate = false

@@ -30,7 +30,7 @@ import { atmosphereValue, storminess } from './params'
 import { unifiedFogOn } from './unifiedFog'
 import { RAYLEIGH_SCALE_SHARE, atmoLive } from '../sky/planetaryAtmo'
 import { aerialLive, aerialOn, aerialScatteringNode, evalAerialInScope } from '../sky/aerialPerspective'
-import { HORIZON_BALANCED_A, horizonTerrainUniform, horizonWaterUniform, veilGrazingNode } from './horizonBlend'
+import { HORIZON_BALANCED_A, horizonBlendWeight, horizonTerrainUniform, horizonWaterUniform, veilGrazing, veilGrazingNode } from './horizonBlend'
 import { horizonMeltWidth, horizonState } from '../curve'
 import { seaShieldLevel } from '../water/seaShield'
 
@@ -199,6 +199,8 @@ export interface FogSun {
   litAtDistFn?: (dist: N) => N
   /** Simple uniform horizon fog colour for lightweight transparent FX/sprite fog (no terminator/aerial/banks). */
   fxColor?: N
+  /** CPU reader for the base FX fog colour so `fxFog.tintedColor` applies haze tint once per render with zero lag (#681). */
+  fxColorRead?: () => THREE.Vector3 | THREE.Color
 }
 
 /**
@@ -220,7 +222,113 @@ const meanExp = Fn(([ac, ec, ap]: [N, N, N]) => {
     out.assign(ec.sub(exp(ap.negate())).div(d))
   })
   return out
-}, { ac: 'float', ec: 'float', ap: 'float', return: 'float' })
+}).setLayout({
+  name: 'meanExp',
+  type: 'float',
+  inputs: [
+    { name: 'ac', type: 'float' },
+    { name: 'ec', type: 'float' },
+    { name: 'ap', type: 'float' },
+  ],
+})
+
+/**
+ * Apply the active haze tint (`weather.hazeTintR/G/B`, `weather.hazeTintAmount`) to a linear
+ * base fog colour while preserving Rec. 709 luminance, matching the heightFog fragment shader (#681).
+ */
+export function tintFogColor(
+  base: { r: number; g: number; b: number } | { x: number; y: number; z: number },
+  out = new THREE.Vector3(),
+): THREE.Vector3 {
+  const br = 'r' in base ? base.r : base.x
+  const bg = 'g' in base ? base.g : base.y
+  const bb = 'b' in base ? base.b : base.z
+  const amt = hazeTintAmount.value
+  if (amt <= 0.001) return out.set(br, bg, bb)
+  const tr = hazeTintR.value, tg = hazeTintG.value, tb = hazeTintB.value
+  const invLum = 1 / Math.max(tr * 0.2126 + tg * 0.7152 + tb * 0.0722, 0.05)
+  const lum = br * 0.2126 + bg * 0.7152 + bb * 0.0722
+  return out.set(
+    br + (tr * invLum * lum - br) * amt,
+    bg + (tg * invLum * lum - bg) * amt,
+    bb + (tb * invLum * lum - bb) * amt,
+  )
+}
+
+/**
+ * Pure CPU reference matching `leanAirKeepFn` and `heightFog`'s height-haze + uniform-fog +
+ * Balanced A foreground damp transmittance (without aerial perspective, horizon veil, or fog banks, #681).
+ */
+export function leanAirTransmittance(
+  h: { density: number; height: number; sea: number },
+  from: THREE.Vector3Like,
+  to: THREE.Vector3Like,
+  opts: { uniformDensity?: number; planetary?: boolean; aerialHeight?: number; horizonBlend?: number } = {},
+): number {
+  const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z
+  const L = Math.sqrt(dx * dx + dy * dy + dz * dz)
+  const hazeTau = h.density > 1e-7 ? hazeDepth(h, from, to) : 0
+  const uDens = opts.uniformDensity ?? 0
+  let uniTau = 0
+  if (uDens > 1e-7) {
+    let aerialMean = 1
+    if (opts.planetary) {
+      const aH = opts.aerialHeight ?? aerialHeightNow()
+      const ac = Math.max(from.y - h.sea, -5) / aH
+      const ap = Math.max(to.y - h.sea, -5) / aH
+      const d = ap - ac
+      aerialMean = Math.abs(d) < 1e-3 ? Math.exp(-ac) * (1 - d * 0.5) : (Math.exp(-ac) - Math.exp(-ap)) / d
+    }
+    const u = L * uDens * aerialMean
+    uniTau = u * u
+  }
+  const tau = hazeTau + uniTau
+  const hazeFactor = tau > 1e-7 ? (tau >= 14 ? 1 : 1 - Math.exp(-tau)) : 0
+  const damp = HORIZON_BALANCED_A.terrainLowHazeDamp * Math.max(0, Math.min(1, opts.horizonBlend ?? horizonBlendWeight()))
+  const hazeKeep = 1 - damp * veilGrazing(from.y - to.y, L)
+  return 1 - Math.max(0, Math.min(1, hazeFactor * hazeKeep))
+}
+
+/**
+ * Closed-form height-aware air transmittance for leanFog tiers ('fx', 'underwater', 'vehicle'):
+ * matches heightFog's exponential height falloff (`meanExp`), planetary uniform-fog thinning,
+ * and Balanced A foreground haze damp (`horizonTerrainUniform.w`) in ~1 KB WGSL with zero
+ * fog-bank textures, zero aerial scattering, zero orbital terminator, and zero caustics (#681).
+ */
+export const leanAirKeepFn = Fn(
+  ([dist, y, camY, sea, density, invHeight, uniformDensity, planetary, ah, camU, damp]: [N, N, N, N, N, N, N, N, N, N, N]) => {
+    const above = max(y.sub(sea), -5.0).toVar() as N
+    const hazeTau = float(0).toVar() as N
+    If(density.greaterThan(1e-7), () => {
+      hazeTau.assign(density.mul(dist).mul(meanExp(camU.x, camU.y, above.mul(invHeight))))
+    })
+    const uniTau = float(0).toVar() as N
+    If(uniformDensity.greaterThan(1e-7), () => {
+      const aerialMean = float(1).toVar() as N
+      If(planetary.greaterThan(0.5), () => {
+        aerialMean.assign(meanExp(camU.z, camU.w, above.mul(ah)))
+      })
+      const u = dist.mul(uniformDensity).mul(aerialMean).toVar() as N
+      uniTau.assign(u.mul(u))
+    })
+    const tau = hazeTau.add(uniTau).toVar() as N
+    const hazeFactor = float(0).toVar() as N
+    If(tau.greaterThan(1e-7), () => {
+      If(tau.greaterThanEqual(14), () => {
+        hazeFactor.assign(1)
+      }).Else(() => {
+        hazeFactor.assign(float(1).sub(exp(tau.negate())))
+      })
+    })
+    const horizonShare = veilGrazingNode(camY.sub(y), dist)
+    const hazeKeep = float(1).sub(damp.mul(horizonShare))
+    return float(1).sub(clamp(hazeFactor.mul(hazeKeep), float(0), float(1)))
+  },
+  {
+    dist: 'float', y: 'float', camY: 'float', sea: 'float', density: 'float', invHeight: 'float',
+    uniformDensity: 'float', planetary: 'float', ah: 'float', camU: 'vec4', damp: 'float', return: 'float',
+  },
+)
 
 const bankProfile = Fn(([lo, hi, topV, invSoft]: [N, N, N, N]) => {
   const res = float(1).toVar() as N
@@ -470,6 +578,18 @@ export interface FogLayerValues {
   hasBanks: boolean
 }
 
+export interface FxFogUniforms {
+  color: N
+  tintedColor: N
+  density: N
+  invHeight: N
+  sea: N
+  uniformDensity: N
+  camU: N
+  ah: N
+  planetary: N
+}
+
 export interface FogLayers {
   color: N; factor: N; hazeColor: N; hazeFactor: N; bankColor: N; bankFactor: N
   /**
@@ -494,8 +614,8 @@ export interface FogLayers {
    * same sums as a surface's, and the sea level they stand on. Absent with no banks.
    */
   openBank?: { depth: (ray: BankRay) => N; sea: N; input: FogBanksInput }
-  /** Lightweight distance-only fog uniforms for transparent sprites, beams, and particle FX. */
-  fxFog?: { color: N; density: N; uniformDensity: N }
+  /** Lightweight height-aware fog uniforms for leanFog tiers ('fx', 'underwater', 'vehicle', #681). */
+  fxFog?: FxFogUniforms
 }
 /** The air between the camera and a point, as `rgb * transmit + inscatter` (linear, before tone mapping). */
 export interface AirSample { transmit: N; inscatter: N }
@@ -1130,10 +1250,48 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const air = airAt()
     return rgb.mul(air.transmit).add(air.inscatter)
   })()
+  const rawFxColor = sun?.fxColor ?? color
+  const fxTintedValue = new THREE.Vector3()
+  const fxRead = sun?.fxColorRead ?? (() => {
+    const v = (rawFxColor as { value?: unknown } | undefined)?.value
+    if (v && typeof v === 'object' && ('r' in v || 'x' in v)) {
+      return v as THREE.Color | THREE.Vector3
+    }
+    return null
+  })
+  const hasCpuFxRead = Boolean(sun?.fxColorRead) || (() => {
+    const v = (rawFxColor as { value?: unknown } | undefined)?.value
+    return Boolean(v && typeof v === 'object' && ('r' in v || 'x' in v))
+  })()
+  const fxTintedColor = hasCpuFxRead
+    ? live(fxTintedValue, () => {
+      const base = fxRead()
+      return base ? tintFogColor(base, fxTintedValue) : fxTintedValue
+    })
+    : Fn(() => {
+      const baseCol = vec3(rawFxColor).toVar() as N
+      const out = vec3(baseCol).toVar() as N
+      If((tintAmountU as N).greaterThan(0.001), () => {
+        const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N
+        out.assign(mix(baseCol, (tintNormU as N).mul(lum), tintAmountU))
+      })
+      return out
+    })()
+
   return {
     color: wholeColor, factor, hazeColor: fogged, hazeFactor, bankColor, bankFactor, apply, evalInScope, airAt,
     openBank: banks && openBankDepth ? { depth: openBankDepth, sea, input: banks } : undefined,
-    fxFog: { color: sun?.fxColor ?? color, density, uniformDensity },
+    fxFog: {
+      color: rawFxColor,
+      tintedColor: fxTintedColor,
+      density,
+      invHeight,
+      sea,
+      uniformDensity,
+      camU,
+      ah,
+      planetary,
+    },
   }
 }
 const weightsValue = new THREE.Vector3()

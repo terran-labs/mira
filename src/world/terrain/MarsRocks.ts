@@ -22,6 +22,7 @@ import type { System } from '../../core/Game'
 import { nearestImage } from '../../../shared/wrap'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../core/quality'
 import { params } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
@@ -253,7 +254,7 @@ export class MarsRocks implements System {
   private createMaterial(): THREE.MeshStandardNodeMaterial {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.78, metalness: 0.04 })
     mat.name = 'Mars basalt float rocks'
-    mat.userData.leanFog = 'fx'
+    if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
     useAdaptiveRoughEnvironment(mat, 0.84)
     const p = positionWorld as N
     const nW = normalWorld as N

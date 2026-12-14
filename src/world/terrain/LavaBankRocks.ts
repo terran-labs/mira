@@ -21,6 +21,7 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, clamp, float, mix, normalWorld, positionLocal, positionWorld, renderGroup, step, time, uniform, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../core/quality'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
@@ -216,7 +217,7 @@ export class LavaBankRocks {
     const rank = attribute('rank', 'float') as N
     const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.7, metalness: 0 })
     material.name = 'Lava bank stones'
-    material.userData.leanFog = 'underwater'
+    if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
     useAdaptiveRoughEnvironment(material, 0.84)
     // A stone below the share is not drawn: collapsed to a point, in the vertex stage.
     material.positionNode = (positionLocal as N).mul(step(rank, share))

@@ -44,7 +44,7 @@ import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
 import { waterSceneCopy } from './refraction'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
-import { fogLayersOf, type FogLayerValues } from '../weather/fog'
+import { fogLayersOf, leanAirKeepFn, type FogLayerValues, type FxFogUniforms } from '../weather/fog'
 import { horizonTerrainUniform, veilGrazingNode } from '../weather/horizonBlend'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { resetWaterSight, waterSight } from './sight'
@@ -544,36 +544,36 @@ export class Underwater {
       const node = Fn((builder) => {
       const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isMeshBasicMaterial?: boolean; isPointsNodeMaterial?: boolean }
       const leanFog = (mat?.userData as { leanFog?: 'fx' | 'underwater' | 'vehicle' } | undefined)?.leanFog
-      // Lightweight distance haze + underwater extinction for unlit sprites, beams, glows,
+      const evalLeanAirKeep = (fx: FxFogUniforms, dist: N): N =>
+        leanAirKeepFn(dist, positionWorld.y, cameraPosition.y, fx.sea, fx.density, fx.invHeight, fx.uniformDensity, fx.planetary, fx.ah, fx.camU, horizonTerrainUniform.w)
+      // Lightweight height-aware haze + underwater extinction for unlit sprites, beams, glows,
       // motes, spray, foam, bubbles, and opt-in leanFog='fx' lit accents: avoids compiling
       // 30-50 KB of seabed caustics, Mire vents, fog banks, orbital terminator, and planetary
-      // aerial scattering into shaders that do not span the horizon (#151).
+      // aerial scattering into shaders that do not span the horizon (#151, #681).
       if (mat && (leanFog === 'fx' || mat.isSpriteNodeMaterial || mat.isMeshBasicNodeMaterial || mat.isMeshBasicMaterial || mat.isPointsNodeMaterial)) {
         const distSq = positionView.dot(positionView).toVar()
         const invDist = inverseSqrt(max(distSq, 1e-10)).toVar()
         const dist = distSq.mul(invDist).toVar()
         const fx = fogLayersOf(this.savedFog)?.fxFog
-        const airKeep = fx
-          ? exp(dist.mul(fx.density).add(dist.mul(fx.uniformDensity).mul(dist.mul(fx.uniformDensity))).negate())
-          : float(1)
+        const airKeep = fx ? evalLeanAirKeep(fx, dist).toVar() : float(1)
         const uwKeep = exp(dist.mul(extinction).negate()).toVar()
         if (waterSurfaceMaterials.has(mat)) {
-          // Mobile water:sea tier: lean distance haze + grazing horizon melt above water,
-          // and Beer-Lambert underwater extinction from below, skipping caustics/shafts/Mire/lava (#445).
+          // Mobile water:sea tier: lean height-aware haze + grazing horizon melt above water,
+          // and Beer-Lambert underwater extinction from below, skipping caustics/shafts/Mire/lava (#445, #681).
           const drop = max(cameraPosition.y.sub(positionWorld.y), float(0))
           const horizonShare = veilGrazingNode(drop, dist)
           const dEff = max(dist.sub(horizonTerrainUniform.x), float(0))
           const veil = min(float(1).sub(exp(dEff.mul(horizonTerrainUniform.y).negate())), horizonTerrainUniform.z).mul(horizonShare)
           const seaAirKeep = airKeep.mul(float(1).sub(veil))
           const keep = select(faceDirection.greaterThan(0), mix(seaAirKeep, uwKeep, blend), uwKeep) as N
-          const fogCol = (fx ? select(faceDirection.greaterThan(0), mix(fx.color, tint.rgb, blend), tint.rgb) : tint.rgb) as N
+          const fogCol = (fx ? select(faceDirection.greaterThan(0), mix(fx.tintedColor, tint.rgb, blend), tint.rgb) : tint.rgb) as N
           return vec4(mix(fogCol, output.rgb, keep), output.a)
         }
         if (includeLava && lavaSurfaceMaterials.has(mat)) {
           // Lava surface underside converges to the exact same molten furnace far colour as
           // submerged terrain and sky (#655), while above-lava views stay on the lightweight FX path.
           const here = mediumHere(blend, undefined, includeWater || includeLava).toVar()
-          const airCol = fx ? mix(fx.color, output.rgb, airKeep) : output.rgb
+          const airCol = fx ? mix(fx.tintedColor, output.rgb, airKeep) : output.rgb
           const finalCol = vec3(airCol).toVar()
           If(here.greaterThan(0.001), () => {
             const mediumCol = vec3(mix(tint.rgb, output.rgb, uwKeep)).toVar()
@@ -592,21 +592,21 @@ export class Underwater {
         if (mat.blending === T.AdditiveBlending) {
           return vec4(output.rgb.mul(keep), output.a)
         }
-        const fogCol = fx ? mix(fx.color, tint.rgb, blend) : tint.rgb
+        const fogCol = fx ? mix(fx.tintedColor, tint.rgb, blend) : tint.rgb
         return vec4(mix(fogCol, output.rgb, keep), output.a)
       }
       // Opt-in lean air haze for submerged seabed reefs/fauna ('underwater') and vehicles ('vehicle'):
       // keeps full underwater caustics, Beer-Lambert extinction, column absorption, shafts, Mire,
       // and lava medium, while replacing the ~24-30 KB horizon weatherFog/fogBanks/aerialScattering
-      // graph with lightweight distance air haze (#151).
+      // graph with height-aware lean air haze (#151, #681).
       const isLeanAir = leanFog === 'underwater' || leanFog === 'vehicle'
       const buildLeanAir = (srcRgb: N, distSqNode: N): N => {
         const fx = fogLayersOf(this.savedFog)?.fxFog
         if (!fx) return vec4(srcRgb, output.a)
         const dSq = max(distSqNode, 1e-10)
         const d = dSq.mul(inverseSqrt(dSq)).toVar()
-        const keepAir = exp(d.mul(fx.density).add(d.mul(fx.uniformDensity).mul(d.mul(fx.uniformDensity))).negate())
-        return vec4(mix(fx.color, srcRgb, keepAir), output.a)
+        const keepAir = evalLeanAirKeep(fx, d)
+        return vec4(vec3(mix(fx.tintedColor, srcRgb, keepAir)), output.a)
       }
       if (!includeWater && !includeLava) {
         return isLeanAir ? buildLeanAir(output.rgb, positionView.dot(positionView).toVar()) : air

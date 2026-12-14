@@ -730,6 +730,7 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
       place: fogPlaceScale,
       placeFn: (world) => fogScaleAt(world ?? positionWorld),
       fxColor: fogSide,
+      fxColorRead: () => fogState.side,
     },
     banks.input,
   )
