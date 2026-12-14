@@ -15,7 +15,9 @@ import { headlightLevel } from '../world/headlightDaylight'
  * Unity semantics (forces, drag, ForceMode, euler angles, handedness) live in unityBody.ts.
  */
 import * as THREE from 'three/webgpu'
-import { buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer, buggyAirRoll, buggyRoughGroundAssist } from '../../shared/params'
+import {
+  buggyAirGyroPitch, buggyAirGyroRoll, buggyAirMaxSteer, buggyAirRoll, buggyBumpDamp, buggyRoughGroundAssist, buggySpringRate, buggyTravel,
+} from '../../shared/params'
 import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
@@ -43,7 +45,7 @@ import {
 import { finStability, type FinOut, type FinState, type FinTune } from './chassis/ChassisStability'
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
 import { castWheelGround } from './chassis/WheelContact'
-import { progressiveSuspensionLoad } from './chassis/WheelSuspension'
+import { progressiveSuspensionLoad, type BajaShockOptions } from './chassis/WheelSuspension'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
 
@@ -285,6 +287,16 @@ const BUGGY_GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
 const BUGGY_FIN_TUNE: FinTune = { finCoeff: 0, yawStability: 0, aeroMax: 35, assistFrom: 6, assistTo: 18 }
 const BUGGY_FIN_STATE: FinState = { sideSpeed: 0, yawRate: 0, speed: 0, finZ: 1.8, steer: 0, strength: 0, mass: 30, yawInertia: 1 }
 const BUGGY_FIN_OUT: FinOut = { side: 0, yawTorque: 0 }
+/** Reusable Baja hydraulic shock options scratch passed into progressiveSuspensionLoad (#688). */
+const BAJA_SHOCK_OPTS: BajaShockOptions = {
+  vN: 0,
+  share: 7.5,
+  dt: 1 / 60,
+  gravity: 9.81,
+  blowOffSpeed: 2.5,
+  bumpRebound: 0.55,
+  loadMax: 6.0,
+}
 const INV_DEG = 1 / DEG
 const INV_90 = 1 / 90
 /** Slip speeds (m/s) over which friction falls from its peak to SLIDE_RATIO of it. */
@@ -621,15 +633,16 @@ export class MiraBuggy extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
-    // Physic material "Vehicle Slick": dynamic friction 0 (static 0.5) with Multiply, bounce 0.25
-    // Average. Rapier has one friction coefficient: we use the dynamic one, 0.
+    // Physic material "Vehicle Slick": dynamic friction 0 (static 0.5) with Multiply, bounce 0.05
+    // Average (tuned low so extreme bottom-outs thud cleanly without belly-pan rebound; #688).
+    // Rapier has one friction coefficient: we use the dynamic one, 0.
     this.skid = world.createCollider(
       RAPIER.ColliderDesc.cuboid(this.chassis.skid.half.x, this.chassis.skid.half.y, this.chassis.skid.half.z)
         .setTranslation(this.chassis.skid.center.x, this.chassis.skid.center.y, this.chassis.skid.center.z)
         .setDensity(0)
         .setFriction(0)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
-        .setRestitution(0.25)
+        .setRestitution(0.05)
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
@@ -637,7 +650,9 @@ export class MiraBuggy extends Vehicle {
     // scaled to 30 kg, keeping wheels-down inertia identical to the unsplit chassis.
     this.inertia = { ...this.parts.inertia }
     this.inertiaFrame = { ...this.parts.frame }
-    if (this.chassis.lift() > 0 || this.chassis.speedRideHeight !== undefined) {
+    if (buggyNextGen.value && this.chassis === BUGGY_CHASSIS) {
+      this.suspensionRange = buggyTravel.value + this.chassis.lift()
+    } else if (this.chassis.lift() > 0 || this.chassis.speedRideHeight !== undefined) {
       this.suspensionRange = 0.4 + this.chassis.lift()
     }
     this.updateMassProperties()
@@ -959,12 +974,13 @@ export class MiraBuggy extends Vehicle {
     // Smart suspension, VB 160-176. Always on in Mira, driven by body speed, lerp rate 1.
     const invS = 1 / S
     const vOverS = myVelocity * invS
+    const restTravel = this.chassis === BUGGY_CHASSIS ? buggyTravel.value : 0.4
     let desired = 0.5
     if (this.areWingsOpen) {
       if (!this.raycast(pos, this.v1.set(0, -1, 0), 5)) desired = 0
     } else {
-      const fastRide = this.chassis.speedRideHeight ?? (buggyNextGen.value ? buggyRideHeight.value : 0.1)
-      desired = lerp(0.4, fastRide, Math.min(1, vOverS)) + this.chassis.lift()
+      const fastRide = this.chassis.speedRideHeight ?? (buggyNextGen.value ? Math.min(restTravel, buggyRideHeight.value) : 0.1)
+      desired = lerp(restTravel, fastRide, Math.min(1, vOverS)) + this.chassis.lift()
     }
     this.suspensionRange = lerp(this.suspensionRange, desired, dt * 1)
     this.updateMassProperties()
@@ -1338,7 +1354,7 @@ export class MiraBuggy extends Vehicle {
       ub.addForceAtPosition(this.v2, this.hitPoint)
       this.motorSpeed += (hitVel.z - this.motorSpeed) * friction * dt * invMotorTorque
       if (!inverted) {
-        const f = this.suspensionForce(i, mass, false, shocksVal, reboundVal, bumpVal)
+        const f = this.suspensionForce(i, dt, mass, false, shocksVal, reboundVal, bumpVal)
         ub.addForceAtPosition(this.v2.set(this.up.x * f, this.up.y * f, this.up.z * f), worldOrigin)
       }
     }
@@ -1628,11 +1644,13 @@ export class MiraBuggy extends Vehicle {
    * so a hard hit is absorbed before the body strikes the ground and bounces off it. The damper
    * is also firmer on rebound than on compression (buggy.rebound). Next-gen never pulls: a wheel cannot hold the body down to the ground.
    */
-  private suspensionForce(i: number, mass: number, nextGen: boolean, shocks: number, rebound: number, bump: number): number {
+  private suspensionForce(i: number, dt: number, mass: number, nextGen: boolean, shocks: number, rebound: number, bump: number): number {
     const wings = this.areWingsOpen
+    const isBuggy = this.chassis === BUGGY_CHASSIS
     // Scale spring stiffness by (4 / wheelCount) and shock damping by (tyreMass / (MASS / 4)) so
     // heavier 4x4 and 6x6 trucks keep the exact same damping ratio as the 4-wheel Buggy (Buggy = 1.0x).
-    const springBase = 20 * mass * (4 / this.wheelCount) * (this.chassis.springScale ?? 1)
+    const springMult = isBuggy ? buggySpringRate.value : 1
+    const springBase = 20 * mass * (4 / this.wheelCount) * (this.chassis.springScale ?? 1) * springMult
     const dampMassScale = this.tyreMass / (MASS * 0.25)
     let damper = -this.hitVelocity[i].y * shocks * 0.8 * dampMassScale * (this.chassis.shockScale ?? 1) * (wings ? 3 : 1)
     let spring = this.hitCompress[i] * springBase * (wings && this.wheels[i].front ? 8 : 1)
@@ -1642,15 +1660,20 @@ export class MiraBuggy extends Vehicle {
       // flinging the body up and pitching it as it leaves a crest.
       const reboundScale = rebound * (this.chassis.reboundScale ?? 1)
       const effBump = bump * (this.chassis.bumpScale ?? 1)
+      const bumpDamp = isBuggy ? buggyBumpDamp.value : BUMP_DAMP
       const bumpStart = this.chassis.wheelRadius + (BUMP_START - WHEEL_RADIUS)
-      const x = effBump > 0 ? Math.max(0, (bumpStart - (this.hitDistance[i] - this.tyreExtra)) * INV_BUMP_SPAN) : 0
-      if (this.chassis === BUGGY_CHASSIS) {
-        return progressiveSuspensionLoad(spring, damper, reboundScale, x, effBump * springBase, BUMP_DAMP)
+      const x = effBump > 0 || bumpDamp > 0 ? Math.max(0, (bumpStart - (this.hitDistance[i] - this.tyreExtra)) * INV_BUMP_SPAN) : 0
+      if (isBuggy) {
+        BAJA_SHOCK_OPTS.vN = this.hitVelocity[i].y
+        BAJA_SHOCK_OPTS.share = this.tyreMass
+        BAJA_SHOCK_OPTS.dt = dt
+        BAJA_SHOCK_OPTS.gravity = Math.max(1, -this.ub.world.gravity.y)
+        return progressiveSuspensionLoad(spring, damper, reboundScale, x, effBump * springBase, bumpDamp, BAJA_SHOCK_OPTS)
       }
       if (damper < 0) damper *= reboundScale
       if (x > 0) {
         spring += effBump * springBase * (x < 1 ? x * x : 2 * x - 1)
-        damper *= 1 + BUMP_DAMP * Math.min(1, x)
+        damper *= 1 + bumpDamp * Math.min(1, x)
       }
     }
     return Math.max(0, damper + spring)
@@ -1684,7 +1707,7 @@ export class MiraBuggy extends Vehicle {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
     // Load is the force the suspension pass applies at this wheel; cache for the suspension pass.
-    const load = inverted ? 0 : this.suspensionForce(i, mass, true, shocks, rebound, bump)
+    const load = inverted ? 0 : this.suspensionForce(i, dt, mass, true, shocks, rebound, bump)
     this.suspForce[i] = load
     // Longitudinal slip acts on the body and the motor together; locked brakes make the motor
     // immovable. Mass terms follow the classic motor reaction (VB 323): dv = F dt / torque.
@@ -2149,7 +2172,7 @@ export class MiraBuggy extends Vehicle {
     this.wingState = 0
     this.areWingsOpen = this.wingsOpen = false
     // Rest length, so it lands on its wheels and not on its skid plate.
-    this.suspensionRange = 0.4 + this.chassis.lift()
+    this.suspensionRange = (this.chassis === BUGGY_CHASSIS ? buggyTravel.value : 0.4) + this.chassis.lift()
     this.updateMassProperties()
     this.wheelsGrounded = 0
     this.bumpGroundHold = 0
