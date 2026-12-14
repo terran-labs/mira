@@ -11,6 +11,7 @@
 import { Vector3 } from 'three/webgpu'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
+import { CYBER_CONFIG } from '../../vehicles/cyber/params'
 import { isSafeGround, type BotTerrain } from '../BotBrain'
 import { roadPaths, roadWaypoint } from '../navigation'
 import { freeSpirit, jetCruiseSpeed, jetForwardFlight, roadSpeed } from '../params'
@@ -31,6 +32,28 @@ export interface Activity {
   /** Mind time at which it gives up or finishes, seconds. */
   until: number
 }
+
+/** True when `v` is a Cyber Leviathan capable of deploying the 3x3 solar array (#695). */
+export function isSolarCapableCyber(v: Vehicle): boolean {
+  if (v.kind !== 'cyber' || !v.body.isValid() || v.zorbed) return false
+  const cfg = (v as Vehicle & { config?: number }).config
+  return cfg === CYBER_CONFIG.leviathan
+}
+
+/**
+ * Minimum center-to-center stand-off radius (metres) around a stopped Cyber Leviathan so a bot's
+ * hull and Hovercraft drift never intrude into `Cyber.checkSides()` solar deployment rays (#695:
+ * Leviathan aft reach 6.57 m + Hovercraft half-length ~3.0 m + drift/turn safety margin).
+ */
+export function cyberSolarClearance(botKind: Vehicle['kind']): number {
+  if (botKind === 'hovercraft') return 13.5
+  if (botKind === 'jet' || botKind === 'rey') return 12.5
+  return 11.5
+}
+
+const SCOOT_ANGLES = [0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1] as const
+const SCOOT_COS = Float64Array.from(SCOOT_ANGLES, (a) => Math.cos(a))
+const SCOOT_SIN = Float64Array.from(SCOOT_ANGLES, (a) => Math.sin(a))
 
 export interface Place extends NavPoint { kind: string; name?: string }
 
@@ -271,9 +294,11 @@ export class Mind {
       const raw = a.leader.state.translation(), wrap = this.terrain.wrapSize
       const px = wrap ? nearestImage(raw.x, here.x, wrap) : raw.x
       const pz = wrap ? nearestImage(raw.z, here.z, wrap) : raw.z
-      const lv = a.leader.state.linvel(), lvSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z), invLs = 1 / (lvSpeed || 1)
+      const lv = a.leader.state.linvel(), lvSpeed = Math.sqrt(lv.x * lv.x + lv.z * lv.z)
       followPx = px; followPy = raw.y; followPz = pz; followVx = lv.x; followVz = lv.z; followSpeed = lvSpeed; followCached = true; followSeq = this.activitySeq
-      const side = this.personality.mischief > 0.5 ? 4 : -4
+      const isLevi = isSolarCapableCyber(a.leader)
+      const sideMag = isLevi ? 6 : 4
+      const side = this.personality.mischief > 0.5 ? sideMag : -sideMag
       const fd = this.followDest
       if (this.contact) {
         // For contact: where it will be a moment from now, not a few lengths behind it.
@@ -281,9 +306,26 @@ export class Mind {
         const lead = Math.min(1.2, Math.sqrt(fdx * fdx + fdz * fdz) * 0.05)
         fd.x = px + lv.x * lead; fd.z = pz + lv.z * lead
       } else {
-        const lvx = lv.x * invLs, lvz = lv.z * invLs
-        fd.x = px - lvx * 9 + lvz * side
-        fd.z = pz - lvz * 9 - lvx * side
+        // When the leader slows or stops, fall back to its facing heading (never 0,0!) so the
+        // follow point never collapses onto the parked leader's centre (#695).
+        let lvx: number, lvz: number
+        if (lvSpeed >= 0.5) {
+          const invLs = 1 / lvSpeed
+          lvx = lv.x * invLs; lvz = lv.z * invLs
+        } else {
+          const lr = a.leader.state.rotation()
+          const fx = -2 * (lr.x * lr.z + lr.w * lr.y)
+          const fz = -(1 - 2 * (lr.x * lr.x + lr.y * lr.y))
+          const fl = Math.sqrt(fx * fx + fz * fz)
+          if (fl > 1e-4) { lvx = fx / fl; lvz = fz / fl }
+          else {
+            const bdx = px - here.x, bdz = pz - here.z, bl = Math.sqrt(bdx * bdx + bdz * bdz) || 1
+            lvx = bdx / bl; lvz = bdz / bl
+          }
+        }
+        const trail = isLevi ? cyberSolarClearance(this.vehicle.kind) + 1.5 : 9
+        fd.x = px - lvx * trail + lvz * side
+        fd.z = pz - lvz * trail - lvx * side
       }
       a.destination = fd
       // A leader that has stopped is no longer leading anywhere (unless the point is to reach it).
@@ -387,7 +429,17 @@ export class Mind {
         goal.x = here.x - this.forward.x * 10; goal.z = here.z - this.forward.z * 10; goal.speed = 4
       }
       this.troubleFor = clear ? Math.max(0, this.troubleFor - dt) : this.troubleFor + dt
-      if (act.kind === 'follow' && distance < 6) { goal.stopWithin = 6; goal.x = target.x; goal.z = target.z }
+      if (act.kind === 'follow' && !this.contact && act.leader && isSolarCapableCyber(act.leader) && followSpeed < 2.5) {
+        // Stopped Cyber Leviathan: engage smooth braking well before the stand-off point so
+        // air-cushion Hovercrafts never skid past the 15 m slot into the 3x3 solar sweep (#695).
+        if (distance < 18) {
+          goal.stopWithin = 3.0
+          goal.speed = Math.min(goal.speed, Math.max(2, distance * 0.7))
+        }
+        if (distance < 6) { goal.x = target.x; goal.z = target.z }
+      } else if (act.kind === 'follow' && distance < 6) {
+        goal.stopWithin = 6; goal.x = target.x; goal.z = target.z
+      }
       // On the hill: stop well inside the zone and stay, rather than circling its centre.
       if (act.kind === 'hold' && distance < this.holdRadius * 0.6) { goal.stopWithin = this.holdRadius * 0.6; goal.x = target.x; goal.z = target.z }
       // Coming in to a hold: slow on the pilot's own stopping profile, so it reaches the stop
@@ -496,6 +548,52 @@ export class Mind {
             }
           }
         }
+      }
+    }
+    // Never park or linger inside a stopped Cyber Leviathan's 3x3 solar canopy clearance envelope (#695).
+    // If a ground/hover bot has drifted or parked inside clearance (during pause, follow, hold, or
+    // roaming), smoothly scoot radially clear so solar deployment rays stay unobstructed.
+    if (!this.pilot.profile.flies && !this.contact && this.options.others) {
+      const clearRadius = cyberSolarClearance(this.vehicle.kind)
+      const clearSq = clearRadius * clearRadius
+      const wrap = this.terrain.wrapSize
+      const others = this.options.others()
+      let nearestX = 0, nearestZ = 0, nearestDistSq = clearSq, foundLevi = false
+      for (let i = 0; i < others.length; i++) {
+        const other = others[i]
+        if (other === this.vehicle || !isSolarCapableCyber(other)) continue
+        const ov = other.state.linvel()
+        if (ov.x * ov.x + ov.z * ov.z > 6.25) continue // Only yield for stopped or near-stopped Leviathan (< 2.5 m/s)
+        const op = other.state.translation()
+        if (Math.abs(op.y - here.y) > 4.5) continue
+        const ox = wrap ? nearestImage(op.x, here.x, wrap) : op.x
+        const oz = wrap ? nearestImage(op.z, here.z, wrap) : op.z
+        const dx = here.x - ox, dz = here.z - oz
+        const dSq = dx * dx + dz * dz
+        if (dSq < nearestDistSq) {
+          nearestDistSq = dSq
+          nearestX = ox; nearestZ = oz
+          foundLevi = true
+        }
+      }
+      if (foundLevi) {
+        const d = Math.sqrt(nearestDistSq)
+        let ax: number, az: number
+        if (d > 0.25) { ax = (here.x - nearestX) / d; az = (here.z - nearestZ) / d }
+        else { ax = this.forward.x; az = this.forward.z }
+        const scootDist = clearRadius + 3.5
+        let destX = nearestX + ax * scootDist, destZ = nearestZ + az * scootDist
+        for (let si = 0; si < SCOOT_COS.length; si++) {
+          const cs = SCOOT_COS[si], sn = SCOOT_SIN[si]
+          const rx = ax * cs - az * sn, rz = ax * sn + az * cs
+          const cx = nearestX + rx * scootDist, cz = nearestZ + rz * scootDist
+          if (this.standable(cx, cz)) { destX = cx; destZ = cz; break }
+        }
+        goal.x = destX; goal.z = destZ
+        goal.speed = this.vehicle.kind === 'hovercraft' ? 10 : 8
+        goal.stopWithin = 2.0
+        goal.noReverse = false
+        if (act.kind === 'pause') act.until = 0
       }
     }
     const status = this.pilot.drive(goal, input, dt)
@@ -793,8 +891,8 @@ export class Mind {
     return speed
   }
 
-  private readonly parkedBuf: { px: number; pz: number }[] = []
-  private readonly parkedPool: { px: number; pz: number }[] = []
+  private readonly parkedBuf: { px: number; pz: number; r: number }[] = []
+  private readonly parkedPool: { px: number; pz: number; r: number }[] = []
 
   /**
    * Check the ground toward the aim point and, if it is not drivable, the nearest heading
@@ -853,7 +951,7 @@ export class Mind {
     return null
   }
 
-  /** Snapshot stationary obstacles within `reach + 4` m once per steerClear instead of per swerve. */
+  /** Snapshot stationary obstacles within `reach + 13` m once per steerClear instead of per swerve. */
   private collectParked(here: { x: number; z: number }, reach: number): void {
     const buf = this.parkedBuf
     buf.length = 0
@@ -861,22 +959,26 @@ export class Mind {
     if (!others) return
     const a = this.activity, hill = a.kind === 'hold' ? a.destination : null
     const holdRadiusSq = this.holdRadius * this.holdRadius
-    const maxDistSq = (reach + 4) * (reach + 4)
+    const leviClear = cyberSolarClearance(this.vehicle.kind) + 2.5
     for (let i = 0; i < others.length; i++) {
       const other = others[i]
-      if (other === this.vehicle || other === a.leader || !other.body.isValid()) continue
+      if (other === this.vehicle || !other.body.isValid()) continue
+      const isLevi = !this.contact && isSolarCapableCyber(other)
+      if (other === a.leader && !isLevi) continue
       const v = other.state.linvel()
       if (v.x * v.x + v.z * v.z > 9) continue
+      const r = isLevi ? leviClear : 4
+      const maxDist = reach + r
       const p = other.state.translation(), px = p.x - here.x, pz = p.z - here.z
-      if (px * px + pz * pz > maxDistSq) continue
-      if (hill) {
+      if (px * px + pz * pz > maxDist * maxDist) continue
+      if (hill && !isLevi) {
         const hdx = p.x - hill.x, hdz = p.z - hill.z
         if (hdx * hdx + hdz * hdz < holdRadiusSq) continue
       }
       const idx = buf.length
       let slot = this.parkedPool[idx]
-      if (!slot) { slot = { px, pz }; this.parkedPool[idx] = slot }
-      else { slot.px = px; slot.pz = pz }
+      if (!slot) { slot = { px, pz, r }; this.parkedPool[idx] = slot }
+      else { slot.px = px; slot.pz = pz; slot.r = r }
       buf.push(slot)
     }
   }
@@ -884,7 +986,8 @@ export class Mind {
   /**
    * Is a vehicle that is standing still (or nearly) on the line from here to here + (dx, dz)?
    * Moving traffic sorts itself out; a parked one has to be driven round. The vehicle being
-   * tailed and anything on a hill this mind is trying to hold do not count.
+   * tailed and anything on a hill this mind is trying to hold do not count (except a stopped
+   * Cyber Leviathan whose solar canopy clearance must be respected, #695).
    */
   private parkedInWayCached(dx: number, dz: number, length: number): boolean {
     const buf = this.parkedBuf
@@ -892,10 +995,12 @@ export class Mind {
     const invLen = 1 / (length || 1)
     const ux = dx * invLen, uz = dz * invLen
     for (let i = 0; i < buf.length; i++) {
-      const { px, pz } = buf[i]
+      const { px, pz, r } = buf[i]
       const along = px * ux + pz * uz
-      if (along < 0 || along > length) continue
-      if (Math.abs(px * uz - pz * ux) < 4) return true
+      if (along < 0) continue
+      const clamped = along < length ? along : length
+      const cx = px - ux * clamped, cz = pz - uz * clamped
+      if (cx * cx + cz * cz < r * r) return true
     }
     return false
   }
