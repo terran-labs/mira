@@ -384,7 +384,7 @@ export interface SkyCloudInputs {
  * through the gaps the player sees. Opacity is 0 below the horizon and with no cover.
  * `shell` is the layer's place on the planet's shell of air, for a caller that has it already.
  */
-export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; fade: N } = cloudShellNode(direction)): { noise: N; threshold: N; mask: N; fade: N; opacity: N } {
+export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; fade: N } = cloudShellNode(direction), leanOctaves = false): { noise: N; threshold: N; mask: N; fade: N; opacity: N } {
   // On the planet's shell of air the layer is a sphere round the planet (atmoNodes.cloudShellNode).
   const fade = Fn(() => {
     const f = float(0).toVar() as N
@@ -404,7 +404,7 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
   const threshold = float(1.0).toVar() as N
   const mask = float(0.0).toVar() as N
   const opacity = float(0.0).toVar() as N
-  // Evaluate coarse 1-octave region first; skip 4-octave FBM and Beer-Lambert exp on clear patches
+  // Evaluate coarse 1-octave region first; skip FBM and Beer-Lambert exp on clear patches
   // where threshold == 1.0 (depth = max(0, cloudNoise - 1) == 0) or below the horizon.
   If(c.coverage.greaterThan(0.0).and(fade.greaterThan(0.001)), () => {
     const toward = select(atmoOn, shell.dir, direction).toVar() as N
@@ -418,26 +418,39 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
       const evolve = time.mul(c.speed).mul(300.0).toVar()
       const th = sub(1.0, cov).toVar() as N
       threshold.assign(th)
-      // Progressive exact FBM bound: |noise(p)| <= 1.6, so |oct3 + oct4| <= 0.6 and |oct4| <= 0.2.
-      // Clear sky patches guaranteed <= th skip 1-2 fine octaves (4-8 gradient hashes) plus exp().
-      const req = th.sub(0.5).mul(1 / 0.7).toVar() as N
       const p1 = cloudUV.mul(1000.0).toVar()
       const p2 = p1.mul(2.0).add(evolve).toVar()
       const sum2 = noise(p1).add(noise(p2).mul(0.5)).toVar() as N
-      If(sum2.add(0.6).greaterThan(req), () => {
-        const p3 = p2.mul(2.0).add(evolve).toVar()
-        const sum3 = sum2.add(noise(p3).mul(0.25)).toVar() as N
-        If(sum3.add(0.2).greaterThan(req), () => {
-          const p4 = p3.mul(2.0).add(evolve)
-          const n = sum3.add(noise(p4).mul(0.125)).mul(0.7).add(0.5).clamp(0.0, 1.0).toVar() as N
-          cloudNoise.assign(n)
-          If(n.greaterThan(th), () => {
-            const dn = n.sub(th).toVar()
-            mask.assign(smoothstep(0.0, 0.3, dn).mul(fade))
-            opacity.assign(sub(1.0, exp(dn.mul(c.density).mul(-12.0))).mul(fade))
+      if (leanOctaves) {
+        // 2-octave macro cloud shape (region + p1 + p2) for radial-blurred lite god-ray masks:
+        // re-normalized by RMS ratio sqrt(1.328125 / 1.25) * 0.7 = 0.72154 so cloud density and
+        // coverage threshold match the 4-octave mean while omitting fine octaves 3 & 4 (#445, #151).
+        const n = sum2.mul(0.72154).add(0.5).clamp(0.0, 1.0).toVar() as N
+        cloudNoise.assign(n)
+        If(n.greaterThan(th), () => {
+          const dn = n.sub(th).toVar()
+          mask.assign(smoothstep(0.0, 0.3, dn).mul(fade))
+          opacity.assign(sub(1.0, exp(dn.mul(c.density).mul(-12.0))).mul(fade))
+        })
+      } else {
+        // Progressive exact FBM bound: |noise(p)| <= 1.6, so |oct3 + oct4| <= 0.6 and |oct4| <= 0.2.
+        // Clear sky patches guaranteed <= th skip 1-2 fine octaves (4-8 gradient hashes) plus exp().
+        const req = th.sub(0.5).mul(1 / 0.7).toVar() as N
+        If(sum2.add(0.6).greaterThan(req), () => {
+          const p3 = p2.mul(2.0).add(evolve).toVar()
+          const sum3 = sum2.add(noise(p3).mul(0.25)).toVar() as N
+          If(sum3.add(0.2).greaterThan(req), () => {
+            const p4 = p3.mul(2.0).add(evolve)
+            const n = sum3.add(noise(p4).mul(0.125)).mul(0.7).add(0.5).clamp(0.0, 1.0).toVar() as N
+            cloudNoise.assign(n)
+            If(n.greaterThan(th), () => {
+              const dn = n.sub(th).toVar()
+              mask.assign(smoothstep(0.0, 0.3, dn).mul(fade))
+              opacity.assign(sub(1.0, exp(dn.mul(c.density).mul(-12.0))).mul(fade))
+            })
           })
         })
-      })
+      }
     })
   })
   return { noise: cloudNoise, threshold, mask, fade, opacity }

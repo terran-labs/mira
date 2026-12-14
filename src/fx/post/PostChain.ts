@@ -2626,11 +2626,13 @@ export class PostChain {
       // u.camWorld is an orthonormal rigid transform, so rotating a unit vector preserves unit length.
       const skyDirection = (p: N) => u.camWorld.mul(vec4(getViewPosition(p, float(1), u.projInv).normalize(), 0)).xyz
       // Cloud that looks solid blocks the sun outright; only thin edges let some through.
-      const cloudAt = (p: N, direction: N) => {
+      // 1x1 sunSeen keeps full 4-octave skyCloudField so #699 cloud-edge glare/flare occlusion
+      // matches AlienSkyMesh exactly; quarter-res radial-blurred maskTex opts into leanOctaves on lite.
+      const cloudAt = (p: N, direction: N, leanOctaves = false) => {
         const cloud = float(0).toVar()
         if (volumeCover) {
           If(u.cloudActive.greaterThan(0), () => { cloud.assign(volumeCover.sample(p).level(float(0)).a) })
-        } else if (skyCloud) cloud.assign(skyCloudField(direction, skyCloud).opacity)
+        } else if (skyCloud) cloud.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity)
         return cloud
       }
       // The sun's disc as the glare and lens flare see it through cloud (issue 495, sunGlare.ts): by
@@ -2679,7 +2681,7 @@ export class PostChain {
       if (shaftsOn) {
         const skyDirectionVarying = (name: string) => u.camWorld.mul(vec4(getViewPosition(uv(), float(0.5), u.projInv), 0)).xyz.toVarying(name).normalize()
         const cloudOpen = (p: N, direction: N) => {
-          const cloud = cloudAt(p, direction)
+          const cloud = cloudAt(p, direction, tier !== 'full')
           // With the strata preview the thin mid and cirrus layers veil the sun without hiding
           // it (their opacity is capped, cloudStrata.ts THIN_LAYER_CAP): only the low deck's
           // body blocks it outright.
@@ -2856,10 +2858,10 @@ export class PostChain {
                   })
                   If(solid.lessThan(0.5).or(haze.greaterThan(0.001)), () => {
                     // Four taps half a texel of the quarter-size target apart on Desktop `full`;
-                    // two diagonal taps on `lite` since quarter-res raysTex is already double-blurred.
-                    const texel = u.invScreenSize.mul(2).toVar()
+                    // single hardware-bilinear tap on `lite` since quarter-res raysTex is already double-blurred (#445).
                     const blurred = (tier === 'full'
                       ? (() => {
+                        const texel = u.invScreenSize.mul(2).toVar()
                         const flip = vec2(texel.x, texel.y.negate()).toVar()
                         return raysTex.sample(at.add(texel)).level(float(0))
                           .add(raysTex.sample(at.sub(texel)).level(float(0)))
@@ -2867,9 +2869,7 @@ export class PostChain {
                           .add(raysTex.sample(at.sub(flip)).level(float(0)))
                           .mul(0.25)
                       })()
-                      : raysTex.sample(at.add(texel)).level(float(0))
-                        .add(raysTex.sample(at.sub(texel)).level(float(0)))
-                        .mul(0.5)
+                      : raysTex.sample(at).level(float(0))
                     ).toVar()
                     // Only where the way to the sun is shut somewhere along it: an open ray's two blurs are equal.
                     If(blurred.b.sub(blurred.r).greaterThan(1e-5), () => {
