@@ -131,7 +131,7 @@ export const waterAbyssalGlow = defineParam({
 })
 
 /** The terrain questions the fauna asks. A stand-in may leave the optional ones out. */
-export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt'>
+export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt'>
 export type FaunaTerrain = FaunaWater & Partial<Pick<Terrain, 'size' | 'wrapSize' | 'lookIndex' | 'mapColourKey' | 'onRegenerate'>>
 
 /** A vehicle near the camera, in the camera's image of the world. `f` is its unit forward. */
@@ -237,9 +237,22 @@ const DRIFT_RING: readonly (readonly [number, number])[] = [[4, 0], [-4, 0], [0,
 const MANTA_RING_COS = Float64Array.from({ length: 10 }, (_, k) => Math.cos((k / 10) * Math.PI * 2))
 const MANTA_RING_SIN = Float64Array.from({ length: 10 }, (_, k) => Math.sin((k / 10) * Math.PI * 2))
 const still = (water: FaunaWater, x: number, z: number) => water.liquidLevelAt?.(x, z) ?? water.liquidHeightAt?.(x, z) ?? -Infinity
-/** Metres of water over the bed at (x, z); 0 on land, over lava and on a frozen sea. */
+
+/**
+ * True only in unfrozen open-ocean water (#689). Excludes inland alpine lakes, summit tarns,
+ * oases, rivers, perched pools, and spring cavern pools when the terrain distinguishes bodies.
+ */
+export function isOceanWaterAt(water: FaunaWater, x: number, z: number): boolean {
+  if (water.liquidBodyAt) {
+    const body = water.liquidBodyAt(x, z)
+    return Boolean(body && body.kind === 'sea' && body.liquid === 'water' && !body.frozen)
+  }
+  return water.liquidKindAt?.(x, z) === 'water'
+}
+
+/** Metres of open-ocean water over the bed at (x, z); 0 on land, in inland lakes, over lava, and on frozen sea. */
 export function waterDepthAt(water: FaunaWater, x: number, z: number): number {
-  if (water.liquidKindAt?.(x, z) !== 'water') return 0
+  if (!isOceanWaterAt(water, x, z)) return 0
   const depth = still(water, x, z) - water.heightAt(x, z)
   return Number.isFinite(depth) && depth > 0 ? depth : 0
 }
@@ -266,8 +279,8 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
       const a = next() * Math.PI * 2, r = Math.sqrt(next()) * cell * 0.2
       const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r
       const scale = 0.35 + 0.65 * next() ** 2, u = next(), rank = next(), phase = next(), own = next() < 0.75 ? lead : hue()
-      // Deep enough here and a few metres round it, where it will drift. Reuse centre still/bed reads and break early.
-      if (water.liquidKindAt?.(x, z) !== 'water') continue
+      // Deep enough ocean water here and a few metres round it, where it will drift. Reuse centre still/bed reads and break early.
+      if (!isOceanWaterAt(water, x, z)) continue
       const cStill = still(water, x, z), cBed = water.heightAt(x, z)
       const cDepth = cStill - cBed
       if (!Number.isFinite(cDepth) || cDepth < minJellyDepth) continue
@@ -281,6 +294,7 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
       if (!deepEnough) continue
       // The swarm keeps one depth, each member within a few metres of it.
       const y = Math.max(floor, Math.min(top, floor + (top - floor) * level + (u - 0.5) * 6))
+      if (water.isInsideCavernAt?.(x, y, z)) continue
       jellies.push({ ...rest, x, z, y, scale, phase, rank, hue: own, sway: Math.min(1.2, (top - floor) * 0.5) })
     }
   }
@@ -296,7 +310,7 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
     for (let k = 0; ok && k < 10; k++) {
       const ex = MANTA_RING_COS[k] * a, ez = MANTA_RING_SIN[k] * b
       const x = cx + ex * ct - ez * st, z = cz + ex * st + ez * ct
-      if (water.liquidKindAt?.(x, z) !== 'water') { ok = false; break }
+      if (!isOceanWaterAt(water, x, z)) { ok = false; break }
       const sH = still(water, x, z), gH = water.heightAt(x, z)
       const dH = sH - gH
       if (!Number.isFinite(dH) || dH < minMantaDepth) { ok = false; break }
@@ -307,7 +321,10 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
     const top = ceiling - SURFACE_CLEAR - 1, floor = bed + 3
     if (ok && top - floor >= 1) {
       const heave = Math.min(1.5, (top - floor) * 0.4)
-      mantas.push({ ...rest, cx, cz, y: floor + heave + (top - floor - 2 * heave) * u, a, b, turn, ct, st, rate: sign * speed / ((a + b) / 2), heave, scale, phase, rank, hue: own })
+      const mantaY = floor + heave + (top - floor - 2 * heave) * u
+      if (!water.isInsideCavernAt?.(cx, mantaY, cz)) {
+        mantas.push({ ...rest, cx, cz, y: mantaY, a, b, turn, ct, st, rate: sign * speed / ((a + b) / 2), heave, scale, phase, rank, hue: own })
+      }
     }
   }
   return { jellies, mantas }
@@ -742,7 +759,8 @@ export class AbyssalField {
           if (d < 1e-3) p.y = s.y - least; else { p.x = s.x + dx * push; p.y = s.y + dy * push; p.z = s.z + dz * push }
         }
       }
-      // Pushed aside, it still stays in the water: under the moving surface and off the bed.
+      // Pushed aside, it still stays in open-ocean water: under the moving surface and off the bed.
+      if (!isOceanWaterAt(this.water, p.x, p.z)) { p.x = x; p.z = z }
       const top = (this.water.liquidHeightAt?.(p.x, p.z) ?? Infinity) - radius - 0.6, bed = this.water.heightAt(p.x, p.z) + radius + 0.4
       if (p.y > top) p.y = top
       if (p.y < bed) p.y = Math.min(bed, top)
@@ -1249,9 +1267,12 @@ export class AbyssalFauna {
       if (this.mantasWarmed) this.mantas.visible = false
       return
     }
-    const level = knownWaterLevel !== undefined
-      ? knownWaterLevel
-      : (this.terrain.liquidKindAt?.(eye.x, eye.z) === 'water' ? this.terrain.liquidLevelAt?.(eye.x, eye.z) ?? this.terrain.liquidHeightAt?.(eye.x, eye.z) ?? NaN : NaN)
+    const eyeInOcean = isOceanWaterAt(this.terrain, eye.x, eye.z)
+    const level = !eyeInOcean
+      ? NaN
+      : knownWaterLevel !== undefined
+        ? knownWaterLevel
+        : (this.terrain.liquidLevelAt?.(eye.x, eye.z) ?? this.terrain.liquidHeightAt?.(eye.x, eye.z) ?? NaN)
     if (Number.isFinite(level)) this.level = level
     // The camera is one more thing to drift round: it wakes nothing, but nothing swims into it.
     const all = this.stimuli, lens = this.lens

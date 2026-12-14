@@ -2,9 +2,11 @@ import * as T from 'three/webgpu'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import type { TerrainData } from './generate'
+import { lavaSurfaceAt } from './lava'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import type { SceneryOccupancy } from './sceneryOccupancy'
+import { springCavePoolSurfaceAt } from './springCaveLayout'
 
 export interface ThermalVent { x: number; y: number; z: number; height: number }
 const CAPACITY = 12
@@ -25,6 +27,7 @@ export function placeThermalVents(data: TerrainData, sampler: HeightSampler, sea
     const z = ((hash2(i, 1, seed) >>> 0) * INV_U32 - 0.5) * size
     const y = sampler.heightAt(x, z)
     if (!(sea - y > 12) || sampler.normalAt(x,z,normal).y < 0.91 || occupancy.overlaps(x, z, 3, 4)) continue
+    if ((data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) || (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea)) continue
     result.push({ x, y, z, height: 2.2 + 2.6 * ((hash2(i, 2, seed) >>> 0) * INV_U32) })
     occupancy.register({ x, z, radius: 3, clearance: 4, category: 'thermal vent' })
   }

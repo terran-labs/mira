@@ -43,7 +43,16 @@ import type { TerrainMaterial } from './material'
 import { BED_NORMAL, BED_ROUGHNESS, bedShareNode, blendU, syncVegBlend } from './vegBlend'
 import { seaFrozen } from './seaIce'
 import { worldSeaKind } from './settings'
+import { lavaSurfaceAt } from './lava'
+import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { buildSunkenLayout } from './sunkenStructures'
+
+/** True when (x, z) lies inside an inland lake, perched pool, river, oasis, or spring cavern above sea level (#689). */
+function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
+  if (data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) return true
+  if (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea) return true
+  return false
+}
 
 /** How far a vehicle close by leans kelp, seaweed, plumes and seagrass away from itself: 0 not at all, 1 as tuned. */
 export const waterFrondBend = defineParam({
@@ -403,6 +412,7 @@ export function buildSeabedLifeLayout(
       const y = s.heightAt(x, z)
       const depth = sea - y
       if (depth < 0.8 || depth > 34) continue
+      if (isInlandWaterAt(data, x, z, sea)) continue
       const ny = s.normalAt(x, z, n).y
       const slopeDiff = 1 - ny
       if (slopeDiff >= 0.5) continue
@@ -553,13 +563,14 @@ export function buildSeabedLifeLayout(
       const bedY = s.heightAt(x, z)
       const depth = sea - bedY
       if (depth < dMin || depth > dMax) continue
+      if (isInlandWaterAt(data, x, z, sea)) continue
       if (!clearOfStructures(x, z, 6)) continue
       const orbitR = 1.9 + 2.4 * r01(2)
       let safe = true
       let worstBed = bedY
       for (const [ox, oz] of [[orbitR, 0], [-orbitR, 0], [0, orbitR], [0, -orbitR]] as const) {
         const h = s.heightAt(x + ox, z + oz)
-        if (sea - h < 2.0) { safe = false; break }
+        if (sea - h < 2.0 || isInlandWaterAt(data, x + ox, z + oz, sea)) { safe = false; break }
         if (h > worstBed) worstBed = h
       }
       if (!safe) continue
