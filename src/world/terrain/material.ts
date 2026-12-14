@@ -2177,14 +2177,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   /**
    * Kalraith regional obsidian province mask (`look === 0`, #690): exact periodic TSL mirror of
-   * `kalraithObsidianZone(p.x, p.z, worldSize)` compiled ONLY when `biomeKalraith` is active.
-   * Hoisted to a vertex varying (`vKalraithObs`) because its 300-1000 m harmonic wavelength is
-   * slower than `terrainSlow`/`terrainMidSlow`, moving 8 sin/cos ops out of every Volcanic fragment.
+   * `kalraithObsidianZone(at.x, at.z, worldSize)`. Hoisted to a vertex varying because its
+   * 300-1000 m harmonic wavelength is slower than `terrainSlow`/`terrainMidSlow`, moving 8 sin/cos
+   * ops out of every Volcanic fragment.
    */
-  const makeKalraithObsidian = () => Fn(() => {
+  const evalKalraithObsidian = (at: GroundNode, varyingName: string) => Fn(() => {
     const k = uInvWorldSize.mul(Math.PI * 2)
-    const u = p.x.mul(k).toVar()
-    const v = p.z.mul(k).toVar()
+    const u = at.x.mul(k).toVar()
+    const v = at.z.mul(k).toVar()
     const wu = u.add(sin(u.add(v).add(0.7)).mul(0.55)).add(cos(v.mul(2).sub(0.9)).mul(0.3)).toVar()
     const wv = v.add(cos(u.sub(v).add(1.3)).mul(0.55)).add(sin(u.mul(2).add(0.4)).mul(0.3)).toVar()
     const raw = float(0.5)
@@ -2192,7 +2192,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       .add(cos(wu.mul(2).sub(wv).add(1.1)).mul(0.17))
       .add(sin(wu.add(wv.mul(2)).sub(0.6)).mul(0.12))
     return smoothstep(0.47, 0.67, raw)
-  })().toVarying('vKalraithObs')
+  })().toVarying(varyingName)
+  const makeKalraithObsidian = () => evalKalraithObsidian(p, 'vKalraithObs')
+  /** Runtime gate (0 off, 1 Kalraith) so cave-rock-lava shares one pipeline across Volcanic & Obsidian (#690). */
+  const uKalraithObs = uniform(0)
   let curKalraithObs: GroundNode = float(0)
 
   /**
@@ -3215,6 +3218,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextSparkle = c.sparkle > 0
       const nextMars = Math.round(look) === LOOK_MARS
       const nextKalraith = Math.round(look) === LOOK_KALRAITH
+      uKalraithObs.value = nextKalraith ? 1 : 0
       const nextBadlands = Math.round(look) === LOOK_BADLANDS
       const nextLeanMobile = wantLeanMobile()
       const nextTrack = track.value > 0.5
@@ -3280,6 +3284,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const huge = slow.x
       const big = mx_noise_float(at.mul(0.012)).toVarying()
       const mid = mx_noise_float(at.mul(0.09)).toVar()
+      // Hoist Kalraith obsidian mask to vertex varying on lava worlds only (0 cost on non-lava worlds;
+      // gated at runtime by uKalraithObs so cave-rock-lava adds zero new pipelines, #690/#662).
+      const kalraithObs = biomeLava ? evalKalraithObsidian(at, 'vCaveKalraithObs').mul(uKalraithObs) : null
       const slope = float(1).sub(normalY).toVar()
       const grit = float(0).toVar()
       const snow = biomeSnow ? float(0).toVar() : null
@@ -3351,11 +3358,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const c = select(isRock, float(1), cliff).toVar()
           const rm = select(isRock, rockMaskA, rockMaskB).toVar()
           const col = select(isRock, rockInit, groundInit).toVar()
+          const rockAmount = float(0).toVar()
           If(rm.greaterThan(0.0001), () => {
             const basalt = mix(pal.darkRockA, pal.darkRockB, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3))))
             const basaltEdge = rm.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rm.mul(float(1).sub(rm)).mul(4)))
             const clamped = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1)
             col.assign(mix(col, basalt, clamped))
+            rockAmount.assign(clamped)
           })
           If(isRock, () => {
             const dy = at.y.sub(sea).toVar()
@@ -3383,6 +3392,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             })
           }
           if (biomeLava) col.mulAssign(float(1).sub(glow.mul(rm).mul(0.28)))
+          if (kalraithObs) {
+            // Kalraith obsidian province tint on cavern/tunnel ground patches & collars (#690/#662/#696).
+            const obs = kalraithObs.toVar()
+            If(obs.greaterThan(0.005), () => {
+              const shadeT = smoothstep(-0.85, 0.85, big.mul(0.6).add(mid.mul(0.4)))
+              const obsGround = mix(color(KALRAITH_OBSIDIAN_COLORS.groundDark), color(KALRAITH_OBSIDIAN_COLORS.groundLight), shadeT)
+              const obsCliff = mix(color(KALRAITH_OBSIDIAN_COLORS.rockDark), color(KALRAITH_OBSIDIAN_COLORS.rockLight), shadeT)
+              const obsCol = mix(obsGround, obsCliff, max(c, rockAmount.mul(0.75)))
+              col.assign(mix(col, obsCol, obs.mul(0.92)))
+            })
+          }
           if (snow) col.assign(mix(col, snowColour, snow))
           If(isRock, () => { rockOut.assign(col) }).Else(() => { groundOut.assign(col) })
         })

@@ -21,6 +21,7 @@ import { paintPlanetMap } from '../../src/world/planetMap'
 import { generatedWorldName, worldName } from '../../src/world/worldName'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
@@ -298,6 +299,71 @@ describe('Terrain shader compilation for Kalraith and Badlands (#690)', () => {
       params.set(terrainCliffGeology.def.id, prevGeo)
       params.set(qualityProfile.def.id, prevProfile)
       params.set(qualityLevel.def.id, prevQuality)
+    }
+  }, 60_000)
+
+  it('applies Kalraith obsidian tint to cavern ground/rock via groundColourPair without adding pipelines or leaking onto non-lava worlds', () => {
+    const prevProfile = qualityProfile.value
+    const geo = new THREE.PlaneGeometry(16, 16, 2, 2)
+    const count = geo.getAttribute('position').count
+    geo.setAttribute('cavernData', new THREE.BufferAttribute(new Float32Array(count * 4).fill(0), 4))
+    geo.setAttribute('caveFill', new THREE.BufferAttribute(new Float32Array(count), 1))
+    geo.setAttribute('caveMouth', new THREE.BufferAttribute(new Float32Array(count), 1))
+
+    try {
+      for (const prof of [2, 1] as const) {
+        params.set(qualityProfile.def.id, prof)
+        const kalraithLook = createTerrainMaterial()
+        const obsidianLook = createTerrainMaterial()
+        const archLook = createTerrainMaterial()
+        kalraithLook.setLook(0, true, true, 1e6)
+        obsidianLook.setLook(5, true, true, 1e6)
+        archLook.setLook(3, false, false, 1e6)
+        const kalCave = createCaveRock(kalraithLook)
+        const obsCave = createCaveRock(obsidianLook)
+        const archCave = createCaveRock(archLook)
+        const kalMesh = new THREE.Mesh(geo, kalCave.material)
+        const obsMesh = new THREE.Mesh(geo, obsCave.material)
+        const archMesh = new THREE.Mesh(geo, archCave.material)
+        try {
+          // Zero new cave-rock pipelines: Kalraith and legacy Obsidian share exact -lava cache key.
+          expect(kalraithLook.groundBiomeKey).toBe('-lava')
+          expect(obsidianLook.groundBiomeKey).toBe('-lava')
+          expect(kalCave.material.customProgramCacheKey()).toBe(obsCave.material.customProgramCacheKey())
+
+          const kalF16 = buildWgslF16(kalMesh)
+          const obsF16 = buildWgslF16(obsMesh)
+          const archF16 = buildWgslF16(archMesh)
+          expect(shaderScopeErrors(kalF16.vertex, kalF16.fragment, 'wgsl'), `kalraith cave f16 prof=${prof}`).toEqual([])
+          expect(shaderScopeErrors(obsF16.vertex, obsF16.fragment, 'wgsl'), `obsidian cave f16 prof=${prof}`).toEqual([])
+          expect(shaderScopeErrors(archF16.vertex, archF16.fragment, 'wgsl'), `archipelago cave f16 prof=${prof}`).toEqual([])
+
+          // Kalraith and legacy Obsidian produce byte-identical cave-rock-lava WGSL (runtime uniform gate).
+          expect(kalF16.vertex).toContain('vCaveKalraithObs')
+          expect(kalF16.fragment).toContain('vCaveKalraithObs')
+          expect(kalF16.vertex).toBe(obsF16.vertex)
+          expect(kalF16.fragment).toBe(obsF16.fragment)
+
+          // Non-lava worlds (Archipelago) omit vCaveKalraithObs completely (zero WGSL overhead).
+          expect(archF16.vertex).not.toContain('vCaveKalraithObs')
+          expect(archF16.fragment).not.toContain('vCaveKalraithObs')
+
+          const kalF32 = buildStages(kalMesh, THREE.WGSLNodeBuilder)
+          const kalGlsl = buildStages(kalMesh, THREE.GLSLNodeBuilder)
+          expect(shaderScopeErrors(kalF32.vertex, kalF32.fragment, 'wgsl'), `kalraith cave f32 prof=${prof}`).toEqual([])
+          expect(shaderScopeErrors(kalGlsl.vertex, kalGlsl.fragment, 'glsl'), `kalraith cave glsl prof=${prof}`).toEqual([])
+        } finally {
+          kalCave.dispose()
+          obsCave.dispose()
+          archCave.dispose()
+          kalraithLook.dispose()
+          obsidianLook.dispose()
+          archLook.dispose()
+        }
+      }
+    } finally {
+      geo.dispose()
+      params.set(qualityProfile.def.id, prevProfile)
     }
   }, 60_000)
 })
