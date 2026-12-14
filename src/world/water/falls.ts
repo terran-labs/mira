@@ -95,8 +95,9 @@ export function drapeRiver(
 const DRAPE_STEP = 1.25
 
 /** The water a river's mouth runs into: the lake, a pool or the sea, -Infinity where there is none. */
-export function receivingWater(lava: LavaFeatures, sea: number, includeSources = false): (x: number, z: number) => number {
-  const pools = includeSources ? [...lava.pools, ...lava.rivers.flatMap(r => r.source ? [r.source] : [])] : lava.pools
+export function receivingWater(lava: LavaFeatures, sea: number, includeSources = false, includeShelves = true): (x: number, z: number) => number {
+  const receivers = includeShelves ? lava.pools : lava.pools.filter(p => !p.cascadeShelf)
+  const pools = includeSources ? [...receivers, ...lava.rivers.flatMap(r => r.source ? [r.source] : [])] : receivers
   const count = (lava.lake ? 1 : 0) + pools.length
   const bx = new Float64Array(count)
   const bz = new Float64Array(count)
@@ -137,9 +138,9 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number, se
   if (!kept) draped.set(lava, (kept = []))
   const known = kept.find((k) => k.sea === sea && k.ground === ground && k.seated === seated)
   if (known) return known.rivers
-  const waterAt = receivingWater(lava, sea)
-  const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, sea)
-  const standAt = receivingWater(lava, sea, true)
+  const waterAt = receivingWater(lava, sea, false, false)
+  const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, sea, false, false)
+  const standAt = receivingWater(lava, sea, true, true)
   const rivers = lava.rivers.map((r) => {
     if (r.points.length < 2) return []
     const baseArrive = r.overflow ? poolAndSea : waterAt
@@ -275,6 +276,23 @@ export function confluenceLine(points: readonly Point[], stillAt: (x: number, z:
 
 const REACH_STEP = 1.5
 
+/** Blend each Archipelago cascade ribbon into its receiving shelf pools without ending the physical line (#571). */
+export function blendCascadeShelves(points: ConfluencePoint[], lava: LavaFeatures): ConfluencePoint[] {
+  const shelves = lava.pools.filter(p => p.cascadeShelf)
+  if (!shelves.length) return points
+  for (const point of points) {
+    for (const p of shelves) {
+      if (Math.abs(point.y - p.surface) > 0.38) continue
+      const d = Math.hypot(point.x - p.x, point.z - p.z) / p.radius
+      const t = Math.min(1, Math.max(0, (d - 0.48) / 0.64))
+      const fade = t * t * (3 - 2 * t)
+      point.blend = Math.max(point.blend, 1 - fade)
+      point.fade *= fade
+    }
+  }
+  return points
+}
+
 /**
  * Clip a river polyline at `minY` (ocean `seaLevel`) so delta mouths never render a second
  * water surface submerged beneath the ocean (#518). Segments crossing `minY` terminate at the
@@ -335,6 +353,8 @@ export function computeContainedHalfWidths(
   points: readonly Point[],
   halfWidth: number,
   stillAt?: (x: number, z: number) => number,
+  /** Allow broad bedrock-supported waterfall chutes on Archipelago stepped cascades (#571). */
+  cascadeBedSupport = false,
 ): ContainedHalfWidth[] {
   const n = points.length
   if (n === 0) return []
@@ -366,15 +386,33 @@ export function computeContainedHalfWidths(
     sideXs[i] = sideX
     sideZs[i] = sideZ
     const p = points[i]
+    let localSlope = 0
+    if (cascadeBedSupport) {
+      const pa = points[i > 0 ? i - 1 : i]
+      const pb = points[i + 1 < n ? i + 1 : i]
+      const run = Math.hypot(pb.x - pa.x, pb.z - pa.z)
+      if (run > 1e-4) localSlope = Math.max(0, pa.y - pb.y) / run
+    }
     const measureSide = (dir: -1 | 1): number => {
       const outerX = p.x + sideX * dir * halfWidth
       const outerZ = p.z + sideZ * dir * halfWidth
       if (stillAt && stillAt(outerX, outerZ) >= p.y - 0.15) return halfWidth
       const hasBank = (d: number): boolean => {
         const sx = sideX * dir, sz = sideZ * dir
+        const gInner = cascadeBedSupport && localSlope > 0.25 ? ground.heightAt(p.x + sx * d, p.z + sz * d) : -Infinity
+        // On a steep cascade canyon drop, never extend the wet ribbon interior deep inside a
+        // sheer cliff wall (which would otherwise lift a vertical water fin via clearCascadeBed).
+        if (cascadeBedSupport && localSlope > 0.25 && gInner > p.y + 2.5) return false
         const gSkirt = ground.heightAt(p.x + sx * (d + 1.25), p.z + sz * (d + 1.25))
         const gOuter = ground.heightAt(p.x + sx * (d + 1.85), p.z + sz * (d + 1.85))
-        return gSkirt >= p.y + 0.08 && gOuter >= p.y + 0.1
+        if (gSkirt >= p.y + 0.08 && gOuter >= p.y + 0.1) return true
+        // On a steep Archipelago cascade chute, bedrock directly under the broad waterfall lip
+        // supports the rushing sheet without requiring side levees taller than the plunge.
+        if (cascadeBedSupport && localSlope > 0.18) {
+          const bedInner = gInner > -Infinity ? gInner : ground.heightAt(p.x + sx * d, p.z + sz * d)
+          return bedInner >= p.y - RIVER_DRAPE_DEPTH - 0.35 && gSkirt >= p.y - RIVER_DRAPE_DEPTH - 0.55
+        }
+        return false
       }
       if (hasBank(halfWidth)) return halfWidth
       for (let d = halfWidth - 0.5; d >= minHalf; d -= 0.5) {
@@ -398,6 +436,17 @@ export function computeContainedHalfWidths(
       const ox = p.x + sx * dir * (d + 1.25)
       const oz = p.z + sz * dir * (d + 1.25)
       return ground.heightAt(ox, oz) >= p.y + 0.08
+    }
+    if (cascadeBedSupport) {
+      const i00 = i > 1 ? i - 2 : i0
+      const i11 = i + 2 < n ? i + 2 : i1
+      const sL = (rawLeft[i00] + rawLeft[i0] * 2 + rawLeft[i] * 4 + rawLeft[i1] * 2 + rawLeft[i11]) * 0.1
+      const sR = (rawRight[i00] + rawRight[i0] * 2 + rawRight[i] * 4 + rawRight[i1] * 2 + rawRight[i11]) * 0.1
+      out[i] = {
+        left: Math.min(rawLeft[i], sL),
+        right: Math.min(rawRight[i], sR),
+      }
+      continue
     }
     const sL = (rawLeft[i0] + rawLeft[i] * 2 + rawLeft[i1]) * 0.25
     const sR = (rawRight[i0] + rawRight[i] * 2 + rawRight[i1]) * 0.25
@@ -430,12 +479,27 @@ export function riverPieces(
   ready?: readonly Point[],
   /** Narrow and taper waterfall curtains to sit cleanly inside cliff notches (#569). */
   tapered = false,
+  /** Keep broad sheets across Archipelago stepped cascades, tapering only when rock flanks narrow (#571). */
+  cascade = false,
 ): RiverPieces {
   const draped = ready ? [...ready] : drapeRiver(ground, points, waterAt)
   const drops = findDrops(draped)
   const sheets: THREE.BufferGeometry[] = []
   const covered: number[] = []
-  const fallWidth = tapered ? Math.min(width * 0.72, Math.max(2.0, width - 1.5)) : width
+  const fallWidth = cascade
+    ? width
+    : tapered
+      ? Math.min(width * 0.72, Math.max(2.0, width - 1.5))
+      : width
+  const sheetTapered = tapered && !cascade
+  const sheetAt = (lip: Point, foot: Point) => {
+    const broad = buildFallSheet(ground, lip, foot, fallWidth, gravity, maxSpeed, sheetTapered)
+    if (broad || !cascade) return broad
+    return (
+      buildFallSheet(ground, lip, foot, width * 0.85, gravity, maxSpeed, false) ??
+      buildFallSheet(ground, lip, foot, width * 0.72, gravity, maxSpeed, true)
+    )
+  }
   // Sheer edges: one step falls further than a drop does over its whole run. The water
   // leaves the lip at the speed of the stretch above it and lands that far out.
   for (let i = 1; i + 1 < draped.length; i++) {
@@ -452,7 +516,7 @@ export function riverPieces(
     const fx = lip.x + adx * invAlong, fz = lip.z + adz * invAlong
     // It lands on the receiving water where there is some, else at the level below the edge.
     const foot = { x: fx, y: Math.min(lip.y, Math.max(below.y, waterAt(fx, fz))), z: fz }
-    const sheet = buildFallSheet(ground, lip, foot, fallWidth, gravity, maxSpeed, tapered)
+    const sheet = sheetAt(lip, foot)
     if (sheet) { sheets.push(sheet); covered.push(i) }
   }
   // Steep runs: the full arc first, then its individual ledges, tallest first.
@@ -462,7 +526,7 @@ export function riverPieces(
     const ledges = Array.from({ length: s.end - s.start }, (_, i) => [s.start + i, s.start + i + 1] as const)
       .sort(([a, b], [c, d]) => (draped[c].y - draped[d].y) - (draped[a].y - draped[b].y))
     for (const [a, b] of [[s.start, s.end], ...ledges]) {
-      const sheet = buildFallSheet(ground, draped[a], draped[b], fallWidth, gravity, maxSpeed, tapered)
+      const sheet = sheetAt(draped[a], draped[b])
       if (sheet) { sheets.push(sheet); break }
     }
   }

@@ -73,6 +73,13 @@ export const terrainPlanetSize = defineParam({
 export const terrainFords = defineParam({
   ...P, id: 'terrain.fords', label: 'Rivers ford the roads (0 off, 1 on)', default: 1, min: 0, max: 1, step: 1,
 })
+/**
+ * Archipelago stepped cascades and giant fern groves (#571). Unified across channels.
+ */
+export const terrainArchipelagoCascades = defineParam({
+  ...P, id: 'terrain.archipelagoCascades', label: 'Archipelago cascade shelves and fern groves',
+  default: 1, min: 0, max: 1, step: 1,
+})
 export const terrainHillRoads = defineParam({
   ...P, id: 'terrain.hillRoads', label: 'Highland and canyon roads', default: 1, min: 0, max: 2, step: 0.25,
 })
@@ -169,6 +176,8 @@ export interface TerrainSettings {
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
+  /** 1: Archipelago broad stepped cascade shelves and giant fern groves (#571). */
+  archipelagoCascades?: number
   /** 1: bank-contained waterways, vaulted spring caverns, and watershed river routing (#569). */
   waterwaysV2?: number
   /** 1: caves are welded into their slopes and a prototype cavern is cut (previewParams.ts terrainCaves). */
@@ -222,6 +231,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   alpineGranite,
   macroShapes,
   riverSeating,
+  archipelagoCascades: terrainArchipelagoCascades,
   waterwaysV2: terrainWaterwaysV2,
   caves: terrainCaves,
   volcanoHeight: terrainVolcanoHeight,
@@ -274,6 +284,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     alpineGranite: alpineGranite.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
+    archipelagoCascades: terrainArchipelagoCascades.def.default,
     waterwaysV2: terrainWaterwaysV2.def.default,
     caves: terrainCaves.def.default,
     volcanoHeight: terrainVolcanoHeight.def.default,
@@ -311,6 +322,7 @@ export function currentTerrainSettings(): TerrainSettings {
     alpineGranite: alpineGranite.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
+    archipelagoCascades: terrainArchipelagoCascades.value,
     waterwaysV2: terrainWaterwaysV2.value,
     caves: terrainCaves.value,
     volcanoHeight: terrainVolcanoHeight.value,
