@@ -305,9 +305,9 @@ export class Mind {
         const fdx = px - here.x, fdz = pz - here.z
         const lead = Math.min(1.2, Math.sqrt(fdx * fdx + fdz * fdz) * 0.05)
         fd.x = px + lv.x * lead; fd.z = pz + lv.z * lead
-      } else {
-        // When the leader slows or stops, fall back to its facing heading (never 0,0!) so the
-        // follow point never collapses onto the parked leader's centre (#695).
+      } else if (isLevi) {
+        // When a Cyber Leviathan slows or stops, fall back to its facing heading (never 0,0!) so
+        // the follow point never collapses onto the parked leader's centre (#695).
         let lvx: number, lvz: number
         if (lvSpeed >= 0.5) {
           const invLs = 1 / lvSpeed
@@ -323,9 +323,14 @@ export class Mind {
             lvx = bdx / bl; lvz = bdz / bl
           }
         }
-        const trail = isLevi ? cyberSolarClearance(this.vehicle.kind) + 1.5 : 9
+        const trail = cyberSolarClearance(this.vehicle.kind) + 1.5
         fd.x = px - lvx * trail + lvz * side
         fd.z = pz - lvz * trail - lvx * side
+      } else {
+        const invLs = 1 / (lvSpeed || 1)
+        const lvx = lv.x * invLs, lvz = lv.z * invLs
+        fd.x = px - lvx * 9 + lvz * side
+        fd.z = pz - lvz * 9 - lvx * side
       }
       a.destination = fd
       // A leader that has stopped is no longer leading anywhere (unless the point is to reach it).
@@ -891,8 +896,8 @@ export class Mind {
     return speed
   }
 
-  private readonly parkedBuf: { px: number; pz: number; r: number }[] = []
-  private readonly parkedPool: { px: number; pz: number; r: number }[] = []
+  private readonly parkedBuf: { px: number; pz: number; r: number; levi: boolean }[] = []
+  private readonly parkedPool: { px: number; pz: number; r: number; levi: boolean }[] = []
 
   /**
    * Check the ground toward the aim point and, if it is not drivable, the nearest heading
@@ -977,8 +982,8 @@ export class Mind {
       }
       const idx = buf.length
       let slot = this.parkedPool[idx]
-      if (!slot) { slot = { px, pz, r }; this.parkedPool[idx] = slot }
-      else { slot.px = px; slot.pz = pz; slot.r = r }
+      if (!slot) { slot = { px, pz, r, levi: isLevi }; this.parkedPool[idx] = slot }
+      else { slot.px = px; slot.pz = pz; slot.r = r; slot.levi = isLevi }
       buf.push(slot)
     }
   }
@@ -995,12 +1000,17 @@ export class Mind {
     const invLen = 1 / (length || 1)
     const ux = dx * invLen, uz = dz * invLen
     for (let i = 0; i < buf.length; i++) {
-      const { px, pz, r } = buf[i]
+      const { px, pz, r, levi } = buf[i]
       const along = px * ux + pz * uz
-      if (along < 0) continue
-      const clamped = along < length ? along : length
-      const cx = px - ux * clamped, cz = pz - uz * clamped
-      if (cx * cx + cz * cz < r * r) return true
+      if (levi) {
+        if (along < 0) continue
+        const clamped = along < length ? along : length
+        const cx = px - ux * clamped, cz = pz - uz * clamped
+        if (cx * cx + cz * cz < r * r) return true
+      } else {
+        if (along < 0 || along > length) continue
+        if (Math.abs(px * uz - pz * ux) < r) return true
+      }
     }
     return false
   }
