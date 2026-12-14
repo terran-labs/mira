@@ -22,7 +22,7 @@ import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { applyInlineRideFade } from '../effects/rideVisibility'
 import { positionWorld } from 'three/tsl'
 import { attribute, clamp, dot, float, length, min, normalView, positionViewDirection, sin, time, uniform, vec2 } from 'three/tsl'
-import {mergeStatic,mergedMaterial,mergedSurfaces,registerVehicleDetail,detailLevel} from './mergeStatic'
+import {isSharedGeometry,mergeStatic,mergedMaterial,mergedSurfaces,registerVehicleDetail,detailLevel} from './mergeStatic'
 import type { BuggySkin } from './BuggySkin'
 import { MotorSparks } from './motorSparks'
 import { motorSparkAmount } from './motorDrive'
@@ -131,7 +131,7 @@ function release(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>()
   root.traverse(o => {
     if (isMesh(o)) {
-      if (!sharedBuggyGeometries.has(o.geometry)) geometries.add(o.geometry)
+      if (!sharedBuggyGeometries.has(o.geometry) && !isSharedGeometry(o.geometry)) geometries.add(o.geometry)
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (!m.userData?.sharedWingMaterial) materials.add(m)
     }
   })
