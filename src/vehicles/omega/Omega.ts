@@ -456,11 +456,11 @@ export class Omega extends Vehicle {
   private attachFallbackShowroom(): (reason?: 'remount') => void {
     // The spare wheels and linkage survive the body mount. Remember their stock
     // sources before a plain draw can give them a generated emission node.
-    const stock = new Map<THREE.InstancedMesh, THREE.MeshStandardMaterial>()
+    const stock = new Map<THREE.Mesh, THREE.MeshStandardMaterial>()
     const nonEmissive = (m: THREE.MeshStandardMaterial) =>
       !Reflect.has(m, 'emissiveNode') && !m.emissiveMap && m.emissive.r === 0 && m.emissive.g === 0 && m.emissive.b === 0
     if (this.linkage) {
-      const parts = [this.linkage.steel, this.linkage.shocks]
+      const parts: THREE.Mesh[] = [this.linkage.steel, this.linkage.shocks]
       for (const spare of this.spares) if (spare.gear !== 'tracks') parts.push(...spare.meshes)
       for (const mesh of parts) {
         const source = mesh.material
