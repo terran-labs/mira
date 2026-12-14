@@ -379,7 +379,7 @@ export class OmegaBody {
    */
   setLevel(level: 0 | 1 | 2): void {
     this.current = level
-    for (const part of this.near) part.visible = level === 0
+    for (const part of this.near) part.visible = level === 0 && part.userData.rideSuppressed !== true
     this.far[0].visible = level === 1
     this.far[1].visible = level === 2
     this.farRoof.visible = this.roof.open < 0.5
@@ -618,7 +618,7 @@ export class OmegaBody {
     glb.glass.back.position.z = glb.glassBackHome.z + glass.step
     if (glb.closedGlass) {
       const closed = open <= 1e-4
-      glb.closedGlass.visible = closed
+      glb.closedGlass.visible = closed && glb.closedGlass.userData.rideSuppressed !== true
       glb.roof.visible = !closed
       glb.drop.visible = !closed
     }

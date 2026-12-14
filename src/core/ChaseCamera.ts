@@ -743,6 +743,7 @@ export class ChaseCamera implements System {
   private dragging = false
   private scopeHeld = false
   private hiddenTarget: THREE.Object3D | null = null
+  private hiddenVersion = 0
   /**
    * What the ride view hid, with each object's visibility before. A vehicle that tags parts
    * with `userData.hideInRide = true` (a cockpit canopy, say) loses only those, so the driver
@@ -1654,10 +1655,23 @@ export class ChaseCamera implements System {
       this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
       camera.updateProjectionMatrix()
     }
-    // A vehicle's model loads after the vehicle exists, so its tags can appear while the whole
-    // target is already hidden: look again now and then until some are found.
-    if (first && (this.hiddenTarget !== target || (this.hidWhole && ++this.hideCheck >= 30))) this.hideForRide(target)
-    else if (!first && (this.hiddenTarget !== null || this.hidden.length > 0)) this.restoreVisibility()
+    // A vehicle's model can mount asynchronously after the vehicle exists (sculpted glass, driver
+    // or interior swaps), and LOD/roof updates can toggle visibility on near parts: re-scan on
+    // version bumps and enforce hidden parts every frame while Ride view is active (#679).
+    const partsVersion = (target.userData.ridePartsVersion as number | undefined) ?? 0
+    if (first && (this.hiddenTarget !== target || this.hiddenVersion !== partsVersion || (this.hidWhole && ++this.hideCheck >= 30))) {
+      this.hideForRide(target)
+    } else if (!first && (this.hiddenTarget !== null || this.hidden.length > 0)) {
+      this.restoreVisibility()
+    }
+    if (first && this.hidden.length > 0) {
+      for (const h of this.hidden) {
+        if (h.object.visible) {
+          h.wasVisible = true
+          h.object.visible = false
+        }
+      }
+    }
     if (mode === 1 && !this.scopeHeld && vehicle && !vehicle.object.userData.materializing) {
       const visibility = rideVehicleVisibility.value
       this.setRideHidden(visibility === 0 ? vehicle : undefined)
@@ -1670,19 +1684,30 @@ export class ChaseCamera implements System {
   private hideForRide(target: THREE.Object3D): void {
     this.restoreVisibility()
     this.hiddenTarget = target
+    this.hiddenVersion = (target.userData.ridePartsVersion as number | undefined) ?? 0
     this.hideCheck = 0
-    // A vehicle modelled with a cockpit to sit in says so, and keeps every part: from its
-    // own seat the driver should see the tub, the canopy and the nose around them.
-    if (target.userData.cockpit === true) { this.hidWhole = false; return }
-    target.traverse(o => { if (o.userData.hideInRide === true) this.hidden.push({ object: o, wasVisible: o.visible }) })
-    this.hidWhole = this.hidden.length === 0
+    const hasCockpit = target.userData.cockpit === true
+    // A vehicle modelled with a cockpit keeps its tub and canopy, while any seated driver
+    // (`userData.rideDriver = true`) is always hidden from the driver's eye (#679).
+    target.traverse(o => {
+      if (o.userData.rideDriver === true || (!hasCockpit && o.userData.hideInRide === true)) {
+        this.hidden.push({ object: o, wasVisible: o.visible })
+      }
+    })
+    this.hidWhole = !hasCockpit && this.hidden.length === 0
     if (this.hidWhole) this.hidden.push({ object: target, wasVisible: target.visible })
-    for (const h of this.hidden) h.object.visible = false
+    for (const h of this.hidden) {
+      h.object.userData.rideSuppressed = true
+      h.object.visible = false
+    }
   }
   private restoreVisibility() {
     this.rideLook?.restore()
-    for (const h of this.hidden) h.object.visible = h.wasVisible
-    this.hidden.length = 0; this.hiddenTarget = null; this.hidWhole = false
+    for (const h of this.hidden) {
+      delete h.object.userData.rideSuppressed
+      h.object.visible = h.wasVisible
+    }
+    this.hidden.length = 0; this.hiddenTarget = null; this.hiddenVersion = 0; this.hidWhole = false
     this.setRideHidden(undefined)
   }
   private setRideHidden(vehicle: CameraVehicle | undefined): void {

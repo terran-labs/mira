@@ -68,6 +68,9 @@ export class GeckoDriver {
   constructor(options: GeckoOptions = {}) {
     const wheel = options.wheel ?? [0, 0.32, -0.42], rake = options.wheelRake ?? 0.42
     this.object.name = 'gecko-driver'
+    // Seated driver is always hidden in local Ride view at every opacity level (#679).
+    this.object.userData.hideInRide = true
+    this.object.userData.rideDriver = true
     const skin = craftMaterial('trim', GECKO_COLOURS.skin, { roughness: 0.55 }); skin.name = 'skin'
     const belly = craftMaterial('trim', GECKO_COLOURS.belly, { roughness: 0.6 }); belly.name = 'belly'
     const suit = craftMaterial('trim', GECKO_COLOURS.suit, { roughness: 0.42, metalness: 0.15 }); suit.name = 'suit'
