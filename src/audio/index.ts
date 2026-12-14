@@ -1,4 +1,5 @@
-import { UnderwaterAmbience } from './UnderwaterAmbience'
+import { UnderwaterAmbience, type UnderwaterAcousticExtras } from './UnderwaterAmbience'
+import { CavernAcoustics, cavernAcousticsAt, cavernWindAttenuation, seaCaveEnclosureAt, thermalVentProximityAt, type CavernSample } from './CavernAcoustics'
 import { hoverJumpFeedback, underwaterAmbience } from '../../shared/previewParams'
 import { omegaSpeed } from '../../shared/omegaParams'
 import { holdGain } from './holdGain'
@@ -150,7 +151,9 @@ export class GameAudio implements System {
   private worldOut?: GainNode
   private music?: GainNode
   private effects?: GainNode
+  private engineBus?: GainNode
   private engine?: Engine
+  private cavernAcoustics?: CavernAcoustics
   private cueBus?: GainNode
   private uiCueBus?: GainNode
   private vehicleImpactCeiling?: { input: AudioNode; retain: () => void; release: () => void; dispose: () => void }
@@ -446,7 +449,12 @@ export class GameAudio implements System {
     this.score.setMatch(this.match)
     this.unlockCost.score = lap()
     await breathe(); if (this.disposed || this.pending !== context) return
-    this.engine = new Engine(context, this.worldOut)
+    this.engineBus = context.createGain(); this.engineBus.connect(this.worldOut)
+    this.engine = new Engine(context, this.engineBus)
+    this.cavernAcoustics = new CavernAcoustics(context, this.worldOut, this.engine.noise)
+    this.engineBus.connect(this.cavernAcoustics.input)
+    this.effects.connect(this.cavernAcoustics.input)
+    this.remoteBus.connect(this.cavernAcoustics.input)
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
     this.biomeAmbience = new BiomeAmbience(context, this.worldBus, this.engine.noise)
     this.weatherWind = new WeatherWind(context, this.worldOut)
@@ -468,9 +476,14 @@ export class GameAudio implements System {
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
     this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
+    this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
-    for(const bus of [this.master,this.worldOut,this.music,this.effects,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
-    this.master=this.worldOut=this.music=this.effects=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
+    for(const bus of [this.master,this.worldOut,this.music,this.effects,this.engineBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
+    this.master=this.worldOut=this.music=this.effects=this.engineBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
+    if (this.acoustics) {
+      this.acoustics.cavernEnclosure = 0; this.acoustics.cavernScale = 0; this.acoustics.windAtten = 1
+      this.acoustics.reverbWet = 0; this.acoustics.ventProx = 0; this.acoustics.seaCaveEnclosure = 0
+    }
     this.lastSubmergeDepth = NaN
     this.airMix?.dispose(); this.airMix = undefined
     this.voices.clear()
@@ -952,9 +965,20 @@ export class GameAudio implements System {
   }
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
-  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size}}
+  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
   private localVel?: { x: number; y: number; z: number }
   private remoteVel?: { x: number; y: number; z: number }
+  private cavernSample?: CavernSample
+  private underwaterExtras?: UnderwaterAcousticExtras
+  /** Live cavern, tunnel, hydrothermal vent, and sea-cave acoustic telemetry (#662 + #694). */
+  readonly acoustics = {
+    cavernEnclosure: 0,
+    cavernScale: 0,
+    windAtten: 1,
+    reverbWet: 0,
+    ventProx: 0,
+    seaCaveEnclosure: 0,
+  }
   private eventsTicked = false
   private lastLisPx = NaN; private lastLisPy = NaN; private lastLisPz = NaN
   private lastLisFx = NaN; private lastLisFy = NaN; private lastLisFz = NaN
@@ -1287,17 +1311,42 @@ export class GameAudio implements System {
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
     const m=this.motion
+    const cav = this.cavernSample ?? (this.cavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 })
+    if (this.enabled && submerged <= 0 && this.terrain) cavernAcousticsAt(this.terrain, this.position, cav)
+    else { cav.enclosure = 0; cav.scale = 0; cav.hasCrystals = 0 }
+    const windAtten = cavernWindAttenuation(cav.enclosure)
+    const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value, now) ?? 0
     // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.
     const volume = underwaterAmbience.value * worldVolume.value
-    if (volume > 0 || this.ambience) {
+    let ventProx = 0
+    let seaCaveEnc = 0
+    if (submerged > 0 || volume > 0 || this.ambience) {
       const p = this.position
-      const kind = submerged > 0 && volume > 0 && (renderedMedium?.kind ?? this.terrain?.liquidKindAt?.(p.x, p.z))
-      const depth = kind === 'water' ? submerged : 0
-      if (depth > 0 && !this.ambience) this.ambience = new UnderwaterAmbience(this.context, this.master!, this.engine!.noise, worldSeed.value)
-      this.ambience?.update(depth, depth > 0 && depth < 15 && this.terrain ? p.y - this.terrain.heightAt(p.x, p.z) : 20, volume)
+      const kind = submerged > 0 && (renderedMedium?.kind ?? this.terrain?.liquidKindAt?.(p.x, p.z))
+      const waterDepth = kind === 'water' ? submerged : 0
+      if (waterDepth > 0 && this.terrain) {
+        ventProx = thermalVentProximityAt(this.terrain, p, waterDepth)
+        seaCaveEnc = seaCaveEnclosureAt(this.terrain, p, waterDepth)
+      }
+      if (volume > 0 || this.ambience) {
+        const depth = volume > 0 ? waterDepth : 0
+        if (depth > 0 && !this.ambience) this.ambience = new UnderwaterAmbience(this.context, this.master!, this.engine!.noise, worldSeed.value)
+        const extras = this.underwaterExtras ?? (this.underwaterExtras = { ventProximity: 0, seaCaveEnclosure: 0 })
+        extras.ventProximity = ventProx
+        extras.seaCaveEnclosure = seaCaveEnc
+        this.ambience?.update(depth, depth > 0 && depth < 15 && this.terrain ? p.y - this.terrain.heightAt(p.x, p.z) : 20, volume, extras)
+      }
+    }
+    if (this.acoustics) {
+      this.acoustics.cavernEnclosure = cav.enclosure
+      this.acoustics.cavernScale = cav.scale
+      this.acoustics.windAtten = windAtten
+      this.acoustics.reverbWet = reverbWet
+      this.acoustics.ventProx = ventProx
+      this.acoustics.seaCaveEnclosure = seaCaveEnc
     }
     if(this.senseFrame++%10===0)this.sense(now,localAlive?this.localVel:undefined)
-    const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density)
+    const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density,cav.enclosure)
     const biome = recipeIdForLook(params.get('terrain.look')?.value) ?? undefined
     const biomeBedGain = this.score?.soundscape?.ambienceGain ?? 0.7
     this.biomeAmbience?.update(this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby', m.altitude ?? 0, submerged, wind, this.enabled && biomeSoundscapes.value, biomeBedGain, now)
