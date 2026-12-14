@@ -74,18 +74,18 @@ export const dustSprite: Sprite = (p, seed, age, octaves, life, pLen) => {
   const s2 = vec2(seed.x, seed.y).toVar()
   const lifeU = (life ?? float(0.32)).clamp(0, 1).toVar()
   const spinDir = s2.x.greaterThan(0.5).select(float(1), float(-1))
-  const ang = s2.y.mul(6.2831853).add(age.mul(0.32).mul(spinDir)).toVar()
+  const ang = s2.y.mul(6.2831853).add(age.mul(0.22).mul(spinDir)).toVar()
   const cs = cos(ang).toVar(), sn = sin(ang).toVar()
   const rp = vec2(p.x.mul(cs).sub(p.y.mul(sn)), p.x.mul(sn).add(p.y.mul(cs))).toVar()
-  const c2 = rp.mul(1.65).add(s2.mul(37.3)).toVar()
-  const coarse = fastFractal3(vec3(c2.x, c2.y, age.mul(0.38)), octaves, 2, 0.5).toVar()
-  const f2 = rp.mul(3.5).add(s2.mul(71.7)).add(vec2(0, age.mul(-0.48))).toVar()
+  const c2 = rp.mul(1.55).add(s2.mul(37.3)).toVar()
+  const coarse = fastFractal3(vec3(c2.x, c2.y, age.mul(0.26)), octaves, 2, 0.5).toVar()
+  const f2 = rp.mul(3.2).add(s2.mul(71.7)).add(vec2(0, age.mul(-0.34))).toVar()
   const fine = octaves > 1
-    ? fastFractal3(vec3(f2.x, f2.y, age.mul(0.68)), 1, 2, 0.5).toVar()
+    ? fastFractal3(vec3(f2.x, f2.y, age.mul(0.46)), 1, 2, 0.5).toVar()
     : coarse
   const n = coarse.mul(0.68).add(fine.mul(0.32)).toVar()
   const n01 = n.mul(0.5).add(0.5).clamp(0, 1).toVar()
-  const r = (pLen ?? p.length()).add(n.mul(0.42)).add(lifeU.mul(0.14)).toVar()
+  const r = (pLen ?? p.length()).add(n.mul(0.44)).add(lifeU.mul(0.08)).toVar()
   const body = Fn(() => {
     const b = float(0).toVar()
     If(r.lessThan(0.95), () => {
@@ -93,8 +93,8 @@ export const dustSprite: Sprite = (p, seed, age, octaves, life, pLen) => {
     })
     return b
   })().toVar()
-  const erodeLo = lifeU.mul(0.36).sub(0.12)
-  const wisp = smoothstep(erodeLo, erodeLo.add(0.62), n01.mul(body.mul(0.45).add(0.55))).toVar()
+  const erodeLo = lifeU.mul(0.30).sub(0.14)
+  const wisp = smoothstep(erodeLo, erodeLo.add(0.68), n01.mul(body.mul(0.45).add(0.55))).toVar()
   const bottomSoft = Fn(() => {
     const bf = float(1).toVar()
     If(midPassCopyNode.lessThan(0.5).and(p.y.lessThan(-0.15)), () => {
@@ -102,8 +102,8 @@ export const dustSprite: Sprite = (p, seed, age, octaves, life, pLen) => {
     })
     return bf
   })()
-  const puffAlpha = body.mul(mix(float(0.35), float(1.0), wisp)).mul(n01.mul(0.55).add(0.55)).mul(bottomSoft).mul(0.62)
-  const shade = n.mul(0.26).add(0.94).clamp(0.68, 1.2)
+  const puffAlpha = body.mul(mix(float(0.32), float(1.0), wisp)).mul(n01.mul(0.52).add(0.56)).mul(bottomSoft).mul(0.62)
+  const shade = n.mul(0.22).add(0.96).clamp(0.74, 1.16)
   return { rgb: vec3(shade), alpha: puffAlpha }
 }
 

@@ -125,21 +125,25 @@ export interface DustStyle extends Tone {
 }
 
 export const DUSTS:Readonly<Record<SurfaceKind,DustStyle>>={
-  mud:{shade:.6,sat:.6,frost:0,amount:.12,life:1.05,size:.42,rise:.45},
-  dust:{shade:1.15,sat:.7,frost:0,amount:1,life:1.75,size:.48,rise:.78},
-  // Sand hangs in the air and billows into sunlit golden plumes.
-  sand:{shade:1.1,sat:.85,frost:0,amount:1.5,life:2.35,size:.56,rise:.88},
-  // A few green-brown flecks.
-  grass:{shade:.7,sat:.6,frost:0,earth:.45,amount:.35,life:1.15,size:.34,rise:.62},
-  // Fine pale powder spray: lifts cleanly and catches winter light.
-  snow:{shade:1,sat:.4,frost:.8,amount:.55,life:1.1,size:.38,rise:.58},
-  ice:{shade:1,sat:.3,frost:.85,amount:.32,life:.85,size:.28,rise:.42},
-  glass:{shade:2.5,sat:.3,frost:0,amount:.22,life:.95,size:.30,rise:.50},
-  regolith:{shade:1.1,sat:1,frost:0,amount:1.25,life:2.2,size:.50,rise:.68},
-  // Sparse grey grit.
-  rock:{shade:1,sat:.2,frost:0,amount:.22,life:.88,size:.28,rise:.48},
-  road:{shade:1,sat:.3,frost:0,amount:.14,life:.85,size:.30,rise:.46},
-  track:{shade:1.1,sat:.75,frost:0,amount:.95,life:1.7,size:.46,rise:.76},
+  // Wet swamp peat: heavier earthy spray that hangs briefly and stays close to the ground hue.
+  mud:{shade:.85,sat:.82,frost:0,amount:.26,life:2.5,size:.36,rise:.75},
+  // Dry soil, ash, clay and highland dust: rich lingering wake plumes matching terrain albedo.
+  dust:{shade:1.04,sat:.88,frost:0,amount:1.05,life:4.0,size:.42,rise:1.18},
+  // Sand hangs longest in the air and expands into large billowing plumes.
+  sand:{shade:1.06,sat:.92,frost:0,amount:1.4,life:4.8,size:.46,rise:1.28},
+  // Turf kickup: subtle meadow/loam dust keeping the local grass hue rather than generic brown.
+  grass:{shade:.88,sat:.78,frost:0,earth:.22,amount:.45,life:2.5,size:.32,rise:.9},
+  // Fine pale powder spray: lifts cleanly and drifts smoothly in winter air.
+  snow:{shade:1.05,sat:.45,frost:.82,amount:.8,life:2.9,size:.36,rise:1.05},
+  ice:{shade:1.02,sat:.35,frost:.86,amount:.45,life:2.2,size:.30,rise:.8},
+  // Obsidian glass ash: smoky dark charcoal-violet volcanic dust readable over dark glass, never orange or grey.
+  glass:{shade:1.85,sat:.75,frost:0,amount:.55,life:2.9,size:.36,rise:.98},
+  // Fine lunar regolith powder hanging smoothly in wide wakes.
+  regolith:{shade:1.06,sat:1,frost:0,amount:1.25,life:4.5,size:.44,rise:1.1},
+  // Mineral rock grit retaining the cliff/bedrock hue.
+  rock:{shade:1.02,sat:.65,frost:0,amount:.38,life:2.5,size:.32,rise:.85},
+  road:{shade:1,sat:.55,frost:0,amount:.24,life:2.2,size:.30,rise:.78},
+  track:{shade:1.05,sat:.88,frost:0,amount:1.05,life:3.9,size:.42,rise:1.15},
 }
 
 /**

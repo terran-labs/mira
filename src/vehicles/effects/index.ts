@@ -49,7 +49,7 @@ import {dustSprite,fireBodyValue,plasmaSprite,sparkSprite,tyreMarkAlpha} from '.
 import {contactFire,contactGasDrift,contactGasLife,contactGasLight,contactGasSize,contactSparks,flameBody,flameHeight,fleckLife,fleckSize,fleckThrow,fleckWind} from '../../fx/params'
 import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
 import {DEFAULT_TREAD,DUSTS,SILT,TREADS,dustStyleFor,markChannel,markVariant,rutWidth,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
-import {groundColour,markRatio,marsDustTone,surfaceTone} from './groundTone'
+import {groundColour,markRatio,terrainDustColour,type RGB} from './groundTone'
 import {terrainMarsRealism} from '../../../shared/previewParams'
 import {marsRealismActive} from '../../world/terrain/marsRegolith'
 import {MARK_END_FADE,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
@@ -111,6 +111,7 @@ const greenPlasma=plasmaSprite(false),redPlasma=plasmaSprite(true)
  * built once with the batch.
  */
 const FIRE_SHARE=.04,EMBER_SHARE=.06,SPARK_SHARE=.15
+const DUST_MOTION={drag:1.05,wander:.34} as const
 const FLAME_MOTION={drag:1.2,fire:true} as const
 const EMBER_MOTION={lift:.9,drag:.7,wander:.55,streak:.05,fire:true} as const
 const SPARK_MOTION={lift:-6,drag:.5,streak:.06,aspect:1,fire:true} as const
@@ -132,7 +133,8 @@ const clamp=T.MathUtils.clamp
 /** Integer hashing keeps cosmetic emission reproducible without touching simulation randomness. */
 export function effectNoise(i:number){let n=Math.imul(i+1,0x45d9f3b);n=Math.imul(n^(n>>>16),0x45d9f3b);return ((n^(n>>>16))>>>0)/4294967296}
 const wheelLaid:WheelMark={alpha:0,dim:1,keep:1,width:1,life:1,tread:0,seabed:0,tint:0,wet:false}
-const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),groundDust=new T.Color(),splashColor=new T.Color()
+const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),groundDust=new T.Color(),puffDust=new T.Color(),splashColor=new T.Color()
+const dustRgb:RGB=[0,0,0]
 /** Spray, not dust, off wet ground by the water: pale, and very little of it. */
 const SPRAY=new T.Color(.72,.78,.84),WET_DUST=.08
 /** The tank's two tracks: half the distance between them, metres, and their mark's width. */
@@ -384,7 +386,8 @@ class EffectWorld implements System {
       this.game.scene.add(next.mesh)
       return next
     }
-    this.dust = batch(this.dust, Math.floor(budget * .6), dustSprite, false)
+    const dustCap = Math.max(120, Math.floor(qualityBudget().particles * .35))
+    this.dust = batch(this.dust, dustCap, dustSprite, false, DUST_MOTION)
     this.sparks = batch(this.sparks, Math.max(2, Math.floor(budget * .05)), greenPlasma, true)
     this.redSparks = batch(this.redSparks, Math.max(2, Math.floor(budget * .05)), redPlasma, true)
     const all = qualityBudget().particles
@@ -409,8 +412,15 @@ class EffectWorld implements System {
   noise(){return effectNoise(this.serial++)}
   puff(p:T.Vector3,strength=1,color:T.Color=dustColor){
     const n=Math.round((Number(graphicsLevel.value)===0?3:8)*strength)
-    temp.set(p.x,p.y+.35,p.z)
-    for(let i=0;i<n;i++){const a=this.noise()*Math.PI*2;velocity.set(Math.cos(a)*strength*1.35,1.1+this.noise()*1.1,Math.sin(a)*strength*1.35);this.dust.emit(temp,velocity,1.65,.7+this.noise()*.55,2.2,color)}
+    temp.set(p.x,p.y+.32,p.z)
+    for(let i=0;i<n;i++){
+      const a=this.noise()*Math.PI*2
+      const life=2.6+this.noise()*.9
+      const birth=.58+this.noise()*.46
+      const grow=(birth*2.6)/life
+      velocity.set(Math.cos(a)*strength*2.2,1.15+this.noise()*1.15,Math.sin(a)*strength*2.2)
+      this.dust.emit(temp,velocity,life,birth,grow,color)
+    }
   }
   /** Carry everything already drawn across a world seam with the local player (see VehicleEffects.onTileShift). */
   shift(dx:number,dz:number){this.dust.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)}
@@ -934,15 +944,15 @@ class VehicleEffects {
     if(t.liquidKindAt&&!t.liquidKindAt(p.x,p.z))return false
     return (t.liquidHeightAt?.(p.x,p.z)??-Infinity)>ground-.6
   }
-  /** The dust colour of the ground at `p`, into `out`. */
+  /** The dust colour of the ground at `p`, into `out`, matching regional geology (#684). */
   private dustAt(p:T.Vector3,out:T.Color):number {
     const look=this.terrain.lookIndex?.()??0
     const marsReal=marsRealismActive(look,terrainMarsRealism.value)
     const kind=(this.terrain.surfaceAt?.(p.x,p.z)??'dust') as SurfaceKind,style=dustStyleFor(look,kind,marsReal)
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null}
     if(kind!=='rock'&&(!t.liquidKindAt||t.liquidKindAt(p.x,p.z))&&(t.liquidHeightAt?.(p.x,p.z)??-Infinity)>t.heightAt(p.x,p.z)-.6){out.copy(SPRAY);return WET_DUST}
-    const c=marsReal&&(kind==='dust'||kind==='track'||kind==='sand')?marsDustTone(look,kind,style):surfaceTone(look,kind,style,1)
-    out.setRGB(c[0],c[1],c[2])
+    terrainDustColour(look,kind,p.x,p.z,this.terrain.size,style,marsReal,dustRgb)
+    out.setRGB(dustRgb[0],dustRgb[1],dustRgb[2])
     return style.amount
   }
   private dry(p:T.Vector3){
@@ -1039,14 +1049,14 @@ class VehicleEffects {
     const tank=v.kind==='tank'
     if(this.wheeled||tank){
       const wheels=tank?2:this.wheelSlots
-      const dustInterval=1/(25*rateScale)
+      const dustInterval=1/(18*rateScale)
       if(speed<.5){
         for(let i=0;i<wheels;i++)this.endMark(i)
       }else{
         this.localVelocity.copy(rawVelocity).applyQuaternion(inverse.set(-this.q.x,-this.q.y,-this.q.z,this.q.w))
         const contacts=this.wheeled?v.getWheelEffects?.():undefined
         const strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
-        const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=dustInterval&&speed>2
+        const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=dustInterval&&speed>1.8
         const marsReal=marsRealismActive(look,terrainMarsRealism.value),pressedSnow=tyreMarkPressedSnow.value>0
         // The mass each tyre carries, for how wide a rut it sinks (treads.ts rutWidth): any wheel count.
         const tyreLoad=((v as unknown as {mass?:number}).mass??0)/Math.max(1,wheels)
@@ -1120,8 +1130,8 @@ class VehicleEffects {
             // was, spreading sideways a little (treads.ts SILT). Drawn by the dust batch, so it
             // takes that batch's budget and its two halves across the water's surface.
             if(w.noise()<siltChance(kind,wheelLiq-y,this.slide[i],speed)*seabedSilt.value){
-              const c=surfaceTone(look,kind,DUSTS[kind],1)
-              groundDust.setRGB(c[0]*SILT.shade,c[1]*SILT.shade,c[2]*SILT.shade)
+              terrainDustColour(look,kind,wp.x,wp.z,this.terrain.size,DUSTS[kind],false,dustRgb)
+              groundDust.setRGB(dustRgb[0]*SILT.shade,dustRgb[1]*SILT.shade,dustRgb[2]*SILT.shade)
               velocity.set(raw.x*.02+(w.noise()-.5)*2*SILT.kick,SILT.rise+w.noise()*SILT.rise,raw.z*.02+(w.noise()-.5)*2*SILT.kick)
               // The weather's wind does not blow under water.
               const wind=w.dust.windShare;w.dust.windShare=0
@@ -1129,18 +1139,31 @@ class VehicleEffects {
               w.dust.windShare=wind
             }
           }else if(dustDue){
-            // Colour, amount, size and how long it hangs come from the ground, set once per particle.
+            // Multi-scale AAA wake dust (#684): compact tyre kick-up cores layered with broader,
+            // longer-lived atmospheric billows that decelerate into the wake and expand 3x..4.5x.
             const marsPlume=marsReal&&(kind==='dust'||kind==='track'||kind==='sand')
             const ds=dustStyleFor(look,kind,marsReal),amount=wet?WET_DUST:ds.amount
             if(wet)groundDust.copy(SPRAY)
-            else{const c=marsPlume?marsDustTone(look,kind,ds):surfaceTone(look,kind,ds,1);groundDust.setRGB(c[0],c[1],c[2])}
-            const n=Math.floor(amount)+(w.noise()<amount%1?1:0),scale=ds.size*(1/.3)
-            const grow=(marsPlume?1.85:1.55)*scale
+            else{
+              terrainDustColour(look,kind,wp.x,wp.z,this.terrain.size,ds,marsReal,dustRgb)
+              groundDust.setRGB(dustRgb[0],dustRgb[1],dustRgb[2])
+            }
+            const speedFactor=clamp((speed-1.8)*.125,.2,1)
+            const effAmount=amount*(.45+.55*speedFactor+clamp(slip*.12,0,.5))
+            const n=Math.floor(effAmount)+(w.noise()<effAmount%1?1:0),scale=ds.size*(1/.34)
             for(let k=0;k<n;k++){
-              const birthSize=(.42+Math.min(1,slip*.08+speed*.009))*scale
-              at.copy(wp).addScaledVector(normal,birthSize*.32)
-              velocity.set(raw.x*-.09+(w.noise()-.5)*(0.6+slip*.35),ds.rise+w.noise()*ds.rise*1.5,raw.z*-.09+(w.noise()-.5)*(0.6+slip*.35))
-              w.dust.emit(at,velocity,ds.life*(.85+w.noise()*.3),birthSize,grow,groundDust)
+              const isBillow=w.noise()<.48
+              const birthSize=(isBillow?(.68+clamp(slip*.07+speed*.011,0,.85)):(.50+clamp(slip*.06+speed*.009,0,.72)))*scale
+              const life=ds.life*(isBillow?(1.15+w.noise()*.35):(.85+w.noise()*.35))
+              const expand=isBillow?(marsPlume?4.4:3.9):(marsPlume?2.8:2.5)
+              const grow=(birthSize*expand)/life
+              const spread=(isBillow?1.15:.75)+slip*.38
+              const riseScale=isBillow?(1.05+w.noise()*1.15):(.75+w.noise()*1.05)
+              const toneJitter=.93+w.noise()*.14
+              puffDust.setRGB(groundDust.r*toneJitter,groundDust.g*toneJitter,groundDust.b*toneJitter)
+              at.copy(wp).addScaledVector(normal,birthSize*.28)
+              velocity.set(raw.x*-.14+(w.noise()-.5)*spread,ds.rise*riseScale,raw.z*-.14+(w.noise()-.5)*spread)
+              w.dust.emit(at,velocity,life,birthSize,grow,puffDust)
             }
           }
         }
@@ -1152,7 +1175,13 @@ class VehicleEffects {
       if(strength>.02){const a=w.noise()*Math.PI*2,r=(v.kind==='hovercraft'?1.9:2.2)*w.noise();at.set(p.x+Math.cos(a)*r,ground+.45,p.z+Math.sin(a)*r)
         // The ground under the craft colours the dust and says how much of it there is.
         const amount=this.dustAt(at,groundDust)
-        if(w.noise()<Math.min(1,amount)){velocity.set(Math.cos(a)*strength*3.6,.75+w.noise()*.55,Math.sin(a)*strength*3.6);w.dust.emit(at,velocity,1.85,.72+strength*1.15,2.4,groundDust)}}
+        if(w.noise()<Math.min(1,amount)){
+          const life=2.9+w.noise()*1.1
+          const birth=.65+strength*.85
+          const grow=(birth*2.8)/life
+          velocity.set(Math.cos(a)*strength*4.4,.95+w.noise()*.75,Math.sin(a)*strength*4.4)
+          w.dust.emit(at,velocity,life,birth,grow,groundDust)
+        }}
     }
     // Issues 658 & 675: Jet, Hovercraft, and Cyber draw primary thruster plumes procedurally
     // (JetPlume / GameHover / CyberSkin); legacy trailing puff-flame particle emission is deleted fleet-wide.
