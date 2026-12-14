@@ -1278,8 +1278,9 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
       const edgeFade = float(1).toVar()
       If(absX.greaterThan(0.6), () => { edgeFade.assign(invHermite(absX, 0.6, 1 / 0.38)) })
       // Foot top is at most 0.42: skip smoothstep division on the upper 58% of every flame wisp quad.
+      // Standing flames feather smoothly from 0 at y=0 over 24% of height so no hard foot line forms (#684).
       const foot = float(1).toVar()
-      If(y.lessThan(0.42), () => { foot.assign(smoothstep(0, mix(float(0.16), float(0.42), loose), y)) })
+      If(y.lessThan(0.42), () => { foot.assign(smoothstep(0, mix(float(0.24), float(0.42), loose), y)) })
       const topBase = float(1).toVar()
       If(y.greaterThan(L.reach), () => { topBase.assign(invHermite(y, L.reach, fireInvReachNode())) })
       // Skip fold noises, y^0.8, and Gaussian column where the vertical envelope is already zero.
@@ -1335,9 +1336,10 @@ export function flameWisp(q: N, seed: N, flow: N, turbulence: N, spread: N = flo
         })
       })
       // A wide, faint glow round the root: the hot air the fire stands in. It wavers slowly.
+      // Ramp cleanly from 0 at y = 0 (no 0.3 hard bottom edge floor, #684) so flames blend seamlessly even without depth reads.
       If(loose.lessThan(0.999).and(y.lessThan(0.95)).and(L.haze.greaterThan(0.001)), () => {
         const yRoot = float(1).toVar()
-        If(y.lessThan(0.08), () => { yRoot.assign(hermite(y, 0, 12.5).mul(0.7).add(0.3)) })
+        If(y.lessThan(0.18), () => { yRoot.assign(hermite(y, 0, 1 / 0.18)) })
         const baseHaze = exp(qv.x.mul(qv.x).mul(-2.6)).mul(edgeFade).mul(float(1).sub(y).pow(2.2)).mul(yRoot).mul(L.haze).mul(float(1).sub(loose)).toVar()
         If(baseHaze.greaterThan(0.001), () => {
           const waver = fireNoise(vec2(qv.x.mul(1.7).add(seed.y.mul(13)), y.mul(2.2).sub(t.mul(0.9)))).mul(0.6).add(0.55)

@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cos, cross, dot, float, Fn, If, inverseSqrt, max, mix, normalize, positionWorld, renderGroup, select, sin, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3 as mx_fractal_noise_float } from '../../core/shaderF16'
+import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
 import { defineParam, params, worldGravity } from '../../../shared/params'
 import { paletteFor } from '../terrain/palettes'
 import { graphicsLevel } from '../../core/quality'
@@ -228,6 +229,8 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
     return out
   })().toVarying('vSprayShape')
   const bigDrop = vShape.x, vStretchMix = vShape.y, vInvLen = vShape.z, vAhead = vShape.w
+  const vSpraySoft = size.mul(0.6).toVarying('vSpraySoft')
+  const sprayDepthTex = createSoftDepthTexture()
 
   // Procedural organic splash evaluator shared by large wisps (`kind === 2`) and big water drops
   // (`big > 0.001`), switching live on `water.splashLook` (0 legacy, 1 droplet clusters, 2 breaking
@@ -345,7 +348,13 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           const puffAlpha = mistEnv.mul(coarse.mul(.4).add(.6)).mul(.34)
           const dFade = float(1).toVar()
           If(vDist.lessThan(10.0), () => { dFade.assign(hermite(vDist, 4.0, 1 / 6.0)) })
-          const alpha = rawAlpha.mul(dFade)
+          const soft = softParticleDepthFactor(vSpraySoft, {
+            depthTex: sprayDepthTex,
+            nearFade: false,
+            minRange: 0.35,
+            maxRange: 2.8,
+          })
+          const alpha = rawAlpha.mul(dFade).mul(soft)
           If(lavaOn, () => {
             const heat = rawAlpha.clamp(0, 1)
             out.assign(vec4(mix(vec3(.25, .2, .2), vec3(.9, .3, .06), heat.mul(.6)), puffAlpha.mul(alpha)))
@@ -370,7 +379,13 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5).toVar()
           const dFade = float(1).toVar()
           If(vDist.lessThan(7.5), () => { dFade.assign(hermite(vDist, 3.0, 1 / 4.5)) })
-          const alpha = rawAlpha.mul(dFade)
+          const soft = softParticleDepthFactor(vSpraySoft, {
+            depthTex: sprayDepthTex,
+            nearFade: false,
+            minRange: 0.35,
+            maxRange: 2.8,
+          })
+          const alpha = rawAlpha.mul(dFade).mul(soft)
           If(lavaOn, () => {
             const eIn = radial.add(coarse.sub(.5).mul(.32)).toVar()
             If(eIn.lessThan(0.96), () => {

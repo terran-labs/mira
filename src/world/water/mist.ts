@@ -10,6 +10,7 @@ import {
   select, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastFractalNoise3 as mx_fractal_noise_float } from '../../core/shaderF16'
+import { createSoftDepthTexture, softParticleDepthFactor } from '../../fx/softDepth'
 import { defineParam, params } from '../../../shared/params'
 import { applyCurve } from '../curve'
 import { paletteFor } from '../terrain/palettes'
@@ -329,6 +330,8 @@ export class WaterfallMist {
     const vMistSunDots = vec3(right.dot(light.sunDir), up.dot(light.sunDir), view.dot(light.sunDir)).toVarying('vMistSunDots')
     const vMistYBasis = vec3(right.y, up.y, view.y).toVarying('vMistYBasis')
     const vMistFadeFwd = fadeFwd.toVarying('vMistFadeFwd')
+    const vMistSoft = halfSize.mul(0.85).toVarying('vMistSoft')
+    const mistDepthTex = createSoftDepthTexture()
     // Tint and exposureDim are uniform per draw: evaluate directly instead of burning a vec3 varying slot.
     const mistTint = mix(tint, vec3(0.95, 0.98, 1), 0.72).mul(this.exposureDim)
     const vRq = vMistRQ.xy
@@ -390,8 +393,14 @@ export class WaterfallMist {
           const ambient = mix(light.groundRad, light.skyRad, hemiFactor)
           const direct = light.sunRad.mul(wrapDiffuse.add(vMistFadeFwd.y))
           const densityShade = mix(0.82, 1.08, coarse)
+          const soft = softParticleDepthFactor(vMistSoft, {
+            depthTex: mistDepthTex,
+            nearFade: false,
+            minRange: 0.5,
+            maxRange: 4.0,
+          })
           out.xyz.assign(mistTint.mul(ambient.add(direct)).mul(densityShade))
-          out.w.assign(sd.mul(mix(0.35, 1, wispMask)).mul(vMistFadeFwd.x))
+          out.w.assign(sd.mul(mix(0.35, 1, wispMask)).mul(vMistFadeFwd.x).mul(soft))
         })
       })
       return out

@@ -1,11 +1,12 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,atan,attribute,cameraViewMatrix,float,instanceIndex,positionWorld,sin,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,atan,attribute,cameraViewMatrix,dot,float,instanceIndex,inverseSqrt,max,mix,positionView,positionWorld,sin,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {applyFireBlend,particleSeed,unlitShadeNode,type PooledSpriteMeta,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 import {cutCockpit,outsideCockpit} from '../../world/water/vehicleCutout'
 import {HeightEnvelope} from '../../world/water/heightEnvelope'
 import { markRange } from '../../fx/updateRanges'
+import { createSoftDepthTexture, dustScaleNode, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { vertexStageOnly } from './vertexStage'
 
 const batches = new WeakMap<T.Object3D, ParticleBatch>()
@@ -119,8 +120,13 @@ function buildPooledParticleMaterial(
   const unit = age.div(cfg.y).clamp(0, 1).toVar()
   const aliveBool = age.greaterThanEqual(0).and(age.lessThan(cfg.y)).toVar()
   // Nothing once its life is over (or before it starts): a zero-size quad is never rasterised.
+  const isDust = !additive && !fire
   const t = age.max(0).toVar(), birthVelocity = attribute('fxVelocity', 'vec3')
-  const size = cfg.z.add(cfg.w.mul(t)).max(0).mul(aliveBool.select(1, 0)).toVar()
+  // Dust clouds billow rapidly on birth via concave sqrt(unit) expansion and obey live fx.dustScale (#684).
+  const growTime = isDust ? mix(t, unit.sqrt().mul(cfg.y), 0.78) : t
+  const rawSize = cfg.z.add(cfg.w.mul(growTime)).max(0)
+  const scaledSize = isDust ? rawSize.mul(dustScaleNode()) : rawSize
+  const size = scaledSize.mul(aliveBool.select(1, 0)).toVar()
   // Motion is solved in closed form from the birth record, so nothing uploads after emission:
   // drag integrates to (1 - e^-kt) / k, lift is a constant acceleration, wander two slow sines.
   const slowed = Fn(() => {
@@ -184,8 +190,17 @@ function buildPooledParticleMaterial(
         If(unit.lessThan(0.1), () => { env.assign(hermite(unit, 0, 10)) })
           .ElseIf(unit.greaterThan(0.72), () => { env.assign(invHermite(unit, 1, 1 / 0.28)) })
         a = env.mul(opacityNode).mul(halfWeight)
+      } else if (isDust) {
+        // Airy dust envelope (#684): fast initial puff-in [0, 0.10], long slow wispy dissipation [0.20, 1.0].
+        const env = float(1).toVar()
+        If(unit.lessThan(0.1), () => { env.assign(hermite(unit, 0, 10)) })
+          .ElseIf(unit.greaterThan(0.2), () => {
+            const fall = invHermite(unit, 1, 1 / 0.8).toVar()
+            env.assign(fall.mul(fall.mul(0.55).add(0.45)))
+          })
+        a = opacityNode.mul(env).mul(0.62).mul(halfWeight)
       } else {
-        a = opacityNode.mul(unit.mul(Math.PI).sin().max(0).mul(additive ? .8 : .4)).mul(halfWeight)
+        a = opacityNode.mul(unit.mul(Math.PI).sin().max(0).mul(.8)).mul(halfWeight)
       }
       out.assign(vec4(c, a))
     })
@@ -194,12 +209,16 @@ function buildPooledParticleMaterial(
   const drawn = partVal.w.greaterThan(0.001).toVar()
   // Exclude dust/silt plumes from closed vehicle cabins (#534): collapse centres inside the
   // active CockpitVolume in vertex stage and clip any overlapping billboard pixels in fragment.
-  const keepCab = !additive && !fire ? outsideCockpit(positionNode, float(0.08)) : float(1)
+  const keepCab = isDust ? outsideCockpit(positionNode, float(0.08)) : float(1)
   const visibleSize = size.mul(drawn.select(keepCab, float(0))).toVar()
   const vPart = partVal.toVarying('vPart')
   // Pack per-instance seed, clamped age, and life unit into one vec4 varying so fragments skip
   // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
   const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying('vPartMeta')
+  // Carry computed world billboard size into fragment for depth-aware soft fading without forwarding fxSettings.
+  const vPartSize = visibleSize.toVarying('vPartSize')
+  const depthTex = createSoftDepthTexture()
+  const dustLight = isDust ? particleLightingNodes() : null
   const flightLen = flight ? Fn(() => {
     const len = float(0).toVar()
     If(drawn, () => { len.assign(flight.length()) })
@@ -215,7 +234,7 @@ function buildPooledParticleMaterial(
   const p = uv().mul(2).sub(1).toVar()
   const pLenSq = p.lengthSq().toVar()
   // Round mask is identically 0 outside the inscribed disc (|p| >= 1, 21.5% of every quad);
-  // guard sprite() and sqrt() so outer corner pixels and zero-alpha particles skip all procedural noise octaves and fire ramps.
+  // guard sprite(), volumetric lighting, and soft depth reads so outer corners pay zero ALU or depth fetches.
   const looked = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(pLenSq.lessThan(1.0).and(vPart.w.greaterThan(0.001)), () => {
@@ -226,11 +245,39 @@ function buildPooledParticleMaterial(
         round.assign(invHermite(pLen, 1, 1 / 0.16))
       })
       const s = activeSprite(p, vPartMeta.xy, vPartMeta.z, count, vPartMeta.w, pLen)
+      const soft = softParticleDepthFactor(vPartSize.mul(fire ? 0.5 : isDust ? 0.55 : 0.4), {
+        depthTex,
+        nearFade: true,
+        nearStart: isDust ? 0.6 : 0.45,
+        nearEnd: isDust ? 2.2 : 1.6,
+        minRange: 0.35,
+        maxRange: 3.5,
+        scaleByFlameSoftness: fire,
+        bias: isDust ? 0.12 : 0,
+      }).toVar()
       if (fire) {
-        const w = vPart.w.mul(round).toVar()
+        const w = vPart.w.mul(round).mul(soft).toVar()
         out.assign(vec4(s.rgb.mul(w), s.alpha.mul(w)))
+      } else if (isDust) {
+        // 3D spherical-bulge directional sun-wrap + top-down hemisphere + Mie backlit forward scatter (#684).
+        const zBulge = float(1.0).sub(pLenSq).max(0.08).sqrt().toVar()
+        const nView = vec3(p.x, p.y, zBulge).mul(inverseSqrt(pLenSq.add(zBulge.mul(zBulge)))).toVar()
+        const sunView = cameraViewMatrix.mul(vec4(dustLight!.sunDir, 0)).xyz.toVar()
+        const upView = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz.toVar()
+        const wrapDiff = smoothstep(-0.35, 0.85, dot(nView, sunView).clamp(-1, 1))
+        const hemi = dot(nView, upView).mul(0.5).add(0.5).clamp(0, 1)
+        const viewDir = positionView.xyz.mul(inverseSqrt(max(dot(positionView.xyz, positionView.xyz), float(1e-6))))
+        const fwd = dot(viewDir, sunView).max(0).toVar()
+        const fwdScatter = fwd.mul(fwd).mul(fwd)
+        const edgeRim = float(1.15).sub(zBulge.mul(0.55))
+        const hemiCol = mix(vec3(0.76, 0.78, 0.84), vec3(1.06, 1.07, 1.09), hemi)
+        const sunBoost = mix(vec3(1.0, 0.90, 0.74), vec3(1.06, 1.03, 0.97), dustLight!.sunDir.y.clamp(0, 1))
+        const directLift = sunBoost.mul(wrapDiff.mul(0.36).add(fwdScatter.mul(edgeRim).mul(0.52)))
+        const volLight = mix(vec3(1.0), hemiCol.add(directLift), dustLight!.sunDay)
+        out.assign(vec4(s.rgb.mul(volLight), s.alpha.mul(round).mul(vPart.w).mul(soft)))
       } else {
-        out.assign(vec4(s.rgb, s.alpha.mul(round).mul(vPart.w)))
+        // AdditiveBlending: scale RGB color directly by soft factor so depth/near feathering always applies.
+        out.assign(vec4(s.rgb.mul(soft), s.alpha.mul(round).mul(vPart.w)))
       }
     })
     return out
@@ -245,7 +292,7 @@ function buildPooledParticleMaterial(
     m.opacityNode = looked.w
   } else {
     const tinted = vPart.xyz.mul(looked.xyz)
-    m.colorNode = !additive ? cutCockpit(tinted, positionWorld) : tinted
+    m.colorNode = isDust ? cutCockpit(tinted, positionWorld) : tinted
     m.opacityNode = looked.w
   }
   return m
