@@ -858,7 +858,18 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
           body = graniteBench(body, m, exposure, x, h + s.mesaHeight * body * scale, z, L.half * 2)
         }
         h += s.mesaHeight * body * scale
-        const rockVol = badlands ? mask * (0.35 + 0.4 * badlands.basalt) : mask * 0.35
+        if (kalraithObs > 0.05) {
+          // Fractured volcanic-glass ridge ribs sculpted into Kalraith's obsidian massifs (#690).
+          const glassRidge = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 17, 2, cSpireRidge, cSpireRidge)
+          h += 12 * kalraithObs * glassRidge * glassRidge * mask
+        } else if (badlands && badlands.basalt > 0.05) {
+          // Dark volcanic basalt dykes sculpting Badlands basalt massifs (#690).
+          const dyke = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 23, 2, cSpireRidge, cSpireRidge)
+          h += 13 * badlands.basalt * dyke * dyke * mask
+        }
+        const rockVol = badlands
+          ? mask * (0.35 + 0.4 * badlands.basalt)
+          : mask * (0.35 + 0.35 * kalraithObs)
         if (rockVol > volcanic) volcanic = rockVol
       }
     }
@@ -879,19 +890,6 @@ export function shapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: 
         const cv = smoothstep(0.1, 0.5, sp) * (kalraithObs > 0 ? 0.35 + 0.45 * kalraithObs : 0.35)
         if (cv > volcanic) volcanic = cv
       }
-    }
-    if (clear > 0 && kalraithObs > 0.05) {
-      // Fractured volcanic-glass ridge ribs inside Kalraith's obsidian provinces (#690).
-      const glassRidge = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 17, 2, cSpireRidge, cSpireRidge)
-      h += 10 * kalraithObs * glassRidge * glassRidge * band * clear
-      const obsVol = kalraithObs * 0.45 * band
-      if (obsVol > volcanic) volcanic = obsVol
-    } else if (clear > 0 && badlands && badlands.basalt > 0.05) {
-      // Dark volcanic basalt dykes cutting across Badlands basalt provinces (#690).
-      const dyke = pridged(wx * kSpireRidge, wz * kSpireRidge, S.ridge + 23, 2, cSpireRidge, cSpireRidge)
-      h += 11 * badlands.basalt * dyke * dyke * band * clear
-      const dykeVol = badlands.basalt * 0.42 * dyke * band
-      if (dykeVol > volcanic) volcanic = dykeVol
     }
   }
 
