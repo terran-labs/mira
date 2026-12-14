@@ -352,12 +352,6 @@ export class Caverns implements System {
         if (entry.far.rock.visible) entry.far.rock.visible = false
         continue
       }
-      if (!entry.near && !Number.isNaN(this.lastSyncX)) {
-        const dy = cam.y - c.y
-        if (distSq + dy * dy <= entry.nearBuildDSq) {
-          this.ensureNear(entry, wx, wz)
-        }
-      }
       const drawD = drawDist + c.clearRadius
       const useNear = distSq <= entry.lodDSq && entry.near !== null
       const rockInRange = distSq <= drawD * drawD

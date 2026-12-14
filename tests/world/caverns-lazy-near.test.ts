@@ -113,9 +113,10 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       expect(farSunShare).toBeDefined()
       expect(farMouthSky).toBeDefined()
 
-      // Approach at toroidal wrapped image (+size in X): near meshes + collider materialize at wrapped image.
+      // Approach at toroidal wrapped image (+size in X) via syncColliders: near meshes + collider materialize at wrapped image.
       const wrappedX = c.centreX + data.size
       const wrappedZ = c.centreZ
+      caverns.syncColliders(wrappedX + 40, wrappedZ)
       cam.position.set(wrappedX + 40, 20, wrappedZ)
       caverns.update()
       expect(physics.colliders.len()).toBe(1)
@@ -193,16 +194,17 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       expect(caverns.stats.collider).toBe(0)
       expect(physics.colliders.len()).toBe(0)
 
-      // Real spawn is >600 m away from cavern0 on seed 4: syncColliders + high-altitude orbit camera above cavern stay lazy.
+      // Real spawn is >600 m away from cavern0 on seed 4: syncColliders + lobby/dive camera passing right over cavern stay lazy.
       const spawnX = c.centreX + 700
       const spawnZ = c.centreZ - 500
       caverns.syncColliders(spawnX, spawnZ)
-      cam.position.set(c.centreX, c.y + 450, c.centreZ)
+      cam.position.set(c.centreX, c.y + 40, c.centreZ)
       caverns.update()
       expect(caverns.stats.near).toBe(0)
       expect(physics.colliders.len()).toBe(0)
 
-      // Approaching cavern0 later at ground level materializes cleanly once 3D distance enters nearBuildDSq.
+      // Approaching cavern0 later with player syncColliders materializes cleanly.
+      caverns.syncColliders(c.centreX + 40, c.centreZ)
       cam.position.set(c.centreX + 40, c.y + 10, c.centreZ)
       caverns.update()
       expect(caverns.stats.near).toBeGreaterThan(0)
