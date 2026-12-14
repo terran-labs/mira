@@ -1499,6 +1499,18 @@ export function createEnvironment(game: Game, _terrain: Terrain, onVisualResumin
     const auroraSkylight = auroraLit * AURORA_SKYLIGHT, ga = sky.auroraColorA.value
     const glow = auroraSkylight * (1 + IONO_INSIDE_SKYLIGHT * ionoDepth)
     if (starlightOn) {
+      // Calibrate the shadowless starlight key to liveExposure during twilight/night so a bright
+      // pre-dawn or post-dusk horizon pulling exposure down never crushes 3D terrain relief (#696).
+      if (moon > 0) {
+        starlightKeyColor(moon, starBrightness, Math.max(liveExposure, 0.25), sunNightSkyFill.value, starKeyScratch)
+        sunColor.setRGB(starKeyScratch[0], starKeyScratch[1], starKeyScratch[2], THREE.LinearSRGBColorSpace)
+        light.color.copy(sunColor)
+        if (terminator) {
+          terminatorLive.camLight[0] = sunColor.r
+          terminatorLive.camLight[1] = sunColor.g
+          terminatorLive.camLight[2] = sunColor.b
+        }
+      }
       // Uniform twilight-to-starlight hemisphere fill (#659): catches the ground before the
       // -2.6 deg directional handover and eases smoothly into steady starry night.
       const directY = moon <= 0 ? Math.max(0, sunDirection.y) : NIGHT_SKY_DIR_Y
