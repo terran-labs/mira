@@ -39,7 +39,8 @@ interface PlacedCollider {
 
 interface CaveEntry {
   placement: SpringCavePlacement
-  mesh: THREE.Mesh
+  /** Built mesh, or null while deferred in `lazyWelded` mode (#151). */
+  mesh: THREE.Mesh | null
   colliders: PlacedCollider[]
   colTileX: number
   colTileZ: number
@@ -52,6 +53,13 @@ interface CaveEntry {
   /** Scratch RGB for `caveMouthSky` on cold water spring caves (#644, #660). */
   mouthSky?: [number, number, number]
 }
+
+/** Materialize deferred welded cave hood + trimesh when player or mover enters clearRadius + this distance (m). */
+const PHYSICS_BUILD_MARGIN = 240
+/** Max camera distance (beyond clearRadius) at which place() materializes a deferred welded cave hood (m). */
+const VISUAL_BUILD_MAX_DIST = 360
+/** Ticks between mover checks while the player is stationary and an unbuilt cave remains. */
+const MOVER_POLL_TICKS = 15
 
 interface GridNode {
   x: number
@@ -394,6 +402,12 @@ export class SpringCaves implements System {
   private readonly lavaGlow = uniform(1)
   private readonly clock = uniform(0)
   private readonly entries: CaveEntry[] = []
+  private unbuiltCount = 0
+  private weldedBuiltCount = 0
+  private hasSynced = false
+  private moverSyncTick = 0
+  private lastMoverCount = 0
+  private moverCoords = new Float64Array(16)
   private drawDistance = 1600
   private enabled: boolean = Boolean(worldSpringCaves.value)
   private lastPlaceCamX = NaN
@@ -413,6 +427,8 @@ export class SpringCaves implements System {
     private readonly look?: TerrainMaterial,
     /** The world's cave rock, for hoods welded into their slope (`terrain.caves`). Not owned here. */
     private readonly caveRock?: CaveRock,
+    /** Defer distant welded hoods + FIX_INTERNAL_EDGES trimesh colliders until approach (#151). */
+    private readonly lazyWelded = false,
   ) {
     this.group.name = 'spring-caves'
     this.group.visible = this.enabled
@@ -487,16 +503,25 @@ export class SpringCaves implements System {
     this.drawDistance = metres
   }
 
+  /** Total spring cave sites tracked in the current world. */
+  get siteCount(): number { return this.entries.length }
+  /** Number of spring cave sites whose geometry and colliders are currently built. */
+  get builtCount(): number { return this.entries.length - this.unbuiltCount }
+
   private clear(): void {
     for (const entry of this.entries) {
-      this.group.remove(entry.mesh)
-      entry.mesh.geometry.dispose()
-      retire(entry.mesh)
+      if (entry.mesh) {
+        this.group.remove(entry.mesh)
+        entry.mesh.geometry.dispose()
+        retire(entry.mesh)
+      }
       for (const c of entry.colliders) {
         if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
       }
     }
     this.entries.length = 0
+    this.unbuiltCount = 0
+    this.weldedBuiltCount = 0
   }
 
   rebuild(): void {
@@ -514,8 +539,41 @@ export class SpringCaves implements System {
     // Issue 288: with terrain.caves on, each hood is grown out of its slope from one rock field
     // (caves/hoodVolume.ts) and collides as the triangles that are drawn.
     this.joinGap = 0
+    this.hasSynced = false
+    this.syncX = this.syncZ = Infinity
+    this.moverSyncTick = 0
+    this.lastMoverCount = 0
     if (d.settings.caves && this.caveRock) {
-      for (const c of caves) this.addWelded(c)
+      if (this.lazyWelded && caves.length > 1) {
+        // Keep only the single cave nearest spawn eager at boot so precompileMeshes() warms the
+        // welded cave-rock pipeline and the spawn-adjacent cave is ready immediately; defer all
+        // remaining distant hoods + FIX_INTERNAL_EDGES trimeshes until approach (#151).
+        const spawn = d.layout.spawns?.[0]
+        const refX = spawn ? spawn.x : 0
+        const refZ = spawn ? spawn.z : 0
+        const size = d.size, halfSize = size * 0.5, invSize = 1 / size
+        let nearestIdx = 0
+        let bestDistSq = Infinity
+        for (let i = 0; i < caves.length; i++) {
+          const c = caves[i]
+          const dx = c.x - refX, dz = c.z - refZ
+          const wx = dx > halfSize || dx < -halfSize ? dx - size * Math.round(dx * invSize) : dx
+          const wz = dz > halfSize || dz < -halfSize ? dz - size * Math.round(dz * invSize) : dz
+          const d2 = wx * wx + wz * wz
+          if (d2 < bestDistSq) { bestDistSq = d2; nearestIdx = i }
+        }
+        for (let i = 0; i < caves.length; i++) {
+          const entry = this.createDeferredWeldedEntry(caves[i])
+          this.entries.push(entry)
+          if (i === nearestIdx) this.ensureCaveBuilt(entry, caves[i].x, caves[i].z, false)
+        }
+      } else {
+        for (const c of caves) {
+          const entry = this.createDeferredWeldedEntry(c)
+          this.entries.push(entry)
+          this.ensureCaveBuilt(entry, c.x, c.z, false)
+        }
+      }
       markStaticCurveTree(this.group)
       this.lastPlaceCamX = NaN
       this.place()
@@ -601,26 +659,60 @@ export class SpringCaves implements System {
   /** The most a welded hood's edge stands above the ground it joins, metres (negative: under it); 0 when none is welded. */
   joinGap = 0
 
-  private addWelded(c: SpringCavePlacement): void {
+  private createDeferredWeldedEntry(c: SpringCavePlacement): CaveEntry {
+    const shD = 1040 + c.clearRadius
+    this.unbuiltCount++
+    return {
+      placement: c,
+      mesh: null,
+      colliders: [],
+      colTileX: c.x,
+      colTileZ: c.z,
+      baseY: 0,
+      topAngle: 0,
+      topAngleInvR: -1,
+      horizBase: 0,
+      shDSq: shD * shD,
+    }
+  }
+
+  private ensureCaveBuilt(entry: CaveEntry, wx: number, wz: number, markCurve = true): void {
+    if (entry.mesh !== null || !this.caveRock) return
+    const c = entry.placement
     const hood = buildSpringHood(this.sampler.data, this.sampler, c)
-    this.joinGap = this.entries.length ? Math.max(this.joinGap, hood.joinGap) : hood.joinGap
-    const mesh = new THREE.Mesh(caveRockGeometry('spring-cave-welded', hood), this.caveRock!.material)
+    this.joinGap = this.weldedBuiltCount > 0 ? Math.max(this.joinGap, hood.joinGap) : hood.joinGap
+    this.weldedBuiltCount++
+    const mesh = new THREE.Mesh(caveRockGeometry('spring-cave-welded', hood), this.caveRock.material)
     mesh.castShadow = true
     mesh.receiveShadow = true
     mesh.name = 'spring-cave'
-    if (!c.hot) mesh.userData.springWaterBounce = 1
-    mesh.position.set(c.x, 0, c.z)
+    if (!c.hot) {
+      mesh.userData.springWaterBounce = 1
+      if (horizonSky.valid) {
+        mesh.userData.caveMouthSky = horizonToward(c.dirX, c.dirZ, entry.mouthSky ??= [0, 0, 0])
+      } else if (entry.mouthSky) {
+        mesh.userData.caveMouthSky = entry.mouthSky
+      }
+    }
+    mesh.position.set(wx, 0, wz)
     freezeMatrix(mesh)
     this.group.add(mesh)
     // Vertices are world heights, so the collider and the mesh sit at height 0 (oy cancels c.y).
     const desc = RAPIER.ColliderDesc.trimesh(hood.positions, hood.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
       .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
       .setFriction(0.8)
-      .setTranslation(c.x, 0, c.z)
+      .setTranslation(wx, 0, wz)
     const collider = this.world.createCollider(desc)
     collider.setEnabled(this.enabled)
-    const shD = 1040 + c.clearRadius
-    this.entries.push({ placement: c, mesh, colliders: [{ collider, ox: 0, oy: -c.y, oz: 0 }], colTileX: c.x, colTileZ: c.z, baseY: 0, topAngle: 0, topAngleInvR: -1, horizBase: 0, shDSq: shD * shD })
+    entry.mesh = mesh
+    entry.colliders.push({ collider, ox: 0, oy: -c.y, oz: 0 })
+    entry.colTileX = wx
+    entry.colTileZ = wz
+    this.unbuiltCount--
+    if (markCurve) {
+      markStaticCurveTree(this.group)
+      this.lastPlaceCamX = NaN
+    }
   }
 
   /**
@@ -632,7 +724,8 @@ export class SpringCaves implements System {
     for (const entry of this.entries) {
       const c = entry.placement
       if (c.hot) continue
-      entry.mesh.userData.caveMouthSky = horizonToward(c.dirX, c.dirZ, entry.mouthSky ??= [0, 0, 0])
+      const sky = horizonToward(c.dirX, c.dirZ, entry.mouthSky ??= [0, 0, 0])
+      if (entry.mesh) entry.mesh.userData.caveMouthSky = sky
     }
   }
 
@@ -653,23 +746,84 @@ export class SpringCaves implements System {
   private syncZ = Infinity
   private readonly colPos = { x: 0, y: 0, z: 0 }
 
-  /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`). */
-  syncColliders(px: number, pz: number): void {
+  /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`), materializing deferred caves for approaching players or movers. */
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     this.syncEnabled()
     if (!this.entries.length) return
-    if (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6) return
-    this.syncX = px
-    this.syncZ = pz
+    this.hasSynced = true
+    const moved = !(Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6)
+    const moverCount = movers?.length ?? 0
+    if (!moved) {
+      if (this.unbuiltCount === 0) return
+      if (moverCount === 0) {
+        if (this.lastMoverCount === 0) return
+        this.lastMoverCount = 0
+        this.moverSyncTick = 0
+      } else if (moverCount === this.lastMoverCount) {
+        if (++this.moverSyncTick < MOVER_POLL_TICKS) return
+        this.moverSyncTick = 0
+      } else {
+        this.lastMoverCount = moverCount
+        this.moverSyncTick = 0
+      }
+    } else {
+      this.syncX = px
+      this.syncZ = pz
+      this.moverSyncTick = 0
+      this.lastMoverCount = moverCount
+    }
     const size = this.sampler.data.size
     const halfSize = size * 0.5
     const invSize = 1 / size
+    let activeMovers = 0
+    if (this.unbuiltCount > 0 && movers && moverCount > 0) {
+      if (this.moverCoords.length < moverCount * 2) this.moverCoords = new Float64Array(moverCount * 2)
+      for (let i = 0; i < moverCount; i++) {
+        const body = movers[i]
+        if (!body.isValid()) continue
+        const t = body.translation()
+        this.moverCoords[activeMovers * 2] = t.x
+        this.moverCoords[activeMovers * 2 + 1] = t.z
+        activeMovers++
+      }
+    }
+    const coords = this.moverCoords
     const pos = this.colPos
-    for (const entry of this.entries) {
+    for (let i = 0; i < this.entries.length; i++) {
+      const entry = this.entries[i]
       const m = entry.placement
       const dmx = m.x - px, dmz = m.z - pz
       const wx = dmx > halfSize || dmx < -halfSize ? m.x - size * Math.round(dmx * invSize) : m.x
       const wz = dmz > halfSize || dmz < -halfSize ? m.z - size * Math.round(dmz * invSize) : m.z
-      if (wx === entry.colTileX && wz === entry.colTileZ) continue
+      if (entry.mesh === null) {
+        const actR = m.clearRadius + PHYSICS_BUILD_MARGIN
+        const actSq = actR * actR
+        const pdx = wx - px, pdz = wz - pz
+        if (pdx * pdx + pdz * pdz <= actSq) {
+          this.ensureCaveBuilt(entry, wx, wz)
+          continue
+        }
+        if (activeMovers > 0) {
+          let triggered = false
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = coords[j * 2], mz = coords[j * 2 + 1]
+            const dmmx = m.x - mx, dmmz = m.z - mz
+            const mwx = dmmx > halfSize || dmmx < -halfSize ? m.x - size * Math.round(dmmx * invSize) : m.x
+            const mwz = dmmz > halfSize || dmmz < -halfSize ? m.z - size * Math.round(dmmz * invSize) : m.z
+            const mdx = mwx - mx, mdz = mwz - mz
+            if (mdx * mdx + mdz * mdz <= actSq) {
+              this.ensureCaveBuilt(entry, mwx, mwz)
+              triggered = true
+              break
+            }
+          }
+          if (triggered) continue
+        }
+        entry.colTileX = wx
+        entry.colTileZ = wz
+        continue
+      }
+      if (!moved || (wx === entry.colTileX && wz === entry.colTileZ)) continue
       entry.colTileX = wx
       entry.colTileZ = wz
       for (const c of entry.colliders) {
@@ -704,16 +858,13 @@ export class SpringCaves implements System {
     const drawDist = this.drawDistance
     const enabled = this.enabled
     const entries = this.entries
+    let builtThisFrame = false
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i]
       const c = entry.placement
       const dcx = c.x - camX, dcz = c.z - camZ
       const wx = dcx > halfSize || dcx < -halfSize ? c.x - size * Math.round(dcx * invSize) : c.x
       const wz = dcz > halfSize || dcz < -halfSize ? c.z - size * Math.round(dcz * invSize) : c.z
-      if (entry.mesh.position.x !== wx || entry.mesh.position.z !== wz || entry.mesh.position.y !== entry.baseY) {
-        entry.mesh.position.set(wx, entry.baseY, wz)
-        entry.mesh.updateMatrix()
-      }
       const dx = wx - camX, dz = wz - camZ, distSq = dx * dx + dz * dz
       const maxD = drawDist + c.clearRadius
       let visible = enabled && distSq <= maxD * maxD
@@ -733,14 +884,40 @@ export class SpringCaves implements System {
         const hdx = wx - hsX, hdz = wz - hsZ
         if (hdx * hdx + hdz * hdz > maxDist * maxDist) visible = false
       }
-      entry.mesh.visible = visible
+      if (entry.mesh === null) {
+        if (visible && this.hasSynced) {
+          const buildD = Math.min(drawDist, VISUAL_BUILD_MAX_DIST) + c.clearRadius
+          if (distSq <= buildD * buildD) {
+            if (!builtThisFrame) {
+              this.ensureCaveBuilt(entry, wx, wz)
+              builtThisFrame = true
+            } else {
+              // Amortize deferred visual builds to at most 1 per frame; re-check next frame.
+              this.lastPlaceCamX = NaN
+              continue
+            }
+          } else {
+            continue
+          }
+        } else {
+          continue
+        }
+      }
+      const mesh = entry.mesh!
+      if (mesh.position.x !== wx || mesh.position.z !== wz || mesh.position.y !== entry.baseY) {
+        mesh.position.set(wx, entry.baseY, wz)
+        mesh.updateMatrix()
+      }
+      mesh.visible = visible
       // A welded hood always casts: switching it on at a distance built its shadow pipeline in play.
-      entry.mesh.castShadow = entry.baseY === 0 || distSq <= entry.shDSq
+      mesh.castShadow = entry.baseY === 0 || distSq <= entry.shDSq
     }
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    for (const entry of this.entries) yield entry.mesh
+    for (const entry of this.entries) {
+      if (entry.mesh) yield entry.mesh
+    }
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
