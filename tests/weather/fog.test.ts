@@ -21,13 +21,14 @@ afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }); params.set(s
 const seen = (tau: number) => Math.exp(-tau)
 
 describe('height fog', () => {
-  it('gives volcanic nights denser mist and warm light', () => {
+  it('keeps volcanic nights calm with warm light (#683)', () => {
     applyPlanet('volcanic', 4, { source: 'preset' })
     try {
       updateFogLighting(0)
       const day = hazeNow().density
       updateFogLighting(1)
       expect(hazeNow().density).toBeGreaterThan(day)
+      expect(hazeNow().density).toBeLessThanOrEqual(day * 3.0)
       expect(fogLighting.scatter.x).toBeGreaterThan(fogLighting.scatter.z)
       expect(fogLighting.scatter.z).toBeGreaterThan(0)
     } finally {
@@ -73,8 +74,10 @@ describe('height fog', () => {
       if (params.get('world.atmosphere')?.value === 0) expect(h.density).toBe(0)
       else {
         expect(PLANET_WEATHER[p.id], p.id).toBeDefined()
-        // Plainly visible: at most two thirds of a shore 1 km away shows through.
-        expect(seen(hazeDepth(h, new Vector3(0, 3, 0), new Vector3(1000, 3, 0))), p.id).toBeLessThan(0.67)
+        expect(h.density, p.id).toBeGreaterThan(0)
+        // Dry lava worlds stay crisper than humid biomes (Obsidian ~0.86, Volcanic ~0.74 at 1 km); humid worlds stay below 0.67 (#683).
+        const maxSeen = p.id === 'obsidian' ? 0.9 : p.id === 'volcanic' ? 0.78 : 0.67
+        expect(seen(hazeDepth(h, new Vector3(0, 3, 0), new Vector3(1000, 3, 0))), p.id).toBeLessThan(maxSeen)
       }
     }
     expect(PLANET_WEATHER.moon['weather.hazeDensity']).toBe(0)

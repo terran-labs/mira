@@ -28,7 +28,7 @@ export const fogDayDensity = defineParam<number>({
 })
 export const fogNightDensity = defineParam<number>({
   id: 'weather.fogNightDensity', label: 'Nighttime haze density', group: 'Weather', scope: 'world',
-  default: 1.65, min: 0, max: 3, step: 0.01,
+  default: 0.9, min: 0, max: 3, step: 0.01,
 })
 export const fogNightLight = defineParam<number>({
   id: 'weather.fogNightLight', label: 'Night mist radiance', group: 'Weather', scope: 'world',
@@ -36,7 +36,7 @@ export const fogNightLight = defineParam<number>({
 })
 export const fogNightBankShare = defineParam<number>({
   id: 'weather.fogNightBankShare', label: 'Night bank share of dawn peak', group: 'Weather', scope: 'world',
-  default: 0.95, min: 0, max: 1, step: 0.01,
+  default: 0.5, min: 0, max: 1, step: 0.01,
 })
 export const fogValleyFalloff = defineParam<number>({
   id: 'weather.fogValleyFalloff', label: 'Valley mist falloff (m)', group: 'Weather', scope: 'world',
@@ -44,7 +44,7 @@ export const fogValleyFalloff = defineParam<number>({
 })
 export const fogLavaCoast = defineParam<boolean>({
   id: 'weather.fogLavaCoast', label: 'Mist over lava coastlines', group: 'Weather', scope: 'world',
-  default: true,
+  default: false,
 })
 
 export const buggySkipCoastDrag = defineParam<number>({

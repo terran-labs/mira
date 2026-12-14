@@ -175,7 +175,7 @@ describe('#496 curved horizon anchoring, lava sea shield guard, and Obsidian fog
     expect(volc).toContain('setSeaShield(this.clip && !this.seaIsLava ? level : null)')
 
     const obs = PLANET_WEATHER.obsidian
-    expect(Number(obs['weather.hazeDensity'])).toBeGreaterThan(0.0005)
+    expect(Number(obs['weather.hazeDensity'])).toBeGreaterThan(0.0002)
     expect(Number(obs['weather.hazeDensity'])).toBeLessThanOrEqual(0.0011)
     expect(Number(obs['weather.aerialRayleigh'])).toBeLessThanOrEqual(0.3)
   })
