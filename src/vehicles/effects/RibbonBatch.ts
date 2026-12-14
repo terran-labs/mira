@@ -171,7 +171,7 @@ export class RibbonBatch {
     // One material serves both water halves: which half a draw is comes from its mesh
     // (waterHalfWeight 'auto', set by attachWaterHalf), so the far half builds nothing of its own.
     const makeMaterial = () => {
-      const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:additive?T.AdditiveBlending:T.NormalBlending})
+      const m=mark?new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:T.CustomBlending,fog:false,toneMapped:false}):new T.MeshBasicNodeMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,blending:additive?T.AdditiveBlending:T.NormalBlending,fog:false})
       m.name=mark?'vehicle-skid-marks':'vehicle-trails'
       if(mark){
         m.blendEquation=T.AddEquation;m.blendSrc=T.ZeroFactor;m.blendDst=T.OneMinusSrcColorFactor
