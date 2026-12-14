@@ -103,6 +103,8 @@ interface Uniforms {
   /** 0 close up to 1 from about 60 m: how much the beam uses its long-range daytime look. */
   far: N
   flashStrength: N
+  /** 1 octave on Medium/Mobile/Low/Minimal, 2 octaves + churn layer on Desktop High+. */
+  octaves: N
 }
 
 export interface ArrivalState {
@@ -114,6 +116,7 @@ export interface ArrivalState {
   xrayFront: T.Vector2
   far: number
   flashStrength: number
+  octaves: number
   accent: T.Color
   body: T.Color
 }
@@ -147,7 +150,7 @@ function flashMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
  */
 export class ArrivalMaterials {
   private readonly u: Uniforms
-  private readonly volumes = new Map<number, T.MeshBasicNodeMaterial>()
+  readonly volume: T.MeshBasicNodeMaterial
   readonly ground: T.MeshBasicNodeMaterial
   readonly flash: T.MeshBasicNodeMaterial
   readonly beam: T.MeshBasicNodeMaterial
@@ -163,25 +166,21 @@ export class ArrivalMaterials {
       xrayFront: uniform(DEFAULT_XRAY_FRONT).onObjectUpdate(({ object }) => read(object)?.xrayFront ?? DEFAULT_XRAY_FRONT),
       far: uniform(0).onObjectUpdate(({ object }) => read(object)?.far ?? 0),
       flashStrength: uniform(0).onObjectUpdate(({ object }) => read(object)?.flashStrength ?? 0),
+      octaves: uniform(1).onObjectUpdate(({ object }) => read(object)?.octaves ?? 1),
       accent: uniform(DEFAULT_ACCENT).onObjectUpdate(({ object }) => read(object)?.accent ?? DEFAULT_ACCENT),
       body: uniform(DEFAULT_BODY).onObjectUpdate(({ object }) => read(object)?.body ?? DEFAULT_BODY),
     }
+    this.volume = volumeMaterial(this.u)
     this.ground = groundMaterial(this.u)
     this.flash = flashMaterial(this.u)
     this.beam = beamMaterial(this.u)
     this.ghost = ghostMaterial(this.u)
   }
-  volumeFor(octaves: number): T.MeshBasicNodeMaterial {
-    let material = this.volumes.get(octaves)
-    if (!material) {
-      material = volumeMaterial(this.u, octaves)
-      this.volumes.set(octaves, material)
-    }
-    return material
+  volumeFor(_octaves: number): T.MeshBasicNodeMaterial {
+    return this.volume
   }
   dispose(): void {
-    for (const material of this.volumes.values()) material.dispose()
-    this.volumes.clear()
+    this.volume.dispose()
     this.ground.dispose()
     this.flash.dispose()
     this.beam.dispose()
@@ -202,8 +201,8 @@ export function arrivalSilhouette(mesh: T.Mesh, material: T.Material): T.Mesh {
 /** The local ride look can swap the draw material; scans still use the authored surface. */
 export const rideAuthoredMaterials = new WeakMap<T.Mesh, T.Material | T.Material[]>()
 
-function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
-  const m = new T.MeshBasicNodeMaterial({transparent: true, depthWrite: false})
+function volumeMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
+  const m = new T.MeshBasicNodeMaterial({name: 'arrival-volume', transparent: true, depthWrite: false})
   m.fog = false
   const dir = positionLocal.normalize().toVar()
   const t: N = time.mul(u.motion).toVar()
@@ -234,15 +233,17 @@ function volumeMaterial(u: Uniforms, octaves: number): T.MeshBasicNodeMaterial {
       const needChurn = needCloud.or(vVolA.z.greaterThan(0.001)).or(vVolA.y.greaterThan(0.001).and(facing.greaterThan(0.25)))
       If(needChurn, () => {
         const inflow = float(0).toVar()
-        if (octaves > 1) {
+        const sampleAt = positionLocal.mul(.95).add(dir.mul(t.mul(.7))).toVar()
+        // One octave + derived churn below Desktop High; full 2-octave inflow + churn at level 2.
+        If(u.octaves.greaterThan(1.5), () => {
           If(needCloud, () => {
-            inflow.assign(fastFractal3(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
+            inflow.assign(fastFractal3(sampleAt, 2, 2, .5))
           })
-        } else {
-          inflow.assign(fastFractal3(positionLocal.mul(.95).add(dir.mul(t.mul(.7))), octaves, 2, .5))
-        }
-        // The second layer only at the full level: per-pixel noise is most of the cloud's cost on a phone.
-        churn.assign(octaves > 1 ? fastFractal3(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5) : inflow.mul(.6))
+          churn.assign(fastFractal3(positionLocal.mul(1.9).add(vec3(t.mul(.3), t.mul(-.9), t.mul(.5))), 1, 2, .5))
+        }).Else(() => {
+          inflow.assign(fastFractal3(sampleAt, 1, 2, .5))
+          churn.assign(inflow.mul(.6))
+        })
         If(needCloud, () => {
           // Soft all the way to the rim, so it reads as a cloud and not a ball.
           // A steady fill the noise only shades, so it reads as one cloud rather than separate blots.
@@ -522,12 +523,11 @@ export class ArrivalLook {
   constructor(private level: number, private readonly terrain: Terrain, shared?: ArrivalMaterials) {
     this.materials = shared ?? new ArrivalMaterials()
     this.ownsMaterials = !shared
+    const octaves = level < 2 ? 1 : 2
     this.state = {
-      progress: 0, release: 0, strength: 1, motion: 1, front: 0, xrayFront: new T.Vector2(0, 0), far: 0, flashStrength: 0,
+      progress: 0, release: 0, strength: 1, motion: 1, front: 0, xrayFront: new T.Vector2(0, 0), far: 0, flashStrength: 0, octaves,
       accent: new T.Color(.5, .85, 1), body: new T.Color(.2, .4, .8),
     }
-    // One octave and one noise layer below the full level (Medium and below, and every touch device).
-    const octaves = level < 2 ? 1 : 2
     this.volume = new T.Mesh(new T.IcosahedronGeometry(1, level === 0 ? 2 : 4), this.materials.volumeFor(octaves))
     this.volume.renderOrder = 5
     const quad = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)
@@ -550,11 +550,11 @@ export class ArrivalLook {
   }
 
   drawCoveredVolume(level: number, draw: () => void): void {
-    const previous = this.volume.material
+    const previous = this.state.octaves
     try {
-      this.volume.material = this.materials.volumeFor(level < 2 ? 1 : 2)
+      this.state.octaves = level < 2 ? 1 : 2
       draw()
-    } finally { this.volume.material = previous }
+    } finally { this.state.octaves = previous }
   }
 
   setLevel(level: number): void {
@@ -563,9 +563,7 @@ export class ArrivalLook {
       this.volume.geometry.dispose()
       this.volume.geometry = new T.IcosahedronGeometry(1, level === 0 ? 2 : 4)
     }
-    if ((this.level === 2) !== (level === 2)) {
-      this.volume.material = this.materials.volumeFor(level === 2 ? 2 : 1)
-    }
+    this.state.octaves = level === 2 ? 2 : 1
     this.level = level
     this.flash.visible = level === 2
     this.sampledReach = 0
