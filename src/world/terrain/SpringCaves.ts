@@ -418,6 +418,9 @@ export class SpringCaves implements System {
   private lastPlaceEyeMargin = NaN
   private lastPlaceDraw = NaN
   private lastPlaceEnabled = false
+  private pendingNearestIdx = -1
+  private warmCaveMesh: THREE.Mesh | null = null
+  private warmRevision = 0
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -429,6 +432,8 @@ export class SpringCaves implements System {
     private readonly caveRock?: CaveRock,
     /** Defer distant welded hoods + FIX_INTERNAL_EDGES trimesh colliders until approach (#151). */
     private readonly lazyWelded = false,
+    /** Defer the spawn-nearest welded hood from synchronous boot into warmCpuDuringBatch() (#151). */
+    private readonly deferNearest = false,
   ) {
     this.group.name = 'spring-caves'
     this.group.visible = this.enabled
@@ -508,7 +513,47 @@ export class SpringCaves implements System {
   /** Number of spring cave sites whose geometry and colliders are currently built. */
   get builtCount(): number { return this.entries.length - this.unbuiltCount }
 
+  private clearWarmMesh(): void {
+    if (!this.warmCaveMesh) return
+    this.group.remove(this.warmCaveMesh)
+    this.warmCaveMesh.geometry.dispose()
+    retire(this.warmCaveMesh)
+    this.warmCaveMesh = null
+  }
+
+  /**
+   * 1-triangle placeholder using exact `caveRockGeometry` vertex attributes so covered
+   * precompile compiles `cave-rock` while the spawn-nearest hood builds inside `warmCpuDuringBatch()` (#151).
+   */
+  private ensureWarmMesh(): THREE.Mesh | null {
+    if (!this.caveRock) return null
+    if (this.warmCaveMesh) return this.warmCaveMesh
+    const geom = caveRockGeometry('spring-cave-warm', {
+      positions: new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0]),
+      normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+      volcanic: new Float32Array([0, 0, 0]),
+      skin: new Float32Array([0.5, 0.5, 0.5]),
+      light: new Float32Array([1, 1, 1]),
+      glow: new Float32Array([0, 0, 0]),
+      indices: new Uint32Array([0, 1, 2]),
+      fill: new Float32Array([0, 0, 0]),
+      mouth: new Float32Array([0, 0, 0]),
+    })
+    const mesh = new THREE.Mesh(geom, this.caveRock.material)
+    mesh.name = 'spring-cave-warm'
+    mesh.castShadow = true
+    mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
+    mesh.visible = false
+    freezeMatrix(mesh)
+    this.group.add(mesh)
+    this.warmCaveMesh = mesh
+    return mesh
+  }
+
   private clear(): void {
+    this.warmRevision++
+    this.pendingNearestIdx = -1
+    this.clearWarmMesh()
     for (const entry of this.entries) {
       if (entry.mesh) {
         this.group.remove(entry.mesh)
@@ -544,10 +589,10 @@ export class SpringCaves implements System {
     this.moverSyncTick = 0
     this.lastMoverCount = 0
     if (d.settings.caves && this.caveRock) {
-      if (this.lazyWelded && caves.length > 1) {
-        // Keep only the single cave nearest spawn eager at boot so precompileMeshes() warms the
-        // welded cave-rock pipeline and the spawn-adjacent cave is ready immediately; defer all
-        // remaining distant hoods + FIX_INTERNAL_EDGES trimeshes until approach (#151).
+      if (this.lazyWelded && (caves.length > 1 || this.deferNearest)) {
+        // Keep only the single cave nearest spawn eager (or deferred into warmCpuDuringBatch when
+        // deferNearest is enabled so boot CPU overlaps with Dawn's async pipeline compile, #151);
+        // defer all remaining distant hoods + FIX_INTERNAL_EDGES trimeshes until approach.
         const spawn = d.layout.spawns?.[0]
         const refX = spawn ? spawn.x : 0
         const refZ = spawn ? spawn.z : 0
@@ -565,7 +610,10 @@ export class SpringCaves implements System {
         for (let i = 0; i < caves.length; i++) {
           const entry = this.createDeferredWeldedEntry(caves[i])
           this.entries.push(entry)
-          if (i === nearestIdx) this.ensureCaveBuilt(entry, caves[i].x, caves[i].z, false)
+          if (i === nearestIdx) {
+            if (this.deferNearest) this.pendingNearestIdx = i
+            else this.ensureCaveBuilt(entry, caves[i].x, caves[i].z, false)
+          }
         }
       } else {
         for (const c of caves) {
@@ -580,11 +628,12 @@ export class SpringCaves implements System {
       return
     }
 
+    const receiveShadow = resolvedQualityProfile() !== 'mobile'
     for (const c of caves) {
       const geometry = buildCaveHoodGeometry(c, this.sampler, lookIdx, snowHeight)
       const mesh = new THREE.Mesh(geometry, this.material)
       mesh.castShadow = true
-      mesh.receiveShadow = true
+      mesh.receiveShadow = receiveShadow
       mesh.name = 'spring-cave'
       const yaw = Math.atan2(c.dirX, c.dirZ)
       mesh.rotation.y = yaw
@@ -678,13 +727,17 @@ export class SpringCaves implements System {
 
   private ensureCaveBuilt(entry: CaveEntry, wx: number, wz: number, markCurve = true): void {
     if (entry.mesh !== null || !this.caveRock) return
+    this.clearWarmMesh()
+    if (this.pendingNearestIdx >= 0 && this.entries[this.pendingNearestIdx] === entry) {
+      this.pendingNearestIdx = -1
+    }
     const c = entry.placement
     const hood = buildSpringHood(this.sampler.data, this.sampler, c)
     this.joinGap = this.weldedBuiltCount > 0 ? Math.max(this.joinGap, hood.joinGap) : hood.joinGap
     this.weldedBuiltCount++
     const mesh = new THREE.Mesh(caveRockGeometry('spring-cave-welded', hood), this.caveRock.material)
     mesh.castShadow = true
-    mesh.receiveShadow = true
+    mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
     mesh.name = 'spring-cave'
     if (!c.hot) {
       mesh.userData.springWaterBounce = 1
@@ -746,10 +799,40 @@ export class SpringCaves implements System {
   private syncZ = Infinity
   private readonly colPos = { x: 0, y: 0, z: 0 }
 
+  private flushPendingNearest(markCurve = true): void {
+    const idx = this.pendingNearestIdx
+    if (idx < 0 || idx >= this.entries.length) {
+      this.pendingNearestIdx = -1
+      return
+    }
+    this.pendingNearestIdx = -1
+    const entry = this.entries[idx]
+    if (entry.mesh === null) {
+      this.ensureCaveBuilt(entry, entry.placement.x, entry.placement.z, markCurve)
+    }
+  }
+
+  /** Build the deferred spawn-nearest welded spring cave while entry shaders compile (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    if (this.pendingNearestIdx < 0) return
+    const rev = this.warmRevision
+    await yieldFrame('Building spring caves')
+    if (rev !== this.warmRevision || this.pendingNearestIdx < 0) return
+    this.flushPendingNearest(true)
+    this.lastPlaceCamX = NaN
+    this.place()
+    if (Number.isFinite(this.syncX) && Number.isFinite(this.syncZ)) {
+      const px = this.syncX, pz = this.syncZ
+      this.syncX = this.syncZ = Infinity
+      this.syncColliders(px, pz)
+    }
+  }
+
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`), materializing deferred caves for approaching players or movers. */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     this.syncEnabled()
     if (!this.entries.length) return
+    if (this.pendingNearestIdx >= 0) this.flushPendingNearest(true)
     this.hasSynced = true
     const moved = !(Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6)
     const moverCount = movers?.length ?? 0
@@ -915,8 +998,16 @@ export class SpringCaves implements System {
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    let yielded = false
     for (const entry of this.entries) {
-      if (entry.mesh) yield entry.mesh
+      if (entry.mesh) {
+        yielded = true
+        yield entry.mesh
+      }
+    }
+    if (!yielded && this.entries.length > 0 && this.sampler.data.settings.caves && this.caveRock) {
+      const warm = this.ensureWarmMesh()
+      if (warm) yield warm
     }
   }
 
@@ -926,6 +1017,7 @@ export class SpringCaves implements System {
 
   update(dt: number): void {
     if (!this.entries.length) return
+    if (this.pendingNearestIdx >= 0) this.flushPendingNearest(true)
     this.clock.value += dt
     this.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
     if (this.caveRock) { this.caveRock.clock.value = this.clock.value; this.caveRock.lavaGlow.value = this.lavaGlow.value }

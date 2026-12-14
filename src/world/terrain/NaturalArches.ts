@@ -298,7 +298,7 @@ export class NaturalArches implements System {
       const geometry = buildArchGeometry(a, this.sampler)
       const mesh = new THREE.Mesh(geometry, this.material)
       mesh.castShadow = true
-      mesh.receiveShadow = true
+      mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       mesh.name = 'natural-arch'
       mesh.userData.rigidCurveRoot = true
       mesh.rotation.y = a.yaw
