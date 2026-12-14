@@ -16,6 +16,7 @@ import {
   ATMOSPHERE_HOUR_PRESETS,
   DEFAULT_ATMOSPHERE_PLANET,
   applyAtmospherePreset,
+  atmospherePlanetLabels,
   findAtmosphereStyle,
   formatAtmospherePresetCopy,
   normalizeAtmospherePlanet,
@@ -184,7 +185,7 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
   let activeCamera: AtmosphereCameraId =
     rawCam && (ATMOSPHERE_CAMERA_IDS as readonly string[]).includes(rawCam)
       ? (rawCam as AtmosphereCameraId)
-      : (activeStyle.suggestedCamera ?? (activePlanet === 'obsidian' ? 'orbit' : 'flight'))
+      : (activeStyle.suggestedCamera ?? (activePlanet === 'obsidian' || activePlanet === 'volcanic' ? 'orbit' : 'flight'))
   let activeCloudTint: CloudTintPair = {
     lit: [...activeStyle.cloudTint.lit],
     shade: [...activeStyle.cloudTint.shade],
@@ -193,13 +194,13 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
   const planetSelect = find<HTMLSelectElement>('atmo-planet')
   const planetPicker = find<HTMLElement>('atmo-planet-picker')
   for (const recipe of PLANETS) {
-    const label = recipe.id === 'obsidian' ? 'Karaith (Obsidian)' : recipe.label
-    planetSelect.add(new Option(label, recipe.id))
+    const labels = atmospherePlanetLabels(recipe)
+    planetSelect.add(new Option(labels.option, recipe.id))
     const btn = document.createElement('button')
     btn.type = 'button'
-    btn.textContent = recipe.id === 'obsidian' ? 'Karaith' : recipe.label
+    btn.textContent = labels.pill
     btn.value = recipe.id
-    btn.title = label
+    btn.title = labels.option
     btn.style.setProperty('--planet-ink', '#' + recipe.swatch[0].toString(16).padStart(6, '0'))
     btn.setAttribute('aria-pressed', String(recipe.id === activePlanet))
     btn.onclick = () => {
@@ -366,7 +367,7 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
 
   function updateTitleBanner() {
     const recipe = PLANETS.find((p) => p.id === activePlanet) ?? PLANETS[0]
-    const label = recipe.id === 'obsidian' ? 'Karaith · Obsidian' : recipe.label
+    const label = atmospherePlanetLabels(recipe).banner
     find('atmo-world-name').textContent = `${label} · Seed ${seedInput.value}`
     find('atmo-style-name').textContent = activeStyle.name
     find('atmo-style-note').textContent = activeStyle.rationale
@@ -482,7 +483,7 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
     const next = normalizeAtmospherePlanet(planetSelect.value) ?? DEFAULT_ATMOSPHERE_PLANET
     activePlanet = next
     activeStyle = findAtmosphereStyle(activePlanet, null)
-    const nextCam = activeStyle.suggestedCamera ?? (activePlanet === 'obsidian' ? 'orbit' : 'flight')
+    const nextCam = activeStyle.suggestedCamera ?? (activePlanet === 'obsidian' || activePlanet === 'volcanic' ? 'orbit' : 'flight')
     activeCamera = nextCam
     for (const [cid, btn] of cameraButtons) btn.setAttribute('aria-pressed', String(cid === nextCam))
     resetCamera = true
@@ -514,7 +515,7 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
     const recipe = PLANETS.find((p) => p.id === activePlanet) ?? PLANETS[0]
     const text = formatAtmospherePresetCopy({
       planetId: activePlanet,
-      planetLabel: recipe.id === 'obsidian' ? 'Karaith (Obsidian)' : recipe.label,
+      planetLabel: atmospherePlanetLabels(recipe).option,
       styleName: activeStyle.name,
       camera: activeCamera,
       hour: hourInput.valueAsNumber,
