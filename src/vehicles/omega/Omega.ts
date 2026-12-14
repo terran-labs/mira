@@ -41,8 +41,9 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
-import { RayCaster } from '../rayCast'
+import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
+import { ContactNormalSmoother, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import type { Terrain } from '../../world/Terrain'
 import {
   omegaCrabAngle, omegaCreepSpeed, omegaCreepSteerScale, omegaDriftStability, omegaFrontBrakeBias, omegaGrip, omegaHandbrakeEase, omegaHandbrakeGrip,
@@ -174,6 +175,8 @@ const clamp = (v: number, lo: number, hi: number): number => v < lo ? lo : v > h
 
 const CLIMB_SLOT = 7
 const ORIGIN = new THREE.Vector3(), DOWN = new THREE.Vector3(), POINT = new THREE.Vector3(), NORMAL = new THREE.Vector3()
+const OMEGA_VOL_HIT = createWheelVolumeHit()
+const OMEGA_VOL_Q = {} as WheelVolumeQuery
 const FWD = new THREE.Vector3(), SIDE = new THREE.Vector3(), FORCE = new THREE.Vector3(), TORQUE = new THREE.Vector3()
 const NOSE = new THREE.Vector3(), HITCH = new THREE.Vector3()
 const STEER: SteerOut = { front: 0, rear: 0, same: 0 }
@@ -261,8 +264,13 @@ export class Omega extends Vehicle {
   private readonly comLocal: { x: number; y: number; z: number }
   /** Wheel and climb rays: a tyre's samples (or a pod's fore and aft) in slots 0 to 6, the climb probe in CLIMB_SLOT. */
   private readonly rays = new RayCaster(CLIMB_SLOT + 1)
+  /** Zero-garbage swept RoundCylinder wheel contact caster (#691). */
+  private readonly shapes = new ShapeCaster()
+  /** Per-wheel contact normal smoother to suppress heightfield/mushroom-wedge seam spikes (#691). */
+  private readonly contactNormals = new ContactNormalSmoother(8)
   /** The rays under each tyre, at radius 1 (chassis tyreProbe): scaled by the tyre's radius at use. */
   private readonly probe: readonly TyreSample[]
+  private readonly botProbe: readonly TyreSample[]
   /** Moments of inertia about the body's X, Y and Z, mass units times m^2: for the airborne gyro and the yaw damper. */
   private readonly inertia: { x: number; y: number; z: number }
   private get yawInertia(): number { return this.inertia.y }
@@ -386,6 +394,7 @@ export class Omega extends Vehicle {
     }
     this.body.setAdditionalMassProperties(m, this.comLocal, this.inertia, { x: 0, y: 0, z: 0, w: 1 }, true)
     this.probe = tyreProbe(1, OMEGA.wheelWidth, build.contactRays)
+    this.botProbe = this.probe.slice(0, Math.min(3, this.probe.length))
     this.body.setLinearDamping(0.02)
     this.body.setAngularDamping(0.6)
 
@@ -659,6 +668,7 @@ export class Omega extends Vehicle {
       this.handbrake = false
       this.creep = false
       this.airReach = 0
+      this.contactNormals.resetAll()
       resetAirGyroState(this.airGyro)
       this.rimSpeed.fill(0)
       for (let i = 0; i < n; i++) {
@@ -794,10 +804,10 @@ export class Omega extends Vehicle {
       // The hub at its bump stop: the suspension's own, or lower where the arch over it demands (chassis fenderHubCap).
       const bumpY = this.bumpYFor(wheel)
       // A pod stands on two rays, fore and aft, and takes the higher ground of the two. A wheel
-      // stands on its tyre's rays (chassis tyreProbe) and takes the one that holds it highest.
-      let dist = Infinity, rock = 0, hit: RAPIER.RayColliderIntersection | null = null, hitZ = lz, hitX = lx, rayDist = Infinity
+      // sweeps a steered RoundCylinder volume (with steered multi-ray fallback for bots/wall scrapes, #691).
+      let dist = Infinity, rock = 0, groundedWheel = false
       if (pods) {
-        let fore = Infinity, aft = Infinity
+        let fore = Infinity, aft = Infinity, hit: RAPIER.RayColliderIntersection | null = null, hitZ = lz, rayDist = Infinity
         for (let end = -1; end <= 1; end += 2) {
           const z = lz + end * reach
           ORIGIN.set(p.x + r00 * lx + r01 * bumpY + r02 * z, p.y + r10 * lx + r11 * bumpY + r12 * z, p.z + r20 * lx + r21 * bumpY + r22 * z)
@@ -811,18 +821,48 @@ export class Omega extends Vehicle {
         if (dist > travel + radius) hit = null
         rayDist = dist
         if (hit && hit.normal.x * r01 + hit.normal.y * r11 + hit.normal.z * r21 < GROUND_MIN) hit = null
+        if (hit) {
+          groundedWheel = true
+          NORMAL.set(hit.normal.x, hit.normal.y, hit.normal.z)
+          POINT.set(
+            p.x + r00 * lx + r01 * bumpY + r02 * hitZ + DOWN.x * rayDist,
+            p.y + r10 * lx + r11 * bumpY + r12 * hitZ + DOWN.y * rayDist,
+            p.z + r20 * lx + r21 * bumpY + r22 * hitZ + DOWN.z * rayDist,
+          )
+        }
       } else {
-        for (let s = 0; s < probe.length; s++) {
-          const sample = probe[s], ox = lx + sample.dx * build.width, oz = lz + sample.dz * radius, depth = sample.depth * radius
-          ORIGIN.set(p.x + r00 * ox + r01 * bumpY + r02 * oz, p.y + r10 * ox + r11 * bumpY + r12 * oz, p.z + r20 * ox + r21 * bumpY + r22 * oz)
-          const found = this.cast(travel + droop + depth, s)
-          // A ray that finds a wall, not ground, does not hold the tyre up.
-          if (!found || found.normal.x * r01 + found.normal.y * r11 + found.normal.z * r21 < GROUND_MIN) continue
-          const e = found.timeOfImpact - depth + radius
-          if (e < dist) { dist = e; hit = found; hitZ = oz; hitX = ox; rayDist = found.timeOfImpact }
+        const probeYaw = this.steer[i], pcy = Math.cos(probeYaw), psy = Math.sin(probeYaw)
+        OMEGA_VOL_Q.world = this.game.world
+        OMEGA_VOL_Q.body = b
+        OMEGA_VOL_Q.rays = this.rays
+        OMEGA_VOL_Q.shapes = this.shapes
+        OMEGA_VOL_Q.bx = p.x + r00 * lx + r01 * bumpY + r02 * lz
+        OMEGA_VOL_Q.by = p.y + r10 * lx + r11 * bumpY + r12 * lz
+        OMEGA_VOL_Q.bz = p.z + r20 * lx + r21 * bumpY + r22 * lz
+        OMEGA_VOL_Q.qx = q.x; OMEGA_VOL_Q.qy = q.y; OMEGA_VOL_Q.qz = q.z; OMEGA_VOL_Q.qw = q.w
+        OMEGA_VOL_Q.downX = DOWN.x; OMEGA_VOL_Q.downY = DOWN.y; OMEGA_VOL_Q.downZ = DOWN.z
+        OMEGA_VOL_Q.wsx = r00 * pcy - r02 * psy; OMEGA_VOL_Q.wsy = r10 * pcy - r12 * psy; OMEGA_VOL_Q.wsz = r20 * pcy - r22 * psy
+        OMEGA_VOL_Q.wfx = -(r02 * pcy + r00 * psy); OMEGA_VOL_Q.wfy = -(r12 * pcy + r10 * psy); OMEGA_VOL_Q.wfz = -(r22 * pcy + r20 * psy)
+        OMEGA_VOL_Q.yaw = probeYaw
+        OMEGA_VOL_Q.radius = radius
+        OMEGA_VOL_Q.halfWidth = OMEGA.wheelWidth * build.width * 0.5
+        OMEGA_VOL_Q.reach = travel + droop
+        OMEGA_VOL_Q.probe = this.botDriven ? this.botProbe : probe
+        OMEGA_VOL_Q.widthScale = build.width
+        OMEGA_VOL_Q.filterGroups = RAY_GROUPS
+        OMEGA_VOL_Q.groundMin = GROUND_MIN
+        OMEGA_VOL_Q.botDriven = this.botDriven
+        OMEGA_VOL_Q.smoother = this.contactNormals
+        OMEGA_VOL_Q.wheelIndex = i
+        OMEGA_VOL_Q.dt = dt
+        if (castWheelVolume(OMEGA_VOL_Q, OMEGA_VOL_HIT)) {
+          groundedWheel = true
+          dist = OMEGA_VOL_HIT.drop + radius
+          NORMAL.set(OMEGA_VOL_HIT.nx, OMEGA_VOL_HIT.ny, OMEGA_VOL_HIT.nz)
+          POINT.set(OMEGA_VOL_HIT.px, OMEGA_VOL_HIT.py, OMEGA_VOL_HIT.pz)
         }
       }
-      if (hit === null) {
+      if (!groundedWheel) {
         // Off the ground the wheel hangs, and keeps turning with the motor unless braked (#555).
         this.steer[i] = smoothWheelSteer(this.steer[i], airYaw, dt)
         this.drop[i] += (travel - this.drop[i]) * Math.min(1, dt * 8)
@@ -836,12 +876,6 @@ export class Omega extends Vehicle {
       }
       const yaw = this.steer[i] = smoothWheelSteer(this.steer[i], groundYaw, dt)
       grounded++
-      NORMAL.set(hit.normal.x, hit.normal.y, hit.normal.z)
-      POINT.set(
-        p.x + r00 * hitX + r01 * bumpY + r02 * hitZ + DOWN.x * rayDist,
-        p.y + r10 * hitX + r11 * bumpY + r12 * hitZ + DOWN.y * rayDist,
-        p.z + r20 * hitX + r21 * bumpY + r22 * hitZ + DOWN.z * rayDist,
-      )
       this.drop[i] = clamp(dist - radius, 0, travel + droop)
       eff.grounded = true; eff.point.copy(POINT); eff.normal.copy(NORMAL); eff.width = build.width
 
@@ -1196,6 +1230,7 @@ export class Omega extends Vehicle {
 
   override teleport(position: THREE.Vector3, heading = 0): void {
     super.teleport(position, heading)
+    this.contactNormals.resetAll()
     this.handbrake = false
     this.creep = false
     this.followPast = 0
@@ -1217,6 +1252,8 @@ export class Omega extends Vehicle {
     detachOverlays(this.object)
     this.detachShowroom?.()
     for (const spare of this.spares) spare.dispose()
+    this.rays.dispose()
+    this.shapes.dispose()
     this.gear.dispose()
     this.linkage?.dispose()
     this.craft.dispose()

@@ -36,7 +36,7 @@ import { WheelRenderSupport } from './skins/wheelRenderSupport'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
 import { DEG, UnityBody, lerp, signedAngle, unityEulerAngles } from './unityBody'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from './Vehicle'
-import { RayCaster } from './rayCast'
+import { RayCaster, ShapeCaster } from './rayCast'
 import { zorbMorph } from './zorb'
 import {
   AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, airborneGyro, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, resetAirGyroState, stepAirGyroState,
@@ -44,8 +44,8 @@ import {
 } from './chassis/BrushDrivetrain'
 import { finStability, type FinOut, type FinState, type FinTune } from './chassis/ChassisStability'
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
-import { castWheelGround } from './chassis/WheelContact'
-import { progressiveSuspensionLoad, type BajaShockOptions } from './chassis/WheelSuspension'
+import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
+import { progressiveSuspensionLoad, tyreProbe, type BajaShockOptions } from './chassis/WheelSuspension'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
 
@@ -77,6 +77,11 @@ const TYRE_VISUAL_RADIUS = 0.52
 const TYRE_HALF_WIDTH = 0.245
 const TYRE_WIDTH_RATE = 0.5
 const TYRE_GAP = 0.15
+/** Steered multi-ray fallback probes for wheeled Buggy (5-ray player fallback, 3-ray fast bot probe, #691). */
+const BUGGY_PROBE = tyreProbe(1, 2 * TYRE_HALF_WIDTH, 5)
+const BUGGY_BOT_PROBE = tyreProbe(1, 2 * TYRE_HALF_WIDTH, 3)
+const BUGGY_VOL_HIT = createWheelVolumeHit()
+const BUGGY_VOL_Q = {} as WheelVolumeQuery
 /**
  * Share of the extra radius by which the centre of mass sits lower than the body's lift. Big
  * tyres and the hubs and axles that carry them are heavy and low, so the buggy's weight does
@@ -925,8 +930,12 @@ export class MiraBuggy extends Vehicle {
   private readonly worldOrigins: THREE.Vector3[]
 
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
-  /** The wheel rays, without per-ray garbage. Slots 0 to 2: a track pod compares three hits; 3 the climb probe. */
-  private readonly rays = new RayCaster(4)
+  /** The wheel rays, without per-ray garbage. Slots 0 to 4: steered fallback / track pods; 3/7 climb & roof probes. */
+  private readonly rays = new RayCaster(8)
+  /** Zero-garbage swept RoundCylinder wheel contact caster (#691). */
+  private readonly shapes = new ShapeCaster()
+  /** Per-wheel contact normal smoother to filter heightfield/mushroom-wedge micro-seam spikes (#691). */
+  private readonly contactNormals = new ContactNormalSmoother(8)
   /** A hit stays valid until the next cast into the same `slot`. */
   private raycast(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number, slot = 0): RAPIER.RayColliderIntersection | null {
     if (this.chassis === BUGGY_CHASSIS) return castWheelGround(this.rays, this.game.world, origin, dir, maxDist, this.body, slot)
@@ -1011,6 +1020,7 @@ export class MiraBuggy extends Vehicle {
     this.updateInput(dt, speedSq, horizSpeedSq)
     if (this.zorbed) {
       this.isInverted = false
+      this.contactNormals.resetAll()
       this.brakes = false
       this.handbrake = false
       this.serviceBrake = false
@@ -1365,14 +1375,21 @@ export class MiraBuggy extends Vehicle {
       : 0
     const serviceBrakeMoving = this.serviceBrake && horizSpeedSq > HOLD_SPEED * HOLD_SPEED
     const podReach = (this.chassis.dualRayReach ?? 0) * this.tyreSize
+    const widthScale = (1 + (this.tyreSize - 1) * TYRE_WIDTH_RATE) * (this.chassis.wheelRadius / WHEEL_RADIUS)
+    const wheelHalfWidth = TYRE_HALF_WIDTH * widthScale
+    const buggyGroups = this.chassis === BUGGY_CHASSIS ? undefined : RAY_GROUPS
     for (let i = 0; i < this.wheelCount; i++) {
       const worldOrigin = ub.transformPointLocal(this.origins[i], this.worldOrigins[i])
-      let hit = this.raycast(worldOrigin, this.down, rayLength)
-      let hitOx = worldOrigin.x, hitOy = worldOrigin.y, hitOz = worldOrigin.z
+      const eff = this.wheelEffects[i]
+      let toi = -1
+      let hitNormalX = 0, hitNormalY = 1, hitNormalZ = 0
+      let hitCollider: RAPIER.Collider | null = null
       if (podReach > 0) {
         // Dual-ray track pod ground sampling: cast fore & aft under the triangular pod and take the
         // higher ground so tracks bridge ruts/bumps smoothly like Omega Tracks. Track the winning
         // ray's origin so `hitPoint` (`wheelEffects[i].point`) lies on the true ground plane (#639).
+        let hit = this.raycast(worldOrigin, this.down, rayLength)
+        let hitOx = worldOrigin.x, hitOy = worldOrigin.y, hitOz = worldOrigin.z
         const fx = -ub.r02 * podReach, fy = -ub.r12 * podReach, fz = -ub.r22 * podReach
         const foreOrigin = this.v1.set(worldOrigin.x + fx, worldOrigin.y + fy, worldOrigin.z + fz)
         const foreHit = this.raycast(foreOrigin, this.down, rayLength, 1)
@@ -1386,9 +1403,56 @@ export class MiraBuggy extends Vehicle {
           hit = aftHit
           hitOx = aftOrigin.x; hitOy = aftOrigin.y; hitOz = aftOrigin.z
         }
+        if (hit) {
+          toi = hit.timeOfImpact
+          this.hitPoint.set(hitOx + this.down.x * toi, hitOy + this.down.y * toi, hitOz + this.down.z * toi)
+          hitNormalX = hit.normal.x; hitNormalY = hit.normal.y; hitNormalZ = hit.normal.z
+          hitCollider = hit.collider
+        }
+      } else {
+        // Swept RoundCylinder wheel-volume contact centered at the true visual hub (steered multi-ray
+        // fallback for bots, wall scrapes, or ray-only worlds, #691). Preserves `worldOrigin` as the
+        // suspension spring lever arm so flat-ground roll stiffness stays identical.
+        const wheel = this.wheels[i]
+        const lx = wheel.side * this.hubX, ly = this.chassis.wheel.y, lz = -this.hubZ * wheel.axle
+        const yaw = this.steer[i], cy = Math.cos(yaw), sy = Math.sin(yaw)
+        BUGGY_VOL_Q.world = this.game.world
+        BUGGY_VOL_Q.body = this.body
+        BUGGY_VOL_Q.rays = this.rays
+        BUGGY_VOL_Q.shapes = this.shapes
+        BUGGY_VOL_Q.bx = pos.x + ub.r00 * lx + ub.r01 * ly + ub.r02 * lz
+        BUGGY_VOL_Q.by = pos.y + ub.r10 * lx + ub.r11 * ly + ub.r12 * lz
+        BUGGY_VOL_Q.bz = pos.z + ub.r20 * lx + ub.r21 * ly + ub.r22 * lz
+        BUGGY_VOL_Q.qx = ub.q.x; BUGGY_VOL_Q.qy = ub.q.y; BUGGY_VOL_Q.qz = ub.q.z; BUGGY_VOL_Q.qw = ub.q.w
+        BUGGY_VOL_Q.downX = this.down.x; BUGGY_VOL_Q.downY = this.down.y; BUGGY_VOL_Q.downZ = this.down.z
+        BUGGY_VOL_Q.wsx = ub.r00 * cy - ub.r02 * sy; BUGGY_VOL_Q.wsy = ub.r10 * cy - ub.r12 * sy; BUGGY_VOL_Q.wsz = ub.r20 * cy - ub.r22 * sy
+        BUGGY_VOL_Q.wfx = -(ub.r02 * cy + ub.r00 * sy); BUGGY_VOL_Q.wfy = -(ub.r12 * cy + ub.r10 * sy); BUGGY_VOL_Q.wfz = -(ub.r22 * cy + ub.r20 * sy)
+        BUGGY_VOL_Q.yaw = yaw
+        BUGGY_VOL_Q.radius = this.wheelRadius
+        BUGGY_VOL_Q.halfWidth = wheelHalfWidth
+        BUGGY_VOL_Q.reach = this.suspensionRange
+        BUGGY_VOL_Q.probe = this.botDriven ? BUGGY_BOT_PROBE : BUGGY_PROBE
+        BUGGY_VOL_Q.widthScale = widthScale
+        BUGGY_VOL_Q.filterGroups = buggyGroups
+        BUGGY_VOL_Q.groundMin = 0.2
+        BUGGY_VOL_Q.botDriven = this.botDriven
+        BUGGY_VOL_Q.smoother = this.contactNormals
+        BUGGY_VOL_Q.wheelIndex = i
+        BUGGY_VOL_Q.dt = dt
+        if (castWheelVolume(BUGGY_VOL_Q, BUGGY_VOL_HIT)) {
+          toi = BUGGY_VOL_HIT.drop + this.wheelRadius
+          // Keep tyre force application aligned with `worldOrigin` (VB 73 RAY_OUTSET) so cornering
+          // roll/yaw lever arms match flat-ground tuning, while `eff.point` uses the true tread contact.
+          this.hitPoint.set(
+            worldOrigin.x + this.down.x * toi,
+            worldOrigin.y + this.down.y * toi,
+            worldOrigin.z + this.down.z * toi,
+          )
+          hitNormalX = BUGGY_VOL_HIT.nx; hitNormalY = BUGGY_VOL_HIT.ny; hitNormalZ = BUGGY_VOL_HIT.nz
+          hitCollider = BUGGY_VOL_HIT.collider
+        }
       }
-      const eff = this.wheelEffects[i]
-      if (!hit) {
+      if (toi < 0 || !hitCollider) {
         this.hitDistance[i] = -1
         eff.grounded = false
         eff.slip = 0
@@ -1404,27 +1468,34 @@ export class MiraBuggy extends Vehicle {
       if (wasAirborne && grounded === 1 && nextGen && vl.z > 2 && this.motorSpeed < 0) {
         this.motorSpeed = this.motorStep = vl.z
       }
-      const toi = hit.timeOfImpact
+      const prevToi = this.hitDistance[i]
       this.hitDistance[i] = toi
       this.hitCompress[i] = 1 - (toi - this.tyreExtra) * invSpringLength
       this.totalSuspensionCompression += this.hitCompress[i]
-      this.hitPoint.set(
-        hitOx + this.down.x * toi,
-        hitOy + this.down.y * toi,
-        hitOz + this.down.z * toi,
-      )
 
       const pv = this.mountVelocity(i, ub.velocityAtPoint(worldOrigin, this.v3))
       const hitVel = this.hitVelocity[i]
+      // Asymmetric rebound valving (`reboundVal > 1`) only belongs to an extending shock. At high
+      // speed with nose-down pitch, forward velocity leaks `+speed * sin(pitch)` into `hitVel.y`;
+      // zero that false positive velocity while travelling mostly forward (`|hitVel.x| < |hitVel.z|`)
+      // and actively plunging into the bump stop (`toi < prevToi && pv.y < -0.5`) so rebound +
+      // bump-rebound damping never cancels the bump stop right before skid contact (#691).
+      const bumpStart = this.chassis.wheelRadius + (BUMP_START - WHEEL_RADIUS)
+      if (
+        nextGen && reboundVal > 1 && ub.r11 > 0.7 && prevToi >= 0 && toi < prevToi &&
+        pv.y < -0.5 && hitVel.y > 0 && Math.abs(hitVel.x) < Math.abs(hitVel.z) && toi - this.tyreExtra < bumpStart
+      ) {
+        hitVel.y = 0
+      }
       eff.grounded = true
       eff.point.copy(this.hitPoint)
-      eff.normal.set(hit.normal.x, hit.normal.y, hit.normal.z)
+      eff.normal.set(hitNormalX, hitNormalY, hitNormalZ)
       eff.slip = Math.abs(hitVel.x)
 
       // VB 299-306, riding on rigid bodies. Only dynamic bodies in the terrain group can be hit
       // (wheel rays ignore vehicles), and the sign is the corrected one from the classic port:
       // inherit one wheel's share (a quarter on four wheels) of the other body's motion per wheel, in world space.
-      const other = hit.collider.parent()
+      const other = hitCollider.parent()
       if (other && other.isDynamic()) {
         const ov = other.velocityAtPoint(this.hitPoint)
         this.v2.set((ov.x - pv.x) * share, (ov.y - pv.y) * share, (ov.z - pv.z) * share)
@@ -2274,6 +2345,7 @@ export class MiraBuggy extends Vehicle {
     this.updateTyres(0, false, true)
     const floor = this.tyreExtra === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
     super.teleport(this.v4.copy(position).setY(Math.max(position.y, floor)), heading)
+    this.contactNormals.resetAll()
     this.isInverted = false
     this.handbrake = false
     this.serviceBrake = false
@@ -2560,6 +2632,8 @@ export class MiraBuggy extends Vehicle {
   override dispose(): void {
     this.disposed = true
     clearTimeout(this.skinRetry)
+    this.rays.dispose()
+    this.shapes.dispose()
     this.skin?.dispose()
     super.dispose()
   }
