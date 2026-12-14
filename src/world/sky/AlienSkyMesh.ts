@@ -28,8 +28,8 @@ import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
 import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
 import {
-  Fn, If, abs, acos, add, asin, atan, cameraPosition, clamp, context, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
-  modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, vec2, vec3, vec4, wgslFn,
+  Fn, If, Loop, abs, acos, add, asin, atan, cameraPosition, clamp, context, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
+  modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, uniformArray, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
@@ -861,13 +861,28 @@ export class AlienSkyMesh extends Mesh {
   readonly moonDirection = uniform(new Vector3(0, 1, 0))
   readonly moonStrength = uniform(1)
   readonly skyPlanetAtlas = new SkyPlanetAtlas()
-  readonly bodies = Array.from({ length: MAX_CELESTIAL_BODIES }, () => ({
-    disk: uniform(new Vector4(0, 1, 0, 0)),
-    color: uniform(new Vector4(0, 0, 0, 0)),
-    light: uniform(new Vector3()),
-    phase: uniform(0),
+  private readonly bodyDiskVecs = Array.from({ length: MAX_CELESTIAL_BODIES }, () => new Vector4(0, 1, 0, 0))
+  private readonly bodyColorVecs = Array.from({ length: MAX_CELESTIAL_BODIES }, () => new Vector4(0, 0, 0, 0))
+  private readonly bodyLightPhaseVecs = Array.from({ length: MAX_CELESTIAL_BODIES }, () => new Vector4(0, 0, 0, 0))
+  private readonly bodyMetaVecs = Array.from({ length: MAX_CELESTIAL_BODIES }, () => new Vector4(0, -1, 0, 0))
+  private readonly bodyDiskArr: N = (uniformArray(this.bodyDiskVecs, 'vec4') as N).setGroup(renderGroup)
+  private readonly bodyColorArr: N = (uniformArray(this.bodyColorVecs, 'vec4') as N).setGroup(renderGroup)
+  private readonly bodyMetaArr: N = (uniformArray(this.bodyMetaVecs, 'vec4') as N).setGroup(renderGroup)
+  private readonly bodyLightPhaseArr: N = (uniformArray(this.bodyLightPhaseVecs, 'vec4') as N).setGroup(renderGroup).onRenderUpdate(() => {
+    for (let i = 0; i < MAX_CELESTIAL_BODIES; i++) {
+      const b = this.bodies[i]
+      const l = b.light.value
+      this.bodyLightPhaseVecs[i].set(l.x, l.y, l.z, b.phase.value)
+    }
+    return this.bodyLightPhaseVecs
+  })
+  readonly bodies = Array.from({ length: MAX_CELESTIAL_BODIES }, (_, i) => ({
+    disk: { value: this.bodyDiskVecs[i] },
+    color: { value: this.bodyColorVecs[i] },
+    light: { value: new Vector3() },
+    phase: { value: 0 },
     /** (spinRad, atlasSlotIndex or -1, analyticStyle, nightLavaGlow) (#545). */
-    meta: uniform(new Vector4(0, -1, 0, 0)),
+    meta: { value: this.bodyMetaVecs[i] },
   }))
   /** Update packed procedural sky planet atlas slots for visible bodies on High+ quality (#545). */
   syncCelestialMeta(slotIndex: number, id: string | undefined, spin: number, budget: { remaining: number }): void {
@@ -1078,6 +1093,7 @@ export class AlienSkyMesh extends Mesh {
 
   constructor() {
     const material = new NodeMaterial()
+    material.name = 'sky-dome'
     // The dome emits sky radiance. Surface AO would sample the beauty pass's
     // screen texture even though the unlit output never reads ambient occlusion.
     material.contextNode = context({ getAO: () => null })
@@ -1738,13 +1754,18 @@ export class AlienSkyMesh extends Mesh {
         const bodyFlags: N = (vec4 as N)(select(skyNeed, float(1), float(0)), open, bodyHorizon, bodyAureole).toVar()
         const planetAtlas = includeTexturedPlanets ? this.skyPlanetAtlas.texture : null
         const zeroTexSample = vec4(0, 0, 0, 0)
-        for (const slot of this.bodies) {
-          const disk = slot.disk as N
-          const meta = slot.meta as N
+        // Single uniform-trip TSL loop over 4 vec4 uniformArrays instead of unrolling 8 inline
+        // copies into WGSL/GLSL (~14 KB FS saved). Uniform index + uniform disk.w guard keep
+        // callCelestialBodyDisc's dpdx/dpdy in strictly uniform control flow (#151).
+        Loop(MAX_CELESTIAL_BODIES, ({ i }: { i: Node<'int'> }) => {
+          const disk: N = this.bodyDiskArr.element(i).toVar()
           // Uniform guard skips unused moon slots on every sky pixel.
           If(disk.w.greaterThan(0), () => {
+            const meta: N = this.bodyMetaArr.element(i).toVar()
+            const lp: N = this.bodyLightPhaseArr.element(i).toVar()
+            const col: N = this.bodyColorArr.element(i).toVar()
             If(bodyAureole.greaterThan(0).and(disk.y.add(bodyHorizon).greaterThan(0)), () => {
-              texColor.addAssign(lunarAureoleNode(direction, disk.xyz, disk.w, slot.phase, bodyAureole).mul(Fex))
+              texColor.addAssign(lunarAureoleNode(direction, disk.xyz, disk.w, lp.w, bodyAureole).mul(Fex))
             })
             if (includeTexturedPlanets) {
               const texSample = vec4(0, 0, 0, 0).toVar()
@@ -1758,12 +1779,12 @@ export class AlienSkyMesh extends Mesh {
                   texSample.assign(texture(planetAtlas!, atlasUv).level(float(0)))
                 })
               })
-              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, slot.color as N, slot.light as N, slot.phase, Fex, bodyBg, bodyFlags, bodyVis, meta, texSample))
+              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, col, lp.xyz, lp.w, Fex, bodyBg, bodyFlags, bodyVis, meta, texSample))
             } else {
-              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, slot.color as N, slot.light as N, slot.phase, Fex, bodyBg, bodyFlags, bodyVis, meta, zeroTexSample))
+              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, col, lp.xyz, lp.w, Fex, bodyBg, bodyFlags, bodyVis, meta, zeroTexSample))
             }
           })
-        }
+        })
       })
 
       // Collapse aurora, comet, meteors, clouds, and horizon haze behind one outer skyNeed guard
