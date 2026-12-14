@@ -13,7 +13,7 @@
  * the camera has moved an eighth of a tile.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, cameraViewMatrix, dot, float, fract, inverseSqrt, mix, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3 } from '../../core/shaderF16'
 import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { worldGravity } from '../../../shared/params'
@@ -289,8 +289,8 @@ export class GeyserPlume {
             if (smoke) {
               const zBulge = float(1.0).sub(r2).max(0.08).sqrt().toVar()
               const nView = vec3(q.x, q.y, zBulge).mul(inverseSqrt(r2.add(zBulge.mul(zBulge)))).toVar()
-              const sunView = cameraViewMatrix.mul(vec4(geyserLight!.sunDir, 0)).xyz
-              const upView = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
+              const sunView = geyserLight!.sunViewDir
+              const upView = geyserLight!.upViewDir
               const sunWrap = smoothstep(-0.35, 0.85, dot(nView, sunView).clamp(-1, 1))
               const crown = dot(nView, upView).mul(0.5).add(0.5).clamp(0, 1)
               const skyTint = mix(vec3(0.68, 0.65, 0.70), vec3(1.18, 1.15, 1.18), crown)

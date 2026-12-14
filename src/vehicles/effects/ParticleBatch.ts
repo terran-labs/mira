@@ -7,6 +7,7 @@ import {cutCockpit,outsideCockpit} from '../../world/water/vehicleCutout'
 import {HeightEnvelope} from '../../world/water/heightEnvelope'
 import { markRange } from '../../fx/updateRanges'
 import { createSoftDepthTexture, dustScaleNode, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
+import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { vertexStageOnly } from './vertexStage'
 
 const batches = new WeakMap<T.Object3D, ParticleBatch>()
@@ -217,7 +218,7 @@ function buildPooledParticleMaterial(
   const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying('vPartMeta')
   // Carry computed world billboard size into fragment for depth-aware soft fading without forwarding fxSettings.
   const vPartSize = visibleSize.toVarying('vPartSize')
-  const depthTex = createSoftDepthTexture()
+  const depthTex = midPassCopyAllowed() ? createSoftDepthTexture() : undefined
   const dustLight = isDust ? particleLightingNodes() : null
   const flightLen = flight ? Fn(() => {
     const len = float(0).toVar()
@@ -262,8 +263,8 @@ function buildPooledParticleMaterial(
         // 3D spherical-bulge directional sun-wrap + top-down hemisphere + Mie backlit forward scatter (#684).
         const zBulge = float(1.0).sub(pLenSq).max(0.08).sqrt().toVar()
         const nView = vec3(p.x, p.y, zBulge).mul(inverseSqrt(pLenSq.add(zBulge.mul(zBulge)))).toVar()
-        const sunView = cameraViewMatrix.mul(vec4(dustLight!.sunDir, 0)).xyz.toVar()
-        const upView = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz.toVar()
+        const sunView = dustLight!.sunViewDir
+        const upView = dustLight!.upViewDir
         const wrapDiff = smoothstep(-0.35, 0.85, dot(nView, sunView).clamp(-1, 1))
         const hemi = dot(nView, upView).mul(0.5).add(0.5).clamp(0, 1)
         const viewDir = positionView.xyz.mul(inverseSqrt(max(dot(positionView.xyz, positionView.xyz), float(1e-6))))
@@ -352,7 +353,7 @@ export class ParticleBatch {
       motionB: new T.Vector2(streak, aspect),
     }
     const hasStreak = streak > 0
-    const baseKey = `${spriteId(sprite)}|${additive ? 1 : 0}|${hasStreak ? 1 : 0}|${fire ? 1 : 0}`
+    const baseKey = `${spriteId(sprite)}|${additive ? 1 : 0}|${hasStreak ? 1 : 0}|${fire ? 1 : 0}|${midPassCopyAllowed() ? 1 : 0}`
     // One pooled material per (batch shape, noise octave count), so identical batches (e.g.
     // EffectWorld.dust + ImpactFx.debris, green + red plasma, embers + crustSparks) build one
     // shader and pipeline while each octave level keeps its own compiled pipeline across transitions.

@@ -45,6 +45,10 @@ export interface CopyDevice { webkit: boolean; touch: boolean }
  *   vendor. A touchscreen laptop keeps a fine primary pointer and counts as desktop.
  */
 let device: CopyDevice | undefined
+/** Test helper: override or reset cached device detection (`undefined` re-probes `window`). */
+export function setCopyDeviceForTest(override?: CopyDevice): void {
+  device = override
+}
 export function copyDevice(): CopyDevice {
   if (device) return device
   const w = typeof window === 'undefined' ? undefined : window
