@@ -17,10 +17,11 @@ import {uploadChanged} from '../../fx/updateRanges'
 import {hazeNow} from '../../world/weather/fog'
 import {activeFogBanks} from '../../world/weather/fogBanks'
 /**
- * Exposure-calibrated dusk/night headlight beam boost (#549 Option B, calibrated for #659):
+ * Exposure-calibrated dusk/night headlight beam boost (#549 Option B, calibrated for #659 & #696):
  * at production default (twilightReadability = 0) returns 1.0 unchanged. When active, lifts
- * desert dusk beams (exposure <= 2.0) by 1.45x so they read against twilight dunes, then tapers
- * smoothly down to 1.15x at deep #659 starlight night exposure (>= 5.0) to prevent clipping.
+ * dusk beams (exposure 1.2..2.0) by 1.45x, compensates smoothly when a bright twilight horizon
+ * pulls exposure below 1.2 (up to 3.5x at pre-dawn exposure ~0.4), and tapers down to 1.15x at
+ * deep #659 starlight night exposure (>= 5.0) to prevent clipping.
  */
 export function twilightBeamBoost(twilightReadability: number, exposure: number): number {
   const t = twilightReadability > 0 ? Math.min(1, twilightReadability) : 0
@@ -28,7 +29,9 @@ export function twilightBeamBoost(twilightReadability: number, exposure: number)
   const exp = Number.isFinite(exposure) ? exposure : 1
   const u = Math.min(1, Math.max(0, (exp - 2.0) / 3.0))
   const s = u * u * (3 - 2 * u)
-  const target = 1.45 - 0.30 * s
+  const target = exp < 1.2
+    ? Math.min(3.5, 1.45 * Math.pow(1.2 / Math.max(0.35, exp), 0.72))
+    : 1.45 - 0.30 * s
   return 1 + (target - 1) * t
 }
 

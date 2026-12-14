@@ -42,10 +42,10 @@ const DEFAULT_NIGHT_SKY_FILL = 0.38
 /** Smooth knee width (in exposed ground units) when the twilight fill engages. */
 const TWILIGHT_KNEE = 0.035
 
-/** Mild albedo compensation for dark-glass worlds like Obsidian; exact 1 on standard worlds. */
+/** Albedo compensation for dark volcanic-glass worlds like Obsidian (#659, #696); exact 1 on standard worlds. */
 export function starlightAlbedoScale(nightSkyFill: number): number {
   const extra = Math.max(0, Math.min(4, nightSkyFill / DEFAULT_NIGHT_SKY_FILL - 1))
-  return 1 + 0.30 * extra
+  return 1 + 0.55 * extra
 }
 
 /**
