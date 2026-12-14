@@ -1785,6 +1785,40 @@ const FLORA_SPECIES = {
   },
 } as const satisfies Record<string, FloraSpeciesParams>
 
+/**
+ * Deterministic per-patch Fisher-Yates shuffle (#600).
+ *
+ * `buildSeabedLifeLayout` emits seabed props in row-major north-to-south (`cz`, then `cx`) order.
+ * Because `SeabedLife.update` applies `water.seabedLife` density (< 1 on Medium/High/Phone) by
+ * taking the first `round(fullCount * density)` instances per 8x8 patch, an unshuffled bucket
+ * wipes the southern `(1 - density)` strip of every 256 m patch completely bare and creates a
+ * straight-line wall at the next patch's northern border. Shuffling each bucket once with a
+ * deterministic seed thins every grove uniformly while preserving 1:1 collider/shaft/draw parity.
+ */
+function bucketizePatch<T extends { x: number; z: number }>(
+  items: readonly T[],
+  patchIdx: (x: number, z: number) => number,
+  seed: number,
+): T[][] {
+  const buckets: T[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    buckets[patchIdx(item.x, item.z)].push(item)
+  }
+  for (let b = 0; b < buckets.length; b++) {
+    const list = buckets[b]
+    let s = (seed ^ Math.imul(b + 1, 0x9e3779b1)) >>> 0
+    for (let i = list.length - 1; i > 0; i--) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+      const j = s % (i + 1)
+      const tmp = list[i]
+      list[i] = list[j]
+      list[j] = tmp
+    }
+  }
+  return buckets
+}
+
 export class SeabedLife implements System {
   sites: ThermalVent[] = []
   private readonly chimneys: Chimneys
@@ -2714,18 +2748,14 @@ export class SeabedLife implements System {
     x: number; y: number; z: number; yaw: number; phase: number; height: number;
     r: number; g: number; b: number; glowR: number; glowG: number; glowB: number
   }>(
-    items: readonly T[],
+    buckets: readonly (readonly T[])[],
     base: IndexedBase,
     species: FloraSpeciesParams,
     name: string,
     xzScaleOf: (item: T) => number,
-    patchIdx: (x: number, z: number) => number,
     padBox: number,
     detailBase?: IndexedBase,
   ): void {
-    if (!items.length) return
-    const buckets: T[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
-    for (const item of items) buckets[patchIdx(item.x, item.z)].push(item)
     const p = new THREE.Vector3()
     for (const list of buckets) {
       if (!list.length) continue
@@ -2867,15 +2897,11 @@ export class SeabedLife implements System {
       const pz = Math.min(PATCHES - 1, Math.max(0, Math.floor((z + half) / cell)))
       return pz * PATCHES + px
     }
-    this.kelpBuckets = Array.from({ length: PATCHES * PATCHES }, () => [])
-    for (let i = 0; i < layout.kelp.length; i++) {
-      const k = layout.kelp[i]
-      this.kelpBuckets[patchIdx(k.x, k.z)].push(k)
-    }
+    const kelpBuckets = bucketizePatch(layout.kelp, patchIdx, subSeed(data.seed, 913))
+    this.kelpBuckets = kelpBuckets
 
     // 1. Cobbles (InstancedMesh)
-    const cobbleBuckets: SeabedCobbleItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
-    for (const c of layout.cobbles) cobbleBuckets[patchIdx(c.x, c.z)].push(c)
+    const cobbleBuckets = bucketizePatch(layout.cobbles, patchIdx, subSeed(data.seed, 911))
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const up = new THREE.Vector3(0, 1, 0)
@@ -2910,8 +2936,7 @@ export class SeabedLife implements System {
     }
 
     // 2. Seagrass meadows (InstancedBufferGeometry sharing the unified flora interleaved layout)
-    const grassBuckets: SeabedGrassItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
-    for (const g of layout.grass) grassBuckets[patchIdx(g.x, g.z)].push(g)
+    const grassBuckets = bucketizePatch(layout.grass, patchIdx, subSeed(data.seed, 912))
     const { buffer: grassBuf, index: grassIdx } = this.floraBuffer(this.grassBase!)
     for (const list of grassBuckets) {
       if (!list.length) continue
@@ -2972,10 +2997,9 @@ export class SeabedLife implements System {
     }
 
     // 3. Alien kelp forests, exotic seaweeds, and lantern plumes (InstancedBufferGeometry per patch)
-    // Draw density selects a prefix of each instance patch. Use the same order
-    // for collision so reducing underwater detail never leaves invisible stems.
-    const kelpBuckets: SeabedKelpItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
-    for (const plant of layout.kelp) kelpBuckets[patchIdx(plant.x, plant.z)].push(plant)
+    // Draw density selects a prefix of each deterministically shuffled patch bucket (#600).
+    // Reuse the exact same bucket order for collision and shaft contact so reducing underwater
+    // detail thins every grove uniformly and never leaves invisible stems.
     for (const bucket of kelpBuckets) {
       bucket.forEach((plant, index) => this.visibleFrom.set(plant, (index + 0.5) / bucket.length))
     }
@@ -2984,14 +3008,14 @@ export class SeabedLife implements System {
     for (const bucket of kelpBuckets) for (const plant of bucket) shafts.add({ x: plant.x, y: plant.y, z: plant.z, height: plant.height, scale: plant.girth, kind: 'kelp', from: this.visibleFrom.get(plant)! })
     // Seagrass is felt as a meadow: a soft drag on a hull down in it (issue 465).
     for (const tuft of layout.grass) shafts.addMeadow(tuft.x, tuft.y, tuft.z, 0.9 * tuft.scale)
-    for (const [list, kind] of [[layout.seaweed, 'seaweed'], [layout.lanterns, 'lantern']] as const) {
-      const buckets: (typeof list)[] = Array.from({ length: PATCHES * PATCHES }, () => [])
-      for (const plant of list) buckets[patchIdx(plant.x, plant.z)].push(plant)
+    const seaweedBuckets = bucketizePatch(layout.seaweed, patchIdx, subSeed(data.seed, 914))
+    const lanternBuckets = bucketizePatch(layout.lanterns, patchIdx, subSeed(data.seed, 915))
+    for (const [buckets, kind] of [[seaweedBuckets, 'seaweed'], [lanternBuckets, 'lantern']] as const) {
       for (const bucket of buckets) bucket.forEach((plant, index) => shafts.add({ x: plant.x, y: plant.y, z: plant.z, height: plant.height, scale: plant.scaleXZ, kind, from: (index + 0.5) / bucket.length }))
     }
-    this.buildFloraPatches(layout.kelp, this.kelpBase!, FLORA_SPECIES.kelp, 'seabed-kelp', item => item.girth, patchIdx, 14, this.kelpDetailBase!)
-    this.buildFloraPatches(layout.seaweed, this.seaweedBase!, FLORA_SPECIES.seaweed, 'seabed-seaweed', item => item.scaleXZ, patchIdx, 10)
-    this.buildFloraPatches(layout.lanterns, this.lanternBase!, FLORA_SPECIES.lantern, 'seabed-lanterns', item => item.scaleXZ, patchIdx, 9)
+    this.buildFloraPatches(kelpBuckets, this.kelpBase!, FLORA_SPECIES.kelp, 'seabed-kelp', item => item.girth, 14, this.kelpDetailBase!)
+    this.buildFloraPatches(seaweedBuckets, this.seaweedBase!, FLORA_SPECIES.seaweed, 'seabed-seaweed', item => item.scaleXZ, 10)
+    this.buildFloraPatches(lanternBuckets, this.lanternBase!, FLORA_SPECIES.lantern, 'seabed-lanterns', item => item.scaleXZ, 9)
 
     // 4. Fish shoals (InstancedBufferGeometry per patch)
     const fishBuckets: SeabedFishItem[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
