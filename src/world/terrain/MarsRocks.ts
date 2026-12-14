@@ -18,6 +18,7 @@ import {
 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import RAPIER from '@dimforge/rapier3d-compat'
+import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { nearestImage } from '../../../shared/wrap'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
@@ -341,7 +342,7 @@ export class MarsRocks implements System {
   }
 
   setDrawDistance(distance: number): void {
-    const far = Math.min(ROCK_FAR, Math.max(ROCK_NEAR + 20, distance))
+    const far = Math.min(effectiveSubsystemCeiling(ROCK_FAR), Math.max(ROCK_NEAR + 20, distance))
     this.drawDistSq = far * far
     this.lastCamX = NaN
   }

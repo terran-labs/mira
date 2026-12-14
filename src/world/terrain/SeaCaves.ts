@@ -20,6 +20,7 @@ import {
   Fn, abs, attribute, float, max, min, mix, normalView, normalWorld, positionLocal, positionViewDirection,
   positionWorld, renderGroup, sin, smoothstep, time, uniform, vec3,
 } from 'three/tsl'
+import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { resolvedQualityProfile } from '../../core/quality'
@@ -1333,7 +1334,7 @@ export class SeaCaves implements System {
   }
 
   setDrawDistance(metres: number): void {
-    this.drawDistance = Math.min(900, Math.max(160, metres))
+    this.drawDistance = Math.min(effectiveSubsystemCeiling(900), Math.max(160, metres))
   }
 
   /** Read-only list of placed sea-cave sites (for minimap landmarks, diagnostics, and tests). */

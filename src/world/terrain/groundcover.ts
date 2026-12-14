@@ -27,6 +27,7 @@
  * as shipped: the same shader takes either path by a uniform, so the switch builds nothing.
  */
 import { RUT_HALF_TRACK } from './ruts'
+import { captureGroundCoverReach, effectiveGroundCoverGridN } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { resolvedQualityProfile } from '../../core/quality'
 import { nearCavern } from './caves/cavernLayout'
@@ -915,6 +916,8 @@ class Layer {
   private readonly usesFlow: boolean
   private readonly maxRoll22: number
   private readonly maxHeight: number
+  /** Full-grid cover cache allocated only when capture ground-cover expands `spec.n > SHADE_N`. */
+  private readonly fullCover: Uint8Array | null
   /** The main grass (it shades the ground), night life, or the flowers and other small plants. */
   readonly kind: 'grass' | 'motes' | 'plants'
   private emptyBound = false
@@ -931,6 +934,7 @@ class Layer {
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const count = spec.n * spec.n
+    this.fullCover = cover && spec.n !== SHADE_N ? new Uint8Array(count) : null
     this.slotOrigin = new Float32Array(count * 3)
     this.slotParam = new Float32Array(count * 4)
     this.slotTint = new Float32Array(count * 3)
@@ -1073,6 +1077,7 @@ class Layer {
             for (let col = 0; col < n; col++) this.enqueue(row + col, count)
           }
         }
+        if (this.fullCover) this.syncInnerCover(lowX, lowZ, prevLowX, prevLowZ)
       }
     }
     let sinceClock = 0
@@ -1291,7 +1296,7 @@ class Layer {
     const subCells = gx1 >= gx0 && gz1 >= gz0 ? (gx1 - gx0 + 1) * (gz1 - gz0 + 1) : 0
     if (this.filled && subCells > 0 && subCells < this.activeCount) {
       const activePos = this.activePos
-      const sameGrid = this.cover === cover
+      const sameGrid = this.cover === cover && n === SHADE_N
       for (let gz = gz0; gz <= gz1; gz++) {
         let j = gz % n
         if (j < 0) j += n
@@ -1589,14 +1594,76 @@ class Layer {
     return t * t
   }
 
+  /**
+   * Copy newly-entered cells of the inner `SHADE_N x SHADE_N` terrain-shade window from
+   * `fullCover` into `cover` when an expanded capture treadmill scrolls.
+   */
+  private syncInnerCover(lowX: number, lowZ: number, prevLowX: number, prevLowZ: number): void {
+    const full = this.fullCover
+    const cover = this.cover
+    if (!full || !cover) return
+    const n = this.spec.n
+    const offset = (n - SHADE_N) >> 1
+    const ix0 = lowX + offset, ix1 = ix0 + SHADE_N
+    const iz0 = lowZ + offset, iz1 = iz0 + SHADE_N
+    const prevIx0 = prevLowX + offset, prevIz0 = prevLowZ + offset
+    const dx = lowX - prevLowX, dz = lowZ - prevLowZ
+    const tiles = this.coverDirtyTiles
+    const copyCell = (gx: number, gz: number) => {
+      let sx = gx % n; if (sx < 0) sx += n
+      let sz = gz % n; if (sz < 0) sz += n
+      const val = full[sz * n + sx]
+      let cx = gx % SHADE_N; if (cx < 0) cx += SHADE_N
+      let cz = gz % SHADE_N; if (cz < 0) cz += SHADE_N
+      const idx = cz * SHADE_N + cx
+      if (cover[idx] === val) return
+      cover[idx] = val
+      if (tiles) tiles[(cz >> 4) * COVER_TILES + (cx >> 4)] = 1
+    }
+    if (Math.abs(dx) >= SHADE_N || Math.abs(dz) >= SHADE_N) {
+      for (let gz = iz0; gz < iz1; gz++) {
+        for (let gx = ix0; gx < ix1; gx++) copyCell(gx, gz)
+      }
+      return
+    }
+    if (dx !== 0) {
+      const sx0 = dx > 0 ? prevIx0 + SHADE_N : ix0
+      const sx1 = dx > 0 ? ix1 : prevIx0
+      for (let gz = iz0; gz < iz1; gz++) {
+        for (let gx = sx0; gx < sx1; gx++) copyCell(gx, gz)
+      }
+    }
+    if (dz !== 0) {
+      const sz0 = dz > 0 ? prevIz0 + SHADE_N : iz0
+      const sz1 = dz > 0 ? iz1 : prevIz0
+      for (let gz = sz0; gz < sz1; gz++) {
+        for (let gx = ix0; gx < ix1; gx++) copyCell(gx, gz)
+      }
+    }
+  }
+
   private writeCover(s: number, value: number): void {
     const cover = this.cover
-    if (!cover || cover[s] === value) return
-    cover[s] = value
+    if (!cover) return
+    let idx = s
+    if (this.fullCover) {
+      this.fullCover[s] = value
+      const gx = this.cellX[s]
+      const gz = this.cellZ[s]
+      const offset = (this.spec.n - SHADE_N) >> 1
+      const ix0 = this.lowX + offset
+      const iz0 = this.lowZ + offset
+      if (gx < ix0 || gx >= ix0 + SHADE_N || gz < iz0 || gz >= iz0 + SHADE_N) return
+      let ix = gx % SHADE_N; if (ix < 0) ix += SHADE_N
+      let iz = gz % SHADE_N; if (iz < 0) iz += SHADE_N
+      idx = iz * SHADE_N + ix
+    }
+    if (cover[idx] === value) return
+    cover[idx] = value
     const tiles = this.coverDirtyTiles
     if (tiles) {
-      const y = (s / SHADE_N) | 0
-      const x = s - y * SHADE_N
+      const y = (idx / SHADE_N) | 0
+      const x = idx - y * SHADE_N
       tiles[(y >> 4) * COVER_TILES + (x >> 4)] = 1
     }
   }
@@ -2853,7 +2920,11 @@ export class GroundCover implements System {
     // A level that grows nothing builds no layers and leaves the ground unshaded. Night
     // life the device or the room has turned off is not built either.
     const nightLife = this.budget.nightlife * terrainNightLife.value
-    const specs = this.budget.density > 0 ? flora.layers(this.treeLine).filter((spec) => !spec.motes || nightLife > 0) : []
+    const specs = (this.budget.density > 0 ? flora.layers(this.treeLine).filter((spec) => !spec.motes || nightLife > 0) : []).map((spec) => {
+      if (spec.motes) return spec
+      const expandedN = effectiveGroundCoverGridN(spec.n, spec.spacing, BLOCK)
+      return expandedN === spec.n ? spec : { ...spec, n: expandedN }
+    })
     const tracks = roadsAreTracks(data.settings.look)
     this.plantedMushrooms = this.mushroomFootprints?.()
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
@@ -2870,7 +2941,7 @@ export class GroundCover implements System {
         m = made
       }
       const shading = !!spec.shade
-      if (shading && (spec.n !== SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
+      if (shading && (spec.n < SHADE_N || spec.spacing !== SHADE_SPACING)) throw new Error('the shading layer must use the coverage grid')
       const plantedSpec: LayerSpec = !valley || spec.motes ? spec : {
         ...spec,
         grow(ground, hash, plant) {
@@ -2908,6 +2979,7 @@ export class GroundCover implements System {
     this.plantedGlades = fireflyGlades.value
     this.plantedWildflowers = wildflowers.value
     this.plantedBankMargin = bankMarginNow()
+    this.plantedCaptureReach = captureGroundCoverReach.value
     this.puddlesStale = true
   }
 
@@ -2945,6 +3017,8 @@ export class GroundCover implements System {
   /** The sliders that decide what is planted, as one value to compare. */
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
+  private plantedCaptureReach = 0
+
   private slidersChanged(): boolean {
     return groundCover.value !== this.plantedCover
       || terrainRoadStyle.value !== this.plantedRoad
@@ -2954,6 +3028,7 @@ export class GroundCover implements System {
       || fireflyGlades.value !== this.plantedGlades
       || wildflowers.value !== this.plantedWildflowers
       || bankMarginNow() !== this.plantedBankMargin
+      || captureGroundCoverReach.value !== this.plantedCaptureReach
   }
 
   private lastHeading = NaN
@@ -3021,7 +3096,7 @@ export class GroundCover implements System {
     let shadeChanged = false, plantsChanged = false
     // One deadline for all layers, so the frame's replanting is bounded however many
     // layers scrolled at once.
-    const deadline = performance.now() + this.sliceMs
+    const deadline = performance.now() + (this.plantedCaptureReach > 0 ? Math.max(this.sliceMs, 16) : this.sliceMs)
     const flowers = this.amount * this.budget.flowers * terrainFlowers.value
     const nightLife = this.budget.nightlife * terrainNightLife.value
     const sea = worldLavaAltitude.value

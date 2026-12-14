@@ -43,6 +43,7 @@ import { startFlashCounter } from './ui/flashCounter'
 import { fieldSwitchLine, setFieldSwitchHooks } from './core/fieldSwitches'
 import { diagnosticReport } from './core/diagnosticReport'
 import { refractionState } from './world/water/refraction'
+import { applyCaptureLimits, CAPTURE_4K_PRESET, captureLimitsState, restoreCaptureLimits } from './core/captureLimits'
 import { setCutoutSubject } from './world/water/vehicleCutout'
 import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
@@ -795,7 +796,8 @@ async function main(): Promise<void> {
   // Handles for debugging and automated checks.
   // The game does not run in a background tab: one controller, obeyed by the loop here. Audio
   // and the lobby follow the same controller from their own modules.
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics } })
+  const captureLimits = { apply: applyCaptureLimits, restore: restoreCaptureLimits, state: captureLimitsState, preset4k: CAPTURE_4K_PRESET }
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, captureLimits } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

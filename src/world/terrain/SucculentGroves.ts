@@ -15,6 +15,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, vec3 } from 'three/tsl'
 import { nearestImage } from '../../../shared/wrap'
+import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -617,7 +618,7 @@ export class SucculentGroves implements System {
   }
 
   setDrawDistance(metres: number): void {
-    const far = Math.max(200, Math.min(900, metres))
+    const far = Math.max(200, Math.min(effectiveSubsystemCeiling(900), metres))
     this.drawDistSq = far * far
     this.lastCamX = NaN
   }
