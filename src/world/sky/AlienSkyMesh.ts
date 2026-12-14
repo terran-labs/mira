@@ -47,6 +47,8 @@ import { MARS_WISP, marsWispAlpha, marsWispPatch, MARS_GLOW_CLEAR_INNER, MARS_GL
 import { MARS_WIND } from '../terrain/marsRegolith'
 import { earthshineNode, iceHaloNode, lunarAureoleNode, twilightSkyNode } from './atmoOptics'
 import { iceHaloSky } from './sunOpticsNodes'
+import { SUN_LOOK_PHYSICAL } from './sunOptics'
+import { sunDogForceFloor, sunDogWorldAffinity } from './sunDogOccurrence'
 import { SUN_LOOK_FULL_COS, SUN_LOOK_GONE_COS } from './sunLookReach'
 import { spaceSunU, atmoMarchNode, atmoOn, atmoTransmittanceNode, atmoU, cloudShellNode, type AtmoRayVars } from './atmoNodes'
 import { SkyViewLut } from './SkyViewLut'
@@ -1133,9 +1135,12 @@ export class AlienSkyMesh extends Mesh {
     }
     const uCometHead = new Vector4(0, 1, 0, 0)
     const uCometTail = new Vector4(0, 1, 0, 0)
+    const uMeteorHeadVecs = [new Vector4(0, 1, 0, 0), new Vector4(0, 1, 0, 0)]
+    const uMeteorTanVecs = [new Vector4(0, 1, 0, 0), new Vector4(0, 1, 0, 0)]
+    const uMeteorPackVecs = [new Vector4(0, 1, 0, 0), new Vector4(0, 1, 0, 0)]
     const uMeteors = [
-      { head: new Vector4(0, 1, 0, 0), tan: new Vector4(0, 1, 0, 0), pack: new Vector4(0, 1, 0, 0) },
-      { head: new Vector4(0, 1, 0, 0), tan: new Vector4(0, 1, 0, 0), pack: new Vector4(0, 1, 0, 0) },
+      { head: uMeteorHeadVecs[0], tan: uMeteorTanVecs[0], pack: uMeteorPackVecs[0] },
+      { head: uMeteorHeadVecs[1], tan: uMeteorTanVecs[1], pack: uMeteorPackVecs[1] },
     ]
     let lastKinematicsTime = -1
     const updateKinematics = (now: number) => {
@@ -1265,11 +1270,9 @@ export class AlienSkyMesh extends Mesh {
     }) as N
     const vCometHead = uniform(uCometHead).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return uCometHead }) as N
     const vCometTail = uniform(uCometTail).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return uCometTail }) as N
-    const vMeteors = uMeteors.map((m) => ({
-      head: uniform(m.head).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.head }) as N,
-      tan: uniform(m.tan).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.tan }) as N,
-      pack: uniform(m.pack).setGroup(renderGroup).onRenderUpdate(frame => { updateKinematics(frame.time); return m.pack }) as N,
-    }))
+    const vMeteorHeadArr = (uniformArray(uMeteorHeadVecs, 'vec4') as N).setGroup(renderGroup).onRenderUpdate((frame: { time: number }) => { updateKinematics(frame.time); return uMeteorHeadVecs })
+    const vMeteorTanArr = (uniformArray(uMeteorTanVecs, 'vec4') as N).setGroup(renderGroup).onRenderUpdate((frame: { time: number }) => { updateKinematics(frame.time); return uMeteorTanVecs })
+    const vMeteorPackArr = (uniformArray(uMeteorPackVecs, 'vec4') as N).setGroup(renderGroup).onRenderUpdate((frame: { time: number }) => { updateKinematics(frame.time); return uMeteorPackVecs })
 
     const nightGlowU = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_: unknown, self: { value: Vector3 }) => self.value.fromArray(atmoLive.nightGlow)) as N
     const planetshineU = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((_: unknown, self: { value: Vector3 }) => self.value.fromArray(atmoLive.planetshine)) as N
@@ -1369,16 +1372,22 @@ export class AlienSkyMesh extends Mesh {
       includeLegacyStars: boolean,
       includeTexturedPlanets: boolean,
       milkyWayLookMode: 0 | 1,
-      skyLiquidMode: 0 | 1 | 2,
+      skyLiquidMode: 0 | 1 | 2 | 3,
+      includeIceHalo: boolean,
+      includeLegacyIceHalo: boolean,
+      leanMilkyWay: boolean,
     ) => Fn(() => {
+      const hasLavaMedia = (skyLiquidMode & 1) !== 0
+      const hasWaterMedia = (skyLiquidMode & 2) !== 0
       // The disc's edge: as shipped, or two thirds the size on Mars (marsSky.sunDiscShape).
       const sunAngularDiameterCos = (this.sunDisc as N).x
 
       const direction = normalize((positionWorld as N).sub(cameraPosition)).toVar() as N
       // Underwater outside Snell's window (medium >= 0.999 and direction.y <= 0.45), transmission is
       // identically 0 so the final pixel is pure water scatter: skip sky scattering, clouds, and haze.
-      // On dry worlds (skyLiquidMode === 0) prune mediumHere and underwater shafts completely;
-      // on lava-only worlds (skyLiquidMode === 1) omit water shafts while keeping the drawn sea patch for lava seas.
+      // 2-bit skyLiquidMode mask: bit 0 = lava medium, bit 1 = water medium (0 = dry, 1 = lava-only,
+      // 2 = water-only, 3 = water+lava). Prunes dead lavaMediumGlow on water worlds and Snell/water
+      // shafts on lava-only worlds.
       const medium = skyLiquidMode > 0
         ? (mediumHere(this.underwaterMix, undefined, true) as N).toVar()
         : float(0)
@@ -1392,27 +1401,36 @@ export class AlienSkyMesh extends Mesh {
       const airOnly = skyLiquidMode > 0 ? float(1).sub(smoothstep(0.25, 0.75, medium)).toVar() as N : float(1)
       // Under lava there is no window: molten rock is opaque to the sky (its 24 m of visibility is
       // for what glows inside it), so nothing of the sky is drawn there at all.
-      const inLava = skyLiquidMode > 0 ? (cameraInLavaNode as N).greaterThan(0.5) : float(0).greaterThan(1)
-      if (skyLiquidMode > 0) If(medium.greaterThan(0.5).and(direction.y.greaterThan(SNELL_EDGE_LO)).and(inLava.not()), () => {
-        const sinW = sqrt(max(float(1).sub(direction.y.mul(direction.y)), 0)).toVar() as N
-        const sinA = min(sinW.mul(WATER_INDEX), 1).toVar() as N
-        const across = direction.xz.div(max(sinW, 1e-4)).mul(sinA)
-        // The surface's slopes tip each sight line a little, on the water's own clock, and the deeper
-        // the camera the more the water's forward scattering smears it: a moon or a planet shimmers
-        // and loses its hard edge with depth.
-        const t = seaNoiseTime as N
-        const depthHere = (this.underwaterShaftState.x as N).sub(cameraPosition.y).clamp(0, 60)
-        // Slow, broad swells only: a high angular frequency here crinkles a disc into a lumpy,
-        // squarish outline (#648 frames, 12 December 2026).
-        const wob = vec2(
-          sin(t.mul(1.1).add(direction.x.mul(6.0)).add(direction.z.mul(2.5))).add(sin(t.mul(1.9).add(direction.z.mul(8.5)).add(1.3)).mul(0.4)),
-          sin(t.mul(0.9).add(direction.z.mul(5.0)).sub(direction.x.mul(3.0))).add(sin(t.mul(1.7).add(direction.x.mul(7.5)).add(2.1)).mul(0.4)),
-        ).mul(depthHere.mul(UNDER_WOBBLE_DEPTH).add(UNDER_WOBBLE))
-        direction.assign(normalize(vec3(across.x.add(wob.x), sqrt(max(float(1).sub(sinA.mul(sinA)), 0)), across.y.add(wob.y))))
-      })
-      const skyNeed = skyLiquidMode > 0
-        ? medium.lessThan(0.999).or(viewDir.y.greaterThan(SNELL_EDGE_LO).and(inLava.not())).toVar()
-        : float(1).greaterThan(0)
+      const inLava = hasLavaMedia && hasWaterMedia ? (cameraInLavaNode as N).greaterThan(0.5) : null
+      if (hasWaterMedia) {
+        const snellCond = inLava
+          ? medium.greaterThan(0.5).and(direction.y.greaterThan(SNELL_EDGE_LO)).and(inLava.not())
+          : medium.greaterThan(0.5).and(direction.y.greaterThan(SNELL_EDGE_LO))
+        If(snellCond, () => {
+          const sinW = sqrt(max(float(1).sub(direction.y.mul(direction.y)), 0)).toVar() as N
+          const sinA = min(sinW.mul(WATER_INDEX), 1).toVar() as N
+          const across = direction.xz.div(max(sinW, 1e-4)).mul(sinA)
+          // The surface's slopes tip each sight line a little, on the water's own clock, and the deeper
+          // the camera the more the water's forward scattering smears it: a moon or a planet shimmers
+          // and loses its hard edge with depth.
+          const t = seaNoiseTime as N
+          const depthHere = (this.underwaterShaftState.x as N).sub(cameraPosition.y).clamp(0, 60)
+          // Slow, broad swells only: a high angular frequency here crinkles a disc into a lumpy,
+          // squarish outline (#648 frames, 12 December 2026).
+          const wob = vec2(
+            sin(t.mul(1.1).add(direction.x.mul(6.0)).add(direction.z.mul(2.5))).add(sin(t.mul(1.9).add(direction.z.mul(8.5)).add(1.3)).mul(0.4)),
+            sin(t.mul(0.9).add(direction.z.mul(5.0)).sub(direction.x.mul(3.0))).add(sin(t.mul(1.7).add(direction.x.mul(7.5)).add(2.1)).mul(0.4)),
+          ).mul(depthHere.mul(UNDER_WOBBLE_DEPTH).add(UNDER_WOBBLE))
+          direction.assign(normalize(vec3(across.x.add(wob.x), sqrt(max(float(1).sub(sinA.mul(sinA)), 0)), across.y.add(wob.y))))
+        })
+      }
+      const skyNeed = skyLiquidMode === 0
+        ? float(1).greaterThan(0)
+        : !hasWaterMedia
+          ? medium.lessThan(0.999).toVar()
+          : inLava
+            ? medium.lessThan(0.999).or(viewDir.y.greaterThan(SNELL_EDGE_LO).and(inLava.not())).toVar()
+            : medium.lessThan(0.999).or(viewDir.y.greaterThan(SNELL_EDGE_LO)).toVar()
       const cosTheta = float(0.0).toVar() as N
       const grade = float(0.0).toVar() as N
       const graded = vec3(0.0).toVar() as N
@@ -1564,9 +1582,11 @@ export class AlienSkyMesh extends Mesh {
                   const lobe = exp(dw.mul(-0.9)).mul(0.07).mul(phys.z)
                   glow.addAssign(physTint.xyz.mul(corona.add(lobe)))
                 })
-                If(phys.w.greaterThan(0.0005), () => {
-                  glow.addAssign(iceHaloSky(direction, sunDir, cosTheta, phys.w, physTint.w, dogs.x, dogs.y))
-                })
+                if (includeIceHalo) {
+                  If(phys.w.greaterThan(0.0005), () => {
+                    glow.addAssign(iceHaloSky(direction, sunDir, cosTheta, phys.w, physTint.w, dogs.x, dogs.y))
+                  })
+                }
               })
               If(rayGain.greaterThan(0.0005).and(phys.y.greaterThan(0.0005)), () => {
                 // The silky corona's few broad fans (the study's look 4): the two slowest octaves only,
@@ -1607,9 +1627,11 @@ export class AlienSkyMesh extends Mesh {
           night.addAssign(twilightSkyNode(diffuse, direction, sunDir, opticalAir, optics.y, skyY).sub(diffuse))
         })
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
-        If(optics.z.greaterThan(0).and(openSky).and(airOnly.greaterThan(0)), () => {
-          texColor.addAssign(iceHaloNode(direction, sunDir, opticalAir, optics.z, skyY).mul(Fex).mul(airOnly))
-        })
+        if (includeLegacyIceHalo) {
+          If(optics.z.greaterThan(0).and(openSky).and(airOnly.greaterThan(0)), () => {
+            texColor.addAssign(iceHaloNode(direction, sunDir, opticalAir, optics.z, skyY).mul(Fex).mul(airOnly))
+          })
+        }
 
         // The planet itself, behind the terrain: what the sky's reflection and any gap see.
         If(atmoOn.and(open.lessThan(0.5)), () => {
@@ -1705,7 +1727,7 @@ export class AlienSkyMesh extends Mesh {
             const radiance = galacticSkyNode({ skyDir, pixelAngle: sqrt(pixelSq).div(STAR_CELLS), gain,
               starSize: this.starSize, radius: this.starCellRadius, twinkle: this.starTwinkle,
               clarity: this.spaceClarity, orbitalStars: this.orbitalStars, milkyWay: this.milkyWay,
-              boost: this.orbitalStarBoost, exposure: this.starExposure, milkyWayLookMode })
+              boost: this.orbitalStarBoost, exposure: this.starExposure, milkyWayLookMode, leanMobile: leanMilkyWay })
             texColor.addAssign(radiance.mul(Fex))
           })
         })
@@ -1832,13 +1854,15 @@ export class AlienSkyMesh extends Mesh {
         })
 
         // Periodic deterministic shooting stars; kinematics uniform per frame.
+        // Uniform-trip TSL Loop(2) over 3 vec4 uniformArrays avoids duplicating callMeteorStreak twice.
         const meteorStr = this.meteorStrength as N
         If(meteorStr.greaterThan(0.0).and(skyY.greaterThan(0.05)), () => {
-          for (const m of vMeteors) {
-            If(m.head.w.greaterThan(0.001), () => {
-              texColor.addAssign(callMeteorStreak(direction, m.head, m.tan, m.pack).mul(meteorStr).mul(Fex))
+          Loop(2, ({ i }: { i: Node<'int'> }) => {
+            const head: N = vMeteorHeadArr.element(i).toVar()
+            If(head.w.greaterThan(0.001), () => {
+              texColor.addAssign(callMeteorStreak(direction, head, vMeteorTanArr.element(i), vMeteorPackArr.element(i)).mul(meteorStr).mul(Fex))
             })
-          }
+          })
         })
 
         const coverage = this.cloudCoverage as N
@@ -2045,63 +2069,75 @@ export class AlienSkyMesh extends Mesh {
       if (skyLiquidMode === 0) return vec4(baseOut, 1.0)
       const outColor = vec3(baseOut).toVar() as N
       If(medium.greaterThan(0.001), () => {
-        const level = this.underwaterShaftState.x
-        const depthCam = level.sub(cameraPosition.y).max(0)
-        const pathToAir = float(SHAFT_REACH).toVar()
-        const transmission = float(0).toVar()
-        If(viewDir.y.greaterThan(0), () => {
-          const distSurf = depthCam.div(viewDir.y.max(1e-5)).toVar()
-          pathToAir.assign(distSurf.min(SHAFT_REACH))
-          // Snell's window: total internal reflection past its edge (cos 0.661), softened a little
-          // by the waves and by Fresnel loss near it. Outside it nothing of the sky comes through.
-          If(viewDir.y.greaterThan(SNELL_EDGE_LO), () => {
-            const snellH = hermite(viewDir.y, SNELL_EDGE_LO, 1 / (SNELL_EDGE_HI - SNELL_EDGE_LO))
-            transmission.assign(exp(distSurf.mul(this.waterLoss).negate()).mul(snellH).mul(select(inLava, float(0), float(1))))
+        if (!hasWaterMedia) {
+          outColor.assign(mix(baseOut, callLavaMediumGlow(cameraPosition, viewDir, this.underwaterTint, time), medium))
+        } else {
+          const level = this.underwaterShaftState.x
+          const depthCam = level.sub(cameraPosition.y).max(0)
+          const pathToAir = float(SHAFT_REACH).toVar()
+          const transmission = float(0).toVar()
+          If(viewDir.y.greaterThan(0), () => {
+            const distSurf = depthCam.div(viewDir.y.max(1e-5)).toVar()
+            pathToAir.assign(distSurf.min(SHAFT_REACH))
+            // Snell's window: total internal reflection past its edge (cos 0.661), softened a little
+            // by the waves and by Fresnel loss near it. Outside it nothing of the sky comes through.
+            If(viewDir.y.greaterThan(SNELL_EDGE_LO), () => {
+              const snellH = hermite(viewDir.y, SNELL_EDGE_LO, 1 / (SNELL_EDGE_HI - SNELL_EDGE_LO))
+              const tWater = exp(distSurf.mul(this.waterLoss).negate()).mul(snellH)
+              transmission.assign(inLava ? tWater.mul(select(inLava, float(0), float(1))) : tWater)
+            })
           })
-        })
-        const shafts = float(0).toVar()
-        if (skyLiquidMode === 2) If(this.underwaterShaftState.y.greaterThan(0), () => {
-          shafts.assign(underwaterShafts(viewDir, pathToAir, level, sunDir, this.underwaterShaftState.y))
-        })
-        // The sun from below (#648): not a disc with a halo but a soft bright patch where the sun
-        // stands in the window, bent toward the zenith by refraction, spread wider and dimmer the
-        // deeper the camera (scattering in the water), wobbling with the waves, and losing light
-        // along its whole path down. Only in water, only by day.
-        const sunPatch = vec3(0).toVar() as N
-        if (skyLiquidMode === 2) If(sunDir.y.greaterThan(0).and(viewDir.y.greaterThan(SNELL_EDGE_LO)).and(this.underwaterSun.greaterThan(0)).and(inLava.not()), () => {
-          const sinSa = sqrt(max(float(1).sub(sunDir.y.mul(sunDir.y)), 0)).toVar() as N
-          // The sun's line in the water, bent toward the zenith: its height sets the light's path down.
-          const sinSw = sinSa.div(WATER_INDEX).toVar() as N
-          const cosSw = sqrt(max(float(1).sub(sinSw.mul(sinSw)), 0)).toVar() as N
-          const width = float(UNDER_SUN_WIDTH).add(depthCam.mul(UNDER_SUN_SPREAD)).toVar() as N
-          // Measured in the air (where `direction` now points, wobble and all) and brought back
-          // into the water's angles, so the patch moves with the window's sky.
-          const a = acos(clamp(dot(direction, sunDir), -1, 1)).div(WATER_INDEX).div(width)
-          // A small soft core, and a faint skirt three times as wide: the light the water scatters
-          // forward round the sun. Together still well inside the window (#648 review).
-          const lobe = exp(a.mul(a).negate()).add(exp(a.mul(a).mul(-1 / 9)).mul(UNDER_SUN_SKIRT))
-          // Gentle caustic shimmer: the waves above focus and spread the light a little, slowly.
-          const tt = seaNoiseTime as N
-          const shimmer = sin(tt.mul(2.3).add(direction.x.mul(14.0))).mul(sin(tt.mul(1.7).add(direction.z.mul(17.0)))).mul(UNDER_SUN_SHIMMER).add(1)
-          const sunPath = depthCam.div(max(cosSw, 0.05))
-          const keep = exp(sunPath.mul(this.waterLoss).negate())
-          const peak = float(UNDER_SUN_WIDTH).div(width).pow(2).mul(UNDER_SUN_GAIN).mul(this.underwaterSun)
-          // Deeper down the patch dims past what the path loss alone gives the capped disc light, and
-          // takes the water's colour: a white glow just under the surface, a dim tinted one at 30 m
-          // (#648 review: at 30 m it stayed white while the window darkened).
-          const fade = exp(depthCam.div(UNDER_SUN_FADE_M).negate())
-          const tint = this.underwaterTint as N
-          const hue = tint.div(max(max(tint.x, tint.y), max(tint.z, float(1e-4))))
-          const colour = mix(vec3(1), hue, smoothstep(UNDER_SUN_TINT_FROM, UNDER_SUN_TINT_TO, depthCam))
-          sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(colour).mul(lobe).mul(shimmer).mul(keep).mul(peak).mul(fade))
-        })
-        const mediumCol = vec3(0).toVar()
-        If(inLava, () => {
-          mediumCol.assign(callLavaMediumGlow(cameraPosition, viewDir, this.underwaterTint, time))
-        }).Else(() => {
-          mediumCol.assign(scatteredWater(this.underwaterTint, shafts))
-        })
-        outColor.assign(mix(baseOut, mediumCol, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
+          const shafts = float(0).toVar()
+          If(this.underwaterShaftState.y.greaterThan(0), () => {
+            shafts.assign(underwaterShafts(viewDir, pathToAir, level, sunDir, this.underwaterShaftState.y))
+          })
+          // The sun from below (#648): not a disc with a halo but a soft bright patch where the sun
+          // stands in the window, bent toward the zenith by refraction, spread wider and dimmer the
+          // deeper the camera (scattering in the water), wobbling with the waves, and losing light
+          // along its whole path down. Only in water, only by day.
+          const sunPatch = vec3(0).toVar() as N
+          const sunPatchCond = inLava
+            ? sunDir.y.greaterThan(0).and(viewDir.y.greaterThan(SNELL_EDGE_LO)).and(this.underwaterSun.greaterThan(0)).and(inLava.not())
+            : sunDir.y.greaterThan(0).and(viewDir.y.greaterThan(SNELL_EDGE_LO)).and(this.underwaterSun.greaterThan(0))
+          If(sunPatchCond, () => {
+            const sinSa = sqrt(max(float(1).sub(sunDir.y.mul(sunDir.y)), 0)).toVar() as N
+            // The sun's line in the water, bent toward the zenith: its height sets the light's path down.
+            const sinSw = sinSa.div(WATER_INDEX).toVar() as N
+            const cosSw = sqrt(max(float(1).sub(sinSw.mul(sinSw)), 0)).toVar() as N
+            const width = float(UNDER_SUN_WIDTH).add(depthCam.mul(UNDER_SUN_SPREAD)).toVar() as N
+            // Measured in the air (where `direction` now points, wobble and all) and brought back
+            // into the water's angles, so the patch moves with the window's sky.
+            const a = acos(clamp(dot(direction, sunDir), -1, 1)).div(WATER_INDEX).div(width)
+            // A small soft core, and a faint skirt three times as wide: the light the water scatters
+            // forward round the sun. Together still well inside the window (#648 review).
+            const lobe = exp(a.mul(a).negate()).add(exp(a.mul(a).mul(-1 / 9)).mul(UNDER_SUN_SKIRT))
+            // Gentle caustic shimmer: the waves above focus and spread the light a little, slowly.
+            const tt = seaNoiseTime as N
+            const shimmer = sin(tt.mul(2.3).add(direction.x.mul(14.0))).mul(sin(tt.mul(1.7).add(direction.z.mul(17.0)))).mul(UNDER_SUN_SHIMMER).add(1)
+            const sunPath = depthCam.div(max(cosSw, 0.05))
+            const keep = exp(sunPath.mul(this.waterLoss).negate())
+            const peak = float(UNDER_SUN_WIDTH).div(width).pow(2).mul(UNDER_SUN_GAIN).mul(this.underwaterSun)
+            // Deeper down the patch dims past what the path loss alone gives the capped disc light, and
+            // takes the water's colour: a white glow just under the surface, a dim tinted one at 30 m
+            // (#648 review: at 30 m it stayed white while the window darkened).
+            const fade = exp(depthCam.div(UNDER_SUN_FADE_M).negate())
+            const tint = this.underwaterTint as N
+            const hue = tint.div(max(max(tint.x, tint.y), max(tint.z, float(1e-4))))
+            const colour = mix(vec3(1), hue, smoothstep(UNDER_SUN_TINT_FROM, UNDER_SUN_TINT_TO, depthCam))
+            sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(colour).mul(lobe).mul(shimmer).mul(keep).mul(peak).mul(fade))
+          })
+          const mediumCol = vec3(0).toVar()
+          if (inLava) {
+            If(inLava, () => {
+              mediumCol.assign(callLavaMediumGlow(cameraPosition, viewDir, this.underwaterTint, time))
+            }).Else(() => {
+              mediumCol.assign(scatteredWater(this.underwaterTint, shafts))
+            })
+          } else {
+            mediumCol.assign(scatteredWater(this.underwaterTint, shafts))
+          }
+          outColor.assign(mix(baseOut, mediumCol, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
+        }
       })
       return vec4(outColor, 1.0)
     })()
@@ -2136,9 +2172,20 @@ export class AlienSkyMesh extends Mesh {
       const seaFrozen = params.get('world.seaFrozen')?.value === true
       const hasWater = !dry && seaKind === 1 && !seaFrozen
       const hasLava = !dry && (seaKind === 0 || terrainKind === 0)
-      const baseLiquidMode = hasWater ? 2 : hasLava ? 1 : 0
-      if (baseLiquidMode > this.latchedLiquidMode) this.latchedLiquidMode = baseLiquidMode
-      const skyLiquidMode = (leanMobile ? this.latchedLiquidMode : 2) as 0 | 1 | 2
+      const baseLiquidMode = (hasLava ? 1 : 0) | (hasWater ? 2 : 0)
+      this.latchedLiquidMode |= baseLiquidMode
+      const skyLiquidMode = (leanMobile ? this.latchedLiquidMode : 3) as 0 | 1 | 2 | 3
+      const terrainLook = Math.round(Number(params.get('terrain.look')?.value ?? 2))
+      const sunDogFreq = Number(params.get('weather.sunDogFrequency')?.value ?? 0.5)
+      const sunHaloVal = Number(params.get('sky.sunHalo')?.value ?? 1)
+      const snowLineVal = Number(params.get('terrain.snowLine')?.value ?? 2)
+      const cloudsOn = Number(params.get('post.clouds')?.value ?? 0) > 0
+      const canIceHalo = sunHaloVal > 0 && sunDogFreq > 0 && (
+        (sunDogWorldAffinity(terrainLook) > 0 && (snowLineVal < 1.5 || cloudsOn))
+        || sunDogForceFloor(sunDogFreq) > 0
+      )
+      const includeIceHalo = !leanMobile || canIceHalo || this.sunPhysA.value.w > 0.0005
+      const includeLegacyIceHalo = this.optics.value.z > 0 || (sunLookMode !== SUN_LOOK_PHYSICAL && (!leanMobile || canIceHalo))
       return {
         sunLookMode,
         includeIono,
@@ -2151,6 +2198,9 @@ export class AlienSkyMesh extends Mesh {
         includeTexturedPlanets,
         milkyWayLookMode,
         skyLiquidMode,
+        includeIceHalo,
+        includeLegacyIceHalo,
+        leanMilkyWay: leanMobile,
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
@@ -2165,6 +2215,9 @@ export class AlienSkyMesh extends Mesh {
       | (f.domeAuroraMask << 10)
       | (f.milkyWayLookMode << 14)
       | (f.skyLiquidMode << 15)
+      | (f.includeIceHalo ? (1 << 17) : 0)
+      | (f.includeLegacyIceHalo ? (1 << 18) : 0)
+      | (f.leanMilkyWay ? (1 << 19) : 0)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
@@ -2173,6 +2226,7 @@ export class AlienSkyMesh extends Mesh {
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
           f.milkyWayLookMode, f.skyLiquidMode,
+          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay,
         )
         skyColorCache.set(key, cached)
       }
@@ -2191,9 +2245,9 @@ export class AlienSkyMesh extends Mesh {
     }
     this.syncShaderFeatures = syncSkyTier
     this.ensureLiquidMedia = (needWater: boolean, needLava: boolean) => {
-      const want = needWater ? 2 : needLava ? 1 : 0
-      if (want <= this.latchedLiquidMode) return
-      this.latchedLiquidMode = want
+      const next = this.latchedLiquidMode | (needLava ? 1 : 0) | (needWater ? 2 : 0)
+      if (next === this.latchedLiquidMode) return
+      this.latchedLiquidMode = next
       syncSkyTier()
     }
     this.updateViewLut = (renderer: WebGPURenderer) => {
@@ -2231,6 +2285,10 @@ export class AlienSkyMesh extends Mesh {
         || id === skyOrbitalStars.def.id
         || id === skyTexturedPlanets.def.id
         || id === milkyWayLook.def.id
+        || id === 'weather.sunDogFrequency'
+        || id === 'sky.sunHalo'
+        || id === 'terrain.snowLine'
+        || id === 'post.clouds'
       ) syncSkyTier()
     })
     const origDispose = material.dispose.bind(material)
