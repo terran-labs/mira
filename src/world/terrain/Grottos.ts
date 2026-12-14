@@ -246,6 +246,10 @@ const LOD_REACH_HI_SQ = [
 /** By graphics level: the finest level a device may draw, and how far its switch distances reach. */
 const LOD_CAP = [1, 1, 2, 2, 3, 3] as const
 const LOD_SCALE = [0.5, 0.6, 0.75, 0.9, 1, 1.2] as const
+/** Lazy physics activation radius margin and stationary mover polling cadence (#151). */
+const GROTTO_SYNC_STEP = 6
+const GROTTO_PHYSICS_ACTIVATE_R = 160
+const GROTTO_MOVER_POLL_TICKS = 15
 
 /**
  * A stand's species as the material reads it, held on each of the stand's meshes
@@ -262,11 +266,15 @@ interface StandLook {
 /** One grotto as drawn: a mesh for each shape and level of detail, and which level each mushroom is in now (-1 not drawn). */
 interface Stand {
   site: GrottoSite
+  standLook: StandLook
   /** How much wider and taller its species stands than the shapes as modelled. */
   girth: number
   tall: number
+  variantRooms: number[]
   meshes: THREE.InstancedMesh[][]
   allMeshes: THREE.InstancedMesh[]
+  builtMaxLod: number
+  physicsBuilt: boolean
   level: Int8Array
   x: number
   z: number
@@ -355,8 +363,13 @@ export class Grottos implements System {
   private builtSeaQ = NaN
   private seaQ = NaN
   private builtSeed = NaN
+  private builtFlex = false
+  private unbuiltPhysicsCount = 0
   private syncX = NaN
   private syncZ = NaN
+  private moverCoords = new Float64Array(16)
+  private moverSyncTick = 0
+  private lastMoverCount = 0
   private drawDistance = 600
   /** Mushrooms drawn now, and stands in view, for diagnostics and the capture tools. */
   count = 0
@@ -369,6 +382,7 @@ export class Grottos implements System {
     private readonly camera: THREE.Camera | undefined,
     private readonly liquidTop: (x: number, z: number) => number,
     private readonly wet: (x: number, z: number) => boolean,
+    private readonly lazyStands = false,
   ) {
     this.group.name = 'grottos'
     this.material.name = 'grotto-mushrooms'
@@ -655,6 +669,9 @@ export class Grottos implements System {
     this.footprints = undefined
     this.count = 0
     this.inView = 0
+    this.unbuiltPhysicsCount = 0
+    this.moverSyncTick = 0
+    this.lastMoverCount = 0
     this.lastUpdX = NaN
   }
 
@@ -690,6 +707,111 @@ export class Grottos implements System {
     try { this.plant() } finally { this.rebuilding = false }
   }
 
+  /** Lazily build InstancedMesh LODs `builtMaxLod + 1 .. targetMaxLod` for one stand (#151). */
+  private ensureStandVisual(s: Stand, targetMaxLod: number): void {
+    const target = Math.min(GROTTO_LODS - 1, Math.max(0, targetMaxLod))
+    if (s.builtMaxLod >= target) return
+    const style = s.site.style
+    const seed = this.sampler.data.seed
+    let added = false
+    for (let lod = s.builtMaxLod + 1; lod <= target; lod++) {
+      for (let variant = 0; variant < GROTTO_VARIANTS; variant++) {
+        const room = s.variantRooms[variant]
+        if (room <= 0) continue
+        const id = (style * GROTTO_VARIANTS + variant) * GROTTO_LODS + lod
+        let geometry = this.geometries.get(id)
+        if (!geometry) {
+          geometry = solidGeometry(buildGrottoShroom(style, variant, seed, lod), true)
+          this.geometries.set(id, geometry)
+        }
+        const mesh = new THREE.InstancedMesh(geometry, this.material, room)
+        // The colour buffer exists from the start: a mesh that gained one later would be a different pipeline.
+        for (let k = 0; k < room; k++) {
+          mesh.setMatrixAt(k, this.hiddenMatrix)
+          mesh.setColorAt(k, this.tint.setRGB(1, 1, 1))
+        }
+        mesh.count = 0
+        mesh.visible = false
+        mesh.frustumCulled = false
+        // No cast shadow, as the reef has none: each shadow pass is a pipeline of its own, built
+        // the first time a grotto is seen and again when the moon takes over from the sun.
+        mesh.castShadow = false
+        mesh.receiveShadow = true
+        mesh.matrixAutoUpdate = false
+        mesh.name = 'grotto-mushrooms'
+        mesh.userData.lod = lod
+        mesh.userData.grotto = s.standLook
+        mesh.position.set(s.x, 0, s.z)
+        mesh.updateMatrix()
+        this.group.add(mesh)
+        s.meshes[variant][lod] = mesh
+        s.allMeshes.push(mesh)
+        added = true
+      }
+    }
+    s.builtMaxLod = target
+    if (added) markStaticCurveTree(this.group)
+  }
+
+  /** Lazily register SpringFlora / contact / Rapier stem capsules for one stand (#151). */
+  private ensureStandPhysics(s: Stand): void {
+    if (s.physicsBuilt) return
+    s.physicsBuilt = true
+    if (this.unbuiltPhysicsCount > 0) this.unbuiltPhysicsCount--
+    const data = this.sampler.data
+    const style = s.site.style
+    const flex = this.builtFlex
+    for (const plant of s.site.plants) {
+      if (this.springs && (flex || plant.scale <= 2)) {
+        const height = GROTTO_HEIGHT * plant.scale * s.tall
+        const cap = GROTTO_BUILD[style].cap * plant.scale * s.girth
+        const stem = GROTTO_BUILD[style].stem * plant.scale * s.girth
+        const mushroom = flex ? this.contactShape(style, plant, data.seed, s.girth, s.tall) : undefined
+        this.springs.register({
+          ...plant, mushroom, radius: height + cap, visible: () => this.slots.has(plant),
+          shapes: () => mushroomShapes(height, stem, cap),
+          draw: tilt => {
+            const q = this.springTilt.get(plant) ?? new THREE.Quaternion()
+            this.springTilt.set(plant, q.copy(tilt))
+            const slot = this.slots.get(plant)
+            if (!slot) return
+            this.matrix(plant, slot.stand)
+            slot.mesh.setMatrixAt(slot.slot, this.m)
+            slot.mesh.instanceMatrix.needsUpdate = true
+          },
+        })
+      } else if (this.contacts) {
+        this.contacts.register({
+          x: plant.x, z: plant.z,
+          radius: plant.scale * s.girth * SceneryCatalog.mushroom.radius,
+          clearance: 8 + plant.scale * s.tall * GROTTO_HEIGHT,
+          category: 'mushroom',
+          plant,
+        })
+      }
+    }
+    if (flex) return
+    // The elder's inner core catches fast chassis after the spring has begun to bend.
+    const size = data.size, halfSize = size * 0.5, invSize = 1 / size
+    const hasSync = Number.isFinite(this.syncX) && Number.isFinite(this.syncZ)
+    for (const pl of s.site.plants) {
+      const coreShare = this.contacts ? Math.min(0.6, (pl.scale - 2) * 0.6) : 0.9
+      if (pl.scale < SOLID_SCALE || coreShare <= 0) continue
+      const radius = GROTTO_BUILD[style].stem * pl.scale * s.girth * coreShare
+      const halfHeight = GROTTO_HEIGHT * pl.scale * s.tall * 0.36
+      let wx = pl.x, wz = pl.z
+      if (hasSync) {
+        const dcx = pl.x - this.syncX, dcz = pl.z - this.syncZ
+        wx = dcx > halfSize || dcx < -halfSize ? pl.x - size * Math.round(dcx * invSize) : pl.x
+        wz = dcz > halfSize || dcz < -halfSize ? pl.z - size * Math.round(dcz * invSize) : pl.z
+      }
+      const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius)
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.6)
+        .setTranslation(wx, pl.y + halfHeight, wz)
+      this.colliders.push({ collider: this.world.createCollider(desc), x: pl.x, y: pl.y + halfHeight, z: pl.z, wx, wz })
+    }
+  }
+
   private plant(): void {
     this.clear()
     this.recordBuiltSettings()
@@ -706,6 +828,7 @@ export class Grottos implements System {
     )
     this.footprints = new SceneryOccupancy(data.size)
     const flex = scenerySpringPhysics.value > 0 && this.builtUpgrade > 0
+    this.builtFlex = flex
     if (scenerySpringPhysics.value > 0) {
       this.springs = new SpringFlora(this.world, data.size)
       if (!flex) this.contacts = new SceneryOccupancy(data.size)
@@ -719,91 +842,60 @@ export class Grottos implements System {
         // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
         pattern: new THREE.Vector4(unit(hash2(index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
       }
-      for (const plant of site.plants) {
-        const footprint = { x: plant.x, z: plant.z, radius: plant.scale * kind.girth * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
-        this.footprints!.register(footprint)
-        if (this.springs && (flex || plant.scale <= 2)) {
-          const height = GROTTO_HEIGHT * plant.scale * kind.tall
-          const cap = GROTTO_BUILD[style].cap * plant.scale * kind.girth
-          const stem = GROTTO_BUILD[style].stem * plant.scale * kind.girth
-          const mushroom = flex ? this.contactShape(style, plant, data.seed, kind.girth, kind.tall) : undefined
-          this.springs.register({ ...plant, mushroom, radius: height + cap, visible: () => this.slots.has(plant),
-            shapes: () => mushroomShapes(height, stem, cap),
-            draw: tilt => {
-              const q = this.springTilt.get(plant) ?? new THREE.Quaternion()
-              this.springTilt.set(plant, q.copy(tilt))
-              const slot = this.slots.get(plant)
-              if (!slot) return
-              this.matrix(plant, slot.stand)
-              slot.mesh.setMatrixAt(slot.slot, this.m)
-              slot.mesh.instanceMatrix.needsUpdate = true
-            } })
-        } else this.contacts?.register({ ...footprint, clearance: 8 + plant.scale * kind.tall * GROTTO_HEIGHT, plant })
-      }
-      // A mesh for every shape at every level of detail, each with room for all its shape's
-      // mushrooms. All are made here, with the one material and the same vertex layout, so a
-      // level drawn for the first time builds nothing.
-      const meshes: THREE.InstancedMesh[][] = []
-      for (let variant = 0; variant < GROTTO_VARIANTS; variant++) {
-        const room = site.plants.filter(pl => pl.variant === variant).length
-        meshes.push([])
-        for (let lod = 0; lod < GROTTO_LODS && room > 0; lod++) {
-          const id = (style * GROTTO_VARIANTS + variant) * GROTTO_LODS + lod
-          let geometry = this.geometries.get(id)
-          if (!geometry) { geometry = solidGeometry(buildGrottoShroom(style, variant, data.seed, lod), true); this.geometries.set(id, geometry) }
-          const mesh = new THREE.InstancedMesh(geometry, this.material, room)
-          // The colour buffer exists from the start: a mesh that gained one later would be a different pipeline.
-          for (let k = 0; k < room; k++) { mesh.setMatrixAt(k, this.hiddenMatrix); mesh.setColorAt(k, this.tint.setRGB(1, 1, 1)) }
-          mesh.count = 0
-          mesh.visible = false
-          mesh.frustumCulled = false
-          // No cast shadow, as the reef has none: each shadow pass is a pipeline of its own, built
-          // the first time a grotto is seen and again when the moon takes over from the sun.
-          mesh.castShadow = false
-          mesh.receiveShadow = true
-          mesh.matrixAutoUpdate = false
-          mesh.name = 'grotto-mushrooms'
-          mesh.userData.lod = lod
-          mesh.userData.grotto = standLook
-          mesh.position.set(site.x, 0, site.z)
-          mesh.updateMatrix()
-          this.group.add(mesh)
-          meshes[variant].push(mesh)
-        }
-      }
-      const allMeshes = meshes.flat()
+      const variantRooms = new Array<number>(GROTTO_VARIANTS).fill(0)
       let youngTotal = 0
       const groundY = this.sampler.heightAt(site.x, site.z)
       let minY = groundY, maxY = groundY + 4, boundRadius = 4
-      for (const pl of site.plants) {
-        if (pl.scale < SOLID_SCALE) youngTotal++
-        const h = GROTTO_HEIGHT * pl.scale * kind.tall
-        const capR = GROTTO_BUILD[style].cap * pl.scale * kind.girth
-        const dx = pl.x - site.x, dz = pl.z - site.z
+      for (const plant of site.plants) {
+        const footprint = { x: plant.x, z: plant.z, radius: plant.scale * kind.girth * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
+        this.footprints!.register(footprint)
+        variantRooms[plant.variant]++
+        if (plant.scale < SOLID_SCALE) youngTotal++
+        const h = GROTTO_HEIGHT * plant.scale * kind.tall
+        const capR = GROTTO_BUILD[style].cap * plant.scale * kind.girth
+        const dx = plant.x - site.x, dz = plant.z - site.z
         const r = Math.hypot(dx, dz) + capR + 2
         if (r > boundRadius) boundRadius = r
-        if (pl.y < minY) minY = pl.y
-        if (pl.y + h + capR > maxY) maxY = pl.y + h + capR
+        if (plant.y < minY) minY = plant.y
+        if (plant.y + h + capR > maxY) maxY = plant.y + h + capR
       }
+      const meshes: THREE.InstancedMesh[][] = Array.from({ length: GROTTO_VARIANTS }, () => [])
       this.stands.push({
-        site, girth: kind.girth, tall: kind.tall, meshes, allMeshes,
+        site, standLook, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
+        builtMaxLod: -1, physicsBuilt: false,
         level: new Int8Array(site.plants.length).fill(-1),
         x: site.x, z: site.z, groundY, minY, maxY, boundRadius, youngTotal,
         shown: false, inFrustum: true, graphics: -1, topAngle: 0, topAngleInvR: -1, horizBase: 0,
       })
-      if (flex) return
-      // The elder's inner core catches fast chassis after the spring has begun to bend.
-      for (const pl of site.plants) {
-        const coreShare = this.contacts ? Math.min(0.6, (pl.scale - 2) * 0.6) : 0.9
-        if (pl.scale < SOLID_SCALE || coreShare <= 0) continue
-        const radius = GROTTO_BUILD[style].stem * pl.scale * kind.girth * coreShare
-        const halfHeight = GROTTO_HEIGHT * pl.scale * kind.tall * 0.36
-        const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius)
-          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.6)
-          .setTranslation(pl.x, pl.y + halfHeight, pl.z)
-        this.colliders.push({ collider: this.world.createCollider(desc), x: pl.x, y: pl.y + halfHeight, z: pl.z, wx: pl.x, wz: pl.z })
-      }
     })
+    this.unbuiltPhysicsCount = this.stands.length
+
+    if (!this.lazyStands) {
+      for (let i = 0; i < this.stands.length; i++) {
+        this.ensureStandVisual(this.stands[i], GROTTO_LODS - 1)
+        this.ensureStandPhysics(this.stands[i])
+      }
+    } else if (this.stands.length > 0) {
+      // Eagerly warm only the single stand nearest spawn/camera (capped at LOD_CAP[graphics])
+      // so precompileMeshes() yields a real grotto-mushrooms mesh with zero late GPU pipelines (#151).
+      const refX = this.camera ? this.camera.position.x : (data.layout.spawns?.[0]?.x ?? 0)
+      const refZ = this.camera ? this.camera.position.z : (data.layout.spawns?.[0]?.z ?? 0)
+      const size = data.size, halfSize = size * 0.5, invSize = 1 / size
+      let nearestIdx = 0
+      let bestDistSq = Infinity
+      for (let i = 0; i < this.stands.length; i++) {
+        const s = this.stands[i]
+        const dx = s.x - refX, dz = s.z - refZ
+        const wx = dx > halfSize || dx < -halfSize ? dx - size * Math.round(dx * invSize) : dx
+        const wz = dz > halfSize || dz < -halfSize ? dz - size * Math.round(dz * invSize) : dz
+        const d2 = wx * wx + wz * wz
+        if (d2 < bestDistSq) { bestDistSq = d2; nearestIdx = i }
+      }
+      // Build LOD 0 on the single nearest stand so precompileMeshes() yields a real grotto-mushrooms
+      // mesh (zero late GPU pipelines); update() below upgrades any in-range stand to its needed LOD.
+      this.ensureStandVisual(this.stands[nearestIdx], 0)
+    }
+
     this.group.visible = this.stands.length > 0
     markStaticCurveTree(this.group)
     this.update()
@@ -811,17 +903,87 @@ export class Grottos implements System {
 
   /** One mesh of the one material, so entering a world with grottos builds it under the veil. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    const first = this.stands[0]?.allMeshes[0]
+    const first = this.stands.find(s => s.allMeshes.length > 0)?.allMeshes[0]
     if (first) yield first
   }
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
   private readonly colPos = { x: 0, y: 0, z: 0 }
 
-  /** Keep each collider on the tile image nearest the player (`keepSeam()`). */
-  syncColliders(px: number, pz: number): void {
-    if (!this.colliders.length || (Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6)) return
-    this.syncX = px; this.syncZ = pz
+  /** Keep each collider on the tile image nearest the player (`keepSeam()`), lazily building nearby stands. */
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    const moved = !(Math.abs(px - this.syncX) < GROTTO_SYNC_STEP && Math.abs(pz - this.syncZ) < GROTTO_SYNC_STEP)
+    if (!this.lazyStands) {
+      if (!this.colliders.length || !moved) return
+      this.syncX = px; this.syncZ = pz
+      this.shiftColliders(px, pz)
+      return
+    }
+
+    const moverCount = movers?.length ?? 0
+    if (!moved) {
+      if (this.unbuiltPhysicsCount === 0) return
+      if (moverCount === 0) {
+        if (this.lastMoverCount === 0) return
+        this.lastMoverCount = 0
+        this.moverSyncTick = 0
+      } else if (moverCount === this.lastMoverCount) {
+        if (++this.moverSyncTick < GROTTO_MOVER_POLL_TICKS) return
+        this.moverSyncTick = 0
+      } else {
+        this.lastMoverCount = moverCount
+        this.moverSyncTick = 0
+      }
+    } else {
+      this.syncX = px
+      this.syncZ = pz
+      this.moverSyncTick = 0
+      this.lastMoverCount = moverCount
+    }
+
+    if (this.unbuiltPhysicsCount > 0) {
+      let activeMovers = 0
+      if (movers && moverCount > 0) {
+        if (this.moverCoords.length < moverCount * 2) this.moverCoords = new Float64Array(moverCount * 2)
+        for (let i = 0; i < moverCount; i++) {
+          const body = movers[i]
+          if (!body.isValid()) continue
+          const t = body.translation()
+          this.moverCoords[activeMovers * 2] = t.x
+          this.moverCoords[activeMovers * 2 + 1] = t.z
+          activeMovers++
+        }
+      }
+      const size = this.sampler.data.size, halfSize = size * 0.5, invSize = 1 / size
+      const coords = this.moverCoords
+      for (let i = 0; i < this.stands.length; i++) {
+        const s = this.stands[i]
+        if (s.physicsBuilt) continue
+        const actR = s.boundRadius + GROTTO_PHYSICS_ACTIVATE_R
+        const actSq = actR * actR
+        const dsx = s.x - px, dsz = s.z - pz
+        const wx = dsx > halfSize || dsx < -halfSize ? s.x - size * Math.round(dsx * invSize) : s.x
+        const wz = dsz > halfSize || dsz < -halfSize ? s.z - size * Math.round(dsz * invSize) : s.z
+        const pdx = wx - px, pdz = wz - pz
+        let near = pdx * pdx + pdz * pdz <= actSq
+        if (!near && activeMovers > 0) {
+          for (let j = 0; j < activeMovers; j++) {
+            const mx = coords[j * 2], mz = coords[j * 2 + 1]
+            const dmx = s.x - mx, dmz = s.z - mz
+            const mwx = dmx > halfSize || dmx < -halfSize ? s.x - size * Math.round(dmx * invSize) : s.x
+            const mwz = dmz > halfSize || dmz < -halfSize ? s.z - size * Math.round(dmz * invSize) : s.z
+            const mdx = mwx - mx, mdz = mwz - mz
+            if (mdx * mdx + mdz * mdz <= actSq) { near = true; break }
+          }
+        }
+        if (near) this.ensureStandPhysics(s)
+      }
+    }
+
+    if (moved && this.colliders.length > 0) this.shiftColliders(px, pz)
+  }
+
+  private shiftColliders(px: number, pz: number): void {
     const size = this.sampler.data.size
     const halfSize = size * 0.5
     const invSize = 1 / size
@@ -1020,6 +1182,7 @@ export class Grottos implements System {
       } else {
         // The young are thinned for a weaker device; the grown, which can be hit, are always drawn.
         let young = 0
+        let maxWant = -1
         const youngShown = Math.round(s.youngTotal * qualityShare)
         const plants = s.site.plants
         const offX = x - s.x - camX, offZ = z - s.z - camZ
@@ -1050,7 +1213,12 @@ export class Grottos implements System {
             }
             if (want > lodCap) want = lodCap
           }
+          if (want > maxWant) maxWant = want
           if (want !== s.level[i]) { s.level[i] = want; changed = true }
+        }
+        if (maxWant > s.builtMaxLod) {
+          this.ensureStandVisual(s, maxWant)
+          changed = true
         }
       }
       if (changed) this.deal(s)
