@@ -78,6 +78,15 @@ export const buggyFlightSlip = defineParam({
   id: 'buggy.flightSlip', label: 'Stall blending', group: 'Buggy', scope: 'world',
   default: true,
 })
+/**
+ * Aerodynamic nose-down stall recovery authority with wings deployed (#687). Scales the smooth,
+ * physics-simulated pitching moment that drops the nose into a recovery dive whenever forward
+ * airspeed falls below flying speed, then fades cleanly to 0 once locked-in flight resumes.
+ */
+export const buggyStallPitch = defineParam({
+  id: 'buggy.stallPitch', label: 'Stall nose-down recovery', group: 'Buggy', scope: 'world',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
 /** "Powered loops": the nose speed boost also applies at full stick. */
 export const buggyFlightLooPower = defineParam({
   id: 'buggy.flightLooPower', label: 'Powered loops', group: 'Buggy', scope: 'world',

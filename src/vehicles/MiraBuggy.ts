@@ -24,7 +24,7 @@ import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyFrontBrakeBias, buggyGrip,
-  buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax, buggyHandbrakeGrip, buggyHandbrakeStop, buggyHandbrakeEase, buggyCreepSpeed, buggyCreepSteerScale,
+  buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggyStallPitch, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax, buggyHandbrakeGrip, buggyHandbrakeStop, buggyHandbrakeEase, buggyCreepSpeed, buggyCreepSteerScale,
   buggyTraction, buggyTyreSize, buggyRoofGrip, buggyBodyGrip, buggySelfRightSpeed, buggySelfRightSpin,
 } from './buggyParams'
 import { applyLava, floatPoints, lavaThickness } from './lava'
@@ -314,6 +314,92 @@ const CATCH_END = 360
 const GLIDE_LIFT = 0.07
 const GLIDE_G = 5
 const GLIDE_GRAVITY = 0.6
+/**
+ * Winged stall nose-down pitch recovery tuning (#687). When forward airspeed along the nose drops
+ * below `recoverSpeed`, an aerodynamic center-of-pressure restoring moment pitches the nose smoothly
+ * and aggressively toward `targetPitchRad` (~-45 deg dive) so gravity accelerates the buggy back to
+ * flying speed and hands off seamlessly into locked-in glide with zero porpoising.
+ */
+export const BUGGY_STALL_TUNE = {
+  /** Forward airspeed (m/s at 1 atm) at or below which stall recovery reaches full authority. */
+  fullSpeed: 6,
+  /** Forward airspeed (m/s at 1 atm) at or above which wings are locked in (zero stall torque). */
+  recoverSpeed: 14,
+  /** Target recovery dive pitch (rad, negative = nose down; -0.78 rad is ~-45 deg). */
+  targetPitchRad: -0.78,
+  /** Nose-down aerodynamic restoring stiffness (rad/s^2 per rad above target dive pitch). */
+  pitchK: 14,
+  /** Aerodynamic pitch-rate damping during stall recovery (1/s) for critically damped settling. */
+  pitchDamp: 5,
+  /** Maximum nose-down angular acceleration (rad/s^2) so steep stalls stay smooth, never snappy. */
+  maxDownAlpha: 18,
+  /** Maximum arresting angular acceleration (rad/s^2) when braking excess downward pitch rate. */
+  maxDampAlpha: 8,
+  /** Minimum |up.y| for full pitch projection; tapers linearly through 0 at knife-edge roll. */
+  upFull: 0.25,
+  /** Rotational damping in deep stall; blends smoothly into cruise angular drag as stall fades. */
+  stallAngularDrag: 1.8,
+} as const
+
+export interface WingStallOut {
+  /** Smooth stall severity in [0, 1] (0 = locked-in flight, 1 = deep stall). */
+  stall: number
+  /** Body-local Unity X angular acceleration (rad/s^2, positive = nose toward belly). */
+  pitchAlpha: number
+}
+
+const BUGGY_STALL_OUT: WingStallOut = { stall: 0, pitchAlpha: 0 }
+
+/**
+ * Pure aerodynamic stall nose-down pitching moment for winged buggy flight (#687).
+ * Uses gimbal-lock-free world pitch (`asin(fwdY)`) and projects onto the body's pitch axis via
+ * `upY` so both upright and inverted stalls pitch the nose world-down without flat-spinning at
+ * knife-edge roll. Returns strictly `{ stall: 0, pitchAlpha: 0 }` above `recoverSpeed` or in vacuum.
+ */
+export function buggyWingStallRecovery(
+  vFwd: number,
+  fwdY: number,
+  upY: number,
+  pitchDownRate: number,
+  air: number,
+  wingState: number,
+  gain = 1,
+  out: WingStallOut = { stall: 0, pitchAlpha: 0 },
+): WingStallOut {
+  out.stall = 0
+  out.pitchAlpha = 0
+  if (!(air > 0) || !(wingState > 0) || !(gain > 0)) return out
+  if (!Number.isFinite(vFwd) || !Number.isFinite(fwdY) || !Number.isFinite(upY) || !Number.isFinite(pitchDownRate)) return out
+  const airScale = air > 1 ? 1 / Math.sqrt(air) : 1
+  const fullSpeed = BUGGY_STALL_TUNE.fullSpeed * airScale
+  const recoverSpeed = BUGGY_STALL_TUNE.recoverSpeed * airScale
+  if (vFwd >= recoverSpeed) return out
+  const span = Math.max(1e-4, recoverSpeed - fullSpeed)
+  const u = vFwd <= fullSpeed ? 1 : (recoverSpeed - vFwd) / span
+  const stall = u * u * (3 - 2 * u)
+  out.stall = stall
+
+  const clampedFwdY = Math.max(-1, Math.min(1, fwdY))
+  const pitchRad = Math.asin(clampedFwdY)
+  const pitchErr = pitchRad - BUGGY_STALL_TUNE.targetPitchRad
+  const upAlign = Math.abs(upY) >= BUGGY_STALL_TUNE.upFull
+    ? Math.sign(upY)
+    : upY / BUGGY_STALL_TUNE.upFull
+  const worldDownRate = pitchDownRate * upAlign
+  let worldDownAlpha = 0
+  if (pitchErr > 0) {
+    worldDownAlpha = pitchErr * BUGGY_STALL_TUNE.pitchK - worldDownRate * BUGGY_STALL_TUNE.pitchDamp
+    if (worldDownAlpha > BUGGY_STALL_TUNE.maxDownAlpha) worldDownAlpha = BUGGY_STALL_TUNE.maxDownAlpha
+    else if (worldDownAlpha < -BUGGY_STALL_TUNE.maxDampAlpha) worldDownAlpha = -BUGGY_STALL_TUNE.maxDampAlpha
+  } else if (worldDownRate > 0) {
+    // At or steeper than the recovery dive angle: damp excess downward tumble without pulling up.
+    worldDownAlpha = Math.max(-BUGGY_STALL_TUNE.maxDampAlpha, -worldDownRate * BUGGY_STALL_TUNE.pitchDamp)
+  }
+  const airAuthority = Math.min(1, air)
+  const envelope = stall * airAuthority * Math.min(1, wingState) * gain
+  out.pitchAlpha = worldDownAlpha * upAlign * envelope
+  return out
+}
 /** A change of velocity in one step (m/s) that counts as a blow, for the force fields' absorb effect. */
 const BLOW_MIN = 4
 /** The change that shows at full strength, and the shortest time (s) between two blows shown. */
@@ -1364,7 +1450,7 @@ export class MiraBuggy extends Vehicle {
     if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
       this.applyAirborneGyro(dt, smoothed, wv, getClearance)
     }
-    if (this.shouldWingsBeOpen) this.fly(dt, myVelocity, smoothed)
+    if (this.shouldWingsBeOpen) this.fly(dt, myVelocity, smoothed, grounded, onLiquidSurface)
     else if (nextGen) {
       // The tyres do the braking and the parking, so only the free rolling drag remains.
       ub.maxAngularVelocity = 7
@@ -1976,7 +2062,7 @@ export class MiraBuggy extends Vehicle {
   }
 
   /** Flight, VB 389-480. Runs on the wish to fly (`_shouldWingsBeOpen`), as in the source. */
-  private fly(dt: number, myVelocity: number, smoothed: THREE.Vector4): void {
+  private fly(dt: number, myVelocity: number, smoothed: THREE.Vector4, grounded: number, onLiquidSurface: boolean): void {
     const ub = this.ub
     const q = ub.q
     this.motorInputSmoothed = lerp(
@@ -1996,6 +2082,12 @@ export class MiraBuggy extends Vehicle {
     const pitch = signedAngle(e.x)
     const agility = buggyFlightAgility.value
     const locVelSq = locVel.lengthSq()
+    const stallGain = buggyStallPitch.value
+    const airborneStallEligible = grounded === 0 && !onLiquidSurface && !this.brakes && air > 0 && stallGain > 0
+    const pitchDownRate = -(ub.angvel.x * ub.r00 + ub.angvel.y * ub.r10 + ub.angvel.z * ub.r20)
+    const stallOut = airborneStallEligible
+      ? buggyWingStallRecovery(locVel.z, -ub.r12, ub.r11, pitchDownRate, air, this.wingState, stallGain, BUGGY_STALL_OUT)
+      : (BUGGY_STALL_OUT.stall = 0, BUGGY_STALL_OUT.pitchAlpha = 0, BUGGY_STALL_OUT)
     if (locVelSq > stallSpeed) {
       ub.drag = (myVelocity / buggyFlightDrag.value) * 0.3 * air
 
@@ -2050,7 +2142,7 @@ export class MiraBuggy extends Vehicle {
           groundVelocity.y += this.thermalAirspeed
           ub.setVelocity(groundVelocity)
         }
-        ub.addRelativeTorqueAcceleration(mis * 10 * agility * aeroTorque, 0, smoothed.x * -13 * agility * aeroTorque, dt)
+        ub.addRelativeTorqueAcceleration(mis * 10 * agility * aeroTorque + stallOut.pitchAlpha, 0, smoothed.x * -13 * agility * aeroTorque, dt)
       }
 
       // Dihedral, VB 436-451.
@@ -2060,12 +2152,23 @@ export class MiraBuggy extends Vehicle {
         ub.addRelativeTorque(0, (e.z - 180) * 0.4 * aeroTorque, 0)
       }
 
-      ub.angularDrag = 5 * (air > 1 ? 1 + (air - 1) * 0.35 : 1)
+      const cruiseAngularDrag = 5 * (air > 1 ? 1 + (air - 1) * 0.35 : 1)
+      ub.angularDrag = stallOut.stall > 0
+        ? lerp(cruiseAngularDrag, BUGGY_STALL_TUNE.stallAngularDrag, stallOut.stall)
+        : cruiseAngularDrag
     } else {
-      // Stalling, VB 474-479. `y + 0.5 * 100` is the source's precedence: y + 50.
-      ub.angularDrag = 1
+      // Deep low-speed stall, VB 474-479. Airborne stalls use the unified smooth aerodynamic
+      // nose-down recovery (#687); grounded or disabled recovery retains the legacy low-speed fall.
       ub.drag = (myVelocity / buggyFlightDrag.value) * 9 * air
-      ub.addRelativeTorque((smoothed.y + 0.5 * 100) * aeroTorque, 0, smoothed.x * -30 * aeroTorque)
+      if (airborneStallEligible) {
+        ub.angularDrag = BUGGY_STALL_TUNE.stallAngularDrag
+        const airAuthority = Math.min(1, air)
+        ub.addRelativeTorqueAcceleration(smoothed.y * 4 * agility * airAuthority + stallOut.pitchAlpha, 0, 0, dt)
+        ub.addRelativeTorque(0, 0, smoothed.x * -30 * aeroTorque)
+      } else {
+        ub.angularDrag = 1
+        ub.addRelativeTorque((smoothed.y + 0.5 * 100) * aeroTorque, 0, smoothed.x * -30 * aeroTorque)
+      }
     }
   }
 
