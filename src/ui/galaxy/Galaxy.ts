@@ -22,7 +22,7 @@ import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
 import { liftPlacement, placementOf, placeWordmark, wordmarkRise, wordmarkSize, wordmarkCurvature, MARK_PLANE_FEATHER, MARK_PLANE_DISSOLVE_TOP, MARK_PLANE_DISSOLVE_BOT, MARK_PLANE_DISSOLVE_NOISE, MARK_PLANE_DISSOLVE_CLEAR, wordmarkVisibleAbovePlane, poseView, raisePlacement, surfacePoint, type Placement, WordmarkRig, WORDMARK_SCENE_GLSL, wordmarkCrispPass, wordmarkPlacement, wordmarkSolid } from '../brand/wordmarkScene'
-import { MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
+import { HALO_FIELD_DENSITY, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
 import { ASPECT } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
 import { recordStartupLobbyFrame, startupTiming } from '../../core/diagnostics'
@@ -1180,7 +1180,13 @@ void main() {
         if (uRevealMark < 50.0) { float k = uRevealMark - 0.1 - sunDistance; float kt = k / 0.07; c += vec3(1.0, 0.86, 0.66) * halo * 1.6 * (k > 0.0 ? exp(-k / 0.25) : exp(-(kt * kt))); }
       }
 #endif
+#ifdef MARK_ONLY
       if (cover > 0.0) {
+#else
+      // When the crisp pass draws the letters at full DPR, skip the ~70-line metallic bevel,
+      // 3D noise and planet-shadow fill in the main galaxy pass (#151).
+      if (cover > 0.0 && uMarkCrisp < 0.5) {
+#endif
         vec3 mark = vec3(0.008, 0.016, 0.039), rimColour = mix(vec3(1.0, 0.86, 0.66), WARM, 0.3);
         float line = 1.0 - wordmarkCoverage(d + max(0.012, 1.5 * markW), markW), lineStrength = 0.85;
         if (uMarkMode != 2) {
@@ -1253,13 +1259,13 @@ void main() {
         if (traceT < markAt.z - 0.05) mark += orbitLines;
         markColour = mark; markCover = cover;
 #ifndef MARK_ONLY
-        // With the crisp pass on, the letters are drawn there, at the screen's full resolution.
-        if (uMarkCrisp < 0.5) c = mix(c, mark, cover);
+        // With the crisp pass off, blend the letters directly into the main galaxy pass.
+        c = mix(c, mark, cover);
         // In front of the sun the letters hide it, its glow and its shafts. Behind it they are
         // only seen through the shafts, which are thinner over the letters than between them.
         // (With the crisp pass on, its opaque letters do this; dimming here at this pass's coarser
         // coverage would leave a dark fringe outside their edges.)
-        float hide = cover * (1.0 - uMarkCrisp) * invHermite(uDive, 0.15, 1.0 / 0.15);
+        float hide = cover * invHermite(uDive, 0.15, 1.0 / 0.15);
         if (uMarkMode == 2) { sunLight *= 1.0 - hide; sunHaze *= 1.0 - hide; sunShafts *= 1.0 - hide; flare *= 1.0 - hide; }
         else { sunShafts *= 1.0 - 0.55 * hide; sunHaze *= 1.0 - 0.35 * hide; }
 #endif
@@ -2400,8 +2406,18 @@ export class Galaxy {
     if (held && !glassChanged && this.wake <= 0 && this.shownHeld) { if (this.upload(gl)) this.wake = 1; this.idle++; return }
     this.shownHeld = held
     this.wake = Math.max(0, this.wake - 1)
+    // The letters at full device resolution, in their own pass, when the screen is finer than the galaxy's canvas.
+    // Glass samples this framebuffer. A separate high-resolution logo plane would
+    // cover the finished material wherever a card or button overlaps the mark.
+    const crispRatio = Math.min(policy?.crispMaxDpr ?? 3, devicePixelRatio || 1)
+    const smear = this.flight && this.blurProgram && this.blur > 0.003 && qualityShed(2) < 1
+    const crisp = !smear && this.dive <= 0 && !glassBackdrop && (policy?.crispAllowed ?? true) && this.markCrisp?.ok && mark.placement && mark.wipe > 0 && wordmarkCrispPass.value && crispRatio > this.canvas.width / Math.max(1, this.hostWidth) + 0.05 ? this.markCrisp : null
     // The wordmark's field is baked (first, and if drawn much larger) before the frame starts.
-    if (mark.placement) this.logo!.distanceField!.ensure(mark.pixelsPerUnit, null)
+    // When the crisp pass draws the letters at full DPR, the main pass only needs the soft outer
+    // halo (HALO_FIELD_DENSITY = 64, 9x fewer texels); a later non-crisp frame upgrades cleanly.
+    if (mark.placement && (mark.wipe > 0 || this.logo!.distanceField!.density === 0)) {
+      this.logo!.distanceField!.ensure(mark.pixelsPerUnit, null, crisp || mark.wipe <= 0 ? HALO_FIELD_DENSITY : undefined)
+    }
     gl.useProgram(this.program); this.upload(gl)
     // Pack per-world uniform arrays once into reusable typed scratch buffers (shared by main and crisp passes).
     const popBuf = this.uPopBuf, worldBuf = this.uWorldBuf, orbitBuf = this.uOrbitBuf, pulseBuf = this.uPulseBuf
@@ -2537,12 +2553,6 @@ export class Galaxy {
         gl.uniform4fv(u.uPathN, pathNView); gl.uniform4fv(u.uPathP, pathPView)
       }
     }
-    // The letters at full device resolution, in their own pass, when the screen is finer than the galaxy's canvas.
-    // Glass samples this framebuffer. A separate high-resolution logo plane would
-    // cover the finished material wherever a card or button overlaps the mark.
-    const crispRatio = Math.min(policy?.crispMaxDpr ?? 3, devicePixelRatio || 1)
-    const smear = this.flight && this.blurProgram && this.blur > 0.003 && qualityShed(2) < 1
-    const crisp = !smear && this.dive <= 0 && !glassBackdrop && (policy?.crispAllowed ?? true) && this.markCrisp?.ok && mark.placement && mark.wipe > 0 && wordmarkCrispPass.value && crispRatio > this.canvas.width / Math.max(1, this.hostWidth) + 0.05 ? this.markCrisp : null
     setFrame(gl, u, this.canvas.width, this.canvas.height, () => { this.logo!.distanceField!.bind(name => u[name]); gl.useProgram(this.program) }, crisp ? 1 : 0)
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
     if (smear) gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo)
