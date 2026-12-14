@@ -41,62 +41,87 @@ type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'mapColourAt' | 'liquidKin
  * with water and lava where the terrain says they are.
  */
 export function heightPixels(terrain: MapTerrain, pixels: number): Uint8ClampedArray {
-  const heights = new Float32Array(pixels * pixels)
+  const total = pixels * pixels
+  const heights = new Float32Array(total)
+  const hasMapColour = typeof terrain.mapColourAt === 'function'
+  const hasLiquidKind = typeof terrain.liquidKindAt === 'function'
+  // Pre-sample liquid classification in pass 1 so pass 2 can limit 4x mapColourAt supersampling
+  // strictly to shorelines, liquid boundaries, and steep land slopes instead of uniform interiors.
+  const liquids = hasLiquidKind ? new Uint8Array(total) : null
   const invPixels = 1 / pixels, size = terrain.size
   let min = Infinity, max = -Infinity
   for (let z = 0; z < pixels; z++) {
     const wz = ((z + .5) * invPixels - .5) * size
     const row = z * pixels
     for (let x = 0; x < pixels; x++) {
-      const value = terrain.heightAt(((x + .5) * invPixels - .5) * size, wz)
+      const wx = ((x + .5) * invPixels - .5) * size
+      const value = terrain.heightAt(wx, wz)
       const height = Number.isFinite(value) ? value : 0
       heights[row + x] = height
       if (height < min) min = height
       if (height > max) max = height
+      if (liquids) {
+        const lk = terrain.liquidKindAt!(wx, wz)
+        liquids[row + x] = lk === 'water' ? 1 : lk === 'lava' ? 2 : 0
+      }
     }
   }
-  const out = new Uint8ClampedArray(pixels * pixels * 4)
+  const out = new Uint8ClampedArray(total * 4)
   const invSpan = 1 / Math.max(1, max - min), step = size * invPixels
   const invRelief = 1 / (step * 6), q = step * 0.25, inv255 = 1 / 255
   const top = MAP_LUMA[1] / 1.2, lumaLo = MAP_LUMA[0], lumaHi = MAP_LUMA[1]
-  const hasMapColour = typeof terrain.mapColourAt === 'function'
-  const hasLiquidKind = typeof terrain.liquidKindAt === 'function'
   const maxIdx = pixels - 1
+  const gradThresh = step * 0.75
   for (let z = 0; z < pixels; z++) {
     const wz = ((z + .5) * invPixels - .5) * size
     const row = z * pixels
     const prevRow = (z > 0 ? z - 1 : 0) * pixels
     const nextRow = (z < maxIdx ? z + 1 : maxIdx) * pixels
+    const wrapPrevRow = (z > 0 ? z - 1 : maxIdx) * pixels
+    const wrapNextRow = (z < maxIdx ? z + 1 : 0) * pixels
     for (let x = 0; x < pixels; x++) {
       const i = row + x, height = (heights[i] - min) * invSpan
       const dx = heights[row + (x < maxIdx ? x + 1 : maxIdx)] - heights[row + (x > 0 ? x - 1 : 0)]
       const dz = heights[nextRow + x] - heights[prevRow + x]
       const relief = (dx + dz) * invRelief, wx = ((x + .5) * invPixels - .5) * size
-      const liquid = hasLiquidKind ? terrain.liquidKindAt!(wx, wz) : null
+      const liqCode = liquids ? liquids[i] : 0
       let r: number, g: number, b: number
       if (hasMapColour) {
         // Fit the world's colour into MAP_LUMA first (scaling keeps hue; an even grey lifts
         // black rock, which has none), then shade, so relief survives on dark worlds. Shadows
         // may fall below the band; nothing lit rises above it.
-        // Average four samples a quarter pixel either side of the centre: the hook's grid is
-        // finer than the map but not aligned to it, so one sample stair-steps every shoreline.
-        const c0 = terrain.mapColourAt!(wx - q, wz - q), c1 = terrain.mapColourAt!(wx + q, wz - q)
-        const c2 = terrain.mapColourAt!(wx - q, wz + q), c3 = terrain.mapColourAt!(wx + q, wz + q)
-        r = (((c0 >> 16) & 255) + ((c1 >> 16) & 255) + ((c2 >> 16) & 255) + ((c3 >> 16) & 255)) * 0.25
-        g = (((c0 >> 8) & 255) + ((c1 >> 8) & 255) + ((c2 >> 8) & 255) + ((c3 >> 8) & 255)) * 0.25
-        b = ((c0 & 255) + (c1 & 255) + (c2 & 255) + (c3 & 255)) * 0.25
+        // Supersample 4x on shorelines, inland liquid edges (wrapped across the seam), and steep
+        // land slopes so coastlines stay anti-aliased while uniform land and deep sea take 1 tap.
+        const wxm = x > 0 ? x - 1 : maxIdx, wxp = x < maxIdx ? x + 1 : 0
+        const shoreline = liquids !== null && (
+          liquids[row + wxm] !== liqCode || liquids[row + wxp] !== liqCode
+          || liquids[wrapPrevRow + x] !== liqCode || liquids[wrapNextRow + x] !== liqCode
+        )
+        const steepLand = liqCode === 0 && ((dx < 0 ? -dx : dx) + (dz < 0 ? -dz : dz) > gradThresh)
+        if (shoreline || steepLand) {
+          const c0 = terrain.mapColourAt!(wx - q, wz - q), c1 = terrain.mapColourAt!(wx + q, wz - q)
+          const c2 = terrain.mapColourAt!(wx - q, wz + q), c3 = terrain.mapColourAt!(wx + q, wz + q)
+          r = (((c0 >> 16) & 255) + ((c1 >> 16) & 255) + ((c2 >> 16) & 255) + ((c3 >> 16) & 255)) * 0.25
+          g = (((c0 >> 8) & 255) + ((c1 >> 8) & 255) + ((c2 >> 8) & 255) + ((c3 >> 8) & 255)) * 0.25
+          b = ((c0 & 255) + (c1 & 255) + (c2 & 255) + (c3 & 255)) * 0.25
+        } else {
+          const c = terrain.mapColourAt!(wx, wz)
+          r = (c >> 16) & 255
+          g = (c >> 8) & 255
+          b = c & 255
+        }
         let luma = (.2126 * r + .7152 * g + .0722 * b) * inv255
         // Headroom under the cap, so lit slopes still read brighter on pale worlds.
         if (luma > top) { const fit = top / luma; r *= fit; g *= fit; b *= fit }
         else if (luma < lumaLo) { const lift = (lumaLo - luma) * 255; r += lift; g += lift; b += lift }
         // Ground takes the full hillshade; a liquid surface is flat, so only a hint of the bed.
-        const shade = liquid ? Math.max(.9, Math.min(1.08, 1 + relief * .15)) : Math.max(.45, Math.min(1.3, 1 + relief))
+        const shade = liqCode ? Math.max(.9, Math.min(1.08, 1 + relief * .15)) : Math.max(.45, Math.min(1.3, 1 + relief))
         r *= shade; g *= shade; b *= shade
         luma = (.2126 * r + .7152 * g + .0722 * b) * inv255
         if (luma > lumaHi) { const fit = lumaHi / luma; r *= fit; g *= fit; b *= fit }
       } else {
         const shade = Math.max(.4, Math.min(1.3, .85 + relief))
-        if (liquid) { r = liquid === 'lava' ? 190 : 40; g = liquid === 'lava' ? 70 : 82; b = liquid === 'lava' ? 24 : 112 }
+        if (liqCode) { r = liqCode === 2 ? 190 : 40; g = liqCode === 2 ? 70 : 82; b = liqCode === 2 ? 24 : 112 }
         else { r = (65 + height * 125) * shade; g = (50 + height * 95) * shade; b = (44 + height * 75) * shade }
       }
       const o = i * 4
@@ -504,11 +529,23 @@ export class Minimap {
       query.addEventListener('change', changed); this.unwatchRatio = () => query.removeEventListener('change', changed)
     }
     watchRatio()
-    this.regenerate(); this.unsubscribe = terrain.onRegenerate?.(() => this.regenerate())
+    // Defer the initial terrain bake until warmTerrain() (entry async pipeline wait) or the first
+    // visible draw so cold lobby boot pays zero height/mapColour sampling while the map is hidden.
+    this.terrainDirty = true
+    this.unsubscribe = terrain.onRegenerate?.(() => { this.terrainDirty = true; this.lastDraw = -Infinity })
   }
   private lastRx = NaN
   private lastRz = NaN
-  private regenerate(): void {
+  private terrainDirty = true
+  /** True when the offscreen terrain texture still needs baking for the current terrain state. */
+  get needsTerrainBake(): boolean { return this.terrainDirty }
+  /** Bake the offscreen terrain map ahead of first display (e.g. during async shader warm-up). */
+  warmTerrain(): void {
+    if (!this.terrainDirty) return
+    this.bakeTerrain()
+  }
+  private bakeTerrain(): void {
+    this.terrainDirty = false
     this.bakedKey = this.colourKey(); this.baked = performance.now()
     // The lobby globe projects this same generated summit centre onto its north pole.
     this.pole = this.terrain.summit?.() ?? null
@@ -516,6 +553,9 @@ export class Minimap {
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
     data.data.set(heightPixels(this.terrain, this.pixels)); ctx.putImageData(data, 0, 0)
     this.element.dataset.revision = String(Number(this.element.dataset.revision || 0) + 1)
+  }
+  private regenerate(): void {
+    this.bakeTerrain()
     this.draw()
   }
   /** Copied into pooled slots: the caller's list is free to change afterwards. */
@@ -586,6 +626,11 @@ export class Minimap {
   update(knownNow?: number): void {
     const now = knownNow ?? performance.now()
     this.turn = this.northUp || !this.hasView ? 0 : followTurn(this.turn, this.viewHeading)
+    if (this.terrainDirty) {
+      this.lastDraw = now
+      this.draw(now)
+      return
+    }
     // Every frame the terrain, ticks, N and marks turn by transforms; the marks are redrawn
     // at the new angle only once they have been carried REDRAW_TURN and at most once per
     // TURN_REDRAW_MS, so rapid steering turns keep 60/120 Hz CSS rotation without spamming 2D redraws.
@@ -609,6 +654,7 @@ export class Minimap {
    * Vehicles past the rim become glyphs on it, on the bearing toward them.
    */
   private draw(now = performance.now()): void {
+    if (this.terrainDirty) this.bakeTerrain()
     this.drawnTurn = this.turn
     const ctx = this.canvasCtx ?? (this.canvasCtx = this.canvas.getContext('2d')!), n = this.pixels, size = this.terrain.size
     const me = this.self
