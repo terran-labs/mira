@@ -29,10 +29,14 @@
 
 /** A suspension's tuning: how hard it is damped and where its stops are. */
 export interface SuspensionTune {
-  /** Damping as a share of critical. */
+  /** Compression damping as a share of critical (and rebound damping when `reboundDamping` is omitted). */
   damping: number
+  /** Optional separate rebound damping as a share of critical (defaults to `damping`; #688). */
+  reboundDamping?: number
   /** Past the bump stop the spring is this many times stiffer. */
   bumpStiffness: number
+  /** Optional progressive hydraulic bump-stop velocity dissipation factor (0 = pure elastic bump spring; #688). */
+  bumpDamping?: number
   /** The most one wheel carries from its spring, as a multiple of its share of the weight. */
   loadMax: number
   /** Reference gravity the spring is rated for, m/s^2. */
@@ -75,10 +79,40 @@ export function springRates(share: number, travel: number, gravity: number, tune
  *   vN       the contact's speed along the ground's normal, m/s (negative closing)
  *   radius   the tyre's radius, for the sidewall's give before the hard stop
  * Never negative: a spring pushes, it does not pull a wheel down onto the ground.
+ * Supports optional asymmetric compression/rebound damping (`tune.reboundDamping`) and
+ * progressive hydraulic bump-stop energy dissipation (`tune.bumpDamping`) while staying
+ * bit-for-bit identical when omitted (#688).
  */
 export function suspensionLoad(squeeze: number, travel: number, vN: number, rates: SpringRates, share: number, radius: number, dt: number, tune: SuspensionTune = DEFAULT_SUSPENSION): number {
   const { spring, damper } = rates
-  const sprung = spring * Math.min(squeeze, travel) + spring * tune.bumpStiffness * Math.max(0, squeeze - travel) - damper * vN
+  const hasAsymRebound = tune.reboundDamping !== undefined && tune.damping > 1e-6
+  const reboundScale = hasAsymRebound ? Math.max(0, tune.reboundDamping! / tune.damping) : 1
+  const bumpDepth = Math.max(0, squeeze - travel)
+  const bumpDamp = tune.bumpDamping !== undefined && tune.bumpDamping > 0 ? tune.bumpDamping : 0
+  let springTerm = spring * Math.min(squeeze, travel) + spring * tune.bumpStiffness * bumpDepth
+  let dampTerm = vN > 0 && hasAsymRebound ? -damper * reboundScale * vN : -damper * vN
+  if (bumpDepth > 0 && bumpDamp > 0) {
+    const bumpSpan = Math.max(0.05, tune.sidewall * Math.max(0.1, radius))
+    const u = Math.min(1, bumpDepth / bumpSpan)
+    if (vN < 0) {
+      // Progressive hydraulic bump-stop compression arrest, stability-capped so it dissipates
+      // closing velocity cleanly instead of numerically bouncing the chassis back upward.
+      const hydComp = damper * bumpDamp * u * u * -vN
+      dampTerm += hydComp
+      if (share > 0 && dt > 0) {
+        dampTerm = Math.min(dampTerm, 0.85 * share * (-vN) / dt)
+      }
+    } else if (vN > 0) {
+      // Hydraulic bump-stop rebound bleed absorbs stored bump-spring recoil cleanly.
+      const hydReb = damper * reboundScale * bumpDamp * 0.6 * u * vN
+      dampTerm -= hydReb
+      if (share > 0 && dt > 0) {
+        dampTerm = Math.max(dampTerm, -0.85 * share * vN / dt)
+      }
+    }
+    springTerm = Math.min(springTerm, share * tune.g0 * tune.loadMax)
+  }
+  const sprung = springTerm + dampTerm
   let load = Math.max(0, Math.min(sprung, share * tune.g0 * tune.loadMax))
   const hardAt = travel + tune.sidewall * radius
   if (squeeze > hardAt && vN < 0 && dt > 0) {
@@ -88,17 +122,99 @@ export function suspensionLoad(squeeze: number, travel: number, vN: number, rate
   return Number.isFinite(load) ? load : 0
 }
 
-/** A compression spring with a progressive stop and separate rebound damping, as used by Buggy. */
+/** Optional Baja hydraulic shock parameters for progressiveSuspensionLoad (#688). */
+export interface BajaShockOptions {
+  /** Contact velocity along the shock axis, m/s (negative closing/compressing, positive extending). */
+  vN?: number
+  /** Wheel's share of chassis mass, for explicit-Euler compression/rebound stability capping. */
+  share?: number
+  /** Physics step duration, seconds. */
+  dt?: number
+  /** Gravity magnitude, m/s^2, for weight-referenced elastic load capping. */
+  gravity?: number
+  /** High-speed compression blow-off threshold (m/s): above this closing speed, bypass valving
+   *  softens spike forces so sharp bumps tuck the wheel instead of vaulting the chassis. */
+  blowOffSpeed?: number
+  /** Hydraulic bump-stop rebound bleed share (damps unloading out of deep bump-stop compression). */
+  bumpRebound?: number
+  /** Maximum elastic spring + bump-stop load as a multiple of wheel weight. */
+  loadMax?: number
+}
+
+/**
+ * A compression spring with a progressive hydraulic bump-stop and asymmetric rebound damping,
+ * as used by Buggy (and Jet oleo gear without `opts`). When `opts` is provided (#688), applies
+ * Baja internal-bypass compression blow-off, progressive hydraulic bump-stop energy dissipation
+ * on both compression and rebound, elastic load capping, and explicit-Euler velocity arrest
+ * clamping so high drops plant cleanly without pogo rebound.
+ */
 export function progressiveSuspensionLoad(
   spring: number, damper: number, rebound: number, bumpCompression: number, bumpSpring: number, bumpDamping: number,
+  opts?: BajaShockOptions,
 ): number {
-  if (damper < 0) damper *= rebound
-  if (bumpCompression > 0) {
-    const x = bumpCompression
-    spring += bumpSpring * (x < 1 ? x * x : 2 * x - 1)
-    damper *= 1 + bumpDamping * Math.min(1, x)
+  if (!opts) {
+    if (damper < 0) damper *= rebound
+    if (bumpCompression > 0) {
+      const x = bumpCompression
+      spring += bumpSpring * (x < 1 ? x * x : 2 * x - 1)
+      damper *= 1 + bumpDamping * Math.min(1, x)
+    }
+    return Math.max(0, damper + spring)
   }
-  return Math.max(0, damper + spring)
+  let s = Number.isFinite(spring) ? spring : 0
+  let d = Number.isFinite(damper) ? damper : 0
+  const x = Number.isFinite(bumpCompression) && bumpCompression > 0 ? bumpCompression : 0
+  const reb = Number.isFinite(rebound) && rebound >= 0 ? rebound : 1
+  const bSpring = Number.isFinite(bumpSpring) && bumpSpring > 0 ? bumpSpring : 0
+  const bDamp = Number.isFinite(bumpDamping) && bumpDamping > 0 ? bumpDamping : 0
+  const vN = opts.vN !== undefined && Number.isFinite(opts.vN) ? opts.vN : 0
+
+  // High-speed compression blow-off (Baja bypass shim stack): soak sharp washboard hits cleanly.
+  const blow = opts.blowOffSpeed !== undefined && Number.isFinite(opts.blowOffSpeed) && opts.blowOffSpeed > 0 ? opts.blowOffSpeed : 0
+  if (d > 0 && blow > 0 && vN < -blow) {
+    const vClose = -vN
+    const c = d / vClose
+    d = c * (blow + (vClose - blow) * 0.45)
+  }
+
+  // Asymmetric rebound damping: firmer extension absorbs landing energy without pogo bounce.
+  if (d < 0) d *= reb
+
+  // Progressive hydraulic bump-stop zone: gentle elastic progression + strong hydraulic dissipation.
+  if (x > 0) {
+    s += bSpring * (x < 1 ? x * x : 2 * x - 1)
+    if (bDamp > 0) {
+      const xZone = Math.min(1.5, x)
+      if (d > 0) {
+        d *= 1 + bDamp * xZone * (0.45 + 0.55 * Math.min(1, xZone))
+      } else if (d < 0) {
+        const bumpReb = opts.bumpRebound !== undefined && Number.isFinite(opts.bumpRebound) && opts.bumpRebound >= 0 ? opts.bumpRebound : 0.55
+        d *= 1 + bDamp * bumpReb * Math.min(1, xZone)
+      }
+    }
+  }
+
+  // Elastic spring load cap prevents deep bump-stop compression from catapulting the chassis.
+  const share = opts.share !== undefined && Number.isFinite(opts.share) && opts.share > 0 ? opts.share : 0
+  const gRef = opts.gravity !== undefined && Number.isFinite(opts.gravity) && opts.gravity > 0 ? opts.gravity : DEFAULT_SUSPENSION.g0
+  const loadMax = opts.loadMax !== undefined && Number.isFinite(opts.loadMax) && opts.loadMax > 0 ? opts.loadMax : 0
+  if (share > 0 && loadMax > 0) {
+    s = Math.min(s, share * gRef * loadMax)
+  }
+
+  // Explicit-Euler damper stability cap: hydraulic damping can cancel up to 85% of closing or
+  // opening velocity per step without ever overshooting zero and injecting synthetic bounce.
+  const dt = opts.dt !== undefined && Number.isFinite(opts.dt) && opts.dt > 0 ? opts.dt : 0
+  if (share > 0 && dt > 0 && opts.vN !== undefined && Number.isFinite(opts.vN)) {
+    if (vN < 0 && d > 0) {
+      d = Math.min(d, (0.85 * share * -vN) / dt)
+    } else if (vN > 0 && d < 0) {
+      d = Math.max(d, -(0.85 * share * vN) / dt)
+    }
+  }
+
+  const load = Math.max(0, s + d)
+  return Number.isFinite(load) ? load : 0
 }
 
 /**

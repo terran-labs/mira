@@ -294,6 +294,21 @@ export const buggyAirMaxSteer = defineParam({
   id: 'buggy.airMaxSteer', label: 'Airborne 4WS reach (deg)', group: 'Buggy', scope: 'world',
   default: 45, min: 15, max: 55, step: 1,
 })
+/** Baja shock main spring stiffness multiplier (1.0 default; #688). */
+export const buggySpringRate = defineParam({
+  id: 'buggy.springRate', label: 'Spring stiffness', group: 'Buggy', scope: 'world',
+  default: 1, min: 0.5, max: 1.8, step: 0.05,
+})
+/** Baja progressive hydraulic bump-stop velocity dissipation factor (#688). */
+export const buggyBumpDamp = defineParam({
+  id: 'buggy.bumpDamp', label: 'Hydraulic bump-stop damping', group: 'Buggy', scope: 'world',
+  default: 3.5, min: 0, max: 8, step: 0.25,
+})
+/** Baja suspension wheel travel at rest/low speed in metres (0.40 default; #688). */
+export const buggyTravel = defineParam({
+  id: 'buggy.travel', label: 'Suspension travel (m)', group: 'Buggy', scope: 'world',
+  default: 0.4, min: 0.25, max: 0.7, step: 0.02,
+})
 
 /** Maglev leveling stiffness (rad/s²) while Zorbed and grappled in the air (#515). */
 export const zorbMaglevLevel = defineParam({
