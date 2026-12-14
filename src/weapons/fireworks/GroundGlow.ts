@@ -10,30 +10,23 @@
  * slot is hidden. Grid detail by graphics level.
  */
 import * as T from 'three/webgpu'
-import { Fn, If, float, positionWorld, uniform, uv } from 'three/tsl'
 import type { Game } from '../../core/Game'
-import { hotExposureNode } from '../../vehicles/skins/hotExposure'
-import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
+import { attachWaterHalf } from '../../world/water/sideOfSurface'
+import { createPulseGlowMaterial } from '../pulse'
 
-type N = any // TSL's arithmetic nodes are dynamically typed.
 const SLOTS = 3
 /** Grid cells across, by graphics level (0 Minimal, 1 Low and Medium, 2 High and up). */
 const CELLS = [8, 14, 22] as const
 /** Metres above the ground the glow lies, with a polygon offset, so the terrain does not cut it. */
 const LIFT = 0.6
-
-interface GlowState {
-  fade: number
-  litTint: T.Color
-}
-
-const DEFAULT_GLOW_TINT = new T.Color(0, 0, 0)
+const IDENTITY = new T.Matrix4()
+const BLACK = new T.Color(0, 0, 0)
 
 interface Slot {
-  mesh: T.Mesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
-  beyond: T.Mesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
+  mesh: T.InstancedMesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
+  beyond: T.InstancedMesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
   detachHalf: () => void
-  state: GlowState
+  litTint: T.Color
   baseTint: T.Color
   start: number
   seconds: number
@@ -58,32 +51,8 @@ export class GroundGlow {
     this.level = level
     const cells = CELLS[Math.max(0, Math.min(2, level))]
     if (!this.material) {
-      const read = (object: T.Object3D | null | undefined) => object?.userData?.groundGlow as GlowState | undefined
-      const fade: N = uniform(0).onObjectUpdate(({ object }) => read(object)?.fade ?? 0)
-      const litTint: N = uniform(DEFAULT_GLOW_TINT).onObjectUpdate(({ object }) => read(object)?.litTint ?? DEFAULT_GLOW_TINT)
-      const material = new T.MeshBasicNodeMaterial({
-        name: 'firework ground glow',
-        transparent: true, depthWrite: false, blending: T.AdditiveBlending,
-      })
-      // Skip 10-wave-sine waterHalfWeight, sqrt(), and pow(2.2) on faded slots, the 21.5% outer disc corners (r >= 1), and inactive water half.
-      const shape: N = Fn(() => {
-        const out = float(0).toVar()
-        const p: N = uv().mul(2).sub(1).toVar()
-        const rSq: N = p.dot(p).toVar()
-        If(fade.greaterThan(0.001).and(rSq.lessThan(1.0)), () => {
-          const w = waterHalfWeight(positionWorld, 'auto').toVar()
-          If(w.greaterThan(0.001), () => {
-            out.assign(float(1).sub(rSq.sqrt()).pow(2.2).mul(w))
-          })
-        })
-        return out
-      })().toVar()
-      const vGlowCol: N = litTint.mul(hotExposureNode()).toVarying('vFwGlowCol')
-      material.colorNode = vGlowCol.mul(shape)
-      material.opacityNode = shape.mul(fade)
-      material.fog = false
-      material.polygonOffset = true; material.polygonOffsetFactor = -2; material.polygonOffsetUnits = -2
-      this.material = material
+      // Share ImpactPulses' exact instanced pulse/glow shader so both compile one native WebGPU pipeline (#151).
+      this.material = createPulseGlowMaterial('glow', 'firework ground glow')
     }
     const mat = this.material
     for (let i = 0; i < SLOTS; i++) {
@@ -96,15 +65,17 @@ export class GroundGlow {
         existing.beyond.geometry = geometry
         continue
       }
-      const state: GlowState = { fade: 0, litTint: new T.Color() }
-      const mesh = new T.Mesh(geometry, mat)
-      mesh.userData.groundGlow = state
+      const mesh = new T.InstancedMesh(geometry, mat, 1)
+      mesh.setMatrixAt(0, IDENTITY)
+      mesh.setColorAt(0, BLACK)
+      mesh.instanceColor!.setUsage(T.StreamDrawUsage)
       mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = 3
-      const beyond = new T.Mesh(geometry, mat)
-      beyond.userData.groundGlow = state
+      const beyond = new T.InstancedMesh(geometry, mat, 1)
+      beyond.instanceMatrix = mesh.instanceMatrix
+      beyond.instanceColor = mesh.instanceColor
       const detachHalf = attachWaterHalf(mesh, beyond, 3)
       this.game.scene.add(mesh)
-      this.slots.push({ mesh, beyond, detachHalf, state, baseTint: new T.Color(), start: -Infinity, seconds: 1, invSeconds: 1 })
+      this.slots.push({ mesh, beyond, detachHalf, litTint: new T.Color(), baseTint: new T.Color(), start: -Infinity, seconds: 1, invSeconds: 1 })
     }
   }
 
@@ -148,11 +119,13 @@ export class GroundGlow {
     }
     position.needsUpdate = true
     slot.baseTint.copy(color)
-    slot.state.litTint.setRGB(0, 0, 0)
+    slot.litTint.setRGB(0, 0, 0)
+    slot.mesh.setColorAt(0, BLACK)
+    slot.mesh.instanceColor!.needsUpdate = true
     slot.start = this.clock + delay; slot.seconds = seconds; slot.invSeconds = 1 / seconds
     const end = slot.start + seconds
     if (end > this.maxEnd) this.maxEnd = end
-    slot.state.fade = 0; slot.mesh.visible = false
+    slot.mesh.visible = false
   }
 
   update(dt: number): void {
@@ -170,11 +143,19 @@ export class GroundGlow {
       const t = (this.clock - s.start) * s.invSeconds
       const on = t >= 0 && t < 1
       s.mesh.visible = on
-      const f = on ? (t === 0 ? 1 : (1 - t) ** 1.6) : 0
-      s.state.fade = f
       if (on) {
-        s.state.litTint.setRGB(s.baseTint.r * f, s.baseTint.g * f, s.baseTint.b * f)
+        const f = t === 0 ? 1 : (1 - t) ** 1.6
+        // Shared pulse material evaluates additive `(instanceColor * sw * hotExposure) * sw`;
+        // scaling instanceColor by f * f preserves the exact former `(baseTint * f) * (sw * f)` fade curve.
+        const f2 = f * f
+        s.litTint.setRGB(s.baseTint.r * f2, s.baseTint.g * f2, s.baseTint.b * f2)
+        s.mesh.setColorAt(0, s.litTint)
+        s.mesh.instanceColor!.needsUpdate = true
         visible = true
+      } else if (s.litTint.r !== 0 || s.litTint.g !== 0 || s.litTint.b !== 0) {
+        s.litTint.setRGB(0, 0, 0)
+        s.mesh.setColorAt(0, BLACK)
+        s.mesh.instanceColor!.needsUpdate = true
       }
     }
     this.anyVisible = visible
@@ -198,7 +179,7 @@ export class GroundGlow {
     this.anyVisible = false
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i]
-      s.start = -Infinity; s.state.fade = 0; s.state.litTint.setRGB(0, 0, 0); s.mesh.visible = false
+      s.start = -Infinity; s.litTint.setRGB(0, 0, 0); s.mesh.setColorAt(0, BLACK); s.mesh.instanceColor!.needsUpdate = true; s.mesh.visible = false
     }
   }
 
@@ -208,7 +189,7 @@ export class GroundGlow {
   dispose(): void {
     for (let i = 0; i < this.slots.length; i++) {
       const s = this.slots[i]
-      s.detachHalf(); s.mesh.removeFromParent(); s.mesh.geometry.dispose()
+      s.detachHalf(); s.beyond.dispose(); s.mesh.removeFromParent(); s.mesh.dispose(); s.mesh.geometry.dispose()
     }
     this.material?.dispose()
     this.material = null
