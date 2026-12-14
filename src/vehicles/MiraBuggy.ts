@@ -240,15 +240,100 @@ export const BUGGY_CHASSIS: ChassisSpec = {
 
 interface ChassisParts {
   readonly pieces: { lower: Float32Array; upper: Float32Array }
+  readonly toboggan: Float32Array
   readonly inertia: { x: number; y: number; z: number }
   readonly frame: { x: number; y: number; z: number; w: number }
   readonly floatPoints: ReturnType<typeof floatPoints>
 }
+
+/**
+ * Build the waxed-toboggan underbody convex hull for a buggy chassis (#697):
+ * a flat central gliding sole at the skid floor (`y = center.y - half.y`) with beveled side
+ * chines and progressive multi-station upturned bow/tail rockers that shield the protruding
+ * lower hull chin and tail across ramp angle transitions without reaching past the upper side
+ * flanks needed for side/roof tumbling.
+ */
+export function buildTobogganSkidPoints(
+  skid: ChassisSpec['skid'],
+  hull: readonly number[] = HULL,
+  hullCut = HULL_CUT,
+): Float32Array {
+  const { half, center } = skid
+  const yFloor = center.y - half.y
+  const yTop = Math.min(hullCut - 0.15, center.y + half.y * 0.55)
+  const skidFront = center.z - half.z
+  const skidRear = center.z + half.z
+
+  let lowerMinZ = skidFront
+  let lowerMaxZ = skidRear
+  let lowerMaxX = half.x
+  let lowerMinY = yTop
+  for (let i = 0; i + 2 < hull.length; i += 3) {
+    const x = Math.abs(hull[i])
+    const y = hull[i + 1]
+    const z = hull[i + 2]
+    if (y <= yTop) {
+      if (z < lowerMinZ) lowerMinZ = z
+      if (z > lowerMaxZ) lowerMaxZ = z
+      if (x > lowerMaxX) lowerMaxX = x
+      if (y < lowerMinY) lowerMinY = y
+    }
+  }
+
+  const zBowTip = Math.min(skidFront, lowerMinZ - 0.025)
+  const zTailTip = Math.max(skidRear, lowerMaxZ + 0.025)
+  const chineX = Math.max(half.x, lowerMaxX + 0.016)
+  // Keep full original skid width across the wheelbase so uneven-camber cornering retains its
+  // lateral anti-roll outrigger lever arm (#4, #688), curving smoothly upward fore and aft (#697).
+  const soleX = half.x
+  const topX = Math.max(soleX, chineX - 0.03)
+  const rise = Math.max(0.18, Math.min(yTop - 0.09, lowerMinY - 0.017) - yFloor)
+  const yChine = yFloor + rise
+
+  const zSoleF = Math.min(center.z - half.z * 0.72, skidFront + 0.41)
+  const zSoleR = Math.max(center.z + half.z * 0.72, skidRear - 0.30)
+  const zBow1 = lerp(zSoleF, zBowTip, 0.49)
+  const zBow2 = lerp(zSoleF, zBowTip, 0.83)
+  const zTail1 = lerp(zSoleR, zTailTip, 0.59)
+  const zChineF = Math.min(skidFront + 0.11, zBow1)
+
+  const yBow1 = yFloor + rise * 0.29
+  const yBow2 = yFloor + rise * 0.655
+  const yTail1 = yFloor + rise * 0.375
+
+  const rows: readonly (readonly [number, number, number])[] = [
+    // Flat central gliding sole (full skid width across both axles)
+    [soleX, yFloor, zSoleF],
+    [soleX, yFloor, zSoleR],
+    // Progressive upturned front toboggan bow rocker (13 -> 22 -> 38 deg)
+    [soleX, yBow1, zBow1],
+    [half.x * 0.672, yBow2, zBow2],
+    [half.x * 0.272, yChine, zBowTip],
+    [half.x * 0.208, yTop, zBowTip - 0.008],
+    // Beveled outer front chine and top shoulder
+    [chineX, yChine, zChineF],
+    [topX, yTop, zChineF + 0.07],
+    // Progressive upturned rear departure rocker and rear chine (17 -> 35 deg)
+    [soleX, yTail1, zTail1],
+    [chineX, yChine, zTailTip],
+    [topX, yTop, zTailTip + 0.008],
+  ]
+
+  const pts = new Float32Array(rows.length * 2 * 3)
+  let o = 0
+  for (const [x, y, z] of rows) {
+    pts[o++] = -x; pts[o++] = y; pts[o++] = z
+    pts[o++] = x; pts[o++] = y; pts[o++] = z
+  }
+  return pts
+}
+
 const chassisPartsCache = new WeakMap<ChassisSpec, ChassisParts>()
 /**
- * A chassis's split hull, float points and principal inertia, worked out once. The inertia is
- * measured from the unsplit hull and skid at uniform density scaled to the chassis's mass, so
- * splitting the hull for friction does not perturb the wheels-down inertia.
+ * A chassis's split hull, waxed toboggan skid hull, float points and principal inertia, worked
+ * out once. The inertia is measured from the unsplit hull and skid at uniform density scaled to
+ * the chassis's mass, so splitting the hull or shaping the skid does not perturb the wheels-down
+ * inertia.
  */
 function chassisParts(chassis: ChassisSpec): ChassisParts {
   const cached = chassisPartsCache.get(chassis)
@@ -263,6 +348,7 @@ function chassisParts(chassis: ChassisSpec): ChassisParts {
     const s = chassis.mass / body.mass(), pi = body.principalInertia(), pf = body.principalInertiaLocalFrame()
     const parts: ChassisParts = {
       pieces: splitHull(chassis.hull, chassis.hullCut),
+      toboggan: buildTobogganSkidPoints(chassis.skid, chassis.hull, chassis.hullCut),
       inertia: { x: pi.x * s, y: pi.y * s, z: pi.z * s },
       frame: { x: pf.x, y: pf.y, z: pf.z, w: pf.w },
       floatPoints: floatPoints(chassis.float.halfWidth, chassis.float.halfLength, chassis.float.low, chassis.float.high),
@@ -704,14 +790,16 @@ export class MiraBuggy extends Vehicle {
     this.hubZ = this.chassis.wheel.z
     this.comLocal = new THREE.Vector3(0, 0, this.chassis.comZ)
     const world = game.world
-    // Physic material "Vehicle Body": friction 1, bounce 0.5, both Average. The hull is split
-    // into a lower body (buggyBodyGrip, 0.6 default) and a grippy roof (buggyRoofGrip, Max rule
-    // so terrain cannot dilute it) that tumbles an upside-down buggy back onto its wheels.
+    // Physic material "Vehicle Body": lower body keeps buggyBodyGrip (0.6 default) for side
+    // tumbling and Min restitution combine rule so it never bounces off 0-restitution terrain or
+    // ramps while preserving vehicle-to-vehicle bumper-car bounce (#697). The grippy roof
+    // (buggyRoofGrip, Max rule) tumbles an upside-down buggy back onto its wheels.
     this.hull = world.createCollider(
       RAPIER.ColliderDesc.convexHull(this.parts.pieces.lower)!
         .setDensity(0)
         .setFriction(buggyBodyGrip.value)
         .setRestitution(0.5)
+        .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min)
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
@@ -724,16 +812,19 @@ export class MiraBuggy extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
-    // Physic material "Vehicle Slick": dynamic friction 0 (static 0.5) with Multiply, bounce 0.05
-    // Average (tuned low so extreme bottom-outs thud cleanly without belly-pan rebound; #688).
-    // Rapier has one friction coefficient: we use the dynamic one, 0.
-    this.skid = world.createCollider(
-      RAPIER.ColliderDesc.cuboid(this.chassis.skid.half.x, this.chassis.skid.half.y, this.chassis.skid.half.z)
+    // Waxed toboggan underbody (#697): smooth upturned bow/tail/chine convex hull with zero
+    // friction (Multiply) and zero bounce (Min) so ramp entries and multi-angle facet transitions
+    // glide smoothly without hitching or pogo-bouncing.
+    const skidShape = RAPIER.ColliderDesc.convexHull(this.parts.toboggan)
+      ?? RAPIER.ColliderDesc.cuboid(this.chassis.skid.half.x, this.chassis.skid.half.y, this.chassis.skid.half.z)
         .setTranslation(this.chassis.skid.center.x, this.chassis.skid.center.y, this.chassis.skid.center.z)
+    this.skid = world.createCollider(
+      skidShape
         .setDensity(0)
         .setFriction(0)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
-        .setRestitution(0.05)
+        .setRestitution(0)
+        .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min)
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
