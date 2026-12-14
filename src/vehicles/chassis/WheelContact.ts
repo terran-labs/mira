@@ -287,14 +287,28 @@ export function castWheelVolume(q: WheelVolumeQuery, out: WheelVolumeHit): boole
       // Prefer the swept RoundCylinder whenever it hits as high or higher than the center ray
       // (within 1.5 mm tolerance); clamp to centerDrop if Parry3D GJK overshot on a huge flat slab.
       if (shapeValid && shapeDrop <= centerDrop + 0.0015) {
-        out.drop = centerValid && shapeDrop > centerDrop ? centerDrop : shapeDrop
+        const clampedToCenter = centerValid && shapeDrop > centerDrop
+        out.drop = clampedToCenter ? centerDrop : shapeDrop
         const nx = sNx, ny = sNy, nz = sNz
-        const hx = q.bx + q.downX * out.drop
-        const hy = q.by + q.downY * out.drop
-        const hz = q.bz + q.downZ * out.drop
-        out.px = hx - nx * q.radius
-        out.py = hy - ny * q.radius
-        out.pz = hz - nz * q.radius
+        if (clampedToCenter) {
+          const cToi = centerHit!.timeOfImpact
+          out.px = q.bx + q.downX * cToi
+          out.py = q.by + q.downY * cToi
+          out.pz = q.bz + q.downZ * cToi
+        } else {
+          // Exact supporting-plane distance for a RoundCylinder tilted against normal `n`:
+          // `coreRadius * sqrt(1 - (a.n)^2) + coreHalfHeight * |a.n| + bevel`, reducing to
+          // `radius` when upright while placing `out.p` strictly on tilted ground planes.
+          const hx = q.bx + q.downX * out.drop
+          const hy = q.by + q.downY * out.drop
+          const hz = q.bz + q.downZ * out.drop
+          const an = Math.min(1, Math.abs(q.wsx * nx + q.wsy * ny + q.wsz * nz))
+          const supportDist = CYL_SCRATCH.coreRadius * Math.sqrt(Math.max(0, 1 - an * an))
+            + CYL_SCRATCH.coreHalfHeight * an + CYL_SCRATCH.bevel
+          out.px = hx - nx * supportDist
+          out.py = hy - ny * supportDist
+          out.pz = hz - nz * supportDist
+        }
         if (q.smoother && q.wheelIndex !== undefined) {
           q.smoother.smooth(q.wheelIndex, nx, ny, nz, q.dt ?? 0, out)
         } else {

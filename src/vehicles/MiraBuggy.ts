@@ -1279,6 +1279,7 @@ export class MiraBuggy extends Vehicle {
       const worldOrigin = ub.transformPointLocal(this.origins[i], this.worldOrigins[i])
       const eff = this.wheelEffects[i]
       let toi = -1
+      let effPx = 0, effPy = 0, effPz = 0
       let hitNormalX = 0, hitNormalY = 1, hitNormalZ = 0
       let hitCollider: RAPIER.Collider | null = null
       if (podReach > 0) {
@@ -1302,7 +1303,10 @@ export class MiraBuggy extends Vehicle {
         }
         if (hit) {
           toi = hit.timeOfImpact
-          this.hitPoint.set(hitOx + this.down.x * toi, hitOy + this.down.y * toi, hitOz + this.down.z * toi)
+          effPx = hitOx + this.down.x * toi
+          effPy = hitOy + this.down.y * toi
+          effPz = hitOz + this.down.z * toi
+          this.hitPoint.set(effPx, effPy, effPz)
           hitNormalX = hit.normal.x; hitNormalY = hit.normal.y; hitNormalZ = hit.normal.z
           hitCollider = hit.collider
         }
@@ -1345,6 +1349,7 @@ export class MiraBuggy extends Vehicle {
             worldOrigin.y + this.down.y * toi,
             worldOrigin.z + this.down.z * toi,
           )
+          effPx = BUGGY_VOL_HIT.px; effPy = BUGGY_VOL_HIT.py; effPz = BUGGY_VOL_HIT.pz
           hitNormalX = BUGGY_VOL_HIT.nx; hitNormalY = BUGGY_VOL_HIT.ny; hitNormalZ = BUGGY_VOL_HIT.nz
           hitCollider = BUGGY_VOL_HIT.collider
         }
@@ -1379,7 +1384,7 @@ export class MiraBuggy extends Vehicle {
         hitVel.y = 0
       }
       eff.grounded = true
-      eff.point.copy(this.hitPoint)
+      eff.point.set(effPx, effPy, effPz)
       eff.normal.set(hitNormalX, hitNormalY, hitNormalZ)
       eff.slip = Math.abs(hitVel.x)
 
