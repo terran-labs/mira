@@ -16,6 +16,10 @@
 import { PLANETS, planetById, planetName, type PlanetRecipe } from './planets'
 import { generateTerrain, type TerrainData } from './terrain/generate'
 import { paletteFor, SEA_ICE } from './terrain/palettes'
+import {
+  BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
+  badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
+} from './terrain/regionalGeology'
 import { defaultTerrainSettings, KIND_VOLCANIC, type TerrainSettings } from './terrain/settings'
 
 /** Grid resolution of the island generated for the map. */
@@ -203,8 +207,11 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   const settings = settingsForRecipe(recipe)
   const data = generateTerrain(seed, settings, { resolution })
   const kind = settings.kind
+  const isKalraith = settings.look === LOOK_KALRAITH
   const isAlpine = settings.look === 2
   const isArchipelago = settings.look === 3
+  const isBadlands = settings.look === LOOK_BADLANDS
+  const badProv: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
   const pal = paletteFor(settings.look)
   const lavaSea = recipe.values['world.seaKind'] === 0
   // A frozen sea is ice from space too: floes and blue cracks, and dry to the lobby's glints.
@@ -238,6 +245,11 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     snow: rgb(pal.snow), tree: rgb(TREE), crust: rgb(LAVA_CRUST), hot: rgb(LAVA_HOT), white: rgb(LAVA_WHITE),
     deep: rgb(pal.seaDeep), shallow: rgb(pal.seaShallow), foam: rgb(FOAM),
     floe: rgb(SEA_ICE.floe), old: rgb(SEA_ICE.old), crack: rgb(SEA_ICE.crack),
+    obsDark: rgb(KALRAITH_OBSIDIAN_COLORS.groundDark), obsLight: rgb(KALRAITH_OBSIDIAN_COLORS.groundLight),
+    obsSeam: rgb(KALRAITH_OBSIDIAN_COLORS.seamGlow),
+    alkaliFlat: rgb(BADLANDS_PROVINCE_COLORS.alkaliFlat), alkaliRim: rgb(BADLANDS_PROVINCE_COLORS.alkaliRim),
+    basaltDark: rgb(BADLANDS_PROVINCE_COLORS.basaltDark), basaltLight: rgb(BADLANDS_PROVINCE_COLORS.basaltLight),
+    hoodooOchre: rgb(BADLANDS_PROVINCE_COLORS.hoodooOchre), hoodooCream: rgb(BADLANDS_PROVINCE_COLORS.hoodooCream),
   }
   // Light from the north west, a little above the horizon. World: north is -z, west is -x.
   const lx = -0.55, lz = -0.55, ly = 0.63
@@ -287,6 +299,20 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     mixInto(col, C.ba, smooth(0.52, 0.66, valueNoise(N, nx * 2.3 + 12.7, ny * 2.3, nz * 2.3)) * 0.7)
     const pit = valueNoise(N, nx * 22 + 3.1, ny * 22, nz * 22)
     mixInto(col, C.rd, smooth(0.7, 0.8, pit) * 0.6)
+    if (isKalraith) {
+      const obs = smooth(0.46, 0.64, valueNoise(N, nx * 2.8 + 4.1, ny * 2.8, nz * 2.8))
+      if (obs > 0) {
+        rock[0] = C.obsDark[0] + (C.obsLight[0] - C.obsDark[0]) * v2
+        rock[1] = C.obsDark[1] + (C.obsLight[1] - C.obsDark[1]) * v2
+        rock[2] = C.obsDark[2] + (C.obsLight[2] - C.obsDark[2]) * v2
+        mixInto(col, rock, obs * 0.9)
+      }
+    } else if (isBadlands) {
+      const alk = smooth(0.56, 0.72, valueNoise(N, nx * 3.1 + 19.3, ny * 3.1, nz * 3.1))
+      const bas = smooth(0.58, 0.74, valueNoise(N, nx * 3.4 + 41.7, ny * 3.4, nz * 3.4))
+      if (alk > 0) mixInto(col, C.alkaliFlat, alk * 0.72)
+      if (bas > 0) mixInto(col, C.basaltDark, bas * 0.68)
+    }
     const s = 0.85 + v2 * 0.25
     col[0] *= s; col[1] *= s; col[2] *= s
   }
@@ -373,6 +399,41 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
     if (vol > 0) {
       rock[0] = C.ba[0] + (C.bb[0] - C.ba[0]) * light; rock[1] = C.ba[1] + (C.bb[1] - C.ba[1]) * light; rock[2] = C.ba[2] + (C.bb[2] - C.ba[2]) * light
       mixInto(col, rock, clamp01(vol * (0.45 + smooth(0.03, 0.2, slope) * 0.35)) * (0.7 + 0.3 * v2))
+    }
+    if (isKalraith || isBadlands) {
+      const iz = (gi / n) | 0, ix = gi - iz * n
+      const wx = -half + (ix + fx) * cell, wz = -half + (iz + fz) * cell
+      if (isKalraith) {
+        const obs = kalraithObsidianZone(wx, wz, size)
+        if (obs > 0.01) {
+          rock[0] = C.obsDark[0] + (C.obsLight[0] - C.obsDark[0]) * light
+          rock[1] = C.obsDark[1] + (C.obsLight[1] - C.obsDark[1]) * light
+          rock[2] = C.obsDark[2] + (C.obsLight[2] - C.obsDark[2]) * light
+          mixInto(col, rock, obs * 0.92)
+          const seamLine = smooth(0.06, 0, Math.abs(v2 - 0.5)) * obs
+          if (seamLine > 0.05) mixInto(col, C.obsSeam, seamLine * 0.38)
+        }
+      } else {
+        badlandsProvinces(wx, wz, size, badProv)
+        if (badProv.alkali > 0.02) {
+          rock[0] = C.alkaliRim[0] + (C.alkaliFlat[0] - C.alkaliRim[0]) * light
+          rock[1] = C.alkaliRim[1] + (C.alkaliFlat[1] - C.alkaliRim[1]) * light
+          rock[2] = C.alkaliRim[2] + (C.alkaliFlat[2] - C.alkaliRim[2]) * light
+          mixInto(col, rock, badProv.alkali * (1 - cliff * 0.8) * 0.82)
+        }
+        if (badProv.basalt > 0.02) {
+          rock[0] = C.basaltDark[0] + (C.basaltLight[0] - C.basaltDark[0]) * light
+          rock[1] = C.basaltDark[1] + (C.basaltLight[1] - C.basaltDark[1]) * light
+          rock[2] = C.basaltDark[2] + (C.basaltLight[2] - C.basaltDark[2]) * light
+          mixInto(col, rock, clamp01(badProv.basalt * (0.3 + 0.65 * Math.max(cliff, vol))))
+        }
+        if (badProv.hoodoo > 0.02) {
+          rock[0] = C.hoodooOchre[0] + (C.hoodooCream[0] - C.hoodooOchre[0]) * strata
+          rock[1] = C.hoodooOchre[1] + (C.hoodooCream[1] - C.hoodooOchre[1]) * strata
+          rock[2] = C.hoodooOchre[2] + (C.hoodooCream[2] - C.hoodooOchre[2]) * strata
+          mixInto(col, rock, clamp01(badProv.hoodoo * (0.35 + 0.55 * cliff)))
+        }
+      }
     }
     // Beach.
     if (!dry) mixInto(col, C.shore, smooth(8, 2, h - seaLevel) * 0.9)

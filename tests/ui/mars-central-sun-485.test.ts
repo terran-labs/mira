@@ -56,17 +56,19 @@ function walk(node: FakeNode, out: FakeNode[] = []): FakeNode[] {
 describe('#485 Mars lobby exclusion and Central Sun featured card', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('excludes Mars from the primary orbiting lobby while keeping all 9 other worlds (8 planets + Moon) intact', () => {
+  it('excludes Mars and merged Obsidian from the primary orbiting lobby while keeping all 8 other worlds (7 planets + Moon) intact', () => {
     const orbit = lobbyOrbitPlanets()
     expect(LOBBY_ORBIT_HIDDEN.has('ares')).toBe(true)
+    expect(LOBBY_ORBIT_HIDDEN.has('obsidian')).toBe(true)
     expect(orbit.some(p => p.id === 'ares')).toBe(false)
-    expect(orbit).toHaveLength(PLANETS.length - 1)
-    expect(orbit.map(p => p.id)).toEqual(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp'])
+    expect(orbit.some(p => p.id === 'obsidian')).toBe(false)
+    expect(orbit).toHaveLength(PLANETS.length - 2)
+    expect(orbit.map(p => p.id)).toEqual(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'badlands', 'moon', 'swamp'])
 
-    // Orbit layout still computes 8 orbiting planet lanes + Alpine's Moon cleanly.
+    // Orbit layout still computes 7 orbiting planet lanes + Alpine's Moon cleanly.
     const bodies = orbit.map(p => bodyOf({ id: p.id, recipe: p.id, label: p.label, land: p.swatch[0], sea: p.swatch[1], glow: false, seed: 1 }))
     const places = orbitLayout(bodies, 0)
-    expect(places.filter(p => p.parent === undefined)).toHaveLength(8)
+    expect(places.filter(p => p.parent === undefined)).toHaveLength(7)
     expect(places[orbit.findIndex(p => p.id === 'moon')].parent).toBe(orbit.findIndex(p => p.id === 'alpine'))
   })
 

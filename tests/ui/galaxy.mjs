@@ -387,7 +387,7 @@ try {
     await page.goto(`${base}?room=galaxy-still-${Date.now()}`, { waitUntil: 'load' }); await ready(page)
     await page.evaluate(() => { window.__pin = setInterval(() => { window.mira.shell.stopAttract(); window.mira.params.set('gfx.level', 0) }, 200) })
     // Every map painted first: each one arriving is a reason to draw.
-    await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.PLANETS.filter(p => p.id !== 'ares').length, null, { timeout: 60000 })
+    await page.waitForFunction(() => window.mira.shell.graphics.planetMaps >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 60000 })
     // Count renderer decisions. A busy machine can go a whole second without delivering
     // a frame, and a map upload or presence refresh legitimately interrupts an idle window.
     const idleWindow = await page.evaluate(() => new Promise(resolve => {

@@ -60,7 +60,7 @@ const MARS: Record<string, ParamValue> = {
 export const PLANETS: readonly PlanetRecipe[] = [
   {
     id: 'volcanic', label: BIOME_NAMES[0], centre: 'A volcano with a lava lake in its crater',
-    blurb: 'Rust plains and black spires round a live volcano, in a sea of glowing lava.',
+    blurb: 'Martian rust plains and black obsidian spirefields round a live volcano, in a sea of glowing lava.',
     swatch: [0xc24a22, 0xff7a1a], body: { size: 0.9, heat: 1.0, density: 3.1 }, values: MARS,
   },
   {
@@ -153,7 +153,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   },
   {
     id: 'badlands', label: BIOME_NAMES[6], centre: 'The tallest butte, with a road spiralling up it',
-    blurb: 'Almost all land: a maze of banded red buttes and canyons, with rivers at the bottom.',
+    blurb: 'Painted red buttes, pale alkali salt flats, dark basalt caprock and sandstone hoodoo canyons.',
     swatch: [0xd27a4a, 0x3fb0a0], body: { size: 1.05, heat: 0.65, density: 2.7 },
     values: {
       ...planetWeather('badlands'),
@@ -245,13 +245,19 @@ for (let i = 0; i < PLANETS.length; i++) {
 }
 
 export function planetById(id: string | null | undefined): PlanetRecipe | undefined {
-  return id ? PLANETS_BY_ID.get(id) : undefined
+  if (!id) return undefined
+  return PLANETS_BY_ID.get(id) ?? (id.toLowerCase() === 'kalraith' ? PLANETS_BY_ID.get('volcanic') : undefined)
 }
 
-/** Worlds featured inside the Central Sun portal instead of orbiting in the primary lobby ring (#485). */
-export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['ares'])
+/**
+ * Worlds excluded from the primary orbiting lobby ring:
+ * - `ares`: Mars lives inside the Central Sun portal (#485).
+ * - `obsidian`: Karaith merged with Volfana into Kalraith (`volcanic`, #690); legacy `obsidian`
+ *   saves, URLs, and recipes still resolve cleanly via `PLANETS` / `RECIPE_IDS`.
+ */
+export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['ares', 'obsidian'])
 
-/** The worlds that orbit in the primary lobby galaxy (Mars lives in the Central Sun portal, #485). */
+/** The worlds that orbit in the primary lobby galaxy (Mars in The Forge, #485; Kalraith merged, #690). */
 export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {
   return PLANETS.filter(planet => !LOBBY_ORBIT_HIDDEN.has(planet.id))
 }
