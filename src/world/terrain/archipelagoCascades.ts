@@ -69,7 +69,6 @@ export const archipelagoCascadesPass: TerrainPass = {
       const crestInner = Math.max(pool.radius * 0.74, pool.radius - 2.6)
       const crestOuter = pool.radius + Math.max(5.0, cell * 1.3)
       const outerFade = crestOuter + Math.max(15, pool.radius * 1.25)
-      const notch = Math.min(half + 0.6, pool.radius * 0.85)
 
       visitNearPolyline(data, [pool, pool], false, outerFade, (i, d) => {
         const roadW = roadProtectAt(i)
@@ -80,7 +79,7 @@ export const archipelagoCascadesPass: TerrainPass = {
         const z = -worldHalf + iz * cell
         // Measure against the full river polyline so downhill aprons never dam the chute below.
         const channel = distanceToPolyline(points, false, x, z)
-        const onBank = smoothstep(notch - 0.4, notch + cell * 0.75, channel)
+        const onBank = smoothstep(half - 0.2, half + 1.0, channel)
         const ang = Math.atan2(z - pool.z, x - pool.x)
         const rimVar = 0.28 * Math.sin(3 * ang + pool.x * 0.08) * Math.cos(5 * ang - pool.z * 0.08)
         const rimTop = pool.surface + 1.35 + rimVar
@@ -177,8 +176,10 @@ export const archipelagoCascadesPass: TerrainPass = {
 
       if (d <= localHalf - 0.5 || roadW <= 0) continue
 
-      // Open ~32 deg rock gorge walls where the widened river cuts through hillside shoulders.
-      if (d > localHalf && heights[i] > surface + 1.8) {
+      // Open ~32 deg rock gorge walls where the widened river cuts through hillside shoulders,
+      // while leaving sculpted shelf pool rims intact.
+      const nearShelfRim = shelves.some(({ pool }) => Math.hypot(vx - pool.x, vz - pool.z) < pool.radius + cell * 1.5)
+      if (!nearShelfRim && d > localHalf && heights[i] > surface + 1.8) {
         const canyonTarget = surface + 0.4 + (d - localHalf) * 0.62
         if (canyonTarget < heights[i]) {
           const wCut = roadW * (1 - smoothstep(localCrest, maxReach, d))
@@ -249,6 +250,43 @@ export const archipelagoCascadesPass: TerrainPass = {
         heights[i] += (floor - heights[i]) * w
       }
     })
+
+    // 4. Enforce #521 basin rim containment around every new cascadeShelf pool (matching
+    //    lava.ts containBasins) so all 4 m grid corners around pool.radius outside the open
+    //    river channel sit cleanly above pool.surface with zero open-air water walls.
+    const channelHalf = Math.max(2.9, half - 0.1)
+    for (const { pool } of shelves) {
+      if (pool.surface <= 0.05) continue
+      const crestInner = Math.max(pool.radius * 0.5, pool.radius - Math.max(5.5, cell * 1.4))
+      const innerFade = Math.max(pool.radius * 0.32, crestInner - Math.max(6, cell * 1.6))
+      const crestOuter = pool.radius + Math.max(5.5, cell * 1.4)
+      const outerFade = crestOuter + Math.max(14, pool.radius * 1.2)
+      visitNearPolyline(data, [pool, pool], false, outerFade, (i, d) => {
+        if (d <= innerFade || d >= outerFade) return
+        const roadW = roadProtectAt(i)
+        if (roadW <= 0) return
+        const ix = i % n
+        const iz = (i - ix) / n
+        const x = -worldHalf + ix * cell
+        const z = -worldHalf + iz * cell
+        const dr = distanceToPolyline(points, false, x, z)
+        if (dr <= channelHalf) return
+        const riverW = smoothstep(channelHalf, channelHalf + 1.0, dr)
+        if (riverW <= 0) return
+        const rw = d < crestInner
+          ? smoothstep(innerFade, crestInner, d)
+          : d <= crestOuter
+            ? 1
+            : smoothstep(outerFade, crestOuter, d)
+        const w = rw * roadW * riverW
+        if (w <= 0) return
+        const ang = Math.atan2(z - pool.z, x - pool.x)
+        const rimTop = pool.surface + 1.2 + 0.3 * (0.5 + 0.5 * Math.sin(3 * ang + pool.x * 0.07) * Math.cos(5 * ang - pool.z * 0.07))
+        if (rimTop > heights[i]) {
+          heights[i] += (rimTop - heights[i]) * w
+        }
+      })
+    }
 
     river.drops = findDrops(points)
   },

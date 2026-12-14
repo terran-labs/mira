@@ -6,7 +6,7 @@ import { ArchipelagoFerns, buildFernGeometry, fernSites } from '../../src/world/
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
-import { HeightSampler } from '../../src/world/terrain/sampler'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, terrainArchipelagoCascades } from '../../src/world/terrain/settings'
 import {
   blendCascadeShelves,
@@ -15,6 +15,7 @@ import {
   createFallMaterial,
   drapedRivers,
   receivingWater,
+  riverCrossing,
   riverPieces,
 } from '../../src/world/water/falls'
 import { qualityProfile } from '../../src/core/quality'
@@ -74,6 +75,17 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
         const bed = ground.heightAt(shelf.x, shelf.z)
         expect(lavaSurfaceAt(data.lava, shelf.x, shelf.z, 0, lines, bed)).toBeGreaterThan(bed)
         expect(shelf.radius * 2).toBeGreaterThan(river.width)
+        // #521 basin rim containment: every non-channel rim point stays above shelf water surface.
+        const crossing = riverCrossing(data.lava)
+        sealSeam(data)
+        const sealed = new HeightSampler(data)
+        for (let k = 0; k < 120; k++) {
+          const a = (k / 120) * Math.PI * 2
+          const px = shelf.x + Math.cos(a) * shelf.radius
+          const pz = shelf.z + Math.sin(a) * shelf.radius
+          if (crossing(px, pz)) continue
+          expect(sealed.heightAt(px, pz), `seed ${seed} shelf rim at (${px.toFixed(1)}, ${pz.toFixed(1)})`).toBeGreaterThanOrEqual(shelf.surface - 0.05)
+        }
         // A raised shelf rim should never plug its own downstream outlet.
         for (let j = 1; j < river.points.length; j++) {
           const a = river.points[j - 1], b = river.points[j]
