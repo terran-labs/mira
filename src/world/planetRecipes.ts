@@ -208,10 +208,11 @@ export const PLANETS: readonly PlanetRecipe[] = [
     },
   },
   {
-    // Mars (issue 449, #485; recipe id stays 'ares' for backward-compatible links): a small cold barren
-    // rust desert under thin dusty air. A broad shield volcano with a wide caldera, rift canyons between
-    // mesas, old craters softened by dust, frost on the heights, no open liquid, no flora or mushrooms,
-    // and zero puffy cumulus clouds. Gravity is 0.38 of the usual; the sunsets are blue.
+    // Mars (issue 449, #485, graduated to first-class orbiting planet in #698; recipe id stays 'ares'
+    // for backward-compatible links): a small cold barren rust desert under thin dusty air. A broad
+    // shield volcano with a wide caldera, rift canyons between mesas, old craters softened by dust,
+    // frost on the heights, no open liquid, no flora or mushrooms, and zero puffy cumulus clouds.
+    // Gravity is 0.38 of the usual; the sunsets are blue.
     id: 'ares', label: BIOME_NAMES[9], centre: 'A shield volcano with a caldera you could lose a city in',
     blurb: 'Barren rust dust, rift canyons and old craters under thin butterscotch air, in 0.38 of the gravity. The sunsets are blue.',
     // Cold and far out: past the temperate band, inside the ice. Two captured moonlets cross its sky.
@@ -251,13 +252,13 @@ export function planetById(id: string | null | undefined): PlanetRecipe | undefi
 
 /**
  * Worlds excluded from the primary orbiting lobby ring:
- * - `ares`: Mars lives inside the Central Sun portal (#485).
  * - `obsidian`: Karaith merged with Volfana into Kalraith (`volcanic`, #690); legacy `obsidian`
  *   saves, URLs, and recipes still resolve cleanly via `PLANETS` / `RECIPE_IDS`.
+ * Mars (`ares`) graduated from the Solar Laboratory into the primary lobby galaxy (#698).
  */
-export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['ares', 'obsidian'])
+export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set(['obsidian'])
 
-/** The worlds that orbit in the primary lobby galaxy (Mars in The Forge, #485; Kalraith merged, #690). */
+/** The worlds that orbit in the primary lobby galaxy (9 worlds: 8 planets including Mars + Alpine's Moon, #698; Kalraith merged, #690). */
 export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {
   return PLANETS.filter(planet => !LOBBY_ORBIT_HIDDEN.has(planet.id))
 }

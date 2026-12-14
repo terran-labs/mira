@@ -3,7 +3,7 @@ import { params } from '../../shared/params'
 import { lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap } from '../../src/ui/galaxy/orbitSpacing'
 import { arrivalPose, bodyOf, fitDistance, GALAXY_MAX, openingDistance, orbitLayout, orbitShape, worldRadius, type OrbitBody } from '../../src/ui/galaxy/Galaxy'
-import { ORDINARY_BODY, PLANETS } from '../../src/world/planets'
+import { lobbyOrbitPlanets, ORDINARY_BODY, PLANETS } from '../../src/world/planets'
 
 const recipeBodies: OrbitBody[] = PLANETS.map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
 type PlanetBody = OrbitBody
@@ -210,5 +210,24 @@ describe('galaxy layout', () => {
       const reach = fitDistance(bodies) * 0.62
       for (const place of orbitLayout(bodies, 7)) expect(Math.hypot(...place.position) + place.radius).toBeLessThan(reach)
     }
+  })
+  it('places the live 9-world lobby galaxy (including graduated Mars, excluding merged Obsidian) cleanly with zero lane overlap', () => {
+    const liveRecipes = lobbyOrbitPlanets()
+    expect(liveRecipes.map(r => r.id)).toContain('ares')
+    expect(liveRecipes.map(r => r.id)).not.toContain('obsidian')
+    const liveBodies: OrbitBody[] = liveRecipes.map(r => ({ ...(r.body ?? ORDINARY_BODY), id: r.id }))
+    const places = orbitLayout(liveBodies, 0)
+    const lanes = liveRecipes
+      .map((r, i) => ({ id: r.id, place: places[i] }))
+      .filter(l => l.place.parent === undefined)
+      .sort((a, b) => a.place.orbit - b.place.orbit)
+      .map(l => l.id)
+    expect(lanes).toEqual(['volcanic', 'desert', 'badlands', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
+    for (const gap of laneGaps(liveBodies)) expect(gap).toBeGreaterThanOrEqual(orbitMinGap.value - 1e-10)
+    // Desktop and portrait phone opening distances remain finite and frame the graduated system cleanly.
+    const reach = fitDistance(liveBodies) * 0.62
+    for (const place of orbitLayout(liveBodies, 7)) expect(Math.hypot(...place.position) + place.radius).toBeLessThan(reach)
+    expect(openingDistance(liveBodies, 1440, 900)).toBeGreaterThan(0)
+    expect(openingDistance(liveBodies, 390, 844)).toBeGreaterThan(0)
   })
 })
