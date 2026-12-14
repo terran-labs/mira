@@ -6,7 +6,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, dot, float, floor, fract, inverseSqrt, mix, select, sin, smoothstep, texture, time, uniform, uv, varying, vec2, vec3, vec4,
+  Fn, If, attribute, cameraPosition, dot, float, floor, fract, inverseSqrt, mix, select, sin, smoothstep, texture, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { NO_BED } from '../world/water/bed'
 import { applyFireBlend, fireNoise, fireRamp, uprightQuad } from '../vehicles/effects/sprites'
@@ -644,8 +644,8 @@ function buildSmokeMaterial(): T.SpriteNodeMaterial {
         // Volumetric 3D top-down sky/sun crown lighting + warm magma under-bounce (#684).
         const zBulge = float(1.0).sub(r2).max(0.08).sqrt().toVar()
         const nView = vec3(q.x, q.y, zBulge).mul(inverseSqrt(r2.add(zBulge.mul(zBulge)))).toVar()
-        const sunView = cameraViewMatrix.mul(vec4(smokeLight.sunDir, 0)).xyz
-        const upView = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
+        const sunView = smokeLight.sunViewDir
+        const upView = smokeLight.upViewDir
         const sunWrap = smoothstep(-0.35, 0.85, dot(nView, sunView).clamp(-1, 1))
         const skyCrown = dot(nView, upView).mul(0.5).add(0.5).clamp(0, 1)
         const skyShade = mix(vec3(0.66, 0.64, 0.70), vec3(1.16, 1.14, 1.18), skyCrown)

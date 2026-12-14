@@ -8,11 +8,13 @@
  * and zero WebGPU read-write depth hazards.
  *
  * Device and quality fallbacks:
- *   - On WebKit (Safari/iOS/iPadOS) and touch devices where mid-pass depth copy is disabled,
- *     `midPassCopyNode` evaluates to 0 inside the exact same compiled shader graph (zero extra
- *     pipelines), and particles keep their smooth camera-near fade + geometric edge feathering.
- *   - At Minimal quality (`gfx.quality = 0`) or when `fx.softParticles = 0`, both the CPU copy
- *     gate (`depthTex.gate`) and GPU branch skip the depth fetch cleanly.
+ *   - On WebKit (Safari/iOS/iPadOS) and touch devices where mid-pass depth copy is disabled
+ *     (`!midPassCopyAllowed()`), `softParticleDepthFactor()` compile-time omits the depth texture
+ *     read (`GatedViewportDepthTexture`, `viewportUV`, `perspectiveDepthToViewZ`) and keeps smooth
+ *     camera-near fading + geometric edge feathering with zero dead depth WGSL (#151/#445).
+ *   - On Desktop (or when `gfx.depthEffectsUnproven` is enabled), full soft-depth feathering is
+ *     compiled; at Minimal quality (`gfx.quality = 0`) or when `fx.softParticles = 0`, both the
+ *     CPU copy gate (`depthTex.gate`) and GPU branch skip the depth fetch cleanly.
  */
 import * as THREE from 'three/webgpu'
 import {
@@ -130,6 +132,11 @@ export interface SoftDepthOptions {
    * whose billboard centre sits just above terrain so it feathers softly without vanishing at birth.
    */
   bias?: number
+  /**
+   * Override whether to emit the scene depth read into the shader graph (defaults to
+   * `midPassCopyAllowed()`, pruning dead depth-copy WGSL on mobile/touch/WebKit).
+   */
+  includeDepthRead?: boolean
 }
 
 /**
@@ -145,15 +152,36 @@ export interface SoftDepthOptions {
  *     and `opacityNode` so neither light nor cover leaves a hard edge.
  */
 export function softParticleDepthFactor(fadeRangeNode: N, opts: SoftDepthOptions = {}): THREE.Node<'float'> {
-  const depthTex = opts.depthTex ?? createSoftDepthTexture()
   const nearFade = opts.nearFade ?? true
   const nearStart = opts.nearStart ?? 0.6
   const nearEnd = opts.nearEnd ?? 2.2
+  const invNearSpan = 1 / Math.max(1e-3, nearEnd - nearStart)
+  const includeDepthRead = opts.includeDepthRead ?? midPassCopyAllowed()
+
+  // On touch/mobile/WebKit where mid-pass depth copies are disallowed (and not forced via
+  // gfx.depthEffectsUnproven), compile-time omit GatedViewportDepthTexture, viewportUV,
+  // cameraNear/cameraFar, and perspectiveDepthToViewZ while preserving smooth camera-near fade.
+  if (!includeDepthRead) {
+    if (!nearFade) return float(1)
+    return Fn(() => {
+      const soft = float(1).toVar()
+      const camDist = positionView.z.negate().toVar()
+      If(camDist.lessThan(nearEnd), () => {
+        If(camDist.greaterThan(nearStart), () => {
+          soft.assign(hermite(camDist, nearStart, invNearSpan))
+        }).Else(() => {
+          soft.assign(0)
+        })
+      })
+      return soft
+    })()
+  }
+
+  const depthTex = opts.depthTex ?? createSoftDepthTexture()
   const minRange = opts.minRange ?? 0.35
   const maxRange = opts.maxRange ?? 3.5
   const scaleByFlame = opts.scaleByFlameSoftness ?? false
   const bias = opts.bias ?? 0
-  const invNearSpan = 1 / Math.max(1e-3, nearEnd - nearStart)
 
   // Zero-arg Fn inlines into fragment main() so `positionView` and `depthTex` (`viewportUV` /
   // `screenCoordinate` varyings) stay cleanly in lexical scope in both WGSL and GLSL (#503).
@@ -210,6 +238,10 @@ export function particleSunDayFactor(sunRadR: number, sunRadG: number, sunRadB: 
 export interface ParticleLightingNodes {
   /** World-space unit direction toward the sun. */
   readonly sunDir: N
+  /** View-space unit direction toward the sun, hoisted per render pass on CPU. */
+  readonly sunViewDir: N
+  /** View-space unit world-up vector (0, 1, 0), hoisted per render pass on CPU. */
+  readonly upViewDir: N
   /** Direct sun colour scaled by intensity / PI (linear RGB). */
   readonly sunRad: N
   /** Sky hemisphere radiance (linear RGB). */
@@ -236,6 +268,8 @@ export function particleLightingNodes(): ParticleLightingNodes {
   let lastFrameId = -1
   let lastScene: THREE.Scene | null = null
   const sunDirValue = new THREE.Vector3(0.45, 0.78, 0.43).normalize()
+  const sunViewDirValue = new THREE.Vector3().copy(sunDirValue)
+  const upViewDirValue = new THREE.Vector3(0, 1, 0)
   const sunRadValue = new THREE.Color(0.65, 0.62, 0.56)
   const skyRadValue = new THREE.Color(0.32, 0.36, 0.42)
   const groundRadValue = new THREE.Color(0.18, 0.16, 0.15)
@@ -295,6 +329,19 @@ export function particleLightingNodes(): ParticleLightingNodes {
     sunDir: uniform(sunDirValue).setGroup(renderGroup).onRenderUpdate((frame) => {
       sync(frame.scene as THREE.Scene | undefined, frame.frameId ?? -1)
       return sunDirValue
+    }),
+    sunViewDir: uniform(sunViewDirValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+      sync(frame.scene as THREE.Scene | undefined, frame.frameId ?? -1)
+      sunViewDirValue.copy(sunDirValue)
+      const inv = (frame.camera as { matrixWorldInverse?: THREE.Matrix4 } | null | undefined)?.matrixWorldInverse
+      if (inv) sunViewDirValue.transformDirection(inv)
+      return sunViewDirValue
+    }),
+    upViewDir: uniform(upViewDirValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+      upViewDirValue.set(0, 1, 0)
+      const inv = (frame.camera as { matrixWorldInverse?: THREE.Matrix4 } | null | undefined)?.matrixWorldInverse
+      if (inv) upViewDirValue.transformDirection(inv)
+      return upViewDirValue
     }),
     sunRad: uniform(sunRadValue).setGroup(renderGroup).onRenderUpdate((frame) => {
       sync(frame.scene as THREE.Scene | undefined, frame.frameId ?? -1)
