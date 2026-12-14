@@ -193,17 +193,17 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       expect(caverns.stats.collider).toBe(0)
       expect(physics.colliders.len()).toBe(0)
 
-      // Real spawn is >600 m away from cavern0 on seed 4: syncColliders + update stay lazy.
+      // Real spawn is >600 m away from cavern0 on seed 4: syncColliders + high-altitude orbit camera above cavern stay lazy.
       const spawnX = c.centreX + 700
       const spawnZ = c.centreZ - 500
-      cam.position.set(spawnX, 20, spawnZ)
       caverns.syncColliders(spawnX, spawnZ)
+      cam.position.set(c.centreX, c.y + 450, c.centreZ)
       caverns.update()
       expect(caverns.stats.near).toBe(0)
       expect(physics.colliders.len()).toBe(0)
 
-      // Approaching cavern0 later via camera materializes cleanly once lastSyncX is valid.
-      cam.position.set(c.centreX + 40, 20, c.centreZ)
+      // Approaching cavern0 later at ground level materializes cleanly once 3D distance enters nearBuildDSq.
+      cam.position.set(c.centreX + 40, c.y + 10, c.centreZ)
       caverns.update()
       expect(caverns.stats.near).toBeGreaterThan(0)
       expect(physics.colliders.len()).toBe(1)

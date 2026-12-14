@@ -253,6 +253,7 @@ export class Caverns implements System {
   private lastSyncX = NaN
   private lastSyncZ = NaN
   private placedCamX = NaN
+  private placedCamY = NaN
   private placedCamZ = NaN
   private placedHsX = NaN
   private placedHsZ = NaN
@@ -302,12 +303,12 @@ export class Caverns implements System {
     const hs = horizonState()
     const hsInvR = hs.invR
     if (
-      cam.x === this.placedCamX && cam.z === this.placedCamZ &&
+      cam.x === this.placedCamX && cam.y === this.placedCamY && cam.z === this.placedCamZ &&
       hs.x === this.placedHsX && hs.z === this.placedHsZ &&
       hsInvR === this.placedInvR && hs.eyeAngleMargin === this.placedEyeMargin &&
       hs.seaHorizonAngle === this.placedSeaAngle && this.drawDistance === this.placedDrawDist
     ) return
-    this.placedCamX = cam.x; this.placedCamZ = cam.z
+    this.placedCamX = cam.x; this.placedCamY = cam.y; this.placedCamZ = cam.z
     this.placedHsX = hs.x; this.placedHsZ = hs.z
     this.placedInvR = hsInvR; this.placedEyeMargin = hs.eyeAngleMargin
     this.placedSeaAngle = hs.seaHorizonAngle; this.placedDrawDist = this.drawDistance
@@ -351,8 +352,11 @@ export class Caverns implements System {
         if (entry.far.rock.visible) entry.far.rock.visible = false
         continue
       }
-      if (!entry.near && !Number.isNaN(this.lastSyncX) && distSq <= entry.nearBuildDSq) {
-        this.ensureNear(entry, wx, wz)
+      if (!entry.near && !Number.isNaN(this.lastSyncX)) {
+        const dy = cam.y - c.y
+        if (distSq + dy * dy <= entry.nearBuildDSq) {
+          this.ensureNear(entry, wx, wz)
+        }
       }
       const drawD = drawDist + c.clearRadius
       const useNear = distSq <= entry.lodDSq && entry.near !== null
