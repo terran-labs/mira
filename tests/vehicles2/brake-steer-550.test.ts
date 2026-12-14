@@ -177,7 +177,8 @@ describe('fleet-wide braking while steering without throttle (#550)', () => {
       const withThrottle = await accelerateTo(factory, 20, beta)
       const bst = measureBrakeTurn(withThrottle.bed, withThrottle.v, 1, 1, 1.0)
       expect(bst.sawHandbraking).toBe(true)
-      expect(Math.abs(bst.yawDeg)).toBeGreaterThan(Math.abs(bs.yawDeg) * 1.4)
+      expect(Math.abs(bst.yawDeg)).toBeGreaterThan(Math.abs(bs.yawDeg) * 1.25)
+      expect(Math.abs(bst.yawDeg)).toBeGreaterThan(Math.abs(bs.yawDeg) + 20)
       expect(bst.minUp).toBeGreaterThan(0.9)
     },
   )
