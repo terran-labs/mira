@@ -30,7 +30,7 @@ import {
   createGeodesicGlassMaterial,
   createSpaceBaseSolidMaterial,
 } from './biosphereFx'
-import { paletteForLook } from './grammar'
+import { paletteForLook, type SpaceBasePlan } from './grammar'
 import {
   attachSpaceBaseCollider,
   buildGlassBuffer,
@@ -74,12 +74,19 @@ export function selectSpaceBaseLod(
   return lod as SpaceBaseLod
 }
 
+interface PendingLod0 {
+  readonly plan: SpaceBasePlan
+  readonly acrossMode: 'auto' | 'above'
+  readonly localGroundY?: (lx: number, lz: number) => number
+}
+
 interface BaseEntry {
   readonly placement: SpaceBasePlacement
   readonly root: THREE.Group
-  readonly solidMeshes: readonly [THREE.Mesh, THREE.Mesh, THREE.Mesh, THREE.Mesh]
-  readonly glassMeshes: readonly [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null]
-  readonly lodTris: readonly [number, number, number, number]
+  readonly solidMeshes: [THREE.Mesh | null, THREE.Mesh, THREE.Mesh, THREE.Mesh]
+  readonly glassMeshes: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null]
+  readonly lodTris: [number, number, number, number]
+  pendingLod0: PendingLod0 | null
   readonly mistMesh: THREE.Mesh | null
   readonly butterflyMesh: THREE.Mesh | null
   readonly collider: RAPIER.Collider
@@ -165,7 +172,10 @@ export class SpaceBaseSystem implements System {
 
   /** Triangle counts `[LOD0, LOD1, LOD2, LOD3]` for a placed station. */
   lodTriangleCounts(index = 0): readonly [number, number, number, number] | null {
-    return this.entries[index]?.lodTris ?? null
+    const entry = this.entries[index]
+    if (!entry) return null
+    if (!entry.solidMeshes[0]) this.ensureLod0(entry)
+    return entry.lodTris
   }
 
   /**
@@ -198,7 +208,8 @@ export class SpaceBaseSystem implements System {
 
   private clear(): void {
     for (const entry of this.entries) {
-      for (const sm of entry.solidMeshes) sm.geometry.dispose()
+      entry.pendingLod0 = null
+      for (const sm of entry.solidMeshes) if (sm) sm.geometry.dispose()
       for (const gm of entry.glassMeshes) {
         if (!gm) continue
         unregisterAcrossWater(gm)
@@ -222,12 +233,52 @@ export class SpaceBaseSystem implements System {
     this.lastPlaceX = NaN
   }
 
+  /** Lazily build Hero LOD0 solid + glass meshes on demand when quality & camera distance actually need them (#151). */
+  private ensureLod0(entry: BaseEntry): void {
+    if (entry.solidMeshes[0] || !entry.pendingLod0) return
+    const pending = entry.pendingLod0
+    entry.pendingLod0 = null
+    const built0 = buildSpaceBaseGeometry(pending.plan, 0, false, pending.localGroundY)
+    const solidGeom = buildMergedSolidBuffer(built0)
+    const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
+    solidMesh.name = `${entry.root.name}-solid-lod0`
+    solidMesh.castShadow = false
+    solidMesh.receiveShadow = true
+    solidMesh.visible = false
+    freezeMatrix(solidMesh)
+    entry.root.add(solidMesh)
+
+    let glassMesh: THREE.Mesh | null = null
+    const glassGeom = buildGlassBuffer(built0)
+    if (glassGeom) {
+      glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
+      glassMesh.name = `${entry.root.name}-glass-lod0`
+      glassMesh.castShadow = false
+      glassMesh.receiveShadow = false
+      glassMesh.renderOrder = 3
+      glassMesh.visible = false
+      registerAcrossWater(glassMesh, pending.acrossMode)
+      freezeMatrix(glassMesh)
+      entry.root.add(glassMesh)
+    }
+
+    markStaticCurveTree(entry.root)
+    markStaticCurveTree(this.group)
+    entry.solidMeshes[0] = solidMesh
+    entry.glassMeshes[0] = glassMesh
+    entry.lodTris[0] = built0.triangleCount
+  }
+
   private applyEntryLod(entry: BaseEntry, lod: SpaceBaseLod, castShadow: boolean): void {
+    if (lod === 0) this.ensureLod0(entry)
     entry.currentLod = lod
     for (let l = 0; l < 4; l++) {
       const active = l === lod
-      entry.solidMeshes[l].visible = active
-      entry.solidMeshes[l].castShadow = active && castShadow
+      const sm = entry.solidMeshes[l]
+      if (sm) {
+        sm.visible = active
+        sm.castShadow = active && castShadow
+      }
       const gm = entry.glassMeshes[l]
       if (gm) gm.visible = active
     }
@@ -261,12 +312,12 @@ export class SpaceBaseSystem implements System {
         const wz = p.z - lx * sinY + lz * cosY
         return this.sampler.heightAt(wx, wz) - p.y
       }
-      // Build canonical LOD1 first with full Rapier physics collider; LOD0/2/3 reuse the exact collider.
+      // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
+      // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
       const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY)
-      const built0 = buildSpaceBaseGeometry(plan, 0, false, localGroundY)
       const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY)
       const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY)
-      const builtByLod = [built0, built1, built2, built3] as const
+      const builtByLod = [null, built1, built2, built3] as const
 
       const root = new THREE.Group()
       root.name = isArrival ? 'arrival-court' : `space-base-${p.archetype}-${i}`
@@ -275,23 +326,24 @@ export class SpaceBaseSystem implements System {
       root.userData.rigidCurveRoot = true
 
       const acrossMode = isArrival ? 'auto' : 'above'
-      const solidList: THREE.Mesh[] = []
-      const glassList: (THREE.Mesh | null)[] = []
+      const initLod = Math.max(1, this.minLod) as SpaceBaseLod
+      const solidList: (THREE.Mesh | null)[] = [null]
+      const glassList: (THREE.Mesh | null)[] = [null]
       const lodTris: [number, number, number, number] = [
-        built0.triangleCount,
+        0,
         built1.triangleCount,
         built2.triangleCount,
         built3.triangleCount,
       ]
 
-      for (let lod = 0; lod < 4; lod++) {
-        const b = builtByLod[lod]
+      for (let lod = 1; lod < 4; lod++) {
+        const b = builtByLod[lod]!
         const solidGeom = buildMergedSolidBuffer(b)
         const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
         solidMesh.name = `${root.name}-solid-lod${lod}`
-        solidMesh.castShadow = lod === this.minLod
+        solidMesh.castShadow = lod === initLod
         solidMesh.receiveShadow = true
-        solidMesh.visible = lod === this.minLod
+        solidMesh.visible = lod === initLod
         freezeMatrix(solidMesh)
         root.add(solidMesh)
         solidList.push(solidMesh)
@@ -304,7 +356,7 @@ export class SpaceBaseSystem implements System {
           glassMesh.castShadow = false
           glassMesh.receiveShadow = false
           glassMesh.renderOrder = 3
-          glassMesh.visible = lod === this.minLod
+          glassMesh.visible = lod === initLod
           registerAcrossWater(glassMesh, acrossMode)
           freezeMatrix(glassMesh)
           root.add(glassMesh)
@@ -353,14 +405,15 @@ export class SpaceBaseSystem implements System {
       this.entries.push({
         placement: p,
         root,
-        solidMeshes: solidList as unknown as readonly [THREE.Mesh, THREE.Mesh, THREE.Mesh, THREE.Mesh],
-        glassMeshes: glassList as unknown as readonly [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null],
+        solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh, THREE.Mesh, THREE.Mesh],
+        glassMeshes: glassList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null],
         lodTris,
+        pendingLod0: { plan, acrossMode, localGroundY },
         mistMesh,
         butterflyMesh,
         collider,
         height: maxH,
-        currentLod: this.minLod,
+        currentLod: initLod,
         colTileX: p.x,
         colTileZ: p.z,
         topAngle: 0,
@@ -488,9 +541,9 @@ export class SpaceBaseSystem implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.entries.length === 0) return
     const first = this.entries[0]
-    yield first.solidMeshes[first.currentLod]
-    const glassEntry = this.entries.find(e => e.glassMeshes[e.currentLod] ?? e.glassMeshes[0])
-    const glass = glassEntry ? (glassEntry.glassMeshes[glassEntry.currentLod] ?? glassEntry.glassMeshes[0]) : null
+    yield first.solidMeshes[first.currentLod] ?? first.solidMeshes[1]
+    const glassEntry = this.entries.find(e => e.glassMeshes[e.currentLod] ?? e.glassMeshes[1])
+    const glass = glassEntry ? (glassEntry.glassMeshes[glassEntry.currentLod] ?? glassEntry.glassMeshes[1]) : null
     if (glass) yield glass
     const mist = this.entries.find(e => e.mistMesh)?.mistMesh
     if (mist) yield mist

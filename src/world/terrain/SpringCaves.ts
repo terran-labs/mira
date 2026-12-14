@@ -12,6 +12,7 @@ import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
+import { resolvedQualityProfile } from '../../core/quality'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainMaterial } from './material'
 import { smoothstep } from './noise'
@@ -455,6 +456,7 @@ export class SpringCaves implements System {
       roughness: 0.92,
       metalness: 0,
     })
+    if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
     const ao = attribute<'float'>('caveAO', 'float')
     const volcanic = attribute<'float'>('volcanic', 'float')
     mat.colorNode = look

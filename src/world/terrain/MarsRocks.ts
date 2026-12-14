@@ -253,6 +253,7 @@ export class MarsRocks implements System {
   private createMaterial(): THREE.MeshStandardNodeMaterial {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.78, metalness: 0.04 })
     mat.name = 'Mars basalt float rocks'
+    mat.userData.leanFog = 'fx'
     useAdaptiveRoughEnvironment(mat, 0.84)
     const p = positionWorld as N
     const nW = normalWorld as N

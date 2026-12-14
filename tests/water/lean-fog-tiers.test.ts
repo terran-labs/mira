@@ -9,10 +9,13 @@ import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { createFallMaterial } from '../../src/world/water/falls'
 import { createOpaqueStoneMaterial } from '../../src/world/terrain/BenthicReef'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { caveRockGeometry, createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
+import { createArchitecturalSolidMaterial } from '../../src/world/terrain/MonumentSystem'
+import { createGeodesicGlassMaterial, createSpaceBaseSolidMaterial } from '../../src/world/architecture/biosphereFx'
 import { headlampMaterial } from '../../src/vehicles/effects/headlampOptics'
 import { applyShowroom } from '../../src/vehicles/skins/showroom'
 import { params } from '../../shared/params'
-import { vehicleShading } from '../../src/core/quality'
+import { qualityProfile, vehicleShading } from '../../src/core/quality'
 import { shaderScopeErrors } from '../lib/shaderScope'
 
 function buildWithFog(
@@ -149,7 +152,8 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
     }
   })
 
-  it('tags production materials with the right leanFog tier and keeps terrain on full weatherFog', () => {
+  it('tags production materials with the right leanFog tier and gates horizon materials to mobile', () => {
+    const prevProfile = qualityProfile.value
     const fallMat = createFallMaterial()
     const stoneMat = createOpaqueStoneMaterial({ name: 'test-stone' })
     const opticsMat = headlampMaterial(uniform(1), uniform(0))
@@ -173,6 +177,78 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
       expect((paintMesh.material as THREE.Material).userData.leanFog).toBe('vehicle')
       expect((glassMesh.material as THREE.Material).userData.leanFog).toBe('fx')
       expect(terrainLook.material.userData.leanFog).toBeUndefined()
+
+      terrainLook.setLook(0, false, false, 1e6)
+
+      // Desktop profile: horizon-spanning / terrain-welded materials stay on full planetary weatherFog.
+      params.set(qualityProfile.def.id, 2) // desktop
+      const deskCave = createCaveRock(terrainLook)
+      const deskArch = createArchitecturalSolidMaterial()
+      const deskSbSolid = createSpaceBaseSolidMaterial(uniform(0))
+      const deskSbGlass = createGeodesicGlassMaterial(uniform(new THREE.Color(0x88ccff)))
+      try {
+        expect(deskCave.material.userData.leanFog).toBeUndefined()
+        expect(deskArch.name).toBe('architectural-solid')
+        expect(deskArch.userData.leanFog).toBeUndefined()
+        expect(deskSbSolid.userData.leanFog).toBeUndefined()
+        expect(deskSbGlass.userData.leanFog).toBeUndefined()
+      } finally {
+        deskCave.dispose()
+        deskArch.dispose()
+        deskSbSolid.dispose()
+        deskSbGlass.dispose()
+      }
+
+      // Mobile profile: horizon-spanning / terrain-welded props opt into leanFog ('underwater' / 'fx').
+      params.set(qualityProfile.def.id, 1) // mobile
+      const cave = createCaveRock(terrainLook)
+      const archSolid = createArchitecturalSolidMaterial()
+      const sbSolid = createSpaceBaseSolidMaterial(uniform(0))
+      const sbGlass = createGeodesicGlassMaterial(uniform(new THREE.Color(0x88ccff)))
+      const caveGeo = caveRockGeometry('lean-fog-cave', {
+        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+        normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]),
+        volcanic: new Float32Array([0, 0, 0]),
+        skin: new Float32Array([1, 0.5, 0]),
+        light: new Float32Array([1, 1, 1]),
+        glow: new Float32Array([0, 0, 0]),
+        indices: new Uint32Array([0, 1, 2]),
+      })
+      const archGeo = new THREE.BoxGeometry(1, 1, 1)
+      archGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(archGeo.attributes.position.count * 3), 3))
+      archGeo.setAttribute('surf', new THREE.BufferAttribute(new Float32Array(archGeo.attributes.position.count * 3), 3))
+      const caveMesh = new THREE.Mesh(caveGeo, cave.material)
+      const archMesh = new THREE.Mesh(archGeo, archSolid)
+      try {
+        expect(cave.material.userData.leanFog).toBe('underwater')
+        expect(archSolid.name).toBe('architectural-solid')
+        expect(archSolid.userData.leanFog).toBe('underwater')
+        expect(sbSolid.userData.leanFog).toBe('underwater')
+        expect(sbGlass.userData.leanFog).toBe('fx')
+
+        const caveLean = buildWithFog(caveMesh, THREE.WGSLNodeBuilder, true, 'water')
+        delete cave.material.userData.leanFog
+        const caveFull = buildWithFog(caveMesh, THREE.WGSLNodeBuilder, true, 'water')
+        cave.material.userData.leanFog = 'underwater'
+        expect(shaderScopeErrors(caveLean.vertex, caveLean.fragment, 'wgsl'), 'cave-rock lean').toEqual([])
+        expect(caveFull.fragment.length - caveLean.fragment.length).toBeGreaterThanOrEqual(17_000)
+        expect(caveLean.fragment).toContain('applyCausticF16')
+
+        const archLean = buildWithFog(archMesh, THREE.WGSLNodeBuilder, true, 'water')
+        delete archSolid.userData.leanFog
+        const archFull = buildWithFog(archMesh, THREE.WGSLNodeBuilder, true, 'water')
+        archSolid.userData.leanFog = 'underwater'
+        expect(shaderScopeErrors(archLean.vertex, archLean.fragment, 'wgsl'), 'architectural-solid lean').toEqual([])
+        expect(archFull.fragment.length - archLean.fragment.length).toBeGreaterThanOrEqual(17_000)
+        expect(archLean.fragment).toContain('applyCausticF16')
+      } finally {
+        caveGeo.dispose()
+        archGeo.dispose()
+        cave.dispose()
+        archSolid.dispose()
+        sbSolid.dispose()
+        sbGlass.dispose()
+      }
     } finally {
       disposeShowroom()
       geo.dispose()
@@ -183,6 +259,7 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
       opticsMat.dispose()
       terrainLook.dispose()
       params.set(vehicleShading.def.id, prevShade)
+      params.set(qualityProfile.def.id, prevProfile)
     }
   })
 })

@@ -34,7 +34,7 @@ import {
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON } from '../../fx/post/cloudLook'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
-import { skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
+import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
 import { params } from '../../../shared/params'
@@ -2087,11 +2087,14 @@ export class AlienSkyMesh extends Mesh {
     const skyColorCache = new Map<number, N>()
     const wantSkyFlags = () => {
       const level = Math.round(qualityLevel.value)
-      const leanMobile = resolvedQualityProfile() === 'mobile' && level <= 2
+      // Mobile High (level 3) shares Mobile Medium's lean sky tier (viewLut=1, limbShafts=0) so
+      // Mobile 2 <-> 3 Auto transitions never recompile the sky dome (#151).
+      const leanMobile = resolvedQualityProfile() === 'mobile' && level <= 3
       const sunLookMode = Math.max(0, Math.min(4, Math.round(skySunLook.value)))
-      const includeIono = !leanMobile && skyIonosphereAurora.value > 0 && skyIonoLayers.value >= 1
+      const auroraActive = auroraFrequency.value > 0 || skyAuroraActivity.value > 0 || skyAuroraConfluence.value > 0
+      const includeIono = auroraActive && !leanMobile && skyIonosphereAurora.value > 0 && skyIonoLayers.value >= 1
       let domeAuroraMask = 0
-      if (!includeIono) {
+      if (!includeIono && auroraActive) {
         const wanted = Math.max(0, Math.min(4, Math.round(skyAuroraStyle.value)))
         const look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
         if (wanted === 0 || (look !== 2 && look !== 4)) {
@@ -2193,6 +2196,9 @@ export class AlienSkyMesh extends Mesh {
         || id === skyIonosphereAurora.def.id
         || id === skyIonoLayers.def.id
         || id === skyAuroraStyle.def.id
+        || id === auroraFrequency.def.id
+        || id === skyAuroraActivity.def.id
+        || id === skyAuroraConfluence.def.id
         || id === 'terrain.look'
         || id === 'terrain.dry'
         || id === 'terrain.kind'

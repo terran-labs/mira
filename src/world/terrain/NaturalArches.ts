@@ -13,6 +13,7 @@ import { Fn, If, attribute, float, mix, normalGeometry, positionWorld, uniform, 
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
+import { resolvedQualityProfile } from '../../core/quality'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { stoneLook } from './BenthicReef'
 import { createCaveRock } from './caves/rockMaterial'
@@ -226,6 +227,7 @@ export class NaturalArches implements System {
       const iceLook = cavernData.x
       const ao = cavernData.y
       const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.88, metalness: 0.02 })
+      if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
       const rocky = float(1).sub(iceLook.mul(0.67)).toVar()
       const baseCol = vec3(0.55, 0.56, 0.58)
       const sGain = stone.gain.toVar()

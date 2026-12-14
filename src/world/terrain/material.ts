@@ -592,11 +592,21 @@ export interface TerrainMaterial {
   /** Shared WGSL function variant for materials that sample both ground and rock modes (e.g. cave-rock). */
   groundColourShared(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly: boolean): GroundNode
   /**
+   * Level underwater bed colour (`normalY = 1, rockMask = 0`, below sea level): omits cliff,
+   * basalt, alpine tundra, snow, and lava branches mathematically absent on every planet's seabed.
+   */
+  groundBedColour(at: GroundNode): GroundNode
+  /**
    * The ground's colour and roughness at a point that is not one of its own pixels (a plant's
    * root, issue #330), from one evaluation of the ground. The roughness is the natural ground's:
    * soil, rock, cliff and snow, without roads, sparkle or gloss.
    */
-  groundSurface(at: GroundNode, normalY: GroundNode, rockMask: GroundNode): { col: GroundNode; roughness: GroundNode }
+  groundSurface(
+    at: GroundNode,
+    normalY: GroundNode,
+    rockMask: GroundNode,
+    opts?: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean },
+  ): { col: GroundNode; roughness: GroundNode }
   setCoverShade(fn: ((at: GroundNode, col: GroundNode) => GroundNode) | null): void
   setDetail(share: number): void
   drawCoveredMinimal(draw: () => void): void
@@ -604,6 +614,8 @@ export interface TerrainMaterial {
   readonly hasSnow: boolean
   /** Active biome flags for ground helpers (`''`, `'-snow'`, `'-alpine'`, `'-lava'`). */
   readonly groundBiomeKey: string
+  /** Active ground-helper biome flags for subscribing consumers (GroundCover, cave-rock). */
+  readonly activeGroundBiomes: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean }
   /** Subscribe to biome snow flag transitions (for dependent materials such as cave-rock). */
   onSnowChange(listener: () => void): () => void
   /** Subscribe to ground-helper biome flag transitions (snow, alpine, lava). */
@@ -3101,13 +3113,41 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     groundColourShared(at, normalY, rockMask, rockOnly) {
       return getSharedGroundFn()(at, normalY, rockMask, float(rockOnly ? 1 : 0))
     },
-    groundSurface(at, normalY, rockMask) {
-      // Persistent non-subscribing consumers (GroundCover) share one shader across world switches.
-      const g = ground(at, normalY, rockMask)
+    groundBedColour(at) {
+      // Underwater seabed is level (normalY = 1 -> cliff = 0), rockMask = 0, and below sea level
+      // (alpine/snow/lava = 0): exact soil + shore strand + macro warmth/mineralAccent without
+      // cliff strata, scree, basalt, alpine tundra, snow, or lava branches (#151).
+      return Fn(() => {
+        const slow = slowNoise(at).toVar()
+        const huge = slow.x
+        const big = mx_noise_float(at.mul(0.012)).toVar()
+        const mid = mx_noise_float(at.mul(0.09)).toVar()
+        const grit = mx_noise_float(at.mul(0.7)).toVar()
+        const col: GroundNode = mix(
+          pal.groundDark,
+          pal.groundLight,
+          smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))),
+        ).toVar()
+        const strand = at.y.sub(sea).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
+        If(strand.lessThan(uBlendHi.y), () => {
+          col.assign(mix(col, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
+        })
+        if (rich) {
+          const warm = slow.z.mul(0.07).mul(uMacro).toVar()
+          col.assign(col.mul(slow.y.mul(0.1).mul(uMacro).add(1)).mul(vec3(float(1).add(warm), 1, float(1).sub(warm))))
+          col.assign(mineralAccent(at, col, float(0), big, mid, slow))
+        }
+        return col
+      })()
+    },
+    groundSurface(at, normalY, rockMask, opts = { alpine: true, snow: true, lava: true }) {
+      // Default opts keep all biomes active for non-subscribing callers across world switches;
+      // subscribing consumers (GroundCover) pass look.activeGroundBiomes and rebuild on change.
+      const g = ground(at, normalY, rockMask, false, opts)
       // As buildRoughness zones natural ground: soil 0.9, basalt 0.52, cliff rock 0.8, snow 0.42.
       let roughness: GroundNode = mix(float(0.9), float(0.52), g.rockAmount)
       roughness = mix(roughness, float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
-      roughness = mix(roughness, float(0.42), g.snow)
+      if (opts.snow) roughness = mix(roughness, float(0.42), g.snow)
       return { col: g.col, roughness }
     },
     setDetail(share) {
@@ -3157,6 +3197,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     get hasSnow() { return biomeSnow },
     get groundBiomeKey() {
       return `${biomeSnow ? '-snow' : ''}${biomeAlpine ? '-alpine' : ''}${biomeLava ? '-lava' : ''}`
+    },
+    get activeGroundBiomes() {
+      return { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava }
     },
     onSnowChange(listener) {
       snowListeners.add(listener)

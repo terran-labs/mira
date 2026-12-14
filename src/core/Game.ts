@@ -1724,10 +1724,11 @@ export class Game {
     }
     const warmCurrentWorld = async () => {
       if (discover) {
-        // On WebGPU, discovery issues non-blocking createRenderPipelineAsync calls without GPU
+        // With an async pipeline batch (WebGPU createRenderPipelineAsync or WebGL 2
+        // KHR_parallel_shader_compile), discovery issues non-blocking compilation calls without GPU
         // draws, so one sweep dispatches the heaviest world shaders (water, terrain, reefs, caves)
         // immediately instead of slicing across 6 redundant scene traversals.
-        if (this.backend === 'webgpu') {
+        if (batch) {
           await yieldFrame('Preparing world')
           withArrivals(() => draw(undefined, 'entry'))
           return
@@ -1749,7 +1750,7 @@ export class Game {
           withArrivals(() => draw(undefined, 'entry', undefined, groups.filter(other => other !== group).flat()))
         }
       } else {
-        const passes = this.backend === 'webgpu' && batch ? 1 : 2
+        const passes = batch ? 1 : 2
         for (let i = 0; i < passes; i++) {
           await yieldFrame('Preparing world')
           withArrivals(() => draw(undefined, 'entry'))
@@ -1847,9 +1848,9 @@ export class Game {
           if (!skipLowShade) preparedShades.add(shade)
         }
       }
-      // Longest-Job-First WebGPU discovery: dispatch heavy lower-level relief PostChain + world
-      // passes ahead of smaller non-lobby system warms so Dawn compiles them in parallel (#151).
-      if (discover && this.backend === 'webgpu') {
+      // Longest-Job-First async discovery: dispatch heavy lower-level relief PostChain + world
+      // passes ahead of smaller non-lobby system warms so the driver compiles them in parallel (#151).
+      if (discover && batch) {
         await warmReliefLevels()
         await warmRemainingSystems()
       } else {
@@ -1893,9 +1894,10 @@ export class Game {
     // A cold autoplay can arrive before there has been a live scene target. One
     // normal covered draw establishes the production graph. The priority draws
     // above already did that if the world has mist or the player has submarine fittings.
-    // On WebGPU, warmCurrentWorld() runs first and establishes the production graph directly,
+    // With an async CoveredPipelines batch (WebGPU or WebGL 2 KHR_parallel_shader_compile),
+    // the unified discovery pass runs draw(undefined, 'settled') directly before fleet staging,
     // so skip the redundant settled draw before discovery.
-    const establish = !drewPriority && fleet.length > 0 && !!this.postChain?.drawCoveredVehicle && !(batch && this.backend === 'webgpu')
+    const establish = !drewPriority && fleet.length > 0 && !!this.postChain?.drawCoveredVehicle && !batch
     if (establish) draw(undefined, 'settled')
     phaseAt = markPhase('priority', phaseAt)
     const wait = <T>(work: Promise<T>) => new Promise<T>((resolve, reject) => {
@@ -1995,26 +1997,45 @@ export class Game {
         }
       }
     }
-    // Longest-Job-First WebGPU async discovery: dispatch the heaviest world pipelines (terrain,
-    // water, reefs, caves) at t = 0, then near fleet (Jet/Hovercraft/Tank/Omega + bot reserves),
-    // then alternate relief PostChain targets ahead of distant bot LOD poses so Dawn compiles all
-    // critical-path stragglers in parallel while smaller shaders build on the main thread (#151).
-    if (batch && this.backend === 'webgpu') {
+    // Longest-Job-First async discovery (WebGPU createRenderPipelineAsync + WebGL 2
+    // KHR_parallel_shader_compile): dispatch relief PostChain quads and primary visible world
+    // (terrain, water, sky, visible reefs, player Buggy) at t = 0, then near fleet, hidden world FX,
+    // alternates, and distant fleet poses behind ONE batch.ready() barrier (#151).
+    if (batch) {
       discover = true
       this.prefetchEntryFleet()
       const worldStart = performance.now()
-      // Pre-dispatch the shed/relief PostChain graph right after drawPriority() (even when levelPinned
-      // via ?gfx=N) using an empty-scene pass so ONLY PostChain's own base/shed resolve quad compiles
-      // in parallel with worldDiscovery without compiling scene meshes (e.g. Cockpit force field)
-      // under base post or shifting world discovery into Post (#151).
+      // Pre-dispatch every distinct shed and relief PostChain graph right after drawPriority()
+      // (including lower relief levels on unpinned Auto alongside shed) using an empty-scene pass
+      // so ONLY PostChain's own resolve quads compile in parallel with worldDiscovery without
+      // compiling scene meshes (e.g. Cockpit force field) under base post (#151).
       const chain = this.postChain, governor = this.quality?.governor
       if (chain?.warmCovered && governor?.auto) {
-        const full = this.quality.renderPreset(governor.level, true)
-        const shed = this.quality.renderPreset(governor.level, true, true)
-        const preTarget = chain.coveredVariantKey?.(full) !== chain.coveredVariantKey?.(shed)
-          ? shed
-          : (!governor.levelPinned && governor.level >= 2 ? this.quality.renderPreset((governor.level - 1) as QualityLevel, true) : null)
-        if (preTarget) {
+        const entryLevel = governor.level
+        const full = this.quality.renderPreset(entryLevel, true)
+        const shed = this.quality.renderPreset(entryLevel, true, true)
+        const seen = new Set<string>()
+        const fullKey = chain.coveredVariantKey?.(full)
+        if (fullKey) seen.add(fullKey)
+        const preTargets: (typeof full)[] = []
+        const addPreTarget = (preset: typeof full) => {
+          const key = chain.coveredVariantKey?.(preset)
+          if (!key || key === 'off' || seen.has(key)) return
+          seen.add(key)
+          preTargets.push(preset)
+        }
+        addPreTarget(shed)
+        if (!governor.levelPinned && entryLevel >= 2) {
+          const mobile = deviceClassSync() !== 'desktop'
+          const severeThermal = (thermalStatus() ?? 0) >= 3
+          const lowest = entryLevel > 3 || severeThermal || mobile ? Math.max(0, entryLevel - 1) : 0
+          for (let lower = entryLevel - 1; lower >= lowest; lower--) {
+            const preset = this.quality.renderPreset(lower as QualityLevel, true)
+            addPreTarget(preset)
+            addPreTarget({ ...preset, shed: true })
+          }
+        }
+        if (preTargets.length > 0) {
           const drawPostOnly = () => {
             check()
             const omit: THREE.Object3D[] = []
@@ -2039,7 +2060,11 @@ export class Game {
               for (let i = 0; i < omit.length; i++) omit[i].layers.mask = layerMasks[i]
             }
           }
-          await chain.warmCovered({ yieldFrame, draw: drawPostOnly }, preTarget)
+          for (const target of preTargets) {
+            check()
+            if (!this.quality) break
+            await chain.warmCovered({ yieldFrame, draw: drawPostOnly }, target)
+          }
         }
       }
       // Dispatch primary visible world (terrain, water, sky, visible reefs, player Buggy) first,
@@ -2073,48 +2098,7 @@ export class Game {
       phaseAt = markPhase('world', phaseAt)
       if (batch.needsConfirmation) await warmAlternates()
       phaseAt = markPhase('alternates', phaseAt)
-    } else if (batch && deviceClassSync() === 'desktop') {
-      const nearStaged = await stageFleet(true, batch)
-      phaseAt = markPhase('fleetNear', phaseAt)
-      beginScenery?.()
-      discover = true
-      await warmCurrentWorld()
-      progress?.('Compiling graphics pipelines')
-      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
-      if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
-      check()
-      const startup = this.startupWarm
-      if (startup) await wait(startup)
-      discover = false
-      if (drewPriority) drawPriority()
-      if (nearStaged && !await nearStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
-      if (batch.needsConfirmation) await warmCurrentWorld()
-      phaseAt = markPhase('world', phaseAt)
-      // Stage 2: overlap distant fleet poses and alternate relief targets into one async batch.
-      batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
-      const farStaged = await stageFleet(false, batch)
-      phaseAt = markPhase('fleetFar', phaseAt)
-      discover = !!batch
-      await warmAlternates()
-      if (batch) {
-        progress?.('Compiling graphics pipelines')
-        if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
-        check()
-        discover = false
-        if (farStaged && !await farStaged.confirm()) recordEntryWarmIssue('Vehicle look did not submit')
-        if (batch.needsConfirmation) await warmAlternates()
-      }
-      phaseAt = markPhase('alternates', phaseAt)
     } else {
-      if ((drewPriority || establish) && batch && discover) {
-        if (!await wait(batch.ready())) recordEntryWarmIssue('Pipeline compilation failed')
-        check()
-        if (drewPriority) {
-          discover = false
-          try { drawPriority() }
-          finally { discover = true }
-        }
-      }
       await warmFleet(true)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
@@ -2122,7 +2106,6 @@ export class Game {
       phaseAt = markPhase('world', phaseAt)
       await warmFleet(false)
       phaseAt = markPhase('fleetFar', phaseAt)
-      if (batch) batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
       await runSweep(warmAlternates)
       phaseAt = markPhase('alternates', phaseAt)
     }

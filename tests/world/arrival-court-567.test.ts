@@ -33,16 +33,21 @@ describe('connected arrival court', () => {
       const pad = materializationPointOf(sampler)
       const arrival = scene.getObjectByName('arrival-court')!
       expect(arrival).toBeDefined()
+      // Without a close camera, Hero LOD0 is deferred; LOD1 is active alongside mist and butterflies (#151).
       expect(arrival.children.filter(mesh => mesh.visible).map(mesh => mesh.name)).toEqual([
-        'arrival-court-solid-lod0', 'arrival-court-glass-lod0', 'arrival-court-mist', 'arrival-court-butterflies',
+        'arrival-court-solid-lod1', 'arrival-court-glass-lod1', 'arrival-court-mist', 'arrival-court-butterflies',
       ])
       expect(arrival.children.map(mesh => mesh.name)).toEqual([
-        'arrival-court-solid-lod0', 'arrival-court-glass-lod0',
         'arrival-court-solid-lod1', 'arrival-court-glass-lod1',
         'arrival-court-solid-lod2', 'arrival-court-glass-lod2',
         'arrival-court-solid-lod3', 'arrival-court-glass-lod3',
         'arrival-court-mist', 'arrival-court-butterflies',
       ])
+      // Requesting full LOD triangle counts lazily realizes Hero LOD0.
+      const arrivalIdx = stations.length
+      expect(bases.lodTriangleCounts(arrivalIdx)![0]).toBeGreaterThan(bases.lodTriangleCounts(arrivalIdx)![1])
+      expect(arrival.children.map(mesh => mesh.name)).toContain('arrival-court-solid-lod0')
+      expect(arrival.children.map(mesh => mesh.name)).toContain('arrival-court-glass-lod0')
       for (const station of stations) {
         expect(wrapDistance(pad.x, pad.z, station.x, station.z, on.size)).toBeGreaterThan(ARRIVAL_COURT_RADIUS + station.footprintRadius)
       }
