@@ -334,7 +334,7 @@ export class ProceduralTerrain implements Terrain {
         (x, z) => this.sampler.heightAt(x, z), this.inlandBounds(), undefined, undefined, () => this.version === bootVersion), 5).catch(error => { console.warn('Water level map failed', error) })
     }
     this.trees = game.add(new Trees(game.scene, this.sampler, game.camera, game.world), 'Trees')
-    this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera), 'Landmark')
+    this.monument = game.add(new Monument(game.scene, game.world, this.sampler, game.camera, true), 'Landmark')
     this.spaceBases = game.add(new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera), 'Space bases')
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     this.benthic = game.add(new BenthicReef(game.scene, game.world, this.sampler, game.camera, true), 'Benthic reef')
@@ -345,7 +345,7 @@ export class ProceduralTerrain implements Terrain {
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock), 'Caverns')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Grottos')
-    this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera), 'Mars basalt rocks')
+    this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
     this.cover = game.add(new GroundCover(
       game.scene, this.sampler, game.camera,
@@ -497,7 +497,7 @@ export class ProceduralTerrain implements Terrain {
     if (Math.abs(px - this.colliderX) > 96 || Math.abs(pz - this.colliderZ) > 96) this.moveCollider(px, pz)
     this.seabed.syncColliders(px, pz)
     this.trees.syncColliders(px, pz)
-    this.monument.syncColliders(px, pz)
+    this.monument.syncColliders(px, pz, otherBodies)
     this.spaceBases.syncColliders(px, pz)
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
@@ -505,7 +505,7 @@ export class ProceduralTerrain implements Terrain {
     this.arches.syncColliders(px, pz)
     this.caverns.syncColliders(px, pz)
     this.grottos.syncColliders(px, pz)
-    this.marsRocks.syncColliders(px, pz)
+    this.marsRocks.syncColliders(px, pz, otherBodies)
     if (scenerySpringPhysics.value > 0) {
       this.trees.interact(f.player.body, dt, otherBodies)
       this.grottos.interact(f.player.body, dt, otherBodies, this.wheelsOf)
