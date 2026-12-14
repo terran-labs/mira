@@ -9,6 +9,7 @@ import {
   ATMOSPHERE_STUDIES,
   DEFAULT_ATMOSPHERE_PLANET,
   applyAtmospherePreset,
+  atmospherePlanetLabels,
   findAtmosphereStyle,
   formatAtmospherePresetCopy,
   normalizeAtmospherePlanet,
@@ -61,10 +62,26 @@ describe('Solar Lab Atmospheric Studies (#686)', () => {
       planet: 'swamp',
     })
 
+    expect(normalizeAtmospherePlanet('kalraith')).toBe('volcanic')
+    expect(normalizeAtmospherePlanet('Kalraith')).toBe('volcanic')
+    expect(normalizeAtmospherePlanet('volfana')).toBe('volcanic')
     expect(normalizeAtmospherePlanet('karaith')).toBe('obsidian')
     expect(normalizeAtmospherePlanet('mire')).toBe('swamp')
     expect(normalizeAtmospherePlanet('mars')).toBe('ares')
     expect(normalizeAtmospherePlanet('unknown-world')).toBeUndefined()
+
+    expect(
+      Object.fromEntries(
+        forgeRoute(new URLSearchParams('forge=atmosphere&planet=kalraith&style=jade-obsidian-ember&camera=orbit&hour=5.75&seed=7')),
+      ),
+    ).toEqual({
+      section: 'atmosphere',
+      planet: 'volcanic',
+      style: 'jade-obsidian-ember',
+      camera: 'orbit',
+      hour: '5.75',
+      seed: '7',
+    })
   })
 
   it('provides curated finite presets for every biome with Karaith (Obsidian) highlighted by 5 styles', () => {
@@ -81,6 +98,21 @@ describe('Solar Lab Atmospheric Studies (#686)', () => {
       'copper-ash',
       'aurora-viridian',
     ])
+
+    // Kalraith (#690 merged volcanic + obsidian world) includes the green night-limb / jade-obsidian-ember study.
+    const kalraith = studiesForPlanet('volcanic')
+    expect(kalraith.map((s) => s.id)).toEqual([
+      'baseline',
+      'jade-obsidian-ember',
+      'obsidian-amethyst',
+      'brimstone-caldera',
+      'cinder-clarity',
+      'magma-twilight',
+    ])
+    const kalraithJade = findAtmosphereStyle('volcanic', 'jade-obsidian-ember')
+    expect(kalraithJade.params['sky.nightGlowHue']).toBe(152)
+    expect(kalraithJade.params['sky.nightGlow']).toBeGreaterThan(1)
+    expect(kalraithJade.suggestedCamera).toBe('orbit')
 
     for (const biome of RECIPE_IDS) {
       const list = ATMOSPHERE_STUDIES[biome]
@@ -155,6 +187,14 @@ describe('Solar Lab Atmospheric Studies (#686)', () => {
     expect(parsed.planet).toBe('obsidian')
     expect(parsed.params['sky.nightGlowHue']).toBe(152)
     expect(parsed.cloudTint.lit).toHaveLength(3)
+
+    // Applying via the 'kalraith' alias routes cleanly to merged Kalraith ('volcanic') and restores cleanly.
+    const kalApplied = applyAtmospherePreset('kalraith', 'jade-obsidian-ember', 7)
+    expect(kalApplied.id).toBe('jade-obsidian-ember')
+    expect(params.get('sky.nightGlowHue')?.value).toBe(152)
+    expect(params.get('world.seed')?.value).toBe(7)
+    expect(atmospherePlanetLabels({ id: 'volcanic', label: 'Volcanic' } as never).pill).toBe('Kalraith')
+    expect(atmospherePlanetLabels({ id: 'obsidian', label: 'Obsidian' } as never).option).toBe('Karaith (Legacy Obsidian)')
 
     // Restoring snapshot returns every tracked parameter to its exact pre-lab value.
     restoreAtmosphereParams(before)

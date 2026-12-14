@@ -92,14 +92,26 @@ export const ATMOSPHERE_STUDY_PARAM_IDS = [
 
 export type AtmosphereParamSnapshot = Record<string, ParamValue>
 
-/** Normalize planet query aliases (e.g. karaith -> obsidian, mire -> swamp, mars -> ares). */
+/** Normalize planet query aliases (e.g. kalraith -> volcanic, karaith -> obsidian, mire -> swamp, mars -> ares). */
 export function normalizeAtmospherePlanet(raw: string | null | undefined): RecipeId | undefined {
   if (!raw) return undefined
   const key = raw.trim().toLowerCase()
+  if (key === 'kalraith' || key === 'volfana') return 'volcanic'
   if (key === 'karaith' || key === 'calwraith') return 'obsidian'
   if (key === 'mire') return 'swamp'
   if (key === 'mars') return 'ares'
   return (RECIPE_IDS as readonly string[]).includes(key) ? (key as RecipeId) : undefined
+}
+
+/** Display labels aligned with #690 (Kalraith merges Volfana + Karaith; legacy obsidian remains available). */
+export function atmospherePlanetLabels(recipe: PlanetRecipe): { pill: string; option: string; banner: string } {
+  if (recipe.id === 'volcanic') {
+    return { pill: 'Kalraith', option: 'Kalraith (Volcanic + Obsidian)', banner: 'Kalraith · Volcanic & Obsidian' }
+  }
+  if (recipe.id === 'obsidian') {
+    return { pill: 'Karaith (Legacy)', option: 'Karaith (Legacy Obsidian)', banner: 'Karaith · Legacy Obsidian' }
+  }
+  return { pill: recipe.label, option: recipe.label, banner: recipe.label }
 }
 
 function recipeCloudTint(recipe: PlanetRecipe): CloudTintPair {
@@ -249,10 +261,49 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
     volcanic: [
       makeBaseline(
         volcanic,
-        'Shipped volcanic ash sky with warm ochre clouds and rust-brown plains haze.',
-        ['#996645', '#d67029', '#38c77b'],
+        'Shipped Kalraith look pairing Martian rust plains and dark obsidian glass fields with warm volcanic skies.',
+        ['#8e5c42', '#d67029', '#38c77b'],
         16.5,
+        'orbit',
       ),
+      {
+        id: 'jade-obsidian-ember',
+        name: 'Jade Limb and Smoked Ember',
+        rationale: 'Emerald night rim paired with smoked amber twilight over Kalraith obsidian glass fields and Martian rust.',
+        swatch: ['#6e2b24', '#f57a38', '#22d488'],
+        suggestedHour: 5.75,
+        suggestedCamera: 'orbit',
+        params: {
+          'sky.rayleighR': 26, 'sky.rayleighG': 11, 'sky.rayleighB': 16, 'sky.rayleigh': 1.25,
+          'sky.turbidity': 3.8, 'sky.mieCoefficient': 0.011, 'sky.mieDirectionalG': 0.8,
+          'sky.nightBrightness': 1.25, 'sky.aurora': 1.35,
+          'sky.nightGlow': 1.3, 'sky.nightGlowHue': 152, 'sky.nightGlowPlanetshine': 1.2, 'sky.orbitGlow': 1.05,
+          'weather.cloudCoverage': 0.26, 'weather.fogDensity': 0.00018,
+          'weather.hazeDensity': 0.00072, 'weather.hazeHeight': 18,
+          'weather.hazeTintR': 0.56, 'weather.hazeTintG': 0.32, 'weather.hazeTintB': 0.24, 'weather.hazeTintAmount': 0.48,
+          'weather.aerialRayleigh': 0.14, 'weather.aerialMie': 0.18, 'world.atmosphere': 1.15,
+        },
+        cloudTint: { lit: [0.96, 0.48, 0.22], shade: [0.16, 0.12, 0.14] },
+      },
+      {
+        id: 'obsidian-amethyst',
+        name: 'Obsidian Amethyst Rim',
+        rationale: 'Deep violet-slate sky balancing dark Kalraith glass ridges and lava orange with a teal night limb.',
+        swatch: ['#4c2875', '#f06b57', '#26c9a5'],
+        suggestedHour: 16.9,
+        suggestedCamera: 'ridge',
+        params: {
+          'sky.rayleighR': 18, 'sky.rayleighG': 5.5, 'sky.rayleighB': 36, 'sky.rayleigh': 1.35,
+          'sky.turbidity': 2.8, 'sky.mieCoefficient': 0.009, 'sky.mieDirectionalG': 0.82,
+          'sky.nightBrightness': 1.35, 'sky.aurora': 1.25,
+          'sky.nightGlow': 1.05, 'sky.nightGlowHue': 164, 'sky.nightGlowPlanetshine': 1.15, 'sky.orbitGlow': 1.0,
+          'weather.cloudCoverage': 0.3, 'weather.fogDensity': 0.0002,
+          'weather.hazeDensity': 0.00088, 'weather.hazeHeight': 20,
+          'weather.hazeTintR': 0.44, 'weather.hazeTintG': 0.26, 'weather.hazeTintB': 0.48, 'weather.hazeTintAmount': 0.48,
+          'weather.aerialRayleigh': 0.18, 'weather.aerialMie': 0.16, 'world.atmosphere': 1.15,
+        },
+        cloudTint: { lit: [0.94, 0.42, 0.34], shade: [0.22, 0.10, 0.28] },
+      },
       {
         id: 'brimstone-caldera',
         name: 'Brimstone Caldera',

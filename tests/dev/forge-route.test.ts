@@ -26,6 +26,14 @@ it('opens the actual workbench exhibits with their valid options', () => {
     hour: '5.75',
     seed: '685348',
   })
+  expect(route('forge=atmosphere&planet=kalraith&style=jade-obsidian-ember&camera=orbit&hour=5.75&seed=7')).toEqual({
+    section: 'atmosphere',
+    planet: 'volcanic',
+    style: 'jade-obsidian-ember',
+    camera: 'orbit',
+    hour: '5.75',
+    seed: '7',
+  })
   expect(route('forge=effects&lineup=0&item=waterfall&biome=alpine')).toMatchObject({ item: 'waterfall', lineup: '0', biome: 'alpine' })
   for (const alias of ['audio', 'music', 'soundscapes']) expect(route('forge=' + alias)).toEqual({ section: 'audio' })
   expect(route('forge=audio&world=mire&variation=2&state=battle&seed=42')).toEqual({
