@@ -160,7 +160,7 @@ interface CachedWingTemplate {
 }
 
 interface CachedOutlineSeg {
-  ax: number; ay: number; dx: number; dy: number; nx: number; ny: number
+  ax: number; ay: number; dx: number; dy: number
 }
 
 interface CachedBuggyTemplate {
@@ -293,8 +293,7 @@ function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
     const a = outline[i], b = outline[(i + 1) % outline.length]
     if (a.x < .05 && b.x < .05) continue
     const dx = b.x - a.x, dy = b.y - a.y
-    const invLenSq = 1 / Math.max(1e-6, dx * dx + dy * dy)
-    wingOutlineSegs.push({ ax: a.x, ay: a.y, dx, dy, nx: dx * invLenSq, ny: dy * invLenSq })
+    wingOutlineSegs.push({ ax: a.x, ay: a.y, dx, dy })
   }
   const wingInvSpan = 1 / Math.max(0.001, ...outline.map(point => point.x))
 
@@ -363,11 +362,43 @@ interface WingLookState {
 
 const DEFAULT_WING_LOOK: WingLookState = { accentColor: new THREE.Color(0x49e6ff), scanOpen: { value: 1 } }
 
+/** Pure point-to-segment squared distance helper shared across all wing outline edges (#151, #445). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const wingSegDistSq = Fn(([pv, seg]: [any, any]) => {
+  const ap = pv.sub(seg.xy)
+  const d = seg.zw
+  const t = clamp(dot(ap, d).div(dot(d, d).max(1e-6)), 0, 1)
+  const q = ap.sub(d.mul(t))
+  return dot(q, q)
+}).setLayout({
+  name: 'wingSegDistSq',
+  type: 'float',
+  inputs: [
+    { name: 'pv', type: 'vec2' },
+    { name: 'seg', type: 'vec4' },
+  ],
+})
+
+/** Pure smooth Hermite step helper shared across wing outline and scan-open transitions (#151, #445). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const wingHermite = Fn(([x, e0, invSpanArg]: [any, any, any]) => {
+  const t = clamp(x.sub(e0).mul(invSpanArg), 0, 1).toVar()
+  return t.mul(t).mul(float(3).sub(t.mul(2)))
+}).setLayout({
+  name: 'wingHermite',
+  type: 'float',
+  inputs: [
+    { name: 'x', type: 'float' },
+    { name: 'e0', type: 'float' },
+    { name: 'invSpanArg', type: 'float' },
+  ],
+})
+
 /** Pooled single-pass buggy wing material keyed by `(contact, outlineKey)` so all buggies share 1 pipeline instead of 2 per buggy. */
 const sharedWingMaterialPool = new Map<string, THREE.MeshBasicNodeMaterial>()
 
 function getSharedWingMaterial(
-  outlineSegs: readonly { ax: number; ay: number; dx: number; dy: number; nx: number; ny: number }[],
+  outlineSegs: readonly { ax: number; ay: number; dx: number; dy: number }[],
   invSpan: number,
   contact: boolean,
 ): THREE.MeshBasicNodeMaterial {
@@ -379,23 +410,18 @@ function getSharedWingMaterial(
     (object?.userData?.wingLook as WingLookState | undefined) ?? DEFAULT_WING_LOOK
   const scanOpen = uniform(1).onObjectUpdate(({ object }) => readLook(object).scanOpen.value)
   const energyColor = uniform(DEFAULT_WING_LOOK.accentColor).onObjectUpdate(({ object }) => readLook(object).accentColor)
-  const hermite = (x: THREE.Node<'float'>, e0: number, invSpanArg: number): THREE.Node<'float'> => {
-    const t = clamp(e0 === 0 ? x.mul(invSpanArg) : x.sub(e0).mul(invSpanArg), 0, 1).toVar()
-    return t.mul(t).mul(float(3).sub(t.mul(2)))
-  }
+  const hermite = (x: THREE.Node<'float'>, e0: number, invSpanArg: number): THREE.Node<'float'> =>
+    wingHermite(x, float(e0), float(invSpanArg)) as unknown as THREE.Node<'float'>
   const invHermite = (x: THREE.Node<'float'>, e1: number, invSpanArg: number): THREE.Node<'float'> =>
     float(1).sub(hermite(x, e1, invSpanArg))
   const outlineRim = () => {
-    // Accumulate squared distance inside the loop; skip sqrt() and smoothstep() on wing interior (> 0.45 m from rim).
+    // Accumulate squared distance via shared pure `wingSegDistSq` helper; skip sqrt() and smoothstep() on wing interior (> 0.45 m from rim).
     const pv = p.toVar()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let distSq: any = float(1e8)
     for (let i = 0; i < outlineSegs.length; i++) {
       const s = outlineSegs[i]
-      const ap = pv.sub(vec2(s.ax, s.ay))
-      const t = clamp(dot(ap, vec2(s.nx, s.ny)), 0, 1)
-      const d = ap.sub(vec2(s.dx, s.dy).mul(t))
-      distSq = min(distSq, dot(d, d))
+      distSq = min(distSq, wingSegDistSq(pv, vec4(s.ax, s.ay, s.dx, s.dy)))
     }
     const d2 = distSq.toVar()
     const out = vec2(0, 0).toVar() // (edge, rim)
