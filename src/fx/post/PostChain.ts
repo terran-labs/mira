@@ -3047,6 +3047,10 @@ export class PostChain {
     // once at root scope so clouds, sky banks, froxels, and shafts never repeat getViewPosition or camWorld*vec4.
     const needsSharedView = Boolean(froxelFog || sunProbeOn || skyBanks?.openBank || inlineCloud)
     const needsSharedVis = Boolean(inlineCloud || skyBanks?.openBank || fogSteps > 0 || froxelFog)
+    // Only evaluate the 9x9 drawn-sea clipmap waterline lookup when at least one active HDR stage
+    // reads `ctx.pw` (directly via focus/lens-water/sun-effects or indirectly via `ctx.vis`).
+    // Shed `base` graphs with no clouds or sky banks omit `evalPostWaterSurface` entirely (#151, #445).
+    const needsPw = Boolean(needsSharedVis || focusOn || drawsEffects(tier) || sunProbeOn)
     // Unproject a finite-depth view ray once per fullscreen vertex and linearly interpolate across
     // the screen: normalizing yields the exact world view ray with zero depth load and zero mat4
     // multiplies per fragment (allowing sky-bank & sun-cone guards to reject before touching depth).
@@ -3055,7 +3059,7 @@ export class PostChain {
       : null
     const hdr: N = Fn((_: unknown[], builder: N) => {
       const p = uv().toVar()
-      const pw = evalPostWaterSurface(p, u.projInv, u.camWorld).toVar()
+      const pw = needsPw ? evalPostWaterSurface(p, u.projInv, u.camWorld).toVar() : vec2(0, 0)
       const d0 = float(1).toVar()
       const hasDepth = float(0).toVar()
       const ensureDepth = () => {
