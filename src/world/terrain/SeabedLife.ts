@@ -13,6 +13,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
  */
 import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../vehicles/effects/headlights'
 import { Chimneys, placeThermalVents, ventLift, type ThermalVent } from './thermalVents'
+import { VentFauna } from './ventFauna'
 import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
 import { reactiveFauna, thermalVents, waterKelpMorph, waterPlantWake, waterRootedContact, waterShaftContact } from '../../../shared/previewParams'
 import { KELP_FOOT_BOTTOM, KELP_FOOT_INDICES, KELP_FOOT_ROWS, KELP_FOOT_SIDES, KELP_FOOT_SPAN, KELP_FOOT_TOP, kelpFootRadius, kelpFootVertices } from './kelpFoot'
@@ -1787,6 +1788,7 @@ const FLORA_SPECIES = {
 export class SeabedLife implements System {
   sites: ThermalVent[] = []
   private readonly chimneys: Chimneys
+  private readonly ventFauna: VentFauna
   private fishSpeed = 0
   private swimClock = 0
   private readonly schoolBeam = new THREE.Vector4()
@@ -2231,6 +2233,7 @@ export class SeabedLife implements System {
     })
     this.cobbleMat = cobbleMat
     this.chimneys = new Chimneys(scene, cobbleMat)
+    this.ventFauna = new VentFauna(scene)
 
     const FLORA_BAND = 0.3
     // Shared fragment emissive builder for all 4 seabed flora materials (grass, kelp, seaweed,
@@ -3081,7 +3084,11 @@ export class SeabedLife implements System {
     const density = Math.max(0, Math.min(1, waterSeabedLife.value))
     // The wake swings whether or not the seabed's own plants are drawn: the reef's soft ones read it too.
     this.stirWake(dt)
-    if (this.camera) this.chimneys.update(this.sites, this.camera.position, this.sampler, thermalVents.value > 0)
+    if (this.camera) {
+      const ventsOn = thermalVents.value > 0
+      this.chimneys.update(this.sites, this.camera.position, this.sampler, ventsOn)
+      this.ventFauna.update(this.sites, this.camera.position, this.sampler, sea, ventsOn)
+    }
     if (!(density > 0) || !this.patches.length) {
       this.group.visible = false
       return
@@ -3459,6 +3466,7 @@ export class SeabedLife implements System {
     this.unregisterPrePassSkip()
     this.scene.remove(this.group)
     this.chimneys.dispose()
+    this.ventFauna.dispose()
     this.cobbleGeo?.dispose()
     this.cobbleMat.dispose()
     this.floraMat.dispose()
