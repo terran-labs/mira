@@ -1,7 +1,7 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
 import {Fn,If,atan,attribute,cameraViewMatrix,dot,float,instanceIndex,inverseSqrt,max,mix,positionView,positionWorld,sin,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
-import {applyFireBlend,particleSeed,unlitShadeNode,type PooledSpriteMeta,type Sprite} from './sprites'
+import {applyFireBlend,particleSeed,type PooledSpriteMeta,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 import {cutCockpit,outsideCockpit} from '../../world/water/vehicleCutout'
 import {HeightEnvelope} from '../../world/water/heightEnvelope'
@@ -19,6 +19,43 @@ const hermite = (x: T.Node<'float'>, lo: number, invSpan: number): T.Node<'float
 const invHermite = (x: T.Node<'float'>, hi: number, invSpan: number): T.Node<'float'> => {
   const s = float(hi).sub(x).mul(invSpan).clamp(0, 1).toVar()
   return s.mul(s).mul(float(3).sub(s.mul(2)))
+}
+
+/** Normalized age where AAA dust finishes its smooth birth ramp and begins long atmospheric dispersion (#684). */
+export const DUST_RISE_END = 0.16
+/** Blend weight toward smooth quadratic ease-out `u * (2 - u)` for progressive dust expansion (#684). */
+export const DUST_GROW_EASE = 0.68
+const INV_DUST_RISE = 1 / DUST_RISE_END
+const INV_DUST_FALL = 1 / (1 - DUST_RISE_END)
+
+/**
+ * Pure CPU mirror of the AAA dust opacity envelope in `[0, 1]` (#684):
+ *  - Gentle cubic-eased ramp-in across `[0, 0.16]` (no abrupt pop-in right behind the tyre).
+ *  - Zero-slope crest at `0.16` followed by a long, silky power-weighted Hermite fade across
+ *    the remaining 84% of life so dust thins smoothly into air with zero pop-out.
+ */
+export function dustAlphaEnvelope(unit: number): number {
+  if (!Number.isFinite(unit) || unit <= 0 || unit >= 1) return 0
+  if (unit < DUST_RISE_END) {
+    const t = unit * INV_DUST_RISE
+    const r = t * t * (3 - 2 * t)
+    return r * (0.4 + 0.6 * r)
+  }
+  const s = (1 - unit) * INV_DUST_FALL
+  const h = s * s * (3 - 2 * s)
+  return h * (0.62 + 0.38 * s)
+}
+
+/**
+ * Pure CPU mirror of the progressive dust size-growth curve in `[0, 1]` (#684).
+ * Unlike `sqrt(u)` (infinite slope at birth), `mix(u, u * (2 - u), 0.68)` has a bounded
+ * initial rate and expands steadily larger throughout the plume's lifetime.
+ */
+export function dustGrowthProgress(unit: number): number {
+  if (!Number.isFinite(unit) || unit <= 0) return 0
+  if (unit >= 1) return 1
+  const quad = unit * (2 - unit)
+  return unit + (quad - unit) * DUST_GROW_EASE
 }
 
 function particleBuffers(capacity: number) {
@@ -123,8 +160,8 @@ function buildPooledParticleMaterial(
   // Nothing once its life is over (or before it starts): a zero-size quad is never rasterised.
   const isDust = !additive && !fire
   const t = age.max(0).toVar(), birthVelocity = attribute('fxVelocity', 'vec3')
-  // Dust clouds billow rapidly on birth via concave sqrt(unit) expansion and obey live fx.dustScale (#684).
-  const growTime = isDust ? mix(t, unit.sqrt().mul(cfg.y), 0.78) : t
+  // Dust clouds expand progressively via smooth finite-slope billow `dustGrowthProgress(unit)` and obey live fx.dustScale (#684).
+  const growTime = isDust ? mix(unit, unit.mul(float(2).sub(unit)), DUST_GROW_EASE).mul(cfg.y) : t
   const rawSize = cfg.z.add(cfg.w.mul(growTime)).max(0)
   const scaledSize = isDust ? rawSize.mul(dustScaleNode()) : rawSize
   const size = scaledSize.mul(aliveBool.select(1, 0)).toVar()
@@ -183,7 +220,7 @@ function buildPooledParticleMaterial(
   const partVal = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(visible, () => {
-      const c = attribute('fxTint', 'vec3').mul(fire || additive ? hotExposureNode() : unlitShadeNode())
+      const c = isDust ? attribute('fxTint', 'vec3') : attribute('fxTint', 'vec3').mul(hotExposureNode())
       let a: T.Node<'float'>
       if (fire) {
         const env = float(1).toVar()
@@ -192,14 +229,17 @@ function buildPooledParticleMaterial(
           .ElseIf(unit.greaterThan(0.72), () => { env.assign(invHermite(unit, 1, 1 / 0.28)) })
         a = env.mul(opacityNode).mul(halfWeight)
       } else if (isDust) {
-        // Airy dust envelope (#684): fast initial puff-in [0, 0.10], long slow wispy dissipation [0.20, 1.0].
-        const env = float(1).toVar()
-        If(unit.lessThan(0.1), () => { env.assign(hermite(unit, 0, 10)) })
-          .ElseIf(unit.greaterThan(0.2), () => {
-            const fall = invHermite(unit, 1, 1 / 0.8).toVar()
-            env.assign(fall.mul(fall.mul(0.55).add(0.45)))
-          })
-        a = opacityNode.mul(env).mul(0.62).mul(halfWeight)
+        // AAA dust envelope (#684): gentle cubic-eased birth [0, 0.16], long silky atmospheric dispersion [0.16, 1.0].
+        const env = float(0).toVar()
+        If(unit.lessThan(DUST_RISE_END), () => {
+          const r = hermite(unit, 0, INV_DUST_RISE).toVar()
+          env.assign(r.mul(r.mul(0.6).add(0.4)))
+        }).Else(() => {
+          const s = float(1).sub(unit).mul(INV_DUST_FALL).clamp(0, 1).toVar()
+          const h = s.mul(s).mul(float(3).sub(s.mul(2)))
+          env.assign(h.mul(s.mul(0.38).add(0.62)))
+        })
+        a = opacityNode.mul(env).mul(0.58).mul(halfWeight)
       } else {
         a = opacityNode.mul(unit.mul(Math.PI).sin().max(0).mul(.8)).mul(halfWeight)
       }
@@ -260,21 +300,20 @@ function buildPooledParticleMaterial(
         const w = vPart.w.mul(round).mul(soft).toVar()
         out.assign(vec4(s.rgb.mul(w), s.alpha.mul(w)))
       } else if (isDust) {
-        // 3D spherical-bulge directional sun-wrap + top-down hemisphere + Mie backlit forward scatter (#684).
+        // 3D spherical-bulge PBR scene lighting: live sky/ground hemisphere bounce + sun wrap-diffuse + backlit Mie scatter (#684).
         const zBulge = float(1.0).sub(pLenSq).max(0.08).sqrt().toVar()
         const nView = vec3(p.x, p.y, zBulge).mul(inverseSqrt(pLenSq.add(zBulge.mul(zBulge)))).toVar()
         const sunView = dustLight!.sunViewDir
         const upView = dustLight!.upViewDir
-        const wrapDiff = smoothstep(-0.35, 0.85, dot(nView, sunView).clamp(-1, 1))
+        const wrapDiff = smoothstep(-0.38, 0.88, dot(nView, sunView).clamp(-1, 1))
         const hemi = dot(nView, upView).mul(0.5).add(0.5).clamp(0, 1)
         const viewDir = positionView.xyz.mul(inverseSqrt(max(dot(positionView.xyz, positionView.xyz), float(1e-6))))
         const fwd = dot(viewDir, sunView).max(0).toVar()
         const fwdScatter = fwd.mul(fwd).mul(fwd)
-        const edgeRim = float(1.15).sub(zBulge.mul(0.55))
-        const hemiCol = mix(vec3(0.76, 0.78, 0.84), vec3(1.06, 1.07, 1.09), hemi)
-        const sunBoost = mix(vec3(1.0, 0.90, 0.74), vec3(1.06, 1.03, 0.97), dustLight!.sunDir.y.clamp(0, 1))
-        const directLift = sunBoost.mul(wrapDiff.mul(0.36).add(fwdScatter.mul(edgeRim).mul(0.52)))
-        const volLight = mix(vec3(1.0), hemiCol.add(directLift), dustLight!.sunDay)
+        const edgeRim = float(1.12).sub(zBulge.mul(0.52))
+        const hemiIrrad = mix(dustLight!.groundRad, dustLight!.skyRad, hemi).mul(1.15)
+        const directWeight = wrapDiff.mul(0.62).add(fwdScatter.mul(edgeRim).mul(0.46)).add(0.14)
+        const volLight = hemiIrrad.add(dustLight!.sunRad.mul(directWeight))
         out.assign(vec4(s.rgb.mul(volLight), s.alpha.mul(round).mul(vPart.w).mul(soft)))
       } else {
         // AdditiveBlending: scale RGB color directly by soft factor so depth/near feathering always applies.
