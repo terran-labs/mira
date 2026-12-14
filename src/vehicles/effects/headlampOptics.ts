@@ -44,6 +44,8 @@ import type { LampPose } from './lamps'
 import { headlightFadeIn, headlightFadeOut } from './headlights'
 import { uploadChanged } from '../../fx/updateRanges'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../core/quality'
+import { useAdaptiveRoughEnvironment } from '../../world/terrain/vegBlend'
 
 export { headlampGlare, headlampGlow, headlampOptics, headlampScintillation }
 
@@ -305,8 +307,9 @@ fn headlampGlareF16(pIn : vec2<f32>, r2In : f32, glareCol : vec3<f32>, softIn : 
 `)
 
 /** The bezel, lens and pod's one material. `sparkle` is light.headlampScintillation. */
-export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMaterial {
-  const m = new T.MeshPhysicalNodeMaterial()
+export function headlampMaterial(sparkle: N, fading: N): T.MeshStandardNodeMaterial {
+  const isMobile = resolvedQualityProfile() === 'mobile'
+  const m = isMobile ? new T.MeshStandardNodeMaterial() : new T.MeshPhysicalNodeMaterial()
   m.name = 'headlamp-optics'
   const lens = attribute('lampPart', 'float') as N
   const q = attribute('lampQuat', 'vec4') as N
@@ -426,9 +429,12 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
     return out
   })().toVar() as N
   m.normalNode = lensShade.xyz
-  // The glass dome over it all.
-  m.clearcoatRoughnessNode = float(.03)
-  m.clearcoatNormalNode = normalView
+  if (!isMobile) {
+    // The glass dome over it all (desktop physical clearcoat; mobile uses lean Standard + adaptive PMREM).
+    const phys = m as T.MeshPhysicalNodeMaterial
+    phys.clearcoatRoughnessNode = float(.03)
+    phys.clearcoatNormalNode = normalView
+  }
   // Guard lens interior albedo + roughness smoothsteps behind lens > 0.5 so chrome bezels and jet pods skip them.
   const surfaceCR = (Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
@@ -470,7 +476,11 @@ export function headlampMaterial(sparkle: N, fading: N): T.MeshPhysicalNodeMater
   m.metalnessNode = float(1)
   m.roughnessNode = skipInNormalsPrePass(surfaceCR.w, float(1))
   m.emissiveNode = skipInNormalsPrePass(vHotLight.xyz.mul(lensShade.w), vec3(0))
-  m.clearcoatNode = skipInNormalsPrePass(lens, float(0))
+  if (!isMobile) {
+    (m as T.MeshPhysicalNodeMaterial).clearcoatNode = skipInNormalsPrePass(lens, float(0))
+  } else {
+    useAdaptiveRoughEnvironment(m, 0.35)
+  }
   m.userData.leanFog = 'fx'
   applyCurve(m, 'vehicle')
   return m

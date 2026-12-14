@@ -99,6 +99,24 @@ const EDGE_GROW = new THREE.Matrix4().makeScale(1.1, 1.1, 1.1)
 
 interface Wave { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; age: number; busy: boolean; slot: number }
 
+/** Build a 2-sided RingGeometry by duplicating reversed-winding indices so FrontSide renders both sides (#151). */
+function createDoubleSidedRing(innerRadius: number, outerRadius: number, thetaSegments: number): THREE.BufferGeometry {
+  const geo = new THREE.RingGeometry(innerRadius, outerRadius, thetaSegments)
+  const index = geo.getIndex()
+  if (index) {
+    const src = index.array
+    const dst = new Uint16Array(src.length * 2)
+    dst.set(src, 0)
+    for (let i = 0; i < src.length; i += 3) {
+      dst[src.length + i] = src[i]
+      dst[src.length + i + 1] = src[i + 2]
+      dst[src.length + i + 2] = src[i + 1]
+    }
+    geo.setIndex(new THREE.BufferAttribute(dst, 1))
+  }
+  return geo
+}
+
 /**
  * Everything a Yoink draws with. One per game, shared by the player's Yoink and every bot's,
  * and compiled before anyone uses it (see warm.ts). Gust rings fade on their own, so each
@@ -108,7 +126,7 @@ class YoinkLook {
   readonly field: LiftFieldLook
   /** The game's ring edges (pulse.ts RingEdges): each gust ring's dark edge by day. */
   readonly edges: { look: RingEdges; release(): void }
-  private readonly waveGeo = new THREE.RingGeometry(0.6, 1, 40)
+  private readonly waveGeo = createDoubleSidedRing(0.6, 1, 40)
   private readonly waves: Wave[] = []
   private readonly unwarm: () => void
 
@@ -117,8 +135,9 @@ class YoinkLook {
     this.edges = ringEdges(game)
     const first = this.edges.look.take(WAVES)
     for (let i = 0; i < WAVES; i++) {
+      // FrontSide on a double-indexed ring shares BigRed.mat / Lasers.haloMat's additive pipeline (#151).
       const mat = new THREE.MeshBasicMaterial({
-        name: 'gear yoink wave', color: new THREE.Color(...BEAM_RGB), transparent: true, opacity: 0.8, side: THREE.DoubleSide, forceSinglePass: true,
+        name: 'gear yoink wave', color: new THREE.Color(...BEAM_RGB), transparent: true, opacity: 0.8,
         blending: THREE.AdditiveBlending, depthWrite: false,
       })
       this.waves.push({ mesh: new THREE.Mesh(this.waveGeo, mat), mat, age: 0, busy: false, slot: first + i })
