@@ -50,7 +50,7 @@ export function setNativeFrameRate(hz: number): void {
 
 export type NativeGameStateMode = 'none' | 'gameplay' | 'content'
 const GAME_STATE_MODES: Record<NativeGameStateMode, number> = {
-  none: 0,
+  none: 1,     // Android GameState.MODE_NONE
   gameplay: 3, // Android GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE
   content: 4,  // Android GameState.MODE_CONTENT
 }

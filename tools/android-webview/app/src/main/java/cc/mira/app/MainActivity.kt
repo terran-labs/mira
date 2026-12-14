@@ -102,8 +102,12 @@ class MainActivity : Activity() {
         if (lastGameStateLoading == isLoading && lastGameStateMode == clamped) return
         lastGameStateLoading = isLoading
         lastGameStateMode = clamped
-        getSystemService(GameManager::class.java)?.setGameState(GameState(isLoading, clamped))
-        Log.i(TAG, "gameState isLoading=$isLoading mode=$clamped")
+        try {
+            getSystemService(GameManager::class.java)?.setGameState(GameState(isLoading, clamped))
+            Log.i(TAG, "gameState isLoading=$isLoading mode=$clamped")
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "setGameState failed", error)
+        }
     }
 
     override fun onResume() {

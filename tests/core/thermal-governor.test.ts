@@ -182,7 +182,7 @@ describe('thermalHeadroom 11 s finite cache and native frame-rate voting', () =>
       ;(globalThis as { window?: unknown }).window = {}
       expect(() => setNativeGameState(false, 'gameplay')).not.toThrow()
 
-      // Native bridge present: maps 'content' -> 4, 'gameplay' -> 3, 'none' -> 0 and deduplicates repeats.
+      // Native bridge present: maps 'content' -> 4, 'gameplay' -> 3, 'none' -> 1 and deduplicates repeats.
       ;(globalThis as { window?: unknown }).window = {
         MiraNative: {
           setGameState: (isLoading: boolean, mode: number) => { states.push([isLoading, mode]) },
@@ -198,7 +198,7 @@ describe('thermalHeadroom 11 s finite cache and native frame-rate voting', () =>
       expect(states).toEqual([
         [true, 4],
         [false, 3],
-        [false, 0],
+        [false, 1],
         [true, 4],
       ])
     } finally {
