@@ -13,8 +13,9 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
+import type { LiquidBody } from './water/liquidWaves'
 
-export type { LandmarkKind, LandmarkTier }
+export type { LandmarkKind, LandmarkTier, LiquidBody }
 
 /** One world landmark or local feature shown on the minimap (#557). */
 export interface TerrainLandmark {
@@ -168,6 +169,11 @@ export interface Terrain {
    * ground stands above the liquid.
    */
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
+  /**
+   * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
+   * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.
+   */
+  liquidBodyAt?(x: number, z: number): LiquidBody | null
   /**
    * What the ground is made of at a world position (see terrain/surface.ts): mud, sand, snow,
    * rock, a road and so on. Tyre marks choose their look from it. Cheap enough to call per

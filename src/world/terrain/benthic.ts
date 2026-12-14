@@ -8,6 +8,8 @@ import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefShapes'
 import { HeightSampler } from './sampler'
+import { lavaSurfaceAt } from './lava'
+import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { buildSunkenLayout } from './sunkenStructures'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { reefCatalog } from './sceneryCatalog'
@@ -211,6 +213,7 @@ export function buildBenthicLayout(
       const y = s.heightAt(x, z)
       const depth = sea - y
       if (depth < MIN_BENTHIC_DEPTH) continue
+      if ((data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) || (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea)) continue
       const flat = s.normalAt(x, z, n).y
       if (flat < 0.72) continue
 
