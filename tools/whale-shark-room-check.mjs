@@ -106,7 +106,7 @@ try {
   let worstPlace = 0, worstAnchor = 0
   for (let k = 0; k < 6; k++) {
     await A.page.waitForTimeout(2000)
-    const anchorAt = (key, local) => {
+    const anchorAt = ({ key, local }) => {
       const P = window.mira.game.camera.position.constructor
       const pos = new P(), vel = new P()
       window.mira.whaleSharks.anchorAt(key, local, pos, vel)
@@ -115,8 +115,8 @@ try {
     const [aSelf, bView, aAnchor, bAnchor] = await Promise.all([
       A.page.evaluate(() => { const p = window.mira.player.body.translation(); return [p.x, p.y, p.z] }),
       B.page.evaluate(id => { const r = window.miraNet.remotes.get(id); const p = r?.vehicle.body.translation(); return p ? [p.x, p.y, p.z, r.delay ?? 0] : null }, idA),
-      A.page.evaluate(anchorAt, cordA.mover.key, cordA.mover.local),
-      B.page.evaluate(anchorAt, cordA.mover.key, cordA.mover.local),
+      A.page.evaluate(anchorAt, { key: cordA.mover.key, local: cordA.mover.local }),
+      B.page.evaluate(anchorAt, { key: cordA.mover.key, local: cordA.mover.local }),
     ])
     if (bView) worstPlace = Math.max(worstPlace, Math.hypot(aSelf[0] - bView[0], aSelf[2] - bView[2]))
     // The anchors are each client's own clock: bring B's to A's time by the shark's speed.

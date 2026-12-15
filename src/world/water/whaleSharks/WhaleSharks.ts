@@ -274,6 +274,15 @@ export class WhaleSharks {
   }
   /** The clock the sharks are held at, or null. */
   held: number | null = null
+  /**
+   * Captures and the Lab: seconds added to the room clock on this client, to bring a planned
+   * moment (a breach, a curious visit) near. The clock moves to it as it moves after a pause:
+   * at once when not towed, smoothly when towed. Drawing only; nothing is sent.
+   */
+  clockShift = 0
+  shiftClock(seconds: number): void {
+    this.clockShift = Number.isFinite(seconds) ? seconds : 0
+  }
   /** The plan being drawn. */
   currentPlan(): WhaleSharkPlan {
     return this.lastPlan
@@ -302,7 +311,7 @@ export class WhaleSharks {
     const pick = Math.max(0, Math.min(2, Math.round(whaleSharkHue.value)))
     const hue = pick === 2 ? seaTint(this.hooks.look?.() ?? 3) : GLOW_HUES[pick]
     this.hueU.value.set(hue[0], hue[1], hue[2])
-    let t = this.clock.step(dt, this.hooks.roomTime(), this.hooks.towed())
+    let t = this.clock.step(dt, this.hooks.roomTime() + this.clockShift, this.hooks.towed())
     if (this.held !== null) { this.clock.t = this.held; this.clock.rate = 1; t = this.held }
     // Drawing follows the camera (photo mode, a spectator, a film), bodies follow the vehicle.
     const eye = this.hooks.view ? this.hooks.view(this.eyeAt) : this.hooks.eye(this.eyeAt)
