@@ -10,7 +10,7 @@ import {
   mushroomCapBounds, mushroomRestPoint, smallMushroom, type CapBounds, type MushroomContact,
 } from './mushroomContact'
 import { SceneryOccupancy } from './sceneryOccupancy'
-import { bendChainColliders, chainColliders, plantChainYield, type PlantChain } from './plantChain'
+import { bendChainColliders, chainColliders, plantChainSoftDrag, plantChainYield, type PlantChain } from './plantChain'
 import { newLean, recover, type Lean } from './sceneryContact'
 import type { FloraPick } from '../Terrain'
 
@@ -734,6 +734,16 @@ export class SpringFlora {
               }
             }
             if (entry.yielding && od > 1e-3) { entry.holdX = ox / od * limit; entry.holdZ = oz / od * limit }
+          }
+          // A soft chain (a fern stand, issue 710): the body pushes through, held back a little by
+          // the plant's size. Only ever slows, level, at most a twentieth a step.
+          if (chain && chain.soft) {
+            const take = Math.min(0.05, 0.3 * plantChainSoftDrag.value * Math.sqrt(this.inertiaOf(entry)) * dt)
+            if (take > 0) {
+              if (bodyMass < 0) bodyMass = b.mass()
+              impulse.set(-v.x * take * bodyMass, 0, -v.z * take * bodyMass)
+              if (Number.isFinite(impulse.x + impulse.z)) b.applyImpulse(impulse, true)
+            }
           }
           entry.touchingBodies.add(handle)
         } else {

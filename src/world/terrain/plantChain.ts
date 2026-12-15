@@ -67,6 +67,12 @@ export const plantChainYield = defineParam({
   default: 1, min: 0, max: 3, step: 0.05,
 })
 
+/** How hard a soft plant (a sensor chain: a fern stand) drags a vehicle pushing through it. 0 not at all. */
+export const plantChainSoftDrag = defineParam({
+  id: 'world.plantChainSoftDrag', label: 'Soft large plants: drag on a vehicle pushing through', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+
 /** Height slices and wedges per slice. Physics, so the same on every graphics level and every client. */
 export const CHAIN_BANDS = 4
 export const CHAIN_SECTORS = 4
@@ -114,8 +120,9 @@ function neckOf(position: ArrayLike<number>, H: number, setting: number): { neck
   const STEPS = 32
   const widest = new Float64Array(STEPS + 1)
   for (let i = 0; i < n; i++) {
-    const y = position[i * 3 + 1]
-    if (y < 0) continue
+    // A buried vertex sits at the curve's foot: it counts toward the low part's width, so a low-poly
+    // shape whose buried ring joins straight to its crown is not bent as if nothing were there.
+    const y = Math.max(0, position[i * 3 + 1])
     const k = Math.min(STEPS, Math.ceil((y / H) * STEPS))
     widest[k] = Math.max(widest[k], Math.hypot(position[i * 3], position[i * 3 + 2]))
   }
@@ -196,8 +203,10 @@ export function chainShape(position: ArrayLike<number>, top: number, bands = CHA
     }
     const pieces: ChainPiece[] = []
     const near = widest * AXIS_SHARE
-    const step = (Math.PI * 2) / sectors
-    for (let s = 0; s < sectors; s++) {
+    // A sparse band (a low-poly bush) is one piece: wedges of it would hold too few points to wrap.
+    const wedges = inBand.length < sectors * 8 ? 1 : sectors
+    const step = (Math.PI * 2) / wedges
+    for (let s = 0; s < wedges; s++) {
       const a0 = -Math.PI + s * step
       const pts: Vector3[] = []
       for (const i of inBand) {
@@ -206,15 +215,32 @@ export function chainShape(position: ArrayLike<number>, top: number, bands = CHA
         let a = Math.atan2(z, x) - a0
         a -= Math.floor(a / (Math.PI * 2)) * Math.PI * 2
         // Its own wedge, a sliver of the next on each side so wedges meet, and the middle for all.
-        if (r <= near || a <= step * 1.08 || a >= Math.PI * 2 - step * 0.08) pts.push(new Vector3(x, y - pivot, z))
+        if (wedges === 1 || r <= near || a <= step * 1.08 || a >= Math.PI * 2 - step * 0.08) pts.push(new Vector3(x, y - pivot, z))
       }
       const piece = hull(pts)
       if (piece) { pieces.push(piece); volume += hullVolume(piece.vertices, piece.indices) }
     }
     if (pieces.length) out.push({ at, pieces })
   }
+  // A shape too sparse for every band to wrap (a low-poly bush) is cut into fewer, down to one.
+  if (out.length < bands && bands > 1) return chainShape(position, top, bands - 1, sectors)
   const { neck, bend } = neckOf(position, H, plantChainBend.value)
   return { top: H, bands: out, foot, volume, neck, bend }
+}
+
+/**
+ * A geometry's vertex positions as three floats a vertex, whatever its attribute's layout (an
+ * interleaved buffer's array holds other attributes too), and its height above the root.
+ */
+export function geometryPoints(geometry: THREE.BufferGeometry): { position: Float32Array; top: number } {
+  const attr = geometry.getAttribute('position')
+  const position = new Float32Array(attr.count * 3)
+  let top = 0
+  for (let i = 0; i < attr.count; i++) {
+    position[i * 3] = attr.getX(i); position[i * 3 + 1] = attr.getY(i); position[i * 3 + 2] = attr.getZ(i)
+    top = Math.max(top, position[i * 3 + 1])
+  }
+  return { position, top }
 }
 
 /** One plant's chain: its shape and how it stands. */
