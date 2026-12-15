@@ -84,8 +84,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // The least light cave rock shows (#715, light.caveMinimum), divided by the live exposure so the
   // tone map gets the same value at noon and at midnight, whatever the night level.
   const minShown = uniform(0).setGroup(renderGroup)
-  minShown.onRenderUpdate((frame: { renderer?: { toneMappingExposure?: number } }) => {
-    const exposure = Math.max(frame.renderer?.toneMappingExposure ?? 1, 0.02)
+  minShown.onRenderUpdate((frame) => {
+    const exposure = Math.max((frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure ?? 1, 0.02)
     return Math.max(0, caveMinimum.value) / exposure
   })
   const stoneU = uniform(new THREE.Vector4(

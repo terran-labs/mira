@@ -218,7 +218,7 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
 
   it('keeps dusk monotonic with no trough at the shipped night level, whatever it is tuned to (#715)', () => {
     try {
-      for (const level of [skyStarlightBrightness.def.default, skyStarlightBrightness.def.min]) {
+      for (const level of [skyStarlightBrightness.def.default, skyStarlightBrightness.def.min ?? 0.05]) {
         for (const planet of ['alpine', 'archipelago', 'volcanic', 'obsidian', 'moon'] as const) {
           applyPlanet(planet, 7)
           const night = evaluateGroundAt(Math.sin(-15 * Math.PI / 180), true, level, 0).exposed

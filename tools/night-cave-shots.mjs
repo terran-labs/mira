@@ -29,6 +29,8 @@ import { serveStable } from './serve-stable.mjs'
 const [dir = '.', out = '/tmp/mira715/frames', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const only = flag('only', 'night,dark,strips,special').split(',')
+// The owner's choices, 15 December 2026 (#715), and the walls' minimum, for the final looks.
+const SHIPPED = { level: 0.25, curve: 12, fill: 1, minimum: 0.012 }
 const sizes = flag('sizes', 'desktop,phone').split(',')
 const backend = flags.includes('--webgl') ? 'webgl' : 'webgpu'
 await mkdir(out, { recursive: true })
@@ -76,8 +78,11 @@ const cavePath = ({ pick, near }) => {
   for (const c of caverns) {
     const sea = Boolean(c.coastalGrotto || c.seaCave || c.submarine)
     const ok = pick === 'near' || (pick === 'sea' && sea) || (pick === c.kind)
+      || (pick === 'tube' && (c.kind === 'lava-tube' || c.kind === 'burrow'))
+      || (pick === 'longest' && !sea && c.kind !== 'spring-outlet')
     if (!ok) continue
-    const d = dist(c.x, c.z)
+    // 'longest' takes the deepest dry cave: the darkest wall the world has.
+    const d = pick === 'longest' ? -c.length : dist(c.x, c.z)
     if (!best || d < best.d) best = { d, type: 'cavern', c }
   }
   if (pick === 'near') for (const c of hoods) {
@@ -150,15 +155,16 @@ async function openWorld(world, size) {
 }
 
 /** Set the hour, night level and cave curve; `curve` null is the shipped look (sky access off). */
-async function look(page, { hour, level, curve, fill = 1 }) {
-  await page.evaluate(({ hour, level, curve, fill, FLOOR }) => {
+async function look(page, { hour, level, curve, fill = 1, minimum = SHIPPED.minimum }) {
+  await page.evaluate(({ hour, level, curve, fill, minimum, FLOOR }) => {
     const p = window.mira.params
     p.set('sun.timeOfDay', hour)
     p.set('sky.starlightBrightness', level)
     p.set('light.caveFalloff', curve ?? 10)
     p.set('light.caveFloor', curve === null ? 1 : FLOOR)
     p.set('light.caveFillFollowsAccess', fill)
-  }, { hour, level, curve, fill, FLOOR })
+    p.set('light.caveMinimum', minimum)
+  }, { hour, level, curve, fill, minimum, FLOOR })
   await ticks(page, 30)
 }
 
@@ -191,13 +197,14 @@ const headingToward = (from, to) => Math.atan2(-(to[0] - from[0]), -(to[2] - fro
 
 try {
   for (const size of sizes) {
-    for (const [job, world] of [['night', OWNER.world], ['dark', 'obsidian.3']]) {
+    const nightJobs = [['night', OWNER.world, LEVELS], ['dark', 'obsidian.3', LEVELS], ['driver', 'obsidian.3', [SHIPPED.level]], ['driver', 'volcanic.3', [SHIPPED.level]]]
+    for (const [job, world, levels] of nightJobs) {
       if (!only.includes(job)) continue
       const { page, errors, setting } = await openWorld(world, size)
       const row = { job, world, size, backend, setting, shots: [], errors, traces: [] }
       try {
         let buggy = OWNER.buggy, camera = OWNER.camera
-        if (job === 'dark') {
+        if (job === 'dark' || job === 'driver') {
           const pad = await page.evaluate(() => { const s = window.mira, p = s.terrain.data.layout.spawns[0]; return [p.x, s.terrain.heightAt(p.x, p.z), p.z] })
           buggy = pad; camera = [pad[0] + 7.2, pad[1] + 4.9, pad[2] - 8]
         } else {
@@ -208,13 +215,13 @@ try {
         await look(page, { hour: OWNER.hour, level: 1, curve: null })
         await pose(page, errors, camera, [buggy[0], buggy[1] + 1, buggy[2]], buggy, headingToward(buggy, camera))
         await ticks(page, 180)
-        for (const level of LEVELS) {
-          const tag = level === 1 ? 'shipped' : `level-${level}`
+        for (const level of levels) {
+          const tag = (level === 1 ? 'shipped' : `level-${level}`) + (job === 'driver' ? `-${world.split('.')[0]}` : '')
           const still = `${out}/${job}-${size}-${tag}.png`
           const moving = `${out}/${job}-${size}-${tag}-headlights.png`
           if (have(still) && have(moving)) continue
           await yieldToRelease()
-          await look(page, { hour: OWNER.hour, level, curve: level === 1 ? null : 10 })
+          await look(page, job === 'driver' ? { hour: OWNER.hour, ...SHIPPED, level } : { hour: OWNER.hour, level, curve: level === 1 ? null : 10 })
           await pose(page, errors, camera, [buggy[0], buggy[1] + 1, buggy[2]], buggy, headingToward(buggy, camera))
           if (!have(still)) { await page.screenshot({ path: still }); row.shots.push(still) }
           if (!have(moving)) { row.traces.push({ level, ...(await drive(page, moving)) }); row.shots.push(moving) }
@@ -231,6 +238,24 @@ try {
       walks.push({ job: 'sea', world: 'archipelago.1', pick: 'sea', curves: [null, 10] })
       walks.push({ job: 'volcano', world: 'volcanic.3', pick: 'volcano-chamber', curves: [null, 10] })
     }
+    // The walls' minimum, measured: the deepest stop at midnight at the shipped look, the buggy kept away
+    // so no headlight reaches the rock, with light.caveMinimum off (before) and at its default (after).
+    if (only.includes('minimum')) {
+      const runs = [{ tag: 'before', hour: OWNER.hour, ...SHIPPED, minimum: 0 }, { tag: 'after', hour: OWNER.hour, ...SHIPPED }]
+      walks.push({ job: 'minimum-archipelago', world: OWNER.world, pick: 'near', near: [OWNER.buggy[0], OWNER.buggy[2]], runs, stops: [4], car: false })
+      walks.push({ job: 'minimum-obsidian', world: 'obsidian.3', pick: 'longest', runs, stops: [4], car: false })
+      walks.push({ job: 'minimum-volcanic', world: 'volcanic.3', pick: 'longest', runs, stops: [4], car: false })
+      walks.push({ job: 'minimum-moon', world: 'moon.1', pick: 'tube', runs, stops: [4], car: false })
+    }
+    // The final look, at the owner's choices: his tunnel at noon and midnight, a sea cave, a volcano
+    // chamber and a Moon tube, all five stops.
+    if (only.includes('final')) {
+      const runs = [{ tag: 'noon', hour: NOON, ...SHIPPED }, { tag: 'midnight', hour: OWNER.hour, ...SHIPPED }]
+      walks.push({ job: 'final-tunnel', world: OWNER.world, pick: 'near', near: [OWNER.buggy[0], OWNER.buggy[2]], runs })
+      walks.push({ job: 'final-sea', world: 'archipelago.1', pick: 'sea', runs })
+      walks.push({ job: 'final-volcano', world: 'volcanic.3', pick: 'volcano-chamber', runs })
+      walks.push({ job: 'final-moon', world: 'moon.1', pick: 'tube', runs })
+    }
     for (const w of walks) {
       const { page, errors, setting } = await openWorld(w.world, size)
       const row = { job: w.job, world: w.world, size, backend, setting, shots: [], errors }
@@ -239,15 +264,19 @@ try {
         row.cave = path && { type: path.type, kind: path.kind, mouth: path.mouth, distance: path.distance }
         if (!path) errors.push(`no ${w.pick} cave on ${w.world}`)
         else {
-          const runs = []
-          for (const hour of [NOON, OWNER.hour]) for (const curve of w.curves) runs.push({ hour, curve, fill: 1 })
-          if (w.fillQuestion) runs.push({ hour: NOON, curve: 12, fill: 0 })
+          let runs = w.runs
+          if (!runs) {
+            runs = []
+            for (const hour of [NOON, OWNER.hour]) for (const curve of w.curves) runs.push({ hour, level: 1, curve, fill: 1 })
+            if (w.fillQuestion) runs.push({ hour: NOON, level: 1, curve: 12, fill: 0 })
+          }
+          const stops = w.stops ?? [0, 1, 2, 3, 4]
           for (const r of runs) {
-            const tag = `${r.hour === NOON ? 'noon' : 'midnight'}-${r.curve === null ? 'shipped' : `falloff-${r.curve}`}${r.fill ? '' : '-fill-kept'}`
-            if ([1, 2, 3, 4, 5].every((n) => have(`${out}/${w.job}-${size}-${tag}-stop${n}.png`))) continue
+            const tag = r.tag ?? `${r.hour === NOON ? 'noon' : 'midnight'}-${r.curve === null ? 'shipped' : `falloff-${r.curve}`}${r.fill ? '' : '-fill-kept'}`
+            if (stops.every((n) => have(`${out}/${w.job}-${size}-${tag}-stop${n + 1}.png`))) continue
             await yieldToRelease()
-            await look(page, { hour: r.hour, level: 1, curve: r.curve, fill: r.fill })
-            for (let i = 0; i < 5; i++) {
+            await look(page, r)
+            for (const i of stops) {
               if (have(`${out}/${w.job}-${size}-${tag}-stop${i + 1}.png`)) continue
               // Camera a little behind and above the stop, looking down the passage; the buggy parked ahead of it, nose in.
               const a = path.pts[i], b = path.pts[i + 1]
@@ -255,7 +284,7 @@ try {
               const cam = [a[0] - dx / len * 2, a[1] + 2.4, a[2] - dz / len * 2]
               const car = [a[0] + dx / len * 5, a[1], a[2] + dz / len * 5]
               const tgt = [b[0], b[1] + 1.4, b[2]]
-              await pose(page, errors, cam, tgt, car, headingToward(a, b))
+              await pose(page, errors, cam, tgt, w.car === false ? null : car, headingToward(a, b))
               const p = `${out}/${w.job}-${size}-${tag}-stop${i + 1}.png`
               await page.screenshot({ path: p }); row.shots.push(p)
             }

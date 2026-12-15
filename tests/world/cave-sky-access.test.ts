@@ -186,7 +186,7 @@ describe('cave walls never go fully black (#715, the owner 15 December 2026)', (
   // The darkest rock in the game is volcanic glass and basalt: a few percent reflectance.
   const DARKEST_ROCK = 0.015
   it('keeps a non-emissive wall above the minimum at the deepest point of every enclosed space, at the darkest night level', () => {
-    const minimumNight = skyStarlightBrightness.def.min
+    const minimumNight = skyStarlightBrightness.def.min ?? 0.05
     const floor = caveMinimumShown(caveMinimum.def.default, 0)
     expect(floor, 'the shipped minimum shows on rock seen edge-on').toBeGreaterThan(0)
     // Scales with neither the night level nor sky access: its only inputs are the setting and the view.
