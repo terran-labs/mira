@@ -8,14 +8,7 @@
  */
 import type { BungeeMovers } from '../../../weapons/bungee/Bungee'
 import { grappleMayHook, isWhaleSharkCollider } from './bodies'
-import type { WhaleSharks } from './WhaleSharks'
-
-let active: WhaleSharks | null = null
-
-/** The system drawing this world's sharks, or null. */
-export function setActiveWhaleSharks(system: WhaleSharks | null): void {
-  active = system
-}
+import { activeWhaleSharks as active } from './active'
 
 const playerMovers: BungeeMovers = {
   refuses: handle => !grappleMayHook(handle),

@@ -15,7 +15,7 @@ import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { waterTime } from '../seaWaves'
 import { emptyPlan, type WhaleSharkPlan } from './plan'
-import { setActiveWhaleSharks } from './movers'
+import { setActiveWhaleSharks } from './active'
 import { planWorldWhaleSharks, whaleSharkOptions } from './world'
 import { WhaleSharks } from './WhaleSharks'
 
