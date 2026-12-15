@@ -89,7 +89,8 @@ describe('reworked sun shafts: shipping', () => {
   it('spends fewer taps than the shipped march, and the cascade stands for many more', () => {
     for (const tier of ['lite', 'full'] as const) {
       expect(godRayTaps(tier) * GOD_RAY_PASSES).toBeLessThanOrEqual(shaftTaps(tier))
-      expect(godRayTaps(tier) ** GOD_RAY_PASSES).toBeGreaterThanOrEqual(64)
+      expect(godRayTaps(tier) ** GOD_RAY_PASSES).toBeGreaterThanOrEqual(tier === 'full' ? 64 : 36)
+      expect(godRayTaps(tier) ** GOD_RAY_PASSES).toBeGreaterThan(shaftTaps(tier))
     }
     expect(godRayTaps('base')).toBe(0)
     expect(godRayTaps('off')).toBe(0)
