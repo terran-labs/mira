@@ -39,7 +39,7 @@ import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTermin
 import { skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
 import { params } from '../../../shared/params'
-import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
+import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
 import { COMET_CYCLE_SECONDS, auroraFrequency, cometFrequency, cometStrength } from '../weather/params'
 import { AURORA_MIN_LEVEL, auroraLight, createAuroraUniforms, skyAuroraStyle } from './aurora'
@@ -929,6 +929,16 @@ export class AlienSkyMesh extends Mesh {
    */
   /** Re-sync compile-time sky feature branches when world or settings change (zero-cost no-op when unchanged). */
   syncShaderFeatures: () => void = () => {}
+  private autoDropAllowedOverride: boolean | null = null
+  /**
+   * Notify the sky dome whether Auto quality-drop latches may engage (false when the player
+   * manually pins a fixed quality level in Settings while gfx.auto stays true, #408).
+   */
+  setAutoDropAllowed(allowed: boolean): void {
+    if (this.autoDropAllowedOverride === allowed) return
+    this.autoDropAllowedOverride = allowed
+    if (!allowed) this.syncShaderFeatures()
+  }
   /** Pre-march the 192x108 Sky-View LUT when enabled (no-op when sky.viewLut is off or sky state is unchanged). */
   updateViewLut: (renderer: WebGPURenderer) => void = () => {}
   discoverViewLut: (renderer: WebGPURenderer) => void = () => {}
@@ -2157,30 +2167,117 @@ export class AlienSkyMesh extends Mesh {
     })()
 
     const skyColorCache = new Map<number, N>()
+    // One-way session latches (#408): Auto quality drops (Desktop 5..0, Mobile 5..0) shed sky ALU
+    // via runtime uniforms (atmoRaySteps, shadeU.x, iono.shell.z, aurora.gate, atlasSlot, marsCirrus.x)
+    // without recompiling sky-dome or Sky-View LUT mid-drive. Cold entry at lean tiers keeps exact
+    // 0 B parity, upward promotion latches cleanly, manual Settings drops (gfx.auto off) and
+    // gfx.profile switches reset quality latches, and world changes reset world-specific latches.
+    let lastProfile = resolvedQualityProfile()
+    let lastTerrainLook = Math.round(Number(params.get('terrain.look')?.value ?? 2))
+    let lastTerrainDry = Number(params.get('terrain.dry')?.value ?? 0) > 0
+    let latchedFullSky = false
+    let latchedDirectAtmo = false
+    let latchedIono = false
+    let latchedDomeAuroraMask = 0
+    let latchedLimbShafts = false
+    let latchedMarsCirrus = false
+    let latchedTexturedPlanets = false
+    let latchedIceHalo = false
+    let latchedLegacyIceHalo = false
+    const resetQualityLatches = () => {
+      latchedFullSky = false
+      latchedDirectAtmo = false
+      latchedIono = false
+      latchedDomeAuroraMask = 0
+      latchedLimbShafts = false
+      latchedTexturedPlanets = false
+    }
+    const resetWorldLatches = () => {
+      latchedDomeAuroraMask = 0
+      latchedMarsCirrus = false
+      latchedIceHalo = false
+      latchedLegacyIceHalo = false
+    }
     const wantSkyFlags = () => {
+      const profile = resolvedQualityProfile()
+      const profileChanged = profile !== lastProfile
+      const terrainLook = Math.round(Number(params.get('terrain.look')?.value ?? 2))
+      const dry = Number(params.get('terrain.dry')?.value ?? 0) > 0
+      if (profileChanged) {
+        lastProfile = profile
+        resetQualityLatches()
+        resetWorldLatches()
+      }
+      if (terrainLook !== lastTerrainLook || dry !== lastTerrainDry) {
+        lastTerrainLook = terrainLook
+        lastTerrainDry = dry
+        resetWorldLatches()
+      }
+      // Do not re-latch on the exact gfx.profile change callback (before the new profile's
+      // qualityLevel and preset params are written) or when Auto quality is disabled or pinned.
+      const autoAllowed = this.autoDropAllowedOverride !== null
+        ? (autoQuality.value && this.autoDropAllowedOverride)
+        : autoQuality.value
+      const autoDrop = autoAllowed && !profileChanged
+      if (!autoAllowed) {
+        resetQualityLatches()
+        resetWorldLatches()
+      }
       const level = Math.round(qualityLevel.value)
       // Mobile High (level 3) shares Mobile Medium's lean sky tier (viewLut=1, limbShafts=0) so
       // Mobile 2 <-> 3 Auto transitions never recompile the sky dome (#151).
-      const leanMobile = resolvedQualityProfile() === 'mobile' && level <= 3
+      // Once full sky (Mobile Cinematic/Ultra) or direct raymarch (!useViewLut) is compiled in this
+      // session, Auto dropping to <= 3 keeps it while sky.atmoRaySteps drops dynamically at runtime.
+      const rawLeanMobile = profile === 'mobile' && level <= 3
+      if (autoDrop && !rawLeanMobile) latchedFullSky = true
+      const leanMobile = rawLeanMobile && !(autoDrop && latchedFullSky)
+      const rawUseViewLut = skyViewLut.value > 0
+      if (autoDrop && !rawLeanMobile && !rawUseViewLut) {
+        latchedDirectAtmo = true
+      } else if (!rawLeanMobile && rawUseViewLut) {
+        // Explicit manual sky.viewLut = 1 on Desktop or Mobile Cinematic+: respect it immediately.
+        latchedDirectAtmo = false
+      }
+      // Suppress preset-driven sky.viewLut = 1 only on Auto drops from full sky into Mobile <= 3.
+      const useViewLut = rawUseViewLut && !(autoDrop && rawLeanMobile && latchedDirectAtmo)
       const sunLookMode = Math.max(0, Math.min(4, Math.round(skySunLook.value)))
       const auroraActive = auroraFrequency.value > 0 || skyAuroraActivity.value > 0 || skyAuroraConfluence.value > 0
-      const includeIono = auroraActive && !leanMobile && skyIonosphereAurora.value > 0 && skyIonoLayers.value >= 1
+      // Consistent Low (1) / Minimal (0) aurora policy (#408): aurora runs at Medium (AURORA_MIN_LEVEL)
+      // and above only. Cold Low/Minimal omits all aurora shaders; Auto drops from Medium+ keep the
+      // already-compiled aurora branch so sky-dome never recompiles mid-drive while Environment.ts
+      // zeroes sky.iono.shell.z and sky.aurora.gate at runtime.
+      const wantIono = auroraActive && !leanMobile && skyIonosphereAurora.value > 0 && level >= AURORA_MIN_LEVEL && skyIonoLayers.value >= 1
+      if (!autoDrop) {
+        latchedIono = false
+      } else if (level >= AURORA_MIN_LEVEL && skyIonoLayers.value < 1) {
+        // Owner explicitly set sky.ionoLayers = 0 ("0 dome aurora") at Medium+: release iono latch.
+        latchedIono = false
+      } else if (wantIono) {
+        latchedIono = true
+      }
+      const includeIono = auroraActive && !leanMobile && skyIonosphereAurora.value > 0 && (wantIono || (autoDrop && latchedIono))
       let domeAuroraMask = 0
       if (!includeIono && auroraActive) {
         const wanted = Math.max(0, Math.min(4, Math.round(skyAuroraStyle.value)))
-        const look = Math.round(Number(params.get('terrain.look')?.value ?? 2))
-        if (wanted === 0 || (look !== 2 && look !== 4)) {
-          domeAuroraMask = 1 // legacy curtains only; quiet treatments never activate on non-cold worlds
-        } else if (level >= AURORA_MIN_LEVEL) {
-          domeAuroraMask = wanted === 4 ? 6 : (1 << wanted)
+        if (level >= AURORA_MIN_LEVEL) {
+          domeAuroraMask = (wanted === 0 || (terrainLook !== 2 && terrainLook !== 4))
+            ? 1 // legacy curtains only; quiet treatments never activate on non-cold worlds
+            : (wanted === 4 ? 6 : (1 << wanted))
+          if (autoDrop) latchedDomeAuroraMask = domeAuroraMask
+        } else if (autoDrop && latchedDomeAuroraMask !== 0) {
+          domeAuroraMask = latchedDomeAuroraMask
         }
       }
-      const useViewLut = skyViewLut.value > 0
       const includePreethamFallback = !leanMobile || skyPlanetaryAtmo.value <= 0
       const includeLegacyStars = !leanMobile || skyOrbitalStars.value <= 0
-      const includeTexturedPlanets = !leanMobile && skyTexturedPlanetsActive()
+      if (autoDrop && !leanMobile && skyTexturedPlanetsActive()) latchedTexturedPlanets = true
+      const includeTexturedPlanets = !leanMobile && (skyTexturedPlanetsActive() || (autoDrop && latchedTexturedPlanets && skyTexturedPlanets.value > 0.5))
+      if (autoDrop && !leanMobile && !useViewLut && skyLimbShafts.value > 0) latchedLimbShafts = true
+      const includeLimbShafts = !leanMobile && !useViewLut && (skyLimbShafts.value > 0 || (autoDrop && latchedLimbShafts))
+      const rawMarsCirrus = this.marsCirrus.value.x > 0.001
+      if (autoDrop && rawMarsCirrus) latchedMarsCirrus = true
+      const includeMarsCirrus = rawMarsCirrus || (autoDrop && latchedMarsCirrus)
       const milkyWayLookMode: 0 | 1 = Math.round(milkyWayLook.value) >= 1 ? 1 : 0
-      const dry = Number(params.get('terrain.dry')?.value ?? 0) > 0
       const seaKind = Number(params.get('world.seaKind')?.value ?? 1)
       const terrainKind = Number(params.get('terrain.kind')?.value ?? 1)
       const seaFrozen = params.get('world.seaFrozen')?.value === true
@@ -2189,7 +2286,6 @@ export class AlienSkyMesh extends Mesh {
       const baseLiquidMode = (hasLava ? 1 : 0) | (hasWater ? 2 : 0)
       this.latchedLiquidMode |= baseLiquidMode
       const skyLiquidMode = (leanMobile ? this.latchedLiquidMode : 3) as 0 | 1 | 2 | 3
-      const terrainLook = Math.round(Number(params.get('terrain.look')?.value ?? 2))
       const sunDogFreq = Number(params.get('weather.sunDogFrequency')?.value ?? 0.5)
       const sunHaloVal = Number(params.get('sky.sunHalo')?.value ?? 1)
       const snowLineVal = Number(params.get('terrain.snowLine')?.value ?? 2)
@@ -2198,14 +2294,18 @@ export class AlienSkyMesh extends Mesh {
         (sunDogWorldAffinity(terrainLook) > 0 && (snowLineVal < 1.5 || cloudsOn))
         || sunDogForceFloor(sunDogFreq) > 0
       )
-      const includeIceHalo = !leanMobile || canIceHalo || this.sunPhysA.value.w > 0.0005
-      const includeLegacyIceHalo = this.optics.value.z > 0 || (sunLookMode !== SUN_LOOK_PHYSICAL && (!leanMobile || canIceHalo))
+      const rawIceHalo = !leanMobile || canIceHalo || this.sunPhysA.value.w > 0.0005
+      if (autoDrop && rawIceHalo) latchedIceHalo = true
+      const includeIceHalo = rawIceHalo || (autoDrop && latchedIceHalo)
+      const rawLegacyIceHalo = this.optics.value.z > 0 || (sunLookMode !== SUN_LOOK_PHYSICAL && (!leanMobile || canIceHalo))
+      if (autoDrop && rawLegacyIceHalo) latchedLegacyIceHalo = true
+      const includeLegacyIceHalo = rawLegacyIceHalo || (autoDrop && latchedLegacyIceHalo)
       return {
         sunLookMode,
         includeIono,
         domeAuroraMask,
-        includeLimbShafts: !leanMobile && !useViewLut && skyLimbShafts.value > 0,
-        includeMarsCirrus: this.marsCirrus.value.x > 0.001,
+        includeLimbShafts,
+        includeMarsCirrus,
         useViewLut,
         includePreethamFallback,
         includeLegacyStars,
@@ -2281,6 +2381,7 @@ export class AlienSkyMesh extends Mesh {
       if (
         id === qualityLevel.def.id
         || id === qualityProfile.def.id
+        || id === autoQuality.def.id
         || id === skyLimbShafts.def.id
         || id === skySunLook.def.id
         || id === skyIonosphereAurora.def.id
