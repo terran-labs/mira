@@ -12,7 +12,8 @@
  * the crab and the vehicle move as in 60 fps play whatever the headless frame rate. Every
  * `every`th frame is written as a PNG with a line in report.json: the crab's state, burrow
  * progress and position. The first recorded frame is taken after a two second preroll, so the
- * crab is already about its business.
+ * crab is already about its business. `moment` ({ kind: 'dance' | 'journey', figure?, lead? }) runs
+ * the crabs' room clock from just before such a moment in the filmed crab's plan.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
@@ -53,32 +54,66 @@ const initHook = () => {
 
 const install = () => {
   const s = window.mira, game = s.game, V = game.camera.position.constructor
-  window.crabSystem = () => game.systems.find(x => x && 'crabs' in x && x.mesh?.name === 'space-crabs')
+  // The crab system before (#707's first crab: one instanced mesh) and after the rebuild (near and far meshes).
+  window.crabSystem = () => game.systems.find(x => x && 'crabs' in x && (x.mesh?.name === 'space-crabs' || Array.isArray(x.meshes)))
+  /**
+   * Run the crabs' room clock from `t0` seconds (on the page's 60 fps clock from now), and let every
+   * crab start again from where its plan has it. For filming a moment of the plan without waiting for it.
+   */
+  window.setRoomTime = (t0) => {
+    const sys = window.crabSystem(), f0 = window.__frames
+    sys.hooks.roomTime = () => t0 + (window.__frames - f0) / 60
+    for (const a of sys.crabs) a.live = false
+    return t0
+  }
+  /**
+   * A room time when crab `index` is about to do `kind`: 'dance' (its colony dancing figure `figure`, or
+   * any) or 'journey' (walking fast, far from home). `lead` seconds before it starts. Null if none found.
+   */
+  window.findMoment = async (index, kind, figure, lead) => {
+    const plan = await import('/src/world/terrain/crabPlan.ts')
+    const sys = window.crabSystem(), a = sys.crabs[index], col = sys.colonies
+    if (a.colony < 0) return null
+    const route = col.routes[a.colony], members = col.members[a.colony], cs = col.colonySeeds[a.colony]
+    const p = { x: 0, z: 0, vx: 0, vz: 0, dance: 0, figure: -1, beat: 0, danceYaw: NaN }
+    for (let t = 1000; t < 1000 + 6 * 3600; t += 1) {
+      if (kind === 'dance') {
+        const d = plan.danceAt(cs, members, t)
+        if (d && d.share === 1 && (figure == null || d.figure === figure)) return { t: t - 6 - lead, figure: d.figure, members }
+      } else {
+        plan.walkPlan(route, a.seed, a.member, t, p)
+        const far = Math.hypot(p.x - route.xs[route.home], p.z - route.zs[route.home])
+        if (Math.hypot(p.vx, p.vz) > 1.1 && far > 20 && !plan.danceAt(cs, members, t)) return { t: t - lead, far }
+      }
+    }
+    return null
+  }
   window.hideUi = () => {
     const canvas = game.renderer.domElement
     for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
   }
   /** The crab nearest the spawn pad that sits on open beach, and the camera set on it. */
-  window.pickCrab = (dist, height) => {
+  window.pickCrab = (dist, height, index) => {
     const sys = window.crabSystem(), pad = s.terrain.spawnPoint(0).position
     const crabs = sys.crabs
     let best = -1, bestD = Infinity
     for (let i = 0; i < crabs.length; i++) {
       const c = crabs[i], d = Math.hypot(c.x - pad.x, c.z - pad.z)
-      if (d < bestD) { bestD = d; best = i }
+      if (index != null ? i === index : d < bestD) { bestD = d; best = i }
     }
     const c = crabs[best]
     // Camera on the landward side, looking down the beach at the crab.
     const toSea = Math.atan2(c.z - pad.z, c.x - pad.x)
     const eye = new V(c.x - Math.cos(toSea + 0.6) * dist, c.y + height, c.z - Math.sin(toSea + 0.6) * dist)
-    eye.y = Math.max(eye.y, s.terrain.heightAt(eye.x, eye.z) + 1.2)
+    // At least `height` (eye level for a crab when small) above the sand under the camera.
+    eye.y = Math.max(eye.y, s.terrain.heightAt(eye.x, eye.z) + Math.min(1.2, height))
     window.__crab = { index: best, eye, at: new V(c.x, c.y + 0.25, c.z), offset: new V(eye.x - c.x, eye.y - c.y, eye.z - c.z) }
     s.camera.setCinematicPose(eye, window.__crab.at, 50)
     // Follow the crab as it walks: the camera keeps its offset and looks at where the crab is now.
     window.__afterFrame = () => {
       const k = window.crabSystem().crabs[window.__crab.index]
       window.__crab.at.set(k.x, k.y + 0.25, k.z)
-      window.__crab.eye.set(k.x + window.__crab.offset.x, Math.max(k.y + window.__crab.offset.y, s.terrain.heightAt(k.x + window.__crab.offset.x, k.z + window.__crab.offset.z) + 1.2), k.z + window.__crab.offset.z)
+      window.__crab.eye.set(k.x + window.__crab.offset.x, Math.max(k.y + window.__crab.offset.y, s.terrain.heightAt(k.x + window.__crab.offset.x, k.z + window.__crab.offset.z) + Math.min(1.2, window.__crab.offset.y)), k.z + window.__crab.offset.z)
       s.camera.setCinematicPose(window.__crab.eye, window.__crab.at, 50)
     }
     return { index: best, count: crabs.length, x: c.x, y: c.y, z: c.z, scale: c.scale, distFromPad: bestD }
@@ -105,6 +140,7 @@ const install = () => {
   }
   /** Where things are, for when the crab is not where the camera looks. */
   window.crabDebug = () => {
+    if (!window.crabSystem().mesh) return null
     const sys = window.crabSystem(), m = sys.mesh, c = sys.crabs[window.__crab.index], cam = game.camera.position
     const e = m.instanceMatrix.array, list = []
     for (let i = 0; i < Math.min(m.count, 6); i++) list.push([e[i * 16 + 12], e[i * 16 + 13], e[i * 16 + 14]].map(v => +v.toFixed(2)))
@@ -112,6 +148,7 @@ const install = () => {
   }
   /** Every drawn slot's instance data this frame: translation, scale, crabState, and which slot is our crab. */
   window.crabSlots = () => {
+    if (!window.crabSystem().mesh) return null
     const sys = window.crabSystem(), m = sys.mesh, c = sys.crabs[window.__crab.index]
     const e = m.instanceMatrix.array, st = sys.stateArray ?? m.geometry.getAttribute('crabState').array
     const slots = []
@@ -169,27 +206,43 @@ try {
     // Diagnosis (#707): collapse every vertex of the named crab parts (0 shell, 1 eyes, 2 claws, 3 legs,
     // 4 sand mound and clods) to a point, to see which part draws a fault.
     if (take.collapse?.length) await page.evaluate(ids => {
-      const g = window.crabSystem().mesh.geometry, pos = g.getAttribute('position'), part = g.getAttribute('crabPart')
-      for (let v = 0; v < pos.count; v++) if (ids.includes(Math.round(part.getX(v)))) pos.setXYZ(v, 0, -5, 0)
-      pos.needsUpdate = true
+      const sys = window.crabSystem()
+      for (const m of sys.meshes ?? [sys.mesh]) {
+        const g = m.geometry, pos = g.getAttribute('position'), part = g.getAttribute('crabPart')
+        for (let v = 0; v < pos.count; v++) if (ids.includes(Math.round(part.getX(v)))) pos.setXYZ(v, 0, -5, 0)
+        pos.needsUpdate = true
+      }
     }, take.collapse)
     // Diagnosis: zero the flex weight of the named parts, which every gait and pose term multiplies by.
     if (take.flexZero?.length) await page.evaluate(ids => {
-      const part = window.crabSystem().mesh.geometry.getAttribute('crabPart')
-      for (let v = 0; v < part.count; v++) if (ids.includes(Math.round(part.getX(v)))) part.setW(v, 0)
-      part.needsUpdate = true
+      const sys = window.crabSystem()
+      for (const m of sys.meshes ?? [sys.mesh]) {
+        const part = m.geometry.getAttribute('crabPart')
+        for (let v = 0; v < part.count; v++) if (ids.includes(Math.round(part.getX(v)))) part.setW(v, 0)
+        part.needsUpdate = true
+      }
     }, take.flexZero)
     // Diagnosis: the vertex and fragment code three actually compiled for the crab mesh.
     if (take.dumpShader) {
       const code = await page.evaluate(async () => {
-        const g = window.mira.game, m = window.crabSystem().mesh
+        const g = window.mira.game, sys = window.crabSystem(), m = sys.mesh ?? sys.meshes[0]
         const sh = await g.renderer.debug.getShaderAsync(g.scene, g.camera, m)
         return { vertex: sh.vertexShader, fragment: sh.fragmentShader }
       })
       await writeFile(`${out}/${name}-vertex.wgsl`, code.vertex)
       await writeFile(`${out}/${name}-fragment.wgsl`, code.fragment)
     }
-    const crab = await page.evaluate(([d, h]) => window.pickCrab(d, h), [take.dist ?? 5, take.height ?? 1.6])
+    let crab = await page.evaluate(([d, h]) => window.pickCrab(d, h), [take.dist ?? 5, take.height ?? 1.6])
+    // A moment of the plan (a dance, a journey): run the room clock from just before it, then aim again.
+    if (take.moment) {
+      const m = await page.evaluate(([i, k, f, lead]) => window.findMoment(i, k, f, lead), [crab.index, take.moment.kind, take.moment.figure ?? null, take.moment.lead ?? 2])
+      crab.moment = m
+      if (m) {
+        await page.evaluate(t => window.setRoomTime(t), m.t)
+        await ticks(page, 2)
+        crab = { ...(await page.evaluate(([d, h, i]) => window.pickCrab(d, h, i), [take.dist ?? 5, take.height ?? 1.6, crab.index])), moment: m }
+      }
+    }
     await ticks(page, 120)
     console.log(JSON.stringify({ debug: await page.evaluate(() => window.crabDebug()) }))
     const charge = take.act === 'burrow' ? await page.evaluate(() => window.charge()) : null
