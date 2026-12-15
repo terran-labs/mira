@@ -153,12 +153,20 @@ export function ventLift(dx: number, dz: number, aboveBed: number, depth: number
   return 2.4 * radial * radial * edge
 }
 
+const CHIMNEY_ENTER_DIST = 180
+const CHIMNEY_EXIT_DIST = 196
+const CHIMNEY_ENTER_DIST_SQ = CHIMNEY_ENTER_DIST * CHIMNEY_ENTER_DIST
+const CHIMNEY_EXIT_DIST_SQ = CHIMNEY_EXIT_DIST * CHIMNEY_EXIT_DIST
+
 /** A hollow mineral lip and fluted walls, continuous from the foot into the dark throat. */
 export class Chimneys {
   readonly mesh: T.InstancedMesh<T.LatheGeometry, T.MeshStandardNodeMaterial>
   private lastSites?: readonly ThermalVent[]
   private lastEnabled = false
   private lastEye = new T.Vector2(Infinity, Infinity)
+  private readonly activeSites = new Set<number>()
+  private lastSignature = ''
+  private uploads = 0
   private readonly endPrepassSkip: () => void
   constructor(scene: T.Scene, stone: T.MeshStandardNodeMaterial) {
     const profile = [[1.35, -0.25], [1.2, 0.02], [0.77, 0.16], [0.62, 0.36], [0.7, 0.48], [0.57, 0.56], [0.49, 0.79], [0.53, 0.95], [0.47, 1], [0.32, 0.985], [0.26, 0.87], [0.21, 0.65]]
@@ -208,28 +216,71 @@ export class Chimneys {
     this.endPrepassSkip = registerPrePassSkip(scene, this.mesh)
     scene.add(this.mesh)
   }
+
+  /** Number of GPU matrix uploads performed (diagnostic for #704 stability tests). */
+  get uploadCount(): number {
+    return this.uploads
+  }
+
   update(sites: readonly ThermalVent[], eye: { x: number; z: number }, sampler: HeightSampler, enabled: boolean) {
-    if (sites === this.lastSites && enabled === this.lastEnabled) {
+    const sitesChanged = sites !== this.lastSites
+    if (!sitesChanged && enabled === this.lastEnabled) {
       if (!enabled) return
       const edx = eye.x - this.lastEye.x, edz = eye.z - this.lastEye.y
       if (edx * edx + edz * edz < 9) return
     }
+    if (sitesChanged) {
+      this.activeSites.clear()
+      this.lastSignature = ''
+    }
     this.lastSites = sites
     this.lastEnabled = enabled
     this.lastEye.set(eye.x, eye.z)
+
+    if (!enabled || sites.length === 0) {
+      this.activeSites.clear()
+      this.lastSignature = ''
+      this.mesh.count = 1
+      if (this.mesh.visible) this.mesh.visible = false
+      return
+    }
+
     const size = sampler.data.size
     const halfSize = size * 0.5
     const invSize = 1 / size
+    const chosen: { site: ThermalVent; index: number; wx: number; wz: number; sx: number; sz: number }[] = []
+    let sig = ''
+    for (let si = 0; si < sites.length; si++) {
+      const site = sites[si]
+      let dx = site.x - eye.x, dz = site.z - eye.z
+      let sx = 0, sz = 0
+      if (dx > halfSize || dx < -halfSize) {
+        sx = -Math.round(dx * invSize)
+        dx += size * sx
+      }
+      if (dz > halfSize || dz < -halfSize) {
+        sz = -Math.round(dz * invSize)
+        dz += size * sz
+      }
+      const wasActive = this.activeSites.has(si)
+      const limit = wasActive ? CHIMNEY_EXIT_DIST : CHIMNEY_ENTER_DIST
+      const limitSq = wasActive ? CHIMNEY_EXIT_DIST_SQ : CHIMNEY_ENTER_DIST_SQ
+      if (dx > limit || dx < -limit || dz > limit || dz < -limit || dx * dx + dz * dz > limitSq) continue
+      chosen.push({ site, index: si, wx: eye.x + dx, wz: eye.z + dz, sx, sz })
+      sig += `${si}:${sx}:${sz},`
+    }
+
+    // Skip rebuilding and re-uploading matrices when the active chimney set and wrap images are unchanged (#704).
+    if (!sitesChanged && sig === this.lastSignature) return
+    this.activeSites.clear()
+    for (let i = 0; i < chosen.length; i++) this.activeSites.add(chosen[i].index)
+    this.lastSignature = sig
+
     let count = 0
     const matArr = this.mesh.instanceMatrix.array as Float32Array
     const maxCap = THERMAL_VENT_CAPACITY * CHIMNEY_PIPES.length
-    if (enabled) for (let si = 0; si < sites.length; si++) {
-      const site = sites[si]
-      let dx = site.x - eye.x, dz = site.z - eye.z
-      if (dx > halfSize || dx < -halfSize) dx -= size * Math.round(dx * invSize)
-      if (dz > halfSize || dz < -halfSize) dz -= size * Math.round(dz * invSize)
-      if (dx > 180 || dx < -180 || dz > 180 || dz < -180 || dx * dx + dz * dz > 32400) continue
-      const x = eye.x + dx, z = eye.z + dz
+    for (let ci = 0; ci < chosen.length; ci++) {
+      const { site, wx: x, wz: z } = chosen[ci]
       const angle = site.height * 3
       const cosA = Math.cos(angle), sinA = Math.sin(angle)
       for (let pi = 0; pi < CHIMNEY_PIPES.length && count < maxCap; pi++) {
@@ -257,6 +308,7 @@ export class Chimneys {
       this.mesh.instanceMatrix.clearUpdateRanges()
       this.mesh.instanceMatrix.addUpdateRange(0, count * 16)
       this.mesh.instanceMatrix.needsUpdate = true
+      this.uploads++
     }
   }
   dispose() {

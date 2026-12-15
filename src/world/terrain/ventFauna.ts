@@ -28,6 +28,7 @@ import {
   sin,
   smoothstep,
   time,
+  uniform,
   vec3,
   vec4,
 } from 'three/tsl'
@@ -41,6 +42,10 @@ import { collectVentMouths, CHIMNEY_PIPES, type ThermalVent, type VentMouth } fr
 const INV_U32 = 1 / 4294967296
 const MAX_ACTIVE_VENTS_DESKTOP = 12
 const MAX_ACTIVE_VENTS_MOBILE = 6
+export const VENT_ENTER_DIST_DESKTOP = 150
+export const VENT_ENTER_DIST_MOBILE = 95
+export const VENT_HYSTERESIS = 12
+const VENT_FADE_BAND = 18
 const BUBBLES_PER_VENT_DESKTOP = 42
 const BUBBLES_PER_VENT_MOBILE = 22
 const WORMS_PER_VENT_DESKTOP = 20
@@ -61,12 +66,22 @@ export interface VentEcosystemCounts {
   creatures: number
 }
 
+export interface VentEmberSample extends VentMouth {
+  ventSeed: number
+  phase: number
+  intensity: number
+}
+
 export interface VentBubbleSample {
   x: number
   y: number
   z: number
   riseHeight: number
   radius: number
+  phase: number
+  speed: number
+  wobble: number
+  ventSeed: number
 }
 
 export interface VentWormSample {
@@ -74,6 +89,11 @@ export interface VentWormSample {
   y: number
   z: number
   height: number
+  yaw: number
+  leanX: number
+  leanZ: number
+  phase: number
+  ventSeed: number
 }
 
 export interface VentCreatureSample {
@@ -82,10 +102,19 @@ export interface VentCreatureSample {
   cz: number
   radius: number
   bobAmp: number
+  scale: number
+  speed: number
+  phase: number
+  r: number
+  g: number
+  b: number
+  figureEight: number
+  ventSeed: number
 }
 
 export interface VentEcosystemLayout {
-  embers: VentMouth[]
+  activeIndices: number[]
+  embers: VentEmberSample[]
   bubbles: VentBubbleSample[]
   worms: VentWormSample[]
   creatures: VentCreatureSample[]
@@ -95,64 +124,105 @@ function unit(bits: number): number {
   return (bits >>> 0) * INV_U32
 }
 
-function ventSeed(site: ThermalVent): number {
+export function ventSeed(site: ThermalVent): number {
   return (Math.round(site.x * 13) * 73856093) ^ (Math.round(site.z * 17) * 19349663) ^ Math.round(site.height * 997)
 }
 
-/**
- * Pure deterministic layout builder for a set of active vents, shared by tests and runtime upload.
- * Guarantees every bubble column, tube-worm stalk, and orbiting creature stays strictly below `sea`.
- */
-export function buildVentEcosystemLayout(
-  sites: readonly ThermalVent[],
-  eye: { x: number; y?: number; z: number },
-  sampler: HeightSampler,
-  sea: number,
-  mobile = false,
-): VentEcosystemLayout {
-  const embers: VentMouth[] = []
-  const bubbles: VentBubbleSample[] = []
-  const worms: VentWormSample[] = []
-  const creatures: VentCreatureSample[] = []
-  if (!Number.isFinite(sea) || !sites.length) return { embers, bubbles, worms, creatures }
+interface SelectedVent {
+  site: ThermalVent
+  index: number
+  wx: number
+  wz: number
+  sx: number
+  sz: number
+  effDist: number
+}
 
-  const size = sampler.data.size
+function selectActiveVents(
+  sites: readonly ThermalVent[],
+  eye: { x: number; z: number },
+  size: number,
+  mobile: boolean,
+  previouslyActive?: ReadonlySet<number>,
+): SelectedVent[] {
   const halfSize = size * 0.5
   const invSize = 1 / size
-  const maxDist = mobile ? 95 : 150
-  const maxDistSq = maxDist * maxDist
+  const enterDist = mobile ? VENT_ENTER_DIST_MOBILE : VENT_ENTER_DIST_DESKTOP
+  const exitDist = enterDist + VENT_HYSTERESIS
+  const enterDistSq = enterDist * enterDist
+  const exitDistSq = exitDist * exitDist
   const maxVents = mobile ? MAX_ACTIVE_VENTS_MOBILE : MAX_ACTIVE_VENTS_DESKTOP
-  const bubbleTarget = mobile ? BUBBLES_PER_VENT_MOBILE : BUBBLES_PER_VENT_DESKTOP
-  const wormTarget = mobile ? WORMS_PER_VENT_MOBILE : WORMS_PER_VENT_DESKTOP
-  const creatureTarget = mobile ? CREATURES_PER_VENT_MOBILE : CREATURES_PER_VENT_DESKTOP
 
-  // Pick nearest active vents within draw distance.
-  const nearby: { site: ThermalVent; wx: number; wz: number; distSq: number }[] = []
+  const nearby: SelectedVent[] = []
   for (let i = 0; i < sites.length; i++) {
     const site = sites[i]
     let dx = site.x - eye.x
     let dz = site.z - eye.z
-    if (dx > halfSize || dx < -halfSize) dx -= size * Math.round(dx * invSize)
-    if (dz > halfSize || dz < -halfSize) dz -= size * Math.round(dz * invSize)
+    let sx = 0
+    let sz = 0
+    if (dx > halfSize || dx < -halfSize) {
+      sx = -Math.round(dx * invSize)
+      dx += size * sx
+    }
+    if (dz > halfSize || dz < -halfSize) {
+      sz = -Math.round(dz * invSize)
+      dz += size * sz
+    }
     const dSq = dx * dx + dz * dz
-    if (dSq > maxDistSq) continue
-    nearby.push({ site, wx: eye.x + dx, wz: eye.z + dz, distSq: dSq })
+    const wasActive = previouslyActive?.has(i) === true
+    if (dSq > (wasActive ? exitDistSq : enterDistSq)) continue
+    nearby.push({
+      site,
+      index: i,
+      wx: eye.x + dx,
+      wz: eye.z + dz,
+      sx,
+      sz,
+      effDist: Math.sqrt(dSq) - (wasActive ? VENT_HYSTERESIS : 0),
+    })
   }
-  nearby.sort((a, b) => a.distSq - b.distSq)
-  if (nearby.length > maxVents) nearby.length = maxVents
+  if (nearby.length > maxVents) {
+    nearby.sort((a, b) => (a.effDist - b.effDist) || (a.index - b.index))
+    nearby.length = maxVents
+  }
+  // Keep selected vents in canonical site-index order so orbiting never shuffles vent slots (#704).
+  nearby.sort((a, b) => a.index - b.index)
+  return nearby
+}
+
+function buildVentEcosystemFromSelected(
+  nearby: readonly SelectedVent[],
+  sampler: HeightSampler,
+  sea: number,
+  mobile: boolean,
+): VentEcosystemLayout {
+  const activeIndices: number[] = []
+  const embers: VentEmberSample[] = []
+  const bubbles: VentBubbleSample[] = []
+  const worms: VentWormSample[] = []
+  const creatures: VentCreatureSample[] = []
+  const bubbleTarget = mobile ? BUBBLES_PER_VENT_MOBILE : BUBBLES_PER_VENT_DESKTOP
+  const wormTarget = mobile ? WORMS_PER_VENT_MOBILE : WORMS_PER_VENT_DESKTOP
+  const creatureTarget = mobile ? CREATURES_PER_VENT_MOBILE : CREATURES_PER_VENT_DESKTOP
 
   const mouths: VentMouth[] = []
   for (let ni = 0; ni < nearby.length; ni++) {
-    const { site, wx, wz } = nearby[ni]
+    const { site, index, wx, wz } = nearby[ni]
+    activeIndices.push(index)
     const seed = ventSeed(site)
     mouths.length = 0
     collectVentMouths(site, wx, wz, sampler, mouths)
 
-    // 1. Throat embers inside every submerged chimney rim.
+    // 1. Throat embers inside every submerged chimney rim (seed-keyed phase, never flat array index).
     for (let mi = 0; mi < mouths.length; mi++) {
       const m = mouths[mi]
       if (m.y >= sea - 0.5) continue
-      embers.push({ ...m })
+      embers.push({
+        ...m,
+        ventSeed: seed,
+        phase: unit(hash2(mi, 7, seed)) * Math.PI * 2,
+        intensity: m.primary ? 1.15 : 0.85,
+      })
     }
 
     // 2. Rising bubble streams distributed across all pipes (heaviest stream from primary smoker).
@@ -167,12 +237,19 @@ export function buildVentEcosystemLayout(
       const riseHeight = Math.min(headroom, maxRise * (0.68 + 0.32 * unit(hash2(bi, 1, seed))))
       const jitterR = m.radius * 0.55 * Math.sqrt(unit(hash2(bi, 2, seed)))
       const jitterA = unit(hash2(bi, 3, seed)) * Math.PI * 2
+      const bPhase = unit(hash2(bi, 11, seed))
+      const bSpeedRand = unit(hash2(bi, 17, seed))
+      const bWobbleRand = unit(hash2(bi, 23, seed))
       bubbles.push({
         x: m.x + Math.cos(jitterA) * jitterR,
         y: m.y - 0.05,
         z: m.z + Math.sin(jitterA) * jitterR,
         riseHeight,
         radius: (m.primary ? 0.068 : 0.048) + 0.062 * unit(hash2(bi, 4, seed)),
+        phase: bPhase,
+        speed: (0.14 + 0.14 * bSpeedRand) * (6.0 / Math.max(2.2, riseHeight)),
+        wobble: 0.22 + 0.36 * bWobbleRand,
+        ventSeed: seed,
       })
     }
 
@@ -190,7 +267,17 @@ export function buildVentEcosystemLayout(
       const ty = sampler.heightAt(tx, tz)
       const h = 1.05 + 1.15 * unit(hash2(wi, 97, seed))
       if (ty + h >= sea - 0.8) continue
-      worms.push({ x: tx, y: ty - 0.06, z: tz, height: h })
+      worms.push({
+        x: tx,
+        y: ty - 0.06,
+        z: tz,
+        height: h,
+        yaw: unit(hash2(wi, 31, seed)) * Math.PI * 2,
+        leanX: (unit(hash2(wi, 37, seed)) - 0.5) * 0.28,
+        leanZ: (unit(hash2(wi, 41, seed)) - 0.5) * 0.28,
+        phase: unit(hash2(wi, 43, seed)) * Math.PI * 2,
+        ventSeed: seed,
+      })
     }
 
     // 4. Vent-dwelling shrimp and lantern-minnows orbiting right around the warm rising plume.
@@ -202,11 +289,53 @@ export function buildVentEcosystemLayout(
       if (maxY <= site.y + 0.7) continue
       const cy = Math.min(maxY, Math.max(site.y + 0.7, rawY))
       const bobAmp = Math.min(0.45, Math.max(0.08, Math.min(maxY - cy, cy - site.y - 0.35) * 0.55))
-      creatures.push({ cx: wx, cy, cz: wz, radius: orbitR, bobAmp })
+      const r0 = unit(hash2(ci, 53, seed))
+      const r1 = unit(hash2(ci, 59, seed))
+      const r2 = unit(hash2(ci, 61, seed))
+      const r3 = unit(hash2(ci, 67, seed))
+      const dir = ((hash2(ci, 51, seed) >>> 0) & 1) === 0 ? 1 : -1
+      const warmShrimp = r3 < 0.58
+      creatures.push({
+        cx: wx,
+        cy,
+        cz: wz,
+        radius: orbitR,
+        bobAmp,
+        scale: 0.78 + 0.50 * r0,
+        speed: dir * (0.48 + 0.46 * r1),
+        phase: r2 * Math.PI * 2,
+        r: warmShrimp ? 1.0 : 0.34 + 0.22 * r0,
+        g: warmShrimp ? 0.52 + 0.24 * r0 : 0.86 + 0.14 * r1,
+        b: warmShrimp ? 0.16 + 0.14 * r1 : 1.0,
+        figureEight: ((hash2(ci, 71, seed) >>> 0) % 3 === 0) ? 1.0 : 0.0,
+        ventSeed: seed,
+      })
     }
   }
 
-  return { embers, bubbles, worms, creatures }
+  return { activeIndices, embers, bubbles, worms, creatures }
+}
+
+/**
+ * Pure deterministic layout builder for a set of active vents, shared by tests and runtime upload.
+ * Every ember, bubble, tube worm, and creature derives its animation phase, speed, direction,
+ * species tint, scale, and pose strictly from `(ventSeed(site), localIndex)` so moving or orbiting
+ * around companion vents never snaps any fauna or plume state (#704).
+ * Guarantees every bubble column, tube-worm stalk, and orbiting creature stays strictly below `sea`.
+ */
+export function buildVentEcosystemLayout(
+  sites: readonly ThermalVent[],
+  eye: { x: number; y?: number; z: number },
+  sampler: HeightSampler,
+  sea: number,
+  mobile = false,
+  previouslyActive?: ReadonlySet<number>,
+): VentEcosystemLayout {
+  if (!Number.isFinite(sea) || !sites.length) {
+    return { activeIndices: [], embers: [], bubbles: [], worms: [], creatures: [] }
+  }
+  const nearby = selectActiveVents(sites, eye, sampler.data.size, mobile, previouslyActive)
+  return buildVentEcosystemFromSelected(nearby, sampler, sea, mobile)
 }
 
 function pushVertex(
@@ -488,14 +617,23 @@ export class VentFauna {
   private readonly creatureMat: T.MeshStandardNodeMaterial
 
   private readonly unskip: (() => void)[] = []
+  private readonly fadeRange = uniform(new T.Vector2(VENT_ENTER_DIST_DESKTOP - VENT_FADE_BAND, VENT_ENTER_DIST_DESKTOP))
+  private readonly activeIndices = new Set<number>()
   private lastSites?: readonly ThermalVent[]
   private lastEnabled = false
+  private lastMobile = false
   private lastSea = NaN
+  private lastSignature = ''
+  private uploads = 0
   private lastEye = new T.Vector3(Infinity, Infinity, Infinity)
   private lastCounts: VentEcosystemCounts = { vents: 0, embers: 0, bubbles: 0, worms: 0, creatures: 0 }
 
   constructor(scene: T.Scene) {
     const isMobile = resolvedQualityProfile() === 'mobile'
+    this.lastMobile = isMobile
+    const initDist = isMobile ? VENT_ENTER_DIST_MOBILE : VENT_ENTER_DIST_DESKTOP
+    this.fadeRange.value.set(initDist - VENT_FADE_BAND, initDist)
+    const uFadeRange = this.fadeRange
 
     // ---- 1. Glowing throat embers (`vent-embers`, 4 vertex buffers) ----
     const emberBase = buildEmberBaseGeometry()
@@ -513,12 +651,14 @@ export class VentFauna {
     this.emberMat.userData.leanFog = 'underwater'
     const eOrig = attribute('aEmberOrigin', 'vec4')
     const ePh = attribute('aEmberPhase', 'vec2')
+    const eDist = vec3(eOrig.x, eOrig.y, eOrig.z).sub(cameraPosition).length()
+    const eFade = float(1.0).sub(smoothstep(uFadeRange.x, uFadeRange.y, eDist))
     const ePulse = float(0.76)
       .add(sin(time.mul(2.1).add(ePh.x)).mul(0.24))
       .add(sin(time.mul(5.3).add(ePh.x.mul(2.7))).mul(0.12))
-    const eScale = eOrig.w.mul(float(0.95).add(ePulse.mul(0.08)))
+    const eScale = eOrig.w.mul(float(0.95).add(ePulse.mul(0.08))).mul(eFade)
     this.emberMat.positionNode = vec3(eOrig.x, eOrig.y, eOrig.z).add(positionLocal.mul(eScale))
-    this.emberMat.colorNode = attribute('color', 'vec3').mul(ePulse.mul(ePh.y).mul(3.4)).toVarying('vEmberCol')
+    this.emberMat.colorNode = attribute('color', 'vec3').mul(ePulse.mul(ePh.y).mul(3.4).mul(eFade)).toVarying('vEmberCol')
     applyCurve(this.emberMat)
 
     this.emberMesh = new T.Mesh(this.emberGeom, this.emberMat)
@@ -558,11 +698,13 @@ export class VentFauna {
     const bSpread = float(0.28).add(bLife.mul(0.95))
     const bOffX = sin(bSwirlA).mul(bParam.w).mul(bSpread)
     const bOffZ = cos(bSwirlA.mul(0.84).add(bParam.x.mul(3.1))).mul(bParam.w).mul(bSpread)
-    // Grow gently as hydrostatic pressure falls, then pop cleanly at top of column.
+    // Grow gently as hydrostatic pressure falls, then pop cleanly at top of column; fade smoothly near maxDist (#704).
+    const bDist = vec3(bOrig.x, bOrig.y, bOrig.z).sub(cameraPosition).length()
+    const bEdgeFade = float(1.0).sub(smoothstep(uFadeRange.x, uFadeRange.y, bDist))
     const bGrow = float(0.58).add(smoothstep(float(0.0), float(0.65), bLife).mul(0.72))
     const bFadeIn = smoothstep(float(0.0), float(0.07), bLife)
     const bFadeOut = float(1.0).sub(smoothstep(float(0.88), float(1.0), bLife))
-    const bRad = bParam.z.mul(bGrow).mul(bFadeIn).mul(bFadeOut)
+    const bRad = bParam.z.mul(bGrow).mul(bFadeIn).mul(bFadeOut).mul(bEdgeFade)
     // Realistic oblate-bubble squish oscillation.
     const bSquish = sin(time.mul(9.5).add(bParam.x.mul(17.0))).mul(0.11)
     const bLocal = vec3(
@@ -630,8 +772,10 @@ export class VentFauna {
     const wPart = attribute('aWormPart', 'vec4') // heightNorm, isPlume, strandPhase, radial
     const wCy = cos(wPose.x).toVar()
     const wSy = sin(wPose.x).toVar()
-    const wH = wOrig.w
-    const wGirth = float(0.62).add(wH.mul(0.32))
+    const wDist = vec3(wOrig.x, wOrig.y, wOrig.z).sub(cameraPosition).length()
+    const wEdgeFade = float(1.0).sub(smoothstep(uFadeRange.x, uFadeRange.y, wDist))
+    const wH = wOrig.w.mul(wEdgeFade)
+    const wGirth = float(0.62).add(wOrig.w.mul(0.32)).mul(wEdgeFade)
     const wLx = positionLocal.x.mul(wGirth)
     const wLy = positionLocal.y.mul(wH)
     const wLz = positionLocal.z.mul(wGirth)
@@ -640,7 +784,7 @@ export class VentFauna {
     const wBend = wPart.x.mul(wPart.x)
     const wSway = sin(time.mul(1.85).add(wPose.w).add(wPart.z.mul(0.35))).mul(0.16)
     const wSwayZ = cos(time.mul(1.42).add(wPose.w.mul(1.3)).add(wPart.z.mul(0.25))).mul(0.11)
-    const wShiver = sin(time.mul(5.2).add(wPose.w.mul(2.1)).add(wPart.z)).mul(wPart.y).mul(0.025)
+    const wShiver = sin(time.mul(5.2).add(wPose.w.mul(2.1)).add(wPart.z)).mul(wPart.y).mul(0.025).mul(wEdgeFade)
     const wDx = wPose.y.add(wSway).mul(wBend).mul(wH).add(wShiver)
     const wDz = wPose.z.add(wSwayZ).mul(wBend).mul(wH)
     this.wormMat.positionNode = vec3(wOrig.x.add(wRx).add(wDx), wOrig.y.add(wLy), wOrig.z.add(wRz).add(wDz))
@@ -710,13 +854,16 @@ export class VentFauna {
     const cRight = normalize(vec3(cFwd.z, float(0.0), cFwd.x.negate())).toVar()
     const cUp = cross(cFwd, cRight).toVar()
 
-    // Agile tail-flick undulation & subtle pectoral fin flutter.
+    // Agile tail-flick undulation & subtle pectoral fin flutter; smooth scale fade near maxDist (#704).
+    const cDist = vec3(cCenter.x, cCenter.y, cCenter.z).sub(cameraPosition).length()
+    const cEdgeFade = float(1.0).sub(smoothstep(uFadeRange.x, uFadeRange.y, cDist))
+    const cScale = cCenter.w.mul(cEdgeFade)
     const cBeat = time.mul(cOrbit.y.abs().mul(11.0).add(7.5)).add(cOrbit.z.mul(6.0))
     const cWag = sin(cBeat.sub(cSurf.x.mul(5.4))).mul(cSurf.x.add(0.04)).mul(0.11)
     const cFlutter = sin(cBeat.mul(1.4)).mul(cSurf.w).mul(0.022)
-    const cLx = positionLocal.x.add(cWag).mul(cCenter.w)
-    const cLy = positionLocal.y.add(cFlutter).mul(cCenter.w)
-    const cLz = positionLocal.z.mul(cCenter.w)
+    const cLx = positionLocal.x.add(cWag).mul(cScale)
+    const cLy = positionLocal.y.add(cFlutter).mul(cScale)
+    const cLz = positionLocal.z.mul(cScale)
     const cWorldPos = vec3(cCenter.x.add(cPx), cCenter.y.add(cPy), cCenter.z.add(cPz))
       .add(cRight.mul(cLx))
       .add(cUp.mul(cLy))
@@ -747,20 +894,39 @@ export class VentFauna {
     return this.lastCounts
   }
 
+  /** Number of GPU buffer uploads performed (diagnostic for #704 stability tests). */
+  get uploadCount(): number {
+    return this.uploads
+  }
+
   update(sites: readonly ThermalVent[], eye: { x: number; y: number; z: number }, sampler: HeightSampler, sea: number, enabled: boolean): void {
+    const isMobile = resolvedQualityProfile() === 'mobile'
+    const enterDist = isMobile ? VENT_ENTER_DIST_MOBILE : VENT_ENTER_DIST_DESKTOP
+    this.fadeRange.value.set(enterDist - VENT_FADE_BAND, enterDist)
+
     const active = enabled && Number.isFinite(sea) && sites.length > 0 && eye.y < sea + 30
-    if (sites === this.lastSites && active === this.lastEnabled && sea === this.lastSea) {
+    const sitesChanged = sites !== this.lastSites
+    const profileChanged = isMobile !== this.lastMobile
+    const seaChanged = sea !== this.lastSea
+    if (!sitesChanged && !profileChanged && !seaChanged && active === this.lastEnabled) {
       if (!active) return
       const edx = eye.x - this.lastEye.x
       const edz = eye.z - this.lastEye.z
       if (edx * edx + edz * edz < 9) return
     }
+    if (sitesChanged) {
+      this.activeIndices.clear()
+      this.lastSignature = ''
+    }
     this.lastSites = sites
     this.lastEnabled = active
+    this.lastMobile = isMobile
     this.lastSea = sea
     this.lastEye.set(eye.x, eye.y, eye.z)
 
     if (!active) {
+      this.activeIndices.clear()
+      this.lastSignature = ''
       this.emberMesh.visible = false
       this.bubbleMesh.visible = false
       this.wormMesh.visible = false
@@ -769,10 +935,21 @@ export class VentFauna {
       return
     }
 
-    const isMobile = resolvedQualityProfile() === 'mobile'
-    const layout = buildVentEcosystemLayout(sites, eye, sampler, sea, isMobile)
+    const selected = selectActiveVents(sites, eye, sampler.data.size, isMobile, this.activeIndices)
+    let sig = ''
+    for (let i = 0; i < selected.length; i++) {
+      const s = selected[i]
+      sig += `${s.index}:${s.sx}:${s.sz},`
+    }
+    // Skip rebuilding layout and re-uploading GPU buffers when active vents & torus wrap shifts are unchanged (#704).
+    if (!sitesChanged && !profileChanged && !seaChanged && sig === this.lastSignature) return
 
-    // Upload embers
+    const layout = buildVentEcosystemFromSelected(selected, sampler, sea, isMobile)
+    this.activeIndices.clear()
+    for (let i = 0; i < layout.activeIndices.length; i++) this.activeIndices.add(layout.activeIndices[i])
+    this.lastSignature = sig
+
+    // Upload embers (intrinsic per-vent-mouth seed phase, never flat array index #704)
     const eOrigArr = this.emberOrigin.array as Float32Array
     const ePhArr = this.emberPhase.array as Float32Array
     const eCount = Math.min(MAX_EMBERS, layout.embers.length)
@@ -784,8 +961,8 @@ export class VentFauna {
       eOrigArr[i4 + 2] = m.z
       eOrigArr[i4 + 3] = m.radius * 1.04
       const i2 = i * 2
-      ePhArr[i2] = (i * 1.6180339) % (Math.PI * 2)
-      ePhArr[i2 + 1] = m.primary ? 1.15 : 0.85
+      ePhArr[i2] = m.phase
+      ePhArr[i2 + 1] = m.intensity
     }
     this.emberGeom.instanceCount = eCount
     this.emberMesh.visible = eCount > 0
@@ -794,7 +971,7 @@ export class VentFauna {
       this.emberPhase.clearUpdateRanges(); this.emberPhase.addUpdateRange(0, eCount * 2); this.emberPhase.needsUpdate = true
     }
 
-    // Upload bubbles
+    // Upload bubbles (intrinsic per-vent-bubble phase, rise speed, and wobble #704)
     const bOrigArr = this.bubbleOrigin.array as Float32Array
     const bParamArr = this.bubbleParam.array as Float32Array
     const bCount = Math.min(MAX_BUBBLES, layout.bubbles.length)
@@ -805,13 +982,10 @@ export class VentFauna {
       bOrigArr[i4 + 1] = b.y
       bOrigArr[i4 + 2] = b.z
       bOrigArr[i4 + 3] = b.riseHeight
-      const r0 = unit(hash2(i, 11, 69401))
-      const r1 = unit(hash2(i, 17, 69401))
-      const r2 = unit(hash2(i, 23, 69401))
-      bParamArr[i4] = r0
-      bParamArr[i4 + 1] = (0.14 + 0.14 * r1) * (6.0 / Math.max(2.2, b.riseHeight))
+      bParamArr[i4] = b.phase
+      bParamArr[i4 + 1] = b.speed
       bParamArr[i4 + 2] = b.radius
-      bParamArr[i4 + 3] = 0.22 + 0.36 * r2
+      bParamArr[i4 + 3] = b.wobble
     }
     this.bubbleGeom.instanceCount = bCount
     this.bubbleMesh.visible = bCount > 0
@@ -820,7 +994,7 @@ export class VentFauna {
       this.bubbleParam.clearUpdateRanges(); this.bubbleParam.addUpdateRange(0, bCount * 4); this.bubbleParam.needsUpdate = true
     }
 
-    // Upload giant tube worms
+    // Upload giant tube worms (intrinsic per-vent-worm yaw, lean, and sway phase #704)
     const wOrigArr = this.wormOrigin.array as Float32Array
     const wPoseArr = this.wormPose.array as Float32Array
     const wCount = Math.min(MAX_WORMS, layout.worms.length)
@@ -831,14 +1005,10 @@ export class VentFauna {
       wOrigArr[i4 + 1] = w.y
       wOrigArr[i4 + 2] = w.z
       wOrigArr[i4 + 3] = w.height
-      const r0 = unit(hash2(i, 31, 69402))
-      const r1 = unit(hash2(i, 37, 69402))
-      const r2 = unit(hash2(i, 41, 69402))
-      const r3 = unit(hash2(i, 43, 69402))
-      wPoseArr[i4] = r0 * Math.PI * 2
-      wPoseArr[i4 + 1] = (r1 - 0.5) * 0.28
-      wPoseArr[i4 + 2] = (r2 - 0.5) * 0.28
-      wPoseArr[i4 + 3] = r3 * Math.PI * 2
+      wPoseArr[i4] = w.yaw
+      wPoseArr[i4 + 1] = w.leanX
+      wPoseArr[i4 + 2] = w.leanZ
+      wPoseArr[i4 + 3] = w.phase
     }
     this.wormGeom.instanceCount = wCount
     this.wormMesh.visible = wCount > 0
@@ -847,7 +1017,7 @@ export class VentFauna {
       this.wormPose.clearUpdateRanges(); this.wormPose.addUpdateRange(0, wCount * 4); this.wormPose.needsUpdate = true
     }
 
-    // Upload orbiting vent creatures
+    // Upload orbiting vent creatures (intrinsic per-vent-creature scale, speed, direction, phase, species tint, figure-8 #704)
     const cCentArr = this.critCenter.array as Float32Array
     const cOrbArr = this.critOrbit.array as Float32Array
     const cTintArr = this.critTint.array as Float32Array
@@ -855,32 +1025,18 @@ export class VentFauna {
     for (let i = 0; i < cCount; i++) {
       const c = layout.creatures[i]
       const i4 = i * 4
-      const r0 = unit(hash2(i, 53, 69403))
-      const r1 = unit(hash2(i, 59, 69403))
-      const r2 = unit(hash2(i, 61, 69403))
-      const r3 = unit(hash2(i, 67, 69403))
-      const dir = (i & 1) === 0 ? 1 : -1
       cCentArr[i4] = c.cx
       cCentArr[i4 + 1] = c.cy
       cCentArr[i4 + 2] = c.cz
-      cCentArr[i4 + 3] = 0.78 + 0.50 * r0
+      cCentArr[i4 + 3] = c.scale
       cOrbArr[i4] = c.radius
-      cOrbArr[i4 + 1] = dir * (0.48 + 0.46 * r1)
-      cOrbArr[i4 + 2] = r2 * Math.PI * 2
+      cOrbArr[i4 + 1] = c.speed
+      cOrbArr[i4 + 2] = c.phase
       cOrbArr[i4 + 3] = c.bobAmp
-      // Mix two vivid deep-sea vent species: warm amber-coral Rimicaris shrimp & electric cyan lantern-minnows.
-      const warmShrimp = r3 < 0.58
-      if (warmShrimp) {
-        cTintArr[i4] = 1.0
-        cTintArr[i4 + 1] = 0.52 + 0.24 * r0
-        cTintArr[i4 + 2] = 0.16 + 0.14 * r1
-      } else {
-        cTintArr[i4] = 0.34 + 0.22 * r0
-        cTintArr[i4 + 1] = 0.86 + 0.14 * r1
-        cTintArr[i4 + 2] = 1.0
-      }
-      // Half weave figure-8 loops across the warm plume, half circle the chimney crown.
-      cTintArr[i4 + 3] = (i % 3 === 0) ? 1.0 : 0.0
+      cTintArr[i4] = c.r
+      cTintArr[i4 + 1] = c.g
+      cTintArr[i4 + 2] = c.b
+      cTintArr[i4 + 3] = c.figureEight
     }
     this.creatureGeom.instanceCount = cCount
     this.creatureMesh.visible = cCount > 0
@@ -890,8 +1046,9 @@ export class VentFauna {
       this.critTint.clearUpdateRanges(); this.critTint.addUpdateRange(0, cCount * 4); this.critTint.needsUpdate = true
     }
 
+    if (eCount > 0 || bCount > 0 || wCount > 0 || cCount > 0) this.uploads++
     this.lastCounts = {
-      vents: Math.ceil(eCount / CHIMNEY_PIPES.length),
+      vents: layout.activeIndices.length,
       embers: eCount,
       bubbles: bCount,
       worms: wCount,
