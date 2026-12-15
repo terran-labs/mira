@@ -10,6 +10,15 @@ Read [docs/ART-STYLE.md](../../../docs/ART-STYLE.md) in full before creating or 
 ## Gold-Standard Benchmark
 - **Glowing manta rays** (`src/world/water/AbyssalFauna.ts`) set our visual bar: fluid continuous anatomy, calm ambient presence punctuated by organic low-frequency bioluminescent cascades, and seamless integration into water absorption and refraction.
 
+## Creatures and characters (owner, 15 December 2026, #707)
+Mira's style, in the owner's words: "whimsical, photorealistic, performant on low-end hardware and artistic as we possibly can given these constraints." "Our mantas are the gold standard." Every creature or character meets the standard in [docs/ART-STYLE.md](../../../docs/ART-STYLE.md) section 4, "The creature and character standard". In short:
+- **Smooth form:** shared vertices and the surface's own normals, or unlit smooth gradients. No flat facets. Counts stated before and after, not substantially raised. A discrete far shape for creatures seen in numbers.
+- **Place and colour it yourself:** never displace from `positionLocal` on an `InstancedMesh`; three has already placed it, so the offsets act on world coordinates. Never read `instanceColor` in a colour node of a mesh that has instance colours; three multiplies by it again.
+- **Light:** one light colour per kind of organism, night-gated through `bioGlow.ts`, its own tempo, responsive to behaviour and the player, capped.
+- **Motion:** variety and intent (rests, speeds, curves, journeys, things done together), deterministic from seed and room clock, and the non-violence rule.
+- **Traces on the ground** (marks, burrows) through the scorch mark path, never inside the creature.
+- **Acceptance:** eye-level frames day, dusk and night at desktop and phone size; a clip of each behaviour; one frame beside a manta under the same light; frame cost measured or stated unmeasured.
+
 ## Non-Negotiable Rules
 
 1. **Sci-fi precision vs. organic nature:**
