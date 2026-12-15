@@ -2188,7 +2188,7 @@ export class PostChain {
     let cloudHistory: CloudTemporal | undefined
     let inlineCloud: { volume: N } | null = null
     if (cloudsOn) {
-      const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal })
+      const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base' })
       // The strata preview averages the march's per-pixel offsets over neighbours, at the
       // volume's own resolution, so the offsets leave no pattern (cloudStrata.ts).
       cloudPasses.push(marched)
@@ -2198,7 +2198,7 @@ export class PostChain {
         volume = cloudHistory.outputTexture
         disposables.push(marched, cloudHistory)
       } else if (cloudLook) {
-        const averaged: N = filterCloudVolume(marched, depth, u.projInv, cloudScale)
+        const averaged: N = filterCloudVolume(marched, depth, u.projInv, cloudScale, 'box', tier === 'base')
         if (cloudScale <= 0.25) {
           volume = averaged
           disposables.push(marched)

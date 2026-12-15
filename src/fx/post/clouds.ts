@@ -18,7 +18,7 @@ import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/termin
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds, postCloudUpsample } from './params'
-import { cloudVolumeStrata, type CloudSharedView } from './cloudStrata'
+import { cloudDepthUV, cloudVolumeStrata, type CloudSharedView } from './cloudStrata'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from './cloudOrbit'
 import { cloudCompositeHdr } from './sunGlare'
 import { fastPeriodicNoise3 } from '../../core/shaderF16'
@@ -69,11 +69,12 @@ export function sampleCompositeCloud(
     const out = vec4(0).toVar()
     If(quick.a.greaterThan(0.0005).or(max(quick.r, max(quick.g, quick.b)).greaterThan(0.0005)), () => {
       sharedView?.ensureDepth?.()
-      const readDepth = (at: N) => sharedView?.sampleDepth ? sharedView.sampleDepth(at) : depth.sample(at).level(float(0)).r
+      const rawDepth = (at: N) => sharedView?.sampleDepth ? sharedView.sampleDepth(at) : depth.sample(at).level(float(0)).r
       const size = vec2(volume.size()).toVar()
       const invSize = vec2(1).div(size).toVar()
       const pixel = p.mul(size).sub(0.5).toVar(), cell = floor(pixel).toVar(), fraction = pixel.sub(cell).toVar()
-      const d0 = (centerDepth ?? readDepth(p)).toVar()
+      const d0 = (centerDepth ?? rawDepth(p)).toVar()
+      const readDepth = (at: N) => rawDepth(cloudDepthUV(at, size, depth, smoothing))
       const u0 = cell.x.add(0.5).mul(invSize.x).toVar(), u1 = u0.add(invSize.x).toVar()
       const v0 = cell.y.add(0.5).mul(invSize.y).toVar(), v1 = v0.add(invSize.y).toVar()
       const tap00 = vec2(u0, v0), tap10 = vec2(u1, v0), tap01 = vec2(u0, v1), tap11 = vec2(u1, v1)
@@ -175,7 +176,7 @@ export function cloudVolume(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale?: number; steps?: number; look?: number; lightTaps?: number; skipHighLayers?: boolean; temporalJitter?: boolean } = {},
+  options: { scale?: number; steps?: number; look?: number; lightTaps?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean } = {},
 ): N {
   const marchSteps = Math.max(8, Math.min(32, Math.round(options.steps ?? CLOUD_STEPS)))
   const resScale = Math.max(0.25, Math.min(0.5, options.scale ?? 0.5))
