@@ -1,7 +1,11 @@
 /**
  * Issue 732: headlight beams under water. A capture for review, not a check.
  *
- *   tools/heavy.sh node tools/underwater-beams-shots.mjs http://127.0.0.1:5617/ /tmp/out [hovercraft,buggy,omega,jet,cyber] [4,3] [--phone|--desktop] [--tag=before] [--day] [--air]
+ *   tools/heavy.sh node tools/underwater-beams-shots.mjs http://127.0.0.1:5617/ /tmp/out [hovercraft,buggy,omega,jet,cyber] [4,3] [--phone|--desktop] [--tag=before] [--day] [--air] [--pose=1|2] [--graph=base]
+ *
+ * --pose=2 is the owner's second frame (266.3, -24.3, 252.3, camera 285.8, -27.6, 259.3, solar
+ * hour 0.06). --graph=base forces the reduced post graph (?post=base); without it the level's own
+ * graph draws. Every frame is named and traced with the graph actually drawn (game.drawnPostTier).
  *
  * The owner's pose on beta v26.12.1509: Archipelago seed 8526, local solar hour 1.86 (night),
  * the vehicle at 717.4, -25.7, 788.7, 25 m down, the camera at 708.8, -24.4, 788.8 looking at it.
@@ -23,7 +27,11 @@ const kinds = kindsArg.split(','), levels = levelsArg.split(',').map(Number)
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('underwater-beams-shots: deadline reached'); process.exit(2) }, 40 * 60 * 1000).unref()
 
-const VEHICLE = { x: 717.4, y: -25.7, z: 788.7 }, CAMERA = { x: 708.8, y: -24.4, z: 788.8 }
+const pose2 = flags.includes('--pose=2')
+const VEHICLE = pose2 ? { x: 266.3, y: -24.3, z: 252.3 } : { x: 717.4, y: -25.7, z: 788.7 }
+const CAMERA = pose2 ? { x: 285.8, y: -27.6, z: 259.3 } : { x: 708.8, y: -24.4, z: 788.8 }
+const NIGHT_HOUR = pose2 ? 0.06 : 1.86
+const forceBase = flags.includes('--graph=base')
 const trace = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
@@ -34,7 +42,7 @@ try {
       const errors = []
       page.on('pageerror', e => errors.push(e.message))
       await page.routeWebSocket(/\/ws/, socket => socket.close())
-      await page.goto(`${base}?autoplay=1&vehicle=${kind}&world=archipelago.8526&daydream=0`)
+      await page.goto(`${base}?autoplay=1&vehicle=${kind}&world=archipelago.8526&daydream=0${forceBase ? '&post=base' : ''}`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 300000 })
       await page.evaluate(({ hour }) => {
         const s = window.mira
@@ -44,7 +52,7 @@ try {
         s.params.set('weather.storminess', 0)
         const canvas = document.querySelector('canvas')
         for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
-      }, { hour: day ? 13.9 : 1.86 })
+      }, { hour: day ? 13.9 : NIGHT_HOUR })
       const ticks = async n => {
         const from = await page.evaluate(() => window.mira.game.tick)
         await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 180000 })
@@ -58,10 +66,11 @@ try {
           let v = V0, c = C0
           if (air) {
             // Walk east from his pose until dry ground, then park there facing west, the camera behind.
-            for (let x = V0.x; x < V0.x + 900; x += 4) if (t.heightAt(x, V0.z) > 1.5) { const y = t.heightAt(x + 6, V0.z) + 1.5; v = { x: x + 6, y, z: V0.z }; c = { x: x + 14.6, y: y + 1.3, z: V0.z + 0.1 }; break }
+            for (let x = V0.x; x < V0.x + 900; x += 4) if (t.heightAt(x, V0.z) > 1.5) { const y = t.heightAt(x + 6, V0.z) + 1.5; v = { x: x + 6, y, z: V0.z }; c = { x: x - 2.6, y: y + 1.3, z: V0.z + 0.1 }; break }
           }
-          s.player.teleport(new V(v.x, v.y, v.z), -Math.PI / 2)
-          window.frameBeams = () => s.camera.setCinematicPose(new V(c.x, c.y, c.z), new V(v.x - 6, v.y - 0.5, v.z), 60)
+          // Nose to -z, as in both of his frames (the beam to the left of the first, right of the second).
+          s.player.teleport(new V(v.x, v.y, v.z), 0)
+          window.frameBeams = () => s.camera.setCinematicPose(new V(c.x, c.y, c.z), new V(v.x, v.y - 0.5, v.z - 6), 60)
           window.frameBeams()
         }, { V0: VEHICLE, C0: CAMERA, air })
         await ticks(240)
@@ -71,11 +80,11 @@ try {
             if (o.name === 'headlight-cones' || o.name === 'headlight-cones-beyond-water') found[o.name] = { visible: o.visible, count: o.count ?? o.geometry?.instanceCount ?? null }
           })
           const p = s.player.body.translation()
-          return { cones: found, vehicle: [+p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1)], headlights: s.params.get('light.headlights')?.value ?? null, froxelSlices: s.params.get('post.froxelSlices')?.value ?? null }
+          return { cones: found, vehicle: [+p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1)], graph: s.game.drawnPostTier ?? 'unknown', exposure: +s.game.renderer.toneMappingExposure.toFixed(2), headlights: s.params.get('light.headlights')?.value ?? null, froxelSlices: s.params.get('post.froxelSlices')?.value ?? null }
         })
         await page.evaluate(() => { window.frameBeams(); window.mira.game.pause?.() })
         await page.waitForTimeout(300)
-        const path = `${out}/${tag}-${air ? 'air' : day ? 'day' : 'night'}-${kind}-L${level}-${size}.png`
+        const path = `${out}/${tag}-p${pose2 ? 2 : 1}-${air ? 'air' : day ? 'day' : 'night'}-${kind}-L${level}-${probe.graph}-${size}.png`
         await page.screenshot({ path })
         await page.evaluate(() => window.mira.game.resume?.())
         trace.push({ tag, kind, level, size, day, air, path, ...probe, errors: errors.length })
@@ -85,4 +94,4 @@ try {
     }
   }
 } finally { await browser.close() }
-await writeFile(`${out}/trace-${tag}-${air ? 'air' : day ? 'day' : 'night'}.json`, JSON.stringify(trace, null, 1))
+await writeFile(`${out}/trace-${tag}-p${pose2 ? 2 : 1}-${air ? 'air' : day ? 'day' : 'night'}-${forceBase ? 'base' : 'auto'}.json`, JSON.stringify(trace, null, 1))
