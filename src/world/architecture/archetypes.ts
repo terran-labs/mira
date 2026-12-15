@@ -31,6 +31,7 @@ import {
   buildStraightRampPoints,
   arcAvoids,
   rampsConflict,
+  TERRACE_SKIRT,
   findClearSpot,
   isClearOfDrivables,
   placeClear,
@@ -214,7 +215,7 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
   const subA = wingA + chirality * 0.72
   const subDomeR = range(next, 5.8, 7.0)
   const subDist = upperOuterR + 15.5
-  const subSpot = findClearSpot(0, 0, subA, subDist, subDomeR + 4.0, primitives)
+  const subSpot = findClearSpot(0, 0, subA, subDist, subDomeR + TERRACE_SKIRT, primitives)
   if (subSpot) {
     const subX = subSpot.x, subZ = subSpot.z
     primitives.push({
@@ -735,7 +736,7 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
   const groundBioA = baseYaw + Math.PI * 0.95
   const groundBioR = range(next, 6.4, 7.8)
   const groundBioDist = spiralR + 16.5
-  const gbSpot = findClearSpot(0, 0, groundBioA, groundBioDist, groundBioR + 4.0, primitives)
+  const gbSpot = findClearSpot(0, 0, groundBioA, groundBioDist, groundBioR + TERRACE_SKIRT, primitives)
   if (gbSpot) {
     const gbx = gbSpot.x, gbz = gbSpot.z
     maxExtent = Math.max(maxExtent, Math.hypot(gbx, gbz) + groundBioR + 5)

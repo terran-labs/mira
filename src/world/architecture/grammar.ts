@@ -701,6 +701,14 @@ function pointToSegmentDist2D(
 }
 
 /** True when `(x, z)` sits at least `clearance` metres clear of every ramp, overpass, and skybridge roadway. */
+/**
+ * Clearance (m) a ground-level companion terrace keeps from every route and approach, beyond its
+ * own radius: its graded skirt (3 m flat, then up to MAX_CUT_FILL / SIDE_GRADE of taper in
+ * siteGrading.ts) must not reach an approach lane. A Spiral Skydeck terrace's skirt dug a 3 m
+ * hollow across the end of a lane on Alpine 3 (#542).
+ */
+export const TERRACE_SKIRT = 3 + 10 / 0.7 + 3
+
 /** Open ground (m) kept clear beyond each ground-entry ramp's toe for its approach. */
 export const RAMP_APPROACH = 30
 

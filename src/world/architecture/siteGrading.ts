@@ -28,7 +28,7 @@ import type { SpaceBasePlan } from './grammar'
 /** Longest approach lane (m) a base may grade before its site is refused. */
 export const MAX_LANE = 40
 /** Most ground (m) grading may raise or remove at any point of a pad, lane or terrace. */
-export const MAX_CUT_FILL = 10
+export const MAX_CUT_FILL = 10 // grammar.ts TERRACE_SKIRT is built from this and SIDE_GRADE
 /** Steepest grade at which a graded edge falls back to natural ground: about 35 degrees. */
 export const SIDE_GRADE = 0.7
 /** Why sites were refused, counted for diagnosis (as caves/mouthApproach.ts counts its refusals). */
@@ -157,9 +157,9 @@ export function planSiteGrade(
 }
 
 /** The strongest claim on the ground at (px, pz), d from the centre: the pad, a terrace or a lane. */
-export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px - g.cx, pz - g.cz)): { w: number; target: number } {
+export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px - g.cx, pz - g.cz)): { w: number; target: number; laneCore: boolean } {
   let w = d <= g.plinthRadius ? 1 : 1 - smoothstep(g.plinthRadius, g.plinthRadius + g.plinthTaper, d)
-  let target = g.y
+  let target = g.y, laneCore = false
   for (const t of g.terraces) {
     const e = Math.hypot(px - t.x, pz - t.z)
     const tw = e <= t.r ? 1 : 1 - smoothstep(t.r, t.r + t.taper, e)
@@ -177,9 +177,10 @@ export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px 
     if (lw > w || lw === 1) {
       const t = Math.max(0, Math.min(1, u / l.length))
       w = lw; target = g.y + l.rise * t * t * (3 - 2 * t)
+      laneCore = lw === 1
     }
   }
-  return { w, target }
+  return { w, target, laneCore }
 }
 
 /** Writes a planned grading into the heightfield: pad, terraces and lanes, then the ramp cuts. */
@@ -200,13 +201,15 @@ export function applySiteGrade(data: TerrainData, g: SiteGrade): void {
       const d = Math.hypot(ddx, ddz)
       if (d > g.radius) continue
       const px = g.cx + ddx, pz = g.cz + ddz
-      const { w, target } = gradeAt(g, px, pz, d)
+      const { w, target, laneCore } = gradeAt(g, px, pz, d)
       const i = iz * n + ix
       let h = heights[i]
       if (w > 0) h += (target - h) * w
       // Ground never stands above the low end of a ramp: cut it under the ramp's surface, by up to
       // a metre where the ramp is high and only a few centimetres at the toe, so the toe stays flush.
-      for (const r of g.cuts) {
+      // A lane's own core keeps its profile: cut beside a ramp running near it, the lane dipped
+      // 1.5 m (an Alpine Spiral Skydeck approach).
+      if (!laneCore) for (const r of g.cuts) {
         for (let k = 0; k + 1 < r.pts.length; k++) {
           const a = r.pts[k], b = r.pts[k + 1]
           if (a[1] - g.y > 4 && b[1] - g.y > 4) continue
