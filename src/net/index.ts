@@ -7,6 +7,7 @@
  * works. Lasers, identity and the tag game ride on rare JSON messages.
  */
 import { clientFacts, reportCrash, reportEvent } from './analytics'
+import { whaleSharkMovers } from '../world/water/whaleSharks/movers'
 import { deviceFacts } from './deviceFacts'
 import { longFrames } from '../core/longFrames'
 import * as THREE from 'three/webgpu'
@@ -629,6 +630,8 @@ export class NetClient implements System {
     this.bungee = new Bungee(game, {
       surface: this.grappleSurface,
       terrain: () => this.ctx.terrain,
+      // Whale sharks (#717): adults hook and tow, young are passed through.
+      movers: whaleSharkMovers,
       self: () => this.id,
       vehicleOf: (id) => this.vehicleOf(id),
       idOfBody: (h) => this.vehicleIdOfBody(h),

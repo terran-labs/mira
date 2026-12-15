@@ -49,7 +49,9 @@ import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
-import { botColors, closePreconnectedSocket, preconnectRoom, startNetworking } from './net'
+import { botColors, closePreconnectedSocket, net, preconnectRoom, startNetworking } from './net'
+import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import type { TerrainData } from './world/terrain/generate'
 import { BOT_ID_BASE } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
@@ -792,6 +794,17 @@ async function main(): Promise<void> {
 
   // Water effects follow their normal-entry defaults and explicit player controls.
   game.add(new WaterEffects(game, terrain, slot, bots), 'Water effects')
+  // Whale shark families in liquid water oceans (issue 717): the same for every player in a room.
+  game.add(mountWhaleSharks(game, {
+    data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    vehicle: out => { const p = slot.current.body.translation(); return out.set(p.x, p.y, p.z) },
+    selfId: () => net?.id ?? 0,
+    *others() {
+      if (!net) return
+      for (const [id, r] of net.remotes) { const p = r.vehicle.body.translation(); yield { id, x: p.x, y: p.y, z: p.z } }
+    },
+    towed: () => Boolean(net?.bungee.mine?.mover),
+  }), 'Whale sharks')
 
   // Handles for debugging and automated checks.
   // The game does not run in a background tab: one controller, obeyed by the loop here. Audio

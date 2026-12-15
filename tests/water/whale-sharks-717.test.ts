@@ -251,3 +251,24 @@ describe('a breach is smooth enough to ride on the cord', () => {
     expect(worst).toBeLessThan(2 * 9.81)
   })
 })
+
+describe('one body frame everywhere', () => {
+  it('turns the body as the drawing and the cord anchor do', async () => {
+    const { rotationOf } = await import('../../src/world/water/whaleSharks/bodies')
+    const THREE = await import('three/webgpu')
+    const pose = newPose()
+    const at = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }
+    for (const [yaw, pitch, bank] of [[0, 0, 0], [1.2, 0.3, -0.4], [-2.5, -0.5, 1.1], [3, 0.9, 0.2]]) {
+      Object.assign(pose, { x: 0, y: 0, z: 0, yaw, pitch, bank })
+      const q = rotationOf(pose)
+      const quat = new THREE.Quaternion(q.x, q.y, q.z, q.w)
+      for (const [a, s, u] of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [2, -1, 0.5]]) {
+        anchorOf(pose, a, s, u, 1, at)
+        const v = new THREE.Vector3(s, u, a).applyQuaternion(quat)
+        expect(v.x).toBeCloseTo(at.x, 6)
+        expect(v.y).toBeCloseTo(at.y, 6)
+        expect(v.z).toBeCloseTo(at.z, 6)
+      }
+    }
+  })
+})

@@ -20,6 +20,7 @@ import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
 import '../shared/previewParams'
 import '../shared/mapParams'
 import '../shared/omegaParams'
+import '../shared/whaleSharkParams'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
 import '../src/vehicles/rey/params'
@@ -2956,7 +2957,15 @@ function cleanCord(c: unknown): CordWire | null {
     }
     // The surface normal is a direction: anything that is not about unit length is replaced.
     const unit = vec(o.n) && Math.abs(Math.hypot(...o.n) - 1) < 0.05
-    if (vec(o.at)) return { s: 'on', at: o.at, n: unit ? (o.n as [number, number, number]) : [0, 1, 0], r: o.r }
+    // A whale shark tie (#717): a small integer key and a hook point within a body length.
+    const shark = num(o.sh) && Number.isInteger(o.sh) && o.sh >= 0 && o.sh < 65536 && vec(o.sn) && o.sn.every(v => Math.abs(v) < 40)
+    if (vec(o.at)) {
+      return {
+        s: 'on', at: o.at, n: unit ? (o.n as [number, number, number]) : [0, 1, 0],
+        ...(shark ? { sh: o.sh as number, sn: o.sn as [number, number, number] } : {}),
+        r: o.r,
+      }
+    }
   }
   return null
 }

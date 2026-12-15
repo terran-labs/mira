@@ -34,10 +34,10 @@ import { applyCurve } from '../../curve'
 import { bioSwell, nightBloomNode, nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../acrossSurface'
 import { splash } from '../splash'
-import { WhaleSharkBodies } from './bodies'
+import { WhaleSharkBodies, whaleSharkOf } from './bodies'
 import { emptyPlan, type WhaleSharkPlan } from './plan'
 import {
-  WhaleSharkClock, activeCurious, curiousPick, newPose, whaleSharkPose,
+  WhaleSharkClock, activeCurious, anchorOf, bodyPointOf, curiousPick, newPose, whaleSharkPose,
   type WhaleSharkInterest, type WhaleSharkPose,
 } from './pose'
 import { SHARK_LODS, buildSharkGeometry } from './shape'
@@ -214,6 +214,34 @@ export class WhaleSharks {
     if (on) this.hooked.set(key, this.clock.t)
     else this.hooked.delete(key)
   }
+
+  private readonly anchorPose = newPose()
+
+  /** A hook touched this collider at `at`: the adult it belongs to and the point in its own frame, or null. */
+  catchAt(colliderHandle: number, at: THREE.Vector3): { key: number; local: [number, number, number] } | null {
+    const ref = whaleSharkOf(colliderHandle)
+    if (!ref || !ref.adult) return null
+    const plan = this.lastPlan
+    if (!plan.families[ref.family]?.members[ref.member]) return null
+    const p = whaleSharkPose(plan, ref.family, ref.member, this.physicsTime(), this.anchorPose, this.curiousAt.get(ref.family) ?? null)
+    const b = bodyPointOf(p, at.x, at.y, at.z, plan.size)
+    return { key: sharkKey(ref.family, ref.member), local: [b.along, b.side, b.up] }
+  }
+
+  /** Where a hook point on shark `key` is now, and its velocity: the far end of a cord tied to it. */
+  anchorAt(key: number, local: readonly [number, number, number], pos: THREE.Vector3, vel: THREE.Vector3): boolean {
+    const plan = this.lastPlan
+    const fi = Math.floor(key / 64), mi = key % 64
+    if (!plan.families[fi]?.members[mi]) return false
+    const t = this.physicsTime()
+    if (!Number.isFinite(t)) return false
+    const p = whaleSharkPose(plan, fi, mi, t, this.anchorPose, this.curiousAt.get(fi) ?? null)
+    anchorOf(p, local[0], local[1], local[2], this.clock.rate, this.anchorOut)
+    pos.set(this.anchorOut.x, this.anchorOut.y, this.anchorOut.z)
+    vel.set(this.anchorOut.vx, this.anchorOut.vy, this.anchorOut.vz)
+    return true
+  }
+  private readonly anchorOut = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }
 
   /** The room time physics is at: what the cord's shark anchor is evaluated at. */
   physicsTime(): number {
@@ -494,3 +522,6 @@ function bubbleBatch(buf: Float32Array): THREE.Mesh<THREE.InstancedBufferGeometr
   mesh.matrixAutoUpdate = false
   return mesh
 }
+
+/** Key of a shark on the wire and in a cord: family and member in one small integer. */
+export const sharkKey = (family: number, member: number): number => family * 64 + member

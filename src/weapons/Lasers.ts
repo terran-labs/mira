@@ -27,6 +27,7 @@ import { ImpactPulses } from './pulse'
 import { ImpactFx, viewHeight, type ImpactTerrain } from './impact/ImpactFx'
 import { CLIMB_SECONDS, Fireworks } from './fireworks/Fireworks'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
+import { isWhaleSharkCollider } from '../world/water/whaleSharks/bodies'
 import { thunderFlareHeight, thunderFuseAir, thunderFuseAirHeight, thunderFuseArm, thunderFuseGround, thunderSkipAngle, thunderSkipBounce, thunderSkipGravity, thunderSkipKeep, thunderSkipPush, thunderSkips, thunderLife as thunderLifeParam } from './thunderParams'
 import { QUENCH_LENGTH, burstKept, thunderLife, fireworkSeed, fuseArmed, fuseRadius, fuseSenses, nearestOnSegment, skipOff, submergedAt, type ThunderCause, type V3 } from './thunderRules'
 import { thunderBlastRadius } from './blastParams'
@@ -393,6 +394,9 @@ export class Lasers implements System {
   private rayShooter = -1
   private rayShooterHandle = -1
   private readonly rayFilter = (c: RAPIER.Collider): boolean => {
+    // Whale sharks (#717) ignore shots entirely: a shot passes through with no impact at all,
+    // so there is nothing to see and nothing to farm (owner, 14 December 2026).
+    if (isWhaleSharkCollider(c.handle)) return false
     const parent = c.parent()
     if (c.isSensor()) return Boolean(parent && this.hooks.isFloraBody?.(parent.handle))
     if (!parent) return true

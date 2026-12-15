@@ -1,0 +1,78 @@
+/**
+ * Whale sharks in the game (issue #717): the plan for the world in play, the system that draws
+ * it, and the grapple's view of it.
+ *
+ * The plan is rebuilt when the world or its settled sea changes, or a world-scoped shark
+ * setting does. Every input to it is the room's (seed, terrain, settings), so every client
+ * plans the same families.
+ */
+import * as THREE from 'three/webgpu'
+import { worldLavaAltitude } from '../../../../shared/params'
+import { isBotId } from '../../../../shared/protocol'
+import type { Game, System } from '../../../core/Game'
+import type { TerrainData } from '../../terrain/generate'
+import { seaFrozen } from '../../terrain/seaIce'
+import { worldSeaKind } from '../../terrain/settings'
+import { waterTime } from '../seaWaves'
+import { emptyPlan, type WhaleSharkPlan } from './plan'
+import { setActiveWhaleSharks } from './movers'
+import { planWorldWhaleSharks, whaleSharkOptions } from './world'
+import { WhaleSharks } from './WhaleSharks'
+
+export interface WhaleSharkGameHooks {
+  /** The generated world in play, or null before one exists. */
+  data(): TerrainData | null
+  /** This player's vehicle position. */
+  vehicle(out: THREE.Vector3): THREE.Vector3
+  /** This player's room id (0 offline). */
+  selfId(): number
+  /** Other people in the room (not bots) with their vehicle positions. */
+  others(): Iterable<{ id: number; x: number; y: number; z: number }>
+  /** True while this player's own cord is tied to a shark. */
+  towed(): boolean
+}
+
+export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System & { sharks: WhaleSharks } {
+  let plan: WhaleSharkPlan = emptyPlan({ seed: 0, size: 2048, sea: 0 })
+  let key = ''
+  let lastData: TerrainData | null = null
+  const people: { id: number; x: number; y: number; z: number }[] = []
+  const at = new THREE.Vector3()
+  const current = (): WhaleSharkPlan => {
+    const data = hooks.data()
+    const o = whaleSharkOptions()
+    // The settled sea (the target of its glide), so a rising sea replans once, not every frame.
+    const sea = { sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() }
+    const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${JSON.stringify(o)}`
+    if (data && (data !== lastData || k !== key)) {
+      lastData = data
+      key = k
+      plan = planWorldWhaleSharks(data, sea, o)
+    }
+    return plan
+  }
+  const sharks = new WhaleSharks(game.scene, {
+    plan: current,
+    roomTime: () => waterTime(),
+    eye: out => hooks.vehicle(out),
+    people: () => {
+      people.length = 0
+      const me = hooks.vehicle(at)
+      people.push({ id: hooks.selfId(), x: me.x, y: me.y, z: me.z })
+      for (const p of hooks.others()) if (!isBotId(p.id)) people.push(p)
+      return people
+    },
+    towed: () => hooks.towed(),
+    game,
+  }, game.world)
+  setActiveWhaleSharks(sharks)
+  return {
+    sharks,
+    fixedUpdate: (dt: number) => sharks.fixedUpdate(dt),
+    renderUpdate: (dt: number) => sharks.update(dt),
+    dispose: () => {
+      setActiveWhaleSharks(null)
+      sharks.dispose()
+    },
+  }
+}
