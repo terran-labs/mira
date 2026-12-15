@@ -129,7 +129,8 @@ try {
       const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor
       window.V3 = V
       // His Omega stood at 207.6, 650.8 with the coral by its right front wheel: the same line, 14 m back.
-      const x = root.x - root.offset, z = root.z - 14
+      // Ferns stand on the cascades' banks: a shorter run, so the Omega is not sliding down one when it starts.
+      const x = root.x - root.offset, z = root.z - (root.kind === 'fern' ? 8 : 14)
       s.player.teleport(new V(x, t.heightAt(x, z) + 1.2, z), Math.PI)
       window.trace = []
       window.springLean = () => {
@@ -169,7 +170,7 @@ try {
     }, { ...ROOT, kind, offset: OFFSET })
     await ticks(120)
     const at = await page.evaluate(() => { const p = window.mira.player.body.translation(); return [p.x, p.y, p.z] })
-    if (Math.hypot(at[0] - (ROOT.x - OFFSET), at[2] - (ROOT.z - 14)) > 3) throw new Error(`not at the start: ${at}`)
+    if (Math.hypot(at[0] - (ROOT.x - OFFSET), at[2] - (ROOT.z - (kind === 'fern' ? 8 : 14))) > (kind === 'fern' ? 6 : 3)) throw new Error(`not at the start: ${at}`)
     // Rolling before anything is recorded.
     await page.evaluate(() => window.drive(2))
     await ticks(150)
