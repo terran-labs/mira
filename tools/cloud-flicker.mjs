@@ -58,6 +58,8 @@ const ISOLATE = [
   iso('no-detail', { 'post.cloudDetail': 0 }),
   iso('no-shells', { 'post.cloudMid': 0, 'post.cloudCirrus': 0 }),
   iso('full-res', { 'capture.cloudScale': 1 }),
+  // The first take again, last: how far the run drifts on its own as the wind moves the cloud.
+  iso('drive-base-again'),
 ]
 /** The reproduction across levels, sizes and renderers (`--set=matrix`, the default). */
 const MATRIX = [
