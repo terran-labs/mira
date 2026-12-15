@@ -15,7 +15,7 @@
  * fog (terminatorNodes.ts caches it per shader build).
  */
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGFormat, Vector2, Vector4, ClampToEdgeWrapping } from 'three/webgpu'
-import { Fn, If, exp, float, max, min, mix, renderGroup, texture, uniform, uniformArray, vec2 } from 'three/tsl'
+import { Fn, If, exp, float, max, min, mix, renderGroup, texture, uniform, vec2 } from 'three/tsl'
 import { wrapDelta } from '../../../../shared/wrap'
 import { ACCESS_CELL, ROOF_SKIN, caveFalloff, caveFloor, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
@@ -46,12 +46,15 @@ const slotB = Array.from({ length: ACCESS_SLOTS }, () => new Vector4())
 const slotC = Array.from({ length: ACCESS_SLOTS }, () => new Vector4())
 const live = { count: 0, invSize: new Vector2(1, 1) }
 
-/** (origin x, origin z, dir x, dir z) in the camera's world image. */
-const aU: N = (uniformArray(slotA, 'vec4') as N).setGroup(renderGroup)
-/** (s0, t0, base y, fade-in weight 0 to 1). */
-const bU: N = (uniformArray(slotB, 'vec4') as N).setGroup(renderGroup)
-/** (texel u0, texel v0, ns, nt). */
-const cU: N = (uniformArray(slotC, 'vec4') as N).setGroup(renderGroup)
+// Plain fields of the shared render block, not uniform arrays: on WebGPU each uniform array is a
+// uniform buffer of its own, and three more of them in every lit shader pushed the heaviest
+// materials (inland water) past the per-stage limit, so their pipelines failed (GL probe, #715).
+/** (origin x, origin z, dir x, dir z) in the camera's world image, per slot. */
+const aU: N[] = slotA.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
+/** (s0, t0, base y, fade-in weight 0 to 1), per slot. */
+const bU: N[] = slotB.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
+/** (texel u0, texel v0, ns, nt), per slot. */
+const cU: N[] = slotC.map(v => uniform(v).setGroup(renderGroup).onRenderUpdate(() => v))
 const countU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => live.count)
 const invSizeU: N = uniform(live.invSize).setGroup(renderGroup)
 const falloffU: N = uniform(caveFalloff.value).setGroup(renderGroup).onRenderUpdate(() => caveFalloff.value)
@@ -219,7 +222,7 @@ export const caveSkyAccess = (world: N): N => Fn(() => {
   If(countU.greaterThan(0.5), () => {
     for (let k = 0; k < ACCESS_SLOTS; k++) {
       If(countU.greaterThan(k + 0.5), () => {
-        const a = aU.element(k), b = bU.element(k), c = cU.element(k)
+        const a = aU[k], b = bU[k], c = cU[k]
         const dx = world.x.sub(a.x), dz = world.z.sub(a.y)
         const s = dx.mul(a.z).add(dz.mul(a.w))
         const t = dz.mul(a.z).sub(dx.mul(a.w))

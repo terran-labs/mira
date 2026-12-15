@@ -39,10 +39,15 @@ it('declares every uniform it reads, in every material built after the first, in
   const b2 = new T.MeshBasicNodeMaterial(); b2.colorNode = vec3(otherF).add((other as unknown as { element(i: number): { xyz: never } }).element(1).xyz).mul(caveSkyAccess(positionWorld)); mats.push(['mixed', b2])
   const st = new T.MeshStandardNodeMaterial(); st.colorNode = vec3(float(0.5).mul(caveSkyAccess(positionWorld))); mats.push(['standard', st])
   const lines: string[] = []
+  // The lookup adds no uniform buffer of its own to a shader: WebGPU allows 12 a stage, and the
+  // heaviest materials (inland water) failed their pipelines when it added three (GL probe, #715).
+  const buffers = (src: string) => (src.match(/var<uniform>/g) ?? []).length
+  const bufferCounts = new Map<string, number>()
   for (const [lang, B] of [['wgsl', T.WGSLNodeBuilder], ['glsl', T.GLSLNodeBuilder]] as const) {
     const build = builder(B as never)
     for (const [name, m] of mats) {
       const { vertex, fragment } = build(new T.Mesh(g, m))
+      if (lang === 'wgsl') bufferCounts.set(name, buffers(fragment))
       for (const [stage, src] of [['vertex', vertex], ['fragment', fragment]] as const) {
         const used = new Set(src.match(/nodeUniform\d+/g) ?? [])
         for (const u of used) {
@@ -53,4 +58,5 @@ it('declares every uniform it reads, in every material built after the first, in
     }
   }
   expect(lines).toEqual([])
+  expect(bufferCounts.get('access')).toBe(bufferCounts.get('plain'))
 })
