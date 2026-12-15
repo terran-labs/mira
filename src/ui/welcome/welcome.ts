@@ -77,7 +77,7 @@ ${ringHtml(RING_SHOTS.map(pic => {
   <li>${machineGlyph('jet')}<strong>Jet</strong><span>Lifts off on its own thrust and climbs until the whole planet curls up beneath you. ${k('Space')} switches it between hover and cruise.</span></li>
   <li>${machineGlyph('hovercraft')}<strong>Hovercraft</strong><span>Rides a cushion of air over sand, water and lava alike. The shortest way across a lagoon.</span></li>
 </ul>
-<p>Switch machines from the panels whenever you like. On any of them, ${k('X')} closes a Zorb ball around you: roll it, bounce it, shove your friends with it.</p>
+<p>Switch machines from the panels whenever you like. On any of them, ${k('Z')} closes a Zorb ball around you: roll it, bounce it, shove your friends with it.</p>
 <h3>Gear</h3>
 <p>Five tools ride in the rack on the left. Pick one with the number keys, or click or tap it in the rack. ${k('L')} or a click in the world uses it; on a phone, <strong>TAG</strong> does. In Explore they are toys. In a match they are tactics.</p>
 <ul class="welcome-gear">${gearList}</ul>
@@ -99,7 +99,7 @@ ${ringHtml(RING_SHOTS.map(pic => {
       <li><span>${k('E')}${k('Q')}</span>jet: climb, descend</li>
       <li><span>${k('L')}<i>or</i>${k('click')}</span>use gear</li>
       <li><span>${k('1')}<i>to</i>${k('5')}</span>choose gear</li>
-      <li><span>${k('X')}</span>Zorb ball</li>
+      <li><span>${k('Z')}</span>Zorb ball</li>
       <li><span>${k('U')}</span>flip upright, when nearly stopped</li>
       <li><span>${k('click')}</span>capture the mouse to look round</li>
       <li><span>${k('C')}</span>camera views</li>
@@ -107,6 +107,7 @@ ${ringHtml(RING_SHOTS.map(pic => {
       <li><span>${k('J')}</span>invite players</li>
       <li><span>${k('Y')}</span>chat</li>
       <li><span>${k('I')}</span>interface: full, driving, hidden</li>
+      <li><span>${k('X')}</span>pause and resume</li>
       <li><span>${k('Esc')}</span>free the mouse, open the panels</li>
     </ul>
   </section>

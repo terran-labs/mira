@@ -45,11 +45,12 @@ Press **H** at any time for your current vehicle's controls.
 | `WASD` / Arrows | Drive, steer, or pitch and bank |
 | `Shift` | Brake |
 | `Space` | Vehicle special (buggy wings, jet hover/flight, Zorb hop) |
-| `X` | Toggle Zorb ball |
+| `Z` | Toggle Zorb ball |
 | `L`, `Enter`, Left click | Use selected gear |
 | `1` to `9` | Pick gear slot |
 | `C` / Right click | Cycle camera (Chase, Cockpit, Orbit, Stationary, Roam) / jump to Cockpit |
-| `Z` (held) + Wheel | Scope zoom |
+| `F` (held) + Wheel | Scope zoom |
+| `X` | Pause and resume |
 | `H` / `J` / `P` / `Esc` | Controls / Invite QR / Projector mode / Panels & Pause |
 
 **Vehicle specifics & gear**

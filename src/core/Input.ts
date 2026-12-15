@@ -3,7 +3,7 @@
  *
  * Original mapping (VehicleMe.js): input.x Horizontal, input.y Vertical, input.z Throttle,
  * input.w Yaw, Space toggles the special ability (buggy wings, jet hover), Shift brakes.
- * X toggles zorb mode, the original "/x" command (Messaging.js 67, Settings.js 423).
+ * Z toggles zorb mode (#711; X before, the original "/x" command, Messaging.js 67, Settings.js 423).
  */
 
 import { readGamepads } from '../../shared/gamepad'
@@ -214,7 +214,7 @@ export class Input {
         this.pressSpecial()
         e.preventDefault()
       }
-      if (e.code === 'KeyX') this.toggleZorb()
+      if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
     })
     target.addEventListener('gamepaddisconnected', event => {
@@ -385,7 +385,7 @@ export class Input {
   private flipRequested = false
 
   /**
-   * Switch zorb mode: the X key, the touch ZORB button and the left column's Zorb all come here.
+   * Switch zorb mode: the Z key, the touch ZORB button and the left column's Zorb all come here.
    * Turning it on also turns the wings (or the jet's flight mode, `special`) off at once (the
    * owner, 22 November 2026: "if I have wings on, then tap zorb, wings should turn off as the
    * zorb turns on"). The ball already stowed them for the ride and cleared `special` when it

@@ -1,5 +1,5 @@
 // Zorb hop and pulse browser evidence: rest, the pulse peak, mid-hop and settled, through the
-// real KeyX and Space paths, with the shield's alpha and swell and the vehicle's wing and gear
+// real KeyZ and Space paths, with the shield's alpha and swell and the vehicle's wing and gear
 // state. Serve with a private cache (see zorb-vite.config.ts) and run:
 //   KIND=buggy,jet node tests/vehicles2/zorb-hop-capture.mjs [/tmp/syn3h-zorb-hop] [url]
 import {chromium} from 'playwright-core'
@@ -28,7 +28,7 @@ try{
     if(!best||rough<best.rough)best={x,z,h,rough}}
    s.player.teleport({x:best.x,y:best.h+2,z:best.z},0)})
   await ticks(page,60)
-  await page.keyboard.press('KeyX');await ticks(page,400)
+  await page.keyboard.press('KeyZ');await ticks(page,400)
   const frames={rest:await read(page)}
   await page.screenshot({path:`${out}/${kind}-rest.png`})
   await page.keyboard.press('Space');await ticks(page,3)
@@ -37,7 +37,7 @@ try{
   // A second press in mid-air must not hop again.
   await page.keyboard.press('Space');await ticks(page,3);frames.airPress=await read(page)
   await ticks(page,150);frames.settled=await read(page);await page.screenshot({path:`${out}/${kind}-settled.png`})
-  await page.keyboard.press('KeyX');await ticks(page,200);frames.off=await read(page)
+  await page.keyboard.press('KeyZ');await ticks(page,200);frames.off=await read(page)
   console.log(JSON.stringify({kind,frames,errors}))
   await page.close()
  }
