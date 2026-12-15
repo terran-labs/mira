@@ -77,8 +77,9 @@ import { Trees } from './trees'
 import { Volcanics } from './volcanics'
 import { groundColour } from '../../vehicles/effects/groundTone'
 import { caveBounce, caveMouthSky } from './caves/caveBounce'
-import { buildAccessGrids } from './caves/skyAccess'
-import { followSkyAccess, setSkyAccessGrids } from './caves/skyAccessNodes'
+import { type Enclosure, buildEnclosureGridSteps, enclosureFrame, worldEnclosures } from './caves/skyAccess'
+import { type AccessGrid } from './caves/skyAccessParams'
+import { beginSkyAccess, fillSkyAccess, followSkyAccess, nearestUnbuilt, setSkyAccessGrids } from './caves/skyAccessNodes'
 import type { FloraWheel, FloraWheels } from './springFlora'
 
 /** A vehicle the seam can move: the game's Vehicle satisfies this. */
@@ -762,14 +763,55 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** Rebuild heights, mesh and collider in place, then notify listeners. */
-  /** Milliseconds the last sky access build took, and its texture's bytes (#715). */
+  /**
+   * Sky access (#715): milliseconds of work the last world's grids took in all (spread over frames),
+   * milliseconds spent at world build (laying out the texture), the texture's bytes, and how many
+   * grids are built.
+   */
   skyAccessMs = 0
+  skyAccessBootMs = 0
   skyAccessBytes = 0
-  /** Build every cavern's sky access grid and pack it for the shaders (#715). Covered: with the world. */
+  skyAccessBuilt = 0
+  /**
+   * Lay out every enclosed space's sky access grid at world build (cheap: an allocation and an
+   * upload of zeros, which reads as open sky), then build the grids in 3 ms slices from the first
+   * frames, nearest the camera first. Each cave's darkness fades in as its grid lands (#715).
+   */
   private buildSkyAccess(): void {
     const start = performance.now()
-    this.skyAccessBytes = setSkyAccessGrids(this.data.settings?.caves ? buildAccessGrids(this.data) : [], this.data.size)
-    this.skyAccessMs = performance.now() - start
+    const enclosures: Enclosure[] = this.data.settings?.caves ? worldEnclosures(this.data) : []
+    this.skyAccessBytes = beginSkyAccess(enclosures.map(enclosureFrame), this.data.size)
+    this.skyAccessBootMs = performance.now() - start
+    this.skyAccessMs = 0
+    this.skyAccessBuilt = 0
+    if (enclosures.length === 0) return
+    const ver = this.version
+    const live = () => !this.disposed && this.version === ver
+    const self = this
+    function* steps(): Generator<undefined, void, unknown> {
+      const started = new Set<number>()
+      for (;;) {
+        if (!live()) return
+        const cam = self.game.camera.position
+        const i = nearestUnbuilt(cam.x, cam.z, started)
+        if (i < 0) return
+        started.add(i)
+        const out: { grid?: AccessGrid } = {}
+        const job = buildEnclosureGridSteps(enclosures[i], out)
+        let t = performance.now()
+        for (;;) {
+          const r = job.next()
+          self.skyAccessMs += performance.now() - t
+          if (r.done) break
+          yield
+          if (!live()) return
+          t = performance.now()
+        }
+        if (out.grid) { fillSkyAccess(i, out.grid); self.skyAccessBuilt++ }
+        yield
+      }
+    }
+    void runSliced(steps(), 3).catch(error => { console.warn('Sky access build failed', error) })
   }
 
   regenerate(): void {

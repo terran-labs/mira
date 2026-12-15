@@ -60,11 +60,36 @@ export interface Enclosure {
 export interface ColumnSample { kind: ColumnKind; roof: number }
 export const enum ColumnKind { Open = 0, Passage = 1, Rock = 2 }
 
-/** Build one enclosure's grid. Runs once a world build, during covered preparation. */
-export function buildEnclosureGrid(e: Enclosure): AccessGrid {
+/** Where a grid sits and how big it is, known before it is built (for packing the texture up front). */
+export interface GridFrame {
+  x: number; z: number; dirX: number; dirZ: number
+  s0: number; t0: number; ns: number; nt: number; baseY: number
+  centreX: number; centreZ: number; radius: number
+}
+
+/** An enclosure's grid frame, without building it: a few multiplies. */
+export function enclosureFrame(e: Enclosure): GridFrame {
   const ns = Math.min(MAX_SIDE, Math.ceil((e.sMax - e.sMin) / ACCESS_CELL) + 1)
   const nt = Math.min(MAX_SIDE, Math.ceil((e.tMax - e.tMin) / ACCESS_CELL) + 1)
-  const s0 = e.sMin, t0 = e.tMin
+  const sMid = (e.sMin + e.sMax) / 2, tMid = (e.tMin + e.tMax) / 2
+  return {
+    x: e.x, z: e.z, dirX: e.dirX, dirZ: e.dirZ, s0: e.sMin, t0: e.tMin, ns, nt, baseY: e.baseY,
+    centreX: e.x + sMid * e.dirX - tMid * e.dirZ, centreZ: e.z + sMid * e.dirZ + tMid * e.dirX,
+    radius: Math.hypot((e.sMax - e.sMin) / 2, (e.tMax - e.tMin) / 2) + ACCESS_CELL,
+  }
+}
+
+/** Heap pops between yields in the flood: about a millisecond on a phone. */
+const FLOOD_STEP = 1500
+
+/**
+ * Build one enclosure's grid in steps (#715): it yields after each row of column queries and every
+ * `FLOOD_STEP` cells of the flood, so `runSliced` can spread it over frames. The grid lands in
+ * `out.grid` when the iterator finishes.
+ */
+export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid }): Generator<undefined, void, unknown> {
+  const f = enclosureFrame(e)
+  const { ns, nt, s0, t0 } = f
   const n = ns * nt
   const d = new Float32Array(n), roof = new Float32Array(n)
   const kind = new Uint8Array(n)
@@ -79,12 +104,14 @@ export function buildEnclosureGrid(e: Enclosure): AccessGrid {
       kind[k] = col.kind
       roof[k] = col.roof - e.baseY
     }
+    yield
   }
   // Shortest path from the openings through the passage (8-neighbour, Dijkstra on a binary heap).
   d.fill(Infinity)
   const heap = new MinHeap()
   for (let k = 0; k < n; k++) if (kind[k] === ColumnKind.Open) { d[k] = 0; heap.push(k, 0) }
   const DIAG = Math.SQRT2 * ACCESS_CELL
+  let pops = 0
   while (heap.size > 0) {
     const k = heap.pop()
     const dk = d[k]
@@ -102,6 +129,7 @@ export function buildEnclosureGrid(e: Enclosure): AccessGrid {
         if (nd < d[q]) { d[q] = nd; heap.push(q, nd) }
       }
     }
+    if (++pops % FLOOD_STEP === 0) yield
   }
   for (let k = 0; k < n; k++) if (kind[k] === ColumnKind.Passage && !Number.isFinite(d[k])) d[k] = ACCESS_SEALED
   // Rock takes the value of the nearest open or passage cell (breadth-first, copying, never adding),
@@ -128,15 +156,19 @@ export function buildEnclosureGrid(e: Enclosure): AccessGrid {
       }
     }
     frontier = next
+    yield
   }
   // A grid with no open or passage cell at all: leave it fully lit rather than black.
   for (let k = 0; k < n; k++) if (!Number.isFinite(d[k])) d[k] = 0
-  const sMid = (e.sMin + e.sMax) / 2, tMid = (e.tMin + e.tMax) / 2
-  const radius = Math.hypot((e.sMax - e.sMin) / 2, (e.tMax - e.tMin) / 2) + ACCESS_CELL
-  return {
-    x: e.x, z: e.z, dirX: e.dirX, dirZ: e.dirZ, s0, t0, ns, nt, baseY: e.baseY,
-    centreX: e.x + sMid * e.dirX - tMid * e.dirZ, centreZ: e.z + sMid * e.dirZ + tMid * e.dirX, radius, d, roof,
-  }
+  out.grid = { ...f, d, roof }
+}
+
+/** Build one enclosure's grid now, in one go (tests and tools). */
+export function buildEnclosureGrid(e: Enclosure): AccessGrid {
+  const out: { grid?: AccessGrid } = {}
+  const job = buildEnclosureGridSteps(e, out)
+  while (!job.next().done) { /* each step does its own work */ }
+  return out.grid!
 }
 
 /** A cavern placement (data.caverns: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos, volcano chambers, lava tubes). */
