@@ -30,7 +30,28 @@ export type CavernArchetype = 'cavern' | 'tight-tunnel' | 'grand-cathedral'
 export type OpeningProfile = 'arch' | 'cleft' | 'karst-ledge' | 'terrace' | 'catenary' | 'burrow'
 
 /** Semantic role of a carved cavern placement (#705). */
-export type CavernKind = 'cavern' | 'through-tunnel' | 'spring-outlet' | 'volcano-chamber' | 'lava-tube'
+export type CavernKind = 'cavern' | 'through-tunnel' | 'spring-outlet' | 'volcano-chamber' | 'lava-tube' | 'burrow'
+
+/**
+ * Welded branching subterranean side gallery and turnaround pocket carved off a parent cavern's
+ * main bore or chamber inside the same Surface Nets volume and Rapier trimesh collider (#705 Phase 4).
+ */
+export interface CavernBranch {
+  /** Parent cavern-local `(s, t)` fork origin on the main bore or chamber flank. */
+  startS: number
+  startT: number
+  /** Unit direction vector of the branch gallery axis in parent `(s, t)` space. */
+  dirS: number
+  dirT: number
+  /** Gallery length from fork origin to turnaround pocket centre (metres). */
+  length: number
+  /** Gallery half-width and crown height above the shared floor (metres). */
+  halfWidth: number
+  height: number
+  /** Back turnaround pocket plan radius and crown height (metres). */
+  pocketRadius: number
+  pocketHeight: number
+}
 
 export const OPENING_PROFILES: readonly OpeningProfile[] = ['arch', 'cleft', 'karst-ledge', 'terrace', 'catenary', 'burrow']
 
@@ -58,6 +79,13 @@ export function deriveOpeningParams(seed: number, kind: CavernKind, look: number
   } else if (kind === 'volcano-chamber' || kind === 'lava-tube') {
     // Deep volcano chambers and lava tubes use dramatic tall catenary basalt vaults and angular volcanic clefts (#705 Phase 3).
     pool = ['catenary', 'cleft']
+  } else if (kind === 'burrow') {
+    // Cozy hillside burrows and regolith tubes use organic burrow, terrace, and cleft mouths (#705 Phase 4).
+    pool = look === 1 || look === 6 || look === 9
+      ? ['terrace', 'burrow', 'cleft']
+      : look === 0 || look === 4 || look === 5
+        ? ['cleft', 'burrow', 'terrace']
+        : ['burrow', 'burrow', 'terrace', 'cleft']
   } else if (kind === 'through-tunnel') {
     pool = look === 0 || look === 5 || look === 9
       ? ['catenary', 'cleft', 'terrace', 'karst-ledge']
@@ -157,6 +185,8 @@ export interface CavernPlacement {
   magmaPool?: { x: number; z: number; radius: number; surface: number }
   /** Interior volcanic ember-basalt crack and magma bounce glow strength (0 for cold caverns, #705 Phase 3). */
   volcanicGlow?: number
+  /** Optional 1 to 2 welded branching subterranean side galleries and turnaround pockets (#705 Phase 4). */
+  branches?: CavernBranch[]
 }
 
 /** True when this cavern is a cliff-carved spring outlet (either the #572 pilot or planet-wide #705). */
@@ -167,6 +197,11 @@ export function isSpringOutlet(c: CavernPlacement): boolean {
 /** True when this cavern is a deep volcano flank interior chamber or catenary lava tube (#705 Phase 3). */
 export function isVolcanoChamber(c: CavernPlacement): boolean {
   return c.kind === 'volcano-chamber' || c.kind === 'lava-tube'
+}
+
+/** True when this cavern is an alpine or multi-biome hillside burrow / regolith tube (#705 Phase 4). */
+export function isBurrow(c: CavernPlacement): boolean {
+  return c.kind === 'burrow'
 }
 
 /**
@@ -237,39 +272,96 @@ export const CLEAR_LANE_HALF = 1.65
 export const CLEAR_LANE_TOP = 3.15
 
 /**
- * Plan distance (m) from (s, t) to the clear lane's centre line: the bore from the outer end of its
- * apron to the outer end of its exit apron, or six tenths of the way past a single-mouth chamber's
- * centre (tests/world/cave-clear-lane-705.test.ts sweeps the same lane).
+ * Plan distance (m) from (s, t) to the nearest clear-lane centre line: the main bore from the outer
+ * end of its apron to the outer end of its exit apron, or to a single-mouth chamber's centre, whose
+ * whole turnaround room counts as lane; and each side gallery from its fork to its pocket's centre.
  */
 export function clearLaneDistance(c: CavernPlacement, s: number, t: number): number {
-  const end = c.through ? tunnelEndS(c) : hasChamber(c) ? chamberCentreS(c) + 0.6 * c.chamberLong : c.length
+  const end = c.through ? tunnelEndS(c) : hasChamber(c) ? chamberCentreS(c) : c.length
   const sc = s < -c.apron ? -c.apron : s > end ? end : s
-  return Math.hypot(s - sc, t - centreline(c, sc))
+  let d = Math.hypot(s - sc, t - centreline(c, sc))
+  // A dead-end chamber's turnaround room is lane too: inside it this reads under CLEAR_LANE_HALF.
+  const room = chamberTurnRoom(c)
+  if (room) {
+    const rd = Math.hypot(s - room.s, t - room.t) - TURN_ROOM_RADIUS + CLEAR_LANE_HALF
+    if (rd < d) d = rd
+  }
+  const branches = c.branches
+  if (branches) {
+    for (let i = 0; i < branches.length; i++) {
+      const b = branches[i]
+      const u = (s - b.startS) * b.dirS + (t - b.startT) * b.dirT
+      const uc = u < 0 ? 0 : u > b.length ? b.length : u
+      const bd = Math.hypot(s - b.startS - uc * b.dirS, t - b.startT - uc * b.dirT)
+      if (bd < d) d = bd
+    }
+  }
+  return d
 }
 
 /** Plan radius (m) of a chamber pillar's flared foot at the floor, with its noise and rounding. */
 const PILLAR_FOOT = 5.5
 
 /**
+ * Radius (m) of the turnaround room every dead-end chamber keeps clear round its centre (#705: a
+ * driver who goes into a dead end gets back out facing forward, in the widest vehicle). The Cyber
+ * Leviathan turns round in a few full-lock moves inside a clear circle of 6.5 m at its roof height;
+ * 1.5 m more allows for the wall's relief. Held by tests/world/cave-clear-lane-705.test.ts.
+ */
+export const TURN_ROOM_RADIUS = 8
+
+/** Centre (local s, t) of a chamber's turnaround room: every single-mouth chamber has one. */
+export function chamberTurnRoom(c: CavernPlacement): { s: number; t: number } | null {
+  if (c.through || !hasChamber(c)) return null
+  const cs = chamberCentreS(c)
+  return { s: cs, t: centreline(c, cs) }
+}
+
+/**
+ * Where something of plan radius `radius` can stand in a single-mouth chamber outside its turnaround
+ * room and `wallGap` inside its wall: the first spot on a ring round the room, from the flank on
+ * side `sideSign` round to the back. Null where the chamber is too small. Depends only on the
+ * chamber's own size, so branches attached later do not move it.
+ */
+export function besideTurnRoom(c: CavernPlacement, radius: number, wallGap: number, sideSign: number, margin = 0): { s: number; t: number } | null {
+  const room = chamberTurnRoom(c)
+  if (!room) return null
+  const d = TURN_ROOM_RADIUS + radius + margin
+  for (let k = 0; k <= 9; k++) {
+    const a = (Math.PI / 2) * (1 - k / 9)
+    const s = room.s + d * Math.cos(a), t = room.t + sideSign * d * Math.sin(a)
+    const es = (s - room.s) / c.chamberLong, et = (t - room.t) / c.chamberWide
+    const chamberDist = (Math.sqrt(es * es + et * et) - 1) * Math.min(c.chamberLong, c.chamberWide)
+    if (chamberDist <= -(radius + wallGap)) return { s, t }
+  }
+  return null
+}
+
+/** Per placement, with the fields the spot depends on: finders reuse one candidate object. */
+const pillarCache = new WeakMap<CavernPlacement, { key: string; at: { s: number; t: number } | null }>()
+
+/**
  * Local (s, t) of a chamber's standing rock pillar, or null where the chamber has none.
  *
- * A single-mouth chamber keeps a pillar only where it stands free: its flared foot clear of the
- * drive lane down the centre (CLEAR_LANE_HALF) and clear of the far wall by a metre. A chamber too
- * narrow for that (spring outlets, lava tubes, small caverns) has no pillar (#705: a pillar on the
- * centreline of a 9.5 m spring outlet is the "rock right in the middle" the owner drove into).
- * A through-cave's pillars stand on its flanks, clear of the lane by construction.
+ * A single-mouth chamber keeps a pillar only where it stands free: its flared foot outside the
+ * turnaround room and a metre inside the wall (besideTurnRoom). No chamber built today is big
+ * enough, so none has one (#705: the pillar was the "rock right in the middle" of the owner's
+ * complaint, and then the thing a vehicle could not turn round past). A burrow never has one. A
+ * through-cave's pillars stand on its flanks, clear of the lane by construction.
  */
 export function chamberPillarLocal(c: CavernPlacement): { s: number; t: number } | null {
-  if (!hasChamber(c)) return null
-  const cs = chamberCentreS(c)
-  const ct = centreline(c, cs)
-  const sideSign = Math.sign(c.bend || 1)
-  if (c.through) return { s: cs + c.chamberLong * 0.18, t: ct - sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.56) }
-  const off = Math.max(c.chamberWide * 0.3, CLEAR_LANE_HALF + PILLAR_FOOT)
-  // The chamber's half width at the pillar's station, 0.22 of its length past the centre.
-  const wallAt = c.chamberWide * Math.sqrt(1 - 0.22 * 0.22)
-  if (off + PILLAR_FOOT + 1 > wallAt) return null
-  return { s: cs + c.chamberLong * 0.22, t: ct - sideSign * off }
+  if (!hasChamber(c) || isBurrow(c)) return null
+  if (c.through) {
+    const cs = chamberCentreS(c)
+    const sideSign = Math.sign(c.bend || 1)
+    return { s: cs + c.chamberLong * 0.18, t: centreline(c, cs) - sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.56) }
+  }
+  const key = `${c.length}|${c.chamberS}|${c.bend}|${c.chamberLong}|${c.chamberWide}`
+  const hit = pillarCache.get(c)
+  if (hit && hit.key === key) return hit.at
+  const at = besideTurnRoom(c, PILLAR_FOOT, 1, -Math.sign(c.bend || 1))
+  pillarCache.set(c, { key, at })
+  return at
 }
 
 /** Axial end of the cut tunnel spine (`length` for single-mouth, `length + exitApron` for through-tunnels). */
@@ -339,7 +431,7 @@ export function floorAt(c: CavernPlacement, s: number): number {
     const grade = (c.exitY - c.y) / Math.max(1, c.length)
     return c.y + grade * along
   }
-  const slope = isSpringOutlet(c) ? 0.025 : isVolcanoChamber(c) ? -0.015 : -0.02
+  const slope = isSpringOutlet(c) ? 0.025 : isVolcanoChamber(c) ? -0.015 : isBurrow(c) ? -0.012 : -0.02
   return c.y + slope * along
 }
 
@@ -351,22 +443,44 @@ function tunnelHalfAt(c: CavernPlacement, s: number): number {
   return c.tunnelHalf * (1 + 0.25 * flare)
 }
 
+/** Plan distance (metres) from `(s, t)` to a single branching side gallery and its back turnaround pocket. */
+export function branchPlanDistance(b: CavernBranch, s: number, t: number): number {
+  const ds = s - b.startS, dt = t - b.startT
+  const u = ds * b.dirS + dt * b.dirT
+  const v = -ds * b.dirT + dt * b.dirS
+  const uc = u < 0 ? 0 : u > b.length ? b.length : u
+  const du = u - uc
+  const tube = Math.sqrt(du * du + v * v) - b.halfWidth
+  const pu = u - b.length
+  const pocket = Math.sqrt(pu * pu + v * v) - b.pocketRadius
+  return tube < pocket ? tube : pocket
+}
+
 /**
- * Plan distance to the cavity's outline in metres: negative inside the tunnel or chamber,
- * positive outside. Without the rock's relief, so it is cheap and smooth.
+ * Plan distance to the cavity's outline in metres: negative inside the tunnel, chamber, or any
+ * welded side branch, positive outside. Without the rock's relief, so it is cheap and smooth.
  */
 export function planDistance(c: CavernPlacement, s: number, t: number): number {
   const endS = tunnelEndS(c)
   const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
   const ds = s - sc
   const dt = t - centreline(c, sc)
-  const tube = Math.sqrt(ds * ds + dt * dt) - tunnelHalfAt(c, sc)
-  if (!hasChamber(c)) return tube
-  const cs = chamberCentreS(c)
-  const ct = centreline(c, cs)
-  const es = (s - cs) / c.chamberLong, et = (t - ct) / c.chamberWide
-  const chamber = (Math.sqrt(es * es + et * et) - 1) * Math.min(c.chamberLong, c.chamberWide)
-  return tube < chamber ? tube : chamber
+  let d = Math.sqrt(ds * ds + dt * dt) - tunnelHalfAt(c, sc)
+  if (hasChamber(c)) {
+    const cs = chamberCentreS(c)
+    const ct = centreline(c, cs)
+    const es = (s - cs) / c.chamberLong, et = (t - ct) / c.chamberWide
+    const chamber = (Math.sqrt(es * es + et * et) - 1) * Math.min(c.chamberLong, c.chamberWide)
+    if (chamber < d) d = chamber
+  }
+  const branches = c.branches
+  if (branches && branches.length > 0) {
+    for (let i = 0; i < branches.length; i++) {
+      const bd = branchPlanDistance(branches[i], s, t)
+      if (bd < d) d = bd
+    }
+  }
+  return d
 }
 
 /** Height of the pre-carve ground at a world position, on the collider's own triangles. */
@@ -501,6 +615,11 @@ function geologicalWallRelief(
     const lavaBench = 0.26 * Math.sin(y * 1.15 + s * 0.06 + (c.seed & 7) * 0.4)
     return strataAmp * strataWave + ribWave + flute + columnJoint + lavaBench
   }
+  if (isBurrow(c)) {
+    // Organic earthen/karst burrow scallops and root/strata ribbing along cozy hillside walls (#705 Phase 4).
+    const scallop = 0.24 * Math.sin(s * 0.44 + y * 0.52 + (c.seed & 31) * 0.17)
+    return strataAmp * strataWave + ribWave + scallop
+  }
   return strataAmp * strataWave + ribWave
 }
 
@@ -567,6 +686,36 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     // One floor under both, cut after they are joined: rounding two floors together would dig a
     // trench across the chamber's doorway.
     cavity = smoothMin(tube, chamber, 3)
+  }
+  const branches = c.branches
+  if (branches && branches.length > 0) {
+    const branchFloorTop = floor + FLOOR_LIFT
+    for (let bi = 0; bi < branches.length; bi++) {
+      const b = branches[bi]
+      const bds = s - b.startS, bdt = t - b.startT
+      const u = bds * b.dirS + bdt * b.dirT
+      const v = -bds * b.dirT + bdt * b.dirS
+      const uc = u < 0 ? 0 : u > b.length ? b.length : u
+      const acrossB = Math.hypot(u - uc, v)
+      const bTubeH = b.height + floor - tubeBase
+      const bTubeScale = Math.min(b.halfWidth, b.height)
+      let bTube: number
+      if (y >= tubeBase) {
+        const ea = acrossB / b.halfWidth
+        const ey = (y - tubeBase) / bTubeH
+        bTube = (Math.pow(Math.pow(ea, 2.2) + Math.pow(ey, 2.2), 1 / 2.2) - 1) * bTubeScale
+      } else bTube = acrossB - b.halfWidth
+      const pr = Math.hypot(u - b.length, v)
+      const pNorm = pr / b.pocketRadius
+      const pScale = Math.min(b.pocketRadius, b.pocketHeight)
+      let bPocket: number
+      if (y >= branchFloorTop) {
+        const eyP = (y - branchFloorTop) / b.pocketHeight
+        bPocket = (Math.sqrt(pNorm * pNorm + eyP * eyP) - 1) * pScale
+      } else bPocket = pr - b.pocketRadius
+      const bCav = smoothMin(bTube, bPocket, 2.2)
+      cavity = smoothMin(cavity, bCav, 2.4)
+    }
   }
   const under = tubeBase - y
   if (under > cavity) cavity = under
@@ -673,6 +822,48 @@ export function rockFieldColumn(
   const chamberFloorTop = floor + FLOOR_LIFT
   const invChamberH = withChamber ? 1 / c.chamberHeight : 0
 
+  // Hoist column-invariant branch geometry out of the y loop so `rockFieldColumn` matches `rockField` exactly.
+  const branches = c.branches
+  const branchCount = branches ? branches.length : 0
+  let bAcross0 = 0, bEa0 = 0, bInvH0 = 0, bTubeScale0 = 0, bTubeBelow0 = 0, bPNorm20 = 0, bInvPH0 = 0, bPScale0 = 0, bPBelow0 = 0
+  let bAcross1 = 0, bEa1 = 0, bInvH1 = 0, bTubeScale1 = 0, bTubeBelow1 = 0, bPNorm21 = 0, bInvPH1 = 0, bPScale1 = 0, bPBelow1 = 0
+  if (branchCount > 0) {
+    const b0 = branches![0]
+    const bds0 = s - b0.startS, bdt0 = t - b0.startT
+    const u0 = bds0 * b0.dirS + bdt0 * b0.dirT
+    const v0 = -bds0 * b0.dirT + bdt0 * b0.dirS
+    const uc0 = u0 < 0 ? 0 : u0 > b0.length ? b0.length : u0
+    bAcross0 = Math.hypot(u0 - uc0, v0)
+    bEa0 = Math.pow(bAcross0 / b0.halfWidth, 2.2)
+    bInvH0 = 1 / (b0.height + floor - tubeBase)
+    bTubeScale0 = Math.min(b0.halfWidth, b0.height)
+    bTubeBelow0 = bAcross0 - b0.halfWidth
+    const pr0 = Math.hypot(u0 - b0.length, v0)
+    const pn0 = pr0 / b0.pocketRadius
+    bPNorm20 = pn0 * pn0
+    bInvPH0 = 1 / b0.pocketHeight
+    bPScale0 = Math.min(b0.pocketRadius, b0.pocketHeight)
+    bPBelow0 = pr0 - b0.pocketRadius
+  }
+  if (branchCount > 1) {
+    const b1 = branches![1]
+    const bds1 = s - b1.startS, bdt1 = t - b1.startT
+    const u1 = bds1 * b1.dirS + bdt1 * b1.dirT
+    const v1 = -bds1 * b1.dirT + bdt1 * b1.dirS
+    const uc1 = u1 < 0 ? 0 : u1 > b1.length ? b1.length : u1
+    bAcross1 = Math.hypot(u1 - uc1, v1)
+    bEa1 = Math.pow(bAcross1 / b1.halfWidth, 2.2)
+    bInvH1 = 1 / (b1.height + floor - tubeBase)
+    bTubeScale1 = Math.min(b1.halfWidth, b1.height)
+    bTubeBelow1 = bAcross1 - b1.halfWidth
+    const pr1 = Math.hypot(u1 - b1.length, v1)
+    const pn1 = pr1 / b1.pocketRadius
+    bPNorm21 = pn1 * pn1
+    bInvPH1 = 1 / b1.pocketHeight
+    bPScale1 = Math.min(b1.pocketRadius, b1.pocketHeight)
+    bPBelow1 = pr1 - b1.pocketRadius
+  }
+
   const sideSign = Math.sign(c.bend || 1)
   const pillarAt = withChamber ? chamberPillarLocal(c) : null
   const ps = pillarAt ? s - pillarAt.s : 100
@@ -718,6 +909,43 @@ export function rockFieldColumn(
         chamber = (Math.sqrt(plan2 + ey * ey) - 1) * chamberScale
       } else chamber = chamberBelow
       cavity = smoothMin(tube, chamber, 3)
+    }
+    if (branchCount > 0) {
+      const bTube0 = y >= tubeBase
+        ? (Math.pow(bEa0 + Math.pow((y - tubeBase) * bInvH0, 2.2), 1 / 2.2) - 1) * bTubeScale0
+        : bTubeBelow0
+      const bPocket0 = y >= chamberFloorTop
+        ? (Math.sqrt(bPNorm20 + ((y - chamberFloorTop) * bInvPH0) ** 2) - 1) * bPScale0
+        : bPBelow0
+      cavity = smoothMin(cavity, smoothMin(bTube0, bPocket0, 2.2), 2.4)
+      if (branchCount > 1) {
+        const bTube1 = y >= tubeBase
+          ? (Math.pow(bEa1 + Math.pow((y - tubeBase) * bInvH1, 2.2), 1 / 2.2) - 1) * bTubeScale1
+          : bTubeBelow1
+        const bPocket1 = y >= chamberFloorTop
+          ? (Math.sqrt(bPNorm21 + ((y - chamberFloorTop) * bInvPH1) ** 2) - 1) * bPScale1
+          : bPBelow1
+        cavity = smoothMin(cavity, smoothMin(bTube1, bPocket1, 2.2), 2.4)
+      }
+      for (let bi = 2; bi < branchCount; bi++) {
+        const b = branches![bi]
+        const bds = s - b.startS, bdt = t - b.startT
+        const u = bds * b.dirS + bdt * b.dirT
+        const v = -bds * b.dirT + bdt * b.dirS
+        const uc = u < 0 ? 0 : u > b.length ? b.length : u
+        const acrossB = Math.hypot(u - uc, v)
+        const bTubeH = b.height + floor - tubeBase
+        const bTubeScale = Math.min(b.halfWidth, b.height)
+        const bTube = y >= tubeBase
+          ? (Math.pow(Math.pow(acrossB / b.halfWidth, 2.2) + Math.pow((y - tubeBase) / bTubeH, 2.2), 1 / 2.2) - 1) * bTubeScale
+          : acrossB - b.halfWidth
+        const pr = Math.hypot(u - b.length, v)
+        const pn = pr / b.pocketRadius
+        const bPocket = y >= chamberFloorTop
+          ? (Math.sqrt(pn * pn + ((y - chamberFloorTop) / b.pocketHeight) ** 2) - 1) * Math.min(b.pocketRadius, b.pocketHeight)
+          : pr - b.pocketRadius
+        cavity = smoothMin(cavity, smoothMin(bTube, bPocket, 2.2), 2.4)
+      }
     }
     const under = tubeBase - y
     if (under > cavity) cavity = under

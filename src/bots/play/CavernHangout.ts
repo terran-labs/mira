@@ -8,7 +8,7 @@
  */
 import { nearestImage } from '../../../shared/wrap'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { type CavernPlacement, centreline, chamberCentreS, chamberPillarLocal, toLocal, toWorld } from '../../world/terrain/caves/cavernShape'
+import { type CavernPlacement, centreline, chamberCentreS, chamberPillarLocal, isBurrow, toLocal, toWorld } from '../../world/terrain/caves/cavernShape'
 import { isSeaCavern } from '../../world/terrain/caves/seaCaveLayout'
 import type { BotBrain, BotTerrain, BrainDirective } from '../BotBrain'
 import { createGroundPilot } from '../pilot/ground'
@@ -298,7 +298,8 @@ export class CavernHangout {
     )
     if (free.length < 2) return
 
-    const dryCaverns = caverns.filter(c => !isSeaCavern(c))
+    // A bot flock circles a chamber; a hillside burrow's turnaround room is too small for one (#705 phase 4).
+    const dryCaverns = caverns.filter(c => !isSeaCavern(c) && !isBurrow(c))
     if (dryCaverns.length === 0) return
     const cavern = dryCaverns[Math.floor(this.random() * dryCaverns.length)]
     const size = terrain.wrapSize
