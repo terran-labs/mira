@@ -32,6 +32,7 @@ import {
   arcAvoids,
   findClearSpot,
   isClearOfDrivables,
+  placeClear,
   paletteForLook,
   range,
   rangeInt,
@@ -250,12 +251,19 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
     const baseR = range(next, 1.3, 1.8)
     const spireH = range(next, 18, 26)
     const rings = rangeInt(next, 2, 3)
-    if (blockedRimAngles.some(b => angleDist(a, b) < 0.42)) {
-      a += 0.45
+    // Search along the rim for the nearest bearing clear of the deck openings and every route;
+    // a spire in the way moves along the rim rather than disappearing (#542).
+    let sx = 0, sz = 0, found = false
+    for (let k = 0; k <= 24 && !found; k++) {
+      for (const sgn of k === 0 ? [1] : [1, -1]) {
+        const b = a + sgn * k * 0.08
+        const x = Math.cos(b) * sr, z = Math.sin(b) * sr
+        if (blockedRimAngles.every(r => angleDist(b, r) >= 0.42) && isClearOfDrivables(x, z, baseR + 2.0, primitives, upperY)) {
+          a = b; sx = x; sz = z; found = true; break
+        }
+      }
     }
-    const sx = Math.cos(a) * sr
-    const sz = Math.sin(a) * sr
-    if (blockedRimAngles.some(b => angleDist(a, b) < 0.36) || !isClearOfDrivables(sx, sz, baseR + 2.0, primitives)) continue
+    if (!found) continue
     primitives.push({
       kind: 'spire',
       x: sx,
@@ -456,7 +464,9 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
       sx = Math.cos(a) * sr
       sz = Math.sin(a) * sr
     }
-    if (!isClearOfDrivables(sx, sz, baseR + 3.5, primitives)) continue
+    const spot = placeClear(sx, sz, baseR + 3.5, primitives)
+    if (!spot) continue
+    sx = spot.x; sz = spot.z
     primitives.push({
       kind: 'spire',
       x: sx,
@@ -723,9 +733,9 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
     const baseR = range(next, 1.5, 2.2)
     const spireH = range(next, 24, 36)
     const rings = rangeInt(next, 2, 4)
-    const sx = Math.cos(a) * tr
-    const sz = Math.sin(a) * tr
-    if (!isClearOfDrivables(sx, sz, baseR + 4.5, primitives)) continue
+    const spot = placeClear(Math.cos(a) * tr, Math.sin(a) * tr, baseR + 4.5, primitives)
+    if (!spot) continue
+    const sx = spot.x, sz = spot.z
     primitives.push({
       kind: 'spire',
       x: sx,
@@ -943,8 +953,10 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
     const spireH = range(next, 34, 50)
     const fins = rangeInt(next, 3, 5)
     const rings = rangeInt(next, 3, 5)
-    const [wx, , wz] = toW(sx, 0, sz)
-    if (!isClearOfDrivables(wx, wz, baseR + 4.5, primitives)) continue
+    const [tx, , tz] = toW(sx, 0, sz)
+    const spot = placeClear(tx, tz, baseR + 4.5, primitives)
+    if (!spot) continue
+    const wx = spot.x, wz = spot.z
     primitives.push({
       kind: 'spire',
       x: wx, y: 0, z: wz,

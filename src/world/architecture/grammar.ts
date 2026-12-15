@@ -706,6 +706,8 @@ export function isClearOfDrivables(
   z: number,
   clearance: number,
   primitives: readonly ArchPrimitive[],
+  /** Height of the structure's base: an elevated deck only occupies the ground below it. */
+  baseY = 0,
 ): boolean {
   for (let i = 0; i < primitives.length; i++) {
     const p = primitives[i]
@@ -720,7 +722,7 @@ export function isClearOfDrivables(
     } else if (p.kind === 'skybridge') {
       const minD = p.halfWidth + clearance
       if (pointToSegmentDist2D(x, z, p.from[0], p.from[2], p.to[0], p.to[2]) < minD) return false
-    } else if (p.kind === 'deck' && p.y > 1.5) {
+    } else if (p.kind === 'deck' && p.y > baseY + 1.5) {
       // An elevated deck stands on columns and carries its own routes; nothing is built beneath it.
       const d = Math.hypot(x - p.x, z - p.z)
       if (d < p.radius + clearance && d > (p.innerRadius ?? 0) - clearance) return false
@@ -749,16 +751,28 @@ export function arcAvoids(from: number, to: number, avoid: readonly number[], ma
  * is clear. Used for companion domes, so a route in the way moves them instead of removing them (#542).
  */
 export function findClearSpot(
-  cx: number, cz: number, a0: number, dist: number, clearance: number, primitives: readonly ArchPrimitive[],
+  cx: number, cz: number, a0: number, dist: number, clearance: number, primitives: readonly ArchPrimitive[], baseY = 0,
 ): { x: number; z: number } | null {
   for (const d of [dist, dist + 6, dist + 12]) {
     for (let k = 0; k <= 26; k++) {
       for (const sign of k === 0 ? [1] : [1, -1]) {
         const a = a0 + sign * k * 0.12
         const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d
-        if (isClearOfDrivables(x, z, clearance, primitives)) return { x, z }
+        if (isClearOfDrivables(x, z, clearance, primitives, baseY)) return { x, z }
       }
     }
   }
   return null
+}
+
+/**
+ * Where to put a structure meant for (x, z) about the base centre: there when clear of every
+ * route, otherwise the nearest clear spot on the same bearing, or null when there is none. A
+ * spire or tower in a lane moves rather than disappears (#542).
+ */
+export function placeClear(
+  x: number, z: number, clearance: number, primitives: readonly ArchPrimitive[], baseY = 0,
+): { x: number; z: number } | null {
+  if (isClearOfDrivables(x, z, clearance, primitives, baseY)) return { x, z }
+  return findClearSpot(0, 0, Math.atan2(z, x), Math.hypot(x, z), clearance, primitives, baseY)
 }
