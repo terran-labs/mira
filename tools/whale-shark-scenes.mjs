@@ -258,9 +258,10 @@ try {
         await ticks(120)
         // From under the player, looking out toward the family, so the visitor comes to the camera.
         await film(14, found.fi, found.mi, `(() => { const s = window.mira, V = window.V3, v = s.player.body.translation(), p = s.whaleSharks.poseAt(${found.fi}, ${found.mi}, s.whaleSharks.clock.t); s.camera.setCinematicPose(new V(v.x, v.y - 5, v.z), new V(p.x, p.y, p.z), ${fov}) })()`)
-      } else if (scene === 'manta') {
-        // An adult beside a manta under the same night light (the art guide's gold standard).
-        await page.evaluate(() => window.mira.params.set('sun.timeOfDay', 22.6))
+      } else if (scene === 'manta' || scene === 'mantaday') {
+        // An adult beside a manta under the same light (the art guide's gold standard): night,
+        // or by day for 'mantaday'.
+        await page.evaluate(night => window.mira.params.set('sun.timeOfDay', night ? 22.6 : 13.9), scene === 'manta')
         const spots = await page.evaluate(() => {
           const ws = window.mira.whaleSharks, plan = ws.currentPlan(), out = []
           plan.families.forEach((f, fi) => { for (let k = 0; k < plan.cycle && out.length < 120; k += 40) { const p = ws.poseAt(fi, 0, k - f.phase); if (p.mood === 'migrating') out.push([p.x, p.y, p.z]) } })
