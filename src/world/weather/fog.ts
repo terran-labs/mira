@@ -123,7 +123,8 @@ export const STORM_LIFT = 0.3
 export const fogLighting = { densityScale: 1, scatter: new THREE.Vector3() }
 let lastNightTintR = NaN, lastNightTintG = NaN, lastNightTintB = NaN
 let cachedNightR = 0, cachedNightG = 0, cachedNightB = 0
-export function updateFogLighting(night: number): void {
+/** `nightLevel` (#715) scales the night mist's radiance with the rest of the night's ambient; 1 leaves it. */
+export function updateFogLighting(night: number, nightLevel = 1): void {
   fogLighting.densityScale = fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night
   const rgb = fogLighting.scatter
   if (night <= 0) {
@@ -142,7 +143,7 @@ export function updateFogLighting(night: number): void {
     const invMax = maxRaw / (maxC > 1e-6 ? maxC : 1e-6)
     cachedNightR = r4 * invMax; cachedNightG = g4 * invMax; cachedNightB = b4 * invMax
   }
-  const scale = night * fogNightLight.value
+  const scale = night * fogNightLight.value * Math.max(0, nightLevel)
   rgb.set(cachedNightR * scale, cachedNightG * scale, cachedNightB * scale)
 }
 

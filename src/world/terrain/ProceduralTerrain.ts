@@ -77,6 +77,8 @@ import { Trees } from './trees'
 import { Volcanics } from './volcanics'
 import { groundColour } from '../../vehicles/effects/groundTone'
 import { caveBounce, caveMouthSky } from './caves/caveBounce'
+import { buildAccessGrids } from './caves/skyAccess'
+import { followSkyAccess, setSkyAccessGrids } from './caves/skyAccessNodes'
 import type { FloraWheel, FloraWheels } from './springFlora'
 
 /** A vehicle the seam can move: the game's Vehicle satisfies this. */
@@ -281,6 +283,8 @@ export class ProceduralTerrain implements Terrain {
         // (a few hundred objects) and anything new (a joined vehicle, rebuilt particles) is
         // bent too. The sky is left alone. Nothing is touched while the curve is 0.
         updateCurve(game.camera.position, this.size)
+        // The caverns nearest the camera, for the shaders' sky access (#715).
+        followSkyAccess(game.camera.position.x, game.camera.position.z)
         // After the curve: level of detail also hides chunks that are over the horizon.
         this.meshes.updateLod(game.camera.position)
         this.look.updateRoadCamera(game.camera.position.x, game.camera.position.z)
@@ -373,6 +377,8 @@ export class ProceduralTerrain implements Terrain {
     this.caves = game.add(new SpringCaves(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, true, true), 'Spring caves')
     this.arches = game.add(new NaturalArches(game.scene, game.world, this.sampler, game.camera, this.look), 'Natural arches')
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true), 'Caverns')
+    // Sky access in every cavern (#715): built with the world, under the entry cover.
+    this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera), 'Cascade ferns')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.succulents = game.add(new SucculentGroves(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, () => this.grottos.layout()), 'Succulent groves')
@@ -756,6 +762,16 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** Rebuild heights, mesh and collider in place, then notify listeners. */
+  /** Milliseconds the last sky access build took, and its texture's bytes (#715). */
+  skyAccessMs = 0
+  skyAccessBytes = 0
+  /** Build every cavern's sky access grid and pack it for the shaders (#715). Covered: with the world. */
+  private buildSkyAccess(): void {
+    const start = performance.now()
+    this.skyAccessBytes = setSkyAccessGrids(this.data.settings?.caves ? buildAccessGrids(this.data) : [], this.data.size)
+    this.skyAccessMs = performance.now() - start
+  }
+
   regenerate(): void {
     longFrames.event('terrain.rebuild')
     // Anything staged is superseded: this builds the current parameters completely, now.
@@ -911,6 +927,7 @@ export class ProceduralTerrain implements Terrain {
       this.caves.rebuild()
       this.arches.rebuild()
       this.caverns.rebuild()
+      this.buildSkyAccess()
       this.cascadeFerns.rebuild()
       this.grottos.rebuild()
       this.succulents.rebuild()
@@ -1806,6 +1823,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.caves)
     this.game.remove(this.arches)
     this.game.remove(this.caverns)
+    setSkyAccessGrids([], 0)
     this.game.remove(this.cascadeFerns)
     this.game.remove(this.grottos)
     this.game.remove(this.succulents)

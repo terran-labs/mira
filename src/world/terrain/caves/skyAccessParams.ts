@@ -1,0 +1,74 @@
+/**
+ * Sky access (#715): the registry parameters, the falloff curve and the grid type, with no
+ * imports beyond the registry, so the shaders (skyAccessNodes.ts) and the grid builder
+ * (skyAccess.ts) share them without pulling the terrain generator into the lighting code.
+ */
+import { defineParam } from '../../../../shared/params'
+
+/**
+ * Metres of passage over which the sky's light falls to about a third (1 / e) of what it is at the
+ * opening. Larger keeps caves brighter deeper in.
+ */
+export const caveFalloff = defineParam({
+  id: 'light.caveFalloff', label: 'Cave darkness: metres in for the sky light to fall to a third', group: 'Light', scope: 'client',
+  default: 10, min: 1, max: 60, step: 0.5,
+})
+/** The share of the sky's light left at the very back of the deepest cave. 0 is black but for emissives and headlights. */
+export const caveFloor = defineParam({
+  id: 'light.caveFloor', label: 'Cave darkness: sky light left deepest in', group: 'Light', scope: 'client',
+  default: 0.03, min: 0, max: 1, step: 0.005,
+})
+/**
+ * Whether the daytime cave fill (#602, sunlight bounced in through the mouth) fades with sky access
+ * too: 1 fades it like the rest of the sky's light, so deep caves darken at noon; 0 keeps #602's
+ * fill at full depth, so the floor stays readable by day whatever the depth. Owner's decision.
+ */
+export const caveFillFollowsAccess = defineParam({
+  id: 'light.caveFillFollowsAccess', label: 'Cave darkness: daytime bounce fades with depth too', group: 'Light', scope: 'client',
+  default: 1, min: 0, max: 1, step: 0.05,
+})
+
+/** Sky access at passage distance `d`: exactly 1 at or outside an opening, never rising with `d`. */
+export function skyAccess(d: number, falloff: number, floor: number): number {
+  const f = floor < 0 ? 0 : floor > 1 ? 1 : floor
+  if (!(d > 0)) return 1
+  const L = falloff > 1e-3 ? falloff : 1e-3
+  return f + (1 - f) * Math.exp(-d / L)
+}
+
+/** Grid cell size in metres. Sky access changes over metres, and the texture is filtered. */
+export const ACCESS_CELL = 1
+/** Rock kept round the carved plan, so walls with relief past the plan still read the passage's value. */
+export const ROCK_MARGIN = 6
+/** Passage distance written where no opening can be reached (a sealed pocket): deep dark. */
+export const ACCESS_SEALED = 250
+/** Largest grid side in cells: a cave longer than this is clamped (none is today). */
+export const MAX_SIDE = 512
+/** A point this far below the hill's surface is under it. Hill skin lies on the surface itself. */
+export const ROOF_SKIN = 0.75
+
+/** One cavern's plan grid, in its own (s along, t across) frame. */
+export interface AccessGrid {
+  /** Placement origin (the entry mouth) and unit direction into the hill, canonical tile metres. */
+  x: number
+  z: number
+  dirX: number
+  dirZ: number
+  /** Local coordinates of cell (0, 0)'s centre. */
+  s0: number
+  t0: number
+  /** Cells along s and across t. */
+  ns: number
+  nt: number
+  /** Height every roof value is relative to: the placement's mouth floor. */
+  baseY: number
+  /** Plan centre and radius that holds the whole grid, for picking the caves near the camera. */
+  centreX: number
+  centreZ: number
+  radius: number
+  /** Passage distance in metres, row-major (t rows of s). */
+  d: Float32Array
+  /** The hill's height over each cell, relative to `baseY`. */
+  roof: Float32Array
+}
+

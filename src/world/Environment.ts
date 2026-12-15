@@ -41,6 +41,7 @@ import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephe
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
+import { skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, starlightAmbientFill, starlightKeyColor } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
@@ -728,6 +729,9 @@ export function createEnvironment(
   // Downward/level ground views (view.y <= 0.03, ~85% of fragments) have blend == 0 and skip Hermite + sky.haze.mid mix.
   const fogBaseCol = evalFogBaseCol(view, distCam)
   const fogPlaceScale = fogScaleAt(positionWorld).toVar()
+  /** Night level now (#715): 1 by day, sky.starlightBrightness at full night. */
+  let nightLevelNow = 1
+  const bankNightSide = new THREE.Vector3()
   const haze = heightFog(
     fogBaseCol.mul(fogPlaceScale),
     fogDensityU,
@@ -739,7 +743,13 @@ export function createEnvironment(
       baseColorFn: (dir, dist) => evalFogBaseCol(dir, dist),
       sky: () => hemi.color,
       sunElevation: () => sunDirection.y,
-      nightAmbient: () => fogState.side,
+      // A fog bank's night colour follows the night level (#715): the horizon's share scaled here, the
+      // night mist (fogLighting.scatter) already scaled in updateFogLighting.
+      nightAmbient: () => bankNightSide.set(
+        (fogState.side.x - fogLighting.scatter.x) * nightLevelNow + fogLighting.scatter.x,
+        (fogState.side.y - fogLighting.scatter.y) * nightLevelNow + fogLighting.scatter.y,
+        (fogState.side.z - fogLighting.scatter.z) * nightLevelNow + fogLighting.scatter.z,
+      ),
       place: fogPlaceScale,
       placeFn: (world) => fogScaleAt(world ?? positionWorld),
       fxColor: fogSide,
@@ -1167,7 +1177,12 @@ export function createEnvironment(
     sky.sunE.value = sunE(sun[1])
     sky.sunDirection.value.copy(sunDirection)
     const night = nightAmount(sun[1])
-    updateFogLighting(night)
+    // Night level (#715): sky.starlightBrightness scales the night's ambient on every surface family:
+    // the starlight key and fill (starlightNight.ts), the sky's own night term on the ground, the
+    // night mist and the fog banks' night colour, by the night's share. 1 by day, and with the
+    // legacy moonlight night (sky.starlightNight 0) nothing here changes.
+    nightLevelNow = skyStarlightNight.value > 0 ? 1 + (skyStarlightBrightness.value - 1) * night : 1
+    updateFogLighting(night, nightLevelNow)
     fogState.density = P.fogDensity.value * fogLighting.densityScale
     const moon = moonAmount(sun[1])
     const diffuse = diffuseSkyLevel(sun[1], sp)
@@ -1344,6 +1359,8 @@ export function createEnvironment(
       ? P.skyExposure.value * autoExposure(cachedNightSky, P.skyAutoExposure.value) * (1 + 5 * (1 - airVis) * P.sunStarlight.value)
       : 1
     lightDirection.copy(sunDirection).multiplyScalar(moon > 0 ? -1 : 1)
+    // The starlight key is sky light, darkened inside caves by their sky access; the sun is not (#715).
+    skyAccessLight.keyIsSky = starlightOn && moon > 0 ? 1 : 0
     if (moon <= 0) {
       if (!sunlightValid) {
         sanitizeRGB(sunlightColor(sun, sp, cachedSunlight), 1)
@@ -1545,9 +1562,10 @@ export function createEnvironment(
       // -2.6 deg directional handover and eases smoothly into steady starry night.
       const directY = moon <= 0 ? Math.max(0, sunDirection.y) : NIGHT_SKY_DIR_Y
       directScratch[0] = sunColor.r; directScratch[1] = sunColor.g; directScratch[2] = sunColor.b
-      natHemiScratch[0] = z[0] * amb + m[0] * fill
-      natHemiScratch[1] = z[1] * amb + m[1] * fill
-      natHemiScratch[2] = z[2] * amb + m[2] * fill
+      // The sky's own light at night follows the night level too (#715); by day nightLevelNow is 1.
+      natHemiScratch[0] = (z[0] * amb + m[0] * fill) * nightLevelNow
+      natHemiScratch[1] = (z[1] * amb + m[1] * fill) * nightLevelNow
+      natHemiScratch[2] = (z[2] * amb + m[2] * fill) * nightLevelNow
       const naturalExposed = liveExposure * (luminance(directScratch) * directY + luminance(natHemiScratch))
       starlightAmbientFill(sun[1], airVis, starBrightness, liveExposure, naturalExposed, sunNightSkyFill.value, starAmbScratch)
       hemi.color.setRGB(
@@ -1557,9 +1575,9 @@ export function createEnvironment(
         THREE.LinearSRGBColorSpace,
       )
       skyGround.setRGB(
-        m[0] * amb * 0.5 + starAmbScratch[0] * 0.30,
-        m[1] * amb * 0.5 + starAmbScratch[1] * 0.30,
-        m[2] * amb * 0.5 + starAmbScratch[2] * 0.30,
+        m[0] * amb * 0.5 * nightLevelNow + starAmbScratch[0] * 0.30,
+        m[1] * amb * 0.5 * nightLevelNow + starAmbScratch[1] * 0.30,
+        m[2] * amb * 0.5 * nightLevelNow + starAmbScratch[2] * 0.30,
         THREE.LinearSRGBColorSpace,
       )
     } else {
