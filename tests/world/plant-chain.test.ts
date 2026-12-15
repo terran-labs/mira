@@ -126,3 +126,46 @@ describe('every vehicle against the owner\'s staghorn on its springs', () => {
     })
   }
 })
+
+describe('the game\'s soft reef is on the springs', () => {
+  // Bug this catches: the reef building its soft forms without a body again, drawn bent by the wake
+  // and pressed under a keel (the owner's sheet of paper), or a form that tilts and never comes back.
+  it('gives a drawn soft form a body when a hull drives into it, tilts its instance, and stands it back up', async () => {
+    const { applyPlanet } = await import('../../src/world/planets')
+    const { BenthicReef } = await import('../../src/world/terrain/BenthicReef')
+    const { HeightSampler } = await import('../../src/world/terrain/sampler')
+    const { currentTerrainSettings } = await import('../../src/world/terrain/settings')
+    const { sharedTerrain } = await import('./sharedTerrain')
+    const { createWorld, RAPIER } = await import('../../src/core/physics')
+    applyPlanet('archipelago', 17)
+    const world = createWorld(9.81)
+    const reef = new BenthicReef(new THREE.Scene(), world, new HeightSampler(sharedTerrain(17, currentTerrainSettings())))
+    try {
+      type Soft = { x: number; y: number; z: number; height: number; slot: number; mesh: THREE.InstancedMesh; solid: boolean }
+      const soft = (reef as unknown as { soft: Soft[][] }).soft.flat().filter(f => f.slot < f.mesh.count)
+      expect(soft.length, 'a drawn soft reef form').toBeGreaterThan(0)
+      const f = soft[0]
+      const rest = f.mesh.instanceMatrix.array.slice(f.slot * 16, f.slot * 16 + 16)
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(f.x + 6, f.y + 1.2, f.z).setGravityScale(0))
+      world.createCollider(RAPIER.ColliderDesc.cuboid(2.2, 0.9, 1.1), body)
+      let kinematic = 0, tilted = false
+      for (let i = 0; i < 90; i++) {
+        body.setLinvel({ x: -6, y: 0, z: 0 }, true)
+        reef.stepSprings(body, FIXED_DT)
+        world.step()
+        const now = f.mesh.instanceMatrix.array.slice(f.slot * 16, f.slot * 16 + 16)
+        if (now.some((v, k) => Math.abs(v - rest[k]) > 1e-4)) tilted = true
+        for (const v of now) expect(Number.isFinite(v)).toBe(true)
+      }
+      world.forEachRigidBody(b => { if (b.isKinematic()) kinematic++ })
+      expect(kinematic, 'the form has a body').toBeGreaterThan(0)
+      expect(tilted, 'the form was bent by the push').toBe(true)
+      // Gone: it settles back upright on its own spring.
+      body.setTranslation({ x: f.x + 20, y: f.y + 1.2, z: f.z }, true)
+      body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      for (let i = 0; i < Math.round(8 / FIXED_DT); i++) { reef.stepSprings(body, FIXED_DT); world.step() }
+      const after = f.mesh.instanceMatrix.array.slice(f.slot * 16, f.slot * 16 + 16)
+      after.forEach((v, k) => expect(v).toBeCloseTo(rest[k], 2))
+    } finally { reef.dispose(); world.free(); applyPlanet('volcanic', 1) }
+  })
+})
