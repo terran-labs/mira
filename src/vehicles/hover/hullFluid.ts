@@ -4,7 +4,7 @@
  * Every hull cell and every lifting surface gets a force normal to the hull's deck from the flow
  * that reaches it (the craft's own velocity plus spin times arm, less the water's own motion):
  *
- *   N = q * (CLa*S * sin(a + d) * cos(a + d) + Cdc*A * sin(a) * |sin(a)|),  q = rho * |v|^2 / 2
+ *   N = q * (CLa*S * sin(a + d) * |cos(a + d)| + Cdc*A * sin(a) * |sin(a)|),  q = rho * |v|^2 / 2
  *
  * a linear lifting term (slender-wing theory for the hull, finite-wing slopes for the planes) and
  * a crossflow drag term. `a` is the local angle of attack and `d` a control plane's deflection.
@@ -150,7 +150,8 @@ export function normalForce(rho: number, axial: number, normal: number, cla: num
   const alpha = Math.atan2(-normal, axial)
   const a = alpha + deflection
   const sinA = Math.sin(alpha)
-  out.n = q * (cla * Math.sin(a) * Math.cos(a) + cdc * sinA * Math.abs(sinA))
+  // |cos|: a plate's normal force opposes the flow across it whichever end the flow comes from.
+  out.n = q * (cla * Math.sin(a) * Math.abs(Math.cos(a)) + cdc * sinA * Math.abs(sinA))
   out.k = .5 * rho * (cla * Math.abs(axial) + 2 * cdc * Math.abs(normal))
   return out
 }
@@ -166,14 +167,25 @@ export function implicitDampingScale(k: number, invMass: number, dt: number): nu
 }
 
 /**
+ * Angle between the hull's axis and the flow, radians, measured from whichever end the flow
+ * comes from: about zero when moving nose first or tail first along the hull. Positive when the
+ * nose sits above the path going forward.
+ */
+export function attackAngle(axial: number, normal: number): number {
+  return axial >= 0 ? Math.atan2(-normal, axial) : Math.atan2(normal, -axial)
+}
+
+/**
  * The flight computer's plane command, radians, stern positive: gearing times the angle of
- * attack plus a lead on its rate, clipped to the deflection limit and slewed at the rate limit.
- * Below walking pace along the nose the flow tells it nothing, so it centres the planes.
+ * attack (`attackAngle`) plus a lead on its rate, clipped to the deflection limit and slewed at
+ * the rate limit. Going backward the planes lead, so the command turns the other way. Below
+ * walking pace along the hull the flow tells it nothing, so it centres the planes.
  */
 export function planeCommand(current: number, alpha: number, alphaRate: number, axialSpeed: number,
   gearing: number, lead: number, limit: number, rate: number, dt: number): number {
-  const trust = axialSpeed <= .5 ? 0 : axialSpeed >= 2.5 ? 1 : (axialSpeed - .5) / 2
-  const raw = gearing * (alpha + lead * alphaRate) * trust
+  const speed = Math.abs(axialSpeed)
+  const trust = speed <= .5 ? 0 : speed >= 2.5 ? 1 : (speed - .5) / 2
+  const raw = (axialSpeed < 0 ? -gearing : gearing) * (alpha + lead * alphaRate) * trust
   const target = raw > limit ? limit : raw < -limit ? -limit : raw
   const step = rate * dt
   const delta = target - current

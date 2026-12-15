@@ -9,7 +9,7 @@ import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverB
 import { defineParam } from '../../shared/params'
 import { hoverLowGravityDrive, autoDepth as hoverSubAutoDepth, autoHold as hoverSubAutoHold, autoReset as hoverSubAutoReset,
   planeGearing as hoverSubPlaneGearing, planeLimit as hoverSubPlaneLimit, planeRate as hoverSubPlaneRate } from '../../shared/hoverSubParams'
-import { planeCommand } from './hover/hullFluid'
+import { attackAngle, planeCommand } from './hover/hullFluid'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle, type LiquidTransitionFx } from './Vehicle'
 import { GameHover } from './hover/GameHover'
@@ -1288,7 +1288,7 @@ export class Hovercraft extends Vehicle {
     const fwd = this.planeViewFwd.set(0, 0, -1).applyQuaternion(q)
     const upAxis = this.planeViewUp.set(0, 1, 0).applyQuaternion(q)
     const along = vel.dot(fwd)
-    const alpha = Math.atan2(-vel.dot(upAxis), along)
+    const alpha = along >= 0 ? attackAngle(along, vel.dot(upAxis)) : Math.asin(THREE.MathUtils.clamp(fwd.y, -1, 1))
     this.planeViewDeflection = planeCommand(this.planeViewDeflection, alpha, 0, along, hoverSubPlaneGearing.value, 0,
       hoverSubPlaneLimit.value * THREE.MathUtils.DEG2RAD, hoverSubPlaneRate.value * THREE.MathUtils.DEG2RAD, dt)
     return this.planeViewDeflection

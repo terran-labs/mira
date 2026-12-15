@@ -3,7 +3,7 @@ import * as hover from '../../../shared/hoverSubParams'
 import * as jet from '../../../shared/jetSubParams'
 import type { RAPIER } from '../../core/physics'
 import type { InputState } from '../../core/Input'
-import { HULL_CELLS, HULL_VOLUME, LIFT_SURFACES, implicitDampingScale, normalForce, planeCommand, swellFlow, type NormalForce } from './hullFluid'
+import { HULL_CELLS, HULL_VOLUME, LIFT_SURFACES, attackAngle, implicitDampingScale, normalForce, planeCommand, swellFlow, type NormalForce } from './hullFluid'
 import { waterWaveLength } from '../../world/water/params'
 import type { Terrain } from '../../world/Terrain'
 
@@ -270,8 +270,14 @@ export class HoverSubPhysics {
     {
       flow.copy(velocity)
       const along = flow.dot(forward), normal = flow.dot(up)
-      const alpha = Math.atan2(-normal, along)
-      if (step > 0 && Number.isFinite(this.alphaPrev) && along > .5) {
+      // Nose first, the planes turn the hull into its path. Tail first the craft is a dart
+      // flying backward (unstable), and the owner wants it level whenever it is not moving
+      // forward (#716, #676), so going backward the planes hold the hull level instead.
+      // Under water, E or Q asks the planes for an angle of attack: the path bends and the nose
+      // follows it. The ask fades as the hull leaves the water (#716).
+      const pull = along >= 0 ? trim * hover.planePull.value * DEG2RAD * wet : 0
+      const alpha = (along >= 0 ? attackAngle(along, normal) : Math.asin(MathUtils.clamp(forward.y, -1, 1))) - pull
+      if (step > 0 && Number.isFinite(this.alphaPrev) && Math.abs(along) > .5) {
         const raw = MathUtils.clamp((alpha - this.alphaPrev) / step, -20, 20)
         this.alphaRate += (raw - this.alphaRate) * (1 - Math.exp(-step / .08))
       } else {

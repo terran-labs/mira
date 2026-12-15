@@ -232,7 +232,9 @@ describe('Hovercraft submarine level plane, E/Q elevation/pitch, and physical up
           h.step(h.v)
           maxAbsPitch = Math.max(maxAbsPitch, Math.abs(pitchUpDeg(h.v)))
         }
-        expect(h.v.body.translation().y - startY).toBeGreaterThan(2)
+        // Going backward the planes hold the hull level, so the foils resist the climb: it rises,
+        // more slowly than from rest (#716).
+        expect(h.v.body.translation().y - startY).toBeGreaterThan(1)
         expect(maxAbsPitch).toBeLessThan(8)
         expect(finite(h.v)).toBe(true)
       } finally { h.dispose() }

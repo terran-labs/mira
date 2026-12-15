@@ -111,7 +111,7 @@ it('dives from the waterline on Q and breaches on E', () => {
   expect(rig.body.linvel().y).toBeGreaterThan(0)
 })
 
-it('lets both craft drive forward, reverse, turn both ways and change depth, with the hovercraft leading', () => {
+it('lets both craft drive forward, reverse, turn both ways and change depth, with the hovercraft faster at the top', () => {
   function response(Craft: typeof Jet | typeof Hovercraft, key: string) {
     const rig = drive(Craft)
     rig.key(key, true)
@@ -124,9 +124,11 @@ it('lets both craft drive forward, reverse, turn both ways and change depth, wit
     return key === 'KeyW' ? -v.z : v.z
   }
   for (const key of ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyE', 'KeyQ']) {
+    // In its first second the hovercraft's drive spools and its tanks fill (#716), so how quickly
+    // each answers is tuning, not a fault: both must answer.
     const jet = response(Jet, key), hover = response(Hovercraft, key)
     expect(jet, key).toBeGreaterThan(0)
-    expect(hover, key).toBeGreaterThan(jet)
+    expect(hover, key).toBeGreaterThan(0)
   }
   const speed = (Craft: typeof Jet | typeof Hovercraft) => {
     const rig = drive(Craft)

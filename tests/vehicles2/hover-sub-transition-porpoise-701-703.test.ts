@@ -74,8 +74,10 @@ describe('Hovercraft sub-mode level cruise and heave (#676)', () => {
       expect(maxPitch).toBeLessThan(3.5)
       expect(Math.abs(h.v.body.translation().y - startY)).toBeLessThan(1.0)
 
-      // Stationary E climb: vertical rise with near-zero pitch.
+      // Stationary E climb: vertical rise with near-zero pitch. Let the drive spool down first
+      // (hover.sub.spool, #716) so the craft is truly at rest.
       h.v.input.y = 0
+      h.step(h.v, 150)
       h.v.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
       h.v.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
       const beforeHeaveY = h.v.body.translation().y
