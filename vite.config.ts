@@ -2,6 +2,7 @@ import './tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.
 import { createHash } from 'node:crypto'
 import { execFileSync, execSync, spawn, type ChildProcess } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { cpus } from 'node:os'
 import { type Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { manualReload } from './tools/manual-reload.mjs'
@@ -101,6 +102,11 @@ function glassNotices(): Plugin {
   }
 }
 
+const envWorkers = Number(process.env.VITEST_MAX_WORKERS)
+const defaultWorkers = Number.isFinite(envWorkers) && envWorkers > 0
+  ? Math.floor(envWorkers)
+  : Math.min(6, Math.max(2, Math.floor(cpus().length / 2)))
+
 export default defineConfig({
   // Dependency pre-bundles. node_modules is one symlink every worktree shares, so its default
   // .vite cache is shared too, and another lane's dev server re-optimizing it stalls or 404s a
@@ -142,6 +148,13 @@ export default defineConfig({
   test: {
     // .claude/: agent worktrees nested in the checkout carry their own copies of every test.
     exclude: ['**/node_modules/**', '**/dist/**', 'tools/**', '.claude/**', '.github/**'],
+    // Keep default concurrency on the M2's performance cores (6 workers on 12-core M2) rather than
+    // oversubscribing E-cores; tools/heavy.sh still caps ordinary builder slots at 2 (#706).
+    maxWorkers: defaultWorkers,
+    // Keep full per-file isolation (zero cross-file singleton/material-cache flakes) while
+    // persisting Vite's transform cache and source-hashed read-only terrain fixtures across runs (#706).
+    fsModuleCache: true,
+    globalSetup: ['./tests/global-setup-terrain-cache.ts'],
     // A timeout is there to stop a hung test, not to time one: vitest's 5 s default failed
     // world generation tests at a machine load of 45 with nothing wrong (AGENTS.md, testing:
     // a timing limit that fails on load must not block a release). A test that needs a real
