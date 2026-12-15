@@ -30,6 +30,7 @@ import type { Game, System } from '../core/Game'
 import { type InputState, emptyInput } from '../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
+import type { AirGyroState } from './chassis/BrushDrivetrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
 import { detailDistances, shadowFar, type VehicleDetail } from './skins/mergeStatic'
 import type { VehicleKind } from './index'
@@ -263,6 +264,12 @@ export abstract class Vehicle implements System {
   config = 0
   /** Wheels (or tracks) touching the ground this step. For audio and effects. */
   wheelsGrounded = 0
+  /**
+   * The shared wheel gyro state (BrushDrivetrain) for a vehicle whose wheels turn it in the air
+   * by throttle, with its arming latch (#712); null for a vehicle without one. Bots read it to
+   * release and press again the way a driver must, and tests read its pitch output.
+   */
+  get airAttitude(): AirGyroState | null { return null }
   /** True while wings (or a flight mode) are deployed. For audio and effects. */
   wingsOpen = false
   /** Current visible wing tip in vehicle-local coordinates; writes into caller-owned storage.
