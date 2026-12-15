@@ -28,7 +28,7 @@ export const whaleSharkCycle = defineParam<number>({
 export const whaleSharkCruise = defineParam<number>({
   ...W, id: 'water.whaleSharkCruise', label: 'Whale shark cruise speed (m/s)', default: 5, min: 1, max: 12, step: 0.5,
 })
-/** Shortest water a planned route may cross, metres. Keeps families, and anyone they tow, off beaches and out of shallows. */
+/** Shallowest water a planned route may cross, metres: giants keep to open water. Not a limit on where a tow may leave a player (owner, 15 December 2026: stranding is its own adventure). */
 export const whaleSharkMinDepth = defineParam<number>({
   ...W, id: 'water.whaleSharkMinDepth', label: 'Whale shark route minimum depth (m)', default: 14, min: 8, max: 40, step: 1,
 })
