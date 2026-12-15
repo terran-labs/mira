@@ -348,6 +348,16 @@ try {
       await page.evaluate(level => { const { game } = window.mira; game.quality.setAuto(false); game.quality.setLevel(level) }, take.level)
       await page.waitForFunction(level => window.mira.game.quality.governor.level === level, take.level, { timeout: 120000 })
       await veil(page)
+      // Every setting any take changes goes back to this level's own value first: one take's
+      // settings must not ride into the next (they did, before this).
+      const varied = [...new Set(takes.flatMap(t => Object.keys(t.params ?? {})))]
+      await page.evaluate(async ({ varied, level }) => {
+        const { params } = window.mira
+        const { presetFor } = await import('/src/core/quality.ts')
+        const preset = presetFor(level)
+        for (const id of varied) { const p = params.get(id); if (p) params.set(id, id in preset ? preset[id] : p.def.default) }
+      }, { varied, level: take.level })
+      await ticks(page, 10); await veil(page)
       const settings = { ...OWNER_PARAMS, ...(take.params ?? {}) }
       await page.evaluate(settings => {
         const { params } = window.mira
@@ -374,10 +384,11 @@ try {
         const stats = await page.evaluate(() => window.trackStats())
         start = { tilt: Math.asin(0.304) - stats.elev, stats }
       } else start = await page.evaluate(pose => window.poseStart(pose), take.pose)
+      await page.evaluate(varied => { window.__varied = varied }, [...new Set(takes.flatMap(t => Object.keys(t.params ?? {})))])
       const info = await page.evaluate(() => {
         const { params } = window.mira
         const v = id => params.get(id)?.value ?? null
-        return { level: window.mira.game.quality.governor.level, scale: v('post.cloudScale'), steps: v('post.cloudSteps'), look: v('post.cloudLook'), temporal: v('post.cloudTemporal'), blend: v('post.cloudTemporalBlend'), taau: v('post.taauScale'), clouds: v('post.clouds'), density: v('weather.cloudDensity') }
+        return { varied: Object.fromEntries(window.__varied.map(id => [id, v(id)])), level: window.mira.game.quality.governor.level, scale: v('post.cloudScale'), steps: v('post.cloudSteps'), look: v('post.cloudLook'), temporal: v('post.cloudTemporal'), blend: v('post.cloudTemporalBlend'), taau: v('post.taauScale'), clouds: v('post.clouds'), density: v('weather.cloudDensity') }
       })
       const row = { name, take, backend: actual, size, start, info, runs: {}, errors: [] }
       for (const kind of take.pose === 'drive' ? ['drive'] : ['still', 'move']) {
