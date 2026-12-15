@@ -273,9 +273,15 @@ export class HoverSubPhysics {
       // Nose first, the planes turn the hull into its path. Tail first the craft is a dart
       // flying backward (unstable), and the owner wants it level whenever it is not moving
       // forward (#716, #676), so going backward the planes hold the hull level instead.
-      // Under water, E or Q asks the planes for an angle of attack: the path bends and the nose
-      // follows it. The ask fades as the hull leaves the water (#716).
-      const pull = along >= 0 ? trim * hover.planePull.value * DEG2RAD * wet : 0
+      // Under water, E or Q asks for a climb or dive angle: the planes pull up to planePull of
+      // attack to bend the path toward it, easing off as it arrives, and the nose follows the
+      // path. The ask fades as the hull leaves the water (#716).
+      let pull = 0
+      if (along >= 0 && trim !== 0 && wet > 0) {
+        const path = Math.atan2(flow.y, Math.hypot(flow.x, flow.z))
+        const maxPull = hover.planePull.value * DEG2RAD
+        pull = MathUtils.clamp(trim * hover.climbAngle.value * DEG2RAD - path, -maxPull, maxPull) * wet
+      }
       const alpha = (along >= 0 ? attackAngle(along, normal) : Math.asin(MathUtils.clamp(forward.y, -1, 1))) - pull
       if (step > 0 && Number.isFinite(this.alphaPrev) && Math.abs(along) > .5) {
         const raw = MathUtils.clamp((alpha - this.alphaPrev) / step, -20, 20)

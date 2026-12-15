@@ -47,10 +47,12 @@ export const hullLift = subParam('hullLift', 'Hull lift (x flat plate)', 0, 0, 1
 /** Plane deflection per radian of angle of attack. 0 leaves the hull to its own (unstable) aerodynamics. */
 export const planeGearing = subParam('planeGearing', 'Plane gearing (per rad of attack)', 3, 0, 8, .1)
 /**
- * Angle of attack the planes pull for with E or Q under water, degrees. Moving, they bend the
- * path up or down and the nose follows it; at rest there is no flow, so nothing pitches. Out of
- * the water the flight computer only lines the nose up with the path.
+ * Climb or dive the flight computer flies for with E or Q under water, degrees of path. Moving,
+ * the planes bend the path toward it and the nose follows; at rest there is no flow, so nothing
+ * pitches. Out of the water it only lines the nose up with the path.
  */
+export const climbAngle = subParam('climbAngle', 'Sub climb and dive angle with E/Q (deg)', 25, 0, 60, 1)
+/** The most angle of attack the planes pull to bend the path toward that climb, degrees. */
 export const planePull = subParam('planePull', 'Plane pull with E/Q (deg of attack)', 3, 0, 12, .25)
 /** Lead on the angle of attack's rate, seconds: damps the nose's swing about the path. */
 export const planeLead = subParam('planeLead', 'Plane lead (s)', .35, 0, 1.5, .05)
