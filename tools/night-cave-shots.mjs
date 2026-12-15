@@ -207,6 +207,22 @@ try {
         if (job === 'dark' || job === 'driver') {
           const pad = await page.evaluate(() => { const s = window.mira, p = s.terrain.data.layout.spawns[0]; return [p.x, s.terrain.heightAt(p.x, p.z), p.z] })
           buggy = pad; camera = [pad[0] + 7.2, pad[1] + 4.9, pad[2] - 8]
+          if (job === 'driver') {
+            // The driver's view needs the headlight pool on ground the camera can see: drive the flattest of
+            // eight headings over the next 40 m, with the chase camera placed behind along it.
+            const flat = await page.evaluate((pad) => {
+              const t = window.mira.terrain
+              let best = null
+              for (let k = 0; k < 8; k++) {
+                const a = (k / 8) * Math.PI * 2, dx = Math.sin(a), dz = Math.cos(a)
+                let rough = 0
+                for (let m = 5; m <= 40; m += 5) rough += Math.abs(t.heightAt(pad[0] + dx * m, pad[2] + dz * m) - pad[1])
+                if (!best || rough < best.rough) best = { rough, dx, dz }
+              }
+              return best
+            }, pad)
+            camera = [pad[0] - flat.dx * 10, pad[1] + 4.5, pad[2] - flat.dz * 10]
+          }
         } else {
           row.ground = await page.evaluate((b) => +window.mira.terrain.heightAt(b[0], b[2]).toFixed(2), buggy)
         }
@@ -222,7 +238,8 @@ try {
           if (have(still) && have(moving)) continue
           await yieldToRelease()
           await look(page, job === 'driver' ? { hour: OWNER.hour, ...SHIPPED, level } : { hour: OWNER.hour, level, curve: level === 1 ? null : 10 })
-          await pose(page, errors, camera, [buggy[0], buggy[1] + 1, buggy[2]], buggy, headingToward(buggy, camera))
+          const heading = job === 'driver' ? headingToward(camera, buggy) : headingToward(buggy, camera)
+          await pose(page, errors, camera, [buggy[0], buggy[1] + 1, buggy[2]], buggy, heading)
           if (!have(still)) { await page.screenshot({ path: still }); row.shots.push(still) }
           if (!have(moving)) { row.traces.push({ level, ...(await drive(page, moving)) }); row.shots.push(moving) }
         }
