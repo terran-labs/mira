@@ -11,7 +11,8 @@ import { defineParam } from '../../../../shared/params'
  */
 export const caveFalloff = defineParam({
   id: 'light.caveFalloff', label: 'Cave darkness: metres in for the sky light to fall to a third', group: 'Light', scope: 'client',
-  default: 10, min: 1, max: 60, step: 0.5,
+  // The owner, 15 December 2026, choosing "Medium: dark by about 12 m in" (#715).
+  default: 12, min: 1, max: 60, step: 0.5,
 })
 /** The share of the sky's light left at the very back of the deepest cave. 0 is black but for emissives and headlights. */
 export const caveFloor = defineParam({
@@ -27,6 +28,35 @@ export const caveFillFollowsAccess = defineParam({
   id: 'light.caveFillFollowsAccess', label: 'Cave darkness: daytime bounce fades with depth too', group: 'Light', scope: 'client',
   default: 1, min: 0, max: 1, step: 0.05,
 })
+
+/**
+ * The least light a cave's rock ever shows (#715). The owner, 15 December 2026: "you also need to
+ * ensure that the walls never go 100% black under any circumstances." A faint cool light on cave
+ * rock that scales with neither the night level nor sky access, and not with the rock's own colour
+ * either, so black obsidian and basalt keep it too: its displayed brightness is this value through
+ * the tone map whatever the exposure, so the shape of a passage always reads, on a phone too. It is
+ * strongest where the rock faces the eye, so it shows form rather than a flat glow. 0 turns it off.
+ */
+export const caveMinimum = defineParam({
+  id: 'light.caveMinimum', label: 'Cave walls never go black: least light on cave rock', group: 'Light', scope: 'client',
+  default: 0.012, min: 0, max: 0.08, step: 0.001,
+})
+/** Cool tint of the minimum (unit luminance): moonlit rather than warm, so it never reads as a lamp. */
+export const CAVE_MIN_TINT: readonly [number, number, number] = [0.86, 0.98, 1.16]
+/** Share of the minimum on rock seen edge-on; rock facing the eye gets all of it. */
+export const CAVE_MIN_EDGE = 0.55
+
+/**
+ * The minimum's displayed radiance before the tone map (what the screen gets is this through the tone
+ * map), as the shader computes it: `minimum * (CAVE_MIN_EDGE + (1 - CAVE_MIN_EDGE) * facing)`, where
+ * facing is the cosine between the rock's normal and the view, 0 to 1. The shader adds it as emission
+ * divided by the live exposure, so exposure cancels and this is what is shown. Independent of the
+ * night level, of sky access and of the rock's albedo by construction.
+ */
+export function caveMinimumShown(minimum: number, facing: number): number {
+  const f = facing < 0 ? 0 : facing > 1 ? 1 : facing
+  return Math.max(0, minimum) * (CAVE_MIN_EDGE + (1 - CAVE_MIN_EDGE) * f)
+}
 
 /** Sky access at passage distance `d`: exactly 1 at or outside an opening, never rising with `d`. */
 export function skyAccess(d: number, falloff: number, floor: number): number {

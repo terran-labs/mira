@@ -997,7 +997,8 @@ export const skyStarlightNight = defineParam<number>({
  */
 export const skyStarlightBrightness = defineParam<number>({
   id: 'sky.starlightBrightness', label: 'Night level (starlight night brightness)', group: 'Sky', scope: 'client',
-  default: 1, min: 0.05, max: 3, step: 0.01,
+  // The owner, 15 December 2026, on the night level card (#715): "0.25, moody".
+  default: 0.25, min: 0.05, max: 3, step: 0.01,
 })
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({

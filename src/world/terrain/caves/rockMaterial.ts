@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraPosition, diffuseColor, float, Fn, If, max, mix, normalGeometry, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, diffuseColor, float, Fn, If, max, mix, normalGeometry, normalView, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -20,7 +20,7 @@ import { stoneLook } from '../BenthicReef'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
-import { caveFillFollowsAccess } from './skyAccessParams'
+import { CAVE_MIN_EDGE, CAVE_MIN_TINT, caveFillFollowsAccess, caveMinimum } from './skyAccessParams'
 import { caveSkyAccess } from './skyAccessNodes'
 
 export interface CaveRock {
@@ -81,6 +81,13 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // How much the light bounced in through the mouth fades with the cave's sky access (#715).
   const fillFollows = uniform(caveFillFollowsAccess.value).setGroup(renderGroup)
   fillFollows.onRenderUpdate(() => Math.min(1, Math.max(0, caveFillFollowsAccess.value)))
+  // The least light cave rock shows (#715, light.caveMinimum), divided by the live exposure so the
+  // tone map gets the same value at noon and at midnight, whatever the night level.
+  const minShown = uniform(0).setGroup(renderGroup)
+  minShown.onRenderUpdate((frame: { renderer?: { toneMappingExposure?: number } }) => {
+    const exposure = Math.max(frame.renderer?.toneMappingExposure ?? 1, 0.02)
+    return Math.max(0, caveMinimum.value) / exposure
+  })
   const stoneU = uniform(new THREE.Vector4(
     isArch ? 0.6 : 0.45,
     isArch ? 1.3 : 1.25,
@@ -190,6 +197,14 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // Light that came in through the mouth fades with depth like the rest of the sky's (#715), by
     // light.caveFillFollowsAccess: 0 keeps #602's fill at full depth.
     const reach = mix(float(1), caveSkyAccess(p), fillFollows).toVar()
+    // Walls never go fully black (#715, the owner 15 December 2026): a faint cool light on interior
+    // rock (never the hill's skin or an arch), scaled by neither the night level, sky access nor the
+    // rock's colour, strongest where the rock faces the eye so the passage keeps its shape.
+    If(archOn.not().and(inside.greaterThan(0.001)).and(minShown.greaterThan(0)), () => {
+      const facing = normalView.dot(positionViewDirection).clamp(0, 1)
+      const form = facing.mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)
+      out.addAssign(vec3(...CAVE_MIN_TINT).mul(minShown.mul(form).mul(inside)))
+    })
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce

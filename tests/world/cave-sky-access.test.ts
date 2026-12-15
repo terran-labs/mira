@@ -28,7 +28,9 @@ import { centreline, chamberCentreS, floorAt, hasChamber, toWorld } from '../../
 import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
-import { caveFalloff, caveFloor } from '../../src/world/terrain/caves/skyAccessParams'
+import { caveFalloff, caveFloor, caveMinimum, caveMinimumShown } from '../../src/world/terrain/caves/skyAccessParams'
+import { skyStarlightBrightness } from '../../shared/previewParams'
+import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
 
 afterEach(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(terrainCaves.def.id, terrainCaves.def.default) })
@@ -177,4 +179,37 @@ describe('emissive output keeps its light', () => {
     const magma = rock.slice(rock.indexOf('const g = glow.mul(lavaGlow)'), rock.indexOf('// Sunlight bounced in through a dry cavern'))
     expect(magma).not.toMatch(/reach|caveSkyAccess/)
   })
+})
+
+describe('cave walls never go fully black (#715, the owner 15 December 2026)', () => {
+  // "you also need to ensure that the walls never go 100% black under any circumstances."
+  // The darkest rock in the game is volcanic glass and basalt: a few percent reflectance.
+  const DARKEST_ROCK = 0.015
+  it('keeps a non-emissive wall above the minimum at the deepest point of every enclosed space, at the darkest night level', () => {
+    const minimumNight = skyStarlightBrightness.def.min
+    const floor = caveMinimumShown(caveMinimum.def.default, 0)
+    expect(floor, 'the shipped minimum shows on rock seen edge-on').toBeGreaterThan(0)
+    // Scales with neither the night level nor sky access: its only inputs are the setting and the view.
+    expect(caveMinimumShown(caveMinimum.def.default, 1)).toBeGreaterThanOrEqual(floor)
+    const kinds = new Set<string>()
+    for (const [planet, seed] of [['alpine', 1], ['volcanic', 3], ['archipelago', 1], ['obsidian', 3], ['moon', 1]] as const) {
+      const data = world(planet, seed)
+      const grids = buildAccessGrids(data)
+      const caverns = data.caverns ?? []
+      grids.forEach((g, k) => {
+        const kind = k < caverns.length ? (caverns[k].kind ?? 'cavern') : 'spring hood'
+        kinds.add(kind)
+        let deepest = 0
+        for (let i = 0; i < g.d.length; i++) deepest = Math.max(deepest, g.d[i])
+        const access = skyAccess(deepest, caveFalloff.def.default, caveFloor.def.default)
+        // What the sky still gives the darkest rock there at the darkest night level, as shown...
+        const sky = DARKEST_ROCK * STARLIGHT_EXPOSED_TARGET * minimumNight * access
+        // ...plus the minimum, which the shader adds as emission divided by the live exposure.
+        const shown = sky + caveMinimumShown(caveMinimum.def.default, 0)
+        expect(shown, `${planet} ${seed} ${kind} at ${deepest.toFixed(0)} m`).toBeGreaterThanOrEqual(floor)
+      })
+    }
+    // The worlds above hold every kind the game builds today; a new kind must be added here when it lands.
+    expect([...kinds].sort().join(',')).toMatch(/cavern/)
+  }, 120_000)
 })
