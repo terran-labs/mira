@@ -27,12 +27,10 @@ import { horizonState, markStaticCurveTree } from '../../curve'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import { type CavernPlacement, isVolcanoChamber } from './cavernShape'
-import { isSeaCavern, isSubmergedCavern } from './seaCaveLayout'
+import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, buildCavernVolume } from './cavernVolume'
-import {
-  buildCavernCrystalData, createCavernCrystalMaterial, createCavernCrystalMesh,
-  createCrystalClusterGeometry,
-} from './cavernCrystals'
+import { createCavernCrystalMaterial } from './cavernCrystals'
+import { CaveFindsObject, createCaveFindMaterial, planCaveFinds } from './caveFinds'
 import { createGrottoEasterEggMesh, grottoEasterEggPlacement } from './grottoEasterEggs'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
@@ -71,8 +69,8 @@ interface CavernEntry {
   near: CavernLevel | null
   /** Far (2 m) level, always built at `rebuild()` so covered warmup warms both materials. */
   far: CavernLevel
-  /** Lazily built instanced crystal clusters inside the cavern/cathedral, strictly LOD-culled outside (#662). */
-  crystals: THREE.InstancedMesh | null
+  /** Lazily built mineral finds (#724: a few clusters, geodes and quartz slabs), hidden outside the cavern. */
+  crystals: CaveFindsObject | null
   unregisterCrystalsSkip: (() => void) | null
   /** Lazily built procedural back-chamber sanctum Easter egg for coastal tide-grottos and sea caves (#705). */
   easterEgg: THREE.InstancedMesh | null
@@ -161,8 +159,10 @@ export class Caverns implements System {
   private readonly entries: CavernEntry[] = []
   private pendingFar: CavernPlacement[] = []
   private warmRevision = 0
-  private crystalGeo: THREE.BufferGeometry | null = null
+  /** The Easter egg sanctums' crystal material (#705). */
   private crystalMat: THREE.MeshStandardNodeMaterial | null = null
+  /** The cave finds' material (#724). */
+  private findMat: THREE.MeshStandardNodeMaterial | null = null
   private drawDistance = 1600
   private hasVolcanoChamber = false
   private nearTouchSeq = 0
@@ -239,9 +239,9 @@ export class Caverns implements System {
     this.placedInvR = NaN
   }
 
-  /** Instanced crystal meshes currently built for nearby caverns (diagnostics and tests). */
-  crystalMeshes(): readonly THREE.InstancedMesh[] {
-    const out: THREE.InstancedMesh[] = []
+  /** Cave finds currently built for nearby caverns (diagnostics and tests). */
+  crystalMeshes(): readonly CaveFindsObject[] {
+    const out: CaveFindsObject[] = []
     for (let i = 0; i < this.entries.length; i++) {
       const m = this.entries[i].crystals
       if (m) out.push(m)
@@ -450,24 +450,16 @@ export class Caverns implements System {
     }
     entry.near = near
     entry.lastUsedTick = ++this.nearTouchSeq
-    // Lazily materialize instanced crystal formations inside the cavern when near detail loads (#662, #705).
+    // Lazily materialize the cave's few mineral finds when near detail loads (#724).
     if (entry.placement.hasCrystals) {
-      const crystalData = buildCavernCrystalData(this.sampler.data, entry.placement, volume)
-      if (crystalData.count > 0) {
-        if (!this.crystalGeo) this.crystalGeo = createCrystalClusterGeometry()
-        if (!this.crystalMat) this.crystalMat = createCavernCrystalMaterial()
-        const crystals = createCavernCrystalMesh(
-          this.crystalGeo,
-          this.crystalMat,
-          crystalData,
-          wx,
-          wz,
-          !this.lazyNear,
-          isSeaCavern(entry.placement),
-        )
+      const finds = planCaveFinds(this.sampler.data, entry.placement, volume)
+      if (finds.length > 0) {
+        if (!this.findMat) this.findMat = createCaveFindMaterial()
+        const crystals = new CaveFindsObject(finds, this.findMat, wx, wz, !this.lazyNear)
         this.group.add(crystals)
         entry.crystals = crystals
-        entry.unregisterCrystalsSkip = registerPrePassSkip(this.scene, crystals)
+        const unregister = crystals.levelMeshes.map(m => registerPrePassSkip(this.scene, m))
+        entry.unregisterCrystalsSkip = () => { for (const u of unregister) u() }
       }
     }
     // Lazily materialize procedural back-chamber sanctum Easter egg for coastal grottos and sea caves (#705),
@@ -841,6 +833,25 @@ export class Caverns implements System {
       yield entry.far.ground
       yield entry.far.rock
     }
+    // The cave finds' one pipeline, compiled under cover before any cave's near detail builds (#724).
+    if (this.entries.some(e => e.placement.hasCrystals)) yield this.findWarmMesh()
+  }
+
+  private findWarm: THREE.Mesh | null = null
+  /** A one-triangle mesh carrying the finds' material and attributes, for precompilation only. */
+  private findWarmMesh(): THREE.Mesh {
+    if (!this.findMat) this.findMat = createCaveFindMaterial()
+    if (!this.findWarm) {
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3))
+      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3))
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(9).fill(0.5), 3))
+      g.setAttribute('findAttr', new THREE.BufferAttribute(new Float32Array(12), 4))
+      this.findWarm = new THREE.Mesh(g, this.findMat)
+      this.findWarm.name = 'cave-finds-warm'
+    }
+    this.findWarm.receiveShadow = resolvedQualityProfile() !== 'mobile'
+    return this.findWarm
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -932,10 +943,12 @@ export class Caverns implements System {
 
   dispose(): void {
     this.clear()
-    this.crystalGeo?.dispose()
     this.crystalMat?.dispose()
-    this.crystalGeo = null
+    this.findMat?.dispose()
+    this.findWarm?.geometry.dispose()
     this.crystalMat = null
+    this.findMat = null
+    this.findWarm = null
     this.scene.remove(this.group)
   }
 }

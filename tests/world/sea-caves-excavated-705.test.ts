@@ -29,7 +29,8 @@ import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { Caverns, NEAR_LRU_CAP } from '../../src/world/terrain/caves/Caverns'
 import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
-import { buildCavernCrystalData, createCavernCrystalMaterial } from '../../src/world/terrain/caves/cavernCrystals'
+import { createCavernCrystalMaterial } from '../../src/world/terrain/caves/cavernCrystals'
+import { FINDS_PER_CAVE, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
 import {
   GROTTO_EGG_MOTIFS,
   buildGrottoEasterEggGeometry,
@@ -174,12 +175,12 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
     const subCaves = (data.caverns ?? []).filter(isSubmergedCavern)
     expect(subCaves.length).toBeGreaterThanOrEqual(2)
 
-    // 1. Rapier trimesh + floor swim-through bore check + interior crystal clusters.
+    // 1. Rapier trimesh + floor swim-through bore check + a few interior mineral finds (#724).
     const sc = subCaves[0]
     const vol = buildCavernVolume(data, sc, 1)
-    const cry = buildCavernCrystalData(data, sc, vol)
-    expect(cry.count).toBeGreaterThanOrEqual(6)
-    expect(cry.colors.every(Number.isFinite)).toBe(true)
+    const finds = planCaveFinds(data, sc, vol)
+    expect(finds.length).toBeGreaterThanOrEqual(1)
+    expect(finds.length).toBeLessThanOrEqual(FINDS_PER_CAVE.sea)
 
     const physics = createWorld(9.81)
     try {
@@ -293,7 +294,7 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
       caverns.update()
       const eggMeshes = caverns.easterEggMeshes()
       expect(eggMeshes.length).toBeGreaterThanOrEqual(1)
-      expect(eggMeshes[0].material).toBe(caverns.crystalMeshes()[0]?.material ?? eggMeshes[0].material)
+      expect((eggMeshes[0].material as THREE.Material).name).toBe('cavern-crystals')
     } finally {
       caverns.dispose()
       rock.dispose()

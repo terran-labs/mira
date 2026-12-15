@@ -498,6 +498,12 @@ function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: n
   return all
 }
 
+/** Borrow the same separated positions as the drawn poses, without sampling velocity or turn. */
+export function familyPositions(plan: WhaleSharkPlan, fi: number, t: number, interest: WhaleSharkInterest | null = null): readonly Readonly<Placed>[] {
+  const family = plan.families[fi]
+  return familyAt(plan, family, cycleTime(plan, family, t), t, interest)
+}
+
 /** Member `mi` of its family at one moment, kept clear of the rest (`familyAt`). */
 function placeClear(plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number, interest: WhaleSharkInterest | null, out: Placed): void {
   Object.assign(out, familyAt(plan, fam, tau, t, interest)[mi])
