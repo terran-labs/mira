@@ -21,7 +21,7 @@ import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { gripAt } from '../surfaceGrip'
-import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG } from '../trackPod'
+import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { Vehicle, createWaterWheels, createWheelEffects, type WaterWheel, type WheelEffect } from '../Vehicle'
 import type { ChassisSpec, SkinFactory, WheelSpec } from '../MiraBuggy'
 import {
@@ -545,6 +545,8 @@ export class Cyber extends Vehicle {
     const width = this.build.tyreHalfWidth * 2 * (1 + (this.tyre / this.build.tyreMul - 1) * 0.5)
     const hubX = this.hubX
     const bumpY = this.bumpY
+    // A pod's belt on the ground, grown with the pod as its radius is (issue 708).
+    const length = this.build.isTracks ? TRACK_POD_TARGET_LENGTH * radius / this.build.baseRadius : undefined
     for (let i = 0; i < this.wheelCount; i++) {
       const wheel = this.wheels[i], w = this.waterWheels[i]
       w.x = wheel.side * hubX
@@ -552,6 +554,7 @@ export class Cyber extends Vehicle {
       w.z = this.wheelZ(wheel)
       w.radius = radius
       w.width = width
+      w.length = length
       w.rimSpeed = this.motorSpeed
     }
     return this.waterWheels
