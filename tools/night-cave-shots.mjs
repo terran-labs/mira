@@ -23,6 +23,7 @@
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { serveStable } from './serve-stable.mjs'
 
 const [dir = '.', out = '/tmp/mira715/frames', ...flags] = process.argv.slice(2)
@@ -32,6 +33,22 @@ const sizes = flag('sizes', 'desktop,phone').split(',')
 const backend = flags.includes('--webgl') ? 'webgl' : 'webgpu'
 await mkdir(out, { recursive: true })
 const have = (path) => existsSync(path)
+/**
+ * Before each take: if the shared queue shows a release hold, save the report and stop, so the
+ * release gets the machine. Every finished take is already on disk; run again to resume.
+ */
+const HEAVY = process.env.MIRA_HEAVY_SH || '/Users/vtn/dev/Syn3h/tools/heavy.sh'
+async function yieldToRelease() {
+  let status = ''
+  try { status = execFileSync('sh', [HEAVY, 'status'], { encoding: 'utf8', timeout: 20000 }) } catch { return }
+  const line = status.split('\n').find((l) => l.includes('release hold')) ?? ''
+  if (!line || /release hold: none/.test(line)) return
+  console.log(`night-cave-shots: ${line.trim()}; stopping between takes, run again to resume`)
+  await writeFile(reportPath, JSON.stringify(report, null, 1))
+  await browser.close().catch(() => {})
+  await app.close?.()
+  process.exit(3)
+}
 const reportPath = `${out}/report-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
 setTimeout(() => { console.log('night-cave-shots: deadline reached, giving up'); process.exit(2) }, 80 * 60 * 1000).unref()
 
@@ -190,6 +207,7 @@ try {
           const still = `${out}/${job}-${size}-${tag}.png`
           const moving = `${out}/${job}-${size}-${tag}-headlights.png`
           if (have(still) && have(moving)) continue
+          await yieldToRelease()
           await look(page, { hour: OWNER.hour, level, curve: level === 1 ? null : 10 })
           await pose(page, errors, camera, [buggy[0], buggy[1] + 1, buggy[2]], buggy, headingToward(buggy, camera))
           if (!have(still)) { await page.screenshot({ path: still }); row.shots.push(still) }
@@ -221,6 +239,7 @@ try {
           for (const r of runs) {
             const tag = `${r.hour === NOON ? 'noon' : 'midnight'}-${r.curve === null ? 'shipped' : `falloff-${r.curve}`}${r.fill ? '' : '-fill-kept'}`
             if ([1, 2, 3, 4, 5].every((n) => have(`${out}/${w.job}-${size}-${tag}-stop${n}.png`))) continue
+            await yieldToRelease()
             await look(page, { hour: r.hour, level: 1, curve: r.curve, fill: r.fill })
             for (let i = 0; i < 5; i++) {
               if (have(`${out}/${w.job}-${size}-${tag}-stop${i + 1}.png`)) continue
