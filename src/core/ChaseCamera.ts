@@ -470,7 +470,9 @@ function sweepLensLeg(
   if (!(dist > 1e-4)) return false
   lensFrom.x = from.x; lensFrom.y = from.y; lensFrom.z = from.z
   lensDir.x = dx / dist; lensDir.y = dy / dist; lensDir.z = dz / dist
-  for (const r of radius > fallback ? [radius, fallback] : [radius]) {
+  for (let pass = 0; pass < 2; pass++) {
+    const r = pass === 0 ? radius : fallback
+    if (pass === 1 && !(fallback < radius)) return false
     const hit = world.castShape(
       lensFrom, WORLD_CLIP_ROT, lensDir, lensBall(r), 0, dist, true,
       RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WORLD_CLIP_GROUPS, undefined, excludeBody,
