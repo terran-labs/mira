@@ -6,7 +6,7 @@
  *   tools/heavy.sh node tools/crab-shots.mjs /tmp/out [--takes='[...]'] [--frames=150] [--every=3]
  *
  * A take is { size: desktop|phone, backend: webgpu|webgl, level, hour, tag, act: 'burrow'|'watch',
- * params, dist, height }. `burrow` sends the player's vehicle at the crab from 40 m at 12 m/s;
+ * params, dist, height }. `burrow` sends a vehicle (as the crab perceives one) at it from 40 m at 12 m/s;
  * `watch` leaves the crab alone. The camera holds `dist` metres from the crab's start (default 5),
  * `height` up (default 1.6), looking at it. The page's clock advances 1/60 s per drawn frame, so
  * the crab and the vehicle move as in 60 fps play whatever the headless frame rate. Every
@@ -44,7 +44,8 @@ const initHook = () => {
   const raf = window.requestAnimationFrame.bind(window)
   window.__frames = 0
   window.requestAnimationFrame = cb => raf(t => {
-    if (t !== lastReal) { lastReal = t; virtual += 1000 / 60; window.__frames++ }
+    // While a screenshot is taken (`__hold`), time stands still, so saved frames are consecutive game frames.
+    if (t !== lastReal) { lastReal = t; if (!window.__hold) { virtual += 1000 / 60; window.__frames++ } }
     cb(virtual)
     window.__afterFrame?.()
   })
@@ -75,19 +76,28 @@ const install = () => {
     s.camera.setCinematicPose(eye, window.__crab.at, 50)
     return { index: best, count: crabs.length, x: c.x, y: c.y, z: c.z, scale: c.scale, distFromPad: bestD }
   }
-  /** The player's vehicle 40 m from the crab, driving straight at it at 12 m/s. */
+  /**
+   * A vehicle 40 m from the crab driving straight through it at 12 m/s, as the crab sees it: a
+   * threat added to the list its hooks fill each frame, on the page's 60 fps clock. A physics
+   * vehicle teleported onto the beach was thrown clear within a second, so the crab never saw it.
+   */
   window.charge = () => {
-    const c = window.crabSystem().crabs[window.__crab.index], p = s.player
+    const sys = window.crabSystem(), c = sys.crabs[window.__crab.index]
     const ang = Math.atan2(c.z - window.__crab.eye.z, c.x - window.__crab.eye.x) + 1.4
-    const from = new V(c.x - Math.cos(ang) * 40, 0, c.z - Math.sin(ang) * 40)
-    from.y = s.terrain.heightAt(from.x, from.z) + 1.5
-    p.teleport(from, -ang + Math.PI / 2)
-    p.body.setLinvel({ x: Math.cos(ang) * 12, y: 0, z: Math.sin(ang) * 12 }, true)
-    game.input.external.y = 1; game.input.external.brakes = false
-    return { from: [from.x, from.y, from.z] }
+    const from = { x: c.x - Math.cos(ang) * 40, z: c.z - Math.sin(ang) * 40 }
+    const v = { x: Math.cos(ang) * 12, z: Math.sin(ang) * 12 }
+    const t0 = window.__frames, y = c.y + 0.8
+    const fill = sys.hooks.fillVehicles.bind(sys.hooks)
+    sys.hooks.fillVehicles = (out) => {
+      fill(out)
+      const t = (window.__frames - t0) / 60
+      out.push({ x: from.x + v.x * t, y, z: from.z + v.z * t, vx: v.x, vy: 0, vz: v.z })
+    }
+    window.__phantom = () => { const t = (window.__frames - t0) / 60; return { x: from.x + v.x * t, z: from.z + v.z * t } }
+    return { from: [from.x, y, from.z], speed: 12 }
   }
   window.crabNow = () => {
-    const c = window.crabSystem().crabs[window.__crab.index], p = s.player.body.translation()
+    const c = window.crabSystem().crabs[window.__crab.index], p = window.__phantom ? window.__phantom() : { x: NaN, z: NaN }
     return { state: c.state, burrow: +c.burrowProgress.toFixed(3), peek: +c.peekAmount.toFixed(3), x: +c.x.toFixed(2), z: +c.z.toFixed(2), vehicleDist: +Math.hypot(p.x - c.x, p.z - c.z).toFixed(2) }
   }
 }
@@ -135,9 +145,11 @@ try {
     for (let f = 0; f < FRAMES; f++) {
       await ticks(page, 1)
       if (f % EVERY !== 0) continue
+      await page.evaluate(() => { window.__hold = true })
       const st = await page.evaluate(() => window.crabNow())
       const file = `${dir}/f${String(f).padStart(3, '0')}.png`
       await page.screenshot({ path: file })
+      await page.evaluate(() => { window.__hold = false })
       frames.push({ f, ...st })
     }
     report.push({ name, take, crab, charge, frames, errors })
