@@ -11,7 +11,9 @@
  * Paths: `still` (camera fixed; only wind and the march's own noise move anything), `move`
  * (sideways at 9.4 m/s and turning at 5 degrees a second, one step per drawn frame, whatever the
  * headless frame rate), and pose `drive`: the Omega in a Zorb driven across the sea under the chase
- * camera, recorded once per page, then replayed tilted up to the owner's 17.7 degrees.
+ * camera, recorded once per page, then replayed tilted up to the owner's 17.7 degrees; pose `zorb`:
+ * the same in the Zorb over open sea west of the owner's spot, steering a steady turn. Path `turn`
+ * (a take's `kinds`): sideways at 9.4 m/s and turning at 45 degrees a second.
  *
  * The page's clock advances 1/60 s per drawn frame (`maxDt` in the report is the real time).
  * The camera pose is written into the post chain's render call each frame, so both passes see
@@ -179,13 +181,18 @@ const install = () => {
     }
     check()
   })
-  window.startDrive = () => {
-    const sea = s.terrain.heightAt(185, 990)
+  /** Make a pose's recorded track the current one (false if that pose has none yet), and keep a fresh recording under its pose. */
+  window.useTrack = (pose) => { window.__track = window.__tracks?.[pose] ?? null; return !!window.__track }
+  window.keepTrack = (pose) => { (window.__tracks ??= {})[pose] = window.__track }
+  /** Put the player where a drive starts. A teleport in the first seconds of play is undone (the start pad holds the vehicle); after the Zorb key it holds. */
+  window.startDrive = (where) => {
     s.camera.clearCinematicPose()
-    s.player.teleport({ x: 35, y: Math.max(sea, 0) + 3, z: 990 }, 0)
+    if (where === 'sea') s.player.teleport(new V(60, 5, 990), 0)
     game.input.external.brakes = false
+    const p = s.player.body.translation()
+    return { player: [p.x, p.y, p.z], ground: s.terrain.heightAt(p.x, p.z) }
   }
-  window.throttle = (on) => { game.input.external.y = on ? 1 : 0; game.input.external.x = 0; game.input.external.brakes = !on }
+  window.throttle = (on, steer = 0) => { game.input.external.y = on ? 1 : 0; game.input.external.x = on ? steer : 0; game.input.external.brakes = !on }
   /** Mean speed (m/s at 60 frames a second) and mean view elevation (radians) of the recorded drive. */
   window.trackStats = () => {
     const t = window.__track, a = t[0].p, b = t.at(-1).p
@@ -207,7 +214,7 @@ const install = () => {
     const right = { x: -Math.sin(start.heading), z: Math.cos(start.heading) }
     const path = kind === 'drive'
       ? { index: 0, track: window.__track, tilt: start.tilt, mats: [] }
-      : { index: 0, eye: start.eye, heading: start.heading, elev: start.elev, right, slide: kind === 'move' ? 9.4 / 60 : 0, turn: kind === 'move' ? (5 * Math.PI / 180) / 60 : 0, mats: [] }
+      : { index: 0, eye: start.eye, heading: start.heading, elev: start.elev, right, slide: kind === 'still' ? 0 : 9.4 / 60, turn: kind === 'move' ? (5 * Math.PI / 180) / 60 : kind === 'turn' ? (45 * Math.PI / 180) / 60 : 0, mats: [] }
     window.__path = path
     const kept = [], mats = [], dts = []
     const resets0 = pc.historyResets
@@ -372,17 +379,30 @@ try {
       }, settings)
       await ticks(page, 10); await veil(page)
       let start
-      if (take.pose === 'drive') {
-        // One recorded drive per page, reused by every take on it, so takes differ only in their settings.
-        if (!(await page.evaluate(() => !!window.__track))) {
-          await page.evaluate(() => window.startDrive())
-          await ticks(page, 60)
-          await page.keyboard.press('KeyZ')
-          await ticks(page, 90)
-          await page.evaluate(() => window.throttle(true))
+      if (take.pose === 'drive' || take.pose === 'zorb') {
+        // One recorded drive per pose and page, reused by every take on it, so takes differ only in their settings.
+        // `zorb`: the owner's situation on #709, the Omega in its Zorb over open sea west of his spot, turning.
+        if (!(await page.evaluate(pose => window.useTrack(pose), take.pose))) {
+          let placed = null
+          if (take.pose === 'zorb') {
+            await ticks(page, 180)
+            await page.keyboard.press('KeyZ')
+            await ticks(page, 90)
+            placed = await page.evaluate(() => window.startDrive('sea'))
+            await ticks(page, 90)
+            placed.after = await page.evaluate(() => { const p = window.mira.player.body.translation(); return [p.x, p.y, p.z] })
+          } else {
+            await page.evaluate(() => window.startDrive('pad'))
+            await ticks(page, 60)
+            await page.keyboard.press('KeyZ')
+            await ticks(page, 90)
+          }
+          await page.evaluate(steer => window.throttle(true, steer), take.pose === 'zorb' ? 0.35 : 0)
           await ticks(page, 300)
           await page.evaluate(n => window.recordDrive(n), 120 + FRAMES)
           await page.evaluate(() => window.throttle(false))
+          await page.evaluate(pose => window.keepTrack(pose), take.pose)
+          if (placed) console.log(JSON.stringify({ placed }))
         }
         const stats = await page.evaluate(() => window.trackStats())
         start = { tilt: Math.asin(0.304) - stats.elev, stats }
@@ -394,7 +414,7 @@ try {
         return { varied: Object.fromEntries(window.__varied.map(id => [id, v(id)])), level: window.mira.game.quality.governor.level, scale: v('post.cloudScale'), steps: v('post.cloudSteps'), look: v('post.cloudLook'), temporal: v('post.cloudTemporal'), blend: v('post.cloudTemporalBlend'), taau: v('post.taauScale'), clouds: v('post.clouds'), density: v('weather.cloudDensity') }
       })
       const row = { name, take, backend: actual, size, start, info, runs: {}, errors: [] }
-      for (const kind of take.pose === 'drive' ? ['drive'] : ['still', 'move']) {
+      for (const kind of take.kinds ?? (take.pose === 'drive' || take.pose === 'zorb' ? ['drive'] : ['still', 'move'])) {
         // The reference: the same path without cloud. Then the take itself, the settle drawn on the path.
         const density = await page.evaluate(() => { const p = window.mira.params; const v = p.get('weather.cloudDensity').value; p.set('weather.cloudDensity', 0); return v })
         await ticks(page, 20)
