@@ -199,7 +199,7 @@ describe('Daydream', () => {
       expect(daydream.active).toBe(true)
 
       // Camera controls MUST NOT exit Daydream: mouse look, wheel zoom, camera keys, right/middle/Alt/unlocked drag, raw touch.
-      for (const code of ['KeyC', 'KeyZ', 'Equal', 'Minus']) {
+      for (const code of ['KeyC', 'KeyX', 'Equal', 'Minus']) {
         events.dispatchEvent(Object.assign(new Event('keydown'), { code }))
         expect(daydream.active, `camera key ${code}`).toBe(true)
       }
@@ -224,7 +224,7 @@ describe('Daydream', () => {
       params.set(camMode.def.id, 0)
 
       // Driving/action keys release Daydream immediately without waiting for a frame.
-      for (const code of ['KeyW', 'ArrowUp', 'Space', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyX', 'KeyU', 'KeyL', 'Enter']) {
+      for (const code of ['KeyW', 'ArrowUp', 'Space', 'ShiftLeft', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'KeyZ', 'KeyU', 'KeyL', 'Enter']) {
         expect(isDaydreamExitKey(code, false)).toBe(true)
         if (!daydream.active) { daydream.update(0); daydream.update(15) }
         expect(daydream.active).toBe(true)

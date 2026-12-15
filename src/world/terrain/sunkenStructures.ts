@@ -18,6 +18,7 @@
 import { defineParam } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { TerrainData } from './generate'
+import { nearCavern } from './caves/cavernLayout'
 import { MONUMENT_ACCENT_HEX } from './monumentShapes'
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { paletteFor } from './palettes'
@@ -203,6 +204,8 @@ export function buildSunkenLayout(data: TerrainData, sea: number): readonly Sunk
       if (tooClose) continue
       const radius = SUNKEN_KIND_RADIUS[kind] * scale
       if (!clearOfMonument(c.x, c.z, radius)) continue
+      // Never over or in a cave's lane (#705): the wreck's footprint plus room to swim round it.
+      if (nearCavern(data, c.x, c.z, radius + 16)) continue
       if (!clearOfSpawns(c.x, c.z, radius + 35, radius + 30)) continue
       if (!footprintLevel(c.x, c.z, c.y, radius, 2.5 + radius * 0.05, SUNKEN_HEADROOM)) continue
       const turn = unit01(hash2(slot, 5, seed)) * TAU

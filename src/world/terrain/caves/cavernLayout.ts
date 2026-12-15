@@ -23,8 +23,9 @@ import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
-  centreline, floorAt, groundBefore, hasChamber, planDistance, toLocal, toWorld,
+  centreline, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, planDistance, toLocal, toWorld,
 } from './cavernShape'
+import { findVolcanoChambers } from './volcanoChambers'
 
 /**
  * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
@@ -134,7 +135,7 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
 }
 
 /** The best hillside for a cavern on this world, or null where none qualifies. */
-export function findCavernSite(data: TerrainData): CavernPlacement | null {
+export function findCavernSite(data: TerrainData, existing: readonly CavernPlacement[] = []): CavernPlacement | null {
   const s = new HeightSampler(data)
   const half = data.size / 2
   const seed = subSeed(data.seed, 288)
@@ -150,6 +151,8 @@ export function findCavernSite(data: TerrainData): CavernPlacement | null {
   const tunnelOff = SHAPE.tunnelHalf + 3
   const chamberLongPad = SHAPE.chamberLong + 4
   const chamberWidePad = SHAPE.chamberWide + 4
+  const midOff = (SHAPE.length + SHAPE.chamberLong - SHAPE.apron) / 2
+  const candClearRadius = (SHAPE.length + SHAPE.chamberLong + SHAPE.apron) / 2 + Math.abs(bend) + SHAPE.chamberWide
   const cand: CavernPlacement = {
     x: 0, z: 0, y: 0, dirX: 0, dirZ: 0, ...SHAPE,
     bend, portal: 0, centreX: 0, centreZ: 0, clearRadius: 0, seed,
@@ -166,6 +169,11 @@ export function findCavernSite(data: TerrainData): CavernPlacement | null {
       if (slopeSq < 0.25 || slopeSq > 2.89) continue
       const slope = Math.sqrt(slopeSq)
       cand.x = x; cand.z = z; cand.y = g - 0.4; cand.dirX = gx / slope; cand.dirZ = gz / slope
+
+      if (existing.length > 0) {
+        toWorld(cand, midOff, bend * 0.5, w)
+        if (!clearOfExistingCaverns(existing, w.x, w.z, candClearRadius, data.size)) continue
+      }
 
       // Open, falling ground in front of the mouth, and a mouth that is not on a knife edge.
       if (cover(s, cand, -12, 0, w) > -2) continue
@@ -230,6 +238,8 @@ export function findCavernSite(data: TerrainData): CavernPlacement | null {
   c.centreZ = w.z
   c.clearRadius = (c.length + c.chamberLong + c.apron) / 2 + Math.abs(c.bend) + c.chamberWide
   c.archetype = 'cavern'
+  c.kind = 'cavern'
+  Object.assign(c, deriveOpeningParams(seed, 'cavern', data.settings.look))
   c.hasCrystals = true
   c.crystalTheme = (seed >>> 5) & 3
   return c
@@ -379,7 +389,8 @@ function findThroughTunnel(
     chamberLong: spec.chamberLong, chamberWide: spec.chamberWide, chamberHeight: spec.chamberHeight,
     apron: spec.apron, exitApron: spec.apron, portal: 0, exitPortal: 0,
     centreX: 0, centreZ: 0, clearRadius: 0, seed,
-    archetype: spec.archetype, through: true, exitY: 0, chamberS: 0,
+    archetype: spec.archetype, kind: 'through-tunnel', through: true, exitY: 0, chamberS: 0,
+    ...deriveOpeningParams(seed, 'through-tunnel', data.settings.look),
     hasCrystals: true, crystalTheme: (seed >>> 5) & 3,
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
   }
@@ -587,21 +598,24 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
   c.ground = { ix0, iz0, nx, nz, heights, volcanic }
 
   const local = { s: 0, t: 0 }
-  // Keep the original banks close to the pilot bore. A wide excavated ring leaves
+  // Keep the original banks close to carved spring outlets. A wide excavated ring leaves
   // a suspended strip of restored hillside when viewed from the fall.
-  const floorMargin = c.outletPilot ? 1 : FLOOR_MARGIN
-  const pitEdge = c.outletPilot ? 6 : PIT_EDGE
+  const isOutlet = isSpringOutlet(c)
+  const floorMargin = isOutlet ? 1 : FLOOR_MARGIN
+  const pitEdge = isOutlet ? 6 : PIT_EDGE
   for (let iz = iz0; iz <= iz1; iz++) {
+    const wz = -half + iz * cell
     for (let ix = ix0; ix <= ix1; ix++) {
-      toLocal(c, -half + ix * cell, -half + iz * cell, local)
+      const wx = -half + ix * cell
+      toLocal(c, wx, wz, local)
       const d = planDistance(c, local.s, local.t)
       if (d >= CAVERN_REACH) continue
       const i = iz * n + ix
       const before = data.heights[i]
       // The floor inside, the pit's side out to PIT_EDGE, then a shallow ring that fades out.
       // No ring where the hill is no higher than the floor: nothing is roofed over there.
-      const floor = floorAt(c, local.s)
-      const ring = c.outletPilot ? before
+      const floor = floorAt(c, local.s) - magmaBasinDrop(c, wx, wz)
+      const ring = isOutlet ? before
         : before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
       const target = floor + (ring - floor) * smoothstep(floorMargin, pitEdge, d)
       // Only ever downward: the cut never raises ground, so nothing is buried by it.
@@ -619,11 +633,14 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
 export const cavernPass: TerrainPass = {
   name: 'caverns',
   run(data: TerrainData): void {
-    if (data.caverns?.some(c => c.outletPilot)) return
-    data.caverns = []
-    if (!data.settings.caves || !CAVERN_LOOKS.includes(data.settings.look)) return
-    const placed: CavernPlacement[] = []
-    const site = findCavernSite(data)
+    // Preserve any cliff-carved spring outlets placed upstream by springCavesPass (#572, #705)
+    // and still place mountain caverns and valley-to-valley through-tunnels cleanly clear of them.
+    const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
+    if (!data.settings.caves || !CAVERN_LOOKS.includes(data.settings.look)) {
+      data.caverns = placed
+      return
+    }
+    const site = findCavernSite(data, placed)
     if (site) {
       carveCavern(data, site)
       placed.push(site)
@@ -632,6 +649,11 @@ export const cavernPass: TerrainPass = {
     for (const t of tunnels) {
       carveCavern(data, t)
       placed.push(t)
+    }
+    const volcanoChambers = findVolcanoChambers(data, placed)
+    for (const vc of volcanoChambers) {
+      carveCavern(data, vc)
+      placed.push(vc)
     }
     data.caverns = placed
   },

@@ -16,7 +16,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, abs, attribute, cameraPosition, float, instanceColor, max, mix, normalView, positionViewDirection,
-  positionWorld, pow, sin, smoothstep, time, vec3,
+  positionWorld, pow, sin, smoothstep, time, uniform, vec3,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -26,8 +26,9 @@ import type { TerrainData } from '../generate'
 import { rng } from '../noise'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import {
-  type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, toLocal,
+  CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, centreline, chamberCentreS, clearLaneDistance, floorAt, hasChamber, isVolcanoChamber, toLocal,
 } from './cavernShape'
+import { isSeaCavern, waterSeaCaveGlow } from './seaCaveLayout'
 import type { CavernVolume } from './cavernVolume'
 
 interface PaletteRGB { r: number; g: number; b: number }
@@ -59,6 +60,15 @@ const CAVERN_MINERAL_PALETTES: Record<number, readonly PaletteRGB[]> = {
 }
 
 const DEFAULT_MINERAL_PALETTE: readonly PaletteRGB[] = CAVERN_MINERAL_PALETTES[0]
+
+/** Bioluminescent reef-coral and marine mineral hues for excavated underwater sea caves (#705). */
+const SEA_CAVE_BIO_PALETTE: readonly PaletteRGB[] = [
+  rgbHex(0x3ce8d0), // luminous marine aquamarine
+  rgbHex(0xf27488), // reef coral rose
+  rgbHex(0x4aa8ff), // abyssal sapphire
+  rgbHex(0x4be89c), // sea-emerald
+  rgbHex(0xf7c968), // pearl-amber
+]
 
 /**
  * Build one shared procedural starburst cluster of 7 flat-shaded hexagonal crystal prisms seated
@@ -247,6 +257,8 @@ export function createCavernCrystalMaterial(): THREE.MeshStandardNodeMaterial {
     return mix(float(0.88), crystalRough, isCrystal)
   })(), float(0.8))
 
+  const seaGlow = uniform(1).onObjectUpdate(({ object }) => (object?.userData.isSeaCave ? waterSeaCaveGlow.value : 1))
+
   // Subtle jewel-like inner mineral refraction glow (strictly zero on collar, faded past 160..260 m
   // so distant caves never read as glowing dots across a dark valley, never flat cyan washout).
   mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
@@ -255,7 +267,7 @@ export function createCavernCrystalMaterial(): THREE.MeshStandardNodeMaterial {
     const coreGrad = smoothstep(0.14, 0.96, cryAttr.x)
     const pulse = sin(time.mul(0.55).add(positionWorld.x.mul(0.31)).add(positionWorld.z.mul(0.27))).mul(0.14).add(0.92)
     const rim = fresnel.mul(0.62).add(coreGrad.mul(0.38)).add(cryAttr.y.mul(0.22))
-    return instCol.mul(rim).mul(pulse).mul(isCrystal).mul(distFade).mul(1.05)
+    return instCol.mul(rim).mul(pulse).mul(isCrystal).mul(distFade).mul(seaGlow).mul(1.05)
   })(), vec3(0))
 
   applyCurve(mat)
@@ -286,12 +298,40 @@ const _mat4 = new THREE.Matrix4()
  * Nets rock walls, pillars, and vaulted ceiling of `volume.rock` (strictly keeping the driving
  * floor and tunnel drive lane unobstructed).
  */
+let clusterVerts: Float32Array | null = null
+const laneLocal = { s: 0, t: 0 }
+/** True where any vertex of a cluster placed by `e` (cavern-local) lies in the clear lane, under its top. */
+function reachesLane(c: CavernPlacement, e: ArrayLike<number>): boolean {
+  if (!clusterVerts) {
+    const g = createCrystalClusterGeometry()
+    clusterVerts = Float32Array.from(g.getAttribute('position').array as Float32Array)
+    g.dispose()
+  }
+  const V = clusterVerts
+  for (let i = 0; i < V.length; i += 3) {
+    const x = V[i], y = V[i + 1], z = V[i + 2]
+    const wx = e[0] * x + e[4] * y + e[8] * z + e[12] + c.centreX
+    const wy = e[1] * x + e[5] * y + e[9] * z + e[13]
+    const wz = e[2] * x + e[6] * y + e[10] * z + e[14] + c.centreZ
+    toLocal(c, wx, wz, laneLocal)
+    if (clearLaneDistance(c, laneLocal.s, laneLocal.t) >= CLEAR_LANE_HALF) continue
+    if (wy - floorAt(c, laneLocal.s) < CLEAR_LANE_TOP) return true
+  }
+  return false
+}
+
 export function buildCavernCrystalData(
   data: TerrainData,
   c: CavernPlacement,
   volume: CavernVolume,
 ): CavernCrystalData {
-  const palette = CAVERN_MINERAL_PALETTES[data.settings.look] ?? DEFAULT_MINERAL_PALETTE
+  const isVolcano = isVolcanoChamber(c)
+  const isSea = isSeaCavern(c)
+  const palette = isSea
+    ? SEA_CAVE_BIO_PALETTE
+    : isVolcano
+      ? CAVERN_MINERAL_PALETTES[0]
+      : (CAVERN_MINERAL_PALETTES[data.settings.look] ?? DEFAULT_MINERAL_PALETTE)
   const rand = rng((c.seed ^ 0x662c5a1) >>> 0)
   const rock = volume.rock
   const vCount = rock.skin.length
@@ -300,7 +340,7 @@ export function buildCavernCrystalData(
   const withChamber = hasChamber(c)
   const cs = chamberCentreS(c)
   const ct = withChamber ? centreline(c, cs) : 0
-  const maxInstances = isGrand ? 132 : isTight ? 36 : 64
+  const maxInstances = isGrand ? 132 : isSea ? 88 : isTight ? 36 : 64
   const endPortal = c.through && c.exitPortal !== undefined ? c.exitPortal : c.length + c.chamberLong
   const sMin = c.portal + 7
   const sMax = c.through ? endPortal - 7 : c.length + c.chamberLong - 2
@@ -338,6 +378,11 @@ export function buildCavernCrystalData(
     const unx = nx / nLen, uny = ny / nLen, unz = nz / nLen
 
     const wx = lx + c.centreX, wz = lz + c.centreZ
+    if (c.magmaPool) {
+      const mdx = wx - c.magmaPool.x, mdz = wz - c.magmaPool.z
+      const clearMp = c.magmaPool.radius + 2.2
+      if (mdx * mdx + mdz * mdz < clearMp * clearMp && ly - floorAt(c, c.length) < 5.5) continue
+    }
     toLocal(c, wx, wz, local)
     if (local.s < sMin || local.s > sMax) continue
 
@@ -383,6 +428,9 @@ export function buildCavernCrystalData(
     _scale.set(sx, sy, sz)
     _mat4.compose(_pos, _quat, _scale)
     const e = _mat4.elements
+    // No tip of the drawn cluster may lean into the clear lane (#705: crystals reached into
+    // through-tunnel lanes on Mars and Badlands though their base stood clear).
+    if (reachesLane(c, e)) continue
     for (let m = 0; m < 16; m++) matrices.push(e[m])
 
     // Pick planet-matched mineral hue biased by the cavern's theme index with natural variation.
@@ -432,9 +480,11 @@ export function createCavernCrystalMesh(
   wx: number,
   wz: number,
   visible: boolean,
+  isSeaCave = false,
 ): THREE.InstancedMesh {
   const mesh = new THREE.InstancedMesh(geometry, material, crystalData.count)
   mesh.name = 'cavern-crystals'
+  mesh.userData.isSeaCave = isSeaCave
   mesh.instanceMatrix.array.set(crystalData.matrices)
   mesh.instanceMatrix.needsUpdate = true
   const col = new THREE.Color()

@@ -55,7 +55,7 @@ import { DEFAULT_SUSPENSION, droopLoad, springRates, suspensionLoad, tyreProbe, 
 import {
   AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_PITCH_ROCK, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER,
   airborneGyro, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, motorForce, pitchRockAssist, resetAirGyroState, rollAssist,
-  shoulderCatch, stepAirGyroState, type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type PitchRockInput, type PitchRockTune,
+  shoulderCatch, stepAirGyroState, armedAirInput, stepAirArming, type AirArmInput, type AirGyroState, type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type PitchRockInput, type PitchRockTune,
   type RollAssistInput, type RollAssistState, type RollAssistTune, type ShoulderContact, type ShoulderOut,
 } from '../chassis/BrushDrivetrain'
 import { smoothWheelSteer, steerRig, wheelYaw, type SteerLimits, type SteerOut } from '../chassis/SteeringRig'
@@ -77,7 +77,7 @@ import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, om
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
 import { loadOmegaGlb } from './omegaGlb'
-import { loadTrackPod } from '../trackPod'
+import { loadTrackPod, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 
 /** Ride and arrival own their silhouettes. Keep them out of both disposal and the
  * next showroom, which otherwise adopts the hidden Ride warm copies as paint. */
@@ -188,6 +188,8 @@ const ARM = { x: 0, y: 0, z: 0 }
 const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 }
 const GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0 }
 const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
+const ARM_IN: AirArmInput = { throttle: 0, brakes: false }
+const ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
 const ROLL_IN: RollAssistInput = { biting: false, engaged: false, into: 0, throttle: 0, upY: 1, rate: 0 }
 const ROLL_TUNE: RollAssistTune = { ...DEFAULT_ROLL_ASSIST }
 const PITCH_IN: PitchRockInput = { engaged: false, throttle: 0, pitchSin: 0, rate: 0 }
@@ -250,10 +252,12 @@ export class Omega extends Vehicle {
   /** Vehicle.getWaterWheels: every wheel or track pod of this build (four or six), updated in place (issue 498). */
   override getWaterWheels(): readonly WaterWheel[] {
     const radius = this.wheelRadius, width = OMEGA.wheelWidth * this.build.width, hubX = this.hubX
+    // A pod's belt on the ground, scaled with the pod as its rays are (issue 708).
+    const length = this.build.gear === 'tracks' ? TRACK_POD_TARGET_LENGTH * this.tyre : undefined
     for (let i = 0; i < this.wheels.length; i++) {
       const wheel = this.wheels[i], w = this.waterWheels[i]
       w.x = wheel.side * hubX; w.z = wheelZ(wheel); w.y = this.bumpYFor(wheel) - this.drop[i]
-      w.radius = radius; w.width = width; w.rimSpeed = this.rimSpeed[i]
+      w.radius = radius; w.width = width; w.length = length; w.rimSpeed = this.rimSpeed[i]
     }
     return this.waterWheels
   }
@@ -281,6 +285,7 @@ export class Omega extends Vehicle {
   airReach = 0
   /** Shared ECU contact grace and drivetrain spin-up envelope for airborne gyro (#570). */
   private readonly airGyro = createAirGyroState()
+  override get airAttitude(): AirGyroState { return this.airGyro }
   /** Current unloaded drivetrain spin-up charge (0..1) while airborne (#570, #555). */
   get airSpool(): number { return this.airGyro.spool }
   /** Peak unloaded wheel rim speed (m/s) across hanging wheels while airborne, 0 when grounded (#555). */
@@ -1001,7 +1006,12 @@ export class Omega extends Vehicle {
     )
     if (!driven) {
       const remThrottle = rawThrottle !== 0 ? rawThrottle : throttle
-      stepAirGyroState(this.airGyro, grounded === 0 && !this.creep && !inLiquid && !roofGrounded, dt, brakes || Math.abs(remThrottle) > DEADZONE)
+      const remAirborne = grounded === 0 && !this.creep && !inLiquid && !roofGrounded
+      ARM_IN.throttle = rawThrottle
+      ARM_IN.brakes = brakes
+      stepAirArming(this.airGyro, remAirborne, dt, ARM_IN)
+      const remArmed = armedAirInput(this.airGyro, ARM_IN, ARM_OUT)
+      stepAirGyroState(this.airGyro, remAirborne, dt, remArmed.brakes || (remArmed.throttle !== 0 && Math.abs(remThrottle) > DEADZONE))
       return
     }
     // Front track wall & vehicle climbing (issue 451): oversized front track pods protrude past the
@@ -1181,12 +1191,20 @@ export class Omega extends Vehicle {
     // Strict grounded === 0 ECU gate + smooth drivetrain spin-up envelope (AIR_GYRO_GRACE + AIR_GYRO_SPOOL)
     // resets immediately if even one wheel contacts ground, and never acts while lying in the dirt.
     const gyroAirborne = grounded === 0 && !this.creep && !inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0 && this.pitchState.charge === 0
-    const gyroThrottle = rawThrottle !== 0 ? rawThrottle : throttle
-    const gyroCommand = brakes || Math.abs(gyroThrottle) > DEADZONE
+    // Arming (#712): input held from takeoff reads as coasting; only a release and press again in
+    // this flight reaches the gyro.
+    const heldThrottle = rawThrottle !== 0 ? rawThrottle : throttle
+    // The pedal itself decides held or released; the smoothed throttle lingers after a release.
+    ARM_IN.throttle = rawThrottle
+    ARM_IN.brakes = brakes
+    stepAirArming(this.airGyro, gyroAirborne, dt, ARM_IN)
+    const armed = armedAirInput(this.airGyro, ARM_IN, ARM_OUT)
+    const armedThrottle = armed.throttle !== 0 ? heldThrottle : 0
+    const gyroCommand = armed.brakes || Math.abs(armedThrottle) > DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
     if (gyroAirborne && (omegaAirGyro.value > 0 || omegaAirRoll.value > 0) && this.airGyro.airTime > AIR_GYRO_GRACE) {
-      GYRO_IN.throttle = gyroThrottle
-      GYRO_IN.brakes = brakes
+      GYRO_IN.throttle = armedThrottle
+      GYRO_IN.brakes = armed.brakes
       GYRO_IN.steerRate = (this.steer[0] - this.lastSteer[0]) / dt
       GYRO_IN.wheelSpin = pods ? 0 : -(this.spin[0] - this.lastSpin[0]) / dt
       GYRO_IN.airTime = this.airGyro.airTime
@@ -1208,6 +1226,7 @@ export class Omega extends Vehicle {
         GYRO_IN.groundClearance = undefined
       }
       const g = airborneGyro(GYRO_IN, omegaAirGyro.value, GYRO_OUT, undefined, 4.5)
+      this.airGyro.pitch = g.pitch
       if (g.pitch !== 0 || g.yaw !== 0 || g.roll !== 0) {
         const ix = this.inertia.x * g.pitch, iy = this.inertia.y * g.yaw, iz = this.inertia.z * g.roll
         tx += r00 * ix + r01 * iy + r02 * iz

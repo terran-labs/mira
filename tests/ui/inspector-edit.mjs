@@ -114,7 +114,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
 
     // ---- Keyboard isolation: nothing typed in the field reaches driving, and keyup still does. ----
     await press(number); await field.waitFor()
-    for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyX', 'Digit5', 'Enter']) {
+    for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyX', 'KeyZ', 'Digit5', 'Enter']) {
       const result = await field.evaluate((el, code) => {
         const input = window.mira.game.input, special = input.state.special
         const before = { ...input.poll() }

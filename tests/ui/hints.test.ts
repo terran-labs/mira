@@ -43,7 +43,7 @@ describe('out of lava or water', () => {
   it('points at the Zorb, once per sinking, after a splash has passed', () => {
     expect(run(new PlayHints(), 0.5, sunk)).toEqual([])
     const hints = new PlayHints()
-    expect(run(hints, 60, sunk)).toEqual(['X: the Zorb floats you out'])
+    expect(run(hints, 60, sunk)).toEqual(['Z: the Zorb floats you out'])
     expect(hints.update(0.1, sunk)?.cue ?? 'none').toBe('none')
     expect(run(new PlayHints(), 2, { ...sunk, touch: true })).toEqual(['The Zorb floats you out'])
     expect(run(new PlayHints(), 30, { ...sunk, canLiftOut: false })).toEqual([])
@@ -79,7 +79,7 @@ describe('out of lava or water', () => {
     expect(wingsHint(true).touchAction).toBe('special')
   })
   it('controls text mentions the zorb ball for every vehicle', () => {
-    for (const kind of ['buggy', 'jet', 'hovercraft'] as const) { expect(vehicleHelp(kind).join(' ')).toContain('X: zorb ball'); expect(touchHelp(kind)).toContain('ZORB') }
+    for (const kind of ['buggy', 'jet', 'hovercraft'] as const) { expect(vehicleHelp(kind).join(' ')).toContain('Z: zorb ball'); expect(touchHelp(kind)).toContain('ZORB') }
   })
 })
 

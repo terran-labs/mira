@@ -163,15 +163,37 @@ export const forestPass: TerrainPass = {
       const r = p.radius + 4
       return { x: p.x, z: p.z, r2: r * r }
     })
+    const isAlpine = kind === KIND_ALPINE
+    const isDesert = kind === KIND_DESERT
     for (let cz = 0; cz < cells && out.length < MAX_TREES * TREE_STRIDE; cz++) {
       for (let cx = 0; cx < cells; cx++) {
         const h = hash2(cx, cz, seed)
         const x = -half + (cx + 0.15 + 0.7 * unit(h)) * SPACING
         const z = -half + (cz + 0.15 + 0.7 * unit(h >>> 10)) * SPACING
         if (x * x + z * z > reachSq) continue
+        // Check stateless roll/pick gates before heightAt, monument, cavern, cave, and archPier
+        // tests: rejects ~64% of Volcanic and ~44% of Desert cells with zero RNG state change.
+        const roll = unit(h >>> 20)
+        const h2 = hash2(cx, cz, seed + 1)
+        const pick = unit(h2 >>> 10)
+        if (!isAlpine) {
+          if (isDesert) {
+            if (roll >= desertPalmRoll && pick >= desertCactusPick) continue
+          } else {
+            if (roll >= volcRiverRoll && pick >= volcSnagPick) continue
+          }
+        }
         const y = s.heightAt(x, z)
         if (y < MIN_PLANT_HEIGHT) continue
-        if (kind === KIND_ALPINE && y > treeLine) continue
+        let yFactor = 0
+        if (isAlpine) {
+          if (y > treeLine) continue
+          yFactor = smoothstep(treeLine, treeLineLow, y)
+          // chance is bounded by yFactor and 0.07 * (1 - chance) <= 0.07, so skip obstacle + fbm checks when neither roll can pass.
+          if (roll >= yFactor && pick >= 0.07) continue
+        } else if (!isDesert) {
+          if (roll >= volcRiverRoll && !(y < treeLine && pick < volcSnagPick)) continue
+        }
         if (monument) {
           let mdx = x - monument.x
           if (mdx > half) mdx -= worldSize; else if (mdx < -half) mdx += worldSize
@@ -204,19 +226,15 @@ export const forestPass: TerrainPass = {
           }
           if (inPier) continue
         }
-        const h2 = hash2(cx, cz, seed + 1)
-        const roll = unit(h >>> 20)
-        const pick = unit(h2 >>> 10)
 
         // Decide what would grow here before the costlier clearance checks.
         let species = -1
         let minNormal = 0.86
         let respectVolcanic = true
-        if (kind === KIND_ALPINE) {
+        let riverKnown = false
+        let riverDist = Infinity
+        if (isAlpine) {
           // Woods and clearings, with stragglers thinning toward the edge of each wood.
-          const yFactor = smoothstep(treeLine, treeLineLow, y)
-          // chance is bounded by yFactor and 0.07 * (1 - chance) <= 0.07, so skip fbm when neither roll can pass.
-          if (roll >= yFactor && pick >= 0.07) continue
           const m = fbm(x * 0.0035, z * 0.0035, maskSeed, 2)
           const chance = smoothstep(edge0, edge0 + 0.22, m) * yFactor
           if (roll < chance) {
@@ -227,7 +245,7 @@ export const forestPass: TerrainPass = {
             species = SPECIES.bush
             minNormal = 0.8
           } else continue
-        } else if (kind === KIND_DESERT) {
+        } else if (isDesert) {
           const oasis = lake !== null && y > lakeSurfacePad &&
             (x - lake.x) * (x - lake.x) + (z - lake.z) * (z - lake.z) < lakeOasisR2
           if (oasis) {
@@ -242,11 +260,10 @@ export const forestPass: TerrainPass = {
           }
         } else {
           // Volcanic: crystals by the lava, dead trunks scattered on the plains.
-          // Defer polyline distance search when no branch's roll or height gate can succeed.
-          if (roll >= volcRiverRoll && !(y < treeLine && pick < volcSnagPick)) continue
-          const river = riverEdgeDistance(data, x, z, 20)
-          if (river < 3) continue
-          if (river < 18 && roll < volcRiverRoll) {
+          riverDist = riverEdgeDistance(data, x, z, 20)
+          riverKnown = true
+          if (riverDist < 3) continue
+          if (riverDist < 18 && roll < volcRiverRoll) {
             species = SPECIES.crystal
             respectVolcanic = false
             minNormal = 0.8
@@ -281,7 +298,8 @@ export const forestPass: TerrainPass = {
           if (dx * dx + dz * dz < p.r2) { clear = false; break }
         }
         if (!clear) continue
-        if (species !== SPECIES.crystal && riverEdgeDistance(data, x, z, 6) < 4) continue
+        // riverEdgeDistance(..., 6) >= riverEdgeDistance(..., 20) always, so riverDist >= 4 skips the second scan bit-exactly.
+        if (species !== SPECIES.crystal && (!riverKnown || riverDist < 4) && riverEdgeDistance(data, x, z, 6) < 4) continue
         const scale = 0.6 + unit(h2)
         if (occupancy.overlaps(x, z, scale * SceneryCatalog.tree.radius, SceneryCatalog.tree.clearance)) continue
         out.push(x, y, z, scale, species)

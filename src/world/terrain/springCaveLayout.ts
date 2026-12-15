@@ -20,8 +20,10 @@ import { distanceToPolyline, normalize2, visitNearPolyline } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
-import { planAlpineOutlet, routeAlpineOutlet } from './caves/alpineOutletPilot'
+import { planCarvedSpringOutlet, routeCarvedSpringOutlet } from './caves/alpineOutletPilot'
 import { carveCavern } from './caves/cavernLayout'
+import type { CavernPlacement } from './caves/cavernShape'
+import { SPRING_MOUTH_STYLES, type SpringMouthStyle } from './caves/hoodVolume'
 
 export const worldSpringCaves = defineParam({
   id: 'world.springCaves',
@@ -100,6 +102,14 @@ export interface SpringCavePlacement {
   hot: boolean
   /** Deterministic sub-seed for craggy rock displacement. */
   seed: number
+  /** Seed-selected non-dome geological mouth style for hillside spring grottos (#705). */
+  mouthStyle?: SpringMouthStyle
+  /** Pre-carve hillside height above `y` at the spring mouth `(x, z)` (#705). */
+  preMouthHill?: number
+  /** Pre-carve hillside height above `y` over the interior chamber center `(poolX, poolZ)` (#705). */
+  preBackHill?: number
+  /** Pre-carve cross-slope gradient (dH/dlx) across the spring mouth flanks (#705). */
+  preSideSlope?: number
 }
 
 const MAX_SPRING_CAVES = 6
@@ -245,10 +255,18 @@ export const springCavesPass: TerrainPass = {
     const spawnClear = SPAWN_BLEND_RADIUS + 18
     const caves: SpringCavePlacement[] = []
     const cavesByRiver = new Map<LavaRiver, SpringCavePlacement>()
+    const carvedOutlets: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
+    const MAX_CARVED_SPRING_OUTLETS = 2
+    let remainingEligible = 0
+    for (let i = 0; i < data.lava.rivers.length; i++) {
+      const r = data.lava.rivers[i]
+      if (!r.overflow && r.points.length >= 4) remainingEligible++
+    }
 
     for (let ri = 0; ri < data.lava.rivers.length && caves.length < MAX_SPRING_CAVES; ri++) {
       const r = data.lava.rivers[ri]
       if (r.overflow || r.points.length < 4) continue
+      remainingEligible--
       const p0 = r.points[0]
       const p2 = r.points[2]
       const [dirX, dirZ] = normalize2(p2.x - p0.x, p2.z - p0.z)
@@ -259,7 +277,8 @@ export const springCavesPass: TerrainPass = {
       // Under waterwaysV2 (#569 Pillar 2), open into a larger vaulted cavern with a smooth
       // central spring pool surrounded by a wide dry rocky perimeter walkway.
       const halfWidth = v2 ? 6.4 + next() * 1.4 : 5.6 + next() * 0.8
-      const archHeight = v2 ? 8.0 + next() * 1.8 : 6.2 + next() * 1.1
+      // Grounded non-dome entrance mouth height (>= 6.0 m, > 2x Omega Leviathan) rising inward to the vaulted chamber (#705).
+      const archHeight = v2 ? 6.4 + next() * 1.4 : 6.0 + next() * 1.0
       let poolCenterBack = v2 ? 20.0 + next() * 5.0 : 13.5 + next() * 3.5
       let chamberRadius = v2 ? 15.5 + next() * 4.0 : 9.5 + next() * 2.2
       let chamberHeight = v2
@@ -267,17 +286,21 @@ export const springCavesPass: TerrainPass = {
         : Math.max(archHeight + 2.2, 8.8 + next() * 1.8)
       const depthFront = v2 ? 3.5 + next() * 1.5 : 3.0 + next() * 1.2
       const wallThick = v2 ? 4.8 + next() * 1.4 : 4.4 + next() * 1.2
-      const roofThick = v2 ? 4.2 + next() * 1.2 : 3.6 + next() * 1.0
+      // Lean non-dome rock cover (#705) avoids bulbous exterior roof blisters while keeping solid structural thickness.
+      const roofThick = v2 ? 2.6 + next() * 0.8 : 2.3 + next() * 0.7
       const outletHalfWidth = v2 ? 2.6 + next() * 0.6 : undefined
+      const mouthStyle = SPRING_MOUTH_STYLES[((caveSeed >>> 4) + ri) & 3]
 
       const floorY = p0.y - RIVER_LAVA_DEPTH
       const mouthGround = s.heightAt(p0.x, p0.z)
       const frontLipGround = s.heightAt(p0.x + dirX * depthFront, p0.z + dirZ * depthFront)
       if (floorY - mouthGround > MAX_SPRING_CAVE_MOUTH_HANG || floorY - frontLipGround > MAX_SPRING_CAVE_FRONT_HANG) continue
 
-      // Surveyed Alpine 373048 carved cliff spring outlet (#572): planAlpineOutlet verifies its own
-      // cliff-face overburden and carves under the granite face while preserving the road roof above.
-      if (!data.caverns?.length) {
+      // Cliff-carved spring outlets (#572, #705): carve directly into steep host cliffs with zero dome hood.
+      // Alpine 373048's surveyed pilot is always attempted first; generalized cliff outlets on other worlds
+      // are capped so gentle-slope hillside springs still populate `data.caves`.
+      const canCarveGeneral = carvedOutlets.length < MAX_CARVED_SPRING_OUTLETS && (caves.length > 0 || remainingEligible > 0)
+      if (carvedOutlets.length === 0 || canCarveGeneral) {
         const outletCandidate: SpringCavePlacement = {
           x: p0.x,
           y: floorY,
@@ -302,12 +325,15 @@ export const springCavesPass: TerrainPass = {
           clearRadius: Math.max(chamberRadius + wallThick + 4, poolCenterBack + chamberRadius + 4),
           hot,
           seed: caveSeed,
+          mouthStyle,
         }
-        const pilot = planAlpineOutlet(data, outletCandidate)
-        if (pilot) {
-          carveCavern(data, pilot)
-          routeAlpineOutlet(r, pilot, outletCandidate.poolRadius)
-          data.caverns = [pilot]
+        const carved = planCarvedSpringOutlet(data, outletCandidate, carvedOutlets, caves)
+        if (carved && (carved.outletPilot || canCarveGeneral)) {
+          carveCavern(data, carved)
+          routeCarvedSpringOutlet(r, carved, outletCandidate.poolRadius)
+          if (carved.outletPilot) carvedOutlets.unshift(carved)
+          else carvedOutlets.push(carved)
+          data.caverns = carvedOutlets
           continue
         }
       }
@@ -406,6 +432,13 @@ export const springCavesPass: TerrainPass = {
       if (nearCave) continue
 
       const frontSurfaceY = sampleSurfaceAlongRiver(r.points, depthFront)
+      // Capture pre-carve hillside reference heights before springCavesPass lowers data.heights,
+      // and fit chamberHeight to natural hillside overburden so non-dome roofs stay flush with the slope (#705).
+      const preMouthHill = mouthGround - floorY
+      const preBackHill = s.heightAt(poolX, poolZ) - floorY
+      const preSideSlope = (s.heightAt(p0.x + dirZ * 10, p0.z - dirX * 10) - s.heightAt(p0.x - dirZ * 10, p0.z + dirX * 10)) / 20
+      const minChamberH = v2 ? Math.max(11.0, archHeight + 1.2) : archHeight + 1.2
+      chamberHeight = Math.max(minChamberH, Math.min(chamberHeight, preBackHill - 0.8))
       const clearRadius = Math.max(chamberRadius + wallThick + 4, Math.max(depthBack, depthFront) + 4)
       const spring: SpringCavePlacement = {
         x: p0.x,
@@ -431,6 +464,10 @@ export const springCavesPass: TerrainPass = {
         clearRadius,
         hot,
         seed: caveSeed,
+        mouthStyle,
+        preMouthHill,
+        preBackHill,
+        preSideSlope,
       }
       caves.push(spring)
       cavesByRiver.set(r, spring)

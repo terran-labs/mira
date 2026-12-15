@@ -24,6 +24,7 @@ import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { TerrainData } from './generate'
 import { buildGrottoLayout } from './Grottos'
+import { nearCavern } from './caves/cavernLayout'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
@@ -419,6 +420,8 @@ export function buildMixedSucculentLayout(
     if (roadDistAt(x, z) < minRoadDist) return null
     if (Math.hypot(wrapDelta(x - pad0.x), wrapDelta(z - pad0.z)) < 46) return null
     if (structures.overlaps(x, z, 6, 6)) return null
+    // Never in a cave's mouth or lane (#705): a trunk is a solid collider.
+    if (nearCavern(data, x, z, 8)) return null
     for (let i = 0; i < grottoPoints.length; i++) {
       const g = grottoPoints[i]
       if (Math.hypot(wrapDelta(x - g.x), wrapDelta(z - g.z)) < 15) return null
