@@ -419,14 +419,15 @@ export class SpringFlora {
     return count
   }
 
-  step(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels) {
-    if (!this.hasPlants && this.activeList.length === 0) return
-    const p = body.translation(pos)
-    const px = p.x, py = p.y, pz = p.z
+  /** Give a body to every plant within its wake of (px, py, pz). `own`: the player's body, which wakes every kind. */
+  private wakeNear(px: number, py: number, pz: number, own: boolean): void {
     const size = this.size, half = this.halfSize
     const cands = this.index.candidates(px, pz)
     for (let c = 0; c < cands.length; c++) {
       const plant = cands[c]
+      // Another vehicle wakes only a plant that keeps a near wake (a chain), and only one asleep:
+      // a woken plant stays where the player's own image of it is.
+      if (!own && (plant.wake === undefined || this.active.has(plant))) continue
       if (Math.abs(py - plant.y) > 65) continue
       const rx = plant.x - px, rz = plant.z - pz
       const x = rx >= -half && rx <= half ? plant.x : nearestImage(plant.x, px, size)
@@ -460,6 +461,22 @@ export class SpringFlora {
       this.byHandle.set(hinge.handle, entry)
       this.activeList.push(entry)
     }
+  }
+
+  step(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheelsOf?: FloraWheels) {
+    if (!this.hasPlants && this.activeList.length === 0) return
+    const p = body.translation(pos)
+    const px = p.x, py = p.y, pz = p.z
+    const size = this.size, half = this.halfSize
+    this.wakeNear(px, py, pz, true)
+    // Bots and other players wake the plants they reach too (issue 710): a coral a bot meets far
+    // from the player is as solid to it as one by the player.
+    if (extraBodies) for (let i = 0; i < extraBodies.length; i++) {
+      const b = extraBodies[i]
+      if (!b.isValid()) continue
+      const t = b.translation(pos)
+      if (Number.isFinite(t.x + t.y + t.z)) this.wakeNear(t.x, t.y, t.z, false)
+    }
     const list = this.activeList
     if (list.length === 0) return
 
@@ -469,9 +486,20 @@ export class SpringFlora {
       const dx = px - entry.x, dz = pz - entry.z
       // A little past where it woke, so a vehicle on the edge does not wake and drop it every step.
       const keep = (entry.plant.wake ?? 60) + 5
-      if (dx * dx + dz * dz > keep * keep || Math.abs(py - entry.plant.y) > 65 || !entry.plant.visible()) {
-        this.removeAt(k)
+      let near = dx * dx + dz * dz <= keep * keep && Math.abs(py - entry.plant.y) <= 65
+      if (!near && entry.plant.wake !== undefined && extraBodies) {
+        for (let i = 0; i < extraBodies.length && !near; i++) {
+          const b = extraBodies[i]
+          if (!b.isValid()) continue
+          const t = b.translation(pos)
+          let ex = t.x - entry.x
+          if (size > 0 && (ex > half || ex < -half)) ex = wrapDelta(entry.x, t.x, size)
+          let ez = t.z - entry.z
+          if (size > 0 && (ez > half || ez < -half)) ez = wrapDelta(entry.z, t.z, size)
+          near = ex * ex + ez * ez <= keep * keep && Math.abs(t.y - entry.plant.y) <= 65
+        }
       }
+      if (!near || !entry.plant.visible()) this.removeAt(k)
     }
     if (list.length === 0) return
 

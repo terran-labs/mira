@@ -220,17 +220,14 @@ export function chainColliders(c: PlantChain): RAPIER.ColliderDesc[] {
   for (const band of c.shape.bands) {
     for (const piece of band.pieces) {
       const v = posed(c, piece)
+      // A piece Rapier refuses keeps its place as a speck of a sensor, so the bands' order and
+      // counts stay as `bendChainColliders` reads them.
       const desc = RAPIER.ColliderDesc.convexMesh(v, piece.indices) ?? RAPIER.ColliderDesc.convexHull(v)
-      if (!desc) continue
-      shapes.push(desc.setTranslation(0, band.at * c.height, 0).setSensor(c.soft))
+        ?? RAPIER.ColliderDesc.ball(0.01).setSensor(true)
+      shapes.push(desc.setTranslation(0, band.at * c.height, 0).setSensor(c.soft || desc.isSensor))
     }
   }
   return shapes
-}
-
-/** How many colliders each band has, in order, as `chainColliders` made them. */
-export function chainPieceCounts(c: PlantChain): number[] {
-  return c.shape.bands.map(b => b.pieces.length)
 }
 
 /**
