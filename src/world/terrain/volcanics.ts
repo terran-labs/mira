@@ -39,6 +39,8 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
+import { isSpringOutlet } from './caves/cavernShape'
+import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { waterUnderwater } from '../water/underwater'
 import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
@@ -456,6 +458,8 @@ export class Volcanics implements System {
         const iz = Math.min(res - 1, Math.max(0, Math.round((wrapCoord(z, data.size) + half) * inv)))
         return data.roadDist[iz * res + ix]
       },
+      // No clinker lobe in a spring outlet's or a lava cave's mouth or lane (#705).
+      blocked: (x, z) => nearCavern(data, x, z, 4),
     }, data.seed)
   }
   /** True once this world has lava banks and lava.bankStyle has been on: the ground's shader then carries them. */
@@ -1011,7 +1015,7 @@ export class Volcanics implements System {
       const pendingRivers: PendingWaterRiver[] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
-      const outlet = data.caverns?.find(c => c.outletPilot)
+      const outlets = (data.caverns ?? []).filter(isSpringOutlet)
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
@@ -1031,9 +1035,9 @@ export class Volcanics implements System {
         const rawLine = confluence && r.cascade ? blendCascadeShelves(confluence, lava) : confluence ?? pieces.points
         const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
         if (riverLine.length < 2) continue
-        // The carved Alpine outlet's sides are real cliff banks. Raising the water vertices
-        // to their height makes spikes above the waterline at the carved throat (#572).
-        const carvedHead = !!(outlet && r.source && Math.hypot(r.source.x - outlet.centreX, r.source.z - outlet.centreZ) < outlet.clearRadius)
+        // Carved cliff spring outlet sides are real cliff banks. Raising the water vertices
+        // to their height makes spikes above the waterline at the carved throat (#572, #705).
+        const carvedHead = !!(r.source && outlets.some(o => Math.hypot(r.source!.x - o.centreX, r.source!.z - o.centreZ) < o.clearRadius))
         if (defer) {
           pendingRivers.push({ river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead })
         } else {
@@ -1120,6 +1124,13 @@ export class Volcanics implements System {
       if (c.poolRadius > 0 && aboveHotSea(c.surfaceY)) {
         const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
         queueLavaStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2, -Infinity)
+      }
+    }
+    for (const c of data.caverns ?? []) {
+      const mp = c.magmaPool
+      if (mp && aboveHotSea(mp.surface)) {
+        // Extend disc 1.6 m past nominal radius so molten edge tucks seamlessly under the rising basalt dish lip (#705 Phase 3).
+        queueLavaStill(mp.x, mp.surface, mp.z, mp.radius + 1.6, false, true, -Infinity)
       }
     }
     for (const { source: p } of lava.rivers) {

@@ -24,7 +24,15 @@
 # Kernel locks cannot expire beneath a live job. Children inherit the lock descriptor,
 # so killing a wrapper does not release a still-running command's slot.
 . "$(dirname "$0")/lib/legacy-env.sh" # legacy environment names, see docs/NAMES.md
-: "${VITEST_MAX_WORKERS:=2}"; : "${VITEST_MAX_THREADS:=2}"; : "${VITEST_MAX_FORKS:=2}"
+# Ordinary concurrent builder jobs cap Vitest at 2 workers so 3 parallel slots never oversubscribe
+# the 12-core Mac. A release holds the machine (MIRA_HEAVY_RELEASE=1), so let its full Vitest tier
+# use 6 performance-core workers instead of idling 10 cores (#706).
+if [ -n "${MIRA_HEAVY_RELEASE:-}" ]; then
+  _vitest_default="${MIRA_RELEASE_VITEST_WORKERS:-6}"
+else
+  _vitest_default=2
+fi
+: "${VITEST_MAX_WORKERS:=$_vitest_default}"; : "${VITEST_MAX_THREADS:=$_vitest_default}"; : "${VITEST_MAX_FORKS:=$_vitest_default}"
 export VITEST_MAX_WORKERS VITEST_MAX_THREADS VITEST_MAX_FORKS
 [ "$*" = status ] && exec python3 "$(dirname "$0")/heavy.py" status
 [ -n "${MIRA_HEAVY_BYPASS:-}" ] && exec nice -n 5 "$@"

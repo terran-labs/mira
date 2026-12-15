@@ -57,7 +57,11 @@ describe('bot pursuit', () => {
     for (let i = 0; i < 750 && !contact; i++) {
       step()
       nearest = Math.min(nearest, new Vector3().copy(bot.body.translation()).distanceTo(target.body.translation()))
-      world.contactPair(bot.body.collider(0), target.body.collider(0), manifold => { if (manifold.numContacts() > 0) contact = true })
+      // Any of the bot's colliders counts: a Buggy that climbs onto the target can rest on it with
+      // another collider, and since #712 held throttle no longer tips its hull onto the target.
+      for (let c = 0; c < bot.body.numColliders(); c++) {
+        world.contactPair(bot.body.collider(c), target.body.collider(0), manifold => { if (manifold.numContacts() > 0) contact = true })
+      }
     }
     expect(brain.target).toBe(target); expect(nearest).toBeLessThan(4); expect(contact).toBe(true)
   })

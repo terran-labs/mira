@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
@@ -90,7 +90,7 @@ describe('height fog', () => {
         applyPlanet(p.id, seed, { source: 'preset' })
         params.set(storminess.def.id, 1, 'preset')
         const h = hazeNow()
-        const data = generateTerrain(seed, currentTerrainSettings())
+        const data = sharedTerrain(seed, currentTerrainSettings())
         const sampler = new HeightSampler(data)
         const v = data.layout.volcano
         const peak = sampler.heightAt(v.x, v.z)

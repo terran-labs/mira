@@ -300,43 +300,71 @@ describe('covered post graphs', () => {
       const cinMergedCtx = (cinBuilt.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)
       expect(cinMergedCtx).toBeTruthy()
 
-      // 2. Drop to High (lvl 3, lite, ao=0, contact=0, Zero-MRT aaMode=3)
+      // 2. Drop to High (lvl 3, lite, ao=0, contact=0, Zero-MRT aaMode=3): reuses compiled Cinematic graph (0 rebuilds).
       postTier = 'lite'; level = 3
       params.set(P.postAO.def.id, 0)
       params.set(P.postContact.def.id, 0)
       params.set(P.postAAMode.def.id, 3)
       chain.render(renderer, scene, camera)
       const highBuilt = chain['built']!
+      expect(highBuilt).toBe(cinBuilt)
       expect(highBuilt.hasVelocityMrt).toBe(true)
       expect(highBuilt.scenePass.getMRT()).toBe(chain['sharedVelocityMrt'])
-      expect(highBuilt.key).toContain('aa3v')
+      expect(chain['u'].aoActive.value).toBe(0)
+      expect(chain['u'].contactActive.value).toBe(0)
       expect((highBuilt.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)).toBe(cinMergedCtx)
 
-      // 3. Drop to Medium (lvl 2, lite, ao=0, contact=0, aaMode=3)
+      // 3. Drop to Medium (lvl 2, lite, ao=0, contact=0, aaMode=3): still reuses compiled Cinematic graph (0 rebuilds).
       level = 2
       chain.render(renderer, scene, camera)
       const medBuilt = chain['built']!
+      expect(medBuilt).toBe(cinBuilt)
       expect(medBuilt.hasVelocityMrt).toBe(true)
       expect(medBuilt.scenePass.getMRT()).toBe(chain['sharedVelocityMrt'])
       expect((medBuilt.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)).toBe(cinMergedCtx)
 
-      // 4. Drop to Low (lvl 1, base, temporal=false, aaMode=0)
+      // 4. Drop to Low (lvl 1, base, temporal=false, aaMode=0): still reuses compiled Cinematic graph (0 rebuilds).
       postTier = 'base'; level = 1
       params.set(P.postTemporal.def.id, false)
       params.set(P.postAAMode.def.id, 0)
       chain.render(renderer, scene, camera)
       const lowBuilt = chain['built']!
+      expect(lowBuilt).toBe(cinBuilt)
+      expect(chain.builds).toBe(1)
       expect(lowBuilt.hasVelocityMrt).toBe(true)
       expect(lowBuilt.scenePass.getMRT()).toBe(chain['sharedVelocityMrt'])
       expect(lowBuilt.scenePass.renderTarget.textures).toHaveLength(2)
-      expect(lowBuilt.key).toContain('aa0v')
       expect((lowBuilt.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)).toBe(cinMergedCtx)
 
-      // 5. dispose() resets all three latches
+      // 5. Same-level manual toggles still latch aoStub, contactStubLight, and velocityMrt ('aa3v' / 'aa0v').
+      postTier = 'lite'; level = 4
+      params.set(P.postTemporal.def.id, true)
+      params.set(P.postAAMode.def.id, 3)
+      chain.render(renderer, scene, camera)
+      const manualAa3Built = chain['built']!
+      expect(manualAa3Built.hasVelocityMrt).toBe(true)
+      expect(manualAa3Built.scenePass.getMRT()).toBe(chain['sharedVelocityMrt'])
+      expect(manualAa3Built.key).toContain('aa3v')
+      expect((manualAa3Built.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)).toBe(cinMergedCtx)
+
+      postTier = 'base'; level = 4
+      params.set(P.postTemporal.def.id, false)
+      params.set(P.postAAMode.def.id, 0)
+      chain.render(renderer, scene, camera)
+      const manualBaseBuilt = chain['built']!
+      expect(manualBaseBuilt.hasVelocityMrt).toBe(true)
+      expect(manualBaseBuilt.scenePass.getMRT()).toBe(chain['sharedVelocityMrt'])
+      expect(manualBaseBuilt.scenePass.renderTarget.textures).toHaveLength(2)
+      expect(manualBaseBuilt.key).toContain('aa0v')
+      expect((manualBaseBuilt.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)).toBe(cinMergedCtx)
+
+      // 6. dispose() resets all latches
       chain.dispose()
       expect(chain['aoStubEverOn']).toBe(false)
       expect(chain['contactStubEverOn']).toBe(false)
       expect(chain['velocityMrtEverOn']).toBe(false)
+      expect(chain['latchedDropSpec']).toBeNull()
+      expect(chain['latchedDropLevel']).toBe(-1)
     } finally {
       chain.dispose()
       pipeline.mockRestore()

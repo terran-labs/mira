@@ -7,6 +7,7 @@ import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
+import { nearCavern } from './caves/cavernLayout'
 
 export interface ThermalVent { x: number; y: number; z: number; height: number }
 
@@ -67,6 +68,7 @@ function canPlaceVentAt(
   if (!(depth > MIN_VENT_DEPTH) || !(y + height < sea - 1.5)) return null
   if (sampler.normalAt(x, z, normal).y < MIN_NORMAL_Y) return null
   if (occupancy.overlaps(x, z, 3, 4)) return null
+  if (nearCavern(data, x, z, 14)) return null
   if ((data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) || (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea)) return null
   return y
 }

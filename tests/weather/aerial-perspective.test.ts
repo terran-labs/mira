@@ -13,7 +13,7 @@ import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { aerialColumnMarched, aerialLive, aerialPerspective, createAerialResult, updateAerialLive, type AerialAir } from '../../src/world/sky/aerialPerspective'
 import { createAtmoState, updateAtmoState } from '../../src/world/sky/planetaryAtmo'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
@@ -149,7 +149,7 @@ describe('aerial perspective', () => {
       for (const seed of [1, 4821]) {
         applyPlanet(id, seed, { source: 'preset' })
         const h = hazeNow()
-        const data = generateTerrain(seed, currentTerrainSettings())
+        const data = sharedTerrain(seed, currentTerrainSettings())
         const sampler = new HeightSampler(data)
         const v = data.layout.volcano
         const p = currentSkyParams()

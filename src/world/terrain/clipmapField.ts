@@ -12,15 +12,10 @@ import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefPro
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
 export const SMOOTH_FLAG = NORMAL_RANGE * NORMAL_RANGE
-/**
- * The terrain atlas: (height, volcanic mask, road distance, normal and flags) per cell. With
- * `cavity` the second channel also carries the baked occlusion and cavity in its whole-number
- * part (cavity.ts); the shader is told by ClipmapField.cavity. The other channels are the same
- * either way.
- */
-export function packClipmap(data: TerrainData, cavity = false): Float32Array {
+function packClipmapWithRelief(data: TerrainData, cavity = false): { rgba: Float32Array; relief: number } {
   const row = data.resolution
   const n = row - 1
+  const isPow2 = (n & (n - 1)) === 0, mask = n - 1
   const rgba = new Float32Array(n * n * 4)
   const excluded = reliefExclusions(data)
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
@@ -37,11 +32,11 @@ export function packClipmap(data: TerrainData, cavity = false): Float32Array {
       const iz0 = Math.floor((cz - reach + halfSize) * invCell)
       const iz1 = Math.ceil((cz + reach + halfSize) * invCell)
       for (let iz = iz0; iz <= iz1; iz++) {
-        const z = ((iz % n) + n) % n
+        const z = isPow2 ? (iz & mask) : (((iz % n) + n) % n)
         const wz = z * cell - halfSize
         const zRow = z * n
         for (let ix = ix0; ix <= ix1; ix++) {
-          const x = ((ix % n) + n) % n
+          const x = isPow2 ? (ix & mask) : (((ix % n) + n) % n)
           const idx = zRow + x
           if (!weldedMask![idx] && nearWeldedRock(data, x * cell - halfSize, wz)) weldedMask![idx] = 1
         }
@@ -50,46 +45,106 @@ export function packClipmap(data: TerrainData, cavity = false): Float32Array {
     for (const c of data.caverns ?? []) stampBox(c.centreX, c.centreZ, c.clearRadius + CAVERN_REACH + cell)
     for (const c of data.caves ?? []) stampBox(c.x, c.z, c.clearRadius + 10)
   }
+  let top = 0
+  const nM1 = n - 1
   for (let z = 0; z < n; z++) {
     const zRow = z * row
-    const zmRow = (z === 0 ? n - 1 : z - 1) * row
-    const zpRow = (z === n - 1 ? 0 : z + 1) * row
+    const zm = z === 0 ? nM1 : z - 1
+    const zp = z === nM1 ? 0 : z + 1
+    const zmRow = zm * row
+    const zpRow = zp * row
     const zN = z * n
-    for (let x = 0; x < n; x++) {
-      const i = zRow + x, k = 4 * (zN + x)
-      rgba[k] = heights[i]
+    const zmN = zm * n
+    const zpN = zp * n
+    // Border x = 0
+    {
+      const x = 0, xm = nM1, xp = n > 1 ? 1 : 0
+      const i = zRow, k = zN * 4
+      const h = heights[i]
+      if (h > top) top = h
+      rgba[k] = h
       rgba[k + 1] = volcanic[i]
-      rgba[k + 2] = roadDist[i]
-      const xm = x === 0 ? n - 1 : x - 1
-      const xp = x === n - 1 ? 0 : x + 1
+      const rd = roadDist[i]
+      rgba[k + 2] = rd
       const nx = heights[zRow + xm] - heights[zRow + xp]
+      const nz = heights[zmRow] - heights[zpRow]
+      const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
+      const halfScale = (0.5 / norm) * rangeM1
+      const smooth = rd > 20 && (!weldedMask || weldedMask[zN] === 0)
+      rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
+      if (!smooth) {
+        excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
+        excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
+        excluded[zpN + xm] = 1; excluded[zpN + x] = 1; excluded[zpN + xp] = 1
+      }
+    }
+    // Interior x = 1..n-2 (zero boundary branches, direct 3x3 dilation writes)
+    for (let x = 1, i = zRow + 1, cellIdx = zN + 1, k = (zN + 1) * 4; x < nM1; x++, i++, cellIdx++, k += 4) {
+      const h = heights[i]
+      if (h > top) top = h
+      rgba[k] = h
+      rgba[k + 1] = volcanic[i]
+      const rd = roadDist[i]
+      rgba[k + 2] = rd
+      const nx = heights[i - 1] - heights[i + 1]
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = roadDist[i] > 20 && (!weldedMask || weldedMask[zN + x] === 0)
-      rgba[k + 3] = Math.round(halfOffset + nx * halfScale) + NORMAL_RANGE * Math.round(halfOffset + nz * halfScale) + (smooth ? SMOOTH_FLAG : 0)
+      const smooth = rd > 20 && (!weldedMask || weldedMask[cellIdx] === 0)
+      rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
       if (!smooth) {
-        for (let j = -1; j <= 1; j++) {
-          let zj = z + j
-          if (zj < 0) zj += n
-          else if (zj >= n) zj -= n
-          const rowOut = zj * n
-          for (let dx = -1; dx <= 1; dx++) {
-            let xi = x + dx
-            if (xi < 0) xi += n
-            else if (xi >= n) xi -= n
-            excluded[rowOut + xi] = 1
-          }
-        }
+        const xm = x - 1, xp = x + 1
+        excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
+        excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
+        excluded[zpN + xm] = 1; excluded[zpN + x] = 1; excluded[zpN + xp] = 1
       }
     }
+    // Border x = n - 1
+    if (n > 1) {
+      const x = nM1, xm = nM1 - 1, xp = 0
+      const i = zRow + x, cellIdx = zN + x, k = cellIdx * 4
+      const h = heights[i]
+      if (h > top) top = h
+      rgba[k] = h
+      rgba[k + 1] = volcanic[i]
+      const rd = roadDist[i]
+      rgba[k + 2] = rd
+      const nx = heights[i - 1] - heights[zRow]
+      const nz = heights[zmRow + x] - heights[zpRow + x]
+      const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
+      const halfScale = (0.5 / norm) * rangeM1
+      const smooth = rd > 20 && (!weldedMask || weldedMask[cellIdx] === 0)
+      rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
+      if (!smooth) {
+        excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
+        excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
+        excluded[zpN + xm] = 1; excluded[zpN + x] = 1; excluded[zpN + xp] = 1
+      }
+    }
+    // Include seam column x = n so relief stays exact even on unsealed grids.
+    const seamColH = heights[zRow + n]
+    if (seamColH > top) top = seamColH
   }
-  for (let i = 0; i < excluded.length; i++) if (!excluded[i]) rgba[4 * i + 3] += MICRO_FLAG
+  // Include seam row z = n (row samples) so relief matches scanning all of data.heights.
+  for (let i = n * row, end = heights.length; i < end; i++) {
+    if (heights[i] > top) top = heights[i]
+  }
+  for (let i = 0, k = 3, len = excluded.length; i < len; i++, k += 4) if (!excluded[i]) rgba[k] += MICRO_FLAG
   if (cavity) {
     const baked = bakeCavity(data)
     for (let i = 0; i < baked.ao.length; i++) rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
   }
-  return rgba
+  return { rgba, relief: top }
+}
+
+/**
+ * The terrain atlas: (height, volcanic mask, road distance, normal and flags) per cell. With
+ * `cavity` the second channel also carries the baked occlusion and cavity in its whole-number
+ * part (cavity.ts); the shader is told by ClipmapField.cavity. The other channels are the same
+ * either way.
+ */
+export function packClipmap(data: TerrainData, cavity = false): Float32Array {
+  return packClipmapWithRelief(data, cavity).rgba
 }
 
 export interface ClipmapUpdateOptions {
@@ -147,7 +202,8 @@ export class ClipmapField {
     const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
     this._cavityPending = deferCavity
     this.cavity.value = wantCavity ? 1 : 0
-    this.atlas.image = { data: packClipmap(data, wantCavity), width: n, height: n }
+    const packed = packClipmapWithRelief(data, wantCavity)
+    this.atlas.image = { data: packed.rgba, width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n
     this.invPeriod.value = 1 / n
@@ -155,9 +211,7 @@ export class ClipmapField {
     this.cell.value = data.cell
     this.invCell.value = 1 / data.cell
     this.halfTile.value = data.cell * n * 0.5
-    let top = 0
-    for (let i = 0; i < data.heights.length; i++) if (data.heights[i] > top) top = data.heights[i]
-    this.relief = top
+    this.relief = packed.relief
     this.profile.value.fromArray(reliefProfile(data.settings?.look ?? 0, data.size))
     this.harmonics.value.fromArray(reliefHarmonics(data.settings?.look ?? 0))
   }

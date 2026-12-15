@@ -20,6 +20,7 @@ import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { SpringCaves } from '../../src/world/terrain/SpringCaves'
@@ -43,7 +44,7 @@ function world(planet: string, seed: number, caves: number) {
   if (built.has(key)) return built.get(key)!
   applyPlanet(planet, seed, { nameSeed: 1 })
   params.set(terrainCaves.def.id, caves)
-  const data = generateTerrain(seed, currentTerrainSettings()); sealSeam(data)
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const out = { data, ground: new HeightSampler(data) }
   built.set(key, out)
   return out
@@ -81,12 +82,13 @@ describe('the setting', () => {
     }
   })
 
-  it('on, airless flat Moon keeps its ground while Alpine gains multi-biome caverns (#662)', () => {
+  it('on, Moon gains regolith lava-tube burrows while Alpine gains multi-biome caverns and hillside burrows (#662, #705)', () => {
     const moonOff = world('moon', 1, 0).data, moonOn = world('moon', 1, 1).data
-    expect(moonOn.caverns).toEqual([])
-    expect(terrainChecksum(moonOn)).toBe(terrainChecksum(moonOff))
+    expect(moonOff.caverns).toEqual([])
+    expect(moonOn.caverns!.length).toBeGreaterThanOrEqual(1)
+    expect(moonOn.caverns!.every(c => c.kind === 'burrow')).toBe(true)
     const alpineOn = world('alpine', 1, 1).data
-    expect(alpineOn.caverns!.length).toBeGreaterThanOrEqual(2)
+    expect(alpineOn.caverns!.length).toBeGreaterThanOrEqual(4)
   })
 })
 

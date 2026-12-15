@@ -74,7 +74,7 @@ export interface Accessory {
 
 /** Ride inside a ball (src/vehicles/zorb.ts). Every vehicle has it; a world can turn it off. */
 export const ZORB: Accessory = {
-  id: 'zorb', name: 'Zorb', cap: 'X', code: 'KeyX', title: 'Zorb: ride inside a ball. X switches it.', reasons: { 'Off here': 'This world has Zorb mode turned off.' },
+  id: 'zorb', name: 'Zorb', cap: 'Z', code: 'KeyZ', title: 'Zorb: ride inside a ball. Z switches it.', reasons: { 'Off here': 'This world has Zorb mode turned off.' },
   read(_vehicle, input, out) {
     out.on = input.zorb; out.value = input.zorb ? 'On' : 'Off'; out.moving = -1
     out.unavailable = zorbSpeed.value > 0 ? '' : 'Off here'

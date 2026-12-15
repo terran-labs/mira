@@ -266,6 +266,15 @@ export class Lasers implements System {
     return this.shots.length
   }
 
+  /** Zero-alloc read-only scan of all active laser/tag bolts (player, bot, and Big Red) for non-violent wildlife dodging (#707). */
+  forEachActiveShot(fn: (x: number, y: number, z: number, vx: number, vy: number, vz: number) => void): void {
+    const shots = this.shots
+    for (let i = 0; i < shots.length; i++) {
+      const p = shots[i]
+      fn(p.pos.x, p.pos.y, p.pos.z, p.vel.x, p.vel.y, p.vel.z)
+    }
+  }
+
   private static glowMaterial(name: string, defaultColor: THREE.Color): THREE.MeshBasicNodeMaterial {
     const m = new THREE.MeshBasicNodeMaterial({
       name, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,

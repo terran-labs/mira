@@ -74,7 +74,7 @@ try {
     await page.waitForFunction(() => document.querySelector('.is-cued'), null, { timeout: 8000 })
     // And the contextual help says so in words, under the drum's column, with the cap to press.
     await page.waitForFunction(() => document.querySelector('.hud-help:not([hidden]) [data-id=zorb]'), null, { timeout: 8000 })
-    assert.equal(await page.locator('.hud-help [data-id=zorb] kbd').textContent(), view.hasTouch ? 'ZORB' : 'X')
+    assert.equal(await page.locator('.hud-help [data-id=zorb] kbd').textContent(), view.hasTouch ? 'ZORB' : 'Z')
     if (view.hasTouch) {
       assert.equal(await page.locator('.touch-actions [data-action=zorb]').evaluate(b => b.classList.contains('is-cued')), true, 'the ZORB button pulses')
       const zorb = page.locator('.touch-actions [data-action=zorb]')

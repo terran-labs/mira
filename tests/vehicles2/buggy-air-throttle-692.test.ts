@@ -18,6 +18,7 @@ import type { Game } from '../../src/core/Game'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { AIR_GYRO_GRACE, AIR_GYRO_SPOOL, airborneGyro } from '../../src/vehicles/chassis/BrushDrivetrain'
 import type { Terrain } from '../../src/world/Terrain'
+import { armAirControl } from './harness'
 
 beforeAll(initPhysics)
 afterEach(() => {
@@ -102,7 +103,8 @@ describe('Buggy throttle-based mid-air attitude control (#692)', () => {
   it('reverses pitch cleanly mid-air (W -> S) and stays cleanly separated from winged flight (#687)', () => {
     const env = makeAirBuggy(-25, 20)
     try {
-      // Launch with W held for 0.60 s -> nose pitching UP.
+      // W pressed again in the air (#712) for 0.60 s -> nose pitching UP.
+      armAirControl(env.buggy)
       env.buggy.input.y = 1
       env.step(36)
       const peakUpRate = env.buggy.body.angvel().x

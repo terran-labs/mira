@@ -8,6 +8,7 @@
 import type { NavPoint, NavProfile, Navigator, Route } from '../pilot/types'
 import type { Terrain } from '../../world/Terrain'
 import { type CavernPlacement, floorAt, toWorld } from '../../world/terrain/caves/cavernShape'
+import { isSeaCavern } from '../../world/terrain/caves/seaCaveLayout'
 import { EDGE_MARGIN, WET_CLEARANCE } from './grid'
 
 export type PoiKind = 'spawn' | 'summit' | 'road-end' | 'road-mid' | 'vent' | 'peak' | 'shore' | 'cavern'
@@ -116,6 +117,7 @@ export function pointsOfInterest(terrain: Terrain & { data?: { caverns?: readonl
     const spot = { x: 0, z: 0 }
     for (let i = 0; i < caverns.length; i++) {
       const c = caverns[i]
+      if (isSeaCavern(c)) continue
       toWorld(c, c.length, c.bend, spot)
       add(spot.x, spot.z, 'cavern', caverns.length > 1 ? `Hidden cavern ${i + 1}` : 'Hidden cavern', floorAt(c, c.length))
     }

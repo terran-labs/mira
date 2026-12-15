@@ -8,6 +8,7 @@ import { ARRIVAL_COURT_RADIUS } from '../../src/world/architecture/arrivalCourt'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { materializationPointOf, resolveMaterializationSpot, spawnPointAt } from '../../src/world/terrain/spawn'
 
@@ -64,7 +65,7 @@ describe('connected arrival court', () => {
   })
 
   it.each(PLANETS)('keeps 8 large vehicle arrivals and four ground exits clear on $label', recipe => {
-    const data = generateTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 })
+    const data = sharedTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 })
     const sampler = new HeightSampler(data)
     const pad = materializationPointOf(sampler)
     const cos = Math.cos(pad.heading), sin = Math.sin(pad.heading)
@@ -107,7 +108,7 @@ describe('connected arrival court', () => {
 
   it('supports a vehicle from the pavilion across the lookout spur without a curb across the lane', () => {
     const recipe = PLANETS.find(p => p.id === 'alpine')!
-    const sampler = new HeightSampler(generateTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 }))
+    const sampler = new HeightSampler(sharedTerrain(1042, { ...settingsForRecipe(recipe), arrivalCourt: 1, spaceBases: 0 }))
     const pad = materializationPointOf(sampler)
     const floor = sampler.heightAt(pad.x, pad.z)
     const cos = Math.cos(pad.heading), sin = Math.sin(pad.heading)
