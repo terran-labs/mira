@@ -91,7 +91,6 @@ const LAT_FAR_STRICT = [-14, 14] as const
 const LAT_FAR_LOOSE = [-11, 11] as const
 const LAUNCH_LANE_OFFSETS = [-9, -4.5, 0, 4.5, 9] as const
 const OVERLOOK_D = [28, 48, 74, 106, 144, 184] as const
-const OVERLOOK_LAT = [-10, 0, 10] as const
 const TWO_WAY_SIGNS = [-1, 1] as const
 const TWO_WAY_LAT = [-7, 7] as const
 const TWO_WAY_FAR = [96, 132] as const
@@ -99,8 +98,126 @@ const RELIEF8_COS = Float64Array.from({ length: 8 }, (_, k) => Math.cos((k / 8) 
 const RELIEF8_SIN = Float64Array.from({ length: 8 }, (_, k) => Math.sin((k / 8) * Math.PI * 2))
 const runwayHeightsScratch = new Float64Array(LAUNCH_RUNWAY_BACK.length)
 const corridorHeightsScratch = new Float64Array(LAUNCH_CORRIDOR_FWD.length)
+const twoWayHeightsScratch = new Float64Array(TWO_WAY_RUNWAY.length * 2)
+const twoWayFarScratch = new Float64Array(TWO_WAY_FAR.length * 2)
+const overlookHeightsScratch = new Float64Array(OVERLOOK_D.length)
 
 const nScratch = { x: 0, y: 0, z: 0 }
+
+const LIQUID_GRID_DIM = 64
+const LIQUID_GRID_MASK = LIQUID_GRID_DIM - 1
+const LIQUID_GRID_MAX_PAD = 48
+const LIQUID_BIT_LAKE = 1 << 0
+const LIQUID_BIT_VOLCANO = 1 << 1
+const LIQUID_BIT_POOL_OVERFLOW = 1 << 2
+const LIQUID_POOL_SHIFT = 3
+const LIQUID_POOL_INLINE = 16 // bits 3..18
+const LIQUID_POOL_MASK = ((1 << LIQUID_POOL_INLINE) - 1) << LIQUID_POOL_SHIFT
+const LIQUID_BIT_RIVER_OVERFLOW = 1 << 19
+const LIQUID_RIVER_SHIFT = 20
+const LIQUID_RIVER_INLINE = 12 // bits 20..31
+const LIQUID_RIVER_MASK = (((1 << LIQUID_RIVER_INLINE) - 1) << LIQUID_RIVER_SHIFT) | LIQUID_BIT_RIVER_OVERFLOW
+const LIQUID_NO_RIVER_MASK = LIQUID_BIT_LAKE | LIQUID_BIT_VOLCANO | LIQUID_BIT_POOL_OVERFLOW | LIQUID_POOL_MASK
+
+interface LiquidGrid {
+  readonly size: number
+  readonly half: number
+  readonly invCellW: number
+  readonly cellMask: Uint32Array
+  readonly poolX: Float64Array
+  readonly poolZ: Float64Array
+  readonly poolR: Float64Array
+}
+
+interface ArchPier {
+  readonly x: number
+  readonly z: number
+  readonly radius: number
+}
+
+function markWrappedBox(
+  cellMask: Uint32Array,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  half: number,
+  invCellW: number,
+  bit: number,
+): void {
+  let ix0 = Math.floor((minX + half) * invCellW)
+  let ix1 = Math.floor((maxX + half) * invCellW)
+  if (ix1 - ix0 >= LIQUID_GRID_DIM) { ix0 = 0; ix1 = LIQUID_GRID_DIM - 1 }
+  let iz0 = Math.floor((minZ + half) * invCellW)
+  let iz1 = Math.floor((maxZ + half) * invCellW)
+  if (iz1 - iz0 >= LIQUID_GRID_DIM) { iz0 = 0; iz1 = LIQUID_GRID_DIM - 1 }
+  for (let iz = iz0; iz <= iz1; iz++) {
+    const row = (iz & LIQUID_GRID_MASK) * LIQUID_GRID_DIM
+    for (let ix = ix0; ix <= ix1; ix++) {
+      cellMask[row + (ix & LIQUID_GRID_MASK)] |= bit
+    }
+  }
+}
+
+function buildLiquidGrid(data: TerrainData): LiquidGrid {
+  const size = data.size
+  const half = size * 0.5
+  const invCellW = LIQUID_GRID_DIM / size
+  const cellMask = new Uint32Array(LIQUID_GRID_DIM * LIQUID_GRID_DIM)
+
+  const lake = data.lava.lake
+  if (lake) {
+    const r = lake.radius + LIQUID_GRID_MAX_PAD + 18 + 1e-6
+    const wx = wrapCoord(lake.x, size)
+    const wz = wrapCoord(lake.z, size)
+    markWrappedBox(cellMask, wx - r, wx + r, wz - r, wz + r, half, invCellW, LIQUID_BIT_LAKE)
+  }
+
+  const v = data.layout.volcano
+  {
+    const r = v.calderaRadius * 1.45 + LIQUID_GRID_MAX_PAD + 12 + 1e-6
+    const wx = wrapCoord(v.x, size)
+    const wz = wrapCoord(v.z, size)
+    markWrappedBox(cellMask, wx - r, wx + r, wz - r, wz + r, half, invCellW, LIQUID_BIT_VOLCANO)
+  }
+
+  const pools = data.lava.pools
+  const poolCount = pools.length
+  const poolX = new Float64Array(poolCount)
+  const poolZ = new Float64Array(poolCount)
+  const poolR = new Float64Array(poolCount)
+  for (let i = 0; i < poolCount; i++) {
+    const p = pools[i]
+    poolX[i] = p.x
+    poolZ[i] = p.z
+    poolR[i] = p.radius
+    const r = p.radius + LIQUID_GRID_MAX_PAD + 1e-6
+    const wx = wrapCoord(p.x, size)
+    const wz = wrapCoord(p.z, size)
+    const bit = i < LIQUID_POOL_INLINE ? (1 << (LIQUID_POOL_SHIFT + i)) : LIQUID_BIT_POOL_OVERFLOW
+    markWrappedBox(cellMask, wx - r, wx + r, wz - r, wz + r, half, invCellW, bit)
+  }
+
+  const rivers = data.lava.rivers
+  for (let i = 0; i < rivers.length; i++) {
+    const r = rivers[i]
+    const pts = r.points
+    if (pts.length < 2) continue
+    const pad = LIQUID_GRID_MAX_PAD + r.width * 0.5 + 1e-6
+    const bit = i < LIQUID_RIVER_INLINE ? (1 << (LIQUID_RIVER_SHIFT + i)) : LIQUID_BIT_RIVER_OVERFLOW
+    for (let s = 0; s < pts.length - 1; s++) {
+      const a = pts[s]
+      const b = pts[s + 1]
+      const minX = (a.x < b.x ? a.x : b.x) - pad
+      const maxX = (a.x > b.x ? a.x : b.x) + pad
+      const minZ = (a.z < b.z ? a.z : b.z) - pad
+      const maxZ = (a.z > b.z ? a.z : b.z) + pad
+      markWrappedBox(cellMask, minX, maxX, minZ, maxZ, half, invCellW, bit)
+    }
+  }
+
+  return { size, half, invCellW, cellMask, poolX, poolZ, poolR }
+}
 
 interface PoolCandidate {
   cx: number
@@ -109,6 +226,11 @@ interface PoolCandidate {
   ny: number
   relief: number
   roadDist: number
+  discoverBonus: number
+  clusterPenalty: number
+  minSpawnDistSq: number
+  nearSpawnMask: number
+  monDistSq: number
 }
 
 function sampleRoadDist(data: TerrainData, x: number, z: number): number {
@@ -120,8 +242,63 @@ function sampleRoadDist(data: TerrainData, x: number, z: number): number {
   return data.roadDist[iz * data.resolution + ix]
 }
 
-function liquidClear(data: TerrainData, x: number, z: number, pad: number): boolean {
+function liquidClear(data: TerrainData, x: number, z: number, pad: number, grid: LiquidGrid | null = null): boolean {
   const size = data.size
+  if (grid && pad <= LIQUID_GRID_MAX_PAD) {
+    const half = grid.half
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    const m = grid.cellMask[((Math.floor((wz + half) * grid.invCellW) & LIQUID_GRID_MASK) << 6) | (Math.floor((wx + half) * grid.invCellW) & LIQUID_GRID_MASK)]
+    if (m === 0) return true
+    if ((m & LIQUID_BIT_LAKE) !== 0) {
+      const lake = data.lava.lake!
+      const dx = wrapDelta(x, lake.x, size), dz = wrapDelta(z, lake.z, size), lim = lake.radius + pad + 18
+      if (dx * dx + dz * dz < lim * lim) return false
+    }
+    if ((m & LIQUID_BIT_VOLCANO) !== 0) {
+      const v = data.layout.volcano
+      const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size), lim = v.calderaRadius * 1.45 + pad + 12
+      if (dx * dx + dz * dz < lim * lim) return false
+    }
+    let pm = (m & LIQUID_POOL_MASK) >>> LIQUID_POOL_SHIFT
+    if (pm !== 0) {
+      const poolX = grid.poolX, poolZ = grid.poolZ, poolR = grid.poolR
+      while (pm !== 0) {
+        const lsb = pm & -pm
+        const i = 31 - Math.clz32(lsb)
+        pm ^= lsb
+        const dx = wrapDelta(x, poolX[i], size), dz = wrapDelta(z, poolZ[i], size), lim = poolR[i] + pad
+        if (dx * dx + dz * dz < lim * lim) return false
+      }
+    }
+    if ((m & LIQUID_BIT_POOL_OVERFLOW) !== 0) {
+      const poolX = grid.poolX, poolZ = grid.poolZ, poolR = grid.poolR
+      for (let i = LIQUID_POOL_INLINE; i < poolX.length; i++) {
+        const dx = wrapDelta(x, poolX[i], size), dz = wrapDelta(z, poolZ[i], size), lim = poolR[i] + pad
+        if (dx * dx + dz * dz < lim * lim) return false
+      }
+    }
+    if ((m & LIQUID_RIVER_MASK) !== 0) {
+      const rivers = data.lava.rivers
+      let rm = m >>> LIQUID_RIVER_SHIFT
+      while (rm !== 0) {
+        const lsb = rm & -rm
+        const i = 31 - Math.clz32(lsb)
+        rm ^= lsb
+        const r = rivers[i], b = r.bounds
+        if (x < b.minX - pad || x > b.maxX + pad || z < b.minZ - pad || z > b.maxZ + pad) continue
+        if (withinPolyline(r.points, false, x, z, pad + r.width * 0.5)) return false
+      }
+      if ((m & LIQUID_BIT_RIVER_OVERFLOW) !== 0) {
+        for (let i = LIQUID_RIVER_INLINE; i < rivers.length; i++) {
+          const r = rivers[i], b = r.bounds
+          if (x < b.minX - pad || x > b.maxX + pad || z < b.minZ - pad || z > b.maxZ + pad) continue
+          if (withinPolyline(r.points, false, x, z, pad + r.width * 0.5)) return false
+        }
+      }
+    }
+    return true
+  }
   const v = data.layout.volcano
   const lake = data.lava.lake
   if (lake) {
@@ -146,8 +323,44 @@ function liquidClear(data: TerrainData, x: number, z: number, pad: number): bool
   return true
 }
 
-function poolOrCalderaBlocked(data: TerrainData, x: number, z: number, pad: number): boolean {
+function poolOrCalderaBlocked(data: TerrainData, x: number, z: number, pad: number, grid: LiquidGrid | null = null): boolean {
   const size = data.size
+  if (grid && pad <= LIQUID_GRID_MAX_PAD) {
+    const half = grid.half
+    const wx = x >= -half && x < half ? x : wrapCoord(x, size)
+    const wz = z >= -half && z < half ? z : wrapCoord(z, size)
+    const m = grid.cellMask[((Math.floor((wz + half) * grid.invCellW) & LIQUID_GRID_MASK) << 6) | (Math.floor((wx + half) * grid.invCellW) & LIQUID_GRID_MASK)] & LIQUID_NO_RIVER_MASK
+    if (m === 0) return false
+    if ((m & LIQUID_BIT_LAKE) !== 0) {
+      const lake = data.lava.lake!
+      const dx = wrapDelta(x, lake.x, size), dz = wrapDelta(z, lake.z, size), lim = lake.radius + pad
+      if (dx * dx + dz * dz < lim * lim) return true
+    }
+    if ((m & LIQUID_BIT_VOLCANO) !== 0) {
+      const v = data.layout.volcano
+      const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size), lim = v.calderaRadius * 1.35 + pad
+      if (dx * dx + dz * dz < lim * lim) return true
+    }
+    let pm = (m & LIQUID_POOL_MASK) >>> LIQUID_POOL_SHIFT
+    if (pm !== 0) {
+      const poolX = grid.poolX, poolZ = grid.poolZ, poolR = grid.poolR
+      while (pm !== 0) {
+        const lsb = pm & -pm
+        const i = 31 - Math.clz32(lsb)
+        pm ^= lsb
+        const dx = wrapDelta(x, poolX[i], size), dz = wrapDelta(z, poolZ[i], size), lim = poolR[i] + pad
+        if (dx * dx + dz * dz < lim * lim) return true
+      }
+    }
+    if ((m & LIQUID_BIT_POOL_OVERFLOW) !== 0) {
+      const poolX = grid.poolX, poolZ = grid.poolZ, poolR = grid.poolR
+      for (let i = LIQUID_POOL_INLINE; i < poolX.length; i++) {
+        const dx = wrapDelta(x, poolX[i], size), dz = wrapDelta(z, poolZ[i], size), lim = poolR[i] + pad
+        if (dx * dx + dz * dz < lim * lim) return true
+      }
+    }
+    return false
+  }
   const v = data.layout.volcano
   const lake = data.lava.lake
   if (lake) {
@@ -216,6 +429,7 @@ function scoreApproachRunway(
   dz: number,
   wet: boolean,
   strict: boolean,
+  poolGrid: LiquidGrid | null,
 ): number {
   const rx = -dz
   const rz = dx
@@ -244,14 +458,12 @@ function scoreApproachRunway(
     prevH = bh
   }
 
+  // Lateral height & normal checks before liquid/obstacle corridor scans.
   for (let i = 0; i < count; i++) {
     const d = LAUNCH_RUNWAY_BACK[i]
     const bx = x - dx * d
     const bz = z - dz * d
     const bh = heights[i]
-    if (s.normalAt(bx, bz, nScratch).y < 0.84) return -Infinity
-    if (!liquidClear(data, bx, bz, 10)) return -Infinity
-    if (d >= 18 && obstacleInCorridor(data, placed, bx, bz, 10)) return -Infinity
     if (d === 18 || d === 40 || d === 70) {
       for (let li = 0; li < 2; li++) {
         const lat = LAT_RUNWAY[li]
@@ -260,6 +472,15 @@ function scoreApproachRunway(
         if (Math.abs(lh - bh) > 2.4) return -Infinity
       }
     }
+    if (s.normalAt(bx, bz, nScratch).y < 0.84) return -Infinity
+  }
+
+  for (let i = 0; i < count; i++) {
+    const d = LAUNCH_RUNWAY_BACK[i]
+    const bx = x - dx * d
+    const bz = z - dz * d
+    if (!liquidClear(data, bx, bz, 10, poolGrid)) return -Infinity
+    if (d >= 18 && obstacleInCorridor(data, placed, bx, bz, 10)) return -Infinity
   }
 
   const avgDev = count > 0 ? sumDev / count : 0
@@ -278,11 +499,12 @@ function evaluateLaunchForward(
   dz: number,
   wet: boolean,
   strict: boolean,
+  poolGrid: LiquidGrid | null,
 ): number {
   const rx = -dz
   const rz = dx
 
-  // 1. Centerline pass first: immediate reject on any close cliff wall before touching lateral samples.
+  // 1. Centerline height pass first: reject close cliff walls before normals, liquid, or lateral samples.
   let minGapH = Infinity
   let waterMidCount = 0
   let waterAllCount = 0
@@ -312,23 +534,47 @@ function evaluateLaunchForward(
       if (fh > y + 4.0 && s.normalAt(fx, fz, nScratch).y < 0.78) return -Infinity
     }
 
-    if (d <= 150 && poolOrCalderaBlocked(data, fx, fz, 8)) return -Infinity
-    if (d <= 120 && obstacleInCorridor(data, placed, fx, fz, 12)) return -Infinity
-
     if (d <= 80 && fh < minGapH) minGapH = fh
     if (wet && d >= 24 && d <= 120 && fh < 0.1) waterMidCount++
     if (wet && d >= 24 && d <= 170 && fh < 0.1) waterAllCount++
-    if (d >= 65 && d <= 185 && (!wet || fh >= 1.5)) {
-      if (s.normalAt(fx, fz, nScratch).y >= 0.85) farDryCount++
-    }
     if (d >= 112 && d <= 184) {
       landFarSum += fh
       landFarN++
     }
   }
 
-  // 2. Lateral corridor clearance (+/-11 m mid, +/-14 m far).
+  // 2. Count farDryCount & evaluate targetBonus BEFORE touching lateral samples (pure centerline result).
+  for (let i = 0; i < LAUNCH_CORRIDOR_FWD.length; i++) {
+    const d = LAUNCH_CORRIDOR_FWD[i]
+    if (d >= 65 && d <= 185 && (!wet || centerHeights[i] >= 1.5)) {
+      if (s.normalAt(x + dx * d, z + dz * d, nScratch).y >= 0.85) farDryCount++
+    }
+  }
+
   const gapDrop = Math.max(0, y - minGapH)
+  let targetBonus = 0
+  if (wet && waterMidCount >= 2 && farDryCount >= 2) {
+    targetBonus = 48 + Math.min(10, waterMidCount * 2)
+  } else if (gapDrop >= 3.5 && farDryCount >= 2) {
+    targetBonus = 34 + Math.min(8, (gapDrop - 3.5) * 0.8)
+  } else if (wet && waterAllCount >= 3) {
+    targetBonus = 22
+  } else if (landFarN > 0 && y - landFarSum / landFarN >= 4.0) {
+    targetBonus = 20
+  }
+  if (!(targetBonus > 0 && farDryCount > 0)) return -Infinity
+
+  // 3. Centerline pool/caldera and obstacle clearance.
+  for (let i = 0; i < LAUNCH_CORRIDOR_FWD.length; i++) {
+    const d = LAUNCH_CORRIDOR_FWD[i]
+    if (d > 150) break
+    const fx = x + dx * d
+    const fz = z + dz * d
+    if (poolOrCalderaBlocked(data, fx, fz, 8, poolGrid)) return -Infinity
+    if (d <= 120 && obstacleInCorridor(data, placed, fx, fz, 12)) return -Infinity
+  }
+
+  // 4. Lateral corridor clearance (+/-11 m mid, +/-14 m far).
   const hasGap = gapDrop >= 3.0
   const latMid = strict ? LAT_MID_STRICT : LAT_MID_LOOSE
   const latFar = strict ? LAT_FAR_STRICT : LAT_FAR_LOOSE
@@ -357,28 +603,32 @@ function evaluateLaunchForward(
     }
   }
 
-  let targetBonus = 0
-  if (wet && waterMidCount >= 2 && farDryCount >= 2) {
-    targetBonus = 48 + Math.min(10, waterMidCount * 2)
-  } else if (gapDrop >= 3.5 && farDryCount >= 2) {
-    targetBonus = 34 + Math.min(8, (gapDrop - 3.5) * 0.8)
-  } else if (wet && waterAllCount >= 3) {
-    targetBonus = 22
-  } else if (landFarN > 0 && y - landFarSum / landFarN >= 4.0) {
-    targetBonus = 20
-  }
-
-  return targetBonus > 0 && farDryCount > 0 ? targetBonus : -Infinity
+  return targetBonus
 }
 
 function clearLaunchLane(s: HeightSampler, x: number, y: number, z: number, dx: number, dz: number): boolean {
+  // Coarse-first universal conjunction: check stride-12 center & outer edges first to reject blocked lanes early.
+  for (let d = 22; d <= 210; d += 12) {
+    const maxRise = d <= 74 ? 2.8 : d <= 158 ? 8.5 : 11
+    for (let k = 0; k < 3; k++) {
+      const offset = LAUNCH_LANE_OFFSETS[k === 0 ? 2 : k === 1 ? 0 : 4]
+      const px = x + dx * d - dz * offset
+      const pz = z + dz * d + dx * offset
+      const rise = s.heightAt(px, pz) - y
+      if (rise > maxRise) return false
+      if (rise > 2 && s.normalAt(px, pz, nScratch).y < 0.80) return false
+    }
+  }
   for (let d = 22; d <= 210; d += 2) {
+    const maxRise = d <= 74 ? 2.8 : d <= 158 ? 8.5 : 11
+    const coarseRow = (d - 22) % 12 === 0
     for (let oi = 0; oi < 5; oi++) {
+      if (coarseRow && (oi === 0 || oi === 2 || oi === 4)) continue
       const offset = LAUNCH_LANE_OFFSETS[oi]
       const px = x + dx * d - dz * offset
       const pz = z + dz * d + dx * offset
       const rise = s.heightAt(px, pz) - y
-      if (rise > (d <= 74 ? 2.8 : d <= 158 ? 8.5 : 11)) return false
+      if (rise > maxRise) return false
       if (rise > 2 && s.normalAt(px, pz, nScratch).y < 0.80) return false
     }
   }
@@ -397,80 +647,119 @@ function orientationClear(
   kind: ArchitectureKind,
   wet: boolean,
   strict: boolean,
+  poolGrid: LiquidGrid | null,
 ): number {
   if (kind === 'launch-ramp') {
-    const approach = scoreApproachRunway(s, data, placed, x, y, z, dx, dz, wet, strict)
+    const approach = scoreApproachRunway(s, data, placed, x, y, z, dx, dz, wet, strict, poolGrid)
     if (!Number.isFinite(approach)) return -Infinity
-    const forward = evaluateLaunchForward(s, data, placed, x, y, z, dx, dz, wet, strict)
+    const forward = evaluateLaunchForward(s, data, placed, x, y, z, dx, dz, wet, strict, poolGrid)
     if (!Number.isFinite(forward)) return -Infinity
     return approach + forward
   }
 
   if (kind === 'sky-overlook') {
-    const approach = scoreApproachRunway(s, data, placed, x, y, z, dx, dz, wet, strict)
+    const approach = scoreApproachRunway(s, data, placed, x, y, z, dx, dz, wet, strict, poolGrid)
     if (!Number.isFinite(approach)) return -Infinity
     const rx = -dz
     const rz = dx
     let dropSum = 0
     let dropN = 0
+    // Centerline heights first before lateral checks; dropSum accumulates in exact di=0..5 order.
     for (let di = 0; di < OVERLOOK_D.length; di++) {
       const d = OVERLOOK_D[di]
-      for (let li = 0; li < 3; li++) {
-        const lat = OVERLOOK_LAT[li]
+      const fx = x + dx * d
+      const fz = z + dz * d
+      const fh = s.heightAt(fx, fz)
+      if (fh > y + 6.0) return -Infinity
+      if (fh > y + 2.5 && s.normalAt(fx, fz, nScratch).y < 0.80) return -Infinity
+      overlookHeightsScratch[di] = fh
+    }
+    for (let di = 0; di < OVERLOOK_D.length; di++) {
+      const d = OVERLOOK_D[di]
+      for (let li = 0; li < 2; li++) {
+        const lat = li === 0 ? -10 : 10
         const fx = x + dx * d + rx * lat
         const fz = z + dz * d + rz * lat
         const fh = s.heightAt(fx, fz)
         if (fh > y + 6.0) return -Infinity
         if (fh > y + 2.5 && s.normalAt(fx, fz, nScratch).y < 0.80) return -Infinity
-        if (lat === 0) {
-          dropSum += y - fh
-          dropN++
-        }
       }
+      dropSum += y - overlookHeightsScratch[di]
+      dropN++
     }
     return approach + (dropN > 0 ? (dropSum / dropN) * 0.9 : 0)
   }
 
   // Two-way structures: spine-ramp, chevron-arcade, split-kickers.
+  // Pass 1: cheap centerline heights + grades + far heights on both sides before normals/liquid/laterals.
   const rx = -dz
   const rz = dx
-  let devSum = 0
-  let devN = 0
+  const runwayLen = strict ? TWO_WAY_RUNWAY.length : 4 // TWO_WAY_RUNWAY[4] is 78 > 56
   for (let si = 0; si < 2; si++) {
     const sign = TWO_WAY_SIGNS[si]
+    const base = si * TWO_WAY_RUNWAY.length
     let prevD = 0
     let prevH = y
-    for (let di = 0; di < TWO_WAY_RUNWAY.length; di++) {
+    for (let di = 0; di < runwayLen; di++) {
       const d = TWO_WAY_RUNWAY[di]
-      if (!strict && d > 56) break
-      const px = x + sign * dx * d
-      const pz = z + sign * dz * d
-      const ph = s.heightAt(px, pz)
+      const ph = s.heightAt(x + sign * dx * d, z + sign * dz * d)
       if (wet && ph < (d <= 24 ? 1.5 : 1.0)) return -Infinity
       if (d <= 24 && Math.abs(ph - y) > 3.2) return -Infinity
       if (d <= 56 && Math.abs(ph - y) > 5.0) return -Infinity
       if (ph > y + 6.8 || ph < y - 9.0) return -Infinity
       if (Math.abs(ph - prevH) / (d - prevD) > 0.25) return -Infinity
-      if (s.normalAt(px, pz, nScratch).y < 0.84) return -Infinity
-      if (!liquidClear(data, px, pz, 10)) return -Infinity
-      if (d >= 24 && obstacleInCorridor(data, placed, px, pz, 10)) return -Infinity
+      twoWayHeightsScratch[base + di] = ph
+      prevD = d
+      prevH = ph
+    }
+    const farBase = si * 2
+    for (let fi = 0; fi < 2; fi++) {
+      const d = TWO_WAY_FAR[fi]
+      const fh = s.heightAt(x + sign * dx * d, z + sign * dz * d)
+      if (fh > y + 8.5) return -Infinity
+      twoWayFarScratch[farBase + fi] = fh
+    }
+  }
+
+  // Pass 2: lateral heights and normals on survivors before liquid/obstacle corridor scans.
+  for (let si = 0; si < 2; si++) {
+    const sign = TWO_WAY_SIGNS[si]
+    const base = si * TWO_WAY_RUNWAY.length
+    for (let di = 0; di < runwayLen; di++) {
+      const d = TWO_WAY_RUNWAY[di]
+      const px = x + sign * dx * d
+      const pz = z + sign * dz * d
+      const ph = twoWayHeightsScratch[base + di]
       for (let li = 0; li < 2; li++) {
         const lat = TWO_WAY_LAT[li]
         const lh = s.heightAt(px + rx * lat, pz + rz * lat)
         if (Math.abs(lh - ph) > 2.8) return -Infinity
       }
-      devSum += Math.abs(ph - y)
-      devN++
-      prevD = d
-      prevH = ph
+      if (s.normalAt(px, pz, nScratch).y < 0.84) return -Infinity
     }
+    const farBase = si * 2
     for (let fi = 0; fi < 2; fi++) {
-      const d = TWO_WAY_FAR[fi]
-      const fx = x + sign * dx * d
-      const fz = z + sign * dz * d
-      const fh = s.heightAt(fx, fz)
-      if (fh > y + 8.5) return -Infinity
-      if (fh > y + 3.0 && s.normalAt(fx, fz, nScratch).y < 0.80) return -Infinity
+      if (twoWayFarScratch[farBase + fi] > y + 3.0) {
+        const d = TWO_WAY_FAR[fi]
+        if (s.normalAt(x + sign * dx * d, z + sign * dz * d, nScratch).y < 0.80) return -Infinity
+      }
+    }
+  }
+
+  // Pass 3: liquid & obstacle checks + exact-order devSum accumulation.
+  let devSum = 0
+  let devN = 0
+  for (let si = 0; si < 2; si++) {
+    const sign = TWO_WAY_SIGNS[si]
+    const base = si * TWO_WAY_RUNWAY.length
+    for (let di = 0; di < runwayLen; di++) {
+      const d = TWO_WAY_RUNWAY[di]
+      const px = x + sign * dx * d
+      const pz = z + sign * dz * d
+      if (!liquidClear(data, px, pz, 10, poolGrid)) return -Infinity
+      if (d >= 24 && obstacleInCorridor(data, placed, px, pz, 10)) return -Infinity
+      devSum += Math.abs(twoWayHeightsScratch[base + di] - y)
+      devN++
     }
   }
   return 12 - (devN > 0 ? (devSum / devN) * 1.4 : 0)
@@ -507,20 +796,21 @@ function shapeApron(data: TerrainData, site: ArchitecturePlacement | MonumentPla
 /** Grade a straight run on the existing heightfield. Its road centreline also
  * feeds paint, surface grip, map rendering and the vegetation exclusion mask. */
 function planRampRoad(data: TerrainData, sampler: HeightSampler, site: ArchitecturePlacement,
-  others: ArchitecturePlacement[], direction: number, lane: number, landing: boolean) {
+  others: ArchitecturePlacement[], direction: number, lane: number, landing: boolean,
+  poolGrid: LiquidGrid | null = null, precomputedPiers?: readonly ArchPier[]) {
   const dx = site.dirX * direction, dz = site.dirZ * direction
   const ox = site.x + site.dirZ * lane, oz = site.z - site.dirX * lane
   const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
   const inner = landing ? 32 : 12
   const limit = landing ? RAMP_LANDING_LIMIT : 80
-  const piers = (data.arches ?? []).flatMap(arch => archPierPositions(arch).map(p => ({ ...p, radius: arch.pierRadius })))
+  const piers = precomputedPiers ?? (data.arches ?? []).flatMap(arch => archPierPositions(arch).map(p => ({ ...p, radius: arch.pierRadius })))
   const clear = (dist: number) => {
     const x = ox + dx * dist, z = oz + dz * dist
     // The switchbacks cut deep benches. A runway parallel to their shoulder
     // cannot grade that same ground to a second, conflicting height.
     if (data.layout.massif && sampleRoadDist(data, x, z) <= reach) return false
     return (data.settings.dry || sampler.heightAt(x, z) > 1.5) &&
-      liquidClear(data, x, z, ROAD_FLAT_HALF) &&
+      liquidClear(data, x, z, ROAD_FLAT_HALF, poolGrid) &&
       !data.lava.rivers.some(r => {
         const b = r.bounds, lim = RIVER_ROAD_CLEARANCE + 2
         if (x < b.minX - lim || x > b.maxX + lim || z < b.minZ - lim || z > b.maxZ + lim) return false
@@ -601,6 +891,7 @@ function gradeRampRoad(data: TerrainData, sampler: HeightSampler, plan: NonNulla
 /** Choose the shortest dry avenue with the least earthwork. Stay on the
  * placed landmark's tile so an approach never cuts across the world seam. */
 export function planMonumentApproach(data: TerrainData, sampler: HeightSampler, mon: Pick<MonumentPlacement, 'x' | 'y' | 'z' | 'radius'>) {
+  const liquidGrid = buildLiquidGrid(data)
   const limit = 0.3 * data.size + mon.radius
   const joins = data.roads.flatMap(road => road.points.filter((_, i) => i % 4 === 0))
     .map(p => { const mdx = mon.x - p.x, mdz = mon.z - p.z; return { p, length: Math.sqrt(mdx * mdx + mdz * mdz) } })
@@ -619,7 +910,7 @@ export function planMonumentApproach(data: TerrainData, sampler: HeightSampler, 
     for (let d = 4; d < end && cost < bestCost; d += 4) {
       const x = p.x + dx * d, z = p.z + dz * d
       const h = sampler.heightAt(x, z)
-      if ((!data.settings.dry && h < 1.5) || !liquidClear(data, x, z, ROAD_FLAT_HALF) ||
+      if ((!data.settings.dry && h < 1.5) || !liquidClear(data, x, z, ROAD_FLAT_HALF, liquidGrid) ||
         data.layout.spawns.some(pad => { const sdx = x - pad.x, sdz = z - pad.z; return sdx * sdx + sdz * sdz < SPAWN_BLEND_RADIUS * SPAWN_BLEND_RADIUS }) ||
         (d > ROAD_FLAT_HALF * 3 && sampleRoadDist(data, x, z) < ROAD_FLAT_HALF)) {
         cost = Infinity
@@ -659,15 +950,21 @@ export const architecturePass: TerrainPass = {
     const plans = new Map<ArchitecturePlacement, NonNullable<ReturnType<typeof planRampRoad>>[]>()
 
     const n = { x: 0, y: 0, z: 0 }
+    const poolGrid = buildLiquidGrid(data)
 
-    const rawPool: [number, number][] = []
     // Alpine ridges leave fewer level runways between the spawn clearings.
     const grid = look === 2 ? 64 : 40
+    const rawCap = grid * grid + (dry ? 0 : L.isles.length * 20 + 32 * 4) + L.peaks.length * 12 + 24
+    const rawX = new Float64Array(rawCap)
+    const rawZ = new Float64Array(rawCap)
+    let rawCount = 0
     for (let gx = 0; gx < grid; gx++) {
       for (let gz = 0; gz < grid; gz++) {
         const cx = -half + ((gx + next()) / grid) * size
         const cz = -half + ((gz + next()) / grid) * size
-        rawPool.push([wrapCoord(cx, size), wrapCoord(cz, size)])
+        rawX[rawCount] = wrapCoord(cx, size)
+        rawZ[rawCount] = wrapCoord(cz, size)
+        rawCount++
       }
     }
     if (!dry) {
@@ -675,7 +972,9 @@ export const architecturePass: TerrainPass = {
         for (let k = 0; k < 20; k++) {
           const a = (k / 20) * Math.PI * 2 + next() * 0.25
           const rr = isle.radius * (0.52 + next() * 0.42)
-          rawPool.push([wrapCoord(isle.x + Math.cos(a) * rr, size), wrapCoord(isle.z + Math.sin(a) * rr, size)])
+          rawX[rawCount] = wrapCoord(isle.x + Math.cos(a) * rr, size)
+          rawZ[rawCount] = wrapCoord(isle.z + Math.sin(a) * rr, size)
+          rawCount++
         }
       }
       for (let k = 0; k < 32; k++) {
@@ -690,7 +989,9 @@ export const architecturePass: TerrainPass = {
           if (h < 2.2 || h > 22) continue
           const outH = s.heightAt(cx + ux * 45, cz + uz * 45)
           if (outH < 0.6) {
-            rawPool.push([cx, cz])
+            rawX[rawCount] = cx
+            rawZ[rawCount] = cz
+            rawCount++
             added++
           }
         }
@@ -700,22 +1001,30 @@ export const architecturePass: TerrainPass = {
       for (let k = 0; k < 12; k++) {
         const a = (k / 12) * Math.PI * 2 + next() * 0.3
         const rr = pk.radius * (0.85 + next() * 0.5)
-        rawPool.push([wrapCoord(pk.x + Math.cos(a) * rr, size), wrapCoord(pk.z + Math.sin(a) * rr, size)])
+        rawX[rawCount] = wrapCoord(pk.x + Math.cos(a) * rr, size)
+        rawZ[rawCount] = wrapCoord(pk.z + Math.sin(a) * rr, size)
+        rawCount++
       }
     }
     const v = L.volcano
     for (let k = 0; k < 24; k++) {
       const a = (k / 24) * Math.PI * 2 + next() * 0.15
       const rr = v.radius * (1 + v.gentleStretch * 0.5) + 45 + next() * 85
-      rawPool.push([wrapCoord(v.x + Math.cos(a) * rr, size), wrapCoord(v.z + Math.sin(a) * rr, size)])
+      rawX[rawCount] = wrapCoord(v.x + Math.cos(a) * rr, size)
+      rawZ[rawCount] = wrapCoord(v.z + Math.sin(a) * rr, size)
+      rawCount++
     }
 
     const mon = data.monument
     const caves = data.caves ?? []
     const arches = data.arches ?? []
+    const archPiers: ArchPier[] = arches.flatMap(arch => archPierPositions(arch).map(p => ({ x: p.x, z: p.z, radius: arch.pierRadius })))
     const pad0 = L.spawns[0]
+    const spawns = L.spawns
+    const spawnCount = spawns.length
     const spawnPadMargin = size < 1400 ? 55 : 110
     const spawnClusterRadius = size < 1400 ? 270 : 425
+    const spawnClusterR2 = spawnClusterRadius * spawnClusterRadius
     const minBaseRadius = 19
 
     const roadBoxes = data.roads.map((road) => {
@@ -732,9 +1041,8 @@ export const architecturePass: TerrainPass = {
       return { road, minX, maxX, minZ, maxZ }
     })
 
-    const exactRoadDist = (cx: number, cz: number, cap: number): number => {
-      const rd = sampleRoadDist(data, cx, cz)
-      if (rd < 22) return rd
+    // Called strictly after `sampleRoadDist(data, cx, cz) < 22` was already rejected.
+    const exactRoadDistPast22 = (cx: number, cz: number, cap: number): number => {
       let best = Infinity
       for (let r = 0; r < roadBoxes.length; r++) {
         const rb = roadBoxes[r]
@@ -749,44 +1057,91 @@ export const architecturePass: TerrainPass = {
     // Pre-filter candidates once so slots only inspect valid land footprints.
     const candidates: PoolCandidate[] = []
     const preRoadMin = ROAD_FLAT_HALF + minBaseRadius + 6
-    for (let i = 0; i < rawPool.length; i++) {
-      const [cx, cz] = rawPool[i]
-      if (sampleRoadDist(data, cx, cz) < 22) continue
+    const preSpawnMinR = SPAWN_BLEND_RADIUS + minBaseRadius + spawnPadMargin
+    const preSpawnMinR2 = preSpawnMinR * preSpawnMinR
+    const preMonMinR2 = mon ? (mon.radius + minBaseRadius + 34) * (mon.radius + minBaseRadius + 34) : 0
+    const caveR2 = new Float64Array(caves.length)
+    for (let i = 0; i < caves.length; i++) {
+      const cr = caves[i].clearRadius + minBaseRadius + 22
+      caveR2[i] = cr * cr
+    }
+    const archR2 = new Float64Array(arches.length)
+    for (let i = 0; i < arches.length; i++) {
+      const ar = arches[i].halfSpan + arches[i].pierRadius + minBaseRadius + 24
+      archR2[i] = ar * ar
+    }
+    const res = data.resolution
+    const resMax = res - 1
+    const cell = data.cell
+    const roadDistGrid = data.roadDist
+
+    for (let i = 0; i < rawCount; i++) {
+      const cx = rawX[i]
+      const cz = rawZ[i]
+      const ix = Math.max(0, Math.min(resMax, Math.round((cx + half) / cell)))
+      const iz = Math.max(0, Math.min(resMax, Math.round((cz + half) / cell)))
+      if (roadDistGrid[iz * res + ix] < 22) continue
       const y = s.heightAt(cx, cz)
       if (!dry && y < 2.2) continue
       const ny = s.normalAt(cx, cz, n).y
       if (ny < 0.85) continue
       let blocked = false
-      for (const sp of L.spawns) {
-        const minR = SPAWN_BLEND_RADIUS + minBaseRadius + spawnPadMargin
+      let minSpawnDistSq = Infinity
+      let nearSpawnMask = 0
+      let spawnDisks = 0
+      for (let si = 0; si < spawnCount; si++) {
+        const sp = spawns[si]
         const dx = wrapDelta(cx, sp.x, size), dz = wrapDelta(cz, sp.z, size)
-        if (dx * dx + dz * dz < minR * minR) { blocked = true; break }
+        const d2 = dx * dx + dz * dz
+        if (d2 < preSpawnMinR2) { blocked = true; break }
+        if (d2 < minSpawnDistSq) minSpawnDistSq = d2
+        if (d2 < spawnClusterR2) {
+          spawnDisks++
+          if (si < 30) nearSpawnMask |= 1 << si
+        }
       }
       if (blocked) continue
-      if (!liquidClear(data, cx, cz, minBaseRadius + 14)) continue
+      if (!liquidClear(data, cx, cz, minBaseRadius + 14, poolGrid)) continue
+      let monDistSq = Infinity
       if (mon) {
-        const mr = mon.radius + minBaseRadius + 34
         const dx = wrapDelta(cx, mon.x, size), dz = wrapDelta(cz, mon.z, size)
-        if (dx * dx + dz * dz < mr * mr) continue
+        monDistSq = dx * dx + dz * dz
+        if (monDistSq < preMonMinR2) continue
       }
-      for (const c of caves) {
-        const cr = c.clearRadius + minBaseRadius + 22
+      for (let ci = 0; ci < caves.length; ci++) {
+        const c = caves[ci]
         const dx = wrapDelta(cx, c.x, size), dz = wrapDelta(cz, c.z, size)
-        if (dx * dx + dz * dz < cr * cr) { blocked = true; break }
+        if (dx * dx + dz * dz < caveR2[ci]) { blocked = true; break }
       }
       if (blocked) continue
-      for (const a of arches) {
-        const ar = a.halfSpan + a.pierRadius + minBaseRadius + 24
+      for (let ai = 0; ai < arches.length; ai++) {
+        const a = arches[ai]
         const dx = wrapDelta(cx, a.x, size), dz = wrapDelta(cz, a.z, size)
-        if (dx * dx + dz * dz < ar * ar) { blocked = true; break }
+        if (dx * dx + dz * dz < archR2[ai]) { blocked = true; break }
       }
       if (blocked) continue
       const relief = footprintRelief(s, cx, cz, y, 15.5, !dry)
       if (relief > 4.8) continue
-      const roadDist = exactRoadDist(cx, cz, 56)
+      const roadDist = exactRoadDistPast22(cx, cz, 56)
       if (roadDist < preRoadMin) continue
-      candidates.push({ cx, cz, y, ny, relief, roadDist })
+      const d0 = Math.hypot(wrapDelta(cx, pad0.x, size), wrapDelta(cz, pad0.z, size))
+      candidates.push({
+        cx,
+        cz,
+        y,
+        ny,
+        relief,
+        roadDist,
+        discoverBonus: smoothstep(750, 280, d0) * 4,
+        clusterPenalty: spawnDisks > 1 ? (spawnDisks - 1) * 4 : 0,
+        minSpawnDistSq,
+        nearSpawnMask,
+        monDistSq,
+      })
     }
+
+    let placedSpawnMask = 0
+    const spawnMaskFast = spawnCount <= 30
 
     const clearsDynamic = (
       cand: PoolCandidate,
@@ -794,31 +1149,39 @@ export const architecturePass: TerrainPass = {
       roadMargin: number,
       spacing: number,
     ): boolean => {
-      const { cx, cz, roadDist } = cand
       const roadMin = ROAD_FLAT_HALF + radius + roadMargin
-      if (roadDist < roadMin) return false
-      for (const sp of L.spawns) {
-        const minR = SPAWN_BLEND_RADIUS + radius + spawnPadMargin
-        const dx = wrapDelta(cx, sp.x, size), dz = wrapDelta(cz, sp.z, size)
-        const d2 = dx * dx + dz * dz
-        if (d2 < minR * minR) return false
-        if (d2 < spawnClusterRadius * spawnClusterRadius) {
-          for (const prev of placed) {
-            const pdx = wrapDelta(prev.x, sp.x, size), pdz = wrapDelta(prev.z, sp.z, size)
-            if (pdx * pdx + pdz * pdz < spawnClusterRadius * spawnClusterRadius) return false
+      if (cand.roadDist < roadMin) return false
+      const minR = SPAWN_BLEND_RADIUS + radius + spawnPadMargin
+      if (cand.minSpawnDistSq < minR * minR) return false
+      if (mon) {
+        const mr = mon.radius + radius + 34
+        if (cand.monDistSq < mr * mr) return false
+      }
+      const { cx, cz } = cand
+      const spacing2 = spacing * spacing
+      for (let pi = 0; pi < placed.length; pi++) {
+        const prev = placed[pi]
+        const dx = wrapDelta(cx, prev.x, size), dz = wrapDelta(cz, prev.z, size)
+        if (dx * dx + dz * dz < spacing2) return false
+      }
+      if (placed.length > 0) {
+        if (spawnMaskFast) {
+          if ((cand.nearSpawnMask & placedSpawnMask) !== 0) return false
+        } else {
+          for (let si = 0; si < spawnCount; si++) {
+            const sp = spawns[si]
+            const dx = wrapDelta(cx, sp.x, size), dz = wrapDelta(cz, sp.z, size)
+            if (dx * dx + dz * dz < spawnClusterR2) {
+              for (let pi = 0; pi < placed.length; pi++) {
+                const prev = placed[pi]
+                const pdx = wrapDelta(prev.x, sp.x, size), pdz = wrapDelta(prev.z, sp.z, size)
+                if (pdx * pdx + pdz * pdz < spawnClusterR2) return false
+              }
+            }
           }
         }
       }
-      if (!liquidClear(data, cx, cz, radius + 14)) return false
-      if (mon) {
-        const mr = mon.radius + radius + 34
-        const dx = wrapDelta(cx, mon.x, size), dz = wrapDelta(cz, mon.z, size)
-        if (dx * dx + dz * dz < mr * mr) return false
-      }
-      for (const prev of placed) {
-        const dx = wrapDelta(cx, prev.x, size), dz = wrapDelta(cz, prev.z, size)
-        if (dx * dx + dz * dz < spacing * spacing) return false
-      }
+      if (!liquidClear(data, cx, cz, radius + 14, poolGrid)) return false
       return true
     }
 
@@ -830,6 +1193,13 @@ export const architecturePass: TerrainPass = {
     const orientFamilyIdx = (kind: ArchitectureKind, strict: boolean): number =>
       (kind === 'launch-ramp' ? 0 : kind === 'sky-overlook' ? 2 : 4) + (strict ? 1 : 0)
     const invalidateNear = (px: number, pz: number): void => {
+      if (spawnMaskFast) {
+        for (let si = 0; si < spawnCount; si++) {
+          const sp = spawns[si]
+          const pdx = wrapDelta(px, sp.x, size), pdz = wrapDelta(pz, sp.z, size)
+          if (pdx * pdx + pdz * pdz < spawnClusterR2) placedSpawnMask |= 1 << si
+        }
+      }
       const lim2 = 200 * 200
       for (let ci = 0; ci < candidates.length; ci++) {
         const c = candidates[ci]
@@ -853,6 +1223,11 @@ export const architecturePass: TerrainPass = {
       const roadMargin = strict ? 10 : 6
       const spacing = strict ? (size < 1400 ? 150 : 240) : (size < 1400 ? 115 : 150)
       const cache = orientCaches[orientFamilyIdx(kind, strict)]
+      const maxOrient = kind === 'launch-ramp'
+        ? (!dry ? 72 : 56)
+        : kind === 'sky-overlook'
+          ? Infinity
+          : 12
 
       let bestScore = -Infinity
       let best: ArchitecturePlacement | null = null
@@ -860,6 +1235,17 @@ export const architecturePass: TerrainPass = {
       for (let i = 0; i < candidates.length; i++) {
         const c = candidates[i]
         if (c.ny < minNy || c.relief > maxRelief) continue
+
+        const discoverBonus = slotIdx === 0 ? c.discoverBonus : 0
+        const flatBonus = (c.ny - minNy) * 18
+        const jitter = unit(hash2(i, seed, 919 + slotIdx)) * 3.0
+        const clusterPenalty = c.clusterPenalty
+        // Exact upper-bound prune: skip clearsDynamic, orientationClear, and clearLaunchLane when
+        // even the maximum possible orientation score cannot beat bestScore.
+        if (maxOrient !== Infinity && maxOrient + discoverBonus + flatBonus + jitter - clusterPenalty + 1e-9 <= bestScore) {
+          continue
+        }
+
         if (!clearsDynamic(c, radius, roadMargin, spacing)) continue
 
         let scores = cache.get(i)
@@ -867,7 +1253,7 @@ export const architecturePass: TerrainPass = {
           scores = new Float64Array(16)
           for (let di = 0; di < 16; di++) {
             const d = DIRS_16[di]
-            scores[di] = orientationClear(s, data, placed, c.cx, c.y, c.cz, d[0], d[1], kind, !dry, strict)
+            scores[di] = orientationClear(s, data, placed, c.cx, c.y, c.cz, d[0], d[1], kind, !dry, strict, poolGrid)
           }
           cache.set(i, scores)
         }
@@ -875,36 +1261,54 @@ export const architecturePass: TerrainPass = {
         let bestDir: [number, number] | null = null
         let bestOrient = -Infinity
         const rotOffset = hash2(i, slotIdx, seed) & 15
-        for (let k = 0; k < 16; k++) {
-          const di = (k + rotOffset) & 15
-          const sc = scores[di]
-          if (sc > bestOrient) {
-            const d = DIRS_16[di]
-            if (kind === 'launch-ramp') {
-              const lk = (i << 4) | di
-              let ok = launchLaneCache[lk]
-              if (ok === 0) {
-                ok = clearLaunchLane(s, c.cx, c.y, c.cz, d[0], d[1]) ? 2 : 1
-                launchLaneCache[lk] = ok
+        if (kind === 'launch-ramp') {
+          // Evaluate clearLaunchLane strictly in descending score order (tie-breaking by smallest k),
+          // stopping as soon as the highest surviving direction passes or no remaining direction can beat bestScore.
+          const minNeeded = bestScore === -Infinity
+            ? -Infinity
+            : bestScore - (discoverBonus + flatBonus + jitter - clusterPenalty) - 1e-9
+          let triedMask = 0
+          for (;;) {
+            let pickK = -1
+            let pickDi = -1
+            let pickSc = -Infinity
+            for (let k = 0; k < 16; k++) {
+              if ((triedMask & (1 << k)) !== 0) continue
+              const di = (k + rotOffset) & 15
+              const sc = scores[di]
+              if (sc > pickSc) {
+                pickSc = sc
+                pickK = k
+                pickDi = di
               }
-              if (ok !== 2) continue
             }
-            bestOrient = sc
-            bestDir = d
+            if (pickK < 0 || !Number.isFinite(pickSc) || pickSc <= minNeeded) break
+            triedMask |= 1 << pickK
+            const lk = (i << 4) | pickDi
+            let ok = launchLaneCache[lk]
+            if (ok === 0) {
+              const d = DIRS_16[pickDi]
+              ok = clearLaunchLane(s, c.cx, c.y, c.cz, d[0], d[1]) ? 2 : 1
+              launchLaneCache[lk] = ok
+            }
+            if (ok === 2) {
+              bestOrient = pickSc
+              bestDir = DIRS_16[pickDi]
+              break
+            }
+          }
+        } else {
+          for (let k = 0; k < 16; k++) {
+            const di = (k + rotOffset) & 15
+            const sc = scores[di]
+            if (sc > bestOrient) {
+              bestOrient = sc
+              bestDir = DIRS_16[di]
+            }
           }
         }
         if (!bestDir || !Number.isFinite(bestOrient)) continue
 
-        const d0 = Math.hypot(wrapDelta(c.cx, pad0.x, size), wrapDelta(c.cz, pad0.z, size))
-        const discoverBonus = slotIdx === 0 ? smoothstep(750, 280, d0) * 4 : 0
-        const flatBonus = (c.ny - minNy) * 18
-        const jitter = unit(hash2(i, seed, 919 + slotIdx)) * 3.0
-        let spawnDisks = 0
-        for (const sp of L.spawns) {
-          const sdx = wrapDelta(c.cx, sp.x, size), sdz = wrapDelta(c.cz, sp.z, size)
-          if (sdx * sdx + sdz * sdz < spawnClusterRadius * spawnClusterRadius) spawnDisks++
-        }
-        const clusterPenalty = spawnDisks > 1 ? (spawnDisks - 1) * 4 : 0
         const score = bestOrient + discoverBonus + flatBonus + jitter - clusterPenalty
         if (score > bestScore) {
           const site: ArchitecturePlacement = {
@@ -924,15 +1328,15 @@ export const architecturePass: TerrainPass = {
           const offset = kind === 'split-kickers' ? 5.8 * scale : 0
           const roads = []
           if (kind !== 'chevron-arcade') {
-            const entry = planRampRoad(data, s, site, placed, -1, -offset, false)
+            const entry = planRampRoad(data, s, site, placed, -1, -offset, false, poolGrid, archPiers)
             if (!entry || entry.end - entry.start < 32) continue
             roads.push(entry)
             if (kind === 'spine-ramp' || kind === 'split-kickers') {
-              const reverse = planRampRoad(data, s, site, placed, 1, offset, false)
+              const reverse = planRampRoad(data, s, site, placed, 1, offset, false, poolGrid, archPiers)
               if (!reverse || reverse.end - reverse.start < 32) continue
               roads.push(reverse)
             } else if (kind === 'launch-ramp') {
-              const landing = planRampRoad(data, s, site, placed, 1, 0, true)
+              const landing = planRampRoad(data, s, site, placed, 1, 0, true, poolGrid, archPiers)
               if (landing) roads.push(landing)
             }
           }
