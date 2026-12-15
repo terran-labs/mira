@@ -137,7 +137,6 @@ describe('emissive output keeps its light', () => {
       'fx/softDepth.ts',
       'world/sky/terminatorNodes.ts',
       'world/terrain/caves/rockMaterial.ts',
-      'world/terrain/caves/skyAccessNodes.ts',
       'world/water/mist.ts',
       'world/water/spray.ts',
       'world/water/surface.ts',
