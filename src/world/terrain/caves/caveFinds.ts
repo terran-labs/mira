@@ -26,9 +26,9 @@
  * angles, breathes slowly on its own seeded rhythm, and fades with distance. It is far below the
  * scene light, so a find reads as a find and never lights a chamber.
  *
- * Levels of detail are discrete: LOD0 is the full form; LOD1 keeps each find's silhouette (the
- * three largest prisms, the geode's cup without its points, the slab without its veins) and is drawn
- * from FIND_LOD1_DISTANCE out, and on the mobile profile throughout. One material, one pipeline.
+ * Levels of detail are discrete, chosen by graphics level: LOD0 is the full form on desktop profiles;
+ * LOD1 keeps each find's silhouette (the three largest prisms, the geode's cup without its points,
+ * the slab without its veins) on the mobile profile. One material, one pipeline, one draw a cave.
  */
 import * as THREE from 'three/webgpu'
 import {
@@ -62,8 +62,6 @@ export const FINDS_PER_CAVE = {
 } as const
 /** Least distance (m) between two finds in one cave. */
 export const FIND_SPACING = 7
-/** Distance (m) from which a find is drawn at LOD1. */
-export const FIND_LOD1_DISTANCE = 28
 
 interface RGB { r: number; g: number; b: number }
 const hex = (h: number): RGB => { const c = new THREE.Color(h); return { r: c.r, g: c.g, b: c.b } }
@@ -466,29 +464,25 @@ function meshOf(g: FindGeometryData, material: THREE.Material, name: string): TH
   return mesh
 }
 
-/** A cave's finds in the world: discrete levels of detail switched by distance. */
-export class CaveFindsObject extends THREE.LOD {
+/**
+ * A cave's finds in the world, at one discrete level of detail chosen by the quality profile: LOD0
+ * on desktop profiles, LOD1 on the mobile profile. The finds are built only with the cave's near
+ * detail, so a level by distance from the cave's centre would draw the lighter one to a driver
+ * standing beside a find in a large chamber (#724 frames: a geode with no points).
+ */
+export class CaveFindsObject extends THREE.Group {
   readonly levelMeshes: THREE.Mesh[] = []
-  readonly triangles: readonly number[]
+  readonly triangles: number
+  readonly level: 0 | 1
   constructor(finds: readonly CaveFind[], material: THREE.Material, wx: number, wz: number, visible: boolean) {
     super()
     this.name = 'cave-finds'
-    // The mobile profile draws the lighter level throughout.
-    const mobile = resolvedQualityProfile() === 'mobile'
-    const lod1 = buildFindGeometry(finds, 1)
-    const tris: number[] = []
-    if (!mobile) {
-      const lod0 = buildFindGeometry(finds, 0)
-      const m0 = meshOf(lod0, material, 'cave-finds-lod0')
-      this.addLevel(m0, 0)
-      this.levelMeshes.push(m0)
-      tris.push(lod0.triangles)
-    }
-    const m1 = meshOf(lod1, material, 'cave-finds-lod1')
-    this.addLevel(m1, mobile ? 0 : FIND_LOD1_DISTANCE)
-    this.levelMeshes.push(m1)
-    tris.push(lod1.triangles)
-    this.triangles = tris
+    this.level = resolvedQualityProfile() === 'mobile' ? 1 : 0
+    const g = buildFindGeometry(finds, this.level)
+    const mesh = meshOf(g, material, `cave-finds-lod${this.level}`)
+    this.add(mesh)
+    this.levelMeshes.push(mesh)
+    this.triangles = g.triangles
     this.visible = visible
     this.position.set(wx, 0, wz)
     this.updateMatrix()

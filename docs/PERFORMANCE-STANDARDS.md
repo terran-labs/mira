@@ -372,8 +372,8 @@ colliders when the camera or a moving body approaches. Calls without a camera bu
 Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
 five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`, warmed
 with the cave materials through `Caverns.precompileMeshes`), built with the cave's near detail.
-Two discrete levels: LOD0 to 28 m (`FIND_LOD1_DISTANCE`), LOD1 beyond it and throughout on the
-mobile profile. Measured on 40 caves of Alpine 373048, Volcanic 3, Desert 1, Archipelago 7 and
+Two discrete levels chosen by graphics level: LOD0 on desktop profiles, LOD1 on the mobile
+profile. Measured on 40 caves of Alpine 373048, Volcanic 3, Desert 1, Archipelago 7 and
 Moon 1 (15 December 2026, script count of generated geometry): 785 triangles a cave at LOD0 and
 274 at LOD1 on average, against 10,566 for the shard scatter before; by family, a geode 540 / 140,
 a cluster 187 / 96 and a slab 59 / 35. Volcano chambers on cold worlds bake no glow, and on hot
