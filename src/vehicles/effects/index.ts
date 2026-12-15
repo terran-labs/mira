@@ -4,7 +4,7 @@ import { fxLuminousEnergy, lightTwilightReadability, rigidCurve, underwaterReach
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
-import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
+import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
 import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
 import {HeadlampBatch,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
@@ -246,7 +246,7 @@ class EffectWorld implements System {
           hideUnusedCones(this.cones,0);this.conesActive=false
           const n=Math.max(1,this.cones.count)
           uploadChanged(this.cones.instanceMatrix,n)
-          if(this.cones.instanceColor)uploadChanged(this.cones.instanceColor,n)
+          uploadChanged(this.cones.geometry.getAttribute('coneColour') as T.InstancedBufferAttribute,n)
         }
         return
       }
@@ -268,7 +268,7 @@ class EffectWorld implements System {
       const n=Math.max(1,this.cones.count)
       // Each only if it changed: most beams hold their colour and water state (fx/updateRanges.ts uploadChanged).
       uploadChanged(this.cones.instanceMatrix,n)
-      if(this.cones.instanceColor)uploadChanged(this.cones.instanceColor,n)
+      uploadChanged(this.cones.geometry.getAttribute('coneColour') as T.InstancedBufferAttribute,n)
       const lampEye=this.cones.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute | undefined
       if(lampEye)uploadChanged(lampEye,n)
       const lampWater=this.cones.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
@@ -489,13 +489,16 @@ class EffectWorld implements System {
     if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround)}
     const poolsOn=this.pools.drawn>0
     const froxelBeams=conesOn && isFroxelVolumeEnabled()
+    // The froxel volume draws dry-air beams only (#508); a lamp under water keeps its cone (#732).
+    let wetLamp=false
     if(froxelBeams){
       const gain=headlightCones.value*headlightBrightness.value
       const eye=this.game.camera.position
       beginFroxelLamps(eye.x,eye.y,eye.z)
-      for(let i=0;i<list.length;i++)list[i].writeFroxelLamps(list[i].coneLevel*gain)
+      for(let i=0;i<list.length;i++)if(list[i].writeFroxelLamps(list[i].coneLevel*gain))wetLamp=true
     }
-    const drawCones=conesOn && !froxelBeams
+    setConeHandoff(froxelBeams)
+    const drawCones=conesOn && (!froxelBeams || wetLamp)
     const waterSplit=(drawCones||poolsOn)?mayHaveWaterSplit():false
     this.cones.visible=drawCones
     // The far half of the beams draws only while a beam drawn last frame reaches past the sea from
@@ -861,17 +864,21 @@ class VehicleEffects {
     }
     return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,brightness,this.lampMatrix,camera,pose,this.coneLengths,this.coneWater,this.coneDepths)
   }
-  writeFroxelLamps(night:number){
-    if(night<=0||!hasCone(this.vehicle.kind)||this.vehicle.zorbed||!this.vehicle.object.visible)return
+  /** Write this vehicle's dry-air lamps into the froxel volume; true if any of its lamps is under water (its cone must draw). */
+  writeFroxelLamps(night:number):boolean{
+    if(night<=0||!hasCone(this.vehicle.kind)||this.vehicle.zorbed||!this.vehicle.object.visible)return false
     const brightness=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)
-    if(!(brightness>0))return
+    if(!(brightness>0))return false
     this.root.updateWorldMatrix(true,true)
     const pose=lampPoseFor(this.vehicle.kind)
+    let wet=false
     for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
       this.coneDepths[k]=this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z)
+      if(this.coneDepths[k]>0)wet=true
     }
     writeVehicleFroxelLamps(this.vehicle.object,this.lampPoints,CONE_COLOUR,brightness,pose,this.coneDepths)
+    return wet
   }
   /** Where the lamp points were last put, at the design size: the jet's move with the headlamp preview (lamps.ts JET_POD_POSE). */
   private readonly lampAt=new T.Vector3()
