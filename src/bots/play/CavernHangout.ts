@@ -8,7 +8,7 @@
  */
 import { nearestImage } from '../../../shared/wrap'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import { type CavernPlacement, centreline, toLocal, toWorld } from '../../world/terrain/caves/cavernShape'
+import { type CavernPlacement, centreline, chamberCentreS, chamberPillarLocal, toLocal, toWorld } from '../../world/terrain/caves/cavernShape'
 import { isSeaCavern } from '../../world/terrain/caves/seaCaveLayout'
 import type { BotBrain, BotTerrain, BrainDirective } from '../BotBrain'
 import { createGroundPilot } from '../pilot/ground'
@@ -61,13 +61,13 @@ const APPROACH_SPEED = 14
 const PAUSE_CYCLE_S = 34
 const PAUSE_HOLD_S = 9
 const HUMAN_CLEARANCE = 11
+/** Least distance (m) from a chamber pillar's centre to the hangout ring. */
+const HANGOUT_PILLAR_CLEAR = 6.2
 
 /** Exact local (s, t) coordinates of a cavern's standing central rock column (matches cavernShape.ts). */
 export function cavernPillarLocal(c: CavernPlacement): { s: number; t: number } {
-  return {
-    s: c.length + c.chamberLong * 0.22,
-    t: c.bend - Math.sign(c.bend || 1) * c.chamberWide * 0.3,
-  }
+  // A chamber too narrow for a free-standing pillar has none: circle its centre instead.
+  return chamberPillarLocal(c) ?? { s: chamberCentreS(c), t: centreline(c, chamberCentreS(c)) }
 }
 
 /**
@@ -81,22 +81,29 @@ export function cavernFormationPoint(
   laneOffset = 0,
   out: Point = { x: 0, z: 0 },
 ): Point {
-  const pillar = cavernPillarLocal(c)
+  // The ring circles the chamber's open floor, beside the pillar where it has one (#705: the
+  // pillar stands off the drive lane near the wall, so a ring round it would run into the wall).
+  const pillar = chamberPillarLocal(c)
+  const chS = chamberCentreS(c), chT = centreline(c, chS)
+  const sideSign = Math.sign(c.bend || 1)
+  const centre = pillar ? { s: chS, t: chT + sideSign * Math.min(4, c.chamberWide * 0.3) } : { s: chS, t: chT }
   const a = Math.max(6, c.chamberLong - 3.6)
   const b = Math.max(6, c.chamberWide - 3.6)
-  const ds = pillar.s - c.length
-  const dt = pillar.t - c.bend
+  const ds = centre.s - c.length
+  const dt = centre.t - c.bend
   const cs = Math.cos(angle)
   const ct = Math.sin(angle)
   const qa = (cs * cs) / (a * a) + (ct * ct) / (b * b)
   const qb = (ds * cs) / (a * a) + (dt * ct) / (b * b)
   const qc = (ds * ds) / (a * a) + (dt * dt) / (b * b) - 1
   const disc = Math.max(0, qb * qb - qa * qc)
-  const rMax = qa > 1e-8 ? Math.max(5.5, (-qb + Math.sqrt(disc)) / qa) : 8
+  let rMax = qa > 1e-8 ? Math.max(5.5, (-qb + Math.sqrt(disc)) / qa) : 8
+  // Keep the whole ring HANGOUT_PILLAR_CLEAR from the pillar.
+  if (pillar) rMax = Math.min(rMax, Math.hypot(centre.s - pillar.s, centre.t - pillar.t) - HANGOUT_PILLAR_CLEAR)
   const rMin = Math.min(6.4, rMax * 0.88)
   const lane = Math.max(-1, Math.min(1, laneOffset))
   const r = rMin + (rMax - rMin) * Math.max(0.15, Math.min(0.85, 0.5 + lane * 0.2))
-  return toWorld(c, pillar.s + cs * r, pillar.t + ct * r, out)
+  return toWorld(c, centre.s + cs * r, centre.t + ct * r, out)
 }
 
 /**

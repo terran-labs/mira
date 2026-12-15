@@ -226,6 +226,39 @@ export function openGroundSink(burial: number): number {
   return 2.5 * (1 - smoothstep(0.15, 1, burial))
 }
 
+/**
+ * Half width (m) of the lane every cave keeps clear from its mouth to its far end (#705, the owner,
+ * 14 December 2026: "You put a rock right in the middle of this tunnel"): the widest vehicle, the
+ * Cyber Leviathan at 2.5 m across its belt, plus a margin either side. Held by
+ * tests/world/cave-clear-lane-705.test.ts, which measures the vehicle from its drawn shape.
+ */
+export const CLEAR_LANE_HALF = 1.65
+
+/** Plan radius (m) of a chamber pillar's flared foot at the floor, with its noise and rounding. */
+const PILLAR_FOOT = 5.5
+
+/**
+ * Local (s, t) of a chamber's standing rock pillar, or null where the chamber has none.
+ *
+ * A single-mouth chamber keeps a pillar only where it stands free: its flared foot clear of the
+ * drive lane down the centre (CLEAR_LANE_HALF) and clear of the far wall by a metre. A chamber too
+ * narrow for that (spring outlets, lava tubes, small caverns) has no pillar (#705: a pillar on the
+ * centreline of a 9.5 m spring outlet is the "rock right in the middle" the owner drove into).
+ * A through-cave's pillars stand on its flanks, clear of the lane by construction.
+ */
+export function chamberPillarLocal(c: CavernPlacement): { s: number; t: number } | null {
+  if (!hasChamber(c)) return null
+  const cs = chamberCentreS(c)
+  const ct = centreline(c, cs)
+  const sideSign = Math.sign(c.bend || 1)
+  if (c.through) return { s: cs + c.chamberLong * 0.18, t: ct - sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.56) }
+  const off = Math.max(c.chamberWide * 0.3, CLEAR_LANE_HALF + PILLAR_FOOT)
+  // The chamber's half width at the pillar's station, 0.22 of its length past the centre.
+  const wallAt = c.chamberWide * Math.sqrt(1 - 0.22 * 0.22)
+  if (off + PILLAR_FOOT + 1 > wallAt) return null
+  return { s: cs + c.chamberLong * 0.22, t: ct - sideSign * off }
+}
+
 /** Axial end of the cut tunnel spine (`length` for single-mouth, `length + exitApron` for through-tunnels). */
 export function tunnelEndS(c: CavernPlacement): number {
   return c.through ? c.length + (c.exitApron ?? c.apron) : c.length
@@ -544,10 +577,11 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   // Natural rock pillar(s) left standing inside the chamber, offset cleanly away from the driving centreline.
   if (withChamber) {
     const sideSign = Math.sign(c.bend || 1)
-    // Single-mouth cavern keeps its exact original pillar placement; grand cathedral offsets its pillars
-    // to the side flanks of the vaulted hall so the through-mountain drive lane stays wide open.
-    const ps = s - (c.through ? cs + c.chamberLong * 0.18 : cs + c.chamberLong * 0.22)
-    const pt = t - (ct - sideSign * (c.through ? Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.56) : c.chamberWide * 0.3))
+    // The pillar stands clear of the drive lane (chamberPillarLocal); a grand cathedral's stand on
+    // the side flanks of the vaulted hall so the through-mountain drive lane stays wide open.
+    const pillarAt = chamberPillarLocal(c)
+    const ps = pillarAt ? s - pillarAt.s : 100
+    const pt = pillarAt ? t - pillarAt.t : 100
     const pr2 = ps * ps + pt * pt
     if (pr2 < 81) {
       const pr = Math.sqrt(pr2)
@@ -627,8 +661,9 @@ export function rockFieldColumn(
   const invChamberH = withChamber ? 1 / c.chamberHeight : 0
 
   const sideSign = Math.sign(c.bend || 1)
-  const ps = withChamber ? s - (c.through ? cs + c.chamberLong * 0.18 : cs + c.chamberLong * 0.22) : 100
-  const pt = withChamber ? t - (ct - sideSign * (c.through ? Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.56) : c.chamberWide * 0.3)) : 100
+  const pillarAt = withChamber ? chamberPillarLocal(c) : null
+  const ps = pillarAt ? s - pillarAt.s : 100
+  const pt = pillarAt ? t - pillarAt.t : 100
   const pr2 = ps * ps + pt * pt
   const nearPillar = withChamber && pr2 < 81
   const pr = nearPillar ? Math.sqrt(pr2) : 0

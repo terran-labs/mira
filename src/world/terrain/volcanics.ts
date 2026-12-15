@@ -40,6 +40,7 @@ import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { isSpringOutlet } from './caves/cavernShape'
+import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { waterUnderwater } from '../water/underwater'
 import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
@@ -457,6 +458,8 @@ export class Volcanics implements System {
         const iz = Math.min(res - 1, Math.max(0, Math.round((wrapCoord(z, data.size) + half) * inv)))
         return data.roadDist[iz * res + ix]
       },
+      // No clinker lobe in a spring outlet's or a lava cave's mouth or lane (#705).
+      blocked: (x, z) => nearCavern(data, x, z, 4),
     }, data.seed)
   }
   /** True once this world has lava banks and lava.bankStyle has been on: the ground's shader then carries them. */

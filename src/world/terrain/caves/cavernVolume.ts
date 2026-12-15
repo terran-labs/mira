@@ -243,9 +243,12 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const cellsX = gNx - 1, cellsZ = gNz - 1
   const sMinIn = s0 + 3, sMaxIn = s1 - 3, tMinIn = t0 + 3, tMaxIn = t1 - 3
   let yTop = baseYTop
-  if (c.through || isVolcanoChamber(c)) {
+  {
     // On sheer mountain/volcano cliffs, a single 4 m cell straddling the portal lip can jump
-    // steeply; ensure yTop clears the upper corner of any cell dipping into the mouth.
+    // steeply; ensure yTop clears the upper corner of any cell dipping into the mouth. Every cave,
+    // not only through-tunnels and volcano chambers: a single-mouth Alpine 7 cavern on a steep
+    // approach otherwise kept such a cell as drawn grid, its low corner hanging 2.4 m over the
+    // floor of the open mouth, in the lane (#705, clear lane).
     const portalBandY = maxFloorY + maxCavityH + 8
     const maxYTop = baseYTop + (c.through ? 44 : 26)
     for (let iz = 1; iz < cellsZ - 1; iz++) {
