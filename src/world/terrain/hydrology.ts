@@ -11,7 +11,7 @@
  * Pure TypeScript: zero Three.js or Rapier imports; identical across Workers, server, and tests.
  */
 import { type TerrainData, SPAWN_BLEND_RADIUS } from './generate'
-import { distanceToPolyline, normalize2, sq } from './raster'
+import { distanceToPolylineCapped, normalize2, sq, withinPolyline } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
@@ -57,12 +57,79 @@ function buildRoadBounds(roads: TerrainData['roads']): RoadBounds[] {
   })
 }
 
+/** Stamp every grid sample (at `origin + g * step`) strictly within `radius` of any road segment in `roads`. */
+function stampRoadsOnGrid(
+  roads: readonly RoadBounds[],
+  gridW: number,
+  origin: number,
+  step: number,
+  radius: number,
+  out: Uint8Array,
+): void {
+  if (roads.length === 0 || !(radius > 0)) return
+  const invStep = 1 / step
+  const maxG = gridW - 1
+  const pad = radius + 1e-6
+  const r2 = radius * radius * (1 + 1e-12)
+  for (let ri = 0; ri < roads.length; ri++) {
+    const road = roads[ri].road
+    const pts = road.points
+    const ptsLen = pts.length
+    const segs = road.closed ? ptsLen : ptsLen - 1
+    for (let s = 0; s < segs; s++) {
+      const a = pts[s]
+      const b = pts[s + 1 < ptsLen ? s + 1 : 0]
+      const ax = a.x, az = a.z, bx = b.x, bz = b.z
+      const sMinX = ax < bx ? ax : bx, sMaxX = ax > bx ? ax : bx
+      const sMinZ = az < bz ? az : bz, sMaxZ = az > bz ? az : bz
+      const gMinXRaw = Math.floor((sMinX - pad - origin) * invStep)
+      const gMaxXRaw = Math.ceil((sMaxX + pad - origin) * invStep)
+      const gMinZRaw = Math.floor((sMinZ - pad - origin) * invStep)
+      const gMaxZRaw = Math.ceil((sMaxZ + pad - origin) * invStep)
+      const gMinX = gMinXRaw > 0 ? gMinXRaw : 0
+      const gMaxX = gMaxXRaw < maxG ? gMaxXRaw : maxG
+      const gMinZ = gMinZRaw > 0 ? gMinZRaw : 0
+      const gMaxZ = gMaxZRaw < maxG ? gMaxZRaw : maxG
+      if (gMinX > gMaxX || gMinZ > gMaxZ) continue
+      const dx = bx - ax, dz = bz - az
+      const len2 = dx * dx + dz * dz
+      const hasLen = len2 > 0
+      for (let gz = gMinZ; gz <= gMaxZ; gz++) {
+        const z = origin + gz * step
+        const zDot = (z - az) * dz
+        const row = gz * gridW
+        for (let gx = gMinX; gx <= gMaxX; gx++) {
+          const idx = row + gx
+          if (out[idx]) continue
+          const x = origin + gx * step
+          let t = hasLen ? ((x - ax) * dx + zDot) / len2 : 0
+          t = t < 0 ? 0 : t > 1 ? 1 : t
+          const px = ax + dx * t - x
+          const pz = az + dz * t - z
+          const d2 = px * px + pz * pz
+          if (d2 <= r2 && Math.sqrt(d2) < radius) out[idx] = 1
+        }
+      }
+    }
+  }
+}
+
+function withinRoads(roads: readonly RoadBounds[], x: number, z: number, cutoff: number): boolean {
+  for (let i = 0; i < roads.length; i++) {
+    const rb = roads[i]
+    if (x < rb.minX - cutoff || x > rb.maxX + cutoff || z < rb.minZ - cutoff || z > rb.maxZ + cutoff) continue
+    if (withinPolyline(rb.road.points, rb.road.closed, x, z, cutoff)) return true
+  }
+  return false
+}
+
 function minRoadDistance(roads: readonly RoadBounds[], x: number, z: number, cutoff: number): number {
   let best = Infinity
   for (let i = 0; i < roads.length; i++) {
     const rb = roads[i]
-    if (x < rb.minX - cutoff || x > rb.maxX + cutoff || z < rb.minZ - cutoff || z > rb.maxZ + cutoff) continue
-    const d = distanceToPolyline(rb.road.points, rb.road.closed, x, z)
+    const cap = best < cutoff ? best : cutoff
+    if (x < rb.minX - cap || x > rb.maxX + cap || z < rb.minZ - cap || z > rb.maxZ + cap) continue
+    const d = distanceToPolylineCapped(rb.road.points, rb.road.closed, x, z, cap)
     if (d < best) best = d
   }
   return best
@@ -149,8 +216,12 @@ export interface WatershedContext {
   readonly hardRoads: readonly RoadBounds[]
   /** Roads a forded water river may cross gently (`plain`/`hill` when `fords`). */
   readonly fordRoads: readonly RoadBounds[]
+  /** All roads with precomputed AABBs for terminal lake bowl clearance checks. */
+  readonly allRoads: readonly RoadBounds[]
   /** Minimum clearance from `hardRoads` required along every non-caldera river point. */
   readonly hardClear: number
+  /** Pre-stamped 256x256 half-cell grid (`-half + h * cellC * 0.5`) of midpoints within `hardClear` of `hardRoads`. */
+  readonly hardHalfGrid: Uint8Array
   /** River index occupying a coarse cell (-1 if none), for tributary confluences. */
   readonly riverOwner: Int16Array
   /** Water surface elevation of the owning river at that cell. */
@@ -206,16 +277,26 @@ export function buildWatershedContext(data: TerrainData, sampler: HeightSampler,
   const volcanic = data.settings.kind === KIND_VOLCANIC
   const allowOcean = data.settings.dry === 0
   // `volcano` climb roads and `rim` overlooks are never fordable (only `plain`/`hill` grade fords in lava.ts).
-  const hardRoads = buildRoadBounds(
-    fords ? data.roads.filter(r => r.kind !== 'plain' && r.kind !== 'hill') : data.roads,
-  )
-  const fordRoads = buildRoadBounds(
-    fords ? data.roads.filter(r => r.kind === 'plain' || r.kind === 'hill') : [],
-  )
+  const allRoads = buildRoadBounds(data.roads)
+  const hardRoads = fords
+    ? allRoads.filter(rb => rb.road.kind !== 'plain' && rb.road.kind !== 'hill')
+    : allRoads
+  const fordRoads = fords
+    ? allRoads.filter(rb => rb.road.kind === 'plain' || rb.road.kind === 'hill')
+    : []
   const hardClear = fords ? ROAD_FLAT_HALF + ROAD_SHOULDER + 5 : ROAD_CLEAR_NO_FORD
   // Mild coarse-grid padding; exact edge-midpoint and 6 m refined checks enforce strict road clearance without strangling flanks.
   const hardCellPad = hardClear + cellC * 0.2
   const fordCellPad = ROAD_FLAT_HALF + ROAD_SHOULDER + 2
+
+  // Pre-stamp road proximity directly from segment boxes instead of querying all roads per grid cell (#151).
+  const hardCellGrid = new Uint8Array(CELLS)
+  stampRoadsOnGrid(hardRoads, GRID, -half + 0.5 * cellC, cellC, hardCellPad, hardCellGrid)
+  const fordCellGrid = fords && fordRoads.length > 0 ? new Uint8Array(CELLS) : null
+  if (fordCellGrid) stampRoadsOnGrid(fordRoads, GRID, -half + 0.5 * cellC, cellC, fordCellPad, fordCellGrid)
+  const halfGridW = GRID * 2
+  const hardHalfGrid = new Uint8Array(halfGridW * halfGridW)
+  stampRoadsOnGrid(hardRoads, halfGridW, -half, cellC * 0.5, hardClear, hardHalfGrid)
 
   for (let gz = 0; gz < GRID; gz++) {
     const wz = cellToWorld(gz, half, cellC)
@@ -247,9 +328,9 @@ export function buildWatershedContext(data: TerrainData, sampler: HeightSampler,
         if (sq(wx - spawns[si].x) + sq(wz - spawns[si].z) < spawnPadR2) { nearSpawn = true; break }
       }
       if (nearSpawn) f |= FLAG_HARD_BLOCK
-      if (minRoadDistance(hardRoads, wx, wz, hardCellPad) < hardCellPad) {
+      if (hardCellGrid[idx]) {
         f |= FLAG_HARD_BLOCK
-      } else if (fords && minRoadDistance(fordRoads, wx, wz, fordCellPad) < fordCellPad) {
+      } else if (fordCellGrid && fordCellGrid[idx]) {
         f |= FLAG_ROAD
         fordRoadY[idx] = nearestRoadHeight(fordRoads, wx, wz, fordCellPad + 12)
       }
@@ -270,7 +351,9 @@ export function buildWatershedContext(data: TerrainData, sampler: HeightSampler,
     fordRoadY,
     hardRoads,
     fordRoads,
+    allRoads,
     hardClear,
+    hardHalfGrid,
     riverOwner,
     riverSurf,
     riverDirX,
@@ -325,12 +408,14 @@ export function routeWatershed(
     existingPools?: readonly { x: number; z: number; radius: number }[]
   } = {},
 ): RoutedWatershed | null {
-  const { cellC, half, heights, flags, roadDist, fordRoadY, hardRoads, hardClear, riverOwner, riverSurf, riverDirX, riverDirZ, cost, spill, parent, closed, heap } = ctx
+  const { cellC, half, heights, flags, roadDist, fordRoadY, hardRoads, hardClear, hardHalfGrid, riverOwner, riverSurf, riverDirX, riverDirZ, cost, spill, parent, closed, heap } = ctx
   const sx = worldToCell(startX, half, cellC)
   const sz = worldToCell(startZ, half, cellC)
   const startIdx = sz * GRID + sx
   const maxSaddle = ctx.volcanic ? MAX_SADDLE_CUT_LAVA : MAX_SADDLE_CUT_WATER
   const edgeHardClear = options.allowCalderaStart ? Math.min(hardClear, ROAD_FLAT_HALF + ROAD_SHOULDER + 4) : hardClear
+  const exactHalfGrid = edgeHardClear === hardClear
+  const halfGridW = GRID * 2
 
   cost.fill(Infinity)
   parent.fill(-1)
@@ -438,13 +523,6 @@ export function routeWatershed(
       // Prevent sharp hairpins / fold-backs that cause riverStripAt self-overlap on steep flanks.
       if (hasInDir && inDirX * outDirX + inDirZ * outDirZ < 0.25) continue
 
-      // Verify the segment midpoint clears every hard-blocked road (no diagonal road jump).
-      const vwx = cellToWorld(vx, half, cellC)
-      const vwz = cellToWorld(vz, half, cellC)
-      if (!options.allowCalderaStart || u !== startIdx) {
-        if (minRoadDistance(hardRoads, (wx + vwx) * 0.5, (wz + vwz) * 0.5, edgeHardClear) < edgeHardClear) continue
-      }
-
       const hv = heights[v]
       const stepDist = DIST8[dir] * cellC
       const isRoad = (vf & FLAG_ROAD) !== 0
@@ -464,12 +542,23 @@ export function routeWatershed(
       if (isRoad) edgeCost += stepDist * ROAD_PENALTY_FACTOR
 
       const nextCost = uCost + edgeCost
-      if (nextCost < cost[v]) {
-        cost[v] = nextCost
-        spill[v] = cut <= 0 ? Math.min(uSpill, hv) : uSpill
-        parent[v] = u
-        heap.push(v, nextCost)
+      if (nextCost >= cost[v]) continue
+
+      // Verify the segment midpoint clears every hard-blocked road (no diagonal road jump).
+      if (!options.allowCalderaStart || u !== startIdx) {
+        const hIdx = (uz * 2 + 1 + DZ8[dir]) * halfGridW + (ux * 2 + 1 + DX8[dir])
+        if (hardHalfGrid[hIdx]) {
+          if (exactHalfGrid) continue
+          const vwx = cellToWorld(vx, half, cellC)
+          const vwz = cellToWorld(vz, half, cellC)
+          if (withinRoads(hardRoads, (wx + vwx) * 0.5, (wz + vwz) * 0.5, edgeHardClear)) continue
+        }
       }
+
+      cost[v] = nextCost
+      spill[v] = cut <= 0 ? Math.min(uSpill, hv) : uSpill
+      parent[v] = u
+      heap.push(v, nextCost)
     }
   }
 
@@ -521,7 +610,7 @@ export function routeWatershed(
       const nx = b.x + dx * (k * 10)
       const nz = b.z + dz * (k * 10)
       if (Math.abs(nx) < half - 8 && Math.abs(nz) < half - 8) {
-        if (minRoadDistance(hardRoads, nx, nz, edgeHardClear) < edgeHardClear) break
+        if (withinRoads(hardRoads, nx, nz, edgeHardClear)) break
         rev.push({ x: nx, z: nz })
         if (ctx.sampler.heightAt(nx, nz) <= -2.0) break
       }
@@ -545,7 +634,7 @@ export function routeWatershed(
       for (let r = 20; r <= 52; r += 4) {
         const qx = end.x + ca * r, qz = end.z + sa * r
         if (Math.abs(qx) > half - 18 || Math.abs(qz) > half - 18) break
-        if (ctx.data.roads.some(rd => distanceToPolyline(rd.points, rd.closed, qx, qz) < lakeRoadPad)) break
+        if (withinRoads(ctx.allRoads, qx, qz, lakeRoadPad)) break
         if (ctx.sampler.heightAt(qx, qz) > endH + 8) break
         reach = r
       }
@@ -644,7 +733,7 @@ export function refineRiverPolyline(
       for (const off of [-4.5, -2.5, 2.5, 4.5]) {
         const qx = cur.x + nx * off, qz = cur.z + nz * off
         if (Math.abs(qx) > half - 12 || Math.abs(qz) > half - 12) continue
-        if (minRoadDistance(ctx.hardRoads, qx, qz, hardClear + 2) < hardClear + 2) continue
+        if (withinRoads(ctx.hardRoads, qx, qz, hardClear + 2)) continue
         const qh = s.heightAt(qx, qz)
         if (qh < bestH - 0.15) {
           bestH = qh
@@ -657,7 +746,7 @@ export function refineRiverPolyline(
       const shift = bestOff * 0.45
       const candX = cur.x + nx * shift + (midX - cur.x) * 0.18
       const candZ = cur.z + nz * shift + (midZ - cur.z) * 0.18
-      if (minRoadDistance(ctx.hardRoads, candX, candZ, hardClear + 0.5) < hardClear + 0.5) continue
+      if (withinRoads(ctx.hardRoads, candX, candZ, hardClear + 0.5)) continue
       sampled[i].x = candX
       sampled[i].z = candZ
     }
@@ -668,7 +757,7 @@ export function refineRiverPolyline(
   const fordHalf = ROAD_FLAT_HALF + 2
   for (let i = 0; i < sampled.length; i++) {
     const p = sampled[i]
-    if (i >= skipStartRoadChecks && minRoadDistance(ctx.hardRoads, p.x, p.z, hardClear) < hardClear) return []
+    if (i >= skipStartRoadChecks && withinRoads(ctx.hardRoads, p.x, p.z, hardClear)) return []
     const g = s.heightAt(p.x, p.z)
     if (ctx.fords && ctx.fordRoads.length > 0) {
       const fd = minRoadDistance(ctx.fordRoads, p.x, p.z, fordHalf + 20)
