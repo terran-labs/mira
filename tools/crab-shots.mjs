@@ -166,6 +166,13 @@ try {
       window.hideUi()
     }, take)
     await ticks(page, 30); await veil(page)
+    // Diagnosis (#707): collapse every vertex of the named crab parts (0 shell, 1 eyes, 2 claws, 3 legs,
+    // 4 sand mound and clods) to a point, to see which part draws a fault.
+    if (take.collapse?.length) await page.evaluate(ids => {
+      const g = window.crabSystem().mesh.geometry, pos = g.getAttribute('position'), part = g.getAttribute('crabPart')
+      for (let v = 0; v < pos.count; v++) if (ids.includes(Math.round(part.getX(v)))) pos.setXYZ(v, 0, -5, 0)
+      pos.needsUpdate = true
+    }, take.collapse)
     const crab = await page.evaluate(([d, h]) => window.pickCrab(d, h), [take.dist ?? 5, take.height ?? 1.6])
     await ticks(page, 120)
     console.log(JSON.stringify({ debug: await page.evaluate(() => window.crabDebug()) }))
