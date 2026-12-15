@@ -120,8 +120,9 @@ function neckOf(position: ArrayLike<number>, H: number, setting: number): { neck
   const STEPS = 32
   const widest = new Float64Array(STEPS + 1)
   for (let i = 0; i < n; i++) {
-    const y = position[i * 3 + 1]
-    if (y < 0) continue
+    // A buried vertex sits at the curve's foot: it counts toward the low part's width, so a low-poly
+    // shape whose buried ring joins straight to its crown is not bent as if nothing were there.
+    const y = Math.max(0, position[i * 3 + 1])
     const k = Math.min(STEPS, Math.ceil((y / H) * STEPS))
     widest[k] = Math.max(widest[k], Math.hypot(position[i * 3], position[i * 3 + 2]))
   }
