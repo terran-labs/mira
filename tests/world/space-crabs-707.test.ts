@@ -285,37 +285,32 @@ describe('Procedural beach space crabs (#707)', () => {
       camera.position.set(farCrab.x, farCrab.y + 4, farCrab.z + 6)
       crabs.update(1 / 60)
 
-      const mesh = scene.getObjectByName('space-crabs') as THREE.InstancedMesh
-      expect(mesh).toBeDefined()
-      expect(mesh.visible).toBe(true)
-      expect(mesh.count).toBeGreaterThan(0)
-      expect(mesh.count).toBeLessThanOrEqual(24)
-
-      const mat = new THREE.Matrix4()
-      const pos = new THREE.Vector3()
-      let foundFar = false
-      for (let i = 0; i < mesh.count; i++) {
-        mesh.getMatrixAt(i, mat)
-        pos.setFromMatrixPosition(mat)
-        if (Math.hypot(pos.x - farCrab.x, pos.z - farCrab.z) < 2.0) {
-          foundFar = true
-          break
-        }
+      let drawn = 0, foundFar = false
+      for (const mesh of crabs.meshes) {
+        const n = mesh.geometry.instanceCount
+        drawn += n
+        const at = mesh.geometry.getAttribute('crabAt').array as Float32Array
+        for (let i = 0; i < n; i++) if (Math.hypot(at[i * 4] - farCrab.x, at[i * 4 + 2] - farCrab.z) < 2.0) foundFar = true
       }
+      expect(drawn).toBeGreaterThan(0)
+      expect(drawn).toBeLessThanOrEqual(24)
       expect(foundFar, 'colony beyond index 24 must be drawn when camera visits it on mobile cap').toBe(true)
     } finally {
       crabs.dispose()
     }
   })
 
-  it('builds finite procedural crab geometry within <= 6 vertex buffers and compiles cleanly across WGSL f16/f32 and GLSL ES 3.00', () => {
+  it('builds smooth crab geometry within <= 6 vertex buffers, places itself (no instance matrix), colours itself once, and compiles across WGSL f16/f32 and GLSL ES 3.00', () => {
+    // The bugs this names (#707, 15 December 2026): an InstancedMesh has its instance matrix applied to
+    // positionLocal before a material's positionNode runs, so "local" burrow offsets flung sand pellets
+    // hundreds of metres; and its colour node is multiplied by the instance colour, so colour used in
+    // the node too was applied twice. The crab is a plain mesh over instanced geometry that places and
+    // colours itself from its own attributes.
     const geo = buildSpaceCrabGeometry()
-    const stateAttr = new THREE.InstancedBufferAttribute(new Float32Array(4 * 4), 4)
-    geo.setAttribute('crabState', stateAttr)
     const { material } = createSpaceCrabMaterial()
-    const mesh = new THREE.InstancedMesh(geo, material, 4)
-    mesh.setColorAt(0, new THREE.Color(1, 0.5, 0.4))
+    const mesh = new THREE.Mesh(geo, material)
     try {
+      expect((mesh as unknown as { isInstancedMesh?: boolean }).isInstancedMesh).toBeFalsy()
       const pos = geo.getAttribute('position') as THREE.BufferAttribute
       const nor = geo.getAttribute('normal') as THREE.BufferAttribute
       const part = geo.getAttribute('crabPart') as THREE.BufferAttribute
@@ -327,18 +322,21 @@ describe('Procedural beach space crabs (#707)', () => {
         expect(Number.isFinite(pos.array[i])).toBe(true)
         expect(Number.isFinite(nor.array[i])).toBe(true)
       }
-      // 4 geometry attributes (position, normal, crabPart, crabState) + instanceMatrix + instanceColor = 6 vertex buffers (<= 6).
-      expect(Object.keys(geo.attributes).length + 2).toBeLessThanOrEqual(6)
+      // position, normal, crabPart + crabAt, crabState, crabLook (instanced) = 6 vertex buffers.
+      expect(Object.keys(geo.attributes).length).toBeLessThanOrEqual(6)
+      // Shared vertices, not three per triangle: smooth shading.
+      expect(pos.count).toBeLessThan(idx.count)
 
       for (const f16 of [true, false]) {
         shaderF16Enabled.value = f16
         const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
         expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `space-crabs wgsl f16=${f16}`).toEqual([])
+        expect(wgsl.vertex, 'no instance matrix applied behind the material').not.toMatch(/mat4x4<f32>\(\s*nodeAttribute/)
+        expect(wgsl.fragment, 'colour applied once, not by the instance colour as well').not.toMatch(/vInstanceColor/)
         const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
         expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `space-crabs glsl f16=${f16}`).toEqual([])
       }
     } finally {
-      mesh.dispose()
       geo.dispose()
       material.dispose()
     }

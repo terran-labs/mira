@@ -44,7 +44,13 @@ export class ScorchMarks {
   private readonly turn = new T.Quaternion()
   private readonly detachHalf: () => void
 
-  constructor() {
+  /**
+   * `dark`: the setting the marks' darkness follows (the impact scorches' by default). `name`: the
+   * material's name. The beach crabs' burrows (#707) are this same mark, unlit, larger and their own.
+   */
+  constructor(options: { dark?: { value: number }; name?: string } = {}) {
+    const darkSource = options.dark ?? impactScorchDark
+    const label = options.name ?? 'gear scorch'
     const g = new T.PlaneGeometry(1, 1)
     this.state = new T.InstancedBufferAttribute(new Float32Array(SCORCH_CAPACITY * 4), 4).setUsage(T.StreamDrawUsage)
     this.glow = new T.InstancedBufferAttribute(new Float32Array(SCORCH_CAPACITY * 3), 3).setUsage(T.StreamDrawUsage)
@@ -71,7 +77,7 @@ export class ScorchMarks {
       })
       return f
     })()
-    const dark: N = uniform(impactScorchDark.value).onFrameUpdate(() => impactScorchDark.value)
+    const dark: N = uniform(darkSource.value).onFrameUpdate(() => darkSource.value)
     const closeGrain: N = Fn(() => {
       const f = float(0).toVar()
       If(liveBool, () => {
@@ -100,7 +106,7 @@ export class ScorchMarks {
     // Collapse expired scorch ring slots to zero area at the vertex stage so mixed-age pools rasterize 0 pixels for dead marks.
     const collapsedPos: N = positionLocal.mul(liveBool.select(float(1), float(0)))
     const makeMaterial = (half: 'near' | 'far' | 'auto') => {
-      const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? 'gear scorch beyond water' : 'gear scorch', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+      const m = new T.MeshBasicNodeMaterial({ name: half === 'far' ? `${label} beyond water` : label, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
       m.positionNode = collapsedPos
       m.blending = T.CustomBlending; m.blendSrc = T.OneFactor; m.blendDst = T.OneMinusSrcAlphaFactor
       // Guard 10-wave-sine waterHalfWeight, atan, 3 sines, 2 simplex noises, and exp behind active
