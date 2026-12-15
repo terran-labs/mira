@@ -363,10 +363,12 @@ cleanup() { for p in $PIDS; do killtree "$p"; done; }
 # Wait until an address serves a frozen build everywhere we can see: Cloudflare's edges switch
 # versions over minutes, and a page can get one build's HTML and the other's missing files.
 # settle <url> <frozen dir> <log> [--feed] [--frozen [--new-only]]: five entry passes in a row
-# about 6 s apart (any failure starts the count again), giving up after three minutes. With
-# --frozen, the full frozen check must then pass too; an edge still answering the new release's
-# routes from the previous deployment starts the count again inside the same three minutes
-# (tools/settle-gate.mjs, #723: release 3452 failed on such an edge after its entry check settled).
+# about 6 s apart (any failure starts the count again), giving up after 180 s. With --frozen, the
+# full frozen check must then pass too; an edge still answering the new release's routes from the
+# previous deployment starts the count again, and that settle gives up after 300 s instead: the
+# last passing release needed about 125 s for its entry settle alone, and each frozen pass adds
+# about 15 s (tools/settle-gate.mjs, #723: release 3452 failed on such an edge after its entry
+# check settled).
 # The log exists from the start, so a failure path can always tail it.
 settle() { : >>"$3"; node tools/settle-gate.mjs "$@"; }
 
@@ -601,7 +603,7 @@ else
   wait_http "$URL" 120 || fail "$URL did not answer within two minutes"
   # An HTTP 200 can still be an older edge deployment. Wait until this exact entry bundle is
   # served five times in a row before gameplay acceptance, retaining every mismatch.
-  settle "$URL" "$DEST" "$LOG-assets.log" --feed --frozen $FROZEN_SCOPE || { tail -20 "$LOG-assets.log"; fail "public entry bundle and frozen versions did not settle on the frozen build within three minutes"; }
+  settle "$URL" "$DEST" "$LOG-assets.log" --feed --frozen $FROZEN_SCOPE || { tail -20 "$LOG-assets.log"; fail "public entry bundle and frozen versions did not settle on the frozen build within five minutes"; }
   tail -1 "$LOG-assets.log"
 fi
 
@@ -647,7 +649,7 @@ fi
 # --- Primary public acceptance ---------------------------------------------------------------
 # A workers.dev pass does not establish that the owner-facing domain serves the same assets.
 PRIMARY_URL="https://mira.cc/"
-settle "$PRIMARY_URL" "$DEST" "$LOG-primary-assets.log" --feed --frozen || { tail -20 "$LOG-primary-assets.log"; fail "primary entry bundle and frozen versions did not settle on the frozen build within three minutes"; }
+settle "$PRIMARY_URL" "$DEST" "$LOG-primary-assets.log" --feed --frozen || { tail -20 "$LOG-primary-assets.log"; fail "primary entry bundle and frozen versions did not settle on the frozen build within five minutes"; }
 tail -1 "$LOG-primary-assets.log"
 if ! MIRA_SHORT_CHECK=1 tools/domain.sh check mira.cc >"$LOG-primary.log" 2>&1; then
   cat "$LOG-primary.log"

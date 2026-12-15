@@ -19,8 +19,13 @@
  *  - Only the new release's own routes missing or answered by another generation: the count
  *    starts again and the gate waits on the same deployment.
  *  - Anything else: the gate fails at once. Waiting cannot mend it.
- * The whole wait is bounded by the same three minutes as before; running out fails the gate, and
- * release.sh fails the release and rolls back. Every frozen mismatch is logged with its route,
+ * Two named deadlines bound the whole wait; running out fails the gate, and release.sh fails the
+ * release and rolls back:
+ *  - DEADLINE_MS, 180 s: the entry-only settle (rollbacks), as it always was.
+ *  - FROZEN_DEADLINE_MS, 300 s: a settle with --frozen. The last release that passed needed about
+ *    125 s for its entry settle alone, and each frozen pass adds about 8.5 s of requests plus the
+ *    6 s gap and five more entry passes after a stale one, so 180 s would fail healthy deploys
+ *    that converge a little late. Every frozen mismatch is logged with its route,
  * HTTP status, build id, version marking, CF-Ray and time. After the gate, release.sh still runs
  * the full frozen check once more with no tolerance at all.
  *
@@ -37,7 +42,10 @@ const TOOLS = dirname(fileURLToPath(import.meta.url))
 /** Passes of the entry check in a row before the full frozen check is tried. */
 export const ENTRY_PASSES = 5
 export const INTERVAL_MS = 6000
+/** The entry-only settle's deadline. */
 export const DEADLINE_MS = 180_000
+/** The deadline of a settle that also waits for the full frozen check (see above). */
+export const FROZEN_DEADLINE_MS = 300_000
 
 /**
  * The gate's loop, with its checks and clock passed in so it can be tested.
@@ -49,7 +57,7 @@ export const DEADLINE_MS = 180_000
  * }} options
  * @returns {Promise<{ ok: boolean, reason: string, entryRuns: number, frozenRuns: number, ms: number }>}
  */
-export async function settleGate({ entry, frozen, passes = ENTRY_PASSES, intervalMs = INTERVAL_MS, deadlineMs = DEADLINE_MS, now = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), log = () => {} }) {
+export async function settleGate({ entry, frozen, passes = ENTRY_PASSES, intervalMs = INTERVAL_MS, deadlineMs = frozen ? FROZEN_DEADLINE_MS : DEADLINE_MS, now = Date.now, sleep = (ms) => new Promise((done) => setTimeout(done, ms)), log = () => {} }) {
   const start = now()
   let streak = 0, entryRuns = 0, frozenRuns = 0
   const done = (ok, reason) => ({ ok, reason, entryRuns, frozenRuns, ms: now() - start })
@@ -96,7 +104,7 @@ async function main(argv) {
     return code === 0 ? 'pass' : code === 75 ? 'retry' : 'fail'
   } : undefined
   const intervalMs = Number(process.env.MIRA_SETTLE_INTERVAL_MS) || INTERVAL_MS
-  const deadlineMs = Number(process.env.MIRA_SETTLE_DEADLINE_MS) || DEADLINE_MS
+  const deadlineMs = Number(process.env.MIRA_SETTLE_DEADLINE_MS) || (frozen ? FROZEN_DEADLINE_MS : DEADLINE_MS)
   const result = await settleGate({ entry, frozen, intervalMs, deadlineMs, log: write })
   write(`${result.ok ? 'SETTLED' : 'NOT SETTLED'}: ${url} ${result.reason}, ${(result.ms / 1000).toFixed(1)} s, ${result.entryRuns} entry pass(es)`)
   return result.ok ? 0 : 1

@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { settleGate } from './settle-gate.mjs'
+import { DEADLINE_MS, FROZEN_DEADLINE_MS, settleGate } from './settle-gate.mjs'
 import { settleVerdict } from './frozen-versions.mjs'
 
 const TOOLS = realpathSync(fileURLToPath(new URL('.', import.meta.url)))
@@ -44,11 +44,30 @@ test('the gate waits through stale frozen passes after five entry passes, then s
   assert.ok(result.ms < 180_000)
 })
 
+test('a frozen settle has its own 300 s window: a deploy that converges late but inside it passes', async () => {
+  // Entry settles at about 125 s (the last passing release), then the edge mixes generations
+  // for a while longer: this converges after 180 s, which the entry-only deadline would have failed.
+  const { now, sleep } = clock()
+  const result = await settleGate({
+    entry: async () => now() >= 100_000,
+    frozen: async () => (now() < 200_000 ? 'retry' : 'pass'),
+    now, sleep,
+  })
+  assert.equal(result.ok, true, result.reason)
+  assert.ok(result.ms > 180_000 && result.ms < 300_000, `converged at ${result.ms} ms`)
+  assert.equal(FROZEN_DEADLINE_MS, 300_000)
+  assert.equal(DEADLINE_MS, 180_000)
+})
+
 test('the gate fails at its deadline when the edge never converges, and at once on a hard fault', async () => {
   const slow = clock()
   const never = await settleGate({ entry: async () => true, frozen: async () => 'retry', now: slow.now, sleep: slow.sleep })
   assert.equal(never.ok, false)
-  assert.match(never.reason, /timed out after 180 s/)
+  assert.match(never.reason, /timed out after 300 s/)
+  const entryOnly = clock()
+  const neverEntry = await settleGate({ entry: async () => false, now: entryOnly.now, sleep: entryOnly.sleep })
+  assert.equal(neverEntry.ok, false)
+  assert.match(neverEntry.reason, /timed out after 180 s/)
   const fast = clock()
   const hard = await settleGate({ entry: async () => true, frozen: async () => 'fail', now: fast.now, sleep: fast.sleep })
   assert.equal(hard.ok, false)
