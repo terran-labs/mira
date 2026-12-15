@@ -7,7 +7,9 @@ import type { Terrain } from '../world/Terrain'
 import { RAPIER } from '../core/physics'
 import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
-import { hoverLowGravityDrive } from '../../shared/hoverSubParams'
+import { hoverLowGravityDrive, autoDepth as hoverSubAutoDepth, autoHold as hoverSubAutoHold, autoReset as hoverSubAutoReset,
+  planeGearing as hoverSubPlaneGearing, planeLimit as hoverSubPlaneLimit, planeRate as hoverSubPlaneRate } from '../../shared/hoverSubParams'
+import { planeCommand } from './hover/hullFluid'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle, type LiquidTransitionFx } from './Vehicle'
 import { GameHover } from './hover/GameHover'
@@ -302,6 +304,14 @@ export class Hovercraft extends Vehicle {
   private cachedRootScale = 1
   private lastBounce = NaN
   private readonly subPhysics = new HoverSubPhysics()
+  /** Seconds the hull's top has been held deep under water in hover mode (#716). */
+  private deepTime = 0
+  private planeViewSet = false
+  private planeViewDeflection = 0
+  private readonly planeViewAt = new THREE.Vector3()
+  private readonly planeViewVel = new THREE.Vector3()
+  private readonly planeViewFwd = new THREE.Vector3()
+  private readonly planeViewUp = new THREE.Vector3()
   private subDiveElapsed = -1
   private subDiveDuration = 0
   private subDiveSeq = 0
@@ -623,6 +633,9 @@ export class Hovercraft extends Vehicle {
       } else if (pressedSpecial && (wasSub || this.canEnterSub)) {
         this.wingsOpen = !wasSub
         pressedSpecial = false
+      } else if (!wasSub && this.heldDeep(pos, up, dt)) {
+        // A hard landing that leaves the craft deep under water turns it into the sub (#716).
+        this.wingsOpen = true
       } else if (wasSub && !Number.isFinite(surface)) {
         const lava = this.terrain.liquidKindAt?.(pos.x, pos.z) === 'lava'
         const groundGap = this.verticalGap(pos.x, pos.y, pos.z)
@@ -637,6 +650,8 @@ export class Hovercraft extends Vehicle {
         this.creep = false
         const water = wasSub ? surface : waterSurface(this.terrain, pos.x, pos.z)
         if (!wasSub) {
+          this.subPhysics.reset()
+          this.deepTime = 0
           // Trigger the slow, staged hover-to-sub plunge only when entering from hover at or above
           // the water surface (never when already submerged, preserving immediate underwater starts).
           if (Number.isFinite(water) && pos.y >= water - 0.35) {
@@ -649,8 +664,9 @@ export class Hovercraft extends Vehicle {
             this.clearSubDiveTransition()
           }
         }
+        // The hull in water and air: in flight over land too, where it is all air (#716).
+        this.subPhysics.apply(b, this.input, this.terrain, pos, g, mass, this.inertia, forward, right, up, v, w, this.duct, dt)
         if (Number.isFinite(water)) {
-          this.subPhysics.apply(b, this.input, this.terrain, pos, g, mass, this.inertia, forward, right, up, v, w, this.duct)
           this.stepSubDiveTransition(b, pos, water, g, scale, mass, forward, right, up, down, v, w, dt)
         } else {
           this.clearSubDiveTransition()
@@ -1173,7 +1189,7 @@ export class Hovercraft extends Vehicle {
     this.jumpFlare = activeSub ? 0 : Math.max(0, this.jumpFlare - dt * 2.5)
     // Hidden non-local bots skip purely-visual study/pad/plume/water-outlet updates.
     if (!this.object.visible && !this.isLocal) return
-    this.study.setSubMode(activeSub && !rest, rest ? 0 : this.input.z, dt)
+    this.study.setSubMode(activeSub && !rest, rest ? 0 : this.subPlaneView(activeSub && simulated, dt), dt)
     const at=this.object.position
     const ventingSubPads = !rest && activeSub && simulated && this.subDiveVent > 0.01
     if(rest||(activeSub&&!ventingSubPads)){
@@ -1234,6 +1250,48 @@ export class Hovercraft extends Vehicle {
     }
     this.object.userData.hoverJumpSeq = ++this.jumpSeq
     this.object.userData.hoverJumpWash = hoverJumpFeedback.value ? 1 : 0
+  }
+
+  /**
+   * True once the top of the hull has stayed `hover.sub.autoDepth` under the water for
+   * `hover.sub.autoHold` seconds (#716). Rising above `hover.sub.autoReset` starts the count
+   * again, so waves, wakes and splashes at the surface never switch modes.
+   */
+  private heldDeep(pos: RAPIER.Vector, up: THREE.Vector3, dt: number): boolean {
+    // Whichever way up it lies after a crash, the hull's highest point is what must be under.
+    const b = this.study.bounds
+    const top = up.y >= 0 ? b.max.y : b.min.y
+    const depth = waterSurface(this.terrain, pos.x + up.x * top, pos.z + up.z * top) - (pos.y + up.y * top)
+    if (!(depth > hoverSubAutoReset.value)) { this.deepTime = 0; return false }
+    if (depth >= hoverSubAutoDepth.value) this.deepTime += Math.max(0, dt)
+    if (this.deepTime < hoverSubAutoHold.value) return false
+    this.deepTime = 0
+    return true
+  }
+
+  /**
+   * Stern plane deflection to draw, radians (#716). The craft this machine flies shows its
+   * flight computer's command; a remote craft shows the same law worked from its drawn motion,
+   * without the lead term, so other players see its planes move with its path.
+   */
+  private subPlaneView(simulated: boolean, dt: number): number {
+    if (simulated) return this.subPhysics.planeDeflection
+    const at = this.object.position
+    if (!this.planeViewSet || !(dt > 0) || dt > .5) {
+      this.planeViewSet = true
+      this.planeViewAt.copy(at)
+      return this.planeViewDeflection
+    }
+    const vel = this.planeViewVel.copy(at).sub(this.planeViewAt).multiplyScalar(1 / dt)
+    this.planeViewAt.copy(at)
+    const q = this.object.quaternion
+    const fwd = this.planeViewFwd.set(0, 0, -1).applyQuaternion(q)
+    const upAxis = this.planeViewUp.set(0, 1, 0).applyQuaternion(q)
+    const along = vel.dot(fwd)
+    const alpha = Math.atan2(-vel.dot(upAxis), along)
+    this.planeViewDeflection = planeCommand(this.planeViewDeflection, alpha, 0, along, hoverSubPlaneGearing.value, 0,
+      hoverSubPlaneLimit.value * THREE.MathUtils.DEG2RAD, hoverSubPlaneRate.value * THREE.MathUtils.DEG2RAD, dt)
+    return this.planeViewDeflection
   }
 
   private clearSubDiveTransition(): void {
@@ -1357,6 +1415,10 @@ export class Hovercraft extends Vehicle {
 
   private resetTransientState(): void {
     this.clearSubDiveTransition()
+    this.subPhysics.reset()
+    this.deepTime = 0
+    this.planeViewSet = false
+    this.planeViewDeflection = 0
     this.remoteJumpWait = 0
     this.object.userData.hoverJumpWash = 0
     this.wingsOpen = false
