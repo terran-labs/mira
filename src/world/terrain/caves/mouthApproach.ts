@@ -27,9 +27,11 @@ const LANE_SIDE = 2
  * The highest floor, no higher than `floor`, for a mouth at (x, z) facing into its hill along
  * (dirX, dirZ) from which every point of the approach lane is within MAX_APPROACH_GRADE.
  */
-export function reachableFloor(s: HeightSampler, x: number, z: number, dirX: number, dirZ: number, floor: number): number {
+export function reachableFloor(s: HeightSampler, x: number, z: number, dirX: number, dirZ: number, floor: number, giveUpBelow = -Infinity): number {
   let f = floor
-  for (let a = 1; a <= APPROACH_REACH; a += 1) {
+  // Every 2 m: at 4 m the samples straddled a gully 3 m deep across an Alpine 7 approach, which
+  // stopped every truck (#720).
+  for (let a = 2; a <= APPROACH_REACH && f >= giveUpBelow; a += 2) {
     for (let k = -1; k <= 1; k++) {
       const lat = k * LANE_SIDE
       const h = s.heightAt(x - dirX * a - dirZ * lat, z - dirZ * a + dirX * lat)
@@ -45,6 +47,36 @@ export function reachableFloor(s: HeightSampler, x: number, z: number, dirX: num
  * (the site is refused).
  */
 export function reachableMouthFloor(s: HeightSampler, x: number, z: number, dirX: number, dirZ: number, floor: number): number | null {
-  const f = reachableFloor(s, x, z, dirX, dirZ, floor)
+  const f = reachableFloor(s, x, z, dirX, dirZ, floor, floor - MAX_MOUTH_LOWER)
   return floor - f > MAX_MOUTH_LOWER ? null : f
+}
+
+/** Grid points (x, z) refused for their approach since the last reset: where a finer search looks. */
+export const approachRefusedAt: [number, number][] = []
+
+/**
+ * The points a finder scans: the whole world at `step`, or, given `around`, only a window of
+ * `window` metres round each of those points (a finer search where the usual one found ridges
+ * whose mouths failed the approach rule, rather than the whole world again).
+ */
+export function searchPoints(half: number, edge: number, step: number, around?: readonly [number, number][], window = 24): [number, number][] {
+  const out: [number, number][] = []
+  if (!around) {
+    for (let z = -half + edge; z <= half - edge; z += step) for (let x = -half + edge; x <= half - edge; x += step) out.push([x, z])
+    return out
+  }
+  const seen = new Set<string>()
+  for (const [cx, cz] of around) {
+    for (let dz = -window; dz <= window; dz += step) {
+      for (let dx = -window; dx <= window; dx += step) {
+        const x = cx + dx, z = cz + dz
+        if (x < -half + edge || x > half - edge || z < -half + edge || z > half - edge) continue
+        const key = `${x},${z}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        out.push([x, z])
+      }
+    }
+  }
+  return out
 }

@@ -429,8 +429,6 @@ function findSingleVolcanoChamber(
           cand.portal = portal
           cand.centreX = candCX
           cand.centreZ = candCZ
-          if (!verifyCarveSafety(data, cand, lakeX, lakeZ, minLakeClearR)) continue
-
           // Favor dramatic lower/mid flanks with gentle approaches, deep overburden, and good visibility from spawn.
           const entryGrade = Math.max(Math.abs(cand.y - ap8) / 8, Math.abs(cand.y - ap16) / 16)
           let score = 140 * entryGrade + 35 * Math.abs(slope - 0.65) - Math.min(48, peakCover) * 0.9 + dirPenalty * 35
@@ -439,6 +437,9 @@ function findSingleVolcanoChamber(
             const dist = Math.hypot(dx, dz)
             score += dist * 0.25
           }
+          // The costly grid audit only for a site that would win: the same site is chosen either way.
+          if (score >= bestScore) continue
+          if (!verifyCarveSafety(data, cand, lakeX, lakeZ, minLakeClearR)) continue
           if (score < bestScore) {
             bestScore = score
             const copy: CavernPlacement = {
