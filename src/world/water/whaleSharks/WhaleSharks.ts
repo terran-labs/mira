@@ -35,7 +35,7 @@ import { bioSwell, nightBloomNode, nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../acrossSurface'
 import { splash } from '../splash'
 import { WhaleSharkBodies, whaleSharkOf } from './bodies'
-import { emptyPlan, type WhaleSharkPlan } from './plan'
+import { emptyPlan, safeAt, type WhaleSharkPlan } from './plan'
 import {
   WhaleSharkClock, activeCurious, anchorOf, bodyPointOf, curiousPick, newPose, whaleSharkPose,
   type WhaleSharkInterest, type WhaleSharkPose,
@@ -385,6 +385,12 @@ export class WhaleSharks {
     const dx = wrapDelta(this.pose.x, who.x, plan.size), dz = wrapDelta(this.pose.z, who.z, plan.size)
     if (Math.hypot(dx, dz) > CURIOUS_SEEK || who.y > plan.sea + 2) { this.curiousAt.delete(fi); return null }
     const tx = this.pose.x + dx, tz = this.pose.z + dz
+    // Only over open, deep water: a player wading in the shallows or on a beach is watched from
+    // where the shark is, never followed in. The visit point holds where the water last allowed.
+    if (!safeAt(plan, tx, tz)) {
+      const held = this.curiousAt.get(fi)
+      return held ? Object.assign(this.interest, held) : null
+    }
     const cur = this.curiousAt.get(fi)
     if (!cur) {
       const c = { x: tx, y: who.y, z: tz }

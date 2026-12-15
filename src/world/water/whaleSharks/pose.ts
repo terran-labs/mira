@@ -427,9 +427,10 @@ export function bodyPointOf(pose: WhaleSharkPose, x: number, y: number, z: numbe
 
 /**
  * Check a plan against its own water: every member, at every moment of the cycle sampled
- * each `step` seconds, sits over ocean deep enough to clear its body. A solo roam that leaves
- * the water is dropped; a ring too wide for its stop is drawn in. Curious visits are checked
- * where they are chosen, against the player's place. Deterministic: the same plan always
+ * each `step` seconds, sits over ocean deep enough to clear its body. A solo roam or a curious
+ * visit's lazy lobe that leaves the water is dropped; a ring too wide for its stop is drawn in.
+ * A curious visit to a player is checked where it is chosen: only a player over safe water is
+ * visited (WhaleSharks.curiousFor). Deterministic: the same plan always
  * vets the same way.
  */
 export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
@@ -464,7 +465,8 @@ export function firstFault(plan: WhaleSharkPlan, fi: number, step: number, pose 
       whaleSharkPose(plan, fi, mi, room, pose, null)
       if (soundAt(plan, pose, fam.members[mi].length)) continue
       const tau = cycleTime(plan, fam, room)
-      const event = fam.events.find(e => e.member === mi && e.mood === 'solo' && posMod(tau - e.start, plan.cycle) <= e.duration) ?? null
+      // A roam of its own (solo, or a curious visit's lazy lobe) is dropped; a breach only rises.
+      const event = fam.events.find(e => e.member === mi && e.mood !== 'breach' && posMod(tau - e.start, plan.cycle) <= e.duration) ?? null
       const leg = fam.legs[legIndexAt(fam, tau)]
       const near = leg.kind === 'linger' ? leg : (fam.legs.find(l => l.kind === 'linger' && ringWindow(plan, l, tau) > 0) ?? null)
       return { t, member: mi, event, leg: event ? null : near }
