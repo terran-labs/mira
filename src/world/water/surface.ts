@@ -412,6 +412,17 @@ export function configureWaterFog(material: THREE.NodeMaterial): void {
   }
 }
 
+/**
+ * Symmetric visibility weight for a double-sided, depthWrite-off water sheet (#702).
+ * By the Intermediate Value Theorem on a single-valued wave heightfield, air rays only meet
+ * front-facing (`faceSign > 0`) wave tops first and water rays only meet back-facing (`faceSign < 0`)
+ * undersides first; `inWater` is the per-pixel near-plane medium in `[0, 1]`.
+ */
+export function waterFaceVisibility(faceSign: 1 | -1, inWater: number): number {
+  const w = Math.max(0, Math.min(1, inWater))
+  return faceSign > 0 ? 1 - w : w
+}
+
 export function configureWaterBlending(material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial): void {
   material.transparent = true
   material.depthWrite = false
@@ -1763,15 +1774,21 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
   // The underside only exists for a camera in the water; from above it would be the far sea
   // turning away past the horizon, drawn as a flat slab in front of the sky.
-  // Guard opacity paths by faceDirection so above-water pixels skip mediumHere() and underwater
-  // underside pixels skip surfaceOpacity (Beer-Lambert exp, Fresnel pow5, and sightLineMeetsBed).
+  // By the Intermediate Value Theorem on a single-valued wave heightfield, rays starting in
+  // water only meet back-facing (faceDirection < 0) undersides first and rays starting in air
+  // only meet front-facing (faceDirection > 0) tops first. Because the water sheet draws with
+  // depthWrite = false, mask both faces symmetrically against the per-pixel medium so submerged
+  // cameras never see distant outside wave tops through the underside while split-waterline
+  // frames keep each face visible on its own side (#702).
+  const inWaterSurface = mediumHere(cameraInWaterNode, 1)
+  const inAirSurface = float(1).sub(inWaterSurface)
   material.opacityNode = Fn(() => {
     const out = float(0).toVar()
     If(faceDirection.greaterThan(0), () => {
-      If(waterSceneCopy.lessThan(0.5), () => { out.assign(surfaceOpacity) })
-        .Else(() => { out.assign(1) })
+      If(waterSceneCopy.lessThan(0.5), () => { out.assign(surfaceOpacity.mul(inAirSurface)) })
+        .Else(() => { out.assign(inAirSurface) })
     }).Else(() => {
-      out.assign(mix(float(1), underWindowOpacity, window).mul(mediumHere(cameraInWaterNode, 1)))
+      out.assign(mix(float(1), underWindowOpacity, window).mul(inWaterSurface))
     })
     return out
   })()
@@ -1825,7 +1842,7 @@ export function createWaterSurface(mode: WaterMode): WaterSurface {
   refractThrough(material, { x: sx, z: sz }, depth, {
     opacity: distance => callWaterOpacity(float(0), foamOpacity, distance, negInvClarity1, grazingHere),
     absorb: distance => absorbExtra(distance),
-    coverage: max(shoreClear, foamOpacity).mul(riverFade),
+    coverage: max(shoreClear, foamOpacity).mul(riverFade).mul(inAirSurface),
   }, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
   // the near plane, the drawn edge of the water on the lens, as opaque green below bloom
