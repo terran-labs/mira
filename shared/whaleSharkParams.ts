@@ -1,0 +1,63 @@
+/**
+ * Whale shark families (issue #717): the settings shared by the game and the room.
+ *
+ * World-scoped settings decide where every family is and what it does, so every player in a
+ * room must hold the same value; the room imports this module to validate them. Client-scoped
+ * settings change only how a shark is drawn on this screen.
+ *
+ * No renderer imports here: the room server loads this file.
+ */
+import { defineParam } from './params'
+
+const W = { group: 'Water: Whale sharks', scope: 'world' as const }
+const C = { group: 'Water: Whale sharks', scope: 'client' as const }
+
+/** Families of whale sharks in liquid water oceans. 0 none. */
+export const whaleSharksOn = defineParam<number>({
+  ...W, id: 'water.whaleSharks', label: 'Whale shark families', default: 1, min: 0, max: 1, step: 1,
+})
+/** How many families a world's ocean holds, against what its open water can carry. 0 none, 1 as planned, 2 twice. */
+export const whaleSharkFamilies = defineParam<number>({
+  ...W, id: 'water.whaleSharkFamilies', label: 'Whale shark family count (scale)', default: 1, min: 0, max: 2, step: 0.1,
+})
+/** Minutes for a family to go round its whole itinerary of migrations, gatherings and pods once. */
+export const whaleSharkCycle = defineParam<number>({
+  ...W, id: 'water.whaleSharkCycle', label: 'Whale shark itinerary (minutes)', default: 40, min: 10, max: 120, step: 5,
+})
+/** Cruising speed of a migrating family, m/s. Real whale sharks cruise at 1 to 2; these are game giants. */
+export const whaleSharkCruise = defineParam<number>({
+  ...W, id: 'water.whaleSharkCruise', label: 'Whale shark cruise speed (m/s)', default: 5, min: 1, max: 12, step: 0.5,
+})
+/** Shortest water a planned route may cross, metres. Keeps families, and anyone they tow, off beaches and out of shallows. */
+export const whaleSharkMinDepth = defineParam<number>({
+  ...W, id: 'water.whaleSharkMinDepth', label: 'Whale shark route minimum depth (m)', default: 14, min: 8, max: 40, step: 1,
+})
+/** Length of an adult, metres, before each animal's own variation. */
+export const whaleSharkAdultLength = defineParam<number>({
+  ...W, id: 'water.whaleSharkLength', label: 'Whale shark adult length (m)', default: 14, min: 8, max: 22, step: 0.5,
+})
+/** How often a family's adults rise to breach, per adult per itinerary. 0 never. */
+export const whaleSharkBreaches = defineParam<number>({
+  ...W, id: 'water.whaleSharkBreaches', label: 'Whale shark breaches per adult per itinerary', default: 1, min: 0, max: 4, step: 0.5,
+})
+
+/** Brightness of the spots' glow. 0 unlit spots. */
+export const whaleSharkGlow = defineParam<number>({
+  ...C, id: 'water.whaleSharkGlow', label: 'Whale shark spot glow', default: 1, min: 0, max: 3, step: 0.05,
+})
+/** Spot density: 0.6 sparse, 1 true to life, 1.6 dense. */
+export const whaleSharkSpots = defineParam<number>({
+  ...C, id: 'water.whaleSharkSpots', label: 'Whale shark spot density', default: 1, min: 0.4, max: 2, step: 0.05,
+})
+/** Glow colour: 0 the sea life's cyan, 1 moonlight white, 2 tinted to the planet's sea. */
+export const whaleSharkHue = defineParam<number>({
+  ...C, id: 'water.whaleSharkHue', label: 'Whale shark glow colour (0 cyan, 1 white, 2 sea tint)', default: 0, min: 0, max: 2, step: 1,
+})
+/** Body proportions: 0 true to life, 1 long and elegant, 2 heavy. Look only: the colliders keep the true shape. */
+export const whaleSharkBuild = defineParam<number>({
+  ...C, id: 'water.whaleSharkBuild', label: 'Whale shark build (0 true, 1 elegant, 2 heavy)', default: 0, min: 0, max: 2, step: 1,
+})
+/** Bubble rings blown in pods. 0 none. */
+export const whaleSharkBubbles = defineParam<number>({
+  ...C, id: 'water.whaleSharkBubbles', label: 'Whale shark bubble rings', default: 1, min: 0, max: 1, step: 0.05,
+})

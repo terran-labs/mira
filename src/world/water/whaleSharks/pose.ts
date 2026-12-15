@@ -1,0 +1,489 @@
+/**
+ * Whale shark poses (issue #717): each animal's place, heading and swimming at a moment.
+ *
+ * `whaleSharkPose(plan, family, member, t, out, interest)` is a pure function of the plan and
+ * the room clock. The one input from outside the plan is `interest`: the point a curious adult
+ * visits, chosen in the room for everyone alike (`curiousTarget`). Nothing a player does to a
+ * shark (a laser, a tag shot, a ram, a grapple, the Zorb) is an input, so nothing a player
+ * does changes where a shark goes or how it swims.
+ *
+ * Heading, pitch, turn and speed come from the path itself (differences over `H` seconds),
+ * so a shark always faces the way it moves and turns as smoothly as its route does.
+ */
+import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { hash2 } from '../../terrain/noise'
+import {
+  BED_CLEARANCE, CURIOUS_SECONDS, RING_BLEND, cellOf,
+  type WhaleSharkEvent, type WhaleSharkFamily, type WhaleSharkLeg, type WhaleSharkMood, type WhaleSharkPlan,
+} from './plan'
+
+export interface WhaleSharkPose {
+  x: number
+  y: number
+  z: number
+  /** Velocity, m/s (true motion, before any display clock catch-up). */
+  vx: number
+  vy: number
+  vz: number
+  /** Heading about +y: forward is (sin yaw, 0, cos yaw). */
+  yaw: number
+  /** Nose up, radians. */
+  pitch: number
+  /** Roll, radians: leans into turns, and rolls onto its side falling back from a breach. */
+  bank: number
+  speed: number
+  /** Turn rate: d(yaw)/dt, radians a second. */
+  turn: number
+  /** Tail beat phase, radians; continuous in the room clock. */
+  tail: number
+  mood: WhaleSharkMood
+}
+
+export function newPose(): WhaleSharkPose {
+  return { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, bank: 0, speed: 0, turn: 0, tail: 0, mood: 'migrating' }
+}
+
+/** A point a curious adult visits, or null to roam a lazy lobe instead. */
+export interface WhaleSharkInterest { x: number; y: number; z: number }
+
+/** Seconds either side for differences. Long enough to smooth a route's corners into a turn. */
+const H = 1.0
+const TAU = 6.283185307179586
+
+const smooth = (a: number, b: number, x: number): number => {
+  const u = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return u * u * (3 - 2 * u)
+}
+/** A bell on [0, 1] with zero slope at both ends. */
+const bell = (u: number): number => {
+  const v = Math.min(1, Math.max(0, u))
+  const b = 4 * v * (1 - v)
+  return b * b
+}
+const posMod = (a: number, m: number): number => ((a % m) + m) % m
+
+export function cycleTime(plan: WhaleSharkPlan, fam: WhaleSharkFamily, t: number): number {
+  return posMod(t + fam.phase, plan.cycle)
+}
+
+function legIndexAt(fam: WhaleSharkFamily, tau: number): number {
+  const legs = fam.legs
+  for (let k = legs.length - 1; k >= 0; k--) if (tau >= legs[k].start) return k
+  return 0
+}
+
+interface Frame {
+  /** Unwrapped centre (near the canonical stop of the leg). */
+  cx: number
+  cy: number
+  cz: number
+  /** Formation forward, unit, horizontal. */
+  fx: number
+  fz: number
+}
+
+/** Family centre on a travel leg at time u into it. */
+function travelAt(leg: WhaleSharkLeg, u: number, out: Frame): void {
+  const D = leg.duration, Tr = Math.min(leg.ramp, D / 3), L = leg.length
+  const v = L / Math.max(1e-6, D - Tr)
+  let s: number
+  if (u <= 0) s = 0
+  else if (u < Tr) s = v * u * u / (2 * Tr)
+  else if (u > D - Tr) s = L - v * (D - u) * (D - u) / (2 * Tr)
+  else s = v * (u - Tr / 2)
+  s = Math.min(L, Math.max(0, s))
+  const cum = leg.cum, p = leg.path, py = leg.pathY
+  const nv = cum.length
+  let lo = 0, hi = nv - 1
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (cum[mid] <= s) lo = mid
+    else hi = mid
+  }
+  const seg = cum[hi] - cum[lo]
+  const a = seg > 1e-9 ? (s - cum[lo]) / seg : 0
+  const dx = p[2 * hi] - p[2 * lo], dz = p[2 * hi + 1] - p[2 * lo + 1]
+  out.cx = p[2 * lo] + dx * a
+  out.cz = p[2 * lo + 1] + dz * a
+  out.cy = py[lo] + (py[hi] - py[lo]) * a
+  const n = Math.sqrt(dx * dx + dz * dz)
+  if (n > 1e-9) { out.fx = dx / n; out.fz = dz / n } else { out.fx = 0; out.fz = 1 }
+}
+
+/** Direction a travel leg leaves its first stop or reaches its last, unit. */
+function travelEnd(leg: WhaleSharkLeg, end: boolean): [number, number] {
+  const p = leg.path
+  const k = end ? p.length / 2 - 2 : 0
+  if (k < 0) return [0, 1]
+  const dx = p[2 * k + 2] - p[2 * k], dz = p[2 * k + 3] - p[2 * k + 1]
+  const n = Math.sqrt(dx * dx + dz * dz)
+  return n > 1e-9 ? [dx / n, dz / n] : [0, 1]
+}
+
+/** How much of the ring a linger leg's window gives at cycle time tau (wrapping). */
+function ringWindow(plan: WhaleSharkPlan, leg: WhaleSharkLeg, tau: number): number {
+  let d = tau - leg.start
+  if (d < -plan.cycle / 2) d += plan.cycle
+  else if (d > plan.cycle / 2) d -= plan.cycle
+  return smooth(-RING_BLEND, RING_BLEND, d) * (1 - smooth(leg.duration - RING_BLEND, leg.duration + RING_BLEND, d))
+}
+
+/** Ring centre of a linger leg at cycle time tau: the stop, or for a meeting, its side of the stop as the two rings orbit. */
+function ringCentre(plan: WhaleSharkPlan, fam: WhaleSharkFamily, leg: WhaleSharkLeg, tau: number, out: { x: number; z: number }): void {
+  out.x = leg.x
+  out.z = leg.z
+  if (leg.partner < 0) return
+  const other = plan.families[leg.partner]
+  const theirs = other?.legs.find(l => l.partner === fam.index)
+  const sep = (leg.ringR + (theirs?.ringR ?? leg.ringR) + 8) / 2
+  let d = tau - leg.start
+  if (d < -plan.cycle / 2) d += plan.cycle
+  // One slow turn of the pair about the stop through the meeting; both partners see the same angle.
+  const theta = TAU * d / Math.max(60, leg.duration) + (leg.side > 0 ? 0 : Math.PI)
+  const w = ringWindow(plan, leg, tau)
+  out.x += Math.cos(theta) * sep * w
+  out.z += Math.sin(theta) * sep * w
+}
+
+const frame: Frame = { cx: 0, cy: 0, cz: 0, fx: 0, fz: 1 }
+const ringC = { x: 0, z: 0 }
+
+/** Member position at cycle time tau (unwrapped near the leg's frame), without the derivative terms. */
+function placeAt(
+  plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number,
+  interest: WhaleSharkInterest | null, out: { x: number; y: number; z: number; mood: WhaleSharkMood; bank: number; pitch: number },
+): void {
+  const m = fam.members[mi]
+  const legs = fam.legs
+  const k = legIndexAt(fam, tau)
+  const leg = legs[k]
+  const L = legs.length
+  // Formation frame.
+  if (leg.kind === 'travel') {
+    travelAt(leg, tau - leg.start, frame)
+  } else {
+    frame.cx = leg.x; frame.cz = leg.z; frame.cy = leg.y
+    const before = tau - leg.start < leg.duration / 2
+    const nb = before ? legs[(k - 1 + L) % L] : legs[(k + 1) % L]
+    const [fx, fz] = nb.kind === 'travel' ? travelEnd(nb, before) : [0, 1]
+    frame.fx = fx; frame.fz = fz
+  }
+  // Formation slot: right is (fz, -fx) in a right-handed y-up world looking along forward.
+  const rx = frame.fz, rz = -frame.fx
+  const sw = TAU * (0.021 * t + m.sway)
+  const slotX = m.slotX + Math.sin(sw) * 1.4
+  const slotY = m.slotY + Math.sin(sw * 1.37 + 1.1) * 0.6
+  let fxp = frame.cx + rx * slotX - frame.fx * m.slotZ
+  let fzp = frame.cz + rz * slotX - frame.fz * m.slotZ
+  let fyp = frame.cy + slotY
+  // Ring: the linger leg this time belongs to, or the neighbouring one blending in.
+  let ring = 0
+  let ringLeg: WhaleSharkLeg | null = null
+  if (leg.kind === 'linger') { ringLeg = leg; ring = ringWindow(plan, leg, tau) }
+  else {
+    const prev = legs[(k - 1 + L) % L], next = legs[(k + 1) % L]
+    const wp = prev.kind === 'linger' ? ringWindow(plan, prev, tau) : 0
+    const wn = next.kind === 'linger' ? ringWindow(plan, next, tau) : 0
+    if (wp >= wn && wp > 0) { ringLeg = prev; ring = wp } else if (wn > 0) { ringLeg = next; ring = wn }
+  }
+  out.mood = leg.mood
+  if (ringLeg && ring > 0) {
+    ringCentre(plan, fam, ringLeg, tau, ringC)
+    // Bring the ring centre into the formation's unwrapped frame.
+    const ccx = fxp + wrapDelta(fxp, ringC.x, plan.size)
+    const ccz = fzp + wrapDelta(fzp, ringC.z, plan.size)
+    let d = tau - ringLeg.start
+    if (d < -plan.cycle / 2) d += plan.cycle
+    else if (d > plan.cycle / 2) d -= plan.cycle
+    const a = TAU * (m.ringAt + ringLeg.spin * d)
+    const R = ringLeg.ringR * m.ringR
+    const ry = ringLeg.y + m.ringY + Math.sin(sw * 0.8) * 0.5
+    const px = ccx + Math.cos(a) * R, pz = ccz + Math.sin(a) * R
+    fxp += (px - fxp) * ring
+    fzp += (pz - fzp) * ring
+    fyp += (ry - fyp) * ring
+  }
+  out.x = fxp; out.y = fyp; out.z = fzp
+  out.bank = 0
+  out.pitch = 0
+  // Events on top.
+  for (const e of fam.events) {
+    if (e.member !== mi) continue
+    let d = tau - e.start
+    if (d < 0) d += plan.cycle
+    if (d < 0 || d > e.duration) continue
+    const u = d / e.duration
+    if (e.mood === 'solo') solo(plan, fam, e, u, out)
+    else if (e.mood === 'breach') breach(plan, m.length, e, u, out)
+    else curious(plan, e, u, interest, out)
+  }
+}
+
+/** The family's formation forward at the middle of an event, fixed for the event. */
+function eventFrame(plan: WhaleSharkPlan, fam: WhaleSharkFamily, e: WhaleSharkEvent): [number, number] {
+  const mid = posMod(e.start + e.duration / 2, plan.cycle)
+  const leg = fam.legs[legIndexAt(fam, mid)]
+  if (leg.kind === 'travel') {
+    const f = { cx: 0, cy: 0, cz: 0, fx: 0, fz: 1 }
+    travelAt(leg, mid - leg.start, f)
+    return [f.fx, f.fz]
+  }
+  return [0, 1]
+}
+
+function solo(plan: WhaleSharkPlan, fam: WhaleSharkFamily, e: WhaleSharkEvent, u: number, out: { x: number; z: number; mood: WhaleSharkMood }): void {
+  const [fx, fz] = eventFrame(plan, fam, e)
+  // dirX is rightward, dirZ backward, in the family frame at the event's middle.
+  const rx = fz, rz = -fx
+  const ox = rx * e.dirX - fx * e.dirZ, oz = rz * e.dirX - fz * e.dirZ
+  // Out along the lobe and back by a slightly different way, so a rejoin reads as a loop.
+  const out1 = e.reach * bell(u)
+  const side = e.reach * 0.35 * bell(u) * (1 - 2 * u) * 2
+  out.x += ox * out1 + (-oz) * side
+  out.z += oz * out1 + ox * side
+  out.mood = 'solo'
+}
+
+function breach(plan: WhaleSharkPlan, length: number, e: WhaleSharkEvent, u: number, out: { y: number; mood: WhaleSharkMood; pitch: number; bank: number }): void {
+  // A short dip to gather, a fast climb clearing the surface to about a third of the length
+  // nose up, and a fall back rolling onto the side.
+  const top = plan.sea + 0.12 * length
+  const y0 = out.y
+  const rise = smooth(0.22, 0.5, u), fall = smooth(0.5, 0.8, u)
+  const dip = 1.5 * bell(Math.min(1, u / 0.3))
+  out.y = y0 + (top - y0) * (rise - fall) - dip
+  out.pitch = 0.45 * bell((u - 0.15) / 0.4)
+  out.bank = 1.3 * bell((u - 0.42) / 0.45)
+  out.mood = 'breach'
+}
+
+function curious(
+  plan: WhaleSharkPlan, e: WhaleSharkEvent, u: number, interest: WhaleSharkInterest | null,
+  out: { x: number; y: number; z: number; mood: WhaleSharkMood },
+): void {
+  out.mood = 'curious'
+  const w = smooth(0, 0.2, u) * (1 - smooth(0.8, 1, u))
+  if (!interest) {
+    // No one to visit: a lazy lobe out to the side and back.
+    out.x += 22 * bell(u)
+    return
+  }
+  // Hold about 12 m off the player, circling once across the visit.
+  const ix = out.x + wrapDelta(out.x, interest.x, plan.size)
+  const iz = out.z + wrapDelta(out.z, interest.z, plan.size)
+  const a = TAU * 0.8 * u + Math.atan2(out.z - iz, out.x - ix)
+  let tx = ix + Math.cos(a) * 12, tz = iz + Math.sin(a) * 12
+  let dx = tx - out.x, dz = tz - out.z
+  const d = Math.sqrt(dx * dx + dz * dz)
+  if (d > e.reach) { tx = out.x + dx * e.reach / d; tz = out.z + dz * e.reach / d; dx = tx - out.x; dz = tz - out.z }
+  const ty = Math.min(interest.y, plan.sea - 3)
+  out.x += dx * w
+  out.z += dz * w
+  out.y += (Math.max(out.y - 10, ty) - out.y) * w
+}
+
+const p0 = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
+const pm = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
+const pp = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
+
+/**
+ * Where member `mi` of family `fi` is at room time `t`, and how it moves. Writes `out` and
+ * returns it. `interest` is the point a curious adult visits (see `curiousTarget`).
+ */
+export function whaleSharkPose(
+  plan: WhaleSharkPlan, fi: number, mi: number, t: number, out: WhaleSharkPose,
+  interest: WhaleSharkInterest | null = null,
+): WhaleSharkPose {
+  const fam = plan.families[fi]
+  const tau = cycleTime(plan, fam, t)
+  placeAt(plan, fam, mi, posMod(tau - H, plan.cycle), t - H, interest, pm)
+  placeAt(plan, fam, mi, posMod(tau + H, plan.cycle), t + H, interest, pp)
+  placeAt(plan, fam, mi, tau, t, interest, p0)
+  const size = plan.size
+  // Differences on the wrapping world.
+  const ax = wrapDelta(p0.x, pm.x, size), az = wrapDelta(p0.z, pm.z, size)
+  const bx = wrapDelta(p0.x, pp.x, size), bz = wrapDelta(p0.z, pp.z, size)
+  const vx = (bx - ax) / (2 * H), vz = (bz - az) / (2 * H), vy = (pp.y - pm.y) / (2 * H)
+  const accx = (bx + ax) / (H * H), accz = (bz + az) / (H * H)
+  const hs = Math.sqrt(vx * vx + vz * vz)
+  out.x = wrapCoord(p0.x, size)
+  out.y = p0.y
+  out.z = wrapCoord(p0.z, size)
+  out.vx = vx; out.vy = vy; out.vz = vz
+  out.speed = Math.sqrt(hs * hs + vy * vy)
+  // A drifting shark keeps the heading of its formation rather than spinning on noise.
+  if (hs > 0.05) out.yaw = Math.atan2(vx, vz)
+  else {
+    const leg = fam.legs[legIndexAt(fam, tau)]
+    out.yaw = leg.kind === 'travel' ? Math.atan2(...travelEnd(leg, false)) : 0
+  }
+  // d(yaw)/dt for yaw = atan2(vx, vz).
+  out.turn = hs > 0.3 ? (vz * accx - vx * accz) / (hs * hs) : 0
+  out.pitch = Math.atan2(vy, Math.max(hs, 0.5)) + p0.pitch
+  out.bank = Math.max(-0.5, Math.min(0.5, out.turn * hs * 0.12)) + p0.bank
+  const m = fam.members[mi]
+  // Beat rate is the animal's own; the stroke's size follows speed in the shader.
+  out.tail = TAU * m.beat * t + (m.spotSeed & 1023) / 163
+  out.mood = p0.mood
+  return out
+}
+
+/**
+ * Whom a curious adult visits: the room player whose id ranks first for this visit's key and
+ * this cycle. Every client in the room holds the same roster, so every client picks the same
+ * player. Players who are not in the water near the family are skipped by the caller.
+ */
+export function curiousPick(plan: WhaleSharkPlan, fi: number, t: number, ids: readonly number[]): number {
+  const fam = plan.families[fi]
+  const visit = fam.events.find(e => e.mood === 'curious')
+  if (!visit || !ids.length) return -1
+  const round = Math.floor((t + fam.phase) / plan.cycle)
+  let best = -1, bestH = -1
+  for (const id of ids) {
+    const h = hash2(id, round, visit.key) >>> 0
+    if (h > bestH || (h === bestH && id < best)) { bestH = h; best = id }
+  }
+  return best
+}
+
+/** The curious visit active for a family at time t, or null. */
+export function activeCurious(plan: WhaleSharkPlan, fi: number, t: number): WhaleSharkEvent | null {
+  const fam = plan.families[fi]
+  const tau = cycleTime(plan, fam, t)
+  for (const e of fam.events) {
+    if (e.mood !== 'curious') continue
+    const d = tau - e.start
+    if (d >= 0 && d <= CURIOUS_SECONDS) return e
+  }
+  return null
+}
+
+/**
+ * The clock a client draws sharks by. It follows the room clock, but never jumps while this
+ * client is towed by a shark: after a pause, a backgrounded tab or a clock change it runs up to
+ * half as fast again until it has caught up, so the anchor's velocity stays continuous. When
+ * not towed it snaps across a large gap at once (the sharks are simply where they now are).
+ */
+export class WhaleSharkClock {
+  t = Number.NaN
+  /** The current rate against real time: 1 when caught up. Scale anchor velocities by it. */
+  rate = 1
+  static readonly SNAP_GAP = 20
+  static readonly MAX_RATE = 1.5
+  static readonly MIN_RATE = 0.5
+
+  step(dt: number, room: number, towed: boolean): number {
+    const step = Math.min(0.25, Math.max(0, Number.isFinite(dt) ? dt : 0))
+    if (!Number.isFinite(room)) return this.t
+    if (!Number.isFinite(this.t)) { this.t = room; this.rate = 1; return this.t }
+    const gap = room - (this.t + step)
+    if (!towed && Math.abs(gap) > WhaleSharkClock.SNAP_GAP) { this.t = room; this.rate = 1; return this.t }
+    // Close the gap over about eight seconds, within the rate limits.
+    const rate = Math.min(WhaleSharkClock.MAX_RATE, Math.max(WhaleSharkClock.MIN_RATE, 1 + gap / 8))
+    // Ease the rate itself so the anchor's acceleration stays bounded too.
+    this.rate += (rate - this.rate) * Math.min(1, step * 2)
+    this.t += step * this.rate
+    return this.t
+  }
+}
+
+/**
+ * A hook point on a shark: world position and velocity of a point fixed in its body frame
+ * (`along` forward from the body centre, `side` to its right, `up`). The body's bend is
+ * ignored; the hook rides the shark's back near the dorsal fin, where the bend is least.
+ */
+export function anchorOf(pose: WhaleSharkPose, along: number, side: number, up: number, rate: number,
+  out: { x: number; y: number; z: number; vx: number; vy: number; vz: number }): void {
+  const cy = Math.cos(pose.yaw), sy = Math.sin(pose.yaw)
+  const cp = Math.cos(pose.pitch), sp = Math.sin(pose.pitch)
+  const cb = Math.cos(pose.bank), sb = Math.sin(pose.bank)
+  // Forward, right and up of the body.
+  const fx = sy * cp, fy = sp, fz = cy * cp
+  const r0x = cy, r0z = -sy
+  const u0x = -sy * sp, u0y = cp, u0z = -cy * sp
+  const rx = r0x * cb + u0x * sb, ry = u0y * sb, rz = r0z * cb + u0z * sb
+  const ux = -r0x * sb + u0x * cb, uy = u0y * cb, uz = -r0z * sb + u0z * cb
+  out.x = pose.x + fx * along + rx * side + ux * up
+  out.y = pose.y + fy * along + ry * side + uy * up
+  out.z = pose.z + fz * along + rz * side + uz * up
+  out.vx = pose.vx * rate
+  out.vy = pose.vy * rate
+  out.vz = pose.vz * rate
+}
+
+/** Inverse of `anchorOf`'s position: a world point in a shark's body frame. */
+export function bodyPointOf(pose: WhaleSharkPose, x: number, y: number, z: number, size: number): { along: number; side: number; up: number } {
+  const dx = wrapDelta(pose.x, x, size), dy = y - pose.y, dz = wrapDelta(pose.z, z, size)
+  const cy = Math.cos(pose.yaw), sy = Math.sin(pose.yaw)
+  const cp = Math.cos(pose.pitch), sp = Math.sin(pose.pitch)
+  const cb = Math.cos(pose.bank), sb = Math.sin(pose.bank)
+  const fx = sy * cp, fy = sp, fz = cy * cp
+  const r0x = cy, r0z = -sy
+  const u0x = -sy * sp, u0y = cp, u0z = -cy * sp
+  const rx = r0x * cb + u0x * sb, ry = u0y * sb, rz = r0z * cb + u0z * sb
+  const ux = -r0x * sb + u0x * cb, uy = u0y * cb, uz = -r0z * sb + u0z * cb
+  return { along: dx * fx + dy * fy + dz * fz, side: dx * rx + dy * ry + dz * rz, up: dx * ux + dy * uy + dz * uz }
+}
+
+/**
+ * Check a plan against its own water: every member, at every moment of the cycle sampled
+ * each `step` seconds, sits over ocean deep enough to clear its body. A solo roam that leaves
+ * the water is dropped; a ring too wide for its stop is drawn in. Curious visits are checked
+ * where they are chosen, against the player's place. Deterministic: the same plan always
+ * vets the same way.
+ */
+export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
+  const pose = newPose()
+  for (let fi = 0; fi < plan.families.length; fi++) {
+    const fam = plan.families[fi]
+    for (let pass = 0; pass < 4; pass++) {
+      const bad = firstFault(plan, fi, step, pose)
+      if (!bad) break
+      if (bad.event) fam.events = fam.events.filter(e => e !== bad.event)
+      else if (bad.leg) {
+        bad.leg.ringR *= 0.6
+        if (pass >= 2 && bad.leg.partner >= 0) {
+          const other = plan.families[bad.leg.partner]
+          for (const l of other?.legs ?? []) if (l.partner === fi) l.partner = -1
+          bad.leg.partner = -1
+        }
+      } else break
+    }
+  }
+  return plan
+}
+
+/** The first place a member is out of its water, with what put it there. Null when the whole cycle is sound. */
+export function firstFault(plan: WhaleSharkPlan, fi: number, step: number, pose = newPose()):
+  { t: number; member: number; event: WhaleSharkEvent | null; leg: WhaleSharkLeg | null } | null {
+  const fam = plan.families[fi]
+  for (let t = 0; t < plan.cycle; t += step) {
+    // Evaluate at room time t - phase so the cycle time runs 0..cycle.
+    const room = t - fam.phase
+    for (let mi = 0; mi < fam.members.length; mi++) {
+      whaleSharkPose(plan, fi, mi, room, pose, null)
+      if (soundAt(plan, pose, fam.members[mi].length)) continue
+      const tau = cycleTime(plan, fam, room)
+      const event = fam.events.find(e => e.member === mi && e.mood === 'solo' && posMod(tau - e.start, plan.cycle) <= e.duration) ?? null
+      const leg = fam.legs[legIndexAt(fam, tau)]
+      const near = leg.kind === 'linger' ? leg : (fam.legs.find(l => l.kind === 'linger' && ringWindow(plan, l, tau) > 0) ?? null)
+      return { t, member: mi, event, leg: event ? null : near }
+    }
+  }
+  return null
+}
+
+/**
+ * Is a shark at this pose in liquid water ocean, its body clear of the bed? A breaching shark
+ * may rise through the surface; it must still be over open ocean.
+ */
+export function soundAt(plan: WhaleSharkPlan, pose: WhaleSharkPose, length: number): boolean {
+  if (![pose.x, pose.y, pose.z, pose.vx, pose.vy, pose.vz, pose.yaw, pose.pitch, pose.bank, pose.tail].every(Number.isFinite)) return false
+  const grid = plan.grid
+  if (!grid.n) return false
+  const depth = grid.depth[cellOf(grid, plan.size, pose.x, pose.z)]
+  if (!(depth > 0)) return false
+  const bed = plan.sea - depth
+  const half = 0.12 * length
+  return pose.y - half >= bed + BED_CLEARANCE * 0.25
+}
