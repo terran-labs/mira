@@ -82,6 +82,20 @@ const RIDGE_SCALE = [1, 0.6, 1.8]
 
 interface Builder { pos: number[]; nrm: number[]; surf: number[]; idx: number[] }
 
+/**
+ * Half-thickness of a fin's section at `v` along its chord (0 leading edge, 1 trailing), as a
+ * share of the chord's thickness: a symmetric aerofoil (the NACA four-digit form, closed at the
+ * trailing edge), so the leading edge is round and full and the trailing edge fines away, as a
+ * real fin's does. Largest, 0.5, about three tenths back.
+ */
+export function finSection(v: number): number {
+  const x = Math.min(1, Math.max(0, v))
+  return 5 * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x * x * x - 0.1036 * x * x * x * x)
+}
+
+/** Chord stations bunched at both edges (cosine spacing), so the round leading edge is drawn round. */
+const chordAt = (j: number, n: number): number => 0.5 - 0.5 * Math.cos(Math.PI * j / n)
+
 function addBody(b: Builder, lod: SharkLod, build: number): void {
   const { rings, segments } = lod
   const base = b.pos.length / 3
@@ -134,7 +148,7 @@ function addFin(
       const u = i / nA // root to tip
       const chord = 1 - 0.82 * u // tapers to a point
       for (let j = 0; j <= nC; j++) {
-        const v = j / nC // leading to trailing edge
+        const v = chordAt(j, nC) // leading to trailing edge
         const a = rootA0 + (rootA1 - rootA0) * (0.5 + (v - 0.5) * chord) + sweep * u * u
         const s = bodySection(Math.min(0.98, Math.max(0.02, a)), build)
         const th = rootAround * Math.PI * 2
@@ -144,8 +158,8 @@ function addFin(
         const x = rx + dir[0] * reach
         const y = ry + dir[1] * reach + bend
         const z = 0.5 - a + dir[2] * reach
-        // Section: thickest a third back from the leading edge, zero at the edges and the tip.
-        const sec = Math.sin(Math.PI * v) * (1 - 0.6 * v) * (1 - u * 0.8)
+        // Section: an aerofoil across the chord, thinning toward the tip and closing round it.
+        const sec = 2 * finSection(v) * (1 - 0.55 * u) * Math.sqrt(Math.max(0, 1 - u))
         // Thickness is across the blade: perpendicular to dir in the body cross-section plane.
         const nx = -dir[1], ny = dir[0]
         const off = face * thick * sec
@@ -180,11 +194,12 @@ function addTail(b: Builder, lod: SharkLod, build: number): void {
       const sweepBack = 0.12 * Math.abs(u) ** 1.3 * (u >= 0 ? 1.15 : 0.9)
       const chord = 0.085 * (1 - 0.85 * Math.abs(u))
       for (let j = 0; j <= nC; j++) {
-        const v = j / nC
+        const v = chordAt(j, nC)
         const y = Math.sign(u) * reach * (u >= 0 ? 0.92 : 0.85) + 0.012
         const z = -0.47 - sweepBack - chord * v + 0.03 * (1 - Math.abs(u))
-        const sec = Math.sin(Math.PI * v) * (1 - 0.7 * Math.abs(u))
-        const x = face * 0.006 * sec
+        // The same aerofoil as the fins, thick at the fork and closing round each lobe's tip.
+        const sec = 2 * finSection(v) * (1 - 0.5 * Math.abs(u)) * Math.sqrt(Math.max(0, 1 - Math.abs(u)))
+        const x = face * 0.013 * sec
         b.pos.push(x, y, z)
         b.surf.push(0.92 + 0.08 * Math.abs(u), 0, 2, Math.abs(u))
       }
@@ -214,10 +229,9 @@ function weldNormals(geo: THREE.BufferGeometry): void {
     s[0] += n.getX(i); s[1] += n.getY(i); s[2] += n.getZ(i)
     sums.set(k, s)
   }
-  // Only weld body vertices with body vertices: a fin's two faces must keep opposite normals.
-  const surf = geo.getAttribute('sharkSurf') as THREE.BufferAttribute
+  // Every shared place is welded: the body's seam, and where a fin's two faces meet at its
+  // leading and trailing edges and closed tip, so the edges read round rather than as a crease.
   for (let i = 0; i < p.count; i++) {
-    if (surf.getZ(i) !== 0) continue
     const s = sums.get(key(i))!
     const l = Math.hypot(s[0], s[1], s[2]) || 1
     n.setXYZ(i, s[0] / l, s[1] / l, s[2] / l)
@@ -230,14 +244,14 @@ export function buildSharkGeometry(lodIndex: number, build = 0): THREE.BufferGeo
   const lod = SHARK_LODS[lodIndex]
   const b: Builder = { pos: [], nrm: [], surf: [], idx: [] }
   addBody(b, lod, build)
-  // Pectorals: long, swept back, angled down; first dorsal tall; second dorsal small.
   // Pectorals: sickles held out and a little down, swept well back (a sixth of the length).
+  // Thickness is the section's at the root, as a share of length: about 17 cm on a 14 m adult.
   const pecSpan = build === 1 ? 0.18 : build === 2 ? 0.15 : 0.16
-  addFin(b, lod, 0.23, 0.31, 0.3, [-0.95, -0.31, 0], pecSpan, 0.16, 0.007, 1, build, -0.01)
-  addFin(b, lod, 0.23, 0.31, 0.7, [0.95, -0.31, 0], pecSpan, 0.16, 0.007, 1, build, -0.01)
-  addFin(b, lod, 0.4, 0.53, 0, [0, 1, 0], build === 1 ? 0.135 : build === 2 ? 0.1 : 0.11, 0.08, 0.007, 1, build)
-  addFin(b, lod, 0.66, 0.71, 0, [0, 1, 0], 0.04, 0.03, 0.004, 1, build)
-  addFin(b, lod, 0.6, 0.66, 0.5, [0, -1, 0], 0.035, 0.03, 0.004, 1, build)
+  addFin(b, lod, 0.23, 0.31, 0.3, [-0.95, -0.31, 0], pecSpan, 0.16, 0.012, 1, build, -0.01)
+  addFin(b, lod, 0.23, 0.31, 0.7, [0.95, -0.31, 0], pecSpan, 0.16, 0.012, 1, build, -0.01)
+  addFin(b, lod, 0.4, 0.53, 0, [0, 1, 0], build === 1 ? 0.135 : build === 2 ? 0.1 : 0.11, 0.08, 0.012, 1, build)
+  addFin(b, lod, 0.66, 0.71, 0, [0, 1, 0], 0.04, 0.03, 0.007, 1, build)
+  addFin(b, lod, 0.6, 0.66, 0.5, [0, -1, 0], 0.035, 0.03, 0.007, 1, build)
   addTail(b, lod, build)
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3))

@@ -131,7 +131,7 @@ try {
       s.player.teleport(new V(p.x + ax / al * 3, sea + 0.6, p.z + az / al * 3), p.yaw)
       // Tilted up a little so the surface, and the craft on it, sit in the top of the frame.
       // Phone: aim a little ahead of the body's centre so the head stays in the portrait frame.
-      const look = phone ? new V(p.x + fx * 1.8, p.y + 1.2, p.z + fz * 1.8) : new V(p.x, p.y + 3.2, p.z)
+      const look = phone ? new V(p.x + fx * 0.32 * pick.length, p.y + 1.2, p.z + fz * 0.32 * pick.length) : new V(p.x, p.y + 3.2, p.z)
       window.frameShark = () => s.camera.setCinematicPose(cam, look, phone ? 70 : 55)
     }, { pick: scene.pick, sea: scene.sea, phone })
     // Let the camera ease into its pose before anything is shot.

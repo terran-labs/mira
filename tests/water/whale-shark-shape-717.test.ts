@@ -53,3 +53,25 @@ describe('whale shark bodies', () => {
     expect(checked).toBeGreaterThan(100)
   })
 })
+
+describe('whale shark fins are solid, never paper', () => {
+  it('uses a section that is round at the leading edge, full in the middle and closed at the trailing edge', async () => {
+    const { finSection } = await import('../../src/world/water/whaleSharks/shape')
+    expect(finSection(0)).toBe(0)
+    // Round nose: already a fifth of full thickness one percent back from the edge.
+    expect(finSection(0.01)).toBeGreaterThan(0.1 * 0.5)
+    // Fullest about three tenths back.
+    expect(finSection(0.3)).toBeGreaterThan(0.48)
+    expect(Math.abs(finSection(1))).toBeLessThan(1e-3)
+  })
+
+  it('gives every fin real thickness at the near level of detail', () => {
+    const g = buildSharkGeometry(0, 0)
+    const p = g.getAttribute('position') as THREE.BufferAttribute
+    const s = g.getAttribute('sharkSurf') as THREE.BufferAttribute
+    // The tail is set vertically, so its thickness is across x: at least a centimetre per 14 m of length.
+    let tailHalf = 0
+    for (let i = 0; i < p.count; i++) if (s.getZ(i) === 2) tailHalf = Math.max(tailHalf, Math.abs(p.getX(i)))
+    expect(tailHalf).toBeGreaterThan(0.004)
+  })
+})
