@@ -55,10 +55,12 @@ const CANYON = [
   { tag: 'shed-counted', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudSampleCount': true } },
   { tag: 'shed-packed', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudCheckerboard': true } },
   { tag: 'shed-motion', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudCheckerboard': true, 'post.cloudMotion': true } },
+  { tag: 'shed-chroma', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudCheckerboard': true, 'post.cloudMotion': true, 'post.cloudChromaClamp': true } },
   { tag: 'full', budget: 1 },
   { tag: 'full-counted', budget: 1, params: { 'post.cloudSampleCount': true } },
   { tag: 'full-packed', budget: 1, params: { 'post.cloudCheckerboard': true } },
   { tag: 'full-motion', budget: 1, params: { 'post.cloudCheckerboard': true, 'post.cloudMotion': true } },
+  { tag: 'full-chroma', budget: 1, params: { 'post.cloudCheckerboard': true, 'post.cloudMotion': true, 'post.cloudChromaClamp': true } },
   { tag: 'long-history', budget: 1, params: { 'post.cloudTemporalBlend': 0.95 } },
 ].map(take => ({
   size: flag('size') ?? 'desktop', backend: flag('backend') ?? 'webgpu', level: Number(flag('level') ?? 4), pose: 'canyon',
@@ -530,13 +532,15 @@ try {
           const { game } = window.mira, g = game.postChain.built
           const counts = g.cloudHistory?.targets.map(t => t.textures[1] ? [t.width, t.height] : null) ?? []
           const distance = !!g.cloudPasses[0]?.renderTarget.textures[1]
-          return { tier: game.drawnPostTier, active: g.clouds, history: !!g.cloudHistory, counts, distance, key: g.key, buffer: [game.canvas.width, game.canvas.height] }
+          const chroma = !!g.cloudHistory?.options.chromaClamp
+          return { tier: game.drawnPostTier, active: g.clouds, history: !!g.cloudHistory, counts, distance, chroma, key: g.key, buffer: [game.canvas.width, game.canvas.height] }
         })
         console.log(name, drawn)
         const expectHistory = info.temporal && (!!take.budget || !!take.params?.['post.cloudReducedHistory'])
         const expectCounts = expectHistory && !!(take.params?.['post.cloudSampleCount'] || take.params?.['post.cloudCheckerboard'])
         if (drawn.counts.some(size => !!size !== expectCounts)) throw Error('Unexpected count attachments')
         if (drawn.distance !== (expectHistory && !!take.params?.['post.cloudMotion'])) throw Error('Unexpected distance attachment')
+        if (drawn.chroma !== (expectHistory && !!take.params?.['post.cloudChromaClamp'])) throw Error('Unexpected history clamp')
         if (!drawn.active || drawn.history !== expectHistory || (drawn.tier === 'base') !== !take.budget ||
             actual !== backend || size === 'desktop' && drawn.buffer.join() !== '2936,1694') throw Error('Unexpected canyon graph or buffer')
         info.drawn = drawn

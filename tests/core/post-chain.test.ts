@@ -526,6 +526,7 @@ describe('covered post graphs', () => {
       [P.postCloudSampleCount, false],
       [P.postCloudCheckerboard, false],
       [P.postCloudMotion, false],
+      [P.postCloudChromaClamp, false],
     ]
     const saved = settings.map(([p]) => p.value)
     const preset = (reduced: boolean): PostGraphPreset => ({
@@ -555,6 +556,9 @@ describe('covered post graphs', () => {
         P.postCloudMotion.value = true
         expect(describe().key !== packedKey).toBe(reduced)
         P.postCloudMotion.value = false
+        P.postCloudChromaClamp.value = true
+        expect(describe().key !== packedKey).toBe(reduced)
+        P.postCloudChromaClamp.value = false
         P.postCloudCheckerboard.value = false
         expect(chain['describeGraph'](renderer, scene, 'full').cloudTemporal).toBe(true)
       }

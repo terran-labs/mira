@@ -12,12 +12,13 @@ import { curveFactor } from '../../world/curve'
 import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
 import type { CloudCheckerboard } from './cloudCheckerboard'
+import { rgbToYCoCg, yCoCgToRgb } from './temporalColor'
 import { cloudDeckRayLimit } from './cloudOrbit'
 import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudFarSmooth, postCloudFreshSmooth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend, postCloudUpsample } from './params'
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
-type HistoryOptions = { reduced?: boolean; countSamples?: boolean; checker?: CloudCheckerboard; distances?: N }
+type HistoryOptions = { reduced?: boolean; countSamples?: boolean; checker?: CloudCheckerboard; distances?: N; chromaClamp?: boolean }
 
 export function cloudLatticeCells(clouds: Pick<CloudInputs, 'scale' | 'worldSize'>): number {
   return Math.max(1, Math.round(clouds.worldSize * clouds.scale * (1 / 0.024)))
@@ -290,7 +291,14 @@ export class CloudTemporal extends Node {
       const dp = this.depthProj
       return clamp(dp.x.mul(cz).add(dp.z).negate().div(dp.y.mul(cz).add(dp.w)), 0, depthRange)
     }
-    const { checker, distances } = this.options
+    const { checker, distances, chromaClamp } = this.options
+    // The transform is linear. Convert the sum once, but each tap before
+    // squaring. Alpha retains its own mean and variance in either space.
+    const channels = (c: N): N => chromaClamp ? vec4(rgbToYCoCg(c.rgb), c.a).toVar() : c
+    const squared = (c: N): N => {
+      const value = channels(c)
+      return value.mul(value)
+    }
     const smoothing = this.options.reduced ? uniform(0).onRenderUpdate(() => postCloudUpsample.value) : null
     const sampleDepthFn = (at: N) => {
       const tap = smoothing ? cloudDepthUV(at, checker?.size ?? vec2(this.current.size()), this.depth, smoothing) : at
@@ -337,7 +345,7 @@ export class CloudTemporal extends Node {
         // The dense march always has a valid center tap. The packed march
         // must depth check all nine, including the tile that owns this ray.
         const sum: N = checker ? vec4(0).toVar() : now.mul(4).toVar()
-        const squares: N = checker ? vec4(0).toVar() : now.mul(now).mul(4).toVar()
+        const squares: N = checker ? vec4(0).toVar() : squared(now).mul(4).toVar()
         const count = float(checker ? 0 : 4).toVar()
         const distanceSum = checker && distances ? vec2(0).toVar() : null
         Loop(checker ? 9 : 8, ({ i }) => {
@@ -372,7 +380,7 @@ export class CloudTemporal extends Node {
           If(accept, () => {
             const tap = this.current.sample(tapUv).level(0).toVar()
             sum.addAssign(tap.mul(w))
-            squares.addAssign(tap.mul(tap).mul(w))
+            squares.addAssign(squared(tap).mul(w))
             count.addAssign(w)
             if (distanceSum) {
               // Skipped rays borrow distance only from depth compatible deck taps.
@@ -465,16 +473,22 @@ export class CloudTemporal extends Node {
                   proximity = select(carry, float(0), near)
                 }
               }
-              const histSample = this.history.sample(prevUv).level(0)
+              const histSample = channels(this.history.sample(prevUv).level(0))
+              const source = channels(current)
+              let blended: N
               if (useF16) {
-                result.assign(cloudTemporalResolveF16({
-                  spatialIn: current, sumIn: sum, sqIn: squares, countIn: count,
+                blended = cloudTemporalResolveF16({
+                  spatialIn: source, sumIn: channels(sum), sqIn: squares, countIn: count,
                   histIn: histSample, nearIn: proximity, weightIn: weight, gammaIn: this.gamma,
-                }))
+                })
               } else {
-                const history = clipCloudHistory(histSample, mean, squares.mul(invCount), this.gamma)
-                result.assign(mix(current, history, weight.mul(float(1).sub(proximity.mul(1 - CLOUD_NEAR_KEEP)))))
+                const history = clipCloudHistory(histSample, channels(mean), squares.mul(invCount), this.gamma)
+                blended = mix(source, history, weight.mul(float(1).sub(proximity.mul(1 - CLOUD_NEAR_KEEP))))
               }
+              if (chromaClamp) {
+                const c = blended.toVar()
+                result.assign(vec4(yCoCgToRgb(c.rgb), c.a))
+              } else result.assign(blended)
             })
           })
           })
