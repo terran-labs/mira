@@ -51,7 +51,7 @@ export const planeGearing = subParam('planeGearing', 'Plane gearing (per rad of 
  * the planes bend the path toward it and the nose follows; at rest there is no flow, so nothing
  * pitches. Out of the water it only lines the nose up with the path.
  */
-export const climbAngle = subParam('climbAngle', 'Sub climb and dive angle with E/Q (deg)', 25, 0, 60, 1)
+export const climbAngle = subParam('climbAngle', 'Sub climb and dive angle with E/Q (deg)', 35, 0, 60, 1)
 /** The most angle of attack the planes pull to bend the path toward that climb, degrees. */
 export const planePull = subParam('planePull', 'Plane pull with E/Q (deg of attack)', 3, 0, 12, .25)
 /** Lead on the angle of attack's rate, seconds: damps the nose's swing about the path. */
