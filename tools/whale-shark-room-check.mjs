@@ -72,7 +72,9 @@ try {
       if (!m.adult) return
       const p = ws.poseAt(fi, mi, t)
       if (p.mood === 'breach' || p.y < plan.sea - 9) return
-      if (!best || p.y > best.p.y) best = { fi, mi, p, sea: plan.sea }
+      // A migrating adult if there is one (it goes somewhere), else the shallowest.
+      const score = (p.mood === 'migrating' ? 100 : 0) + p.y
+      if (!best || score > best.score) best = { fi, mi, p, sea: plan.sea, score }
     }))
     if (!best) return null
     s.params.set('bungee.allowed', true); s.params.set('bungee.vehicles', true)
@@ -103,6 +105,8 @@ try {
 
   // 5. Towed for twelve seconds: A's place on A and on B, and the shark's end on both.
   const startA = await A.page.evaluate(() => { const p = window.mira.player.body.translation(); return [p.x, p.y, p.z] })
+  const sharkAt = ({ fi, mi }) => { const ws = window.mira.whaleSharks, p = ws.poseAt(fi, mi, ws.clock.t); return [p.x, p.y, p.z, p.mood] }
+  const startShark = await A.page.evaluate(sharkAt, target)
   let worstPlace = 0, worstAnchor = 0
   for (let k = 0; k < 6; k++) {
     await A.page.waitForTimeout(2000)
@@ -124,9 +128,12 @@ try {
     worstAnchor = Math.max(worstAnchor, Math.hypot(aAnchor[0] - bAnchor[0], aAnchor[1] - bAnchor[1], aAnchor[2] - bAnchor[2]) - dt * 12)
   }
   const endA = await A.page.evaluate(() => { const p = window.mira.player.body.translation(); return [p.x, p.y, p.z] })
+  const endShark = await A.page.evaluate(sharkAt, target)
   const moved = Math.hypot(endA[0] - startA[0], endA[2] - startA[2])
+  const sharkMoved = Math.hypot(endShark[0] - startShark[0], endShark[2] - startShark[2])
   const stillTied = await A.page.evaluate(() => Boolean(window.miraNet.bungee.mine?.mover))
-  check('A is towed', moved > 10 && stillTied, `moved ${moved.toFixed(1)} m in 12 s, still tied ${stillTied}`)
+  // Towed: A goes where the shark goes, at least half as far over the same twelve seconds.
+  check('A is towed', stillTied && sharkMoved > 3 && moved > 0.5 * sharkMoved, `A moved ${moved.toFixed(1)} m while the ${startShark[3]} shark moved ${sharkMoved.toFixed(1)} m in 12 s, still tied ${stillTied}`)
   // Replication: a remote vehicle is drawn about a tenth of a second behind; at tow speed that is a few metres at most.
   check('B places towed A', worstPlace < 6, `largest gap ${worstPlace.toFixed(2)} m`)
   check('same shark end of the cord', worstAnchor < 0.5, `largest gap beyond clock difference ${Math.max(0, worstAnchor).toFixed(3)} m`)
