@@ -68,6 +68,13 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
   setActiveWhaleSharks(sharks)
   return {
     sharks,
+    // Plan the world's families under the covered entry, not in the first frame of play: it
+    // reads the seabed, reef and cave layouts and searches routes (measured 0.5 to 1.4 s on a
+    // loaded shared desktop, 15 December 2026, alpine and archipelago seed 7).
+    warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
+      await yieldFrame('whale sharks')
+      current()
+    },
     fixedUpdate: (dt: number) => sharks.fixedUpdate(dt),
     renderUpdate: (dt: number) => sharks.update(dt),
     dispose: () => {

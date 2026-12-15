@@ -245,6 +245,24 @@ export class WhaleSharks {
   }
   private readonly anchorOut = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 }
 
+  /**
+   * Captures and the Lab: hold the sharks' clock at room time `t` (null to follow the room
+   * again). Drawing only on this client; nothing is sent.
+   */
+  holdClock(t: number | null): void {
+    this.held = t !== null && Number.isFinite(t) ? t : null
+  }
+  /** The clock the sharks are held at, or null. */
+  held: number | null = null
+  /** The plan being drawn. */
+  currentPlan(): WhaleSharkPlan {
+    return this.lastPlan
+  }
+  /** A copy of member `mi` of family `fi`'s pose at room time `t`, for captures and checks. */
+  poseAt(fi: number, mi: number, t: number): WhaleSharkPose {
+    return { ...whaleSharkPose(this.lastPlan, fi, mi, t, newPose(), null) }
+  }
+
   /** The room time physics is at: what the cord's shark anchor is evaluated at. */
   physicsTime(): number {
     return Number.isFinite(this.bodyT) ? this.bodyT : this.clock.t
@@ -263,7 +281,8 @@ export class WhaleSharks {
     this.spotsU.value = whaleSharkSpots.value
     const hue = GLOW_HUES[Math.max(0, Math.min(2, Math.round(whaleSharkHue.value)))]
     this.hueU.value.set(hue[0], hue[1], hue[2])
-    const t = this.clock.step(dt, this.hooks.roomTime(), this.hooks.towed())
+    let t = this.clock.step(dt, this.hooks.roomTime(), this.hooks.towed())
+    if (this.held !== null) { this.clock.t = this.held; this.clock.rate = 1; t = this.held }
     const eye = this.hooks.eye(this.eyeAt)
     const families = Math.min(plan.families.length, Math.round(whaleSharkDrawn.value))
     for (const m of this.lods) m.geometry.instanceCount = 0
