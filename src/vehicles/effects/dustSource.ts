@@ -77,7 +77,7 @@ export const dustAmountParams: Readonly<Record<DustSurface, { readonly value: nu
     max: 3,
     step: 0.05,
   })]),
-) as Record<DustSurface, { readonly value: number }>
+) as unknown as Record<DustSurface, { readonly value: number }>
 
 /** Live amount for a surface: the registry value, never negative or non-finite. */
 export function dustAmount(surface: DustSurface): number {
