@@ -3,8 +3,8 @@ import type { LandmarkKind } from '../../shared/mapParams'
 import type { TerrainLandmark } from '../world/Terrain'
 import type { MapSurface } from '../world/terrain/mapColours'
 
-function layer(group: string, key: string, label: string, description?: string, enabled = true) {
-  return defineParam<boolean>({ id: 'hud.map' + key, label, group, scope: 'client', default: enabled, description })
+function layer(group: string, key: string, label: string, enabled = true): Param<boolean> {
+  return defineParam<boolean>({ id: 'hud.map' + key, label, group, scope: 'client', default: enabled })
 }
 
 const nav = 'Map navigation'
@@ -13,23 +13,23 @@ const places = 'Map places'
 const caves = 'Map entrances'
 const surface = 'Map surface'
 
-export const mapVisible = layer(nav, 'Visible', 'Show minimap', 'Show the map on this device when the room allows it.')
-export const mapNorthUp = layer(nav, 'NorthUp', 'North up', 'Keep north at the top instead of turning the map with the camera.', false)
+export const mapVisible = layer(nav, 'Visible', 'Show minimap')
+export const mapNorthUp = layer(nav, 'NorthUp', 'North up', false)
 export const mapRing = layer(nav, 'Ring', 'Compass ring and ticks')
 export const mapNorth = layer(nav, 'North', 'North label')
-export const mapPole = layer(nav, 'Pole', 'North Pole', 'Mark the summit when it comes into view.')
-export const mapRim = layer(nav, 'Rim', 'Distant indicators', 'Point to places and vehicles outside the map.')
+export const mapPole = layer(nav, 'Pole', 'North Pole')
+export const mapRim = layer(nav, 'Rim', 'Distant indicators')
 
 export const mapSelf = layer(vehicles, 'Self', 'My vehicle')
 export const mapPlayers = layer(vehicles, 'Players', 'Other players')
 export const mapBots = layer(vehicles, 'Bots', 'Bots')
-export const mapZorb = layer(vehicles, 'Zorb', 'Zorb circles', 'Replace the vehicle marker with a circle in Zorb mode.')
+export const mapZorb = layer(vehicles, 'Zorb', 'Zorb circles')
 export const mapTag = layer(vehicles, 'Tag', 'Tag indicator')
 export const mapHill = layer(vehicles, 'Hill', 'King of the Hill zone')
 export const mapFlares = layer(vehicles, 'Flares', 'Plasma Thunder flares')
 
-export const mapWhaleSharks = layer(places, 'WhaleSharks', 'Whale sharks', 'Show one shark per nearby pod or lone adult.')
-export const mapSurfBreaks = layer(places, 'SurfBreaks', 'Surf breaks', 'Mark breaking waves with a pair of curves.', false)
+export const mapWhaleSharks = layer(places, 'WhaleSharks', 'Whale sharks')
+export const mapSurfBreaks = layer(places, 'SurfBreaks', 'Surf breaks', false)
 
 export const mapLandmarks = {
   base: layer(places, 'Bases', 'Space bases'),
@@ -41,7 +41,7 @@ export const mapLandmarks = {
   spring: layer(places, 'Springs', 'Hot springs'),
   ramp: layer(places, 'Ramps', 'Launch ramps'),
   minor: layer(places, 'Structures', 'Other structures'),
-  cavern: layer(caves, 'Entrances', 'Cave entrance marks', 'Show entrances for the cave types selected below.'),
+  cavern: layer(caves, 'Entrances', 'Cave entrance marks'),
   inland: layer(caves, 'Inland', 'Inland caves'),
   'through-tunnel': layer(caves, 'Tunnels', 'Through tunnels'),
   burrow: layer(caves, 'Burrows', 'Hillside burrows'),
