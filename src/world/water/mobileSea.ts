@@ -586,9 +586,14 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const upNormal = vec3(sx.negate(), 1, sz.negate()).mul(inverseSqrt(slopeSq.add(1))).toVar()
 
     const out = vec4(0, 0, 0, 0).toVar()
+    // Anchor per-pixel medium once at top-level before branching on faceDirection so both arms
+    // share one lookup and submerged cameras skip/hide distant front-facing wave tops (#702).
+    const inWaterSurface = mediumHere(cameraInWaterNode, 1).toVar()
     If(faceDirection.greaterThan(0), () => {
-      // Shoreline foam, shallow lapping waves, wind whitecaps, and river rapids foam.
-      const breakup = sharedNoise.mul(0.5).add(0.5).toVar()
+      const inAirSurface = float(1).sub(inWaterSurface).toVar()
+      If(inAirSurface.greaterThan(0.001), () => {
+        // Shoreline foam, shallow lapping waves, wind whitecaps, and river rapids foam.
+        const breakup = sharedNoise.mul(0.5).add(0.5).toVar()
       const lap = sin(seaFoamPhase.x.add(breakup.mul(8))).toVar()
       const distantShore = hermite(dist, 20, 1 / 30)
       const shoreProjection = mix(float(1), abs(grazingHere).max(0.025), distantShore)
@@ -724,12 +729,13 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         sunSpec = sp
       }
 
-      const rgb = diffuse.add(envSpec.mul(fresnel)).add(sunSpec)
-      const foamOp = foam.mul(0.9).toVar()
-      const bedDist = max(depth, 0).div(abs(grazingHere).max(0.04))
-      const waterOp = callWaterOpacity(float(0), foamOp, bedDist, negInvClarity1, grazingHere)
-      const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade)
-      out.assign(vec4(rgb, alpha))
+        const rgb = diffuse.add(envSpec.mul(fresnel)).add(sunSpec)
+        const foamOp = foam.mul(0.9).toVar()
+        const bedDist = max(depth, 0).div(abs(grazingHere).max(0.04))
+        const waterOp = callWaterOpacity(float(0), foamOp, bedDist, negInvClarity1, grazingHere)
+        const alpha = max(waterOp.mul(shoreClear), foamOp).mul(riverFade).mul(inAirSurface)
+        out.assign(vec4(rgb, alpha))
+      })
     }).Else(() => {
       // Underwater underside: Snell's window + total internal reflection.
       // Strictly inside faceDirection <= 0 (zero above-water cost): add compact non-orthogonal
@@ -751,7 +757,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           toCam, invDist, upNormal: underNormal, underTirCos, invUnderWindow,
           shallowCol: shallowColour, deepCol: deepColour, dayLight: liquidDaylightNode,
         }) as N).toVar()
-        const alpha = mix(float(1), underWindowOpacity, under.w).mul(mediumHere(cameraInWaterNode, 1))
+        const alpha = mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)
         out.assign(vec4(under.rgb, alpha))
       } else {
         const lookUp = viewDir.negate().toVar()
@@ -761,7 +767,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         const skyBelow = mix(color(0x9fdcf2), color(0xffffff), hermite(cosUp, 0.68, 1 / 0.32)).mul(1.15)
         const mirror = mix(shallowColour.mul(0.55), deepColour.mul(0.9), hermite(lookUp.y.negate(), -0.2, 1.25))
         const belowCol = mix(mirror.add(shallowColour.mul(edgeGlow.mul(0.75))), skyBelow, win).mul(liquidDaylightNode) as N
-        const alpha = mix(float(1), underWindowOpacity, win).mul(mediumHere(cameraInWaterNode, 1)) as N
+        const alpha = mix(float(1), underWindowOpacity, win).mul(inWaterSurface) as N
         out.assign(vec4(belowCol, alpha))
       }
     })
