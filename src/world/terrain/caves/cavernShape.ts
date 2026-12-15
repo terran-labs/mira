@@ -273,13 +273,19 @@ export const CLEAR_LANE_TOP = 3.15
 
 /**
  * Plan distance (m) from (s, t) to the nearest clear-lane centre line: the main bore from the outer
- * end of its apron to the outer end of its exit apron, or six tenths of the way past a single-mouth
- * chamber's centre; and each side gallery from its fork to its pocket's centre.
+ * end of its apron to the outer end of its exit apron, or to a single-mouth chamber's centre, whose
+ * whole turnaround room counts as lane; and each side gallery from its fork to its pocket's centre.
  */
 export function clearLaneDistance(c: CavernPlacement, s: number, t: number): number {
-  const end = c.through ? tunnelEndS(c) : hasChamber(c) ? chamberCentreS(c) + 0.6 * c.chamberLong : c.length
+  const end = c.through ? tunnelEndS(c) : hasChamber(c) ? chamberCentreS(c) : c.length
   const sc = s < -c.apron ? -c.apron : s > end ? end : s
   let d = Math.hypot(s - sc, t - centreline(c, sc))
+  // A dead-end chamber's turnaround room is lane too: inside it this reads under CLEAR_LANE_HALF.
+  const room = chamberTurnRoom(c)
+  if (room) {
+    const rd = Math.hypot(s - room.s, t - room.t) - TURN_ROOM_RADIUS + CLEAR_LANE_HALF
+    if (rd < d) d = rd
+  }
   const branches = c.branches
   if (branches) {
     for (let i = 0; i < branches.length; i++) {
@@ -297,26 +303,65 @@ export function clearLaneDistance(c: CavernPlacement, s: number, t: number): num
 const PILLAR_FOOT = 5.5
 
 /**
+ * Radius (m) of the turnaround room every dead-end chamber keeps clear round its centre (#705: a
+ * driver who goes into a dead end gets back out facing forward, in the widest vehicle). The Cyber
+ * Leviathan turns round in a few full-lock moves inside a clear circle of 6.5 m at its roof height;
+ * 1.5 m more allows for the wall's relief. Held by tests/world/cave-clear-lane-705.test.ts.
+ */
+export const TURN_ROOM_RADIUS = 8
+
+/** Centre (local s, t) of a chamber's turnaround room: every single-mouth chamber has one. */
+export function chamberTurnRoom(c: CavernPlacement): { s: number; t: number } | null {
+  if (c.through || !hasChamber(c)) return null
+  const cs = chamberCentreS(c)
+  return { s: cs, t: centreline(c, cs) }
+}
+
+/**
+ * Where something of plan radius `radius` can stand in a single-mouth chamber outside its turnaround
+ * room and `wallGap` inside its wall: the first spot on a ring round the room, from the flank on
+ * side `sideSign` round to the back. Null where the chamber is too small. Depends only on the
+ * chamber's own size, so branches attached later do not move it.
+ */
+export function besideTurnRoom(c: CavernPlacement, radius: number, wallGap: number, sideSign: number, margin = 0): { s: number; t: number } | null {
+  const room = chamberTurnRoom(c)
+  if (!room) return null
+  const d = TURN_ROOM_RADIUS + radius + margin
+  for (let k = 0; k <= 9; k++) {
+    const a = (Math.PI / 2) * (1 - k / 9)
+    const s = room.s + d * Math.cos(a), t = room.t + sideSign * d * Math.sin(a)
+    const es = (s - room.s) / c.chamberLong, et = (t - room.t) / c.chamberWide
+    const chamberDist = (Math.sqrt(es * es + et * et) - 1) * Math.min(c.chamberLong, c.chamberWide)
+    if (chamberDist <= -(radius + wallGap)) return { s, t }
+  }
+  return null
+}
+
+/** Per placement, with the fields the spot depends on: finders reuse one candidate object. */
+const pillarCache = new WeakMap<CavernPlacement, { key: string; at: { s: number; t: number } | null }>()
+
+/**
  * Local (s, t) of a chamber's standing rock pillar, or null where the chamber has none.
  *
- * A single-mouth chamber keeps a pillar only where it stands free: its flared foot clear of the
- * drive lane down the centre (CLEAR_LANE_HALF) and clear of the far wall by a metre. A chamber too
- * narrow for that (spring outlets, lava tubes, small caverns) has no pillar (#705: a pillar on the
- * centreline of a 9.5 m spring outlet is the "rock right in the middle" the owner drove into).
- * A through-cave's pillars stand on its flanks, clear of the lane by construction.
+ * A single-mouth chamber keeps a pillar only where it stands free: its flared foot outside the
+ * turnaround room and a metre inside the wall (besideTurnRoom). No chamber built today is big
+ * enough, so none has one (#705: the pillar was the "rock right in the middle" of the owner's
+ * complaint, and then the thing a vehicle could not turn round past). A burrow never has one. A
+ * through-cave's pillars stand on its flanks, clear of the lane by construction.
  */
 export function chamberPillarLocal(c: CavernPlacement): { s: number; t: number } | null {
-  // A burrow's chamber is a turnaround room, too small to stand a pillar beside the lane (#705 phase 4).
   if (!hasChamber(c) || isBurrow(c)) return null
-  const cs = chamberCentreS(c)
-  const ct = centreline(c, cs)
-  const sideSign = Math.sign(c.bend || 1)
-  if (c.through) return { s: cs + c.chamberLong * 0.18, t: ct - sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.56) }
-  const off = Math.max(c.chamberWide * 0.3, CLEAR_LANE_HALF + PILLAR_FOOT)
-  // The chamber's half width at the pillar's station, 0.22 of its length past the centre.
-  const wallAt = c.chamberWide * Math.sqrt(1 - 0.22 * 0.22)
-  if (off + PILLAR_FOOT + 1 > wallAt) return null
-  return { s: cs + c.chamberLong * 0.22, t: ct - sideSign * off }
+  if (c.through) {
+    const cs = chamberCentreS(c)
+    const sideSign = Math.sign(c.bend || 1)
+    return { s: cs + c.chamberLong * 0.18, t: centreline(c, cs) - sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.56) }
+  }
+  const key = `${c.length}|${c.chamberS}|${c.bend}|${c.chamberLong}|${c.chamberWide}`
+  const hit = pillarCache.get(c)
+  if (hit && hit.key === key) return hit.at
+  const at = besideTurnRoom(c, PILLAR_FOOT, 1, -Math.sign(c.bend || 1))
+  pillarCache.set(c, { key, at })
+  return at
 }
 
 /** Axial end of the cut tunnel spine (`length` for single-mouth, `length + exitApron` for through-tunnels). */

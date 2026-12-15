@@ -26,7 +26,7 @@ import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/se
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LEVIATHAN_DRAWING_GROUND, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import {
-  CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, centreline, isBurrow, chamberCentreS, floorAt, hasChamber, toLocal, toWorld, tunnelEndS,
+  CLEAR_LANE_HALF, CLEAR_LANE_TOP, TURN_ROOM_RADIUS, type CavernPlacement, centreline, chamberTurnRoom, chamberCentreS, floorAt, hasChamber, toLocal, toWorld, tunnelEndS,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { buildCavernCrystalData, createCrystalClusterGeometry } from '../../src/world/terrain/caves/cavernCrystals'
@@ -79,7 +79,7 @@ const CRYSTAL_VERTS = createCrystalClusterGeometry().getAttribute('position').ar
  */
 function laneSpan(c: CavernPlacement): [number, number] {
   if (c.through) return [-c.apron, tunnelEndS(c)]
-  return [-c.apron, hasChamber(c) ? chamberCentreS(c) + 0.6 * c.chamberLong : c.length]
+  return [-c.apron, hasChamber(c) ? chamberCentreS(c) : c.length]
 }
 
 /** A lane as a polyline in the cave's own (s, t) plane, one point a metre. */
@@ -99,9 +99,10 @@ function lanesOf(c: CavernPlacement): Lane[] {
   return lanes
 }
 
-/** Plan distance (m) from (s, t) to the nearest lane's centre line. */
-function laneDistance(lanes: readonly Lane[], s: number, t: number): number {
-  let best = Infinity
+/** Plan distance (m) from (s, t) to the nearest lane's centre line; inside a turnaround room, under LANE_HALF. */
+function laneDistance(c: CavernPlacement, lanes: readonly Lane[], s: number, t: number): number {
+  const room = chamberTurnRoom(c)
+  let best = room ? Math.hypot(s - room.s, t - room.t) - TURN_ROOM_RADIUS + LANE_HALF : Infinity
   for (const lane of lanes) {
     for (let i = 0; i + 1 < lane.length; i++) {
       const p = lane[i], q = lane[i + 1]
@@ -264,12 +265,13 @@ function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement
       }
     })
 
-    // 2. Room to turn: the Leviathan turns round in each single-mouth chamber and branch pocket in a
-    // few full-lock moves, forward and back, without touching rock or anything placed.
+    // 2. Room to turn: the Leviathan turns round in every dead-end chamber and branch pocket in a
+    // few full-lock moves, forward and back, without touching rock or anything placed. Submerged, it
+    // drives the bed; the Hovercraft sub, which swims there too, turns on its own axis.
     const rooms: { s: number; t: number; dirS: number; dirT: number; what: string; held: boolean }[] = []
     if (hasChamber(c) && !c.through) {
       const cs = chamberCentreS(c)
-      rooms.push({ s: cs, t: centreline(c, cs), dirS: 1, dirT: 0, what: 'chamber', held: isBurrow(c) })
+      rooms.push({ s: cs, t: centreline(c, cs), dirS: 1, dirT: 0, what: 'chamber', held: true })
     }
     for (const [bi, br] of (c.branches ?? []).entries()) {
       rooms.push({ s: br.startS + br.dirS * br.length, t: br.startT + br.dirT * br.length, dirS: br.dirS, dirT: br.dirT, what: `branch ${bi + 1} pocket`, held: true })
@@ -278,7 +280,7 @@ function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement
       toWorld(c, room.s, room.t, a)
       toWorld(c, room.s + room.dirS, room.t + room.dirT, b)
       const turned = turnsRound(a.x, a.z, Math.atan2(b.x - a.x, b.z - a.z), blockedAt, obstacles, ground)
-      const line = `${label}: ${room.what} ${turned ? 'turns round' : 'has no room to turn'}`
+      const line = `${label}: ${room.what} ${turned ? 'turns round' : `has no room to turn (stopped by ${turnBlocker.what})`}`
       turnRooms.push(line)
       if (!turned && room.held) faults.push(line)
     }
@@ -320,7 +322,7 @@ function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement
     const dx = o.x - c.centreX, dz = o.z - c.centreZ
     if (dx * dx + dz * dz > reach * reach) continue
     toLocal(c, o.x, o.z, local)
-    if (laneDistance(lanes, local.s, local.t) >= LANE_HALF + o.radius) continue
+    if (laneDistance(c, lanes, local.s, local.t) >= LANE_HALF + o.radius) continue
     const g = ground.heightAt(o.x, o.z)
     if (o.top < g + UNDER_GAP || o.y >= g + LANE_TOP) continue
     if (faults.some(f => f.startsWith(`${label}: ${o.what} in`))) continue
@@ -374,10 +376,14 @@ function forkDrive(
 }
 
 /**
- * A three-point turn, and as many more moves as it takes up to eight: full lock forward one way,
- * then back the other, each move until rock or a placed object stops it. True once the heading
- * has come round by 170 degrees or more.
+ * A three-point turn, and as many more moves as it takes up to eight, inside the turnaround room
+ * (TURN_ROOM_RADIUS round the start): full lock forward one way, then back the other, each move
+ * until the room's edge, rock or a placed object stops it. True once the heading has come round
+ * by 170 degrees or more.
  */
+/** What stopped the last move of the last turn tried, for the failure message. */
+const turnBlocker = { what: '' }
+
 function turnsRound(
   x: number, z: number, yaw: number,
   blockedAt: (x: number, z: number, yaw: number) => boolean,
@@ -385,14 +391,20 @@ function turnsRound(
 ): boolean {
   const near = obstacles.filter(o => Math.hypot(o.x - x, o.z - z) < 30)
   const hits = (bx: number, bz: number, h: number): boolean => {
-    if (blockedAt(bx, bz, h)) return true
     const fx = Math.sin(h), fz = Math.cos(h)
+    // The whole body stays inside the room the chamber reserves for turning.
+    for (const a of [-LEV_HALF_L, LEV_HALF_L]) {
+      for (const b of [-LANE_HALF, LANE_HALF]) {
+        if (Math.hypot(bx + fx * a + fz * b - x, bz + fz * a - fx * b - z) > TURN_ROOM_RADIUS) { turnBlocker.what = 'the room\'s edge'; return true }
+      }
+    }
+    if (blockedAt(bx, bz, h)) { turnBlocker.what = 'rock'; return true }
     for (const o of near) {
       const dx = o.x - bx, dz = o.z - bz
       const along = dx * fx + dz * fz, across = dx * fz - dz * fx
       if (Math.abs(along) > LEV_HALF_L + o.radius || Math.abs(across) > LANE_HALF + o.radius) continue
       const g = ground.heightAt(o.x, o.z)
-      if (o.top >= g + UNDER_GAP && o.y < g + LANE_TOP) return true
+      if (o.top >= g + UNDER_GAP && o.y < g + LANE_TOP) { turnBlocker.what = o.what; return true }
     }
     return false
   }
@@ -450,7 +462,6 @@ describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
         if (c.branches?.length) kinds.add('branch')
         faults.push(...laneFaults(data, ground, c, placed, turnRooms))
       }
-      // Turning room in the older chambers is reported, not held: their lanes are, and a vehicle can back out.
       console.log(`${planet} ${seed} turning:\n  ${turnRooms.join('\n  ')}`)
       expect(faults, faults.join('\n')).toEqual([])
     }, 120_000)
