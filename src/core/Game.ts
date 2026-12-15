@@ -593,7 +593,7 @@ export class Game {
    * frame clock restarts and the leftover fraction of a step is dropped, so the first frame
    * back takes at most one ordinary step and there is no catch-up burst.
    */
-  resume(): void {
+  resume(resetRenderHistory = false): void {
     if (!this.paused) return
     this.paused = false
     if (!this.started) return
@@ -603,6 +603,7 @@ export class Game {
     this.pendingPhysicsMs = 0
     this.framePacer.reset()
     this.accumulator = 0
+    if (resetRenderHistory) this.postChain?.invalidateHistory?.()
     this.renderer.setAnimationLoop(this.frameBound)
   }
 
@@ -2158,6 +2159,7 @@ export class Game {
     readonly activeGraphKey?: string | null
     readonly drawnPostTier?: PostTier
     readonly vehicleWarmContext?: object | null
+    invalidateHistory?(): void
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>

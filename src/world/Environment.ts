@@ -142,7 +142,7 @@ export interface Environment extends System {
   readonly horizonColor: THREE.Color
   /** The hour on screen, 0 to 24: the room clock's hour (dayCycle.ts), eased across steps. */
   readonly hour: number
-  resumeVisualClock(): void
+  resumeVisualClock(catchUp: boolean): void
   /** The world's fog banks (src/world/weather/fogBanks.ts), for tools and for local haze. */
   readonly fogBanks: FogBanks
   /** The scene fog's layers (weather/fog.ts), for the pass that gives the sky the same banks (weather/unifiedFog.ts). */
@@ -818,6 +818,8 @@ export function createEnvironment(
   let lastHzTintR = NaN, lastHzTintG = NaN, lastHzTintB = NaN
   let cachedHzNormR = 1, cachedHzNormG = 1, cachedHzNormB = 1
   let reflectionElapsed = 0
+  let snapReflections = false
+  let snapLandShadow = false
   const discoverReflections = () => {
     sky.discoverViewLut(game.renderer)
     reflections.discover()
@@ -826,7 +828,8 @@ export function createEnvironment(
     sky.updateViewLut(game.renderer)
     const elapsed = reflectionElapsed
     reflectionElapsed = 0
-    reflections.update(elapsed, P.shadowQuality.value)
+    reflections.update(elapsed, P.shadowQuality.value, snapReflections)
+    snapReflections = false
   }
 
   const applyUniforms = () => {
@@ -1865,7 +1868,8 @@ export function createEnvironment(
       }
     }
     // The land's shadow on surfaces follows the light that casts it; nothing is swept while it is off.
-    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]))
+    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]), snapLandShadow)
+    snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
     if (csm) csm.stabilizeSun = stabilize
@@ -1931,7 +1935,14 @@ export function createEnvironment(
     },
     horizonColor,
     get hour() { return hour },
-    resumeVisualClock: () => visualClock.resume(),
+    resumeVisualClock(catchUp) {
+      visualClock.resume(catchUp)
+      if (catchUp) return
+      adapted = Number.NaN
+      snapReflections = true
+      snapLandShadow = true
+      csm?.resetCadence()
+    },
     update,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
       if (envDisposed || !banks.pending) return

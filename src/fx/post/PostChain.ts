@@ -1697,6 +1697,9 @@ export class PostChain {
     for (const node of graph.disposables) node.dispose?.()
   }
 
+  /** Seed the next draw from the new scene even after a short background interval. */
+  invalidateHistory(): void { this.hasPrev = false }
+
   private resetHistory(graph: Built): void {
     graph.froxelFog?.resetHistory()
     graph.cloudHistory?.resetHistory()
