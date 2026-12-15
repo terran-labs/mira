@@ -833,6 +833,15 @@ export class SpraySim {
   impact(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number): void { this.splash(x, y, z, vx, vy, vz, scale) }
 
   /**
+   * A big body crossing the surface that is not a vehicle (a breaching whale shark, #717): the
+   * full entry a vehicle of that mass and half-beam would make, crown, sheet and mist included.
+   * Leaving the water is planned as an entry at the same speed, which throws the same white mass.
+   */
+  bodyEntry(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, halfBeam: number, mass: number): void {
+    this.splash(x, y, z, vx, -Math.abs(vy), vz, scale, 0, halfBeam, true, mass)
+  }
+
+  /**
    * One droplet flung off a spinning tyre (src/world/water/WaterEffects.ts `tyreSpray`), or a wisp
    * of froth when `wisp`. Thinned by the pool's throttle like every other spray, so a crowd of
    * paddling buggies cannot starve a splash. Draws one number from the shared random sequence.

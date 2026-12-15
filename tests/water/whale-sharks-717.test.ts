@@ -225,30 +225,34 @@ describe('a towed player never sees the anchor jump', () => {
   })
 })
 
-describe('a breach is smooth enough to ride on the cord', () => {
-  it('keeps an adult\'s acceleration through a breach within what the cord can follow', () => {
+describe('a breach is a real launch', () => {
+  it('lifts an adult clear of the water and brings it back, every value finite', () => {
     const plan = planFor('archipelago', 7)
     const pose = newPose()
-    let worst = 0
     let breaches = 0
     for (let fi = 0; fi < plan.families.length; fi++) {
       const fam = plan.families[fi]
       for (const e of fam.events) {
         if (e.mood !== 'breach') continue
         breaches++
-        const t0 = e.start - fam.phase - 2
-        let prev: [number, number, number] | null = null
-        for (let k = 0; k * 0.05 < e.duration + 4; k++) {
-          whaleSharkPose(plan, fi, e.member, t0 + k * 0.05, pose)
-          const v: [number, number, number] = [pose.vx, pose.vy, pose.vz]
-          if (prev) worst = Math.max(worst, Math.hypot(v[0] - prev[0], v[1] - prev[1], v[2] - prev[2]) / 0.05)
-          prev = v
+        const len = fam.members[e.member].length
+        let top = -Infinity, fastest = 0
+        for (let k = 0; k * 0.02 <= e.duration; k++) {
+          whaleSharkPose(plan, fi, e.member, e.start - fam.phase + k * 0.02, pose)
+          expect([pose.x, pose.y, pose.z, pose.vx, pose.vy, pose.vz, pose.pitch, pose.bank].every(Number.isFinite)).toBe(true)
+          top = Math.max(top, pose.y)
+          fastest = Math.max(fastest, pose.vy)
         }
+        // The centre a quarter of a length or more above the surface: the whole body clears it.
+        expect(top - plan.sea).toBeGreaterThan(0.25 * len)
+        // A launch, not a drift up.
+        expect(fastest).toBeGreaterThan(6)
+        // And back under afterwards.
+        whaleSharkPose(plan, fi, e.member, e.start - fam.phase + e.duration + 1, pose)
+        expect(pose.y).toBeLessThan(plan.sea)
       }
     }
     expect(breaches).toBeGreaterThan(0)
-    // The cord pulls at most bungee.maxPull (4 g by default); a breach asks well under that.
-    expect(worst).toBeLessThan(2 * 9.81)
   })
 })
 

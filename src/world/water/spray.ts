@@ -896,6 +896,17 @@ export class Spray {
    * A splash where something that is not a vehicle hits the surface (a shot): the same crown,
    * column and foam ring as an entry at `speed` m/s straight down, with ripples on water.
    */
+  /** A big body that is not a vehicle crossing the surface (a breaching whale shark, #717): as a vehicle entry of that mass and beam. */
+  bodyEntry(position: T.Vector3, velocity: T.Vector3, halfBeam: number, mass: number) {
+    if (this.liquid !== 'lava') {
+      const v = velocity.length()
+      this.ripples.splash(position.x, position.z, 2 + halfBeam * 1.5, waterRippleEffects.value * Math.min(3, .8 + v * .12))
+    }
+    if (!waterSpray.value) return
+    if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
+    this.sim!.bodyEntry(position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, waterSprayScale.value, halfBeam, mass)
+  }
+
   impact(position: T.Vector3, speed: number) {
     // Rings of ripples whether or not spray is drawn: a crater ringed by a raised lip.
     if (this.liquid !== 'lava' && Number.isFinite(speed)) {

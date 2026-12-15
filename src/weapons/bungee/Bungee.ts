@@ -19,6 +19,7 @@
  * another player pulls both vehicles: each client pulls the end it simulates.
  */
 import { readGamepads } from '../../../shared/gamepad'
+import { whaleSharkTowPull, whaleSharkTowStiffness } from '../../../shared/whaleSharkParams'
 import { worldGravity, zorbMaglevBank, zorbMaglevLevel } from '../../../shared/params'
 import * as THREE from 'three/webgpu'
 import type { CordWire } from '../../../shared/protocol'
@@ -478,6 +479,16 @@ export class Bungee implements System {
   private sinPiTable = new Float32Array(0)
 
   private readonly shortScratch: CordTuning = { omega: 0, zeta: 0, maxAccel: 0 }
+  private readonly sharkTuningScratch: CordTuning = { omega: 0, zeta: 0, maxAccel: 0 }
+  /** A cord tied to a whale shark (#717): stiffer and stronger than the cord's own, so a breach yanks. */
+  private sharkTuning(): CordTuning {
+    const t = this.tuning()
+    this.sharkTuningScratch.omega = Math.max(t.omega, whaleSharkTowStiffness.value)
+    this.sharkTuningScratch.zeta = t.zeta
+    this.sharkTuningScratch.maxAccel = Math.max(t.maxAccel, whaleSharkTowPull.value * EARTH_G)
+    return this.sharkTuningScratch
+  }
+
   private tuning(): CordTuning {
     this.tuningScratch.omega = bungeeStiffness.value
     this.tuningScratch.zeta = bungeeDamping.value
@@ -825,7 +836,9 @@ export class Bungee implements System {
 
     const timeout = bungeeTimeout.value
     if (timeout > 0 && this.game.time - c.since > timeout) this.letGo('timedOut')
-    else if (length > bungeeLength.value * bungeeSnap.value) this.letGo('snapped')
+    // A cord tied to a whale shark never snaps (#717): a breach launch is the point of it, and
+    // the player lets go when they choose (owner, 15 December 2026).
+    else if (!c.mover && length > bungeeLength.value * bungeeSnap.value) this.letGo('snapped')
   }
 
   private startHook(owner: number, o: THREE.Vector3, vel: THREE.Vector3): Cord {
@@ -1102,7 +1115,7 @@ export class Bungee implements System {
     const rate = dir.x * (e.vb.x - e.va.x) + dir.y * (e.vb.y - e.va.y) + dir.z * (e.vb.z - e.va.z)
     const mu = reducedMass(e.ma, e.mb)
     // A short cord (issue 530) is damped past critical and pulls more gently: no bounce against the anchor.
-    const f = cordPull(length, c.rest, rate, mu, shortCordTuning(c.rest, this.tuning(), this.shortScratch))
+    const f = cordPull(length, c.rest, rate, mu, shortCordTuning(c.rest, c.mover ? this.sharkTuning() : this.tuning(), this.shortScratch))
     c.pull = f
     c.mass = mu
     // Notify wakeboarding craft (e.g. Rey on hoverboard behind a Hovercraft, #459) of live tow craft pose & velocity.

@@ -244,18 +244,26 @@ function solo(plan: WhaleSharkPlan, fam: WhaleSharkFamily, e: WhaleSharkEvent, u
   out.mood = 'solo'
 }
 
+/**
+ * A breach is a real launch (owner, 15 December 2026: a breaching shark yanking whoever is on
+ * its cord "is a feature, not a bug"): a dip to gather, a climb in under two seconds that lifts
+ * the whole body clear, the centre a third of a length above the surface, nose high, and a fall
+ * back rolling onto its side. Anyone holding a cord to it goes up with it.
+ */
 function breach(plan: WhaleSharkPlan, length: number, e: WhaleSharkEvent, u: number, out: { y: number; mood: WhaleSharkMood; pitch: number; bank: number }): void {
-  // A short dip to gather, a fast climb clearing the surface to about a third of the length
-  // nose up, and a fall back rolling onto the side.
-  const top = plan.sea + 0.12 * length
+  const top = plan.sea + BREACH_TOP * length
   const y0 = out.y
-  const rise = smooth(0.22, 0.5, u), fall = smooth(0.5, 0.8, u)
-  const dip = 1.5 * bell(Math.min(1, u / 0.3))
+  const rise = smooth(0.25, 0.42, u), fall = smooth(0.42, 0.72, u)
+  const dip = 2 * bell(Math.min(1, u / 0.3))
   out.y = y0 + (top - y0) * (rise - fall) - dip
-  out.pitch = 0.45 * bell((u - 0.15) / 0.4)
-  out.bank = 1.3 * bell((u - 0.42) / 0.45)
+  out.pitch = 0.9 * bell((u - 0.18) / 0.32)
+  out.bank = 1.4 * bell((u - 0.4) / 0.42)
   out.mood = 'breach'
+  void e
 }
+
+/** How high a breach lifts the body's centre above the surface, as a share of its length. */
+export const BREACH_TOP = 0.35
 
 function curious(
   plan: WhaleSharkPlan, e: WhaleSharkEvent, u: number, interest: WhaleSharkInterest | null,

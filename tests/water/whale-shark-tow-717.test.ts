@@ -15,7 +15,7 @@ import { FIXED_DT, RAPIER, createWorld, initPhysics } from '../../src/core/physi
 import { Bungee, type BungeeMovers, type BungeeVehicle } from '../../src/weapons/bungee/Bungee'
 import { Lasers } from '../../src/weapons/Lasers'
 import { WhaleSharkBodies, grappleMayHook, rotationOf, whaleSharkOf } from '../../src/world/water/whaleSharks/bodies'
-import { anchorOf, bodyPointOf, newPose, type WhaleSharkPose } from '../../src/world/water/whaleSharks/pose'
+import { BREACH_TOP, anchorOf, bodyPointOf, newPose, type WhaleSharkPose } from '../../src/world/water/whaleSharks/pose'
 
 beforeAll(initPhysics)
 afterEach(() => vi.unstubAllGlobals())
@@ -34,15 +34,15 @@ const cruising = (x0: number, y: number, z0: number, vx: number, vz: number, adu
   },
 })
 
-/** A breach as pose.ts shapes it: dip, a climb clearing the surface (y = 0), a fall back. */
+/** A breach as pose.ts shapes it (BREACH_TOP): dip, a climb in under two seconds clearing the surface (y = 0), a fall back. */
 const breaching = (x0: number, z0: number, vz: number, length = 14): Script => ({
   adult: true, length,
   at: (t, out) => {
     const smooth = (a: number, b: number, x: number) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u) }
+    const bell = (q: number) => { const v = Math.min(1, Math.max(0, q)); const b = 4 * v * (1 - v); return b * b }
     const yAt = (s: number) => {
       const u = Math.min(1, Math.max(0, s / 10))
-      const bell = (q: number) => { const v = Math.min(1, Math.max(0, q)); const b = 4 * v * (1 - v); return b * b }
-      return -6 + (0.12 * length + 6) * (smooth(0.22, 0.5, u) - smooth(0.5, 0.8, u)) - 1.5 * bell(Math.min(1, u / 0.3))
+      return -6 + (BREACH_TOP * length + 6) * (smooth(0.25, 0.42, u) - smooth(0.42, 0.72, u)) - 2 * bell(Math.min(1, u / 0.3))
     }
     out.x = x0; out.z = z0 + vz * t; out.y = yAt(t)
     out.vx = 0; out.vz = vz; out.vy = (yAt(t + 0.01) - yAt(t - 0.01)) / 0.02
@@ -205,7 +205,10 @@ describe('a tow is the cord and nothing else', () => {
 })
 
 describe('riding a breach on the cord', () => {
-  it('carries the vehicle up and through the breach with bounded, finite pull and no snap', ({ onTestFinished }) => {
+  // Owner, 15 December 2026: "Vertical yanks off of a breaching whale shark [while tow]
+  // grappling sounds absolutely amazing. This is a feature, not a bug. Make sure you don't drop
+  // it." Zero gravity here stands in for the water's buoyancy: what is measured is the cord.
+  it('holds on through the whole breach and launches the vehicle upward, finite and stable', ({ onTestFinished }) => {
     allowGrapple(onTestFinished)
     const shark = breaching(0, -20, 5)
     const r = rig([shark], { vehicleAt: new THREE.Vector3(0, -6, 0) })
@@ -213,21 +216,23 @@ describe('riding a breach on the cord', () => {
       expect(r.grapple.launch([0, 0, -1])).toBe(true)
       for (let i = 0; i < 100 && !r.grapple.attached; i++) r.step()
       expect(r.grapple.mine?.mover?.key).toBe(0)
-      const mass = r.body.mass()
-      let prev = r.body.linvel()
-      let worst = 0
+      const v0 = r.body.linvel().y
+      let upMost = -Infinity, highest = -Infinity
       for (let i = 0; i < 50 * 14; i++) {
         r.step()
-        const v = r.body.linvel()
-        expect([v.x, v.y, v.z].every(Number.isFinite)).toBe(true)
-        worst = Math.max(worst, Math.hypot(v.x - prev.x, v.y - prev.y, v.z - prev.z) / FIXED_DT)
-        prev = v
+        const v = r.body.linvel(), p = r.body.translation()
+        expect([v.x, v.y, v.z, p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
+        // Stable: nothing runs away (the shark itself tops out near 12 m/s).
+        expect(Math.hypot(v.x, v.y, v.z)).toBeLessThan(200)
+        // The cord never lets go during a breach.
         expect(r.grapple.attached).toBe(true)
+        expect(r.grapple.mine?.mover?.key).toBe(0)
+        upMost = Math.max(upMost, v.y)
+        highest = Math.max(highest, p.y)
       }
-      // The cord's own cap (bungee.maxPull, 4 g, with its 1.5x damping headroom): the breach asks no more.
-      const maxPull = params.get('bungee.maxPull')!.value as number
-      expect(worst).toBeLessThanOrEqual(maxPull * 9.81 * 1.5 + 1)
-      void mass
+      // The vehicle gains real upward speed, and is lifted out of the water (y = 0).
+      expect(upMost - v0).toBeGreaterThan(5)
+      expect(highest).toBeGreaterThan(0)
     } finally { r.close() }
   })
 })

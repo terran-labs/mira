@@ -77,3 +77,16 @@ export const whaleSharkMid = defineParam<number>({
 export const whaleSharkFar = defineParam<number>({
   ...C, id: 'water.whaleSharkFar', label: 'Whale shark draw distance (m)', default: 320, min: 80, max: 600, step: 10,
 })
+
+/**
+ * Strongest pull of a cord tied to a whale shark, in g. Above the cord's own strength
+ * (bungee.maxPull) so a breach launches whoever holds on: owner, 15 December 2026, "Vertical
+ * yanks off of a breaching whale shark ... This is a feature, not a bug."
+ */
+export const whaleSharkTowPull = defineParam<number>({
+  ...W, id: 'water.whaleSharkTowPull', label: 'Whale shark tow: cord strength (g)', default: 10, min: 2, max: 25, step: 0.5,
+})
+/** Stiffness of a cord tied to a whale shark (rad/s), at least the cord's own: a breach yanks rather than stretches. */
+export const whaleSharkTowStiffness = defineParam<number>({
+  ...W, id: 'water.whaleSharkTowStiffness', label: 'Whale shark tow: cord stiffness (rad/s)', default: 2.2, min: 0.5, max: 4, step: 0.05,
+})

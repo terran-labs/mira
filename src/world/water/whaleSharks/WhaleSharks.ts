@@ -33,7 +33,7 @@ import type { RAPIER } from '../../../core/physics'
 import { applyCurve } from '../../curve'
 import { bioSwell, nightBloomNode, nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../acrossSurface'
-import { splash } from '../splash'
+import { bodySplash } from '../splash'
 import { WhaleSharkBodies, whaleSharkOf } from './bodies'
 import { emptyPlan, safeAt, type WhaleSharkPlan } from './plan'
 import {
@@ -45,6 +45,8 @@ import { SHARK_LODS, buildSharkGeometry } from './shape'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
+/** Spray mass of a 14 m shark, in the spray's own units (a buggy is 30): the spray caps what it throws. */
+const SPRAY_MASS = 400
 /** Most sharks drawn in any one level of detail. */
 const CAPACITY = 64
 /** Opaque bodies draw in the ordinary opaque pass; the bubbles sort against the water. */
@@ -405,21 +407,32 @@ export class WhaleSharks {
     return Object.assign(this.interest, cur)
   }
 
-  /** Splash a breach where it leaves the water and where it falls back. */
+  /**
+   * Splash a breach where it leaves the water and where it falls back: the generic big-body
+   * entry (crown, sheet, mist and rings) for the shark's own mass and beam. A vehicle carried
+   * up on its cord splashes by the vehicle spray, as any vehicle crossing the surface does.
+   */
   private breachSplash(plan: WhaleSharkPlan, fi: number, mi: number, p: WhaleSharkPose, t: number): void {
     if (p.mood !== 'breach') return
-    const key = `${fi}:${mi}:${Math.floor(t / plan.cycle)}`
+    const key = `${fi}:${mi}:${Math.floor((t + plan.families[fi].phase) / plan.cycle)}`
     const done = this.splashed.get(key) ?? 0
     const m = plan.families[fi].members[mi]
     const noseY = p.y + Math.sin(p.pitch) * m.length * 0.5
-    if (done === 0 && noseY > plan.sea && p.vy > 0) {
-      this.splashed.set(key, 1)
-      splash(this.hooks.game, new THREE.Vector3(p.x, plan.sea, p.z), 'water', 5 + m.length * 0.3)
-    } else if (done === 1 && p.y < plan.sea && p.vy < 0) {
-      this.splashed.set(key, 2)
-      splash(this.hooks.game, new THREE.Vector3(p.x, plan.sea, p.z), 'water', 8 + m.length * 0.5)
+    const tailY = p.y - Math.sin(p.pitch) * m.length * 0.5
+    // Spray mass against the reference buggy's, growing with the cube of length; the spray caps it.
+    const mass = SPRAY_MASS * (m.length / 14) ** 3
+    const beam = 0.125 * m.length
+    if ((done === 0 && noseY > plan.sea && p.vy > 0) || (done === 1 && tailY > plan.sea + 0.5 && p.vy > 0)) {
+      // Out: as the nose breaks the surface, and again as the tail clears it.
+      this.splashed.set(key, done + 1)
+      bodySplash(this.hooks.game, this.splashAt.set(p.x, plan.sea, p.z), this.splashVel.set(p.vx, p.vy, p.vz), beam, mass)
+    } else if (done === 2 && p.y < plan.sea + 0.1 * m.length && p.vy < 0) {
+      this.splashed.set(key, 3)
+      bodySplash(this.hooks.game, this.splashAt.set(p.x, plan.sea, p.z), this.splashVel.set(p.vx, p.vy, p.vz), beam * 1.4, mass)
     }
   }
+  private readonly splashAt = new THREE.Vector3()
+  private readonly splashVel = new THREE.Vector3()
 
   /**
    * Bubble rings: an adult in a pod blows a ring now and then that rises and widens. Each ring
