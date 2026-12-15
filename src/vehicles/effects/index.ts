@@ -1102,7 +1102,8 @@ class VehicleEffects {
           if(strength<=0)this.endMark(i)
           if(!needsMark&&!dustDue)continue
           // One lookup per wheel per frame decides the mark and the dust (treads.ts, groundTone.ts).
-          const kind=(this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
+          // Inside a cave the floor is rock whatever the hill over it is (terrain.groundAt, #724).
+          const kind=(this.terrain.groundAt?.(wp.x,wp.y,wp.z)??this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
           // Wet ground by the water takes a darker, firmer print; a bed under water a soft, light,
           // short lived trough (treads.ts wheelMark, issue 331).
           const style=this.terrain.surfaceAt?treadStyleFor(look,kind,marsReal,pressedSnow):DEFAULT_TREAD

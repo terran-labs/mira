@@ -44,6 +44,7 @@ import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { nearCavern } from './caves/cavernLayout'
 import { CAVERN_REACH, type CavernPlacement, planDistance, toLocal } from './caves/cavernShape'
 import { cavernRoofAt } from './caves/cavernVolume'
+import { insideEnclosureAt } from './caves/enclosurePlan'
 import { COASTAL_GROTTO_MARKER_COLOR, SEA_CAVE_MARKER_COLOR, isCoastalGrotto, isSeaCavern, isSubmergedCavern } from './caves/seaCaveLayout'
 import { smoothstep } from './noise'
 import { type CaveRock, createCaveRock } from './caves/rockMaterial'
@@ -1001,6 +1002,16 @@ export class ProceduralTerrain implements Terrain {
 
   isInsideCavernAt(x: number, y: number, z: number): boolean {
     return nearCavern(this.data, x, z, 0, y)
+  }
+
+  /** See Terrain.isInsideEnclosureAt: caverns of every kind and spring hoods (#724). */
+  isInsideEnclosureAt(x: number, y: number, z: number): boolean {
+    return insideEnclosureAt(this.data, x, y, z)
+  }
+
+  /** See Terrain.groundAt: a cave's floor is rock, whatever the hill over it is (#724). */
+  groundAt(x: number, y: number, z: number): SurfaceKind {
+    return insideEnclosureAt(this.data, x, y, z) ? 'rock' : this.surfaceAt(x, z)
   }
 
   renderHeightAt(x: number, z: number): number {

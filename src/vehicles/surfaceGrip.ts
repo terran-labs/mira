@@ -19,10 +19,14 @@ export const surfaceGrip = Object.fromEntries(SURFACE_KINDS.map((kind) => [kind,
 /** Under shallow water the same ground grips this much less. */
 export const wetGrip = defineParam({ ...P, id: 'surface.grip.wet', label: 'Tyre grip when wet', default: 0.85 })
 
-/** The grip multiplier for a tyre touching the ground at (x, z). 1 where nothing is known. */
-export function gripAt(terrain: Terrain, x: number, z: number): number {
+/**
+ * The grip multiplier for a tyre touching the ground at (x, z), at height `y` where known: inside a
+ * cave the floor is rock (terrain.groundAt, #724). 1 where nothing is known.
+ */
+export function gripAt(terrain: Terrain, x: number, z: number, y?: number): number {
+  const groundAt = y !== undefined ? terrain.groundAt : undefined
   const surfaceAt = terrain.surfaceAt
-  const kind = surfaceAt !== undefined ? surfaceAt.call(terrain, x, z) : undefined
+  const kind = groundAt !== undefined ? groundAt.call(terrain, x, y!, z) : surfaceAt !== undefined ? surfaceAt.call(terrain, x, z) : undefined
   let g = kind !== undefined ? surfaceGrip[kind].value : 1
   const liquidKindAt = terrain.liquidKindAt
   if (liquidKindAt !== undefined && liquidKindAt.call(terrain, x, z) === 'water') g *= wetGrip.value
