@@ -26,7 +26,7 @@ import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
-import type { CavernPlacement } from './cavernShape'
+import { type CavernPlacement, isVolcanoChamber } from './cavernShape'
 import { type CavernVolume, buildCavernVolume } from './cavernVolume'
 import {
   buildCavernCrystalData, createCavernCrystalMaterial, createCavernCrystalMesh,
@@ -136,7 +136,7 @@ function rockGeometry(v: CavernVolume, useCavityAO: boolean): THREE.BufferGeomet
     }
   }
   return caveRockGeometry('cavern-rock', {
-    ...v.rock, light, glow: new Float32Array(v.rock.skin.length), fill: v.rock.fill, mouth: v.rock.mouth,
+    ...v.rock, light, glow: v.rock.glow, fill: v.rock.fill, mouth: v.rock.mouth,
   })
 }
 
@@ -148,6 +148,7 @@ export class Caverns implements System {
   private crystalGeo: THREE.BufferGeometry | null = null
   private crystalMat: THREE.MeshStandardNodeMaterial | null = null
   private drawDistance = 1600
+  private hasVolcanoChamber = false
   /** What the last rebuild made, for diagnostics and the capture tool. */
   stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
 
@@ -199,6 +200,7 @@ export class Caverns implements System {
       if (entry.collider && entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
     }
     this.entries.length = 0
+    this.hasVolcanoChamber = false
     this.placedInvR = NaN
   }
 
@@ -359,6 +361,7 @@ export class Caverns implements System {
     const stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
     this.stats = stats
     const caverns = data.caverns ?? []
+    this.hasVolcanoChamber = caverns.some(isVolcanoChamber)
     if (this.deferFar && caverns.length > 1) {
       // Build ONLY the spawn-nearest cavern's 2 m far volume synchronously so precompileMeshes()
       // immediately has real cavern-ground-2m + cavern-rock-2m; defer remaining caverns into
@@ -600,8 +603,11 @@ export class Caverns implements System {
     return this.precompileMeshes()
   }
 
-  update(): void {
+  update(dt = 0): void {
     if (this.pendingFar.length > 0) this.flushPendingFar()
+    if (dt > 0 && this.hasVolcanoChamber && !(this.sampler.data.caves?.length)) {
+      this.caveRock.clock.value += dt
+    }
     this.place()
   }
 

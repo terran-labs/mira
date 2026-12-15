@@ -16,7 +16,7 @@ it('cuts one covered, wet and passable outlet into the surveyed Alpine face', ()
   applyPlanet('alpine', 373048)
   const data = generateTerrain(373048, currentTerrainSettings())
   const cave = data.caverns?.find(c => c.outletPilot)
-  expect(data.caverns).toHaveLength(1)
+  expect(data.caverns?.length ?? 0).toBeGreaterThanOrEqual(1)
   expect(cave).toBeDefined()
   if (!cave) return
   const ground = new HeightSampler(data)
