@@ -14,7 +14,8 @@
  * camera, recorded once per page, then replayed tilted up to the owner's 17.7 degrees; pose `zorb`:
  * the same in the Zorb over open sea west of the owner's spot, steering a steady turn. Path `turn`
  * (a take's `kinds`): sideways at 9.4 m/s and turning at 45 degrees a second; `spin`: the same turn
- * standing still, where the rotation is the whole motion and land is compensated exactly. A drive take's `look`
+ * standing still, where the rotation is the whole motion and land is compensated exactly. A take's
+ * `turnRate` (degrees a second) changes the rate of both. A drive take's `look`
  * adds a steady turn of the view (degrees a second) to the replay, as a player looking round.
  *
  * The page's clock advances 1/60 s per drawn frame (`maxDt` in the report is the real time).
@@ -218,7 +219,7 @@ const install = () => {
     const right = { x: -Math.sin(start.heading), z: Math.cos(start.heading) }
     const path = kind === 'drive'
       ? { index: 0, track: window.__track, tilt: start.tilt, look: start.look, mats: [] }
-      : { index: 0, eye: start.eye, heading: start.heading, elev: start.elev, right, slide: kind === 'still' || kind === 'spin' ? 0 : 9.4 / 60, turn: kind === 'move' ? (5 * Math.PI / 180) / 60 : kind === 'turn' || kind === 'spin' ? (45 * Math.PI / 180) / 60 : 0, mats: [] }
+      : { index: 0, eye: start.eye, heading: start.heading, elev: start.elev, right, slide: kind === 'still' || kind === 'spin' ? 0 : 9.4 / 60, turn: kind === 'move' ? (5 * Math.PI / 180) / 60 : kind === 'turn' || kind === 'spin' ? ((start.turnRate ?? 45) * Math.PI / 180) / 60 : 0, mats: [] }
     window.__path = path
     const kept = [], mats = [], dts = []
     const resets0 = pc.historyResets
@@ -357,6 +358,13 @@ try {
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.postChain, null, { timeout: 180000 })
     const actual = await page.evaluate(() => window.mira.game.backend)
     await page.evaluate(install)
+    if (size === 'phone') {
+      // Browser emulation reads as a desktop device: take the mobile preset table (gfx.profile 1), applied
+      // on the next level change, so the phone runs its own levels (Cinematic at 0.25 scale and 12 steps).
+      await page.evaluate(() => { const { game, params } = window.mira; params.set('gfx.profile', 1); game.quality.setAuto(false); game.quality.setLevel(0) })
+      await page.waitForFunction(() => window.mira.game.quality.governor.level === 0, null, { timeout: 120000 })
+      await veil(page)
+    }
     for (const take of list) {
       const name = `${take.pose}-${size}-${actual}-L${take.level}-${take.tag}`
       await page.evaluate(level => { const { game } = window.mira; game.quality.setAuto(false); game.quality.setLevel(level) }, take.level)
@@ -410,12 +418,12 @@ try {
         }
         const stats = await page.evaluate(() => window.trackStats())
         start = { tilt: Math.asin(0.304) - stats.elev, look: take.look ?? 0, stats }
-      } else start = await page.evaluate(pose => window.poseStart(pose), take.pose)
+      } else start = { ...(await page.evaluate(pose => window.poseStart(pose), take.pose)), turnRate: take.turnRate }
       await page.evaluate(varied => { window.__varied = varied }, [...new Set(takes.flatMap(t => Object.keys(t.params ?? {})))])
       const info = await page.evaluate(() => {
         const { params } = window.mira
         const v = id => params.get(id)?.value ?? null
-        return { varied: Object.fromEntries(window.__varied.map(id => [id, v(id)])), level: window.mira.game.quality.governor.level, scale: v('post.cloudScale'), steps: v('post.cloudSteps'), look: v('post.cloudLook'), temporal: v('post.cloudTemporal'), blend: v('post.cloudTemporalBlend'), taau: v('post.taauScale'), clouds: v('post.clouds'), density: v('weather.cloudDensity') }
+        return { varied: Object.fromEntries(window.__varied.map(id => [id, v(id)])), profile: v('gfx.profile'), level: window.mira.game.quality.governor.level, scale: v('post.cloudScale'), steps: v('post.cloudSteps'), look: v('post.cloudLook'), temporal: v('post.cloudTemporal'), blend: v('post.cloudTemporalBlend'), taau: v('post.taauScale'), clouds: v('post.clouds'), density: v('weather.cloudDensity') }
       })
       const row = { name, take, backend: actual, size, start, info, runs: {}, errors: [] }
       for (const kind of take.kinds ?? (take.pose === 'drive' || take.pose === 'zorb' ? ['drive'] : ['still', 'move'])) {
@@ -438,7 +446,7 @@ try {
             for (let j = 0; j < urls.length; j++) await writeDataUrl(`${dir}/f${String(k + j).padStart(3, '0')}.png`, urls[j])
           }
           try {
-            execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '30', '-i', `${dir}/f%03d.png`, '-c:v', 'libx264', '-crf', '14', '-pix_fmt', 'yuv420p', `${out}/${name}-${kind}.mp4`])
+            execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '30', '-i', `${dir}/f%03d.png`, '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-crf', '14', '-pix_fmt', 'yuv420p', `${out}/${name}-${kind}.mp4`])
           } catch (e) { row.errors.push(`ffmpeg: ${e.message}`) }
         } else {
           const urls = await page.evaluate(() => window.framesPng(0, 1))
