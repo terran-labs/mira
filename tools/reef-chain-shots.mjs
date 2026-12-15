@@ -32,7 +32,10 @@ setTimeout(() => { console.log('reef-chain-shots: deadline reached, giving up');
 const kind = flags.find(f => f.startsWith('--kind='))?.split('=')[1] ?? 'staghorn'
 /** Metres west of the root the Omega's line runs: 0 a straight hit, larger a side swipe, upper stalks only or a near miss. */
 const OFFSET = Number(flags.find(f => f.startsWith('--offset='))?.split('=')[1] ?? 1)
-const tag = flags.some(f => f.startsWith('--offset=')) ? `${kind}${OFFSET}` : kind
+/** `--top`: the camera above the plant looking down, to see what a hull covers. `--set=id=value`: a setting for the run. */
+const TOP = flags.includes('--top')
+const SETS = flags.filter(f => f.startsWith('--set=')).map(f => f.slice(6).split('=')).map(([id, v]) => [id, Number(v)])
+const tag = (flags.some(f => f.startsWith('--offset=')) ? `${kind}${OFFSET}` : kind) + (TOP ? '-top' : '') + SETS.map(([id, v]) => `-${id.split('.').pop()}${v}`).join('')
 const LAND = ['bush', 'cactus', 'fern', 'paddle', 'rosette']
 const KIND_ID = { staghorn: 3, fan: 6, anemone: 9, kelp: -1, seaweed: -1, lantern: -1, bush: -1, cactus: -1, fern: -1, paddle: -1, rosette: -1 }[kind]
 if (KIND_ID === undefined) throw new Error(`unknown --kind=${kind}`)
@@ -54,15 +57,16 @@ try {
     await page.goto(url)
     // Entry done (the veil lifted and the arrival over): a pose set before it is put back at the pad.
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
-    await page.evaluate(() => {
+    await page.evaluate((sets) => {
       const s = window.mira
       s.game.quality.setAuto(false)
+      for (const [id, v] of sets) s.params.set(id, v)
       s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)
       s.params.set('sun.dayLength', 0); s.params.set('sun.spatialScale', 0); s.params.set('sun.timeOfDay', 13.9)
       s.params.set('weather.storminess', 0)
       const canvas = document.querySelector('canvas')
       for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
-    })
+    }, SETS)
     const ticks = async n => {
       const from = await page.evaluate(() => window.mira.game.tick)
       await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 120000 })
@@ -148,6 +152,7 @@ try {
         window.trace.push({ label, tick: s.game.tick, x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), speed: +Math.hypot(v.x, v.z).toFixed(2), lean: window.springLean() })
       }
       window.frame = () => {
+        if (root.top) { s.camera.setCinematicPose(new V(root.x + 0.5, root.y + 9, root.z - 3.5), new V(root.x - 0.6, root.y, root.z - 2.4), 55); return }
         if (root.kind === 'staghorn') s.camera.setCinematicPose(new V(217.6, -57.6, 651.2), new V(207.6, -58.9, 650.8), 55)
         else if (['kelp', 'seaweed', 'lantern', 'bush', 'cactus', 'fern', 'paddle', 'rosette'].includes(root.kind)) {
           // Above the highest bed between it and the kelp, so a rise does not hide the Omega.
@@ -167,7 +172,7 @@ try {
           input.y = speed >= 0 ? Math.max(0, Math.min(1, (speed - now) * 0.6)) : -Math.max(0, Math.min(1, (-speed - now) * 0.6))
         }, 30)
       }
-    }, { ...ROOT, kind, offset: OFFSET })
+    }, { ...ROOT, kind, offset: OFFSET, top: TOP })
     await ticks(120)
     const at = await page.evaluate(() => { const p = window.mira.player.body.translation(); return [p.x, p.y, p.z] })
     if (Math.hypot(at[0] - (ROOT.x - OFFSET), at[2] - (ROOT.z - (kind === 'fern' ? 8 : 14))) > (kind === 'fern' ? 6 : 3)) throw new Error(`not at the start: ${at}`)
