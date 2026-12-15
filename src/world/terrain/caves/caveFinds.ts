@@ -327,7 +327,7 @@ function buildCluster(bd: Builder, f: CaveFind, lod: 0 | 1): void {
  */
 const GEODE_FORMS = [
   { depth: 0.62, aspect: 1.0, rimAmp: 0.16, rimFreq: 4, pMin: 0.08, pMax: 0.3, density: 1.0, bands: 2 },
-  { depth: 0.36, aspect: 1.15, rimAmp: 0.07, rimFreq: 3, pMin: 0.04, pMax: 0.12, density: 1.6, bands: 5 },
+  { depth: 0.36, aspect: 1.15, rimAmp: 0.07, rimFreq: 3, pMin: 0.07, pMax: 0.18, density: 1.6, bands: 5 },
   { depth: 0.5, aspect: 1.55, rimAmp: 0.24, rimFreq: 7, pMin: 0.06, pMax: 0.2, density: 1.2, bands: 3 },
 ] as const
 
@@ -346,8 +346,9 @@ function buildGeode(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   const ang = (j: number) => (j / seg) * Math.PI * 2
   const ring = (j: number, k: number, h: number) => { const a = ang(j); return at(fr, Math.cos(a) * k * ax, h, Math.sin(a) * k * az) }
   const stone = scaleRGB(STONE, 0.95)
-  const bandA = lerpRGB(STONE, lerpRGB(f.colour, WHITE, 0.45), 0.55)
-  const bandB = lerpRGB(f.colour, WHITE, 0.3)
+  // Agate bands across the broken lip: stone-grey and a muted mineral colour, never chalk white.
+  const bandA = lerpRGB(STONE, f.colour, 0.3)
+  const bandB = lerpRGB(STONE, lerpRGB(f.colour, WHITE, 0.2), 0.6)
   const deep = lerpRGB(f.colour, scaleRGB(f.colour, 0.45), 0.55)
   // 1. Rind: a rounded weathered shell from where it meets the wall up to the rim's outer edge.
   const rindRows = lod === 0 ? 6 : 4
@@ -446,8 +447,9 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   }
   gridSurface(bd, rows, cols, true, (i, j) => {
     const [u, w, r] = uw(i, j)
-    // Proud at its heart by a centimetre, its edge 3 cm under the rock, so the rock laps over it.
-    return onRock(u, w, 0.012 - 0.042 * r * r)
+    // Proud at its heart by 5 cm, its edge a centimetre under the rock, so the rock laps over the
+    // outline only (#724 frames: 1 cm proud and 3 cm under, the rock hid all but a strip).
+    return onRock(u, w, 0.05 - 0.06 * r * r)
   }, (i, j) => {
     const [u, w, r] = uw(i, j)
     let c = crackAt(u, w) < 0.025 + 0.01 * rand() ? fracture : milky
@@ -466,7 +468,7 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
     gridSurface(bd, steps + 1, 3, false, (i, j) => {
       const u = dir * (L * 0.42 + (i / steps) * len)
       const wid = 0.018 * (1 - (i / steps) * 0.7)
-      return onRock(u, w0 + (rand() - 0.5) * 0.004 + (j - 1) * wid, 0.004 - 0.012 * (i / steps))
+      return onRock(u, w0 + (rand() - 0.5) * 0.004 + (j - 1) * wid, 0.02 - 0.03 * (i / steps))
     }, () => milky, () => [1, 0.3, 0.6, 0.5])
   }
 }
@@ -658,6 +660,11 @@ export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
   // few hundred triangles a cave the cost is nothing.
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.2, metalness: 0, side: THREE.DoubleSide })
   mat.name = 'cave-finds'
+  // Seams and veins lie within centimetres of the rock; pull the finds a little toward the camera
+  // in depth so a flush surface is not lost to the rock it is set in.
+  mat.polygonOffset = true
+  mat.polygonOffsetFactor = -1
+  mat.polygonOffsetUnits = -2
   if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.9)
   const col = attribute('color', 'vec3')
