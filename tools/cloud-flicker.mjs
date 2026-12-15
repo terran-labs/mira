@@ -16,7 +16,7 @@
  * exactly the same view per frame index. Frames are read back from the canvas in the same task.
  *
  * Classes, per pixel and frame:
- *   cloud thin/edge  reference is smooth open sky above the horizon and the frame differs from it
+ *   cloud thin/edge  reference is smooth open sky, half a degree or more above the horizon, and the frame differs from it
  *                    by 6 to 40 (RGB distance, 0 to 255 scale)
  *   cloud body       the same, differing by 40 or more
  *   hard structure   reference luma gradient of 40 or more and the frame equal to it within 3
@@ -222,7 +222,11 @@ const install = () => {
         const grad = Math.abs(gx) + Math.abs(gy)
         const blue = (R[i + 2] - R[i]) / Math.max(R[i + 2], 1)
         let cls = null
-        if (blue > 0.12 && grad < 6 && rl > 40) cls = C >= 40 ? 'body' : C >= 6 ? 'thin' : null
+        // Open sky only above the horizon: the sight line through this pixel climbs at least half a degree.
+        const m = mats[t], tanV = m.tanV, tanH = tanV * m.aspect
+        const up = m.rot[1] * ((x + 0.5) / w * 2 - 1) * tanH + m.rot[5] * (1 - (y + 0.5) / h * 2) * tanV - m.rot[9]
+        const len = Math.hypot(((x + 0.5) / w * 2 - 1) * tanH, (1 - (y + 0.5) / h * 2) * tanV, 1)
+        if (up / len > 0.0087 && blue > 0.12 && grad < 6 && rl > 40) cls = C >= 40 ? 'body' : C >= 6 ? 'thin' : null
         else if (grad >= 40 && C < 3) cls = 'hard'
         if (!cls) continue
         const a = warp(t, t - 1, x, y), b = warp(t, t - 2, x, y)
