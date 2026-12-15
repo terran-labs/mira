@@ -21,6 +21,7 @@
  *   cloud thin/edge  reference is smooth open sky, half a degree or more above the horizon, and the frame differs from it
  *                    by 6 to 40 (RGB distance, 0 to 255 scale)
  *   cloud body       the same, differing by 40 or more
+ *   open sky         the same open sky with no cloud on it (difference under 2): the renderer's own floor
  *   hard structure   reference luma gradient of 16 or more and the frame equal to it within 3
  *                    (terrain, vehicles, the skyline; nothing a cloud or its shadow changed)
  * Flicker at a pixel is |L(t) - 2 L(t-1) + L(t-2)| / 2 on luma (0 to 255), the earlier frames
@@ -257,8 +258,8 @@ const install = () => {
       const x0 = Math.floor(sx), y0 = Math.floor(sy), fx = sx - x0, fy = sy - y0, i = y0 * w + x0
       return (img[i] * (1 - fx) + img[i + 1] * fx) * (1 - fy) + (img[i + w] * (1 - fx) + img[i + w + 1] * fx) * fy
     }
-    const classes = { thin: [], body: [], hard: [] }
-    const steps = { thin: [], body: [], hard: [] }
+    const classes = { thin: [], body: [], hard: [], sky: [] }
+    const steps = { thin: [], body: [], hard: [], sky: [] }
     const heat = heatmap ? new Float32Array(w * h) : null, heatN = heatmap ? new Uint16Array(w * h) : null
     const stride = w * h > 1.2e6 ? 2 : 1
     for (let t = 2; t < N; t++) {
@@ -277,7 +278,7 @@ const install = () => {
         const m = mats[t], tanV = m.tanV, tanH = tanV * m.aspect
         const up = m.rot[1] * ((x + 0.5) / w * 2 - 1) * tanH + m.rot[5] * (1 - (y + 0.5) / h * 2) * tanV - m.rot[9]
         const len = Math.hypot(((x + 0.5) / w * 2 - 1) * tanH, (1 - (y + 0.5) / h * 2) * tanV, 1)
-        if (up / len > 0.0087 && blue > 0.12 && grad < 6 && rl > 40) cls = C >= 40 ? 'body' : C >= 6 ? 'thin' : null
+        if (up / len > 0.0087 && blue > 0.12 && grad < 6 && rl > 40) cls = C >= 40 ? 'body' : C >= 6 ? 'thin' : C < 2 ? 'sky' : null
         else if (grad >= 16 && C < 3) cls = 'hard'
         if (!cls) continue
         const a = warp(t, t - 1, x, y), b = warp(t, t - 2, x, y)
@@ -285,7 +286,7 @@ const install = () => {
         const l0 = L[t][p], l1 = bilinear(L[t - 1], a[0], a[1]), l2 = bilinear(L[t - 2], b[0], b[1])
         const f = Math.abs(l0 - 2 * l1 + l2) / 2
         classes[cls].push(f); steps[cls].push(Math.abs(l0 - l1))
-        if (heat && cls !== 'hard') { heat[p] += f; heatN[p]++ }
+        if (heat && (cls === 'thin' || cls === 'body')) { heat[p] += f; heatN[p]++ }
       }
     }
     const summary = (arr) => {
@@ -421,7 +422,7 @@ try {
         }
         await page.evaluate(() => window.dropFrames())
         row.runs[kind] = { ref: refRun, run, ...m }
-        console.log(JSON.stringify({ name, kind, run, thin: m.thin.flicker, body: m.body.flicker, hard: m.hard.flicker }))
+        console.log(JSON.stringify({ name, kind, run, thin: m.thin.flicker, body: m.body.flicker, sky: m.sky.flicker, hard: m.hard.flicker }))
       }
       row.errors.push(...errors.splice(0))
       report.push(row)

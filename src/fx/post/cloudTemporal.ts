@@ -12,7 +12,7 @@ import { curveFactor } from '../../world/curve'
 import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
 import { cloudDeckRayLimit } from './cloudOrbit'
-import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend } from './params'
+import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudFreshSmooth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend } from './params'
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
@@ -142,6 +142,7 @@ export class CloudTemporal extends Node {
   private readonly weight = uniform(0)
   private readonly gamma = uniform(1)
   private readonly skyHistory = uniform(1)
+  private readonly freshSmooth = uniform(1)
   private readonly altitude = uniform(0)
   /** The deck's base and top heights, and 1 / the drawn planet's radius (0 flat). */
   private readonly slab: N = uniform(new Vector3())
@@ -193,6 +194,7 @@ export class CloudTemporal extends Node {
     this.weight.value = postCloudTemporalBlend.value
     this.gamma.value = postCloudClamp.value
     this.skyHistory.value = postCloudSkyHistory.value
+    this.freshSmooth.value = postCloudFreshSmooth.value
     const pe = (this.camera.projInv.value as { elements: ArrayLike<number> }).elements
     ;(this.depthProj.value as Vector4).set(pe[10], pe[11], pe[14], pe[15])
     this.history.value = previous.texture
@@ -296,7 +298,10 @@ export class CloudTemporal extends Node {
           // the stipple there. Applied with or without history, so High (no temporal) is split the same way.
           const near = float(1).sub(smoothstep(CLOUD_NEAR_FROM, CLOUD_NEAR_TO, cloudDistance)).toVar()
           const spatial = mix(now, mean, near.mul(CLOUD_NEAR_SMOOTH)).toVar()
-          result.assign(spatial)
+          // Without history (below), this frame is shown as it is. Its raw march carries the 2x2 phase
+          // stipple, which the tent mean cancels exactly: sky newly in view, at the edge of the screen or
+          // behind something that moved, shows the mean instead (issue 709).
+          result.assign(mix(spatial, mean, this.freshSmooth))
           If(this.valid.greaterThan(0).and(this.weight.greaterThan(0)), () => {
           const clip = this.camera.prevClipFromView.mul(vec4(viewRay.mul(distance), 1)).toVar()
           const prevUv = getScreenPositionFromClip(clip).toVar()
