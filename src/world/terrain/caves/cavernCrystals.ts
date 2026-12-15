@@ -26,7 +26,7 @@ import type { TerrainData } from '../generate'
 import { rng } from '../noise'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import {
-  type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, toLocal,
+  type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, isVolcanoChamber, toLocal,
 } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
 
@@ -291,7 +291,10 @@ export function buildCavernCrystalData(
   c: CavernPlacement,
   volume: CavernVolume,
 ): CavernCrystalData {
-  const palette = CAVERN_MINERAL_PALETTES[data.settings.look] ?? DEFAULT_MINERAL_PALETTE
+  const isVolcano = isVolcanoChamber(c)
+  const palette = isVolcano
+    ? CAVERN_MINERAL_PALETTES[0]
+    : (CAVERN_MINERAL_PALETTES[data.settings.look] ?? DEFAULT_MINERAL_PALETTE)
   const rand = rng((c.seed ^ 0x662c5a1) >>> 0)
   const rock = volume.rock
   const vCount = rock.skin.length
@@ -338,6 +341,11 @@ export function buildCavernCrystalData(
     const unx = nx / nLen, uny = ny / nLen, unz = nz / nLen
 
     const wx = lx + c.centreX, wz = lz + c.centreZ
+    if (c.magmaPool) {
+      const mdx = wx - c.magmaPool.x, mdz = wz - c.magmaPool.z
+      const clearMp = c.magmaPool.radius + 2.2
+      if (mdx * mdx + mdz * mdz < clearMp * clearMp && ly - floorAt(c, c.length) < 5.5) continue
+    }
     toLocal(c, wx, wz, local)
     if (local.s < sMin || local.s > sMax) continue
 

@@ -38,6 +38,7 @@ import { SunkenStructures } from './SunkenStructureSystem'
 import { SeaCaves } from './SeaCaves'
 import { sunkenGateForceAt } from './sunkenStructures'
 import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
+import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
@@ -1157,6 +1158,16 @@ export class ProceduralTerrain implements Terrain {
       if (c.poolZ - c.poolRadius < minZ) minZ = c.poolZ - c.poolRadius
       if (c.poolZ + c.poolRadius > maxZ) maxZ = c.poolZ + c.poolRadius
     }
+    const caverns = this.data.caverns ?? []
+    for (let i = 0; i < caverns.length; i++) {
+      const mp = caverns[i].magmaPool
+      if (!mp) continue
+      any = true
+      if (mp.x - mp.radius < minX) minX = mp.x - mp.radius
+      if (mp.x + mp.radius > maxX) maxX = mp.x + mp.radius
+      if (mp.z - mp.radius < minZ) minZ = mp.z - mp.radius
+      if (mp.z + mp.radius > maxZ) maxZ = mp.z + mp.radius
+    }
     this.hasInland = any
     this.inlandMinX = minX; this.inlandMaxX = maxX
     this.inlandMinZ = minZ; this.inlandMaxZ = maxZ
@@ -1232,6 +1243,9 @@ export class ProceduralTerrain implements Terrain {
     if (this.hasInland && this.data.caves?.length) {
       surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
     }
+    if (this.hasInland && this.data.caverns?.length) {
+      surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
+    }
     this.restSurface = surface
     this.restGround = ground
     const code = surface <= ground ? 0 : surface > sea ? 2 : 1
@@ -1265,8 +1279,10 @@ export class ProceduralTerrain implements Terrain {
     if (!this.hasInland || wx < this.inlandMinX || wx > this.inlandMaxX || wz < this.inlandMinZ || wz > this.inlandMaxZ) {
       return sea
     }
-    const base = lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? this.sampleHeightWrapped(wx, wz) : undefined)
-    return this.data.caves?.length ? springCavePoolSurfaceAt(this.data.caves, wx, wz, base) : base
+    let surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? this.sampleHeightWrapped(wx, wz) : undefined)
+    if (this.data.caves?.length) surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
+    if (this.data.caverns?.length) surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
+    return surface
   }
 
   private riversCacheSea = Number.NaN

@@ -23,8 +23,9 @@ import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
-  centreline, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, planDistance, toLocal, toWorld,
+  centreline, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, planDistance, toLocal, toWorld,
 } from './cavernShape'
+import { findVolcanoChambers } from './volcanoChambers'
 
 /**
  * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
@@ -603,15 +604,17 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
   const floorMargin = isOutlet ? 1 : FLOOR_MARGIN
   const pitEdge = isOutlet ? 6 : PIT_EDGE
   for (let iz = iz0; iz <= iz1; iz++) {
+    const wz = -half + iz * cell
     for (let ix = ix0; ix <= ix1; ix++) {
-      toLocal(c, -half + ix * cell, -half + iz * cell, local)
+      const wx = -half + ix * cell
+      toLocal(c, wx, wz, local)
       const d = planDistance(c, local.s, local.t)
       if (d >= CAVERN_REACH) continue
       const i = iz * n + ix
       const before = data.heights[i]
       // The floor inside, the pit's side out to PIT_EDGE, then a shallow ring that fades out.
       // No ring where the hill is no higher than the floor: nothing is roofed over there.
-      const floor = floorAt(c, local.s)
+      const floor = floorAt(c, local.s) - magmaBasinDrop(c, wx, wz)
       const ring = isOutlet ? before
         : before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
       const target = floor + (ring - floor) * smoothstep(floorMargin, pitEdge, d)
@@ -646,6 +649,11 @@ export const cavernPass: TerrainPass = {
     for (const t of tunnels) {
       carveCavern(data, t)
       placed.push(t)
+    }
+    const volcanoChambers = findVolcanoChambers(data, placed)
+    for (const vc of volcanoChambers) {
+      carveCavern(data, vc)
+      placed.push(vc)
     }
     data.caverns = placed
   },

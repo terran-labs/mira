@@ -30,7 +30,7 @@ export type CavernArchetype = 'cavern' | 'tight-tunnel' | 'grand-cathedral'
 export type OpeningProfile = 'arch' | 'cleft' | 'karst-ledge' | 'terrace' | 'catenary' | 'burrow'
 
 /** Semantic role of a carved cavern placement (#705). */
-export type CavernKind = 'cavern' | 'through-tunnel' | 'spring-outlet'
+export type CavernKind = 'cavern' | 'through-tunnel' | 'spring-outlet' | 'volcano-chamber' | 'lava-tube'
 
 export const OPENING_PROFILES: readonly OpeningProfile[] = ['arch', 'cleft', 'karst-ledge', 'terrace', 'catenary', 'burrow']
 
@@ -55,6 +55,9 @@ export function deriveOpeningParams(seed: number, kind: CavernKind, look: number
     pool = look === 0 || look === 5 || look === 9
       ? ['cleft', 'catenary', 'terrace', 'karst-ledge']
       : ['cleft', 'karst-ledge', 'terrace', 'catenary']
+  } else if (kind === 'volcano-chamber' || kind === 'lava-tube') {
+    // Deep volcano chambers and lava tubes use dramatic tall catenary basalt vaults and angular volcanic clefts (#705 Phase 3).
+    pool = ['catenary', 'cleft']
   } else if (kind === 'through-tunnel') {
     pool = look === 0 || look === 5 || look === 9
       ? ['catenary', 'cleft', 'terrace', 'karst-ledge']
@@ -73,8 +76,13 @@ export function deriveOpeningParams(seed: number, kind: CavernKind, look: number
   const asymMag = 0.16 + (((s >>> 3) & 31) / 31) * 0.24
   const strataSign = ((s >>> 8) & 1) ? 1 : -1
   const strataAngle = strataSign * (0.08 + (((s >>> 9) & 31) / 31) * 0.24)
-  const lipStep = 0.8 + (((s >>> 14) & 31) / 31) * 1.4
-  const fractureRibs = 0.3 + (((s >>> 19) & 31) / 31) * 0.65
+  const isVolcano = kind === 'volcano-chamber' || kind === 'lava-tube'
+  const lipStep = isVolcano
+    ? 1.1 + (((s >>> 14) & 31) / 31) * 1.3
+    : 0.8 + (((s >>> 14) & 31) / 31) * 1.4
+  const fractureRibs = isVolcano
+    ? 0.68 + (((s >>> 19) & 31) / 31) * 0.32
+    : 0.3 + (((s >>> 19) & 31) / 31) * 0.65
   return {
     profile,
     asymmetry: sign * asymMag,
@@ -145,11 +153,57 @@ export interface CavernPlacement {
   hasCrystals?: boolean
   /** Deterministic mineral palette index (0..3) for interior crystal clusters. */
   crystalTheme?: number
+  /** Optional recessed shallow magma pool inside the rear chamber on active volcanic worlds (#705 Phase 3). */
+  magmaPool?: { x: number; z: number; radius: number; surface: number }
+  /** Interior volcanic ember-basalt crack and magma bounce glow strength (0 for cold caverns, #705 Phase 3). */
+  volcanicGlow?: number
 }
 
 /** True when this cavern is a cliff-carved spring outlet (either the #572 pilot or planet-wide #705). */
 export function isSpringOutlet(c: CavernPlacement): boolean {
   return Boolean(c.outletPilot || c.kind === 'spring-outlet')
+}
+
+/** True when this cavern is a deep volcano flank interior chamber or catenary lava tube (#705 Phase 3). */
+export function isVolcanoChamber(c: CavernPlacement): boolean {
+  return c.kind === 'volcano-chamber' || c.kind === 'lava-tube'
+}
+
+/**
+ * Shallow recessed basalt basin drop (metres, >= 0) beneath `floorAt(c, s)` for an interior
+ * volcanic magma pool (#705 Phase 3). Gentle sloped dish (<= 1.05 m deep, <= 16 deg rim slope)
+ * so every vehicle drives straight back out onto the wide basalt shelf under its own power.
+ */
+export function magmaBasinDrop(c: CavernPlacement, x: number, z: number): number {
+  const mp = c.magmaPool
+  if (!mp) return 0
+  const dx = x - mp.x, dz = z - mp.z
+  const outer = mp.radius + 2.6
+  const d2 = dx * dx + dz * dz
+  if (d2 >= outer * outer) return 0
+  const r = Math.sqrt(d2)
+  return 1.05 * smoothstep(outer, mp.radius * 0.42, r)
+}
+
+/**
+ * Rest liquid surface of any interior volcano chamber magma pool covering `(x, z)`, or `fallback`
+ * when outside (#705 Phase 3). Mirrors `springCavePoolSurfaceAt` so interior magma pools never
+ * collide with outdoor `data.lava.pools` river/fall checks.
+ */
+export function cavernMagmaPoolSurfaceAt(
+  caverns: readonly CavernPlacement[],
+  x: number,
+  z: number,
+  fallback: number,
+): number {
+  let y = fallback
+  for (let i = 0; i < caverns.length; i++) {
+    const mp = caverns[i].magmaPool
+    if (!mp || mp.surface <= y) continue
+    const dx = x - mp.x, dz = z - mp.z
+    if (dx * dx + dz * dz < mp.radius * mp.radius) y = mp.surface
+  }
+  return y
 }
 
 /** Outside this plan distance from the cavity the ground is untouched. */
@@ -239,7 +293,8 @@ export function floorAt(c: CavernPlacement, s: number): number {
     const grade = (c.exitY - c.y) / Math.max(1, c.length)
     return c.y + grade * along
   }
-  return c.y + (isSpringOutlet(c) ? 0.025 : -0.02) * along
+  const slope = isSpringOutlet(c) ? 0.025 : isVolcanoChamber(c) ? -0.015 : -0.02
+  return c.y + slope * along
 }
 
 /** Tunnel half-width at `s`: flared a quarter wider at each open mouth. */
@@ -393,6 +448,13 @@ function geologicalWallRelief(
   const ribWave = ribStrength > 0 && portalProx > 0
     ? ribStrength * portalProx * 0.42 * Math.sin(t * 0.72 + s * 0.22 + (c.seed & 31) * 0.2)
     : 0
+  if (isVolcanoChamber(c)) {
+    // Fluted ribbed lava-tube walls and cooled basalt flow ledges running throughout the vault (#705 Phase 3).
+    const flute = 0.42 * Math.sin(s * 0.36 + t * 0.22 + (c.seed & 31) * 0.2)
+    const columnJoint = 0.22 * Math.sin(t * 0.92 + (c.seed & 15) * 0.35)
+    const lavaBench = 0.26 * Math.sin(y * 1.15 + s * 0.06 + (c.seed & 7) * 0.4)
+    return strataAmp * strataWave + ribWave + flute + columnJoint + lavaBench
+  }
   return strataAmp * strataWave + ribWave
 }
 

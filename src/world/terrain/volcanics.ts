@@ -1123,6 +1123,13 @@ export class Volcanics implements System {
         queueLavaStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2, -Infinity)
       }
     }
+    for (const c of data.caverns ?? []) {
+      const mp = c.magmaPool
+      if (mp && aboveHotSea(mp.surface)) {
+        // Extend disc 1.6 m past nominal radius so molten edge tucks seamlessly under the rising basalt dish lip (#705 Phase 3).
+        queueLavaStill(mp.x, mp.surface, mp.z, mp.radius + 1.6, false, true, -Infinity)
+      }
+    }
     for (const { source: p } of lava.rivers) {
       if (!p || !aboveHotSea(p.surface)) continue
       if (hotCaves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
