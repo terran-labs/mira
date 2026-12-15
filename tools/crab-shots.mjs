@@ -72,8 +72,15 @@ const install = () => {
     const toSea = Math.atan2(c.z - pad.z, c.x - pad.x)
     const eye = new V(c.x - Math.cos(toSea + 0.6) * dist, c.y + height, c.z - Math.sin(toSea + 0.6) * dist)
     eye.y = Math.max(eye.y, s.terrain.heightAt(eye.x, eye.z) + 1.2)
-    window.__crab = { index: best, eye, at: new V(c.x, c.y + 0.25, c.z) }
+    window.__crab = { index: best, eye, at: new V(c.x, c.y + 0.25, c.z), offset: new V(eye.x - c.x, eye.y - c.y, eye.z - c.z) }
     s.camera.setCinematicPose(eye, window.__crab.at, 50)
+    // Follow the crab as it walks: the camera keeps its offset and looks at where the crab is now.
+    window.__afterFrame = () => {
+      const k = window.crabSystem().crabs[window.__crab.index]
+      window.__crab.at.set(k.x, k.y + 0.25, k.z)
+      window.__crab.eye.set(k.x + window.__crab.offset.x, Math.max(k.y + window.__crab.offset.y, s.terrain.heightAt(k.x + window.__crab.offset.x, k.z + window.__crab.offset.z) + 1.2), k.z + window.__crab.offset.z)
+      s.camera.setCinematicPose(window.__crab.eye, window.__crab.at, 50)
+    }
     return { index: best, count: crabs.length, x: c.x, y: c.y, z: c.z, scale: c.scale, distFromPad: bestD }
   }
   /**
@@ -95,6 +102,13 @@ const install = () => {
     }
     window.__phantom = () => { const t = (window.__frames - t0) / 60; return { x: from.x + v.x * t, z: from.z + v.z * t } }
     return { from: [from.x, y, from.z], speed: 12 }
+  }
+  /** Where things are, for when the crab is not where the camera looks. */
+  window.crabDebug = () => {
+    const sys = window.crabSystem(), m = sys.mesh, c = sys.crabs[window.__crab.index], cam = game.camera.position
+    const e = m.instanceMatrix.array, list = []
+    for (let i = 0; i < Math.min(m.count, 6); i++) list.push([e[i * 16 + 12], e[i * 16 + 13], e[i * 16 + 14]].map(v => +v.toFixed(2)))
+    return { count: m.count, visible: m.visible, inScene: !!m.parent, camera: [cam.x, cam.y, cam.z].map(v => +v.toFixed(2)), crab: [c.x, c.y, c.z].map(v => +v.toFixed(2)), ground: +s.terrain.heightAt(c.x, c.z).toFixed(2), instances: list, eye: window.__crab.eye.toArray().map(v => +v.toFixed(2)) }
   }
   window.crabNow = () => {
     const c = window.crabSystem().crabs[window.__crab.index], p = window.__phantom ? window.__phantom() : { x: NaN, z: NaN }
@@ -138,6 +152,7 @@ try {
     await ticks(page, 30); await veil(page)
     const crab = await page.evaluate(([d, h]) => window.pickCrab(d, h), [take.dist ?? 5, take.height ?? 1.6])
     await ticks(page, 120)
+    console.log(JSON.stringify({ debug: await page.evaluate(() => window.crabDebug()) }))
     const charge = take.act === 'burrow' ? await page.evaluate(() => window.charge()) : null
     const dir = `${out}/${name}`
     await mkdir(dir, { recursive: true })
