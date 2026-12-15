@@ -40,7 +40,7 @@ export const LAND_PART_PLANTS = 32
 const hullA = Array.from({ length: LAND_HULLS }, () => new THREE.Vector4(0, 0, 0, -1))
 /** (heading x, heading z, half length, half width). */
 const hullB = Array.from({ length: LAND_HULLS }, () => new THREE.Vector4(0, 1, 0, 0))
-/** (root x, root z world metres, key, 0); key -1 when free. */
+/** (root x, root z world metres, key, root y); key -1 when free. */
 const plants = Array.from({ length: LAND_PART_PLANTS }, () => new THREE.Vector4(0, 0, -1, 0))
 const hullAU = (uniformArray(hullA, 'vec4') as N).setGroup(renderGroup)
 const hullBU = (uniformArray(hullB, 'vec4') as N).setGroup(renderGroup)
@@ -49,7 +49,7 @@ const gapU = uniform(0.6).setGroup(renderGroup).onRenderUpdate(() => Math.max(0,
 let hullCount = 0
 
 /** One mesh's plants: their roots (world metres, unwrapped) and their keys. */
-export interface PartingPlant { x: number; z: number; key: number; reach: number }
+export interface PartingPlant { x: number; y: number; z: number; key: number; reach: number }
 const sources = new Set<() => readonly PartingPlant[]>()
 let nextPatch = 0
 /** A number for one mesh's instances. Up to 4096 instances a mesh. */
@@ -93,7 +93,7 @@ export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: numb
         const z = size > 0 ? nearestImage(plant.z, a.z, size) : plant.z
         const near = plant.reach + Math.max(b.z, b.w) + 1
         if ((x - a.x) ** 2 + (z - a.z) ** 2 > near * near) continue
-        plants[n++].set(x, z, plant.key, 0)
+        plants[n++].set(x, z, plant.key, plant.y)
         break
       }
     }
@@ -115,16 +115,16 @@ export const landHullCount = (): number => hullCount
  * The parted position of a leaf vertex of a material whose meshes carry `userData.partPatch`. Pair
  * with `stationaryPositionHistory` as chainSlots.ts's `stationaryHistory`.
  */
-export function landPartingPosition(): N {
+export function landPartingPosition(mode: 'part' | 'press' = 'part'): N {
   const patch = (uniform(-1) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.partPatch as number | undefined) ?? -1)
   return Fn((_: unknown[], builder: N) => {
     const p = positionLocal.toVar()
     If(patch.greaterThanEqual(0).and(gapU.greaterThan(0)), () => {
       const key = patch.mul(4096).add(float(instanceIndex)).toVar()
-      const root = vec2(0).toVar(), found = float(0).toVar()
+      const root = vec2(0).toVar(), rootY = float(0).toVar(), found = float(0).toVar()
       Loop(LAND_PART_PLANTS, ({ i }: { i: N }) => {
         const s = plantsU.element(i)
-        If(s.z.equal(key), () => { root.assign(s.xy); found.assign(1) })
+        If(s.z.equal(key), () => { root.assign(s.xy); rootY.assign(s.w); found.assign(1) })
       })
       If(found.greaterThan(0.5), () => {
         const wp = p.add(modelPosition).toVar()
@@ -157,11 +157,30 @@ export function landPartingPosition(): N {
             // Nothing past the far face moves: dragging it back across the hull would put it inside.
             const nearA = abs(dir.x).greaterThan(1e-4).select(along.mul(sa).greaterThanEqual(halfL.negate()).select(1, 0), 1)
             const nearS = abs(dir.y).greaterThan(1e-4).select(across.mul(ss).greaterThanEqual(halfW.negate()).select(1, 0), 1)
-            const w = band.mul(inA).mul(inS).mul(nearA).mul(nearS).toVar()
+            // The plant's own core (its trunk and the bases of its leaves) never moves: a hull resting
+            // against a rosette's trunk would otherwise shove the trunk.
+            const core = smoothstep(0.5, 1.0, wp.xz.sub(root).length())
+            const w = band.mul(inA).mul(inS).mul(nearA).mul(nearS).mul(core).toVar()
+            if (mode === 'press') {
+              // Soft fronds (a fern) are laid down under the hull, as grass is: pressed below its
+              // floor where it covers them, easing out past its sides. Nothing moves sideways, so a
+              // frond crossing the whole hull lies under it whole.
+              // A frond under a hull is under it all the way up: no roof to the press, or a tip just
+              // over the roof would be pressed halfway, into the bodywork.
+              const cover = smoothstep(a.y.sub(a.w).sub(1.2), a.y.sub(a.w).sub(0.8), wp.y).mul(inA).mul(inS)
+              const floor = a.y.sub(a.w).sub(0.05)
+              p.assign(vec3(p.x, p.y.sub(max(wp.y.sub(floor), 0).mul(cover)), p.z))
+              wp.assign(p.add(modelPosition))
+              return
+            }
             const pa = dir.x.mul(t).mul(w), ps = dir.y.mul(t).mul(w)
             const shift = f.mul(pa).add(side.mul(ps)).toVar()
-            // Sideways only: a leaf above the roof or below the floor is never moved into the hull.
-            p.assign(p.add(vec3(shift.x, 0, shift.y)))
+            // A leaf pushed in toward its root folds up rather than being crushed into a wall: it rises
+            // so it keeps its distance from the root, as a leaf bent up against a bumper does.
+            const before = wp.xz.sub(root).toVar(), after = before.add(shift).toVar()
+            const reach = before.dot(before).add(wp.y.sub(rootY).mul(wp.y.sub(rootY)))
+            const lift = max(reach.sub(after.dot(after)), 0).sqrt().sub(max(wp.y.sub(rootY), 0)).max(0)
+            p.assign(p.add(vec3(shift.x, lift.mul(w.min(1)), shift.y)))
             wp.assign(p.add(modelPosition))
           })
         })
@@ -179,7 +198,7 @@ export interface PartHull { x: number; y: number; z: number; halfHeight: number;
  * Where `landPartingPosition` draws a leaf vertex at world (x, y, z) of a plant rooted at (rx, rz),
  * beside one hull, with `gap` metres kept: the same arithmetic, on the CPU, for tests. Written to `out`.
  */
-export function partVertex(h: PartHull, rx: number, rz: number, x: number, y: number, z: number, gap: number, out = { x: 0, y: 0, z: 0 }): { x: number; y: number; z: number } {
+export function partVertex(h: PartHull, rx: number, rz: number, x: number, y: number, z: number, gap: number, out = { x: 0, y: 0, z: 0 }, ry = 0, mode: 'part' | 'press' = 'part'): { x: number; y: number; z: number } {
   out.x = x; out.y = y; out.z = z
   if (!(gap > 0) || !(h.halfHeight > 0)) return out
   const smooth = (e0: number, e1: number, v: number) => { const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
@@ -200,9 +219,19 @@ export function partVertex(h: PartHull, rx: number, rz: number, x: number, y: nu
   const inA = 1 - smooth(halfL, halfL + 0.3, Math.abs(along)), inS = 1 - smooth(halfW, halfW + 0.3, Math.abs(across))
   const nearA = Math.abs(dirA) > 1e-4 ? (along * sa >= -halfL ? 1 : 0) : 1
   const nearS = Math.abs(dirS) > 1e-4 ? (across * ss >= -halfW ? 1 : 0) : 1
-  const w = band * inA * inS * nearA * nearS
+  if (mode === 'press') {
+    out.y = y - Math.max(y - (h.y - h.halfHeight - 0.05), 0) * smooth(h.y - h.halfHeight - 1.2, h.y - h.halfHeight - 0.8, y) * inA * inS
+    return out
+  }
+  const core = smooth(0.5, 1.0, Math.hypot(x - rx, z - rz))
+  const w = band * inA * inS * nearA * nearS * core
   const pa = dirA * t * w, ps = dirS * t * w
   const shiftX = fx * pa + sx * ps, shiftZ = fz * pa + sz * ps
   out.x = x + shiftX; out.z = z + shiftZ
+  if (shiftX || shiftZ) {
+    const bx = x - rx, bz = z - rz, ax = bx + shiftX, az = bz + shiftZ, up = Math.max(y - ry, 0)
+    const reach = bx * bx + bz * bz + (y - ry) * (y - ry)
+    out.y = y + Math.max(Math.sqrt(Math.max(reach - ax * ax - az * az, 0)) - up, 0) * Math.min(1, w)
+  }
   return out
 }

@@ -730,7 +730,7 @@ export class SucculentGroves implements System {
         for (const mesh of [m0, m1]) {
           const patch = landPartPatch()
           mesh.userData.partPatch = patch
-          bucket.rosettes.forEach((r, i) => this.partList.push({ x: r.x, z: r.z, key: landPartKey(patch, i), reach: r.canopyRadius }))
+          bucket.rosettes.forEach((r, i) => this.partList.push({ x: r.x, y: r.y, z: r.z, key: landPartKey(patch, i), reach: r.canopyRadius }))
         }
         m1.visible = false
         root.add(m0, m1)

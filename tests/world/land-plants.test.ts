@@ -23,7 +23,7 @@ const OMEGA: Omit<PartHull, 'x' | 'z'> = { y: 1.25, halfHeight: 0.95, fx: 0, fz:
 const GAP = 0.6
 
 /** Every vertex of `geometry` placed at `root` (yaw, uniform scale), parted round a hull at (hx, hz). */
-function parted(geometry: THREE.BufferGeometry, root: { x: number; y: number; z: number }, yaw: number, scale: number, hx: number, hz: number) {
+function parted(geometry: THREE.BufferGeometry, root: { x: number; y: number; z: number }, yaw: number, scale: number, hx: number, hz: number, mode: 'part' | 'press' = 'part') {
   const pos = geometryPoints(geometry).position
   const hull: PartHull = { ...OMEGA, x: hx, z: hz }
   const cos = Math.cos(yaw), sin = Math.sin(yaw), out = { x: 0, y: 0, z: 0 }
@@ -31,13 +31,14 @@ function parted(geometry: THREE.BufferGeometry, root: { x: number; y: number; z:
   for (let i = 0; i < pos.length; i += 3) {
     const lx = pos[i] * scale, ly = pos[i + 1] * scale, lz = pos[i + 2] * scale
     const x = root.x + lx * cos + lz * sin, y = root.y + ly, z = root.z - lx * sin + lz * cos
-    partVertex(hull, root.x, root.z, x, y, z, GAP, out)
+    partVertex(hull, root.x, root.z, x, y, z, GAP, out, root.y, mode)
     expect(Number.isFinite(out.x + out.y + out.z)).toBe(true)
     if (Math.hypot(out.x - x, out.z - z) > 1e-3) moved++
     // Inside the hull's footprint and height band is a leaf in the bodywork.
     const along = (out.x - hull.x) * hull.fx + (out.z - hull.z) * hull.fz
     const across = (out.x - hull.x) * hull.fz - (out.z - hull.z) * hull.fx
-    if (out.y > hull.y - hull.halfHeight - 0.8 && out.y < hull.y + hull.halfHeight) {
+    // Parted leaves must clear the wheels too; laid-down fronds lie under the floor, among the wheels, as grass does.
+    if (out.y > hull.y - hull.halfHeight - (mode === 'press' ? 0 : 0.8) && out.y < hull.y + hull.halfHeight) {
       const inside = Math.min(hull.halfLength - Math.abs(along), hull.halfWidth - Math.abs(across))
       worst = Math.max(worst, inside)
     }
@@ -48,16 +49,18 @@ function parted(geometry: THREE.BufferGeometry, root: { x: number; y: number; z:
 describe('fern fronds and rosette leaves part round a hull', () => {
   const fern = buildFernGeometry(true)
   const rosette = buildSucculentGeometries('rosettes').lod0
-  const cases: [string, THREE.BufferGeometry, number][] = [['a giant fern', fern, 2], ['a Mire rosette', rosette, 0.8]]
-  for (const [name, geometry, scale] of cases) {
-    it(`leaves no part of ${name} inside a hull beside it, ahead of it or over its root`, () => {
-      const root = { x: 0, y: 0, z: 0 }
-      // The hull beside the plant (its flank 0.6 m from the root), ahead of it, and astride its root.
-      for (const [hx, hz] of [[OMEGA.halfWidth + 0.6, 0], [0, -(OMEGA.halfLength + 0.6)], [0.4, 0], [1.6, -1.2]]) {
-        for (const yaw of [0, 1.3, 2.9]) {
-          const r = parted(geometry, root, yaw, scale, hx, hz)
-          expect(r.worst, `${name}, hull at ${hx}, ${hz}, yaw ${yaw}`).toBeLessThanOrEqual(1e-3)
-        }
+  // A rosette's trunk (0.95 m a unit of scale) stops a hull short of its root, so a hull stands at
+  // least that far off; a fern is soft and a hull may stand right over it, so its fronds are laid
+  // down under the hull, as grass is, rather than parted.
+  const cases: [string, THREE.BufferGeometry, number, 'part' | 'press', [number, number][]][] = [
+    ['a giant fern', fern, 2, 'press', [[OMEGA.halfWidth + 0.6, 0], [0, -(OMEGA.halfLength + 0.6)], [0.4, 0], [1.6, -1.2]]],
+    ['a Mire rosette', rosette, 0.8, 'part', [[OMEGA.halfWidth + 0.8, 0], [0, -(OMEGA.halfLength + 0.8)], [OMEGA.halfWidth + 0.6, -(OMEGA.halfLength + 0.6)]]],
+  ]
+  for (const [name, geometry, scale, mode, hulls] of cases) {
+    it(`leaves no part of ${name} inside a hull ${mode === 'press' ? 'beside it, ahead of it or over it' : 'beside it or ahead of it'}`, () => {
+      for (const [hx, hz] of hulls) for (const yaw of [0, 1.3, 2.9]) {
+        const r = parted(geometry, { x: 0, y: 0, z: 0 }, yaw, scale, hx, hz, mode)
+        expect(r.worst, `${name}, hull at ${hx}, ${hz}, yaw ${yaw}`).toBeLessThanOrEqual(1e-3)
       }
     })
   }

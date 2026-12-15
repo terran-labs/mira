@@ -185,8 +185,8 @@ export class ArchipelagoFerns implements System {
       this.material.name = 'archipelago-ferns'
       if (mobile) this.material.userData.leanFog = 'fx'
       useAdaptiveRoughEnvironment(this.material, 0.78)
-      // Fronds part round a hull instead of standing in its bodywork (issue 710).
-      this.material.positionNode = landPartingPosition()
+      // Fronds are laid down under a hull, as grass is, instead of standing in its bodywork (issue 710).
+      this.material.positionNode = landPartingPosition('press')
       Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(this.material)
     } else if (mobile) {
@@ -215,7 +215,7 @@ export class ArchipelagoFerns implements System {
       ]
       const patches = meshes.map(mesh => { const patch = landPartPatch(); mesh.userData.partPatch = patch; return patch })
       for (const [i, p] of sites.entries()) {
-        for (const patch of patches) this.partList.push({ x: p.x, z: p.z, key: landPartKey(patch, i), reach: reach * p.scale })
+        for (const patch of patches) this.partList.push({ x: p.x, y: p.y - 0.08, z: p.z, key: landPartKey(patch, i), reach: reach * p.scale })
         if (this.springs && this.chain) {
           const chain = plantChain(this.chain, p.scale, p.scale, p.yaw)
           this.springs.register({ x: p.x, y: p.y - 0.08, z: p.z, yaw: p.yaw, radius: reach * p.scale, chain, wake: reach * p.scale + 16,
