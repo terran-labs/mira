@@ -1,12 +1,10 @@
 /**
- * Every wheeled vehicle drives in through every kind of cave mouth, at Moon, Mars and Earth
- * gravity, and keeps moving (#705 phase 4).
+ * Every wheeled vehicle drives in through every kind of cave mouth, at both ends of a through-cave,
+ * at Moon, Mars and Earth gravity, and keeps moving (#705, #720).
  *
- * The bug this catches: a mouth a vehicle cannot drive through. The clear-lane test proves nothing
- * stands in the lane; this one drives through it, with the real vehicles' wheels and suspension on
- * the real terrain collider and the cave's own collider, under the three gravities players meet.
- * (A first browser drive seemed to stall low-gravity vehicles at mouths; that was the capture
- * harness dropping its held throttle, found and fixed, and this test is the standing proof.)
+ * The bug this catches: a mouth a vehicle cannot drive into, such as one perched metres above a
+ * steep approach (#720: 40 of 146 mouths on 14 worlds once blocked some vehicle). The real
+ * vehicles' wheels and suspension run on the real terrain collider and the cave's own collider.
  *
  * Each run starts on the cave's carved apron facing in, drives at a careful 6 m/s and steers for
  * the lane's centre line, and must reach a point past the portal before its time runs out.
@@ -25,6 +23,7 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { type CavernPlacement, centreline, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { harness } from './harness'
 
@@ -43,7 +42,7 @@ const DRIVE_PACE = 6
 /** Simulated seconds a run gets. */
 const SECONDS = 22
 
-interface Mouth { label: string; data: TerrainData; ground: HeightSampler; cave: CavernPlacement; exit?: boolean }
+interface Mouth { label: string; data: TerrainData; ground: HeightSampler; cave: CavernPlacement; exit: boolean }
 
 function world(planet: string, seed: number): { data: TerrainData; ground: HeightSampler } {
   applyPlanet(planet, seed, { nameSeed: 1 })
@@ -54,33 +53,29 @@ function world(planet: string, seed: number): { data: TerrainData; ground: Heigh
   return { data, ground: new HeightSampler(data) }
 }
 
-/**
- * Mouth kinds this test holds. Hillside caverns and through-tunnels (#288, #662) are not yet: on
- * Alpine 7 their mouths sit metres above a steep approach (6 m above the ground 6 m out), and no
- * vehicle climbs to them straight on at any gravity. That is its own issue, linked from #705.
- */
-const HELD_KINDS = new Set(['burrow', 'volcano-chamber', 'lava-tube', 'spring-outlet'])
+function kindOf(c: CavernPlacement): string {
+  return isSubmergedCavern(c) ? 'submarine cave' : isCoastalGrotto(c) ? 'coastal grotto' : c.kind ?? 'cavern'
+}
 
-/** One cave of each held mouth kind on Alpine 7, and the Moon's through lava tube. */
+/** Every mouth kind, from worlds that between them hold all of them: one cave of each kind per world, both ends. */
 function mouths(): Mouth[] {
   const out: Mouth[] = []
-  const alpine = world('alpine', 7)
-  const seen = new Set<string>()
-  for (const c of alpine.data.caverns ?? []) {
-    const kind = `${c.kind}${c.through ? ' (through)' : ''}`
-    if (!HELD_KINDS.has(c.kind ?? '') || seen.has(kind)) continue
-    seen.add(kind)
-    out.push({ label: `Alpine 7 ${kind}`, ...alpine, cave: c })
+  for (const [planet, seed] of [['alpine', 7], ['archipelago', 7], ['volcanic', 3]] as const) {
+    const wd = world(planet, seed)
+    const seen = new Set<string>()
+    for (const c of wd.data.caverns ?? []) {
+      const kind = kindOf(c)
+      if (seen.has(kind)) continue
+      seen.add(kind)
+      for (const exit of c.through ? [false, true] : [false]) out.push({ label: `${planet} ${seed} ${kind}${exit ? ' (exit)' : ''}`, ...wd, cave: c, exit })
+    }
   }
-  const moon = world('moon', 1)
-  const tube = (moon.data.caverns ?? []).find(c => c.kind === 'burrow' && c.through)
-  if (tube) out.push({ label: 'Moon 1 burrow (through)', ...moon, cave: tube })
   return out
 }
 
 /** Drives one vehicle in from the apron; returns how far past the portal it got (m, may be negative). */
 function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number): number {
-  const exit = m.exit === true
+  const exit = m.exit
   const h = harness(gravity, false)
   const c = m.cave
   createTerrainCollider(h.world, m.data, c.centreX, c.centreZ)
@@ -135,17 +130,20 @@ function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number): 
   return best
 }
 
-describe('every wheeled vehicle drives in through every kind of cave mouth (#705)', () => {
+describe('every wheeled vehicle drives in through every kind of cave mouth (#705, #720)', () => {
   const all = mouths()
   it('the worlds hold the mouth kinds', () => {
-    for (const k of HELD_KINDS) {
-      expect(all.some(m => m.cave.kind === k), k).toBe(true)
+    for (const k of ['cavern', 'through-tunnel', 'volcano-chamber', 'lava-tube', 'spring-outlet', 'submarine cave', 'coastal grotto', 'burrow']) {
+      expect(all.some(m => kindOf(m.cave) === k), k).toBe(true)
     }
   })
   for (const g of GRAVITIES) {
     it(`at ${g} m/s²`, () => {
       const faults: string[] = []
       for (const m of all) {
+        // Sea caves and grottos exist only on ocean worlds, at Earth gravity, and full of water;
+        // driven dry they are held at the gravity they are found in.
+        if (g !== 9.81 && (isSubmergedCavern(m.cave) || isCoastalGrotto(m.cave))) continue
         for (const [kind, config, name] of VEHICLES) {
           const got = driveIn(m, kind, config, g)
           if (got < PAST_PORTAL) faults.push(`${name} into ${m.label}: stopped ${got.toFixed(1)} m past the portal`)
@@ -157,21 +155,21 @@ describe('every wheeled vehicle drives in through every kind of cave mouth (#705
 })
 
 /** The worlds the cave tests sweep, the Moon and Mars among them. */
-const BURROW_WORLDS: readonly [string, number][] = [
+const ALL_WORLDS: readonly [string, number][] = [
   ['archipelago', 7], ['archipelago', 8526], ['alpine', 7], ['alpine', 373048],
   ['volcanic', 1], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
   ['ice', 7], ['desert', 7], ['swamp', 7], ['moon', 1], ['ares', 1], ['badlands', 3],
 ]
 
-describe('every wheeled vehicle drives into every hillside burrow at its world\'s own gravity (#705)', () => {
-  for (const [planet, seed] of BURROW_WORLDS) {
+describe('every wheeled vehicle drives into every cave mouth on every swept world, at its own gravity (#705, #720)', () => {
+  for (const [planet, seed] of ALL_WORLDS) {
     it(`${planet} ${seed}`, () => {
       const wd = world(planet, seed)
       const gravity = Number(params.get('world.gravity')?.value ?? 9.81)
       const faults: string[] = []
-      for (const c of (wd.data.caverns ?? []).filter(c => c.kind === 'burrow')) {
+      for (const c of wd.data.caverns ?? []) {
         for (const exit of c.through ? [false, true] : [false]) {
-          const m: Mouth = { label: `${planet} ${seed} burrow (${c.x.toFixed(0)}, ${c.z.toFixed(0)})${exit ? ' exit' : ''}`, ...wd, cave: c, exit }
+          const m: Mouth = { label: `${planet} ${seed} ${kindOf(c)} (${c.x.toFixed(0)}, ${c.z.toFixed(0)})${exit ? ' exit' : ''}`, ...wd, cave: c, exit }
           for (const [kind, config, name] of VEHICLES) {
             const got = driveIn(m, kind, config, gravity)
             if (got < PAST_PORTAL) faults.push(`${name} into ${m.label}: stopped ${got.toFixed(1)} m past the portal`)
@@ -179,7 +177,7 @@ describe('every wheeled vehicle drives into every hillside burrow at its world\'
         }
       }
       expect(faults, faults.join('\n')).toEqual([])
-    }, 300_000)
+    }, 600_000)
   }
 })
 
