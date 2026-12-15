@@ -166,6 +166,12 @@ export interface WakeShape {
    */
   under?: number
   height?: number
+  /** 0..1 pressurized air/cushion vent disturbing the surface during a dive transition (#701). */
+  transitionVent?: number
+  /** 0..1 heavy hull plunge displacement surge while slicing beneath the surface (#701). */
+  transitionPlunge?: number
+  /** Monotonic counter incremented per dive transition for staged plunge bursts (#701). */
+  transitionSeq?: number
 }
 const HULL_SHAPE: WakeShape = { ball: 0 }
 /**
@@ -235,7 +241,7 @@ export function splashShape(impact: number): SplashShape {
  * on the water than the tier has slots): kept by id, so it neither splashes again on getting a
  * slot back nor misses coming out.
  */
-type Crossing = Pick<VehicleState, 'seen' | 'submerged' | 'x' | 'z' | 'depth' | 'deepest' | 'under' | 'leadUnder' | 'leadDeepest' | 'leadFired' | 'exitCounted' | 'exitAt' | 'clearAt' | 'enterAt'>
+type Crossing = Pick<VehicleState, 'seen' | 'submerged' | 'x' | 'z' | 'depth' | 'deepest' | 'under' | 'leadUnder' | 'leadDeepest' | 'leadFired' | 'exitCounted' | 'exitAt' | 'clearAt' | 'enterAt' | 'transSeq' | 'transStage'>
 interface VehicleState {
   slot: number; seen: number; submerged: number
   x: number; z: number; dirX: number; dirZ: number
@@ -253,6 +259,11 @@ interface VehicleState {
   shedCarry: number
   shedHull: boolean
   shedReach: number
+  /** Active dive-transition splash state (sequence id, plunge burst stage 0..2, spray carry, ring timer). */
+  transSeq: number
+  transStage: number
+  transSpray: number
+  transRing: number
   /** It has been wholly under since it last came out: an exit may fire. */
   under: boolean
   /** Leading edge (top/dome) went under waterY and can trigger a leading-edge breach burst (#539). */
@@ -301,11 +312,12 @@ export class SpraySim {
   depthGain = .08
   zorbBreach = 1
   zorbBreachDepth = 8
-  /** Entry splashes, whole exit cycles, and leading/trailing breach bursts (#539). */
+  /** Entry splashes, whole exit cycles, leading/trailing breach bursts (#539), and dive-transition plunge bursts (#701). */
   entries = 0
   exits = 0
   leadingBreaches = 0
   trailingBreaches = 0
+  transitionBursts = 0
   /** Of the entries, those flagged as a skip touching down (src/vehicles/skip.ts). */
   touchdowns = 0
   /** Multiplies every soft trail's and ring's strength and width (water.wakeStrength, water.wakeWidth). */
@@ -544,13 +556,13 @@ export class SpraySim {
       for (const [k, v] of this.vehicles) if (v.seen < seen) { seen = v.seen; oldest = k }
       const evicted = this.vehicles.get(oldest!)!
       slot = evicted.slot; this.vehicles.delete(oldest!)
-      const { seen: was, submerged, x: ex, z: ez, depth, deepest, under, leadUnder, leadDeepest, leadFired, exitCounted, exitAt, clearAt, enterAt } = evicted
-      this.crossings.set(oldest!, { seen: was, submerged, x: ex, z: ez, depth, deepest, under, leadUnder, leadDeepest, leadFired, exitCounted, exitAt, clearAt, enterAt })
+      const { seen: was, submerged, x: ex, z: ez, depth, deepest, under, leadUnder, leadDeepest, leadFired, exitCounted, exitAt, clearAt, enterAt, transSeq, transStage } = evicted
+      this.crossings.set(oldest!, { seen: was, submerged, x: ex, z: ez, depth, deepest, under, leadUnder, leadDeepest, leadFired, exitCounted, exitAt, clearAt, enterAt, transSeq, transStage })
       for (let a = 0; a < ARMS; a++) { this.armCount[slot * ARMS + a] = 0; this.armHeadActive[slot * ARMS + a] = 0 }
     }
     this.slotUsed[slot] = 1
     this.armKind.fill(0, slot * ARMS, slot * ARMS + ARMS)
-    s = { slot, seen: this.time, submerged: 0, x, z, dirX: 0, dirZ: 1, bow: 0, tail: 0, mist: 0, touching: false, speed: 0, ball: 0, dry: 0, depth: 0, deepest: 0, under: false, leadUnder: false, leadDeepest: 0, leadFired: false, exitCounted: false, exitAt: -Infinity, clearAt: -Infinity, enterAt: -Infinity, shed: 0, shedSize: 0, shedCarry: 0, shedHull: false, shedReach: 0 }
+    s = { slot, seen: this.time, submerged: 0, x, z, dirX: 0, dirZ: 1, bow: 0, tail: 0, mist: 0, touching: false, speed: 0, ball: 0, dry: 0, depth: 0, deepest: 0, under: false, leadUnder: false, leadDeepest: 0, leadFired: false, exitCounted: false, exitAt: -Infinity, clearAt: -Infinity, enterAt: -Infinity, shed: 0, shedSize: 0, shedCarry: 0, shedHull: false, shedReach: 0, transSeq: 0, transStage: 0, transSpray: 0, transRing: 0 }
     const kept = this.crossings.get(id)
     if (kept) { Object.assign(s, kept, { seen: this.time }); this.crossings.delete(id) }
     this.vehicles.set(id, s)
@@ -655,6 +667,17 @@ export class SpraySim {
     // Size and weight: a tank throws a slab, a buggy a spray (computed only on entry/exit splashes).
     if (entering && landed) this.touchdowns++
     if (entering) { s.enterAt = this.time; this.splash(x, y, z, vx, Math.min(vy, 0), vz, scale * sizeScale(shape), ball, shape.beam, crossing !== undefined, shape.mass) }
+    // Generic staged surface-entry transition splashes and radial vent spray (#498, #701).
+    const transVent = !ball && Number.isFinite(shape.transitionVent) ? Math.max(0, Math.min(1, shape.transitionVent!)) : 0
+    const transPlunge = !ball && Number.isFinite(shape.transitionPlunge) ? Math.max(0, Math.min(1, shape.transitionPlunge!)) : 0
+    const transSeq = Number.isFinite(shape.transitionSeq) ? shape.transitionSeq! : 0
+    if ((transVent > 0.02 || transPlunge > 0.02) && !(depthKnown && shape.under! > 3.5)) {
+      this.transitionSurges(s, x, y, z, vx, vy, vz, speed, dt, scale, shape, transVent, transPlunge, transSeq)
+    } else if (transSeq > 0 && transSeq !== s.transSeq) {
+      s.transSeq = transSeq
+      s.transStage = 0
+      s.transRing = 0
+    }
     // Coming out (#539): trigger majestic breach splashes generically on BOTH the leading edge
     // (top/dome breaking upward through waterY) and the trailing edge (lower hull/tail clearing
     // waterY), derived strictly from vertical bounds (`under`, `height`), `ball`, `beam`, `mass`,
@@ -1119,6 +1142,118 @@ export class SpraySim {
     this.ring(x, y, z, R * (1.45 + .4 * b) * scale, Math.min(.75, .45 + .2 * b), 1.9 + 1.0 * b)
     this.ring(x, y, z, R * (2.05 + .6 * b) * scale, Math.min(.4, .22 + .15 * b), 2.5 + 1.1 * b)
     return b
+  }
+
+  /**
+   * Generic multi-stage surface transition waves, vent spray and plunge bursts (#498, #701):
+   * driven solely by a vehicle's reported air-vent and hull-plunge intensities plus beam and mass.
+   */
+  private transitionSurges(
+    s: VehicleState, x: number, y: number, z: number, vx: number, vy: number, vz: number,
+    speed: number, dt: number, scale: number, shape: WakeShape,
+    vent: number, plunge: number, seq: number,
+  ): void {
+    if (seq > 0 && seq !== s.transSeq) {
+      s.transSeq = seq
+      s.transStage = 0
+      s.transRing = 0
+    }
+    const reach = Math.max(REF_BEAM, Number.isFinite(shape.beam) && shape.beam! > 0 ? shape.beam! : REF_BEAM)
+    const sz = sizeScale(shape)
+
+    if (vent > 0.02 && dt > 0) {
+      const rawVent = (115 + speed * 7) * vent * sz
+      this.requested += rawVent * dt
+      const n = due(this.throttle * rawVent, dt, s.transSpray); s.transSpray = carried
+      for (let i = 0; i < n; i++) {
+        const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+        const r = reach * (0.85 + this.random() * 0.65)
+        const out = (2.2 + 3.0 * vent + this.random() * 2.2) * Math.sqrt(sz)
+        const up = (1.3 + 2.5 * vent + this.random() * 2.0) * Math.sqrt(sz)
+        const pick = i % 7
+        if (pick === 0) {
+          this.mistAt(x + ca * r, y + 0.25 + this.random() * 0.4, z + sa * r, vx * 0.35 + ca * out * 0.55, 0.5 + this.random() * 0.9, vz * 0.35 + sa * out * 0.55, (0.55 + this.random() * 0.45) * Math.sqrt(sz), y, scale, 0.9 + this.random() * 0.5)
+        } else if (pick === 1 || pick === 4) {
+          this.drop(x + ca * r, y + 0.08, z + sa * r, vx * 0.4 + ca * out * 0.85, up * 0.9, vz * 0.4 + sa * out * 0.85, (0.14 + this.random() * 0.14) * Math.sqrt(sz), y, 2, scale, false, 1.15, 0.65 + this.random() * 0.45)
+        } else {
+          this.drop(x + ca * r, y + 0.06, z + sa * r, vx * 0.45 + ca * out, up, vz * 0.45 + sa * out, 0.016 + this.random() * 0.026, y, 0, scale, false, 1.2)
+        }
+      }
+      s.transRing -= dt
+      if (vent > 0.14 && s.transRing <= 0) {
+        s.transRing = 0.28
+        this.ring(x, y, z, reach * (1.7 + 0.85 * vent) * scale, Math.min(0.85, 0.32 + 0.48 * vent), 1.9 + 0.9 * vent, 1)
+      }
+    }
+
+    if (plunge > 0.02) {
+      if (s.transStage < 1 && plunge >= 0.22) {
+        s.transStage = 1
+        this.transitionBursts++
+        this.plungeBurst(x, y, z, vx, vy, vz, scale * sz, reach, 1.0)
+      } else if (s.transStage < 2 && plunge >= 0.62) {
+        s.transStage = 2
+        this.transitionBursts++
+        this.plungeBurst(x, y, z, vx, vy, vz, scale * sz, reach * 1.15, 0.85)
+      }
+      if (plunge > 0.08 && dt > 0) {
+        const rawPlunge = (90 + speed * 5) * plunge * sz
+        this.requested += rawPlunge * dt
+        const n = due(this.throttle * rawPlunge, dt, s.transSpray); s.transSpray = carried
+        for (let i = 0; i < n; i++) {
+          const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+          const r = reach * (0.55 + this.random() * 0.8)
+          const out = (1.5 + 2.4 * plunge + this.random() * 1.8) * Math.sqrt(sz)
+          const up = (1.8 + 3.2 * plunge + this.random() * 2.2) * Math.sqrt(sz)
+          const isWisp = i % 3 === 0
+          this.drop(x + ca * r, y + 0.08, z + sa * r, vx * 0.35 + ca * out, up, vz * 0.35 + sa * out, isWisp ? (0.16 + this.random() * 0.16) * Math.sqrt(sz) : 0.02 + this.random() * 0.03, y, isWisp ? 2 : 0, scale, false, 1.18, isWisp ? 0.75 + this.random() * 0.5 : 0)
+        }
+      }
+    }
+  }
+
+  /** Heavy multi-layer splash burst for a plunging hull: radial crown, central column, wisps, mist, collar and twin foam rings. */
+  private plungeBurst(x: number, y: number, z: number, vx: number, vy: number, vz: number, scale: number, reach: number, intensity: number): void {
+    const k = Math.max(0.5, Math.min(2.2, scale * intensity))
+    const root = Math.sqrt(k)
+    const budget = Math.floor(this.cap.droplets * 0.35)
+    const want = Math.max(1, (56 + 22 + 38 + 14) * k)
+    const share = Math.min(1, budget / want)
+    const n = (count: number) => Math.max(1, Math.round(count * k * share))
+
+    // Tall radial crown droplets arching up and outward around the plunging hull.
+    for (let i = 0, c = n(56); i < c; i++) {
+      const a = (i / c) * Math.PI * 2 + this.random() * 0.35, ca = Math.cos(a), sa = Math.sin(a)
+      const r = reach * (0.75 + this.random() * 0.5)
+      const out = (2.1 + this.random() * 2.9) * root
+      const up = (3.4 + this.random() * 3.4) * root + Math.min(2.5, Math.abs(vy) * 0.25)
+      this.drop(x + ca * r, y + 0.08, z + sa * r, vx * 0.25 + ca * out, up, vz * 0.25 + sa * out, 0.032 + this.random() * 0.042, y, 0, Math.min(1.8, scale), true, 1.22)
+    }
+    // Central rebound column rising as water closes over the plunging hull.
+    for (let i = 0, c = n(22); i < c; i++) {
+      const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+      const r = this.random() * reach * 0.45
+      const up = (4.2 + this.random() * 3.8) * root
+      this.drop(x + ca * r, y + 0.12, z + sa * r, vx * 0.2 + ca * 0.9, up, vz * 0.2 + sa * 0.9, 0.045 + this.random() * 0.055, y, 0, Math.min(1.8, scale), true, 1.2)
+    }
+    // Aerated white-water spray sheets reading clearly from chase distance.
+    for (let i = 0, c = n(38); i < c; i++) {
+      const a = (i / c) * Math.PI * 2 + this.random() * 0.4, ca = Math.cos(a), sa = Math.sin(a)
+      const r = reach * (0.7 + this.random() * 0.55)
+      const out = (1.8 + this.random() * 2.5) * root
+      const up = (2.8 + this.random() * 2.8) * root
+      this.drop(x + ca * r, y + 0.12, z + sa * r, vx * 0.25 + ca * out, up, vz * 0.25 + sa * out, (0.24 + this.random() * 0.22) * root, y, 2, 1, true, 1.15, 0.85 + this.random() * 0.55)
+    }
+    // Hanging sea mist over the boiling dive crater.
+    for (let i = 0, c = n(14); i < c; i++) {
+      const a = this.random() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a)
+      const r = reach * (0.5 + this.random() * 0.9)
+      this.mistAt(x + ca * r, y + 0.45 + this.random() * 1.1, z + sa * r, vx * 0.2 + ca * 1.1, 0.5 + this.random() * 0.8, vz * 0.2 + sa * 1.1, (0.75 + this.random() * 0.65) * root, y, 1, 1.2 + this.random() * 0.7)
+    }
+    // Dense aerated white-water collar plus two broad spreading wave-foam rings.
+    this.ring(x, y, z, reach * 1.55 * Math.min(1.6, scale), Math.min(0.95, 0.6 + 0.28 * k), 2.0 + 0.7 * k, 3)
+    this.ring(x, y, z, reach * 2.35 * Math.min(1.6, scale), Math.min(0.85, 0.45 + 0.25 * k), 2.3 + 0.9 * k, 1)
+    this.ring(x, y, z, reach * 3.15 * Math.min(1.6, scale), Math.min(0.55, 0.25 + 0.18 * k), 2.8 + 1.0 * k, 1)
   }
 
   /** A soft foam ring spreading on the surface from (x, z); `soft` 3 a dense collar of white water instead. */

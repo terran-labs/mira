@@ -687,7 +687,7 @@ function foamMaterial(light: N, tint: N, lava = false, octaves = 2) {
  * `exited` marks an exit. Strength per frame scales with the frame's length, so the wake is the
  * same at any frame rate.
  */
-export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: T.Vector3, submergedFraction: number, dt: number, shape: WakeShape | undefined, entry: number, exited: boolean): void {
+export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: T.Vector3, submergedFraction: number, dt: number, shape: WakeShape | undefined, entry: number, exited: boolean, transitionBurst = false): void {
   const sub = Math.max(0, Math.min(1, Number.isFinite(submergedFraction) ? submergedFraction : 0))
   const speed = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z), frame = Math.min(.1, Math.max(0, Number.isFinite(dt) ? dt : 0)) * 60
   const ball = shape?.ball && shape.ball > 0 ? shape.ball : 0
@@ -704,6 +704,23 @@ export function vehicleRipples(ripples: Ripples, position: T.Vector3, velocity: 
   // Air pressing on the water (a cushion, a downwash) dents a wider patch of it, even at rest.
   const near = shape?.air && sub <= 0 ? Math.max(0, Math.min(1, shape.near ?? 0)) : 0
   if (near > .02) ripples.disturb(x, z, (shape!.beam ?? 1.5) * 1.5, -k * near * (shape!.air === 'cushion' ? .16 : .1) * frame)
+  // Staged dive-transition wave pumping: pressurized vent depression + outer lip and plunge wake (#498, #701).
+  const transVent = !ball && shape?.transitionVent && Number.isFinite(shape.transitionVent) ? Math.max(0, Math.min(1, shape.transitionVent)) : 0
+  const transPlunge = !ball && shape?.transitionPlunge && Number.isFinite(shape.transitionPlunge) ? Math.max(0, Math.min(1, shape.transitionPlunge)) : 0
+  if (transVent > .02) {
+    const beam = Math.max(1.2, shape?.beam ?? 1.6)
+    ripples.disturb(x, z, beam * 1.85, -k * transVent * .44 * frame)
+    ripples.disturb(x, z, beam * 3.0, k * transVent * .24 * frame)
+  }
+  if (transPlunge > .02) {
+    const beam = Math.max(1.2, shape?.beam ?? 1.6)
+    ripples.disturb(x, z, beam * 2.1, -k * transPlunge * .36 * frame)
+  }
+  if (transitionBurst) {
+    const size = ball ? 1 : sizeScale(shape ?? { ball: 0 }) * Math.max(1, Math.min(3, (shape?.beam ?? 1.2) / 1.2))
+    const beam = Math.max(1.2, shape?.beam ?? 1.6)
+    ripples.splash(x, z, (2.2 + beam * 1.1) * Math.sqrt(size), k * 2.4 * Math.min(2.5, size))
+  }
   // Rings spreading from the hole: a crater, wider and deeper for a harder hit, ringed by a lip.
   if (entry >= 0) {
     // A heavier, wider craft opens a wider, deeper hole (issue 498): by its size against a buggy's
@@ -865,12 +882,14 @@ export class Spray {
     const exitsBefore = sim.exits
     const leadsBefore = sim.leadingBreaches
     const trailsBefore = sim.trailingBreaches
+    const transBefore = sim.transitionBursts
     const isLava = this.liquid === 'lava'
     sim.restrainedWake = !isLava && waterWakeLook.value === 1
     const entering = sim.vehicle(id, position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, submergedFraction, dt, waterSprayScale.value * (isLava ? .7 : 1), shape, touchdown, crossing)
     if (isLava) return entering
     const breached = sim.exits > exitsBefore || sim.leadingBreaches > leadsBefore || sim.trailingBreaches > trailsBefore
-    vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? sim.lastSplash : -1, breached)
+    const transBurst = sim.transitionBursts > transBefore
+    vehicleRipples(this.ripples, position, velocity, submergedFraction, dt, shape, entering ? sim.lastSplash : -1, breached, transBurst)
     return entering
   }
   /**
