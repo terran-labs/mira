@@ -178,6 +178,8 @@ describe('the chase and orbit lens stays in the open cavity in every cave (#713)
                   inner.pitch = inner.shownPitch = pitch
                   inner.distance = distance
                   chase.update(1 / 60)
+                  // A second, longer frame: past #554's brief pass-by window behind a thin column.
+                  chase.update(0.25)
                   camera.updateMatrixWorld(true)
                   const label = `${planet} ${seed} ${spot.kind} at ${spot.at.toArray().map(v => v.toFixed(1)).join(',')} mode ${mode} d ${distance} pitch ${pitch} yaw ${yaw.toFixed(2)} aspect ${camera.aspect.toFixed(2)}`
                   const anchor = spot.at.clone().setY(spot.at.y + 0.3)

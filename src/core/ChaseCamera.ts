@@ -499,6 +499,14 @@ function sweepLensLeg(
   return false
 }
 
+const lensRot = { x: 0, y: 0, z: 0, w: 1 }
+/** True if a ball of `radius` at `p` overlaps a solid collider (a column, a cuboid, a capsule). */
+function lensInRock(world: RAPIER.World, p: THREE.Vector3, radius: number, excludeBody?: RAPIER.RigidBody): boolean {
+  if (typeof world.intersectionWithShape !== 'function') return true
+  lensPoint.x = p.x; lensPoint.y = p.y; lensPoint.z = p.z
+  return world.intersectionWithShape(lensPoint, lensRot, lensBall(radius), RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WORLD_CLIP_GROUPS, undefined, excludeBody) !== null
+}
+
 /** What `holdLensInOpen` did: whether it moved the lens, and the near plane that fits where it is. */
 export interface LensHold { moved: boolean; near: number }
 const lensHoldScratch: LensHold = { moved: false, near: 0.5 }
@@ -524,6 +532,11 @@ export function holdLensInOpen(
   excludeBody?: RAPIER.RigidBody,
   out: LensHold = lensHoldScratch,
   pivotScratch: THREE.Vector3 = new THREE.Vector3(),
+  /**
+   * A thin column (#554's whiskers) is between the pivot and the lens, inside its brief pass-by
+   * window: the lens may stay behind it, in open air, as long as the lens itself is not in rock.
+   */
+  passThin = false,
 ): LensHold {
   out.moved = false
   out.near = nearWanted
@@ -538,6 +551,8 @@ export function holdLensInOpen(
   if (sweepLensLeg(world, anchor, pivotScratch, r, tiny, excludeBody)) {
     lens.copy(pivotScratch)
     out.moved = true
+  } else if (passThin && !lensInRock(world, lens, r, excludeBody)) {
+    // Passing behind a thin column: the lens is in open air on its far side, and the arm eases.
   } else if (sweepLensLeg(world, pivotScratch, lens, r, tiny, excludeBody)) {
     out.moved = true
   }
@@ -1072,13 +1087,13 @@ export class ChaseCamera implements System {
    * third-person pose, after all lifts. A lens drawn in here also shortens the arm, which
    * then lets out at its usual pace once the rock is passed.
    */
-  private holdLens(target: THREE.Object3D, vehicle: CameraVehicle | null): void {
+  private holdLens(target: THREE.Object3D, vehicle: CameraVehicle | null, passThin = false): void {
     const world = this.game.world, camera = this.game.camera
     if (!world) return
     // The vehicle's middle: open space by definition (its own body is excluded from the sweep).
     this.lensAnchor.copy(target.position)
     this.lensAnchor.y += 0.3
-    const hold = holdLensInOpen(world, this.lensAnchor, this.pivot, camera.position, camera.near, camera.fov, camera.aspect, vehicle?.body, this.lensHold, this.lensPivot)
+    const hold = holdLensInOpen(world, this.lensAnchor, this.pivot, camera.position, camera.near, camera.fov, camera.aspect, vehicle?.body, this.lensHold, this.lensPivot, passThin)
     camera.near = hold.near
     this.rockTrace[3] = hold.moved ? 1 : 0
     if (hold.moved) {
@@ -1875,7 +1890,7 @@ export class ChaseCamera implements System {
       }
       camera.position.y += correction
     }
-    if (!first && mode !== 4) this.holdLens(target, vehicle)
+    if (!first && mode !== 4) this.holdLens(target, vehicle, unified && !reset && worldClipped && narrowPillar && this.narrowHoldTime < 0.22)
     if (camera.fov !== this.lastProjFov || camera.near !== this.lastProjNear || camera.far !== this.lastProjFar || camera.aspect !== this.lastProjAspect) {
       this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
       camera.updateProjectionMatrix()
