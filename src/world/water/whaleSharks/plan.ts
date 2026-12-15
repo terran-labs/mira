@@ -431,22 +431,43 @@ export function routeBetween(
   const endCz = -half + (uj[last] + 0.5) * cell - oz + az
   const [bcx, bcz] = cellCentre(grid, size, to)
   pts.push(endCx + (bx - bcx), endCz + (bz - bcz))
-  return chaikin(pts, 2)
+  const rough = new Float64Array(pts)
+  const smooth = chaikin(pts, 2, grid.cell * 0.5)
+  // Keep the rounded route only if every point of it is over safe water; else the straight one.
+  return overSafe(grid, size, smooth) ? smooth : rough
+}
+
+/** Is every point of a polyline, sampled each eighth of a cell, over a safe cell? */
+function overSafe(grid: WhaleSharkGrid, size: number, p: Float64Array): boolean {
+  const step = grid.cell / 8
+  for (let k = 0; k + 3 < p.length; k += 2) {
+    const dx = p[k + 2] - p[k], dz = p[k + 3] - p[k + 1]
+    const n = Math.max(1, Math.ceil(Math.sqrt(dx * dx + dz * dz) / step))
+    for (let s = 0; s <= n; s++) {
+      if (!grid.safe[cellOf(grid, size, p[k] + dx * s / n, p[k + 1] + dz * s / n)]) return false
+    }
+  }
+  return true
 }
 
 /**
  * Round a polyline's corners (Chaikin, keeping both ends), so a family banks through a turn
  * rather than pivoting at a vertex. Each cut stays inside the corner's triangle, which the
- * string pull has already shown to be over safe water up to a cell from the line.
+ * string pull has already shown to be over safe water up to a cell from the line; each cut is
+ * held to `maxCut` metres from its corner, and the caller checks the result.
  */
-function chaikin(pts: number[], rounds: number): Float64Array {
+function chaikin(pts: number[], rounds: number, maxCut: number): Float64Array {
   let cur = pts
   for (let r = 0; r < rounds && cur.length >= 6; r++) {
     const next: number[] = [cur[0], cur[1]]
     for (let k = 0; k + 3 < cur.length; k += 2) {
       const ax = cur[k], az = cur[k + 1], bx = cur[k + 2], bz = cur[k + 3]
-      if (k > 0) next.push(0.75 * ax + 0.25 * bx, 0.75 * az + 0.25 * bz)
-      if (k + 4 < cur.length) next.push(0.25 * ax + 0.75 * bx, 0.25 * az + 0.75 * bz)
+      // Cut a quarter of the segment, but never more than `maxCut` metres from a corner: a long
+      // run's corner is rounded tightly, inside the margin the safe cells leave round the route.
+      const len = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az))
+      const q = len > 1e-9 ? Math.min(0.25, maxCut / len) : 0.25
+      if (k > 0) next.push(ax + (bx - ax) * q, az + (bz - az) * q)
+      if (k + 4 < cur.length) next.push(bx + (ax - bx) * q, bz + (az - bz) * q)
     }
     next.push(cur[cur.length - 2], cur[cur.length - 1])
     cur = next

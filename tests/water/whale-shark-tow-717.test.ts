@@ -42,7 +42,7 @@ const breaching = (x0: number, z0: number, vz: number, length = 14): Script => (
     const bell = (q: number) => { const v = Math.min(1, Math.max(0, q)); const b = 4 * v * (1 - v); return b * b }
     const yAt = (s: number) => {
       const u = Math.min(1, Math.max(0, s / 10))
-      return -6 + (BREACH_TOP * length + 6) * (smooth(0.25, 0.42, u) - smooth(0.42, 0.72, u)) - 2 * bell(Math.min(1, u / 0.3))
+      return -6 + (BREACH_TOP * length + 6) * (smooth(0.28, 0.4, u) - smooth(0.4, 0.72, u)) - 2 * bell(Math.min(1, u / 0.3))
     }
     out.x = x0; out.z = z0 + vz * t; out.y = yAt(t)
     out.vx = 0; out.vz = vz; out.vy = (yAt(t + 0.01) - yAt(t - 0.01)) / 0.02

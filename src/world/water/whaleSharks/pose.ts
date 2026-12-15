@@ -46,8 +46,13 @@ export function newPose(): WhaleSharkPose {
 /** A point a curious adult visits, or null to roam a lazy lobe instead. */
 export interface WhaleSharkInterest { x: number; y: number; z: number }
 
-/** Seconds either side for differences. Long enough to smooth a route's corners into a turn. */
+/** Seconds either side for heading and turn: long enough to smooth a route's corners into a turn. */
 const H = 1.0
+/**
+ * Seconds either side for velocity: short enough to follow a breach's launch (which climbs in
+ * under two seconds), so the cord's damping and the drawn pitch see the true speed.
+ */
+const HV = 0.1
 const TAU = 6.283185307179586
 
 const smooth = (a: number, b: number, x: number): number => {
@@ -246,14 +251,14 @@ function solo(plan: WhaleSharkPlan, fam: WhaleSharkFamily, e: WhaleSharkEvent, u
 
 /**
  * A breach is a real launch (owner, 15 December 2026: a breaching shark yanking whoever is on
- * its cord "is a feature, not a bug"): a dip to gather, a climb in under two seconds that lifts
+ * its cord "is a feature, not a bug"): a dip to gather, a climb of about a second that lifts
  * the whole body clear, the centre a third of a length above the surface, nose high, and a fall
  * back rolling onto its side. Anyone holding a cord to it goes up with it.
  */
 function breach(plan: WhaleSharkPlan, length: number, e: WhaleSharkEvent, u: number, out: { y: number; mood: WhaleSharkMood; pitch: number; bank: number }): void {
   const top = plan.sea + BREACH_TOP * length
   const y0 = out.y
-  const rise = smooth(0.25, 0.42, u), fall = smooth(0.42, 0.72, u)
+  const rise = smooth(0.28, 0.4, u), fall = smooth(0.4, 0.72, u)
   const dip = 2 * bell(Math.min(1, u / 0.3))
   out.y = y0 + (top - y0) * (rise - fall) - dip
   out.pitch = 0.9 * bell((u - 0.18) / 0.32)
@@ -291,6 +296,8 @@ function curious(
 }
 
 const p0 = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
+const qm = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
+const qp = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
 const pm = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
 const pp = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
 
@@ -306,28 +313,35 @@ export function whaleSharkPose(
   const tau = cycleTime(plan, fam, t)
   placeAt(plan, fam, mi, posMod(tau - H, plan.cycle), t - H, interest, pm)
   placeAt(plan, fam, mi, posMod(tau + H, plan.cycle), t + H, interest, pp)
+  placeAt(plan, fam, mi, posMod(tau - HV, plan.cycle), t - HV, interest, qm)
+  placeAt(plan, fam, mi, posMod(tau + HV, plan.cycle), t + HV, interest, qp)
   placeAt(plan, fam, mi, tau, t, interest, p0)
   const size = plan.size
-  // Differences on the wrapping world.
+  // Heading and turn over the long window, on the wrapping world.
   const ax = wrapDelta(p0.x, pm.x, size), az = wrapDelta(p0.z, pm.z, size)
   const bx = wrapDelta(p0.x, pp.x, size), bz = wrapDelta(p0.z, pp.z, size)
-  const vx = (bx - ax) / (2 * H), vz = (bz - az) / (2 * H), vy = (pp.y - pm.y) / (2 * H)
+  const sx = (bx - ax) / (2 * H), sz = (bz - az) / (2 * H)
   const accx = (bx + ax) / (H * H), accz = (bz + az) / (H * H)
-  const hs = Math.sqrt(vx * vx + vz * vz)
+  const hs = Math.sqrt(sx * sx + sz * sz)
+  // Velocity over the short window.
+  const vx = (wrapDelta(p0.x, qp.x, size) - wrapDelta(p0.x, qm.x, size)) / (2 * HV)
+  const vz = (wrapDelta(p0.z, qp.z, size) - wrapDelta(p0.z, qm.z, size)) / (2 * HV)
+  const vy = (qp.y - qm.y) / (2 * HV)
+  const hv = Math.sqrt(vx * vx + vz * vz)
   out.x = wrapCoord(p0.x, size)
   out.y = p0.y
   out.z = wrapCoord(p0.z, size)
   out.vx = vx; out.vy = vy; out.vz = vz
-  out.speed = Math.sqrt(hs * hs + vy * vy)
+  out.speed = Math.sqrt(hv * hv + vy * vy)
   // A drifting shark keeps the heading of its formation rather than spinning on noise.
-  if (hs > 0.05) out.yaw = Math.atan2(vx, vz)
+  if (hs > 0.05) out.yaw = Math.atan2(sx, sz)
   else {
     const leg = fam.legs[legIndexAt(fam, tau)]
     out.yaw = leg.kind === 'travel' ? Math.atan2(...travelEnd(leg, false)) : 0
   }
   // d(yaw)/dt for yaw = atan2(vx, vz).
-  out.turn = hs > 0.3 ? (vz * accx - vx * accz) / (hs * hs) : 0
-  out.pitch = Math.atan2(vy, Math.max(hs, 0.5)) + p0.pitch
+  out.turn = hs > 0.3 ? (sz * accx - sx * accz) / (hs * hs) : 0
+  out.pitch = Math.max(-1.35, Math.min(1.35, Math.atan2(vy, Math.max(hv, 0.5)) + p0.pitch))
   out.bank = Math.max(-0.5, Math.min(0.5, out.turn * hs * 0.12)) + p0.bank
   const m = fam.members[mi]
   // Beat rate is the animal's own; the stroke's size follows speed in the shader.
@@ -421,7 +435,9 @@ export function anchorOf(pose: WhaleSharkPose, along: number, side: number, up: 
 
 /** Inverse of `anchorOf`'s position: a world point in a shark's body frame. */
 export function bodyPointOf(pose: WhaleSharkPose, x: number, y: number, z: number, size: number): { along: number; side: number; up: number } {
-  const dx = wrapDelta(pose.x, x, size), dy = y - pose.y, dz = wrapDelta(pose.z, z, size)
+  const dx = size > 0 ? wrapDelta(pose.x, x, size) : x - pose.x
+  const dy = y - pose.y
+  const dz = size > 0 ? wrapDelta(pose.z, z, size) : z - pose.z
   const cy = Math.cos(pose.yaw), sy = Math.sin(pose.yaw)
   const cp = Math.cos(pose.pitch), sp = Math.sin(pose.pitch)
   const cb = Math.cos(pose.bank), sb = Math.sin(pose.bank)
@@ -443,6 +459,7 @@ export function bodyPointOf(pose: WhaleSharkPose, x: number, y: number, z: numbe
  */
 export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
   const pose = newPose()
+  const unsound = new Set<number>()
   for (let fi = 0; fi < plan.families.length; fi++) {
     const fam = plan.families[fi]
     for (let pass = 0; pass < 4; pass++) {
@@ -458,7 +475,18 @@ export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
         }
       } else break
     }
+    if (firstFault(plan, fi, step, pose)) unsound.add(fi)
   }
+  if (!unsound.size) return plan
+  // A family that still leaves its water is not drawn at all: a shark is never shown over land.
+  const kept = plan.families.filter((_, fi) => !unsound.has(fi))
+  const remap = new Map<number, number>()
+  plan.families.forEach((fam, fi) => { if (!unsound.has(fi)) remap.set(fi, kept.indexOf(fam)) })
+  for (const fam of kept) {
+    fam.index = remap.get(fam.index) ?? fam.index
+    for (const leg of fam.legs) if (leg.partner >= 0) leg.partner = remap.get(leg.partner) ?? -1
+  }
+  plan.families = kept
   return plan
 }
 

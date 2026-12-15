@@ -19,7 +19,9 @@ import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { buildSeabedLifeLayout } from '../../terrain/SeabedLife'
-import { buildSeaCaveLayout, isInlandWaterAt } from '../../terrain/SeaCaves'
+import { isSeaCavern } from '../../terrain/caves/seaCaveLayout'
+import { lavaSurfaceAt } from '../../terrain/lava'
+import { springCavePoolSurfaceAt } from '../../terrain/springCaveLayout'
 import { buildSunkenLayout, SUNKEN_KIND_HEIGHT } from '../../terrain/sunkenStructures'
 import { DEFAULT_PLAN_OPTIONS, emptyPlan, planWhaleSharks, type WhaleSharkPlan, type WhaleSharkPlanOptions, type WhaleSite, type WhaleSharkWorld } from './plan'
 import { vetPlan } from './pose'
@@ -28,6 +30,16 @@ import { vetPlan } from './pose'
 const REEF_TOP = 7
 /** Side of the obstacle raster, metres. */
 const OBSTACLE_CELL = 16
+
+/**
+ * True inside an inland lake, perched pool, river, oasis or spring cavern pool above the sea
+ * (#689): the same test SeabedLife keeps its ocean life out of inland water with.
+ */
+export function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
+  if (data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) return true
+  if (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea) return true
+  return false
+}
 
 /** The sea a family can live in. */
 export interface WhaleSharkSea {
@@ -119,16 +131,16 @@ export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSha
     const b = kbins.get(k)!
     if (b.n >= 12) sites.push({ x: b.x / b.n, z: b.z / b.n, y: b.top, kind: 'kelp' })
   }
-  // Sea caves: the rock is an obstacle out to its whole radius; the destination is open water
-  // off it (the planner snaps it to the nearest safe cell, outside the rock).
-  for (const c of buildSeaCaveLayout(data, sea, 1)) {
-    obstacles.add(c.x, c.z, c.radius + 8, Math.max(c.topY, sea))
-    sites.push({ x: c.x, z: c.z, y: c.topY, kind: 'cave' })
-  }
-  // Submerged caverns appended by later terrain passes (#705 phase 2) also count as rock.
+  // Sea caves and coastal grottos (#705): excavated caverns. A family visits the water off the
+  // mouth, never inside: the bore and chamber are an obstacle up to the surface, and the
+  // destination is a point out from the mouth that the planner snaps to open water.
   for (const cav of data.caverns ?? []) {
-    const r = (cav as { clearRadius?: number }).clearRadius
-    if (typeof r === 'number' && Number.isFinite(r)) obstacles.add(cav.x, cav.z, r, sea)
+    const bore = Math.max(cav.tunnelHalf, cav.chamberWide * 0.5) + 6
+    for (let s = 0; s <= cav.length; s += 8) obstacles.add(cav.x + cav.dirX * s, cav.z + cav.dirZ * s, bore, sea)
+    obstacles.add(cav.centreX, cav.centreZ, cav.clearRadius, sea)
+    if (!isSeaCavern(cav)) continue
+    const out = 24 + cav.tunnelHalf
+    sites.push({ x: cav.x - cav.dirX * out, z: cav.z - cav.dirZ * out, y: cav.y + cav.tunnelHeight, kind: 'cave' })
   }
 
   const oceanDepthAt = (x: number, z: number): number => {

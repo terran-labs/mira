@@ -99,7 +99,7 @@ function addBody(b: Builder, lod: SharkLod, build: number): void {
       let y = sy * s.h * ridge * flat + s.lift
       const x = sx * s.w * ridge
       // The wide terminal mouth: a shallow crease across the lower front.
-      if (a < 0.06 && sy < 0) y += 0.006 * (1 - a / 0.06) * Math.exp(-((sy + 0.35) / 0.18) ** 2)
+      if (a < 0.06 && sy < 0) y += 0.006 * (1 - a / 0.06) * Math.exp(-(((sy + 0.35) / 0.18) ** 2))
       b.pos.push(x, y, 0.5 - a)
       b.surf.push(a, around, 0, 0)
     }

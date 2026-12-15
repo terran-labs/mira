@@ -89,7 +89,7 @@ interface Drawn {
 
 export class WhaleSharks {
   readonly meshes: THREE.Mesh[] = []
-  readonly bubbles: THREE.Mesh
+  readonly bubbles: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshBasicNodeMaterial>
   readonly clock = new WhaleSharkClock()
   private readonly lods: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshStandardNodeMaterial>[] = []
   private readonly buf: { at: Float32Array; pose: Float32Array; swim: Float32Array; glow: Float32Array }[] = []

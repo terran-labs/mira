@@ -11,13 +11,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
-import { isInlandWaterAt } from '../../src/world/terrain/SeaCaves'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { WHALE_SHARK_MOODS, DEFAULT_PLAN_OPTIONS, type WhaleSharkPlan } from '../../src/world/water/whaleSharks/plan'
 import {
   WhaleSharkClock, anchorOf, curiousPick, newPose, soundAt, whaleSharkPose,
 } from '../../src/world/water/whaleSharks/pose'
-import { planWorldWhaleSharks, whaleSharkWorldOf } from '../../src/world/water/whaleSharks/world'
+import { isInlandWaterAt, planWorldWhaleSharks, whaleSharkWorldOf } from '../../src/world/water/whaleSharks/world'
 import { sharedTerrain } from '../world/sharedTerrain'
 
 const OCEAN_WORLDS = [['archipelago', 7], ['alpine', 7]] as const
