@@ -61,3 +61,19 @@ export const whaleSharkBuild = defineParam<number>({
 export const whaleSharkBubbles = defineParam<number>({
   ...C, id: 'water.whaleSharkBubbles', label: 'Whale shark bubble rings', default: 1, min: 0, max: 1, step: 0.05,
 })
+
+/** Families drawn on this screen, nearest first (set by the quality level, `PRESET_TABLE`). */
+export const whaleSharkDrawn = defineParam<number>({
+  ...C, id: 'water.whaleSharkDrawn', label: 'Whale shark families drawn', default: 6, min: 0, max: 12, step: 1,
+})
+/** Sharks within this many metres draw the near shape; 0 never (set by the quality level). */
+export const whaleSharkNear = defineParam<number>({
+  ...C, id: 'water.whaleSharkNear', label: 'Whale shark full detail within (m)', default: 60, min: 0, max: 120, step: 5,
+})
+/** Sharks within this many metres draw the mid shape; beyond it the far shape, to `whaleSharkFar`. */
+export const whaleSharkMid = defineParam<number>({
+  ...C, id: 'water.whaleSharkMid', label: 'Whale shark mid detail within (m)', default: 160, min: 40, max: 300, step: 10,
+})
+export const whaleSharkFar = defineParam<number>({
+  ...C, id: 'water.whaleSharkFar', label: 'Whale shark draw distance (m)', default: 320, min: 80, max: 600, step: 10,
+})

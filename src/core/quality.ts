@@ -167,6 +167,13 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'water.caustics': [0, D, D, D, D, D],
   'water.sunPath': [0, 0.35, 0.75, D, D, D],
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
+  // Whale shark families (issue 717, src/world/water/whaleSharks/): none at Minimal; the near
+  // shape from Medium; bubble rings thin at Medium.
+  'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
+  'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
+  'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
+  'water.whaleSharkFar': [220, 220, 260, 320, 320, 320],
+  'water.whaleSharkBubbles': [0, 0, 0.34, 1, 1, 1],
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
@@ -305,6 +312,11 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
+  'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
+  'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
+  'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
+  'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
+  'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],

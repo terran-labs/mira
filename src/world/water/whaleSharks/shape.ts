@@ -1,0 +1,250 @@
+/**
+ * Whale shark bodies (issue #717), generated: one smooth welded body per level of detail.
+ *
+ * A unit shark: nose at z = +0.5, tail fork at z = -0.5, length 1 (the shader scales by each
+ * animal's length). Forward is +z and up is +y, so the shark's own right is -x and local +x is
+ * its left; `pose.ts` (`anchorOf`) and the shader use the same frame.
+ *
+ * The silhouette of a real whale shark: a broad, flat head with a wide mouth straight across
+ * its front; three ridges running down each side of the back; a tall first dorsal fin, a small
+ * second; long sickle pectorals; a tall crescent tail whose upper lobe is longer than the lower.
+ * Normals are welded and smooth everywhere (docs/ART-STYLE.md section 4: marine life is never
+ * faceted).
+ *
+ * Each vertex carries `sharkSurf` (along 0 nose..1 tail fork, around 0..1 from the top round
+ * the right side, part, span):
+ *   part 0 body, 1 fin, 2 tail; span is how far out along a fin (0 at its root, 1 at its tip).
+ * The vertex shader bends the body along `along`; the fragment shader paints the spots on
+ * (along, around) and lights them as the glow.
+ */
+import * as THREE from 'three/webgpu'
+
+export interface SharkLod {
+  /** Rings along the body and segments round it. */
+  rings: number
+  segments: number
+  /** Segments along a fin and across it; 0 draws no fins (the far shape keeps only the tail). */
+  finAlong: number
+  finAcross: number
+}
+
+/** Discrete levels of detail: near, mid, far. Triangle counts are held by a test. */
+export const SHARK_LODS: readonly SharkLod[] = [
+  { rings: 36, segments: 22, finAlong: 8, finAcross: 5 },
+  { rings: 16, segments: 12, finAlong: 4, finAcross: 2 },
+  { rings: 7, segments: 6, finAlong: 0, finAcross: 0 },
+]
+export const SHARK_LOD_TRIANGLE_BUDGET = [2600, 700, 140] as const
+
+/** Body half-width and half-height (fractions of length) at `a` along it, 0 nose to 1 tail fork. */
+export function bodySection(a: number, build = 0): { w: number; h: number; lift: number } {
+  // Builds: 0 true to life, 1 long and elegant, 2 heavy.
+  const headW = build === 1 ? 0.105 : build === 2 ? 0.145 : 0.125
+  const bodyH = build === 1 ? 0.06 : build === 2 ? 0.08 : 0.07
+  const nose = Math.min(1, a / 0.045)
+  const round = Math.sqrt(Math.max(0, nose * (2 - nose)))
+  // Width: the broad head carries right back to the gills, then the body tapers to a slim peduncle.
+  const taper = a < 0.3 ? 1 : a < 0.86 ? 1 - 0.83 * smooth01((a - 0.3) / 0.56) : 0.17 - 0.12 * smooth01((a - 0.86) / 0.14)
+  const w = headW * round * taper * (1 + 0.08 * bump(a, 0.28, 0.14))
+  // Height: low and flat at the head, rising to the dorsal hump, falling away to the tail.
+  const rise = 0.55 + 0.45 * smooth01(a / 0.38)
+  const fall = a < 0.45 ? 1 : a < 0.86 ? 1 - 0.7 * smooth01((a - 0.45) / 0.41) : 0.3 - 0.18 * smooth01((a - 0.86) / 0.14)
+  const h = bodyH * round * rise * fall
+  // The back rises over the hump while the belly stays flatter.
+  const lift = 0.25 * h * smooth01(a / 0.4) * (1 - smooth01((a - 0.6) / 0.3))
+  return { w, h, lift }
+}
+
+function smooth01(x: number): number {
+  const u = Math.min(1, Math.max(0, x))
+  return u * u * (3 - 2 * u)
+}
+function bump(x: number, c: number, r: number): number {
+  const d = (x - c) / r
+  return Math.exp(-d * d)
+}
+
+/** Ridge lift at an angle round the body (0 top, 0.25 right side), along the back from head to tail stock. */
+function ridges(around: number, a: number): number {
+  const along = smooth01((a - 0.12) / 0.1) * (1 - smooth01((a - 0.78) / 0.1))
+  if (along <= 0) return 0
+  let r = 0
+  // Three each side: high, middle, low, and the midline.
+  for (const at of [0, 0.075, 0.145, 0.215]) {
+    const d1 = Math.abs(around - at), d2 = Math.abs(around - (1 - at))
+    const d = Math.min(d1, d2)
+    r += Math.exp(-(d / 0.018) * (d / 0.018))
+  }
+  return 0.06 * r * along
+}
+
+interface Builder { pos: number[]; nrm: number[]; surf: number[]; idx: number[] }
+
+function addBody(b: Builder, lod: SharkLod, build: number): void {
+  const { rings, segments } = lod
+  const base = b.pos.length / 3
+  // Rings spaced closer at the nose and tail where the shape turns fastest.
+  for (let i = 0; i <= rings; i++) {
+    const t = i / rings
+    const a = 0.5 - 0.5 * Math.cos(Math.PI * t)
+    const s = bodySection(a, build)
+    for (let j = 0; j <= segments; j++) {
+      const around = j / segments
+      const th = around * Math.PI * 2
+      // around 0 is the top; increasing goes down the right side (-x).
+      const sx = -Math.sin(th), sy = Math.cos(th)
+      const ridge = 1 + ridges(around, a)
+      // Flat head: squash the top and belly near the front; the mouth line runs across the front.
+      const flat = 1 - 0.25 * (1 - smooth01(a / 0.2)) * Math.abs(sy)
+      let y = sy * s.h * ridge * flat + s.lift
+      const x = sx * s.w * ridge
+      // The wide terminal mouth: a shallow crease across the lower front.
+      if (a < 0.06 && sy < 0) y += 0.006 * (1 - a / 0.06) * Math.exp(-((sy + 0.35) / 0.18) ** 2)
+      b.pos.push(x, y, 0.5 - a)
+      b.surf.push(a, around, 0, 0)
+    }
+  }
+  for (let i = 0; i < rings; i++) {
+    for (let j = 0; j < segments; j++) {
+      const p = base + i * (segments + 1) + j
+      const q = p + segments + 1
+      b.idx.push(p, q, p + 1, p + 1, q, q + 1)
+    }
+  }
+  // Weld the seam (around 0 and 1) for smooth normals: the normals pass averages duplicates below.
+}
+
+/**
+ * A fin: a thin, double-sided blade with a rounded section, rooted along the body at
+ * `rootA0..rootA1` and reaching out along `dir` (unit, in the unit shark's space) by `span`,
+ * swept back by `sweep`. Its section thins to the edge.
+ */
+function addFin(
+  b: Builder, lod: SharkLod, rootA0: number, rootA1: number, rootAround: number, dir: [number, number, number],
+  span: number, sweep: number, thick: number, part: number, build: number, curve = 0,
+): void {
+  const nA = lod.finAlong, nC = lod.finAcross
+  if (!nA) return
+  const base = b.pos.length / 3
+  // Two faces sharing the edge: offset each side by the section thickness.
+  for (const face of [1, -1]) {
+    for (let i = 0; i <= nA; i++) {
+      const u = i / nA // root to tip
+      const chord = 1 - 0.82 * u // tapers to a point
+      for (let j = 0; j <= nC; j++) {
+        const v = j / nC // leading to trailing edge
+        const a = rootA0 + (rootA1 - rootA0) * (0.5 + (v - 0.5) * chord) + sweep * u * u
+        const s = bodySection(Math.min(0.98, Math.max(0.02, a)), build)
+        const th = rootAround * Math.PI * 2
+        const rx = -Math.sin(th) * s.w * 0.92, ry = Math.cos(th) * s.h * 0.92 + s.lift
+        const reach = span * u
+        const bend = curve * u * u
+        const x = rx + dir[0] * reach
+        const y = ry + dir[1] * reach + bend
+        const z = 0.5 - a + dir[2] * reach
+        // Section: thickest a third back from the leading edge, zero at the edges and the tip.
+        const sec = Math.sin(Math.PI * v) * (1 - 0.6 * v) * (1 - u * 0.8)
+        // Thickness is across the blade: perpendicular to dir in the body cross-section plane.
+        const nx = -dir[1], ny = dir[0]
+        const off = face * thick * sec
+        b.pos.push(x + nx * off, y + ny * off, z)
+        b.surf.push(Math.min(1, Math.max(0, a)), rootAround, part, u)
+      }
+    }
+    const offs = base + (face === 1 ? 0 : (nA + 1) * (nC + 1))
+    for (let i = 0; i < nA; i++) {
+      for (let j = 0; j < nC; j++) {
+        const p = offs + i * (nC + 1) + j
+        const q = p + nC + 1
+        if (face === 1) b.idx.push(p, q, p + 1, p + 1, q, q + 1)
+        else b.idx.push(p, p + 1, q, p + 1, q + 1, q)
+      }
+    }
+  }
+}
+
+/** Tail: a crescent, upper lobe longer than the lower, set vertically at the tail fork. */
+function addTail(b: Builder, lod: SharkLod, build: number): void {
+  const nA = Math.max(2, lod.finAlong || 2), nC = Math.max(1, lod.finAcross || 1)
+  const upper = build === 1 ? 0.3 : 0.26
+  const lower = 0.17
+  const base = b.pos.length / 3
+  for (const face of [1, -1]) {
+    for (let i = 0; i <= nA; i++) {
+      const u = i / nA * 2 - 1 // -1 lower tip .. 0 root .. +1 upper tip
+      const lobe = u >= 0 ? upper : lower
+      const reach = Math.abs(u) * lobe
+      // Crescent: the tips swept back, the root at the fork.
+      const sweepBack = 0.12 * Math.abs(u) ** 1.3 * (u >= 0 ? 1.15 : 0.9)
+      const chord = 0.085 * (1 - 0.85 * Math.abs(u))
+      for (let j = 0; j <= nC; j++) {
+        const v = j / nC
+        const y = Math.sign(u) * reach * (u >= 0 ? 0.92 : 0.85) + 0.012
+        const z = -0.47 - sweepBack - chord * v + 0.03 * (1 - Math.abs(u))
+        const sec = Math.sin(Math.PI * v) * (1 - 0.7 * Math.abs(u))
+        const x = face * 0.006 * sec
+        b.pos.push(x, y, z)
+        b.surf.push(0.92 + 0.08 * Math.abs(u), 0, 2, Math.abs(u))
+      }
+    }
+    const offs = base + (face === 1 ? 0 : (nA + 1) * (nC + 1))
+    for (let i = 0; i < nA; i++) {
+      for (let j = 0; j < nC; j++) {
+        const p = offs + i * (nC + 1) + j
+        const q = p + nC + 1
+        if (face === 1) b.idx.push(p, q, p + 1, p + 1, q, q + 1)
+        else b.idx.push(p, p + 1, q, p + 1, q + 1, q)
+      }
+    }
+  }
+}
+
+/** Average normals across vertices that share a position (seams, fin roots), so nothing is faceted. */
+function weldNormals(geo: THREE.BufferGeometry): void {
+  geo.computeVertexNormals()
+  const p = geo.getAttribute('position') as THREE.BufferAttribute
+  const n = geo.getAttribute('normal') as THREE.BufferAttribute
+  const key = (i: number): string => `${Math.round(p.getX(i) * 1e5)},${Math.round(p.getY(i) * 1e5)},${Math.round(p.getZ(i) * 1e5)}`
+  const sums = new Map<string, [number, number, number]>()
+  for (let i = 0; i < p.count; i++) {
+    const k = key(i)
+    const s = sums.get(k) ?? [0, 0, 0]
+    s[0] += n.getX(i); s[1] += n.getY(i); s[2] += n.getZ(i)
+    sums.set(k, s)
+  }
+  // Only weld body vertices with body vertices: a fin's two faces must keep opposite normals.
+  const surf = geo.getAttribute('sharkSurf') as THREE.BufferAttribute
+  for (let i = 0; i < p.count; i++) {
+    if (surf.getZ(i) !== 0) continue
+    const s = sums.get(key(i))!
+    const l = Math.hypot(s[0], s[1], s[2]) || 1
+    n.setXYZ(i, s[0] / l, s[1] / l, s[2] / l)
+  }
+  n.needsUpdate = true
+}
+
+/** The unit shark at one level of detail. */
+export function buildSharkGeometry(lodIndex: number, build = 0): THREE.BufferGeometry {
+  const lod = SHARK_LODS[lodIndex]
+  const b: Builder = { pos: [], nrm: [], surf: [], idx: [] }
+  addBody(b, lod, build)
+  // Pectorals: long, swept back, angled down; first dorsal tall; second dorsal small.
+  const pecSpan = build === 1 ? 0.24 : 0.21
+  addFin(b, lod, 0.22, 0.32, 0.31, [-0.92, -0.38, 0], pecSpan, 0.1, 0.008, 1, build, -0.02)
+  addFin(b, lod, 0.22, 0.32, 0.69, [0.92, -0.38, 0], pecSpan, 0.1, 0.008, 1, build, -0.02)
+  addFin(b, lod, 0.4, 0.53, 0, [0, 1, 0], build === 1 ? 0.13 : 0.11, 0.08, 0.007, 1, build)
+  addFin(b, lod, 0.66, 0.71, 0, [0, 1, 0], 0.04, 0.03, 0.004, 1, build)
+  addFin(b, lod, 0.6, 0.66, 0.5, [0, -1, 0], 0.035, 0.03, 0.004, 1, build)
+  addTail(b, lod, build)
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3))
+  geo.setAttribute('sharkSurf', new THREE.Float32BufferAttribute(b.surf, 4))
+  geo.setIndex(b.idx)
+  weldNormals(geo)
+  geo.computeBoundingSphere()
+  return geo
+}
+
+export function triangleCount(geo: THREE.BufferGeometry): number {
+  return (geo.index ? geo.index.count : (geo.getAttribute('position') as THREE.BufferAttribute).count) / 3
+}
