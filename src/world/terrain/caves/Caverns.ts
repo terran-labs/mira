@@ -26,12 +26,14 @@ import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
-import type { CavernPlacement } from './cavernShape'
+import { type CavernPlacement, isVolcanoChamber } from './cavernShape'
+import { isSeaCavern, isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, buildCavernVolume } from './cavernVolume'
 import {
   buildCavernCrystalData, createCavernCrystalMaterial, createCavernCrystalMesh,
   createCrystalClusterGeometry,
 } from './cavernCrystals'
+import { createGrottoEasterEggMesh, grottoEasterEggPlacement } from './grottoEasterEggs'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
@@ -48,6 +50,10 @@ import { freezeMatrix } from '../../staticMatrix'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
 const LOD_DISTANCE = 240
+/** Maximum simultaneously built 1 m near-meshes and Rapier trimesh colliders in lazy mode (#705). */
+export const NEAR_LRU_CAP = 4
+/** Protect any built cavern with an active mover within `clearRadius + MOVER_OCCUPIED_MARGIN` from LRU eviction. */
+const MOVER_OCCUPIED_MARGIN = 30
 /** Materialize near mesh + trimesh when any bot or remote vehicle is within clearRadius + this distance (m). */
 const MOVER_BUILD_MARGIN = 160
 /** Ticks between mover checks while the player is stationary and an unbuilt cavern remains. */
@@ -68,7 +74,13 @@ interface CavernEntry {
   /** Lazily built instanced crystal clusters inside the cavern/cathedral, strictly LOD-culled outside (#662). */
   crystals: THREE.InstancedMesh | null
   unregisterCrystalsSkip: (() => void) | null
+  /** Lazily built procedural back-chamber sanctum Easter egg for coastal tide-grottos and sea caves (#705). */
+  easterEgg: THREE.InstancedMesh | null
+  unregisterEggSkip: (() => void) | null
   collider: RAPIER.Collider | null
+  nearTris: number
+  colliderTris: number
+  lastUsedTick: number
   colX: number
   colZ: number
   top: number
@@ -122,7 +134,7 @@ function groundGeometry(v: CavernVolume, useCaveRock: boolean, useCavityAO: bool
   return g
 }
 
-function rockGeometry(v: CavernVolume, useCavityAO: boolean): THREE.BufferGeometry {
+function rockGeometry(v: CavernVolume, useCavityAO: boolean, submerged = false): THREE.BufferGeometry {
   let light = v.rock.occlusion
   if (useCavityAO) {
     const n = v.rock.skin.length
@@ -136,7 +148,11 @@ function rockGeometry(v: CavernVolume, useCavityAO: boolean): THREE.BufferGeomet
     }
   }
   return caveRockGeometry('cavern-rock', {
-    ...v.rock, light, glow: new Float32Array(v.rock.skin.length), fill: v.rock.fill, mouth: v.rock.mouth,
+    ...v.rock,
+    light,
+    glow: v.rock.glow,
+    fill: submerged ? undefined : v.rock.fill,
+    mouth: submerged ? undefined : v.rock.mouth,
   })
 }
 
@@ -148,8 +164,19 @@ export class Caverns implements System {
   private crystalGeo: THREE.BufferGeometry | null = null
   private crystalMat: THREE.MeshStandardNodeMaterial | null = null
   private drawDistance = 1600
+  private hasVolcanoChamber = false
+  private nearTouchSeq = 0
   /** What the last rebuild made, for diagnostics and the capture tool. */
   stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
+
+  /** Number of caverns whose 1 m near-mesh and Rapier trimesh collider are currently resident. */
+  get nearBuiltCount(): number {
+    let n = 0
+    for (let i = 0; i < this.entries.length; i++) {
+      if (this.entries[i].near !== null) n++
+    }
+    return n
+  }
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -192,6 +219,15 @@ export class Caverns implements System {
         retire(entry.crystals)
         entry.crystals = null
       }
+      if (entry.easterEgg) {
+        entry.unregisterEggSkip?.()
+        entry.unregisterEggSkip = null
+        this.group.remove(entry.easterEgg)
+        entry.easterEgg.geometry.dispose()
+        entry.easterEgg.dispose()
+        retire(entry.easterEgg)
+        entry.easterEgg = null
+      }
       this.group.remove(entry.far.ground, entry.far.rock)
       entry.far.ground.geometry.dispose()
       entry.far.rock.geometry.dispose()
@@ -199,6 +235,7 @@ export class Caverns implements System {
       if (entry.collider && entry.collider.isValid()) this.world.removeCollider(entry.collider, true)
     }
     this.entries.length = 0
+    this.hasVolcanoChamber = false
     this.placedInvR = NaN
   }
 
@@ -212,7 +249,25 @@ export class Caverns implements System {
     return out
   }
 
-  private buildLevelMeshes(volume: CavernVolume, voxel: 1 | 2, wx: number, wz: number, visible = true, outletPilot = false): CavernLevel {
+  /** Procedural back-chamber Easter-egg meshes currently built for nearby sea caves and grottos (#705). */
+  easterEggMeshes(): readonly THREE.InstancedMesh[] {
+    const out: THREE.InstancedMesh[] = []
+    for (let i = 0; i < this.entries.length; i++) {
+      const m = this.entries[i].easterEgg
+      if (m) out.push(m)
+    }
+    return out
+  }
+
+  private buildLevelMeshes(
+    volume: CavernVolume,
+    voxel: 1 | 2,
+    wx: number,
+    wz: number,
+    visible = true,
+    outletPilot = false,
+    submerged = false,
+  ): CavernLevel {
     const isMobile = resolvedQualityProfile() === 'mobile'
     // With terrain.clipmap active on both Desktop and Mobile, reuse caveRock.material with skin=1
     // and pre-carve #428 cavity AO so cold entry avoids compiling a redundant 144 KB non-clipmap
@@ -221,7 +276,7 @@ export class Caverns implements System {
     const useCavityAO = terrainCavityAO.value > 0.5
     const receiveShadow = !isMobile
     const ground = new THREE.Mesh(groundGeometry(volume, useCaveRock, useCavityAO), useCaveRock ? this.caveRock.material : this.look.material)
-    const rock = new THREE.Mesh(rockGeometry(volume, useCavityAO), this.caveRock.material)
+    const rock = new THREE.Mesh(rockGeometry(volume, useCavityAO, submerged), this.caveRock.material)
     for (const mesh of [ground, rock]) {
       mesh.castShadow = true
       mesh.receiveShadow = receiveShadow
@@ -237,10 +292,152 @@ export class Caverns implements System {
     return { ground, rock }
   }
 
-  private ensureNear(entry: CavernEntry, wx: number, wz: number, markCurve = true): void {
-    if (entry.near !== null) return
+  private evictNear(entry: CavernEntry): void {
+    if (entry.near) {
+      this.group.remove(entry.near.ground, entry.near.rock)
+      entry.near.ground.geometry.dispose()
+      entry.near.rock.geometry.dispose()
+      retire(entry.near.ground, entry.near.rock)
+      entry.near = null
+    }
+    if (entry.crystals) {
+      entry.unregisterCrystalsSkip?.()
+      entry.unregisterCrystalsSkip = null
+      this.group.remove(entry.crystals)
+      entry.crystals.dispose()
+      retire(entry.crystals)
+      entry.crystals = null
+    }
+    if (entry.easterEgg) {
+      entry.unregisterEggSkip?.()
+      entry.unregisterEggSkip = null
+      this.group.remove(entry.easterEgg)
+      entry.easterEgg.geometry.dispose()
+      entry.easterEgg.dispose()
+      retire(entry.easterEgg)
+      entry.easterEgg = null
+    }
+    if (entry.collider && entry.collider.isValid()) {
+      this.world.removeCollider(entry.collider, true)
+    }
+    entry.collider = null
+    this.stats.near = Math.max(0, this.stats.near - entry.nearTris)
+    this.stats.collider = Math.max(0, this.stats.collider - entry.colliderTris)
+    entry.nearTris = 0
+    entry.colliderTris = 0
+    this.placedCamX = NaN
+  }
+
+  private hasActiveMoverInside(entry: CavernEntry, movers?: readonly RAPIER.RigidBody[]): boolean {
+    if (!movers || movers.length === 0) return false
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
+    const c = entry.placement
+    const occR = c.clearRadius + MOVER_OCCUPIED_MARGIN
+    const occRSq = occR * occR
+    for (let j = 0; j < movers.length; j++) {
+      const body = movers[j]
+      if (!body.isValid()) continue
+      const t = body.translation()
+      const relX = c.centreX - t.x, relZ = c.centreZ - t.z
+      const wx = relX >= -half && relX < half ? c.centreX : c.centreX - size * Math.floor(relX * invSize + 0.5)
+      const wz = relZ >= -half && relZ < half ? c.centreZ : c.centreZ - size * Math.floor(relZ * invSize + 0.5)
+      const dx = wx - t.x, dz = wz - t.z
+      if (dx * dx + dz * dz <= occRSq) return true
+    }
+    return false
+  }
+
+  /**
+   * True when an unbuilt cavern at `candDistSq` from `(refX, refZ)` should materialize under the
+   * 4-entry LRU cap: always true below cap, or when a distant unoccupied victim exists, or when
+   * the candidate is strictly closer than the furthest unoccupied built cavern (`0.85` hysteresis
+   * prevents 5-cavern thrash when all sit inside `nearBuildD`).
+   */
+  private canEvictFor(
+    candDistSq: number,
+    refX: number,
+    refZ: number,
+    movers?: readonly RAPIER.RigidBody[],
+  ): boolean {
+    if (!this.lazyNear || this.nearBuiltCount < NEAR_LRU_CAP) return true
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
+    let furthestEvictableDSq = -1
+    for (let i = 0; i < this.entries.length; i++) {
+      const e = this.entries[i]
+      if (e.near === null) continue
+      if (this.hasActiveMoverInside(e, movers)) continue
+      const relX = e.placement.centreX - refX, relZ = e.placement.centreZ - refZ
+      const wx = relX >= -half && relX < half ? e.placement.centreX : e.placement.centreX - size * Math.floor(relX * invSize + 0.5)
+      const wz = relZ >= -half && relZ < half ? e.placement.centreZ : e.placement.centreZ - size * Math.floor(relZ * invSize + 0.5)
+      const dx = wx - refX, dz = wz - refZ
+      const dSq = dx * dx + dz * dz
+      if (dSq > e.nearBuildDSq) return true
+      if (dSq > furthestEvictableDSq) furthestEvictableDSq = dSq
+    }
+    return furthestEvictableDSq >= 0 && candDistSq < furthestEvictableDSq * 0.85
+  }
+
+  /**
+   * Enforce the 4-entry LRU VRAM cap on built 1 m near volumes + trimesh colliders in lazy mode
+   * (#705) so mobile VRAM stays bounded as caverns scale to 8..11 per world, without ever evicting
+   * a cavern actively occupied by a mover or closer than `keep`.
+   */
+  private enforceNearLru(
+    keep: CavernEntry,
+    refX: number,
+    refZ: number,
+    movers?: readonly RAPIER.RigidBody[],
+  ): void {
+    if (!this.lazyNear) return
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
+    const kRelX = keep.placement.centreX - refX, kRelZ = keep.placement.centreZ - refZ
+    const kwx = kRelX >= -half && kRelX < half ? keep.placement.centreX : keep.placement.centreX - size * Math.floor(kRelX * invSize + 0.5)
+    const kwz = kRelZ >= -half && kRelZ < half ? keep.placement.centreZ : keep.placement.centreZ - size * Math.floor(kRelZ * invSize + 0.5)
+    const keepDistSq = (kwx - refX) * (kwx - refX) + (kwz - refZ) * (kwz - refZ)
+    while (this.nearBuiltCount > NEAR_LRU_CAP) {
+      let victim: CavernEntry | null = null
+      let oldestTick = Infinity
+      let fallbackVictim: CavernEntry | null = null
+      let fallbackDistSq = keepDistSq
+      for (let i = 0; i < this.entries.length; i++) {
+        const e = this.entries[i]
+        if (e === keep || e.near === null) continue
+        if (this.hasActiveMoverInside(e, movers)) continue
+        const relX = e.placement.centreX - refX, relZ = e.placement.centreZ - refZ
+        const wx = relX >= -half && relX < half ? e.placement.centreX : e.placement.centreX - size * Math.floor(relX * invSize + 0.5)
+        const wz = relZ >= -half && relZ < half ? e.placement.centreZ : e.placement.centreZ - size * Math.floor(relZ * invSize + 0.5)
+        const dx = wx - refX, dz = wz - refZ
+        const dSq = dx * dx + dz * dz
+        if (dSq > fallbackDistSq) {
+          fallbackDistSq = dSq
+          fallbackVictim = e
+        }
+        if (dSq <= e.nearBuildDSq) continue
+        if (e.lastUsedTick < oldestTick) {
+          oldestTick = e.lastUsedTick
+          victim = e
+        }
+      }
+      const chosen = victim ?? fallbackVictim
+      if (!chosen) break
+      this.evictNear(chosen)
+    }
+  }
+
+  private ensureNear(
+    entry: CavernEntry,
+    wx: number,
+    wz: number,
+    markCurve = true,
+    movers?: readonly RAPIER.RigidBody[],
+  ): void {
+    if (entry.near !== null) {
+      entry.lastUsedTick = ++this.nearTouchSeq
+      return
+    }
+    const submerged = isSubmergedCavern(entry.placement)
     const volume = buildCavernVolume(this.sampler.data, entry.placement, 1)
-    const near = this.buildLevelMeshes(volume, 1, wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot))
+    const near = this.buildLevelMeshes(volume, 1, wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot), submerged)
     const sunShare = entry.far.ground.userData.caveSunShare
     if (sunShare !== undefined) {
       near.ground.userData.caveSunShare = sunShare
@@ -252,17 +449,36 @@ export class Caverns implements System {
       near.rock.userData.caveMouthSky = mouthSky
     }
     entry.near = near
-    // Lazily materialize instanced crystal formations inside the cavern when near detail loads (#662).
+    entry.lastUsedTick = ++this.nearTouchSeq
+    // Lazily materialize instanced crystal formations inside the cavern when near detail loads (#662, #705).
     if (entry.placement.hasCrystals) {
       const crystalData = buildCavernCrystalData(this.sampler.data, entry.placement, volume)
       if (crystalData.count > 0) {
         if (!this.crystalGeo) this.crystalGeo = createCrystalClusterGeometry()
         if (!this.crystalMat) this.crystalMat = createCavernCrystalMaterial()
-        const crystals = createCavernCrystalMesh(this.crystalGeo, this.crystalMat, crystalData, wx, wz, !this.lazyNear)
+        const crystals = createCavernCrystalMesh(
+          this.crystalGeo,
+          this.crystalMat,
+          crystalData,
+          wx,
+          wz,
+          !this.lazyNear,
+          isSeaCavern(entry.placement),
+        )
         this.group.add(crystals)
         entry.crystals = crystals
         entry.unregisterCrystalsSkip = registerPrePassSkip(this.scene, crystals)
       }
+    }
+    // Lazily materialize procedural back-chamber sanctum Easter egg for coastal grottos and sea caves (#705),
+    // reusing the shared `cavern-crystals` material with zero extra shader pipelines and zero collision traps.
+    const eggSpec = grottoEasterEggPlacement(entry.placement)
+    if (eggSpec) {
+      if (!this.crystalMat) this.crystalMat = createCavernCrystalMaterial()
+      const eggMesh = createGrottoEasterEggMesh(eggSpec, this.crystalMat, wx, wz, !this.lazyNear)
+      this.group.add(eggMesh)
+      entry.easterEgg = eggMesh
+      entry.unregisterEggSkip = registerPrePassSkip(this.scene, eggMesh)
     }
     entry.top = near.ground.geometry.boundingBox!.max.y
     entry.topAngleInvR = -1
@@ -273,9 +489,16 @@ export class Caverns implements System {
     entry.collider = this.world.createCollider(desc)
     entry.colX = wx
     entry.colZ = wz
-    this.stats.near += (volume.ground.indices.length + volume.rock.indices.length) / 3
-    this.stats.collider += volume.collider.indices.length / 3
+    const nearTris = (volume.ground.indices.length + volume.rock.indices.length) / 3
+    const colliderTris = volume.collider.indices.length / 3
+    entry.nearTris = nearTris
+    entry.colliderTris = colliderTris
+    this.stats.near += nearTris
+    this.stats.collider += colliderTris
     this.stats.ms += volume.ms
+    const refX = Number.isFinite(this.lastSyncX) ? this.lastSyncX : wx
+    const refZ = Number.isFinite(this.lastSyncZ) ? this.lastSyncZ : wz
+    this.enforceNearLru(entry, refX, refZ, movers)
     if (markCurve) markStaticCurveTree(this.group)
   }
 
@@ -283,7 +506,7 @@ export class Caverns implements System {
     const data = this.sampler.data
     const farVol = buildCavernVolume(data, c, 2)
     this.stats.ms += farVol.ms
-    const far = this.buildLevelMeshes(farVol, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot))
+    const far = this.buildLevelMeshes(farVol, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c))
     this.stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
     const top = far.ground.geometry.boundingBox!.max.y
     const lodD = LOD_DISTANCE + c.clearRadius
@@ -294,7 +517,12 @@ export class Caverns implements System {
       far,
       crystals: null,
       unregisterCrystalsSkip: null,
+      easterEgg: null,
+      unregisterEggSkip: null,
       collider: null,
+      nearTris: 0,
+      colliderTris: 0,
+      lastUsedTick: 0,
       colX: c.centreX,
       colZ: c.centreZ,
       top,
@@ -359,6 +587,7 @@ export class Caverns implements System {
     const stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
     this.stats = stats
     const caverns = data.caverns ?? []
+    this.hasVolcanoChamber = caverns.some(isVolcanoChamber)
     if (this.deferFar && caverns.length > 1) {
       // Build ONLY the spawn-nearest cavern's 2 m far volume synchronously so precompileMeshes()
       // immediately has real cavern-ground-2m + cavern-rock-2m; defer remaining caverns into
@@ -443,8 +672,9 @@ export class Caverns implements System {
       const wz = relZ >= -half && relZ < half ? c.centreZ : c.centreZ - size * Math.floor(relZ * invSize + 0.5)
       if (!entry.near) {
         const dx = wx - px, dz = wz - pz
-        if (dx * dx + dz * dz <= entry.nearBuildDSq) {
-          this.ensureNear(entry, wx, wz)
+        const dSq = dx * dx + dz * dz
+        if (dSq <= entry.nearBuildDSq && this.canEvictFor(dSq, px, pz, movers)) {
+          this.ensureNear(entry, wx, wz, true, movers)
           this.placedCamX = NaN
           continue
         }
@@ -460,8 +690,9 @@ export class Caverns implements System {
             const mwx = mRelX >= -half && mRelX < half ? c.centreX : c.centreX - size * Math.floor(mRelX * invSize + 0.5)
             const mwz = mRelZ >= -half && mRelZ < half ? c.centreZ : c.centreZ - size * Math.floor(mRelZ * invSize + 0.5)
             const mdx = mwx - t.x, mdz = mwz - t.z
-            if (mdx * mdx + mdz * mdz <= moverRSq) {
-              this.ensureNear(entry, mwx, mwz)
+            const mdSq = mdx * mdx + mdz * mdz
+            if (mdSq <= moverRSq && this.canEvictFor(mdSq, t.x, t.z, movers)) {
+              this.ensureNear(entry, mwx, mwz, true, movers)
               this.placedCamX = NaN
               triggered = true
               break
@@ -472,6 +703,12 @@ export class Caverns implements System {
         entry.colX = wx
         entry.colZ = wz
         continue
+      }
+      if (entry.near) {
+        const dx = wx - px, dz = wz - pz
+        if (dx * dx + dz * dz <= entry.nearBuildDSq || this.hasActiveMoverInside(entry, movers)) {
+          entry.lastUsedTick = ++this.nearTouchSeq
+        }
       }
       if (!moved || (wx === entry.colX && wz === entry.colZ)) continue
       entry.colX = wx
@@ -536,6 +773,7 @@ export class Caverns implements System {
           if (entry.near.rock.visible) entry.near.rock.visible = false
         }
         if (entry.crystals && entry.crystals.visible) entry.crystals.visible = false
+        if (entry.easterEgg && entry.easterEgg.visible) entry.easterEgg.visible = false
         if (entry.far.ground.visible) entry.far.ground.visible = false
         if (entry.far.rock.visible) entry.far.rock.visible = false
         continue
@@ -546,6 +784,7 @@ export class Caverns implements System {
       if (entry.near) {
         const level = entry.near
         if (useNear) {
+          entry.lastUsedTick = ++this.nearTouchSeq
           if (level.ground.position.x !== wx || level.ground.position.z !== wz) {
             level.ground.position.set(wx, 0, wz)
             level.ground.updateMatrix()
@@ -567,6 +806,14 @@ export class Caverns implements System {
             entry.crystals.updateMatrixWorld(true)
           }
           if (entry.crystals.visible !== rockOn) entry.crystals.visible = rockOn
+        }
+        if (entry.easterEgg) {
+          if (rockOn && (entry.easterEgg.position.x !== wx || entry.easterEgg.position.z !== wz)) {
+            entry.easterEgg.position.set(wx, 0, wz)
+            entry.easterEgg.updateMatrix()
+            entry.easterEgg.updateMatrixWorld(true)
+          }
+          if (entry.easterEgg.visible !== rockOn) entry.easterEgg.visible = rockOn
         }
       }
       const farOn = !useNear
@@ -600,8 +847,11 @@ export class Caverns implements System {
     return this.precompileMeshes()
   }
 
-  update(): void {
+  update(dt = 0): void {
     if (this.pendingFar.length > 0) this.flushPendingFar()
+    if (dt > 0 && this.hasVolcanoChamber && !(this.sampler.data.caves?.length)) {
+      this.caveRock.clock.value += dt
+    }
     this.place()
   }
 
@@ -628,6 +878,7 @@ export class Caverns implements System {
     const n = this.entries.length
     for (let k = 0; k < n; k++) {
       const entry = this.entries[(this.sunCursor + k) % n]
+      if (isSubmergedCavern(entry.placement)) continue
       const sun = entry.sun
       const near = !cam || (cam.x - entry.colX) ** 2 + (cam.z - entry.colZ) ** 2 < SUN_NEAR * SUN_NEAR
       if (!near || dir.x * sun.x + dir.y * sun.y + dir.z * sun.z > SUN_STEP_COS) continue
@@ -657,12 +908,21 @@ export class Caverns implements System {
     if (!horizonSky.valid) return
     for (const entry of this.entries) {
       const c = entry.placement
-      const colour = horizonToward(-c.dirX, -c.dirZ, entry.mouthSky)
-      if (c.through) {
-        const b = horizonToward(c.dirX, c.dirZ, _mouthSkyB)
-        colour[0] = (colour[0] + b[0]) * 0.5
-        colour[1] = (colour[1] + b[1]) * 0.5
-        colour[2] = (colour[2] + b[2]) * 0.5
+      let colour: [number, number, number]
+      if (isSubmergedCavern(c)) {
+        // Underwater sea caves keep pure submarine ambient without dry sky horizon tint (#705).
+        entry.mouthSky[0] = 0
+        entry.mouthSky[1] = 0
+        entry.mouthSky[2] = 0
+        colour = entry.mouthSky
+      } else {
+        colour = horizonToward(-c.dirX, -c.dirZ, entry.mouthSky)
+        if (c.through) {
+          const b = horizonToward(c.dirX, c.dirZ, _mouthSkyB)
+          colour[0] = (colour[0] + b[0]) * 0.5
+          colour[1] = (colour[1] + b[1]) * 0.5
+          colour[2] = (colour[2] + b[2]) * 0.5
+        }
       }
       if (entry.near) { entry.near.ground.userData.caveMouthSky = colour; entry.near.rock.userData.caveMouthSky = colour }
       entry.far.ground.userData.caveMouthSky = colour

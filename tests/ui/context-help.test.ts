@@ -36,7 +36,7 @@ describe('contextual help', () => {
     expect(ids({ ...all, locked: true })).toEqual(['jet.throttle', 'jet.mode', 'liftoff', 'zorb', 'flip', 'unlock'])
     // Free, the column's own Flip row offers it; the keys come first.
     expect(ids(all)).toEqual(['jet.0', 'jet.1', 'jet.2', 'jet.3', 'liftoff', 'zorb'])
-    expect(helpEntries({ ...base, kind: 'buggy', sunk: 'zorb', locked: true })[0]).toMatchObject({ caps: ['X'], kind: 'prompt', action: 'zorb' })
+    expect(helpEntries({ ...base, kind: 'buggy', sunk: 'zorb', locked: true })[0]).toMatchObject({ caps: ['Z'], kind: 'prompt', action: 'zorb' })
     expect(helpEntries({ ...base, kind: 'buggy', sunk: 'wings', locked: true })[0].caps).toEqual(['Space'])
   })
   it('names thumb buttons on touch, from the first takeoff onward', () => {
