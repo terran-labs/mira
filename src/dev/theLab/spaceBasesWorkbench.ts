@@ -167,6 +167,10 @@ export async function mountSpaceBases(
       <fieldset>
         <legend>Test Vehicle (Real Physics)</legend>
         <div class="sb-vehicle-grid" id="sb-vehicles" role="group" aria-label="Drive vehicles"></div>
+        <div class="sb-config-row" id="sb-config-row" hidden>
+          <button type="button" id="sb-config-standard" aria-pressed="true">Standard</button>
+          <button type="button" id="sb-config-leviathan" aria-pressed="false">Leviathan</button>
+        </div>
       </fieldset>
       <fieldset>
         <legend>World &amp; Detail</legend>
@@ -193,6 +197,10 @@ export async function mountSpaceBases(
   const designSelect = find<HTMLSelectElement>('sb-design')
   const designPills = find<HTMLElement>('sb-design-pills')
   const vehicleBox = find<HTMLElement>('sb-vehicles')
+  const configRow = find<HTMLElement>('sb-config-row')
+  const configStandardBtn = find<HTMLButtonElement>('sb-config-standard')
+  const configLeviathanBtn = find<HTMLButtonElement>('sb-config-leviathan')
+  let vehicleConfig = 0
   const biomeSelect = find<HTMLSelectElement>('sb-biome')
   const seedInput = find<HTMLInputElement>('sb-seed')
   const randSeedBtn = find<HTMLButtonElement>('sb-rand-seed')
@@ -517,10 +525,15 @@ export async function mountSpaceBases(
     input.releaseAll()
     input.hoverStrafeEnabled = kind === 'hovercraft'
     syncTouchExternal()
+    const hasLeviathan = kind === 'omega' || kind === 'cyber'
+    configRow.hidden = !hasLeviathan
+    const effectiveConfig = hasLeviathan ? vehicleConfig : 0
+    configStandardBtn.setAttribute('aria-pressed', String(effectiveConfig === 0))
+    configLeviathanBtn.setAttribute('aria-pressed', String(effectiveConfig !== 0))
     const pose = currentBase?.spawn ?? { x: 0, y: 0, z: 36, heading: 0 }
     const opt = vehicleOptionById(kind)
-    const startPos = new T.Vector3(pose.x, pose.y + opt.spawnHeight, pose.z)
-    activeVehicle = createVehicle(labGame, flatTerrain, kind, startPos, pose.heading, 0, true)
+    const startPos = new T.Vector3(pose.x, pose.y + opt.spawnHeight + (effectiveConfig !== 0 ? 0.35 : 0), pose.z)
+    activeVehicle = createVehicle(labGame, flatTerrain, kind, startPos, pose.heading, effectiveConfig, true)
     scene.add(activeVehicle.object)
     // Settle visual transform immediately.
     activeVehicle.update(0, 1)
@@ -540,10 +553,12 @@ export async function mountSpaceBases(
     glassTint.value.set(plan.palette.glass)
     apronMat.color.set(plan.palette.ground || groundPal.groundLight)
 
-    const built1 = buildSpaceBaseGeometry(plan, 1, true, () => 0)
-    const built0 = buildSpaceBaseGeometry(plan, 0, false, () => 0)
-    const built2 = buildSpaceBaseGeometry(plan, 2, false, () => 0)
-    const built3 = buildSpaceBaseGeometry(plan, 3, false, () => 0)
+    // Arrival Court builds its own wheel-track aprons inside buildArrivalCourtPlan (match SpaceBaseSystem.ts).
+    const labGroundY = state.archetype === 'arrival-court' ? undefined : () => 0
+    const built1 = buildSpaceBaseGeometry(plan, 1, true, labGroundY)
+    const built0 = buildSpaceBaseGeometry(plan, 0, false, labGroundY)
+    const built2 = buildSpaceBaseGeometry(plan, 2, false, labGroundY)
+    const built3 = buildSpaceBaseGeometry(plan, 3, false, labGroundY)
     const builtByLod = [built0, built1, built2, built3] as const
 
     const root = new T.Group()
@@ -669,6 +684,14 @@ export async function mountSpaceBases(
       syncUrlAndWorldLink()
     }, { signal })
   }
+  configStandardBtn.addEventListener('click', () => {
+    vehicleConfig = 0
+    spawnVehicle(state.vehicle)
+  }, { signal })
+  configLeviathanBtn.addEventListener('click', () => {
+    vehicleConfig = 3
+    spawnVehicle(state.vehicle)
+  }, { signal })
 
   biomeSelect.addEventListener('change', () => {
     state.biome = biomeSelect.value as RecipeId

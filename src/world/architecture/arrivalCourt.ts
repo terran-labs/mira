@@ -37,10 +37,10 @@ export function buildArrivalCourtPlan(
       { angle: -Math.PI * 0.5, halfArc: 0.44 }, // North ramp down to world
     ],
   })
-  const domeR = 7.2
+  const domeR = 7.0
   primitives.push({
     kind: 'dome',
-    x: eastX + 3.6, y: eastDeckY + 0.08, z: eastZ - 1.2,
+    x: eastX + 4.2, y: eastDeckY + 0.08, z: eastZ - 1.2,
     radius: domeR, subdivisions: 2, haloRing: true,
     biosphere: {
       seed: (seed ^ 0x5671) >>> 0,
@@ -74,11 +74,11 @@ export function buildArrivalCourtPlan(
     },
   })
 
-  // Leave the east ground exit open beneath the bridge.
+  // Leave the east ground exit open beneath the bridge (flush rim junction, zero coplanar deck Z-fighting).
   primitives.push({
     kind: 'skybridge',
-    from: [eastX, eastDeckY, seZ - seR + 1.4],
-    to: [eastX, eastDeckY, eastZ + eastR - 1.4],
+    from: [eastX, eastDeckY + 0.015, seZ - seR + 0.35],
+    to: [eastX, eastDeckY + 0.015, eastZ + eastR - 0.35],
     halfWidth: bridgeHalfWidth,
     thickness: bridgeThickness,
     pylons: 0,

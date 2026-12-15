@@ -252,7 +252,29 @@ export function spaceBaseSpawnPose(plan: SpaceBasePlan, designId: SpaceBaseDesig
   }
 
   if (bestRamp) {
-    const approachDist = 11
+    const isClearOfObstacles = (px: number, pz: number): boolean => {
+      for (const prim of plan.primitives) {
+        if (prim.kind === 'spire' || prim.kind === 'minaret') {
+          if (Math.hypot(px - prim.x, pz - prim.z) < prim.baseRadius * 1.8 + 4.5) return false
+        } else if (prim.kind === 'dome' || prim.kind === 'onion-dome') {
+          if (prim.y <= 1.5 && Math.hypot(px - prim.x, pz - prim.z) < prim.radius + 4.5) return false
+        }
+      }
+      return true
+    }
+    for (const approachDist of [12, 16, 20, 8]) {
+      const sx = bestRamp.x - bestRamp.ux * approachDist
+      const sz = bestRamp.z - bestRamp.uz * approachDist
+      if (isClearOfObstacles(sx, sz)) {
+        return {
+          x: sx,
+          y: 0,
+          z: sz,
+          heading: Math.atan2(-bestRamp.ux, -bestRamp.uz),
+        }
+      }
+    }
+    const approachDist = 14
     return {
       x: bestRamp.x - bestRamp.ux * approachDist,
       y: 0,

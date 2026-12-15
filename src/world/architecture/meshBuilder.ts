@@ -27,6 +27,7 @@ import {
   type OnionDomeSpec,
   type OverpassSpec,
   type PlinthSkirtSpec,
+  type RailGap,
   type RampSpec,
   type RoomSpec,
   type SkybridgeSpec,
@@ -96,6 +97,27 @@ function inOpening(angle: number, openings?: readonly { readonly angle: number; 
     if (Math.abs(normAngle(angle - o.angle)) <= o.halfArc) return true
   }
   return false
+}
+
+function inRailGap(x: number, z: number, gaps?: readonly RailGap[]): boolean {
+  if (!gaps || gaps.length === 0) return false
+  for (let i = 0; i < gaps.length; i++) {
+    const g = gaps[i]
+    const dx = x - g.x
+    const dz = z - g.z
+    if (dx * dx + dz * dz <= g.radius * g.radius) return true
+  }
+  return false
+}
+
+function footingBottomY(
+  x: number,
+  z: number,
+  defaultFloor: number,
+  localGroundY?: (lx: number, lz: number) => number,
+): number {
+  if (!localGroundY) return defaultFloor
+  return Math.min(defaultFloor, localGroundY(x, z) - 4.0)
 }
 
 class MeshCollector {
@@ -321,11 +343,24 @@ class MeshCollector {
 }
 
 /** Tapered ground plinth retaining skirt so every station anchors solidly into rolling terrain. */
-function emitPlinth(m: MeshCollector, p: PlinthSkirtSpec, lod: SpaceBaseLod): void {
+function emitPlinth(
+  m: MeshCollector,
+  p: PlinthSkirtSpec,
+  lod: SpaceBaseLod,
+  localGroundY?: (lx: number, lz: number) => number,
+): void {
   const { x, y, z, topRadius, bottomRadius, depth, yaw = 0 } = p
-  const sides = lod === 0 ? Math.round(p.sides * 1.4) : lod === 1 ? p.sides : lod === 2 ? Math.max(8, Math.round(p.sides * 0.6)) : Math.max(8, Math.round(p.sides * 0.45))
+  const sides = lod <= 1 ? p.sides : lod === 2 ? Math.max(8, Math.round(p.sides * 0.6)) : Math.max(8, Math.round(p.sides * 0.45))
   const yTop = y - 0.12
-  const yBot = y - depth
+  let yBot = y - depth
+  if (localGroundY) {
+    for (let i = 0; i < 8; i++) {
+      const a = yaw + (i / 8) * Math.PI * 2
+      const gx = x + Math.cos(a) * bottomRadius
+      const gz = z + Math.sin(a) * bottomRadius
+      yBot = Math.min(yBot, localGroundY(gx, gz) - 4.0)
+    }
+  }
   for (let i = 0; i < sides; i++) {
     const a0 = yaw + (i / sides) * Math.PI * 2
     const a1 = yaw + ((i + 1) / sides) * Math.PI * 2
@@ -338,11 +373,19 @@ function emitPlinth(m: MeshCollector, p: PlinthSkirtSpec, lod: SpaceBaseLod): vo
   }
 }
 
-function emitDeck(m: MeshCollector, d: DeckSpec, lod: SpaceBaseLod): void {
-  const { x, y, z, radius, innerRadius = 0, thickness, yaw = 0, guardRails, railHeight = 1.15, railOpenings } = d
-  const sides = lod === 0 ? Math.round(d.sides * 1.5) : lod === 1 ? d.sides : lod === 2 ? Math.max(10, Math.round(d.sides * 0.6)) : Math.max(8, Math.round(d.sides * 0.45))
+function emitDeck(
+  m: MeshCollector,
+  d: DeckSpec,
+  lod: SpaceBaseLod,
+  localGroundY?: (lx: number, lz: number) => number,
+): void {
+  const { x, y, z, radius, innerRadius = 0, thickness, yaw = 0, guardRails, railHeight = 1.15, railOpenings, railGaps } = d
+  // Keep LOD0 and LOD1 polygon counts identical on drivable decks so LOD0 rims & railings match the LOD1 Rapier collider.
+  const sides = lod <= 1 ? d.sides : lod === 2 ? Math.max(10, Math.round(d.sides * 0.6)) : Math.max(8, Math.round(d.sides * 0.45))
   const yTop = y, yBot = y - thickness
   const effRailH = Math.max(1.15, railHeight)
+  const isGroundPlaza = innerRadius <= 0.2 && y > 0.08 && y <= 0.65
+  const apronR = radius + 2.0
   for (let i = 0; i < sides; i++) {
     const a0 = yaw + (i / sides) * Math.PI * 2
     const a1 = yaw + ((i + 1) / sides) * Math.PI * 2
@@ -352,7 +395,7 @@ function emitDeck(m: MeshCollector, d: DeckSpec, lod: SpaceBaseLod): void {
     const oT1: V3 = [x + c1 * radius, yTop, z + s1 * radius]
     const oB0: V3 = [x + c0 * (radius * 0.96), yBot, z + s0 * (radius * 0.96)]
     const oB1: V3 = [x + c1 * (radius * 0.96), yBot, z + s1 * (radius * 0.96)]
-    m.addQuad('shell', oB0, oT0, oT1, oB1, true)
+    m.addQuad('shell', oB0, oT0, oT1, oB1, !isGroundPlaza)
     if (innerRadius > 0.2) {
       const iT0: V3 = [x + c0 * innerRadius, yTop, z + s0 * innerRadius]
       const iT1: V3 = [x + c1 * innerRadius, yTop, z + s1 * innerRadius]
@@ -365,13 +408,27 @@ function emitDeck(m: MeshCollector, d: DeckSpec, lod: SpaceBaseLod): void {
     } else {
       m.addTri('deck', [x, yTop, z], oT1, oT0, true)
       m.addTri('shell', [x, yBot, z], oB0, oB1, false)
+      // Gentle drivable perimeter bevel apron on ground plazas so low-clearance vehicles roll onto the plaza smoothly.
+      if (isGroundPlaza) {
+        const ax0 = x + c0 * apronR, az0 = z + s0 * apronR
+        const ax1 = x + c1 * apronR, az1 = z + s1 * apronR
+        const g0 = localGroundY ? Math.min(-0.15, localGroundY(ax0, az0) - 0.12) : -0.15
+        const g1 = localGroundY ? Math.min(-0.15, localGroundY(ax1, az1) - 0.12) : -0.15
+        const toeY0 = Math.max(yTop - 0.70, g0)
+        const toeY1 = Math.max(yTop - 0.70, g1)
+        const aB0: V3 = [ax0, toeY0, az0]
+        const aB1: V3 = [ax1, toeY1, az1]
+        m.addQuad('deck', oT0, oT1, aB1, aB0, true)
+      }
     }
 
-    // Sleek futuristic guard railings along exposed elevated deck rim segments (leaving ramp openings clear!).
-    if (guardRails && y > 1.5 && !inOpening(aMid, railOpenings)) {
-      const rr = radius - 0.16
-      const p0: V3 = [x + c0 * rr, yTop, z + s0 * rr]
-      const p1: V3 = [x + c1 * rr, yTop, z + s1 * rr]
+    // Sleek futuristic guard railings along exposed elevated deck rim segments (leaving ramp & skybridge openings clear!).
+    const rr = radius - 0.16
+    const p0: V3 = [x + c0 * rr, yTop, z + s0 * rr]
+    const p1: V3 = [x + c1 * rr, yTop, z + s1 * rr]
+    const railMidX = (p0[0] + p1[0]) * 0.5
+    const railMidZ = (p0[2] + p1[2]) * 0.5
+    if (guardRails && y > 1.5 && !inOpening(aMid, railOpenings) && !inRailGap(railMidX, railMidZ, railGaps)) {
       if (lod <= 1) {
         m.addBeam('trim', p0, [p0[0], yTop + effRailH, p0[2]], 0.08, false)
         m.addBeam('glow', [p0[0], yTop + effRailH, p0[2]], [p1[0], yTop + effRailH, p1[2]], 0.065, false)
@@ -416,11 +473,13 @@ function emitDeck(m: MeshCollector, d: DeckSpec, lod: SpaceBaseLod): void {
     for (let i = 0; i < d.columns; i++) {
       const a = yaw + ((i + 0.5) / d.columns) * Math.PI * 2
       const cx = x + Math.cos(a) * colR, cz = z + Math.sin(a) * colR
-      m.addCylinder('shell', cx, -6.0, cz, 1.4, 0.95, yBot + 6.05, colSides, true)
+      const colBot = footingBottomY(cx, cz, -6.0, localGroundY)
+      m.addCylinder('shell', cx, colBot, cz, 1.4, 0.95, yBot - colBot + 0.05, colSides, true)
       if (lod === 0) {
-        // Hero close-up beveled column capital & base plinth collar.
+        // Hero close-up beveled column capital & terrain-seated base plinth collar.
+        const collarY = localGroundY ? Math.min(yBot - 1.4, localGroundY(cx, cz) - 0.15) : 0.0
         m.addCylinder('accent', cx, yBot - 1.1, cz, 0.98, 1.55, 1.12, colSides, false)
-        m.addCylinder('trim', cx, 0.0, cz, 1.85, 1.42, 0.95, colSides, false)
+        m.addCylinder('trim', cx, collarY, cz, 1.85, 1.42, 0.95, colSides, false)
       }
       if (lod <= 1) {
         m.addTorusRing('glow', cx, yBot - 0.8, cz, 1.15, 0.14, lod === 0 ? 14 : 10, 5)
@@ -443,6 +502,7 @@ function emitRibbon(
   openTip: boolean,
   lod: SpaceBaseLod,
   localGroundY?: (lx: number, lz: number) => number,
+  railGaps?: readonly RailGap[],
 ): void {
   const n = pts.length
   if (n < 2) return
@@ -494,6 +554,9 @@ function emitRibbon(
       for (const s of [-1, 1]) {
         const inner = halfWidth - cw
         const outer = halfWidth + 0.08
+        const cmx = ((p0[0] + r0[0] * s * halfWidth) + (p1[0] + r1[0] * s * halfWidth)) * 0.5
+        const cmz = ((p0[2] + r0[1] * s * halfWidth) + (p1[2] + r1[1] * s * halfWidth)) * 0.5
+        if (inRailGap(cmx, cmz, railGaps)) continue
         const a0: V3 = [p0[0] + r0[0] * s * inner, p0[1] + curbHeight, p0[2] + r0[1] * s * inner]
         const b0: V3 = [p0[0] + r0[0] * s * outer, p0[1] + curbHeight, p0[2] + r0[1] * s * outer]
         const a1: V3 = [p1[0] + r1[0] * s * inner, p1[1] + curbHeight, p1[2] + r1[1] * s * inner]
@@ -509,12 +572,13 @@ function emitRibbon(
       }
     }
 
-    // Futuristic stanchion + glowing top handrail + full-height solid barrier collider (#552).
+    // Futuristic stanchion + glowing top handrail + full-height solid barrier collider (#552, #542 rail gaps).
     if (railedHere) {
       const railOff = halfWidth - 0.1
       for (const s of [-1, 1]) {
         const b0: V3 = [p0[0] + r0[0] * s * railOff, p0[1], p0[2] + r0[1] * s * railOff]
         const b1: V3 = [p1[0] + r1[0] * s * railOff, p1[1], p1[2] + r1[1] * s * railOff]
+        if (inRailGap((b0[0] + b1[0]) * 0.5, (b0[2] + b1[2]) * 0.5, railGaps)) continue
         const t0: V3 = [b0[0], b0[1] + effRailH, b0[2]]
         const t1: V3 = [b1[0], b1[1] + effRailH, b1[2]]
         const mid0: V3 = [b0[0], b0[1] + effRailH * 0.55, b0[2]]
@@ -537,7 +601,8 @@ function emitRibbon(
 
     if (supportEvery > 0 && i > 0 && i % supportEvery === 0 && p0[1] > 1.8) {
       const supSides = lod === 0 ? 12 : lod === 1 ? 8 : lod === 2 ? 6 : 5
-      m.addCylinder('shell', p0[0], -6.0, p0[2], 1.15, 0.85, p0[1] - thickness + 6.05, supSides, true)
+      const supBot = footingBottomY(p0[0], p0[2], -6.0, localGroundY)
+      m.addCylinder('shell', p0[0], supBot, p0[2], 1.15, 0.85, p0[1] - thickness - supBot + 0.05, supSides, true)
       if (lod === 0) {
         m.addCylinder('accent', p0[0], p0[1] - thickness - 0.85, p0[2], 0.88, 1.32, 0.88, supSides, false)
       }
@@ -606,11 +671,11 @@ export function anchorRampPointsToTerrain(
     return extended
   }
 
-  // Case B: Terrain rises slightly above the ramp toe -> gently lift the first 3 points so the entry never buries.
+  // Case B: Terrain rises above the ramp toe -> gently lift the first 4 points so the entry never buries.
   if (entryG.max > p0[1] + 0.12) {
-    const lift = Math.min(1.6, entryG.max - p0[1] + 0.12)
+    const lift = Math.min(3.2, entryG.max - p0[1] + 0.12)
     const lifted: [number, number, number][] = pts.map((p, i) => {
-      const w = i === 0 ? 1 : i === 1 ? 0.55 : i === 2 ? 0.2 : 0
+      const w = i === 0 ? 1 : i === 1 ? 0.65 : i === 2 ? 0.35 : i === 3 ? 0.12 : 0
       return [p[0], p[1] + lift * w, p[2]]
     })
     return lifted
@@ -628,21 +693,32 @@ function emitRamp(
   emitRibbon(
     m, anchoredPts, r.halfWidth, r.thickness, false,
     r.curbHeight ?? 0.35, r.supportEvery ?? 4, Boolean(r.glowRails),
-    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY,
+    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY, r.railGaps,
   )
 }
 
-function emitOverpass(m: MeshCollector, o: OverpassSpec, lod: SpaceBaseLod): void {
+function emitOverpass(
+  m: MeshCollector,
+  o: OverpassSpec,
+  lod: SpaceBaseLod,
+  localGroundY?: (lx: number, lz: number) => number,
+): void {
   const step = o.pylons && o.pylons > 0 ? Math.max(2, Math.floor(o.points.length / o.pylons)) : 4
   emitRibbon(
     m, o.points, o.halfWidth, o.thickness, Boolean(o.closed),
     0.42, step, Boolean(o.glowRails),
-    Boolean(o.guardRails), o.railHeight ?? 1.15, false, lod,
+    Boolean(o.guardRails), o.railHeight ?? 1.15, false, lod, localGroundY, o.railGaps,
   )
 }
 
-function emitSkybridge(m: MeshCollector, s: SkybridgeSpec, lod: SpaceBaseLod): void {
-  const steps = lod === 0 ? 12 : lod === 1 ? 8 : lod === 2 ? 6 : 4
+function emitSkybridge(
+  m: MeshCollector,
+  s: SkybridgeSpec,
+  lod: SpaceBaseLod,
+  localGroundY?: (lx: number, lz: number) => number,
+): void {
+  // Keep LOD0 and LOD1 bridge camber segments identical so LOD0 road matches the LOD1 Rapier collider.
+  const steps = lod <= 1 ? 8 : lod === 2 ? 6 : 4
   const pts: [number, number, number][] = []
   for (let i = 0; i <= steps; i++) {
     const t = i / steps
@@ -658,7 +734,7 @@ function emitSkybridge(m: MeshCollector, s: SkybridgeSpec, lod: SpaceBaseLod): v
   emitRibbon(
     m, pts, s.halfWidth, s.thickness, false,
     0.42, supportStep, s.glowRails ?? true,
-    s.guardRails ?? true, s.railHeight ?? 1.18, false, lod,
+    s.guardRails ?? true, s.railHeight ?? 1.18, false, lod, localGroundY,
   )
 }
 
@@ -670,9 +746,28 @@ function emitRoom(m: MeshCollector, r: RoomSpec, lod: SpaceBaseLod): void {
   ]
   const halfL = length * 0.5
 
-  // Drivable hangar floor slab (with outward-wound +Y top surface).
+  // Drivable hangar floor slab (with outward-wound +Y top surface) + smooth portal entry bevels.
   m.addBox('deck', x, y - 0.35, z, halfWidth + wallThickness, 0.35, halfL, yaw, true)
+  const bevelRun = 1.4
+  const bevelDrop = -0.22
+  m.addQuad(
+    'deck',
+    pt(-portalHalfWidth, 0, halfL),
+    pt(-portalHalfWidth, bevelDrop, halfL + bevelRun),
+    pt(portalHalfWidth, bevelDrop, halfL + bevelRun),
+    pt(portalHalfWidth, 0, halfL),
+    true,
+  )
+  m.addQuad(
+    'deck',
+    pt(-portalHalfWidth, bevelDrop, -halfL - bevelRun),
+    pt(-portalHalfWidth, 0, -halfL),
+    pt(portalHalfWidth, 0, -halfL),
+    pt(portalHalfWidth, bevelDrop, -halfL - bevelRun),
+    true,
+  )
 
+  const terraceTopY = ceilingHeight + 1.0
   const archSteps = lod === 0 ? 14 : lod === 1 ? 10 : lod === 2 ? 7 : 5
   const lenSteps = lod <= 1 ? ribCount : Math.max(2, Math.round(ribCount * 0.5))
   for (let iz = 0; iz < lenSteps; iz++) {
@@ -687,9 +782,12 @@ function emitRoom(m: MeshCollector, r: RoomSpec, lod: SpaceBaseLod): void {
       const role: ArchMaterialRole = inSkylight && isCrown ? 'glass' : 'shell'
       const innerR0X = Math.cos(a0) * halfWidth, innerR0Y = Math.sin(a0) * ceilingHeight
       const innerR1X = Math.cos(a1) * halfWidth, innerR1Y = Math.sin(a1) * ceilingHeight
-      const outerR0X = Math.cos(a0) * (halfWidth + wallThickness), outerR0Y = Math.sin(a0) * (ceilingHeight + 1.2)
-      const outerR1X = Math.cos(a1) * (halfWidth + wallThickness), outerR1Y = Math.sin(a1) * (ceilingHeight + 1.2)
-      m.addQuad(role, pt(outerR0X, outerR0Y, z0), pt(outerR1X, outerR1Y, z0), pt(outerR1X, outerR1Y, z1), pt(outerR0X, outerR0Y, z1), true)
+      // Keep outer vault crown strictly below the flat roof terrace/skylight slab so it never pokes through.
+      const outerR0X = Math.cos(a0) * (halfWidth + wallThickness)
+      const outerR0Y = Math.min(terraceTopY - 0.04, Math.sin(a0) * (ceilingHeight + 1.2))
+      const outerR1X = Math.cos(a1) * (halfWidth + wallThickness)
+      const outerR1Y = Math.min(terraceTopY - 0.04, Math.sin(a1) * (ceilingHeight + 1.2))
+      m.addQuad(role, pt(outerR0X, outerR0Y, z0), pt(outerR1X, outerR1Y, z0), pt(outerR1X, outerR1Y, z1), pt(outerR0X, outerR0Y, z1), !(inSkylight && isCrown))
       m.addQuad(role, pt(innerR1X, innerR1Y, z0), pt(innerR0X, innerR0Y, z0), pt(innerR0X, innerR0Y, z1), pt(innerR1X, innerR1Y, z1), role === 'shell')
     }
     if (lod <= 1) {
@@ -703,8 +801,7 @@ function emitRoom(m: MeshCollector, r: RoomSpec, lod: SpaceBaseLod): void {
     }
   }
 
-  // Flat drivable roof sky-terrace flanks + flush collidable crystal skylight roof strip across crown (#552).
-  const terraceTopY = ceilingHeight + 1.0
+  // Flat drivable roof sky-terrace flanks + flush collidable crystal skylight roof strip across crown (#552, #542 rail gaps).
   const skyHalfW = halfWidth * 0.28
   if (r.skylight) {
     m.addQuad(
@@ -716,24 +813,30 @@ function emitRoom(m: MeshCollector, r: RoomSpec, lod: SpaceBaseLod): void {
       true,
     )
   }
+  const railSegs = 12
   for (const side of [-1, 1]) {
     const [bx, by, bz] = pt(side * (halfWidth * 0.62), ceilingHeight + 0.65, 0)
     m.addBox('deck', bx, by, bz, halfWidth * 0.36, 0.35, halfL * 0.94, yaw, true)
     const railX = side * (halfWidth * 0.96)
     const rY = ceilingHeight + 1.0
     const zStart = -halfL * 0.9, zEnd = halfL * 0.9
-    if (lod <= 1) {
-      m.addBeam('glow', pt(railX, rY + 1.15, zStart), pt(railX, rY + 1.15, zEnd), 0.06, false)
-      m.addBeam('trim', pt(railX, rY + 0.55, zStart), pt(railX, rY + 0.55, zEnd), 0.05, false)
-      const posts = lod === 0 ? 8 : 5
-      for (let ip = 0; ip <= posts; ip++) {
-        const zp = zStart + (ip / posts) * (zEnd - zStart)
-        m.addBeam('trim', pt(railX, rY, zp), pt(railX, rY + 1.15, zp), 0.075, false)
+    for (let is = 0; is < railSegs; is++) {
+      const zs0 = zStart + (is / railSegs) * (zEnd - zStart)
+      const zs1 = zStart + ((is + 1) / railSegs) * (zEnd - zStart)
+      const p0 = pt(railX, rY, zs0)
+      const p1 = pt(railX, rY, zs1)
+      if (inRailGap((p0[0] + p1[0]) * 0.5, (p0[2] + p1[2]) * 0.5, r.railGaps)) continue
+      if (lod <= 1) {
+        m.addBeam('glow', [p0[0], p0[1] + 1.15, p0[2]], [p1[0], p1[1] + 1.15, p1[2]], 0.06, false)
+        m.addBeam('trim', [p0[0], p0[1] + 0.55, p0[2]], [p1[0], p1[1] + 0.55, p1[2]], 0.05, false)
+        if (lod === 0 || is % 2 === 0) {
+          m.addBeam('trim', p0, [p0[0], p0[1] + 1.15, p0[2]], 0.075, false)
+        }
+      } else if (lod === 2) {
+        m.addBeam('glow', [p0[0], p0[1] + 1.15, p0[2]], [p1[0], p1[1] + 1.15, p1[2]], 0.07, false)
       }
-    } else if (lod === 2) {
-      m.addBeam('glow', pt(railX, rY + 1.15, zStart), pt(railX, rY + 1.15, zEnd), 0.07, false)
+      m.addColliderBarrier(p0, p1, 1.18, 0.16)
     }
-    m.addColliderBarrier(pt(railX, rY, zStart), pt(railX, rY, zEnd), 1.18, 0.16)
   }
 
   for (const end of [-1, 1]) {
@@ -1136,11 +1239,17 @@ function emitDome(m: MeshCollector, d: DomeSpec, lod: SpaceBaseLod): void {
   }
 }
 
-function emitSpire(m: MeshCollector, s: SpireSpec, lod: SpaceBaseLod): void {
+function emitSpire(
+  m: MeshCollector,
+  s: SpireSpec,
+  lod: SpaceBaseLod,
+  localGroundY?: (lx: number, lz: number) => number,
+): void {
   const { x, y, z, baseRadius, height, fins, haloRings, leanX = 0, leanZ = 0 } = s
   const shaftSides = lod === 0 ? 14 : lod === 1 ? 10 : lod === 2 ? 8 : 6
-  // Anchor spire base 5 m into ground so outer spires never float on slopes.
-  m.addCylinder('shell', x, y - 5.0, z, baseRadius * 1.08, baseRadius * 0.16, height * 0.88 + 5.0, shaftSides, true, leanX, leanZ)
+  // Anchor ground spire bases deep into terrain so outer spires never float on steep slopes.
+  const baseY = y <= 1.5 ? footingBottomY(x, z, y - 5.0, localGroundY) : y - 1.2
+  m.addCylinder('shell', x, baseY, z, baseRadius * 1.08, baseRadius * 0.16, y + height * 0.88 - baseY, shaftSides, true, leanX, leanZ)
   m.addCylinder('glow', x + leanX * 0.88, y + height * 0.84, z + leanZ * 0.88, baseRadius * 0.32, 0.05, height * 0.18, Math.max(6, shaftSides - 2), false, leanX * 0.12, leanZ * 0.12)
 
   if (lod <= 2) {
@@ -1174,7 +1283,12 @@ function emitSpire(m: MeshCollector, s: SpireSpec, lod: SpaceBaseLod): void {
   }
 }
 
-function emitSweepingArch(m: MeshCollector, a: SweepingArchSpec, lod: SpaceBaseLod): void {
+function emitSweepingArch(
+  m: MeshCollector,
+  a: SweepingArchSpec,
+  lod: SpaceBaseLod,
+  localGroundY?: (lx: number, lz: number) => number,
+): void {
   const { x, y, z, yaw, halfSpan, height, thickness, sweep, glowSpine } = a
   const cosY = Math.cos(yaw), sinY = Math.sin(yaw)
   const pt = (lx: number, ly: number, lz: number): V3 => [
@@ -1200,6 +1314,18 @@ function emitSweepingArch(m: MeshCollector, a: SweepingArchSpec, lod: SpaceBaseL
     m.addQuad('shell', oB0, iB0, iB1, oB1, true)
     m.addQuad('shell', iB0, iF0, iF1, iB1, true)
     m.addQuad(glowSpine ? 'glow' : 'accent', oF0, oB0, oB1, oF1, true)
+  }
+  // Anchor ground-level sweeping arch piers into terrain so outer arches never float on slopes.
+  if (y <= 1.5) {
+    const hz = thickness * 0.55
+    for (const side of [-1, 1]) {
+      const [fx, , fz] = pt(side * (halfSpan + thickness * 0.5), 0, 0)
+      const footBot = footingBottomY(fx, fz, y - 3.5, localGroundY)
+      const footH = y - footBot
+      if (footH > 0.1) {
+        m.addBox('shell', fx, footBot + footH * 0.5, fz, thickness * 0.5, footH * 0.5, hz, yaw, true)
+      }
+    }
   }
 }
 
@@ -1303,12 +1429,18 @@ function emitGirihRosette(m: MeshCollector, g: GirihRosetteSpec, lod: SpaceBaseL
  */
 function emitOnionDome(m: MeshCollector, d: OnionDomeSpec, lod: SpaceBaseLod): void {
   const {
-    x, y, z, radius, domeHeight, drumHeight, ribs,
+    x, y, z, yaw = 0, radius, domeHeight, drumHeight, ribs,
     swell = 1.18, finialHeight = radius * 0.52,
     domeRole = 'shell', ribRole = 'accent',
     portalHalfWidth = 0, portalHeight = 0, portalAxes = 4,
     glowClerestory = true,
   } = d
+  const cosY = Math.cos(yaw), sinY = Math.sin(yaw)
+  const rotPt = (lx: number, py: number, lz: number): V3 => [
+    x + lx * cosY + lz * sinY,
+    py,
+    z - lx * sinY + lz * cosY,
+  ]
 
   const drumSides = lod === 0 ? Math.max(16, Math.round(ribs * 1.25)) : lod === 1 ? Math.max(12, ribs) : lod === 2 ? Math.max(10, Math.round(ribs * 0.7)) : 8
   const yDrumTop = y + drumHeight
@@ -1333,16 +1465,16 @@ function emitOnionDome(m: MeshCollector, d: OnionDomeSpec, lod: SpaceBaseLod): v
     const rIn = radius * 0.88
 
     if (yDrumTop - wallStartY > 0.25) {
-      const oB0: V3 = [x + c0 * rOut, wallStartY, z + s0 * rOut]
-      const oB1: V3 = [x + c1 * rOut, wallStartY, z + s1 * rOut]
-      const oT0: V3 = [x + c0 * rOut, yDrumTop, z + s0 * rOut]
-      const oT1: V3 = [x + c1 * rOut, yDrumTop, z + s1 * rOut]
+      const oB0 = rotPt(c0 * rOut, wallStartY, s0 * rOut)
+      const oB1 = rotPt(c1 * rOut, wallStartY, s1 * rOut)
+      const oT0 = rotPt(c0 * rOut, yDrumTop, s0 * rOut)
+      const oT1 = rotPt(c1 * rOut, yDrumTop, s1 * rOut)
       m.addQuad('shell', oB0, oT0, oT1, oB1, true)
       if (lod <= 2) {
-        const iB0: V3 = [x + c0 * rIn, wallStartY, z + s0 * rIn]
-        const iB1: V3 = [x + c1 * rIn, wallStartY, z + s1 * rIn]
-        const iT0: V3 = [x + c0 * rIn, yDrumTop, z + s0 * rIn]
-        const iT1: V3 = [x + c1 * rIn, yDrumTop, z + s1 * rIn]
+        const iB0 = rotPt(c0 * rIn, wallStartY, s0 * rIn)
+        const iB1 = rotPt(c1 * rIn, wallStartY, s1 * rIn)
+        const iT0 = rotPt(c0 * rIn, yDrumTop, s0 * rIn)
+        const iT1 = rotPt(c1 * rIn, yDrumTop, s1 * rIn)
         m.addQuad('shell', iB1, iT1, iT0, iB0, true)
         if (portalHere) {
           m.addQuad('accent', oB0, oB1, iB1, iB0, true)
@@ -1357,11 +1489,11 @@ function emitOnionDome(m: MeshCollector, d: OnionDomeSpec, lod: SpaceBaseLod): v
       const wa0 = a0 + (a1 - a0) * 0.24
       const wa1 = a0 + (a1 - a0) * 0.76
       const wr = radius + 0.08
-      const wb0: V3 = [x + Math.cos(wa0) * wr, winBot, z + Math.sin(wa0) * wr]
-      const wb1: V3 = [x + Math.cos(wa1) * wr, winBot, z + Math.sin(wa1) * wr]
-      const wt0: V3 = [x + Math.cos(wa0) * wr, winTop - 0.35, z + Math.sin(wa0) * wr]
-      const wt1: V3 = [x + Math.cos(wa1) * wr, winTop - 0.35, z + Math.sin(wa1) * wr]
-      const wPeak: V3 = [x + Math.cos(aMid) * (wr + 0.04), winTop, z + Math.sin(aMid) * (wr + 0.04)]
+      const wb0 = rotPt(Math.cos(wa0) * wr, winBot, Math.sin(wa0) * wr)
+      const wb1 = rotPt(Math.cos(wa1) * wr, winBot, Math.sin(wa1) * wr)
+      const wt0 = rotPt(Math.cos(wa0) * wr, winTop - 0.35, Math.sin(wa0) * wr)
+      const wt1 = rotPt(Math.cos(wa1) * wr, winTop - 0.35, Math.sin(wa1) * wr)
+      const wPeak = rotPt(Math.cos(aMid) * (wr + 0.04), winTop, Math.sin(aMid) * (wr + 0.04))
       m.addQuad('glow', wb0, wt0, wt1, wb1, false)
       m.addTri('glow', wt0, wPeak, wt1, false)
     }
@@ -1574,11 +1706,17 @@ function emitOgeeArch(m: MeshCollector, a: OgeeArchSpec, lod: SpaceBaseLod): voi
  * Emit a slender fluted futuristic Arabian Nights minaret sky-spire with cantilevered
  * muqarnas balconies, open lantern pavilion, miniature ribbed onion cupola & glowing beacon rings (#546).
  */
-function emitMinaret(m: MeshCollector, s: MinaretSpireSpec, lod: SpaceBaseLod): void {
+function emitMinaret(
+  m: MeshCollector,
+  s: MinaretSpireSpec,
+  lod: SpaceBaseLod,
+  localGroundY?: (lx: number, lz: number) => number,
+): void {
   const { x, y, z, baseRadius, height, flutes, balconies, haloRings, finialHeight = height * 0.16 } = s
 
   const plinthH = Math.min(6.0, height * 0.14)
-  m.addCylinder('shell', x, y - 5.5, z, baseRadius * 1.48, baseRadius * 1.28, plinthH + 5.5, lod <= 1 ? 8 : 6, true)
+  const baseY = y <= 1.5 ? footingBottomY(x, z, y - 5.5, localGroundY) : y - 1.5
+  m.addCylinder('shell', x, baseY, z, baseRadius * 1.48, baseRadius * 1.28, y + plinthH - baseY, lod <= 1 ? 8 : 6, true)
   if (lod <= 2) {
     m.addTorusRing('accent', x, y + plinthH, z, baseRadius * 1.30, 0.22, lod === 0 ? 12 : 8, 5)
   }
@@ -1658,29 +1796,32 @@ function emitMinaret(m: MeshCollector, s: MinaretSpireSpec, lod: SpaceBaseLod): 
 }
 
 /**
- * Emit a reflective geometric octagonal/dodecagonal desert oasis court basin (#546, #552).
+ * Emit a reflective geometric octagonal/dodecagonal desert oasis court basin (#546, #552, #542).
+ * Uses a gentle drivable 0.18 m coping rim with smooth outer and inner bevels so wheeled craft
+ * can roll cleanly into and out of the shallow turquoise basin without trapping on a vertical wall.
  */
 function emitOasisPool(m: MeshCollector, p: OasisPoolSpec, lod: SpaceBaseLod): void {
   const { x, y, z, radius, fountain = true } = p
-  const sides = lod === 0 ? Math.round(p.sides * 1.5) : lod <= 2 ? p.sides : Math.max(8, Math.round(p.sides * 0.75))
-  const yFloor = y - 0.12
-  const yWater = y + 0.16
-  const yRim = y + 0.44
+  const sides = lod <= 1 ? p.sides : lod === 2 ? p.sides : Math.max(8, Math.round(p.sides * 0.75))
+  const yFloor = y - 0.06
+  const yWater = y + 0.06
+  const yRim = y + 0.18
   for (let i = 0; i < sides; i++) {
     const a0 = (i / sides) * Math.PI * 2
     const a1 = ((i + 1) / sides) * Math.PI * 2
     const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1)
-    const rIn = radius * 0.90
+    const rFloor = radius * 0.85
+    const rIn = radius * 0.93
     const rOut = radius
-    const inB0: V3 = [x + c0 * rIn, yFloor, z + s0 * rIn]
-    const inB1: V3 = [x + c1 * rIn, yFloor, z + s1 * rIn]
+    const inB0: V3 = [x + c0 * rFloor, yFloor, z + s0 * rFloor]
+    const inB1: V3 = [x + c1 * rFloor, yFloor, z + s1 * rFloor]
     const inT0: V3 = [x + c0 * rIn, yRim, z + s0 * rIn]
     const inT1: V3 = [x + c1 * rIn, yRim, z + s1 * rIn]
     const outT0: V3 = [x + c0 * rOut, yRim, z + s0 * rOut]
     const outT1: V3 = [x + c1 * rOut, yRim, z + s1 * rOut]
-    const outB0: V3 = [x + c0 * (rOut + 0.55), y - 0.18, z + s0 * (rOut + 0.55)]
-    const outB1: V3 = [x + c1 * (rOut + 0.55), y - 0.18, z + s1 * (rOut + 0.55)]
-    // Upward-wound (+Y normal) coping rim top & gentle sloped outer curb + inward basin wall (#552).
+    const outB0: V3 = [x + c0 * (rOut + 1.2), y - 0.04, z + s0 * (rOut + 1.2)]
+    const outB1: V3 = [x + c1 * (rOut + 1.2), y - 0.04, z + s1 * (rOut + 1.2)]
+    // Upward-wound (+Y normal) coping rim top, gentle outer ramp (~10 deg), and sloped inner basin edge.
     m.addQuad('accent', inT0, inT1, outT1, outT0, true)
     m.addQuad('shell', outB0, outT0, outT1, outB1, true)
     m.addQuad('trim', inB1, inT1, inT0, inB0, true)
@@ -1689,13 +1830,13 @@ function emitOasisPool(m: MeshCollector, p: OasisPoolSpec, lod: SpaceBaseLod): v
     m.addTri('glass', [x, yWater, z], [x + c1 * rIn, yWater, z + s1 * rIn], [x + c0 * rIn, yWater, z + s0 * rIn], false)
   }
   if (lod <= 2) {
-    m.addTorusRing('glow', x, yWater + 0.04, z, radius * 0.88, 0.08, sides, 5)
+    m.addTorusRing('glow', x, yWater + 0.04, z, radius * 0.89, 0.07, sides, 5)
   }
   if (fountain && lod <= 2) {
     const fSides = lod === 0 ? 12 : 8
-    m.addCylinder('shell', x, yFloor, z, radius * 0.20, radius * 0.14, 0.95, fSides, true)
-    m.addCylinder('accent', x, yFloor + 0.95, z, radius * 0.24, radius * 0.18, 0.28, fSides, false)
-    m.addCylinder('glow', x, yFloor + 1.15, z, 0.35, 0.08, 1.85, fSides, false)
+    m.addCylinder('shell', x, yFloor, z, radius * 0.16, radius * 0.12, 0.9, fSides, true)
+    m.addCylinder('accent', x, yFloor + 0.9, z, radius * 0.20, radius * 0.15, 0.26, fSides, false)
+    m.addCylinder('glow', x, yFloor + 1.1, z, 0.32, 0.08, 1.8, fSides, false)
   }
 }
 
@@ -1712,18 +1853,18 @@ export function buildSpaceBaseGeometry(
   const m = new MeshCollector(buildCollider)
   for (const prim of plan.primitives) {
     switch (prim.kind) {
-      case 'plinth': emitPlinth(m, prim, lod); break
-      case 'deck': emitDeck(m, prim, lod); break
+      case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
+      case 'deck': emitDeck(m, prim, lod, localGroundY); break
       case 'ramp': emitRamp(m, prim, lod, localGroundY); break
-      case 'overpass': emitOverpass(m, prim, lod); break
-      case 'skybridge': emitSkybridge(m, prim, lod); break
+      case 'overpass': emitOverpass(m, prim, lod, localGroundY); break
+      case 'skybridge': emitSkybridge(m, prim, lod, localGroundY); break
       case 'room': emitRoom(m, prim, lod); break
       case 'dome': emitDome(m, prim, lod); break
-      case 'spire': emitSpire(m, prim, lod); break
-      case 'arch': emitSweepingArch(m, prim, lod); break
+      case 'spire': emitSpire(m, prim, lod, localGroundY); break
+      case 'arch': emitSweepingArch(m, prim, lod, localGroundY); break
       case 'onion-dome': emitOnionDome(m, prim, lod); break
       case 'ogee-arch': emitOgeeArch(m, prim, lod); break
-      case 'minaret': emitMinaret(m, prim, lod); break
+      case 'minaret': emitMinaret(m, prim, lod, localGroundY); break
       case 'girih-rosette': emitGirihRosette(m, prim, lod); break
       case 'oasis-pool': emitOasisPool(m, prim, lod); break
     }

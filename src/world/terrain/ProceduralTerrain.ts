@@ -1582,7 +1582,7 @@ export class ProceduralTerrain implements Terrain {
     }
     if (this.data.spaceBases && this.data.spaceBases.length) {
       for (const sb of this.data.spaceBases) {
-        obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius * 0.78, topY: sb.y + 42 })
+        obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius + 6, topY: sb.y + 42 })
       }
     }
     if (marsRocksOn) {

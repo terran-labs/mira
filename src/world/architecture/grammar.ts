@@ -210,6 +210,13 @@ export interface PlinthSkirtSpec {
   readonly yaw?: number
 }
 
+/** Circular XZ exclusion zone where guard railings & raised curbs open cleanly for a ramp or skybridge junction. */
+export interface RailGap {
+  readonly x: number
+  readonly z: number
+  readonly radius: number
+}
+
 /** Elevated or ground-level polygonal/circular drivable deck with glowing trim, optional columns, and guard rails. */
 export interface DeckSpec {
   readonly kind: 'deck'
@@ -229,6 +236,8 @@ export interface DeckSpec {
   readonly railHeight?: number
   /** Angles (radians) along the deck perimeter left open where ramps/skybridges connect. */
   readonly railOpenings?: readonly { readonly angle: number; readonly halfArc: number }[]
+  /** XZ circular zones where outer guardrails open cleanly for connecting ramps/skybridges. */
+  readonly railGaps?: readonly RailGap[]
 }
 
 /** Drivable ribbon ramp (straight, curved arc, or full multi-turn spiral) with automatic slope enforcement. */
@@ -246,6 +255,8 @@ export interface RampSpec {
   readonly railHeight?: number
   /** Keep the final lip open (e.g. jump kickers) instead of closing off with rails. */
   readonly openTip?: boolean
+  /** XZ circular zones where side guardrails/curbs open cleanly for side decks or junctions. */
+  readonly railGaps?: readonly RailGap[]
 }
 
 /** Elevated drivable overpass bridge or circular loop with guaranteed clearance underneath. */
@@ -260,6 +271,8 @@ export interface OverpassSpec {
   readonly glowRails?: boolean
   readonly guardRails?: boolean
   readonly railHeight?: number
+  /** XZ circular zones where overpass guardrails/curbs open cleanly for ramps and skybridges. */
+  readonly railGaps?: readonly RailGap[]
 }
 
 /** Elevated railed skybridge connecting a main hub structure to a satellite dome, pad, or deck. */
@@ -294,6 +307,8 @@ export interface RoomSpec {
   readonly skylight?: boolean
   readonly ribCount?: number
   readonly interiorBalconies?: boolean
+  /** XZ circular zones where rooftop side guardrails open cleanly for ramps and flanking skybridges. */
+  readonly railGaps?: readonly RailGap[]
 }
 
 /** Living greenhouse ecosystem housed inside a sealed Buckminster Fuller geodesic showcase dome. */
@@ -366,6 +381,8 @@ export interface OnionDomeSpec {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** Optional rotation around +Y (radians) so drive-through portals align with rotated bases. */
+  readonly yaw?: number
   /** Base drum radius (m); the bulbous belly swells cleanly beyond this before sweeping to a pointed apex. */
   readonly radius: number
   /** Height of the bulbous onion dome above its drum (m). */
@@ -667,4 +684,41 @@ export function buildStraightRampPoints(opts: {
     pts.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * yBlend, z0 + (z1 - z0) * t])
   }
   return pts
+}
+
+function pointToSegmentDist2D(
+  px: number, pz: number,
+  ax: number, az: number,
+  bx: number, bz: number,
+): number {
+  const dx = bx - ax, dz = bz - az
+  const l2 = dx * dx + dz * dz
+  if (l2 < 1e-6) return Math.hypot(px - ax, pz - az)
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2))
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t))
+}
+
+/** True when `(x, z)` sits at least `clearance` metres clear of every ramp, overpass, and skybridge roadway. */
+export function isClearOfDrivables(
+  x: number,
+  z: number,
+  clearance: number,
+  primitives: readonly ArchPrimitive[],
+): boolean {
+  for (let i = 0; i < primitives.length; i++) {
+    const p = primitives[i]
+    if (p.kind === 'ramp' || p.kind === 'overpass') {
+      const pts = p.points
+      const count = p.kind === 'overpass' && p.closed ? pts.length : pts.length - 1
+      const minD = p.halfWidth + clearance
+      for (let k = 0; k < count; k++) {
+        const a = pts[k], b = pts[(k + 1) % pts.length]
+        if (pointToSegmentDist2D(x, z, a[0], a[2], b[0], b[2]) < minD) return false
+      }
+    } else if (p.kind === 'skybridge') {
+      const minD = p.halfWidth + clearance
+      if (pointToSegmentDist2D(x, z, p.from[0], p.from[2], p.to[0], p.to[2]) < minD) return false
+    }
+  }
+  return true
 }
