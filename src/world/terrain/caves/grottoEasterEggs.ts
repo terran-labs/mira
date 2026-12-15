@@ -85,7 +85,7 @@ export function grottoEasterEggPlacement(c: CavernPlacement): GrottoEasterEggPla
   const cs = chamberCentreS(c)
   const ct = centreline(c, cs)
   const sideSign = Math.sign(c.bend || 1)
-  // Pillar sits at `(cs + chamberLong * 0.22, ct - sideSign * chamberWide * 0.30)`.
+  // The pillar stands on the -sideSign flank (chamberPillarLocal).
   // Place the secret sanctum cleanly on the OPPOSITE open flank of the chamber with wide swim/hover space.
   const eggS = cs + c.chamberLong * 0.26
   const lateralOffset = Math.min(c.chamberWide * 0.34, Math.max(4.4, c.chamberWide - 7.0))
