@@ -1,4 +1,4 @@
-import { daylightToHeadlights } from './headlightDaylight'
+import { caveToHeadlights, daylightToHeadlights } from './headlightDaylight'
 import { updateShowroomLightUniforms } from '../vehicles/skins/showroomLights'
 import { RIDE_HULL_LAYER } from '../vehicles/effects/rideOverlayState'
 import { lightTwilightReadability } from '../../shared/previewParams'
@@ -41,7 +41,7 @@ import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephe
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
-import { skyAccessLight } from './terrain/caves/skyAccessNodes'
+import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, starlightAmbientFill, starlightKeyColor } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
@@ -1689,7 +1689,12 @@ export function createEnvironment(
     } else {
       cloudSky.sunPathTint = undefined
     }
-    scene.userData.headlightLevel = daylightToHeadlights(sun[1], sunColor, hemi.color, liveExposure, twilightBoost)
+    // Deep in a cave the lamps come on whatever the hour (#715): the sky access where the camera is.
+    const camPos = game.camera.position
+    scene.userData.headlightLevel = Math.max(
+      daylightToHeadlights(sun[1], sunColor, hemi.color, liveExposure, twilightBoost),
+      caveToHeadlights(skyAccessHere(camPos.x, camPos.y, camPos.z)),
+    )
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure) * marsStarsByDay
     if (planetary) {

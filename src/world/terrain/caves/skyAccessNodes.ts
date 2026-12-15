@@ -19,6 +19,7 @@ import { Fn, If, exp, float, max, min, mix, renderGroup, texture, uniform, unifo
 import { wrapDelta } from '../../../../shared/wrap'
 import { ACCESS_CELL, ROOF_SKIN, caveFalloff, caveFloor, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
+import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
 type N = any // TSL node
 
@@ -59,7 +60,7 @@ const floorU: N = uniform(caveFloor.value).setGroup(renderGroup).onRenderUpdate(
 /** Milliseconds a cave's darkness takes to fade in once its grid is ready, so nothing pops. */
 export const ACCESS_FADE_MS = 900
 
-interface Placed { frame: GridFrame; u0: number; v0: number; readyAt: number }
+interface Placed { frame: GridFrame; u0: number; v0: number; readyAt: number; grid?: AccessGrid }
 let placed: Placed[] = []
 let worldSize = 0
 let atlasData: Uint16Array | null = null
@@ -125,6 +126,7 @@ export function fillSkyAccess(index: number, grid: AccessGrid, now = performance
   }
   atlasTex.needsUpdate = true
   p.readyAt = now
+  p.grid = grid
 }
 
 /** Pack every grid at once, already built (tests and tools). Returns the texture's bytes. */
@@ -175,6 +177,28 @@ export function followSkyAccess(camX: number, camZ: number, now = performance.no
     slotC[i].set(p.u0, p.v0, g.ns, g.nt)
   }
   live.count = n
+}
+
+/**
+ * Sky access at a point on the CPU, as the shaders see it (fade-in included): 1 outside every built
+ * cave. For what depends on the light where the camera is: the headlights coming on deep in a cave
+ * at noon (#715). A few multiplies a cave.
+ */
+export function skyAccessHere(x: number, y: number, z: number, now = performance.now()): number {
+  let a = 1
+  for (const p of placed) {
+    const g = p.grid
+    if (!g) continue
+    const dx = worldSize > 0 ? wrapDelta(x, g.centreX, worldSize) : g.centreX - x
+    const dz = worldSize > 0 ? wrapDelta(z, g.centreZ, worldSize) : g.centreZ - z
+    if (dx * dx + dz * dz > g.radius * g.radius) continue
+    // The image of the point nearest the grid, in the grid's own tile coordinates.
+    const v = skyAccess(gridDistanceAt(g, g.centreX - dx, y, g.centreZ - dz), caveFalloff.value, Math.min(1, Math.max(0, caveFloor.value)))
+    const t = Math.min(1, Math.max(0, (now - p.readyAt) / ACCESS_FADE_MS))
+    const w = t * t * (3 - 2 * t)
+    a = Math.min(a, 1 + (v - 1) * w)
+  }
+  return a
 }
 
 /** For tests and the diagnostics report: slots in use now. */

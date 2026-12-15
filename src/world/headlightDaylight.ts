@@ -44,6 +44,18 @@ export function daylightToHeadlights(
   return 1 - minTerm * minTerm * (3 - 2 * minTerm)
 }
 
+/**
+ * Headlights for the dark of a cave (#715): full once the sky access where the camera is has fallen
+ * to `CAVE_LAMPS_FULL`, none above `CAVE_LAMPS_START`, so lamps come on walking into a deep cave at
+ * noon and go off again at its mouth. The level used is the larger of this and the daylight's.
+ */
+export const CAVE_LAMPS_START = 0.7
+export const CAVE_LAMPS_FULL = 0.35
+export function caveToHeadlights(access: number): number {
+  const t = Math.min(1, Math.max(0, (CAVE_LAMPS_START - access) / (CAVE_LAMPS_START - CAVE_LAMPS_FULL)))
+  return t * t * (3 - 2 * t)
+}
+
 export function headlightLevel(scene: Scene): number {
   return scene.userData.headlightLevel ?? 0
 }

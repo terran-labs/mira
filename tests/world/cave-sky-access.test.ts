@@ -27,6 +27,9 @@ import { sealSeam } from '../../src/world/terrain/sampler'
 import { centreline, chamberCentreS, floorAt, hasChamber, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
+import { setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
+import { caveFalloff, caveFloor } from '../../src/world/terrain/caves/skyAccessParams'
+import { caveToHeadlights } from '../../src/world/headlightDaylight'
 
 afterEach(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(terrainCaves.def.id, terrainCaves.def.default) })
 
@@ -124,6 +127,24 @@ describe('sky access in real caves', () => {
       })
       // At least one cave on the world is genuinely dark inside.
       expect(deepest).toBeLessThan(0.5)
+      // Deep in a cave the headlights come on at any hour, and at the mouth they do not: the game's own
+      // CPU read of sky access (what the headlight level uses) agrees with the grids.
+      params.set(caveFalloff.def.id, L); params.set(caveFloor.def.id, FLOOR)
+      setSkyAccessGrids(grids, data.size)
+      try {
+        let lampsDeep = 0
+        caverns.forEach((c) => {
+          const deep = hasChamber(c) ? chamberCentreS(c) : c.length * 0.5
+          toWorld(c, deep, centreline(c, deep), w)
+          lampsDeep = Math.max(lampsDeep, caveToHeadlights(skyAccessHere(w.x, floorAt(c, deep) + 1.5, w.z)))
+          toWorld(c, -c.apron - 30, 0, w)
+          expect(caveToHeadlights(skyAccessHere(w.x, floorAt(c, -c.apron) + 1.5, w.z))).toBe(0)
+        })
+        if (caverns.length > 0) expect(lampsDeep).toBe(1)
+      } finally {
+        setSkyAccessGrids([], 0)
+        params.set(caveFalloff.def.id, caveFalloff.def.default); params.set(caveFloor.def.id, caveFloor.def.default)
+      }
     }, 60_000)
   }
 })

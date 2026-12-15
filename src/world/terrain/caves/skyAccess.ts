@@ -24,12 +24,12 @@
  * shaders; tests read the same grids on the CPU through `skyAccessAt`.
  */
 import type { TerrainData } from '../generate'
-import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, planDistance, toLocal, tunnelEndS } from './cavernShape'
+import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, planDistance, tunnelEndS } from './cavernShape'
 import { cavernRoofAt } from './cavernVolume'
 import { springCaveArchLean, springCaveMouthStyle, springCaveVaultSdf, springHoodBrowReach } from './hoodVolume'
 import type { SpringCavePlacement } from '../springCaveLayout'
 import { sampleGrid as sampleSurface } from '../surface'
-import { ACCESS_CELL, ACCESS_SEALED, MAX_SIDE, ROCK_MARGIN, ROOF_SKIN, skyAccess, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, ACCESS_SEALED, MAX_SIDE, ROCK_MARGIN, gridDistanceAt, skyAccess, type AccessGrid } from './skyAccessParams'
 export * from './skyAccessParams'
 
 /**
@@ -263,31 +263,6 @@ export function buildAccessGrid(data: TerrainData, c: CavernPlacement): AccessGr
 /** Every enclosed space's grid for a world; none without caves. */
 export function buildAccessGrids(data: TerrainData): AccessGrid[] {
   return worldEnclosures(data).map(buildEnclosureGrid)
-}
-
-/** Bilinear read of a grid layer at fractional cell (fi, fj), clamped to the grid. */
-export function sampleGrid(g: AccessGrid, layer: Float32Array, fi: number, fj: number): number {
-  fi = fi < 0 ? 0 : fi > g.ns - 1 ? g.ns - 1 : fi
-  fj = fj < 0 ? 0 : fj > g.nt - 1 ? g.nt - 1 : fj
-  const i0 = Math.min(Math.floor(fi), g.ns - 2 < 0 ? 0 : g.ns - 2), j0 = Math.min(Math.floor(fj), g.nt - 2 < 0 ? 0 : g.nt - 2)
-  const i1 = Math.min(i0 + 1, g.ns - 1), j1 = Math.min(j0 + 1, g.nt - 1)
-  const fx = fi - i0, fz = fj - j0
-  const a = layer[j0 * g.ns + i0], b = layer[j0 * g.ns + i1], c = layer[j1 * g.ns + i0], e = layer[j1 * g.ns + i1]
-  return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + e * fx) * fz
-}
-
-const _l = { s: 0, t: 0 }
-/**
- * Passage distance at a point in tile metres, by one grid, as the shader reads it: 0 outside the
- * grid's plan or above the hill. Callers handle world wrap before this.
- */
-export function gridDistanceAt(g: AccessGrid, x: number, y: number, z: number): number {
-  toLocal({ x: g.x, z: g.z, dirX: g.dirX, dirZ: g.dirZ } as CavernPlacement, x, z, _l)
-  const fi = (_l.s - g.s0) / ACCESS_CELL, fj = (_l.t - g.t0) / ACCESS_CELL
-  if (fi < 0 || fj < 0 || fi > g.ns - 1 || fj > g.nt - 1) return 0
-  const roof = sampleGrid(g, g.roof, fi, fj) + g.baseY
-  if (y > roof - ROOF_SKIN) return 0
-  return sampleGrid(g, g.d, fi, fj)
 }
 
 /** Sky access at a point from every grid: the darkest wins (grids do not overlap in practice). */
