@@ -374,7 +374,9 @@ export function cloudVolumeStrata(
   // between them and pulsed as the camera moved. Spread over the pixel on a Halton (2, 3) cycle,
   // the cloud history gathers the whole pixel instead. Zero without history (the shed pass), where
   // nothing would resolve it.
-  const subpixel: N = uniform(new Vector2()).setGroup(renderGroup).onRenderUpdate((frame: { renderer?: { getDrawingBufferSize(v: Vector2): Vector2 }; frameId?: number }, self: { value: Vector2 }) => {
+  const subpixel: N = uniform(new Vector2()).setGroup(renderGroup)
+  subpixel.onRenderUpdate((frame: N) => {
+    const self = subpixel as { value: Vector2 }
     const amount = options.temporalJitter ? postCloudSubpixel.value : 0
     if (!(amount > 0) || !frame.renderer) { self.value.set(0, 0); return }
     frame.renderer.getDrawingBufferSize(subpixelSize)
