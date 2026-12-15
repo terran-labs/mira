@@ -8,8 +8,8 @@
  * (A first browser drive seemed to stall low-gravity vehicles at mouths; that was the capture
  * harness dropping its held throttle, found and fixed, and this test is the standing proof.)
  *
- * Each run starts on the cave's carved apron facing in, holds full throttle and steers for the
- * lane's centre line, and must reach a point past the portal before its time runs out.
+ * Each run starts on the cave's carved apron facing in, drives at a careful 6 m/s and steers for
+ * the lane's centre line, and must reach a point past the portal before its time runs out.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -38,10 +38,12 @@ const VEHICLES: readonly [VehicleKind, number, string][] = [
 ]
 /** Past the portal by this much counts as through the mouth (m). */
 const PAST_PORTAL = 8
+/** Speed (m/s) the driver holds below. */
+const DRIVE_PACE = 6
 /** Simulated seconds a run gets. */
 const SECONDS = 22
 
-interface Mouth { label: string; data: TerrainData; ground: HeightSampler; cave: CavernPlacement }
+interface Mouth { label: string; data: TerrainData; ground: HeightSampler; cave: CavernPlacement; exit?: boolean }
 
 function world(planet: string, seed: number): { data: TerrainData; ground: HeightSampler } {
   applyPlanet(planet, seed, { nameSeed: 1 })
@@ -78,6 +80,7 @@ function mouths(): Mouth[] {
 
 /** Drives one vehicle in from the apron; returns how far past the portal it got (m, may be negative). */
 function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number): number {
+  const exit = m.exit === true
   const h = harness(gravity, false)
   const c = m.cave
   createTerrainCollider(h.world, m.data, c.centreX, c.centreZ)
@@ -97,14 +100,14 @@ function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number): 
   game.input = input; game.time = 0
 
   const w = { x: 0, z: 0 }
-  const s0 = -c.apron + 2
+  const s0 = exit ? c.length + (c.exitApron ?? c.apron) - 2 : -c.apron + 2
   toWorld(c, s0, centreline(c, s0), w)
   const start = new THREE.Vector3(w.x, m.ground.heightAt(w.x, w.z) + 1.4, w.z)
   const v = createVehicle(h.game, h.terrain, kind, start, 0, config, false)
   v.isLocal = true
   // Face into the cave: read the body's forward at heading 0, then correct the heading once.
   const fwd = () => { const q = v.body.rotation(); return { x: -(2 * (q.x * q.z + q.w * q.y)), z: -(1 - 2 * (q.x * q.x + q.y * q.y)) } }
-  const into = Math.atan2(c.dirX, c.dirZ), f0 = fwd()
+  const into = Math.atan2(exit ? -c.dirX : c.dirX, exit ? -c.dirZ : c.dirZ), f0 = fwd()
   v.teleport(start, into - Math.atan2(f0.x, f0.z))
   h.step(v, 50) // settle on the suspension
 
@@ -113,17 +116,22 @@ function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number): 
   for (let i = 0; i < Math.round(SECONDS * 50); i++) {
     const p = v.body.translation()
     toLocal(c, p.x, p.z, local)
-    best = Math.max(best, local.s - c.portal)
+    best = Math.max(best, exit ? (c.exitPortal ?? c.length) - local.s : local.s - c.portal)
     if (best >= PAST_PORTAL) break
     // Steer for a point on the centre line 8 m ahead.
-    toWorld(c, local.s + 8, centreline(c, local.s + 8), w)
+    const ahead = exit ? local.s - 8 : local.s + 8
+    toWorld(c, ahead, centreline(c, ahead), w)
     const f = fwd()
     const err = Math.atan2(Math.sin(Math.atan2(w.x - p.x, w.z - p.z) - Math.atan2(f.x, f.z)), Math.cos(Math.atan2(w.x - p.x, w.z - p.z) - Math.atan2(f.x, f.z)))
-    input.state.y = 1
+    // A driver heading into a cave at a careful pace: full throttle in low gravity launched the
+    // Buggy off the Moon's open ground and tumbled it before it ever reached a mouth.
+    const v2 = v.body.linvel()
+    input.state.y = Math.hypot(v2.x, v2.z) < DRIVE_PACE ? 1 : 0
     input.state.x = Math.max(-1, Math.min(1, -err * 2.5))
     h.step(v)
     game.time += 0.02
   }
+  h.world.free()
   return best
 }
 
@@ -147,3 +155,31 @@ describe('every wheeled vehicle drives in through every kind of cave mouth (#705
     }, 300_000)
   }
 })
+
+/** The worlds the cave tests sweep, the Moon and Mars among them. */
+const BURROW_WORLDS: readonly [string, number][] = [
+  ['archipelago', 7], ['archipelago', 8526], ['alpine', 7], ['alpine', 373048],
+  ['volcanic', 1], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
+  ['ice', 7], ['desert', 7], ['swamp', 7], ['moon', 1], ['ares', 1], ['badlands', 3],
+]
+
+describe('every wheeled vehicle drives into every hillside burrow at its world\'s own gravity (#705)', () => {
+  for (const [planet, seed] of BURROW_WORLDS) {
+    it(`${planet} ${seed}`, () => {
+      const wd = world(planet, seed)
+      const gravity = Number(params.get('world.gravity')?.value ?? 9.81)
+      const faults: string[] = []
+      for (const c of (wd.data.caverns ?? []).filter(c => c.kind === 'burrow')) {
+        for (const exit of c.through ? [false, true] : [false]) {
+          const m: Mouth = { label: `${planet} ${seed} burrow (${c.x.toFixed(0)}, ${c.z.toFixed(0)})${exit ? ' exit' : ''}`, ...wd, cave: c, exit }
+          for (const [kind, config, name] of VEHICLES) {
+            const got = driveIn(m, kind, config, gravity)
+            if (got < PAST_PORTAL) faults.push(`${name} into ${m.label}: stopped ${got.toFixed(1)} m past the portal`)
+          }
+        }
+      }
+      expect(faults, faults.join('\n')).toEqual([])
+    }, 300_000)
+  }
+})
+
