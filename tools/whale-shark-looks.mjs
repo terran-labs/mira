@@ -80,9 +80,10 @@ try {
             if (!fam.members[mi].adult || p.mood !== 'migrating' || p.y > sea - 4 || p.y < sea - 8 || p.speed < 3) continue
             if (sea - t.heightAt(p.x, p.z) < 22) continue
             const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), rx = fz, rz = -fx
-            for (const side of [1, -1]) for (const dist of [10, 12, 14]) {
+            for (const side of [1, -1]) for (const dist of phone ? [14, 16, 18] : [10, 12, 14]) {
+              // Phone: well ahead and a little aside, so a portrait frame holds the whole body foreshortened.
               const c = phone
-                ? { x: p.x + fx * dist * 0.7 + rx * side * dist * 0.75, y: p.y + 1.5, z: p.z + fz * dist * 0.7 + rz * side * dist * 0.75 }
+                ? { x: p.x + fx * dist * 0.85 + rx * side * dist * 0.5, y: p.y + 1.5, z: p.z + fz * dist * 0.85 + rz * side * dist * 0.5 }
                 : { x: p.x + rx * side * dist, y: p.y + 1.5, z: p.z + rz * side * dist }
               // Room: from the camera to every other member, and from the line of sight to them.
               let room = Infinity
@@ -119,7 +120,7 @@ try {
       const ax = p.x - cam.x, az = p.z - cam.z, al = Math.hypot(ax, az) || 1
       s.player.teleport(new V(p.x + ax / al * 3, sea + 0.6, p.z + az / al * 3), p.yaw)
       // Tilted up a little so the surface, and the craft on it, sit in the top of the frame.
-      const look = new V(p.x, p.y + 3.2, p.z)
+      const look = new V(p.x, p.y + (phone ? 1.2 : 3.2), p.z)
       window.frameShark = () => s.camera.setCinematicPose(cam, look, phone ? 62 : 55)
     }, { pick: scene.pick, sea: scene.sea, phone })
     // Let the camera ease into its pose before anything is shot.
