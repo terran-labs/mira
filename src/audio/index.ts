@@ -1312,8 +1312,12 @@ export class GameAudio implements System {
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
     const m=this.motion
     const cav = this.cavernSample ?? (this.cavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 })
-    if (this.enabled && submerged <= 0 && this.terrain) cavernAcousticsAt(this.terrain, this.position, cav)
-    else { cav.enclosure = 0; cav.scale = 0; cav.hasCrystals = 0 }
+    // A cave rings only with air in it: none in the Moon's lava tubes, less in thin air (#705 phase 4).
+    const caveAir = audioAtmosphericAcoustics.value ? airGain(atmoAirDensityNow(this.position.y)) : 1
+    if (this.enabled && submerged <= 0 && this.terrain && caveAir > 0) {
+      cavernAcousticsAt(this.terrain, this.position, cav)
+      cav.enclosure *= caveAir; cav.hasCrystals *= caveAir
+    } else { cav.enclosure = 0; cav.scale = 0; cav.hasCrystals = 0 }
     const windAtten = cavernWindAttenuation(cav.enclosure)
     const reverbWet = this.cavernAcoustics?.update(cav.enclosure, cav.scale, cav.hasCrystals, this.enabled && submerged <= 0, worldVolume.value, now) ?? 0
     // The reef is on the listener's side of the surface low-pass. Keep its crackle audible.

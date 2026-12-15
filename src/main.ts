@@ -76,6 +76,7 @@ import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { DustDevils } from './world/weather/dustDevils'
+import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
 import { setDayClock } from './world/sky/dayCycle'
 import { wrapHour } from './world/sky/skyMath'
@@ -374,6 +375,41 @@ async function main(): Promise<void> {
   const offZorbPulse = onZorbPulse((_ball, centre) => audio.zorbPulse(centre))
   game.add({ dispose: offZorbPulse }, 'Zorb audio')
   let sessionNetwork: ReturnType<typeof startNetworking> | undefined
+  // Procedural beach space crabs (#707): single-draw instanced wildlife with zero Rapier colliders
+  // that scuttle sideways, raise claws defensively, and burrow fast before vehicles or lasers arrive.
+  const crabVehiclePool: CrabVehicleThreat[] = []
+  const pushCrabVehicle = (out: CrabVehicleThreat[], v: Vehicle, fallbackVel?: readonly [number, number, number]) => {
+    const body = v.body
+    if (!body || !body.isValid()) return
+    const p = body.translation()
+    const lv = body.linvel()
+    const vx = fallbackVel ? fallbackVel[0] : lv.x
+    const vy = fallbackVel ? fallbackVel[1] : lv.y
+    const vz = fallbackVel ? fallbackVel[2] : lv.z
+    const idx = out.length
+    let entry = crabVehiclePool[idx]
+    if (!entry) {
+      entry = { x: p.x, y: p.y, z: p.z, vx, vy, vz }
+      crabVehiclePool[idx] = entry
+    } else {
+      entry.x = p.x; entry.y = p.y; entry.z = p.z
+      entry.vx = vx; entry.vy = vy; entry.vz = vz
+    }
+    out.push(entry)
+  }
+  game.add(new SpaceCrabs(game, terrain, {
+    fillVehicles: (out) => {
+      pushCrabVehicle(out, slot.current)
+      const bv = bots.vehicles
+      for (let i = 0; i < bv.length; i++) pushCrabVehicle(out, bv[i])
+      if (sessionNetwork) {
+        for (const remote of sessionNetwork.remotes.values()) {
+          pushCrabVehicle(out, remote.vehicle, remote.sample.v)
+        }
+      }
+    },
+    lasers: () => sessionNetwork?.lasers,
+  }), 'Beach space crabs')
   const glassDiagnostics = () => {
     if (glassStyle.value !== 0) return 'Glass: off, 0 surfaces'
     if (!liquidEligible()) return 'Glass: ' + liquidQualityHint

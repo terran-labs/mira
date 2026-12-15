@@ -29,7 +29,7 @@ try {
       s.player.teleport({ x: p.x, y: p.y + 2, z: p.z }, 0); return { x: p.x, y: p.y, z: p.z }
     })
     await ticks(page, 60)
-    if (zorb) { await page.keyboard.press('KeyX'); await ticks(page, 250) }
+    if (zorb) { await page.keyboard.press('KeyZ'); await ticks(page, 250) }
     const start = await page.evaluate((storm) => { const s = window.mira; s.params.set('weather.storminess', storm); const p = s.player.body.translation(); return { x: p.x, y: p.y, z: p.z } }, storm)
     let maxAccel = 0
     for (let i = 0; i < 8; i++) {

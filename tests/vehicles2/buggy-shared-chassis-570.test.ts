@@ -23,6 +23,7 @@ import { Cyber } from '../../src/vehicles/cyber/Cyber'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { AIR_GYRO_GRACE } from '../../src/vehicles/chassis/BrushDrivetrain'
 import type { Terrain } from '../../src/world/Terrain'
+import { armAirControl } from './harness'
 
 beforeAll(initPhysics)
 beforeEach(() => {
@@ -178,6 +179,7 @@ describe('#570 Stage 1: Buggy on shared chassis & airtime-gated airborneGyro', (
     params.set(omegaAirGyro.def.id, omegaAirGyro.def.default)
     const { game, terrain, input, step } = makeWorld(() => -50)
     const omega = new Omega(game, terrain, new THREE.Vector3(0, 20, 0), 0, 0)
+    armAirControl(omega)
     input.state.y = 1
     // Stay strictly inside AIR_GYRO_GRACE: zero gyro pitch rate.
     const graceSteps = Math.max(1, Math.floor(AIR_GYRO_GRACE / FIXED_DT) - 1)
@@ -197,6 +199,7 @@ describe('#570 Stage 1: Buggy on shared chassis & airtime-gated airborneGyro', (
     // ECU must immediately zero airTime and spool even after being fully spooled in midair.
     const { game, terrain, input, step } = makeWorld(() => 0)
     const buggy = new MiraBuggy(game, terrain, new THREE.Vector3(0, 20, 0), 0)
+    armAirControl(buggy)
     input.state.y = 1
     step(buggy, 35)
     const state = (buggy as unknown as { airGyro: { airTime: number; spool: number } }).airGyro

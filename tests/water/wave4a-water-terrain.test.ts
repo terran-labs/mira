@@ -13,9 +13,9 @@ import * as THREE from 'three/webgpu'
 import { initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 import { classifySurface } from '../../src/world/terrain/surface'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
@@ -84,6 +84,11 @@ describe('#517 submerged inland lakebed tire tracks and rich silt plumes', () =>
   })
 })
 
+function sealedWorld(planet: string, seed: number) {
+  applyPlanet(planet, seed)
+  return sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
+}
+
 describe('#518 clip river water meshes and delta pools at ocean seaLevel', () => {
   it('clips river polylines and ribbon vertices cleanly at arbitrary sea levels', () => {
     const line = [
@@ -113,9 +118,7 @@ describe('#518 clip river water meshes and delta pools at ocean seaLevel', () =>
   it('never renders a river ribbon or delta pool mesh submerged below ocean seaLevel', () => {
     for (const planet of ['archipelago', 'alpine', 'mire', 'desert', 'ice'] as const) {
       for (const seed of [1, 2, 4]) {
-        applyPlanet(planet, seed)
-        const data = generateTerrain(seed, currentTerrainSettings())
-        sealSeam(data)
+        const data = sealedWorld(planet, seed)
         const sampler = new HeightSampler(data)
         const scene = new THREE.Scene()
         const camera = new THREE.PerspectiveCamera()
@@ -143,9 +146,7 @@ describe('#521 blocking invariant: lake and pool basin rim containment', () => {
     let bodiesChecked = 0
     for (const planet of planets) {
       for (const seed of seeds) {
-        applyPlanet(planet, seed)
-        const data = generateTerrain(seed, currentTerrainSettings())
-        sealSeam(data)
+        const data = sealedWorld(planet, seed)
         const sampler = new HeightSampler(data)
         const crossing = riverCrossing(data.lava)
         const bodies = data.lava.lake ? [data.lava.lake, ...data.lava.pools] : data.lava.pools

@@ -6,7 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { generateTerrain, shapeHeight } from '../../src/world/terrain/generate'
+import { shapeHeight } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { summitLakeDepth } from "../../src/world/terrain/lava"
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
@@ -22,7 +23,7 @@ describe('landforms', () => {
         params.set('terrain.landforms', 12)
         params.set('terrain.isles', 12)
         const s = currentTerrainSettings()
-        const d = generateTerrain(seed, s)
+        const d = sharedTerrain(seed, s)
         const label = `${p.id} ${seed}`
         expect(d.heights.every(Number.isFinite), `${label} finite`).toBe(true)
         // The analytic field itself, before the seam is sealed, meets across both edges.

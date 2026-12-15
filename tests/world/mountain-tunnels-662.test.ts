@@ -27,6 +27,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } fr
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
@@ -54,17 +55,23 @@ afterEach(() => {
   params.set(qualityProfile.def.id, qualityProfile.def.default)
 })
 
-function buildWorld(planet: string, seed: number, caves = 1) {
+// Volcanic 6: a world with all three, a single-mouth cavern and both tunnel archetypes. (Volcanic 3
+// lost its grand cathedral to #720: no site there gives a drivable approach to both mouths.)
+function buildWorld(planet: string, seed: number, caves = 1, fresh = false) {
   applyPlanet(planet, seed, { nameSeed: 1 })
   params.set(terrainCaves.def.id, caves)
-  const data = generateTerrain(seed, currentTerrainSettings())
-  sealSeam(data)
+  if (fresh) {
+    const data = generateTerrain(seed, currentTerrainSettings())
+    sealSeam(data)
+    return { data, ground: new HeightSampler(data) }
+  }
+  const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   return { data, ground: new HeightSampler(data) }
 }
 
 describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)', () => {
   it('places both grand cathedral and tight exploratory through-tunnels alongside single-mouth caverns across qualifying worlds', () => {
-    for (const [planet, seed] of [['volcanic', 3], ['desert', 1], ['obsidian', 3]] as const) {
+    for (const [planet, seed] of [['volcanic', 6], ['desert', 1], ['obsidian', 3]] as const) {
       const { data, ground } = buildWorld(planet, seed, 1)
       const caverns = data.caverns ?? []
       expect(caverns.length, `${planet} ${seed} places >= 3 caverns`).toBeGreaterThanOrEqual(3)
@@ -110,14 +117,14 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
     }
 
     // Deterministic across rebuilds on the same seed.
-    const a = buildWorld('volcanic', 3, 1).data
-    const b = buildWorld('volcanic', 3, 1).data
+    const a = buildWorld('volcanic', 6, 1).data
+    const b = buildWorld('volcanic', 6, 1, true).data
     expect(terrainChecksum(a)).toBe(terrainChecksum(b))
     expect(a.caverns!.length).toBe(b.caverns!.length)
   })
 
   it('builds unobstructed drive-through Rapier bores, solid over-mountain roof colliders, and dual-portal shelter/lighting', () => {
-    const { data, ground } = buildWorld('volcanic', 3, 1)
+    const { data, ground } = buildWorld('volcanic', 6, 1)
     const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral')!
     const tight = data.caverns!.find(c => c.archetype === 'tight-tunnel')!
     expect(grand).toBeDefined()
@@ -201,7 +208,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
   })
 
   it('anchors procedural instanced crystal formations strictly inside caverns and compiles cleanly across WGSL f16/f32 and GLSL ES 3.00', () => {
-    const { data } = buildWorld('volcanic', 3, 1)
+    const { data } = buildWorld('volcanic', 6, 1)
     const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral')!
     const vol = buildCavernVolume(data, grand, 1)
     const cryData = buildCavernCrystalData(data, grand, vol)
@@ -276,7 +283,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
   })
 
   it('streams near meshes + crystals lazily, updates frozen matrixWorld across toroidal seams, and gates mobile shadows (#151)', () => {
-    const { data, ground } = buildWorld('volcanic', 3, 1)
+    const { data, ground } = buildWorld('volcanic', 6, 1)
     const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral')!
     const singleSlice = { ...data, caverns: [grand] }
     const sliceSampler = new HeightSampler(singleSlice)
@@ -376,15 +383,16 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
       }
 
       // Deterministic across rebuilds.
-      const again = buildWorld(planet, seed, 1).data
+      const again = buildWorld(planet, seed, 1, true).data
       expect(terrainChecksum(again)).toBe(terrainChecksum(data))
       expect(again.caverns!.length).toBe(caverns.length)
     }
 
-    // Alpine 373048 preserves #572 carved cliff spring outlet untouched.
+    // Alpine 373048 preserves #572 carved cliff spring outlet untouched alongside excavated sea caves.
     const a373 = buildWorld('alpine', 373048, 1).data
-    expect(a373.caverns).toHaveLength(1)
+    expect((a373.caverns ?? []).length).toBeGreaterThanOrEqual(1)
     expect(a373.caverns![0].outletPilot).toBe(true)
+    expect((a373.caverns ?? []).filter(c => c.outletPilot)).toHaveLength(1)
 
     // Verify unobstructed Rapier drive-through bore + solid exterior mountain roof + zero hanging
     // portal ground triangles on Archipelago 7, Alpine 7, and steep-cliff Ice 7.

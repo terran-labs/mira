@@ -23,7 +23,7 @@
 #   MIRA_GATE_HOLD_S     120   ...for this long without a break
 #   MIRA_GATE_TIMEOUT_S  3600  give up (no release) if the gate has not passed by then
 #   MIRA_GATE_POLL_S     10    how often to read the load
-#   MIRA_SHIP_DRY        1     0 skips the dry run
+#   MIRA_SHIP_DRY        1     0 skips the dry run; a beta decides by what changed (tools/ship-dry.mjs)
 #   MIRA_SHIP_RELEASE    tools/release.sh, MIRA_SHIP_OUT /tmp, MIRA_SHIP_STABLE ../Syn3h-stable: for tests
 . "$(dirname "$0")/lib/legacy-env.sh" # legacy environment names, see docs/NAMES.md
 set -u
@@ -58,6 +58,14 @@ if [ "$MODE" = "--promote" ]; then
   MIRA_SHIP_DRY=0
 else
   VERSION="$(node tools/release-notes.mjs next)" || finish "could not compute the version"
+  # A beta runs its dry run only when the room could break: something under server/, src/net/,
+  # shared/ or the Workers config changed since the previous beta (tools/ship-dry.mjs, #706).
+  # MIRA_SHIP_DRY=1 forces it on, MIRA_SHIP_DRY=0 off. The decision and its reason are logged.
+  if [ "$MODE" = "--beta" ]; then
+    DECISION="$(node tools/ship-dry.mjs)" || DECISION="DRY RUN DECISION: run (tools/ship-dry.mjs failed)"
+    echo "$DECISION"
+    case "$DECISION" in "DRY RUN DECISION: skip"*) MIRA_SHIP_DRY=0 ;; *) MIRA_SHIP_DRY=1 ;; esac
+  fi
 fi
 echo "Version: $VERSION${MODE:+ ($MODE)}"
 node tools/release-notes.mjs check "$VERSION" || finish "the release notes are not for $VERSION; nothing released (see the fix above)"

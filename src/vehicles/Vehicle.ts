@@ -26,10 +26,12 @@ import { worldGravity } from '../../shared/params'
 import { DEFAULT_TRIM } from '../../shared/protocol'
 import * as THREE from 'three/webgpu'
 import { VehicleSurfaceResponse, vehicleWetBounce } from './wetBounce'
+import { localBox } from '../world/water/vehicleWaterFx'
 import type { Game, System } from '../core/Game'
 import { type InputState, emptyInput } from '../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
+import type { AirGyroState } from './chassis/BrushDrivetrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
 import { detailDistances, shadowFar, type VehicleDetail } from './skins/mergeStatic'
 import type { VehicleKind } from './index'
@@ -83,6 +85,11 @@ export interface WaterWheel {
   radius: number
   /** Tread width, metres. */
   width: number
+  /**
+   * For a track pod: how long its belt lies on the ground, metres, along the body (issue 708).
+   * Omitted for a tyre, whose contact is short.
+   */
+  length?: number
   /** The rim's speed, m/s, positive turning the way that drives the vehicle forward. */
   rimSpeed: number
 }
@@ -204,6 +211,34 @@ export abstract class Vehicle implements System {
    * branching on vehicle kind (#498, #701). Returns true while a transition is active.
    */
   liquidTransitionFx(_out: LiquidTransitionFx): boolean { return false }
+  private planRadius = 0
+  private planColliders = -1
+  /**
+   * The radius of a circle as big as the hull seen from above, metres: from the extents of its
+   * solid colliders in the body's frame, measured again only when the colliders change (issue 708).
+   * 0 for a body with no bounded collider.
+   */
+  hullPlanRadius(): number {
+    const body = this.body
+    if (!body) return 0
+    const n = body.numColliders()
+    if (n === this.planColliders) return this.planRadius
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    for (let i = 0; i < n; i++) {
+      const col = body.collider(i)
+      if (col.isSensor()) continue
+      const box = localBox(col)
+      if (!box) continue
+      const t = col.translationWrtParent() ?? { x: 0, y: 0, z: 0 }
+      const cx = t.x + box.c.x, cz = t.z + box.c.z
+      x0 = Math.min(x0, cx - box.h.x); x1 = Math.max(x1, cx + box.h.x)
+      z0 = Math.min(z0, cz - box.h.z); z1 = Math.max(z1, cz + box.h.z)
+    }
+    const halfBeam = (x1 - x0) / 2, halfLength = (z1 - z0) / 2
+    this.planRadius = halfBeam > 0 && halfLength > 0 ? Math.sqrt(4 * halfBeam * halfLength / Math.PI) : 0
+    this.planColliders = n
+    return this.planRadius
+  }
   readonly object = new THREE.Group()
   /**
    * Why the vehicle is hidden (VehicleHidden bits); it is drawn only while none applies. Each
@@ -263,6 +298,12 @@ export abstract class Vehicle implements System {
   config = 0
   /** Wheels (or tracks) touching the ground this step. For audio and effects. */
   wheelsGrounded = 0
+  /**
+   * The shared wheel gyro state (BrushDrivetrain) for a vehicle whose wheels turn it in the air
+   * by throttle, with its arming latch (#712); null for a vehicle without one. Bots read it to
+   * release and press again the way a driver must, and tests read its pitch output.
+   */
+  get airAttitude(): AirGyroState | null { return null }
   /** True while wings (or a flight mode) are deployed. For audio and effects. */
   wingsOpen = false
   /** Current visible wing tip in vehicle-local coordinates; writes into caller-owned storage.
@@ -416,8 +457,9 @@ export abstract class Vehicle implements System {
     // How the grass reads this vehicle (src/world/terrain/groundcover.ts): what it is and
     // how it touches the ground. A function, so a userData copy (JSON) leaves it out.
     // `wheels` is every wheel or pod the vehicle reports (getWaterWheels), so each presses its own patch (issue 533).
-    const touch:{kind:string,zorbRadius:number,grounded:number,wheels:readonly WaterWheel[]}={kind:'',zorbRadius:0,grounded:0,wheels:[]}
-    this.object.userData.vehicleTouch=()=>{touch.kind=this.kind;touch.zorbRadius=this.zorb.active?this.zorb.radius:0;touch.grounded=this.wheelsGrounded;touch.wheels=this.getWaterWheels();return touch}
+    // `hullRadius` sizes the wash of a vehicle with no wheels (a hovercraft's cushion, a jet's downwash) from its own hull (issue 708).
+    const touch:{kind:string,zorbRadius:number,grounded:number,wheels:readonly WaterWheel[],hullRadius:number}={kind:'',zorbRadius:0,grounded:0,wheels:[],hullRadius:0}
+    this.object.userData.vehicleTouch=()=>{touch.kind=this.kind;touch.zorbRadius=this.zorb.active?this.zorb.radius:0;touch.grounded=this.wheelsGrounded;touch.wheels=this.getWaterWheels();touch.hullRadius=this.hullPlanRadius();return touch}
     this.currPos.copy(position)
     this.prevPos.copy(position)
     this.currQuat.copy(q)

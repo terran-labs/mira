@@ -29,7 +29,7 @@ export const DAYDREAM_PERSONALITY: Personality = { boldness: 0.7, curiosity: 0.8
 
 const ALWAYS_EXIT_KEYS = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'Space', 'ShiftRight', 'KeyR', 'KeyF', 'KeyX', 'KeyU', 'KeyL', 'Enter',
+  'Space', 'ShiftRight', 'KeyR', 'KeyF', 'KeyZ', 'KeyU', 'KeyL', 'Enter',
 ])
 const ROAM_CAMERA_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft'])
 const TOUCH_EXIT_SELECTOR = '.touch-actions button, .gear-selector, .gear-actions button, .gs-drum'

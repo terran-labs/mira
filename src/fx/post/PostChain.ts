@@ -96,7 +96,7 @@ import type { FogBanksInput, FogLayers } from '../../world/weather/fog'
 import { motionBlurred } from './motion'
 import { params, type Param, type ParamValue } from '../../../shared/params'
 import type { CoveredWarm } from '../../core/Game'
-import type { QualityLevel } from '../../core/quality'
+import { autoQuality, resolvedQualityProfile, type QualityLevel, type QualityProfile } from '../../core/quality'
 import type { GuardedRenderer } from '../../core/deviceLoss'
 import { type PostTier, antialiasFor, drawsEffects, lowSunAmount, rayDryness, postTier, shaftTaps, sunHeightFactor, sunScreenFade } from './gate'
 import { type Grade, type Look, gradeFor, lookForScene } from './looks'
@@ -360,7 +360,7 @@ export interface PostChainHost {
   readonly quality: {
     readonly postTier?: PostTier
     readonly postBudget?: number
-    getQualityState?(): { readonly level: QualityLevel }
+    getQualityState?(): { readonly level: QualityLevel; readonly auto?: boolean; readonly pinned?: boolean }
     setPostActive?(on: boolean): void
   }
 }
@@ -564,6 +564,21 @@ export class PostChain {
   private aoStubEverOn = false
   private contactStubEverOn = false
   private velocityMrtEverOn = false
+  /**
+   * One-way downward-drop graph latch (#408): once a live (non-preset, non-shed) graph compiles
+   * at quality level `H`, downward quality steps (`activeLevel < H`, e.g. 4 -> 3 -> 2 -> 1) reuse
+   * that compiled graph shape instead of rebuilding RTT passes and RenderPipeline mid-drive, while
+   * runtime uniforms and RTT gates sleep every disabled stage (`0` GPU passes, `0` stale artifacts).
+   */
+  private latchedDropSpec: GraphSpec | null = null
+  private latchedDropLevel: QualityLevel | -1 = -1
+  private latchedDropColorSpace: string | null = null
+  private latchedDropFlatGlass = false
+  private latchedDropProfile: QualityProfile | null = null
+  private glassActive = false
+  private glassReleasedReason: string | null = null
+  private prePassWanted = true
+  private froxelWanted = true
   private coveredDraws = 0
   private activations = 0
   private restoredTargets = 0
@@ -900,6 +915,9 @@ export class PostChain {
     this.updateBurst(camera, P.postShafts.value * (1 - shaftShare) * dry)
     if (tier === 'off') {
       this.glass?.release(level === 0 ? 'Minimal quality' : !P.postOn.value ? 'post effects off' : 'post budget shed')
+      this.glassActive = false
+      this.glassReleasedReason = null
+      if (!this.isAutoDropEligible()) this.resetLatchedDrop()
       if (qualityTier === 'off' && level !== undefined) {
         this.rememberPreset(level, 'off')
         this.pruneStandby(level)
@@ -914,12 +932,25 @@ export class PostChain {
       if (!this.covered) this.rideOverlay.renderFallback(renderer, scene, camera)
       return
     }
+    const profile = resolvedQualityProfile()
+    if (this.latchedDropProfile !== null && this.latchedDropProfile !== profile) {
+      this.resetLatchedDrop()
+    }
     const spec = this.describeGraph(renderer, scene, tier)
     const { shaftsOn } = spec
     // A shed frame uses base temporarily. Keep the current level's full-budget graph eligible.
     this.rememberPreset(level, spec.key, tier !== qualityTier)
     this.pruneStandby(level)
     const reusing = this.activateGraph(renderer, scene, camera, spec)
+    if (level !== undefined && level >= 1 && shed < 1 && this.built && spec.debug === 0 && !spec.glassOnly) {
+      if (this.latchedDropLevel < 0 || level >= this.latchedDropLevel || this.built.key !== this.latchedDropSpec?.key) {
+        this.latchedDropSpec = { ...spec }
+        this.latchedDropLevel = level
+        this.latchedDropColorSpace = renderer.outputColorSpace
+        this.latchedDropFlatGlass = flatShaderSelected(this.isWebGPU(renderer), level)
+        this.latchedDropProfile = profile
+      }
+    }
     if (this.built) this.syncTaauScale(this.built, spec)
 
     const u = this.u
@@ -933,7 +964,7 @@ export class PostChain {
     u.bloomChroma.value = P.postBloomChroma.value
     u.bloomKnee.value = P.postBloomKnee.value
     u.bloomAnamorphic.value = tier === 'full' ? P.postBloomAnamorphic.value : 0
-    u.sharpen.value = spec.sharpenOn ? P.postSharpen.value : 0
+    u.sharpen.value = effects && spec.sharpenOn ? P.postSharpen.value : 0
     // The burst needs the sun on screen (its openness march aims at it); past 1 it deepens.
     // Reworked shafts are light through air: with none in view (an airless world, space), or none the
     // physical sun's air would light (sunOptics.ts), the amount is 0, so the mask and both blurs are
@@ -1013,7 +1044,9 @@ export class PostChain {
     ;(u.ditherOffset.value as THREE.Vector2).set(dOff.x, dOff.y)
     const b = this.built!
     setTemporalDitherActive(Boolean(b.temporalNode && effects), ditherFrame)
-    if (this.updateCloudPasses(b)) this.hasPrev = false
+    const shedOfEffects = !effects && tier === 'base' && P.postOn.value && drawsEffects(qualityTier)
+    const cloudsWanted = (effects || shedOfEffects) && P.postClouds.value > 0
+    if (this.updateCloudPasses(b, cloudsWanted)) this.hasPrev = false
     this.updateCamera(camera as THREE.PerspectiveCamera, effects ? P.postMotionBlur.value * fade : 0)
     // Read camera liquid medium before AO/GI/heat updates so submerged lava suppresses raw AO and air shimmer (#667).
     const lens = cameraMediumFor(camera)
@@ -1036,6 +1069,11 @@ export class PostChain {
     const contactStrength = P.postContact.value * fade * sunUp
     u.aoActive.value = b.aoNode && aoStrength > 0.001 ? 1 : 0
     u.contactActive.value = b.sssNode && contactStrength > 0.001 ? 1 : 0
+    this.prePassWanted = Boolean(
+      (b.aoNode && aoStrength > 0.001)
+      || (b.sssNode && contactStrength > 0.001)
+      || (b.giNode && (P.postGI.value * fade > 0.001 || aoStrength > 0.001)),
+    )
     if (b.sssNode) {
       const n = b.sssNode as ContactShadowNode
       n.strength.value = contactStrength
@@ -1056,12 +1094,15 @@ export class PostChain {
     // composite decides per pixel (screenMedium), so the whole-lens share is all or nothing.
     // The lens's liquid is remembered through the eased crossing, when its kind is already null.
     const inWater = this.lensInLava ? 0 : submergedNow
-    const focusAmount = spec.focusOn ? P.postUnderwaterFocus.value * fade * inWater : 0
+    const focusAmount = effects && spec.focusOn ? P.postUnderwaterFocus.value * fade * inWater : 0
     u.optics.value = effects ? submergedOptics(lens?.kind, lens?.depth ?? 0) * underwaterOptics.value * fade : 0
     u.focus.value = focusAmount
     // The shared atlas applies the lens mask at each output pixel, including a split waterline.
-    u.fog.value = spec.froxelSun && cover !== 'under' ? fade : 0
-    if (spec.fogSteps > 0 && air > 0) {
+    const froxelWanted = effects && Number(P.postFroxelFog.value) > 0 && Number(P.postFroxelSlices.value) > 0
+    const fogWanted = !froxelWanted && effects && Number(P.postVolumetricFog.value) > 0 && Number(P.postVolumetricFogSteps.value) > 0
+    this.froxelWanted = froxelWanted
+    u.fog.value = froxelWanted && spec.froxelSun && cover !== 'under' ? fade : 0
+    if (fogWanted && spec.fogSteps > 0 && air > 0) {
       const fogSubmerged = cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0
       u.fog.value = volumetricFogAmount(1, fade, fogSubmerged)
     }
@@ -1137,22 +1178,54 @@ export class PostChain {
     updateFocusPass(built.focusHorizontal, focusPassStrength)
     updateFocusPass(built.focusTex, focusPassStrength)
     built.mantaFocus?.setActive(focusAmount > 0.001, this.covered)
-    const fogPassStrength = this.covered ? 1 : u.fog.value
+    const fogPassStrength = this.covered ? 1 : (fogWanted ? u.fog.value : 0)
     updateFocusPass(built.fogMarched, fogPassStrength)
     updateFocusPass(built.fogAveraged, fogPassStrength)
     updateFocusPass(built.fogVolume, fogPassStrength)
-    this.setGraphEffectsActive(built.clouds, built.froxelFog)
+    if (built.froxelFog && !froxelWanted && !this.covered) {
+      built.froxelFog.active.value = 0
+      built.froxelFog.resetHistory()
+    }
+    this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined)
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
     else this.rideOverlay.renderHull(renderer, scene, camera)
     this.drewGraph = true
     try {
-      if (this.cleanFrame || (built.glass && (!glassShaderSelected(this.isWebGPU(renderer), level) || (level ?? 0) < 2))) {
+      const lowQuality = level !== undefined && level < 2
+      const glassSelected = glassShaderSelected(this.isWebGPU(renderer), level)
+      if (this.cleanFrame || (built.glass && (!glassSelected || lowQuality))) {
+        if (!this.cleanFrame && built.glass) {
+          built.glass.blur?.update(1, 1, false)
+          if (built.glass.blur) {
+            for (const p of built.glass.blur.passes) updateFocusPass(p, 0)
+          }
+          if (lowQuality) {
+            if (this.glassActive || this.glassReleasedReason !== 'Low quality') {
+              this.glass?.release('Low quality')
+              this.glassActive = false
+              this.glassReleasedReason = 'Low quality'
+            }
+          } else if (this.glassActive) {
+            this.glass?.release('glass shader inactive')
+            this.glassActive = false
+            this.glassReleasedReason = 'glass shader inactive'
+          }
+        }
         if (built.glass?.flatMode) this.glass!.renderPlain(built.glass)
         else built.pipeline.render()
       } else {
         if ((this.glass?.covered && !built.glass?.flatMode) || !built.glass) built.pipeline.render()
-        if (built.glass) this.glass!.render(built.glass, built.pipeline)
-        else this.glass?.release('glass graph not prepared')
+        if (built.glass) {
+          this.glass!.render(built.glass, built.pipeline)
+          this.glassActive = true
+          this.glassReleasedReason = null
+        } else if (this.glass && (glassSelected || this.glassActive)) {
+          if (this.glassActive || this.glassReleasedReason !== 'glass graph not prepared') {
+            this.glass.release('glass graph not prepared')
+            this.glassActive = false
+            this.glassReleasedReason = 'glass graph not prepared'
+          }
+        }
       }
       if (reusing) {
         let restored = 0
@@ -1302,9 +1375,74 @@ export class PostChain {
       s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal
       s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn
+      if (this.canReuseLatchedDrop(s, activeLevel, flatGlass, renderer.outputColorSpace)) {
+        const latched = this.latchedDropSpec!
+        const liveTaauScale = temporalOn
+          ? taauScale
+          : (vPostTaauPreset
+            ? Math.max(0.5, Math.min(1, Math.round((Number.isFinite(Number(vPostTaauScale)) ? Number(vPostTaauScale) : 1) * 20) / 20))
+            : 1)
+        Object.assign(s, latched)
+        s.taauScale = liveTaauScale
+      }
       return s
     }
     return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn }
+  }
+
+  /**
+   * Whether the downward graph latch may engage: true for Auto governor drops and diagnostic sweeps
+   * (`gfx.auto` on and level not pinned), false for manual Settings quality drops (`gfx.auto` off or
+   * level manually pinned) so explicit Settings drops build the genuine lean graph (#408).
+   */
+  private isAutoDropEligible(): boolean {
+    const qState = this.host.quality.getQualityState?.()
+    return autoQuality.value && qState?.pinned !== true
+  }
+
+  private resetLatchedDrop(): void {
+    this.latchedDropSpec = null
+    this.latchedDropLevel = -1
+    this.latchedDropColorSpace = null
+    this.latchedDropFlatGlass = false
+    this.latchedDropProfile = null
+  }
+
+  /** Whether a downward live quality drop can reuse the session's already-compiled high-water graph (#408). */
+  private canReuseLatchedDrop(raw: GraphSpec, activeLevel: QualityLevel, flatGlass: boolean, colorSpace: string): boolean {
+    if (!this.isAutoDropEligible()) return false
+    const latched = this.latchedDropSpec
+    if (!latched || this.latchedDropLevel < 0) return false
+    if (resolvedQualityProfile() !== this.latchedDropProfile) return false
+    if (this.built?.key !== latched.key && !this.standby.has(latched.key)) return false
+    if (activeLevel < 1 || activeLevel >= this.latchedDropLevel) return false
+    if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap) return false
+    if (colorSpace !== this.latchedDropColorSpace) return false
+    if (flatGlass && !this.latchedDropFlatGlass) return false
+    // Ultra -> Cinematic (giOn true -> false) rebuilds once so heavy SSGI/Denoise does not stay wired.
+    if (raw.giOn !== latched.giOn) return false
+    if (postTierRank(raw.tier) > postTierRank(latched.tier)) return false
+    if (raw.glowOn && !latched.glowOn) return false
+    if (raw.sunProbeOn && !latched.sunProbeOn) return false
+    if (raw.shaftsOn && (!latched.shaftsOn || raw.shaftRework !== latched.shaftRework)) return false
+    if (raw.flareOn && (!latched.flareOn || raw.flareRework !== latched.flareRework)) return false
+    if (raw.motionOn && !latched.motionOn) return false
+    if (raw.composeOn && !latched.composeOn) return false
+    if (raw.aoOn && (!latched.aoOn || raw.aoScale > latched.aoScale + 1e-4)) return false
+    if (raw.light && latched.light !== raw.light) return false
+    if (raw.focusOn && (!latched.focusOn || raw.focusScale > latched.focusScale + 1e-4)) return false
+    if (raw.cloudsOn) {
+      if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook) return false
+      if (raw.cloudScale > latched.cloudScale + 1e-4 || raw.cloudSteps > latched.cloudSteps || raw.cloudLightTaps > latched.cloudLightTaps) return false
+      if ((raw.cloudHighRes && !latched.cloudHighRes) || (raw.cloudTemporal && !latched.cloudTemporal)) return false
+    }
+    if (raw.fogSteps > latched.fogSteps || (raw.fogSteps > 0 && raw.fogScale > latched.fogScale + 1e-4)) return false
+    if (raw.froxelSlices > latched.froxelSlices || (raw.froxelSun && !latched.froxelSun)) return false
+    if (raw.temporalOn && !latched.temporalOn) return false
+    if (raw.aaMode === 2 && latched.aaMode !== 2) return false
+    if (raw.velocityMrt && !latched.velocityMrt) return false
+    if (raw.sharpenOn && !latched.sharpenOn && !(latched.temporalOn && latched.aaMode === 0)) return false
+    return true
   }
 
   /** The lobby may have drawn this preset before the covered glass warm-up. */
@@ -1319,8 +1457,7 @@ export class PostChain {
 
   /** Update TAAU internal scene render scale live without rebuilding shaders or post targets. */
   private syncTaauScale(graph: Built, spec: GraphSpec): void {
-    const isTaau = spec.aaMode === 1 || spec.aaMode === 3
-    const liveScale = isTaau ? spec.taauScale : 1
+    const liveScale = spec.temporalOn ? spec.taauScale : 1
     if (Math.abs(graph.scenePass.getResolutionScale() - liveScale) > 1e-4) {
       graph.scenePass.setResolutionScale(liveScale)
     }
@@ -1418,12 +1555,22 @@ export class PostChain {
     if (graph.raysTex) graph.raysTex.autoUpdate = true
     if (graph.raysFirstTex) graph.raysFirstTex.autoUpdate = true
     let drew = false
+    const presetEffects = drawsEffects(tier)
+    const presetShedOfEffects = !presetEffects && tier === 'base' && preset.shed === true && Boolean(postValue(P.postOn, preset)) && drawsEffects(preset.tier)
+    const presetCloudsWanted = (presetEffects || presetShedOfEffects) && postValue(P.postClouds, preset) > 0
     try {
-      if (this.updateCloudPasses(graph)) this.resetHistory(graph)
+      if (this.updateCloudPasses(graph, presetCloudsWanted)) this.resetHistory(graph)
       this.setGraphEffectsActive(graph.clouds, graph.froxelFog)
       this.rideOverlay.uniforms.active.value = 0
       graph.pipeline.render()
-      if (graph.glass) this.glass!.render(graph.glass, graph.pipeline, true)
+      if (graph.glass) {
+        this.glass!.render(graph.glass, graph.pipeline, true)
+        // The covered draw marks GlassPost ready, as a live draw does. Record it the same way so
+        // the next play frame that draws no glass (Low quality, shader inactive) releases it
+        // again rather than skipping a release it thinks already happened (#408).
+        this.glassActive = true
+        this.glassReleasedReason = null
+      }
       this.coveredDraws++
       drew = true
     } finally {
@@ -1557,10 +1704,10 @@ export class PostChain {
     if (graph.froxelFog || graph.cloudHistory || graph.temporalNode) this.historyResets++
   }
 
-  /** World conditions choose which passes draw, independently of their shared scene, MRT and lighting context. */
-  private updateCloudPasses(graph: Built): boolean {
+  /** World conditions and live post settings choose which passes draw, independently of their shared scene, MRT and lighting context. */
+  private updateCloudPasses(graph: Built, cloudsWanted = true): boolean {
     const clouds = this.sun.clouds
-    const active = graph.cloudPasses.length > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
+    const active = cloudsWanted && graph.cloudPasses.length > 0 && !!clouds && clouds.coverage > 0 && clouds.density > 0 && clouds.atmosphere > 0
     const changed = graph.worldRevision !== this.worldRevision || graph.clouds !== active
     graph.worldRevision = this.worldRevision
     graph.clouds = active
@@ -1604,6 +1751,9 @@ export class PostChain {
     this.shedKeys.clear()
     this.lastPruneLevel = undefined
     this.lastPruneKeysSize = -1
+    this.glassActive = false
+    this.glassReleasedReason = null
+    this.resetLatchedDrop()
   }
 
   dispose(): void {
@@ -1829,7 +1979,10 @@ export class PostChain {
       const prePassNode = prePass as N
       const origUpdateBefore = prePassNode.updateBefore.bind(prePassNode)
       const hiddenScratch: THREE.Object3D[] = []
+      let prePassWarmed = false
       prePassNode.updateBefore = (frame: N) => {
+        if (prePassWarmed && !this.covered && !this.warmPreset && !this.prePassWanted) return undefined
+        prePassWarmed = true
         const skipSet = getPrePassSkip(scene)
         const normalsSkipSet = !giOn ? getNormalsOnlyPrePassSkip(scene) : undefined
         // When !giOn, prePass outputs only normalView + depth (Output colour is discarded by MRT).
@@ -2020,8 +2173,12 @@ export class PostChain {
       }
       const origSceneUpdate = scenePass.updateBefore.bind(scenePass)
       scenePass.updateBefore = (frame: N) => {
-        this.sharedAoTexNode.value = aoFilterNode ? aoFilterNode.getTextureNode().value : (aoNode ? aoNode.getTextureNode().value : SHED_AO_WHITE_TEX)
-        this.sharedContactTexNode.value = sssNode ? sssNode.getTextureNode().value : SHED_CONTACT_WHITE_TEX
+        this.sharedAoTexNode.value = u.aoActive.value > 0.5
+          ? (aoFilterNode ? aoFilterNode.getTextureNode().value : (aoNode ? aoNode.getTextureNode().value : SHED_AO_WHITE_TEX))
+          : SHED_AO_WHITE_TEX
+        this.sharedContactTexNode.value = u.contactActive.value > 0.001 && sssNode
+          ? sssNode.getTextureNode().value
+          : SHED_CONTACT_WHITE_TEX
         return origSceneUpdate(frame)
       }
     }
@@ -2279,26 +2436,41 @@ export class PostChain {
         If(unifiedFogOn.greaterThan(0.5).and(weights.x.add(weights.y).greaterThan(0)), () => {
           const vis = ctx.vis
           If(vis.greaterThan(0.0005), () => {
-            const p = ctx.p
-            ctx.ensureRay()
-            const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
-            If(openSkyAboveSea.greaterThan(0.005), () => {
+            if (tier !== 'full') {
+              // On lite and base tiers (Mobile Medium and High), only open-sky pixels (d0 >= 0.99995)
+              // take sky banks. Check depth first so terrain and vehicle pixels skip view-ray
+              // normalization and sea-shield evaluation completely (#445).
               ctx.ensureDepth()
-              const far = ctx.d0.toVar()
-              const edge = float(1).toVar()
-              if (tier === 'full') If(far.lessThan(0.99995), () => {
-                edge.assign(0.5)
-                const t = u.invScreenSize
-                far.assign(max(
-                  max(sampleDepthFn(p.add(vec2(t.x, 0))), sampleDepthFn(p.sub(vec2(t.x, 0)))),
-                  max(sampleDepthFn(p.add(vec2(0, t.y))), sampleDepthFn(p.sub(vec2(0, t.y)))),
-                ))
+              If(ctx.d0.greaterThanEqual(0.99995), () => {
+                ctx.ensureRay()
+                const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
+                If(openSkyAboveSea.greaterThan(0.005), () => {
+                  const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(vis).mul(openSkyAboveSea).toVar()
+                  If(share.greaterThan(0), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
+                })
               })
-              If(far.greaterThanEqual(0.99995), () => {
-                const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(edge).mul(vis).mul(openSkyAboveSea).toVar()
-                If(share.greaterThan(0), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
+            } else {
+              const p = ctx.p
+              ctx.ensureRay()
+              const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
+              If(openSkyAboveSea.greaterThan(0.005), () => {
+                ctx.ensureDepth()
+                const far = ctx.d0.toVar()
+                const edge = float(1).toVar()
+                If(far.lessThan(0.99995), () => {
+                  edge.assign(0.5)
+                  const t = u.invScreenSize
+                  far.assign(max(
+                    max(sampleDepthFn(p.add(vec2(t.x, 0))), sampleDepthFn(p.sub(vec2(t.x, 0)))),
+                    max(sampleDepthFn(p.add(vec2(0, t.y))), sampleDepthFn(p.sub(vec2(0, t.y)))),
+                  ))
+                })
+                If(far.greaterThanEqual(0.99995), () => {
+                  const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(edge).mul(vis).mul(openSkyAboveSea).toVar()
+                  If(share.greaterThan(0), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
+                })
               })
-            })
+            }
           })
         })
         return out
@@ -2342,6 +2514,15 @@ export class PostChain {
       covered: () => this.covered || !!this.warmPreset,
     } : undefined) : undefined
     if (froxelFog) {
+      const origFroxelUpdate = froxelFog.updateBefore.bind(froxelFog)
+      froxelFog.updateBefore = (frame: N) => {
+        if (!this.covered && !this.warmPreset && !this.froxelWanted) {
+          froxelFog.active.value = 0
+          froxelFog.resetHistory()
+          return undefined
+        }
+        return origFroxelUpdate(frame)
+      }
       disposables.push(froxelFog)
       scene.userData.froxelFog = froxelFog.stats
       const compositeFroxels = (inHdr: N, ctx: HdrPixelCtx): N => {
@@ -2615,7 +2796,7 @@ export class PostChain {
       const skyClouds = (this.sun as SunSource).clouds
       const cloudNode = <T,>(initial: T, read: () => T) => (uniform(initial as never) as N).setGroup(renderGroup).onRenderUpdate(read)
       const skyCloud = skyClouds ? {
-        coverage: cloudNode(0, () => cloudCover ? 0 : skyClouds.coverage), density: cloudNode(0, () => skyClouds.density),
+        coverage: cloudNode(0, () => (cloudCover && this.u.cloudActive.value > 0) || skyClouds.atmosphere <= 0 ? 0 : skyClouds.coverage), density: cloudNode(0, () => skyClouds.density),
         scale: cloudNode(0, () => skyClouds.scale), elevation: cloudNode(0, () => skyClouds.elevation), speed: cloudNode(0, () => skyClouds.speed),
         offset: uniform(new THREE.Vector2()).setGroup(renderGroup).onRenderUpdate((_f, self) => { self.value.set(skyClouds.offset.x, skyClouds.offset.y) }),
         invFadeTop: cloudNode(1 / (0.03 + 0.06 * 0.5), () => 1 / (0.03 + 0.06 * skyClouds.elevation)),
@@ -2628,10 +2809,20 @@ export class PostChain {
       // Cloud that looks solid blocks the sun outright; only thin edges let some through.
       // 1x1 sunSeen keeps full 4-octave skyCloudField so #699 cloud-edge glare/flare occlusion
       // matches AlienSkyMesh exactly; quarter-res radial-blurred maskTex opts into leanOctaves on lite.
+      // When a latched volumetric-cloud graph drops into a level with post.clouds = 0 (u.cloudActive = 0),
+      // fall back to skyCloudField so sun glare and shafts keep matching the procedural sky clouds (#408, #699).
       const cloudAt = (p: N, direction: N, leanOctaves = false) => {
         const cloud = float(0).toVar()
         if (volumeCover) {
-          If(u.cloudActive.greaterThan(0), () => { cloud.assign(volumeCover.sample(p).level(float(0)).a) })
+          if (skyCloud) {
+            If(u.cloudActive.greaterThan(0), () => {
+              cloud.assign(volumeCover.sample(p).level(float(0)).a)
+            }).Else(() => {
+              cloud.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity)
+            })
+          } else {
+            If(u.cloudActive.greaterThan(0), () => { cloud.assign(volumeCover.sample(p).level(float(0)).a) })
+          }
         } else if (skyCloud) cloud.assign(skyCloudField(direction, skyCloud, undefined, leanOctaves).opacity)
         return cloud
       }
@@ -2639,9 +2830,22 @@ export class PostChain {
       // how covered it looks, on every path. Thin cloud veils a sun that still shows; only cloud that
       // looks solid takes it away. When cloudHighRes is on, volumeCover holds strictly the low cumulus
       // deck (cirrus/mid are composited later at full resolution), so use cumulus thresholds (#699).
-      const probeOpen = (p: N, direction: N) => (cloudLook && !cloudHighRes)
-        ? sunProbeCloudOpen(cloudAt(p, direction), STRATA_THIN, STRATA_SOLID)
-        : sunProbeCloudOpen(cloudAt(p, direction), CLOUD_THIN, CLOUD_SOLID)
+      // When volumetric clouds sleep on a latched downward drop (u.cloudActive <= 0), use procedural
+      // skyCloudField thresholds (CLOUD_THIN / CLOUD_SOLID).
+      const probeOpen = (p: N, direction: N) => {
+        const cloud = cloudAt(p, direction)
+        if (cloudLook && !cloudHighRes) {
+          if (volumeCover && skyCloud) {
+            return select(
+              u.cloudActive.greaterThan(0),
+              sunProbeCloudOpen(cloud, STRATA_THIN, STRATA_SOLID),
+              sunProbeCloudOpen(cloud, CLOUD_THIN, CLOUD_SOLID),
+            )
+          }
+          return sunProbeCloudOpen(cloud, STRATA_THIN, STRATA_SOLID)
+        }
+        return sunProbeCloudOpen(cloud, CLOUD_THIN, CLOUD_SOLID)
+      }
       // How much of the sun's disc is seen (r) and, when lens flare is enabled, the clamped
       // in-air HDR sun light (gba), once a frame in a 1x1 pass: reads full-res depth at SUN_TAPS
       // sunflower points over the disc via a TSL Loop (#151, #445).
@@ -2687,7 +2891,17 @@ export class PostChain {
           // body blocks it outright.
           // Reworked: the cloud's own transmittance, continuous, so a beam's edge is as soft as the cloud's.
           if (shaftRework) return float(godRayCloudOpen(cloud, this.godRays))
-          return cloudLook ? invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN)) : invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
+          if (cloudLook) {
+            if (volumeCover && skyCloud) {
+              return select(
+                u.cloudActive.greaterThan(0),
+                invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN)),
+                invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN)),
+              )
+            }
+            return invHermite(cloud, STRATA_THIN, 1 / (STRATA_SOLID - STRATA_THIN))
+          }
+          return invHermite(cloud, CLOUD_THIN, 1 / (CLOUD_SOLID - CLOUD_THIN))
         }
         // Reworked mask (issue 360): r the sun's light into the air toward this pixel (the warm
         // corona and forward lobe, godRays.ts) times how open the pixel is; g and a that openness.
@@ -3211,6 +3425,10 @@ function ownedTargets(nodes: Built['disposables']): THREE.RenderTarget[] {
     }
   }
   return [...targets]
+}
+
+function postTierRank(tier: PostTier): number {
+  return tier === 'full' ? 3 : tier === 'lite' ? 2 : tier === 'base' ? 1 : 0
 }
 
 function smooth01(e0: number, e1: number, x: number): number {

@@ -183,7 +183,9 @@ describe('Kalraith regional obsidian and Martian soil diversity (#690)', () => {
     }
 
     applyPlanet('volcanic', 7)
-    const data = generateTerrain(7, currentTerrainSettings(), { resolution: 257 })
+    // The hills as geology made them: caves off, so a cave's carve (which moves when cave placement
+    // does, as #720 did) does not shift these statistics.
+    const data = generateTerrain(7, { ...currentTerrainSettings(), caves: 0 }, { resolution: 257 })
     const n = data.resolution
     const cell = data.cell
     const half = data.size / 2
