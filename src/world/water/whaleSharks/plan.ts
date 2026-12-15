@@ -95,8 +95,11 @@ export interface WhaleSharkMember {
   ringAt: number
   ringR: number
   ringY: number
-  /** Slow sway phase. */
+  /** Slow sway phase, and its own rate (turns a second), so no two animals sway in step. */
   sway: number
+  swayRate: number
+  /** Its own stroke: how wide its tail swings against the family's typical, 0.85 to 1.2. */
+  stroke: number
 }
 
 export interface WhaleSharkLeg {
@@ -657,22 +660,31 @@ function planMembers(seed: number, f: number, adultLength: number): WhaleSharkMe
     const adult = m < adults
     const r = (k: number): number => draw(seed, f * 64 + m, 30 + k)
     const length = adult ? adultLength * (0.85 + 0.3 * r(0)) : adultLength * (0.3 + 0.2 * r(0))
-    // Formation: adults on the outside in a staggered echelon, young tucked inside and a little behind.
+    // Formation, spaced by body length so no two bodies meet: adults in pairs either side, each
+    // pair further out and further back (an echelon); the young in a line down the middle
+    // between them, one behind another.
     const side = m % 2 === 0 ? 1 : -1
-    const slotX = adult ? side * (5 + 3 * Math.floor(m / 2) + 2 * r(1)) : side * (1.5 + 1.5 * r(1))
-    const slotZ = adult ? 0.6 * length * Math.floor(m / 2) + 3 * r(2) : 0.5 * adultLength + 4 * r(2)
-    const slotY = (r(3) - 0.5) * (adult ? 3 : 1.5)
+    const rank = Math.floor(m / 2)
+    const k = m - adults
+    const slotX = adult ? side * adultLength * (0.38 + 0.42 * rank + 0.04 * r(1)) : adultLength * 0.03 * (r(1) - 0.5)
+    const slotZ = adult ? adultLength * (0.6 * rank + 0.05 * r(2)) : adultLength * (0.35 + 0.55 * k)
+    const slotY = (r(3) - 0.5) * (adult ? 2 : 1)
     members.push({
       adult, length,
       spotSeed: hash2(f * 64 + m, 40, seed) | 0,
       glowSeed: hash2(f * 64 + m, 41, seed) | 0,
       // Bigger animals beat slower; real whale sharks take several seconds a stroke.
-      beat: (adult ? 0.18 : 0.32) * (0.9 + 0.2 * r(4)),
+      // Each its own beat, a fifth either side of the family's, so no two adults stroke in step.
+      // Spread by the golden ratio from a seeded start, so within a family no two are alike.
+      beat: (adult ? 0.18 : 0.32) * (0.8 + 0.4 * ((draw(seed, f, 22) + m * 0.6180339887) % 1)),
       slotX, slotZ, slotY,
-      ringAt: m / total,
+      // Ring slots: adults spread evenly round the outer ring, young round an inner one.
+      ringAt: adult ? m / adults : (m - adults + 0.5) / young,
       ringR: adult ? 1 : 0.45,
       ringY: (r(5) - 0.5) * 4,
       sway: r(6),
+      swayRate: 0.016 + 0.01 * ((draw(seed, f, 23) + m * 0.6180339887) % 1),
+      stroke: 0.85 + 0.35 * r(8),
     })
   }
   return members
@@ -687,8 +699,15 @@ function buildLegs(
 ): { legs: WhaleSharkLeg[]; meetStart: number } {
   let stops = stopsIn
   const f = ext.index
-  const meanLen = ext.members.reduce((s, m) => s + m.length, 0) / ext.members.length
-  const ringR = Math.max(12, (ext.members.length * meanLen * 1.15) / 6.2832)
+  // The outer ring holds the adults nose to tail with a third of a length between them; the
+  // inner ring, the young, inside it by more than an adult's and a young one's half-width.
+  const adultsIn = ext.members.filter(m => m.adult)
+  const youngIn = ext.members.filter(m => !m.adult)
+  const adultMax = Math.max(...adultsIn.map(m => m.length))
+  const youngMax = youngIn.length ? Math.max(...youngIn.map(m => m.length)) : 0
+  const ringR = Math.max(12, (adultsIn.length * adultMax * 1.35) / 6.2832, (youngIn.length * youngMax * 1.35) / 6.2832 / 0.45)
+  const innerShare = Math.min(0.55, Math.max(0.35, 1 - (0.12 * (adultMax + youngMax) + 2) / ringR))
+  for (const m of youngIn) m.ringR = innerShare
   // Routes between consecutive stops, closed. Drop the farthest stop until travel fits in 70% of the cycle.
   for (;;) {
     const paths: Float64Array[] = []

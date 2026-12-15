@@ -154,9 +154,11 @@ const frame: Frame = { cx: 0, cy: 0, cz: 0, fx: 0, fz: 1 }
 const ringC = { x: 0, z: 0 }
 
 /** Member position at cycle time tau (unwrapped near the leg's frame), without the derivative terms. */
+interface Placed { x: number; y: number; z: number; mood: WhaleSharkMood; bank: number; pitch: number; fx: number; fz: number }
+
 function placeAt(
   plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number,
-  interest: WhaleSharkInterest | null, out: { x: number; y: number; z: number; mood: WhaleSharkMood; bank: number; pitch: number },
+  interest: WhaleSharkInterest | null, out: Placed,
 ): void {
   const m = fam.members[mi]
   const legs = fam.legs
@@ -175,9 +177,10 @@ function placeAt(
   }
   // Formation slot: right is (fz, -fx) in a right-handed y-up world looking along forward.
   const rx = frame.fz, rz = -frame.fx
-  const sw = TAU * (0.021 * t + m.sway)
-  const slotX = m.slotX + Math.sin(sw) * 1.4
-  const slotY = m.slotY + Math.sin(sw * 1.37 + 1.1) * 0.6
+  const sw = TAU * (m.swayRate * t + m.sway)
+  // A slow breathing sway, small against the formation's spacing so neighbours never meet.
+  const slotX = m.slotX + Math.sin(sw) * 0.6
+  const slotY = m.slotY + Math.sin(sw * 1.37 + 1.1) * 0.4
   let fxp = frame.cx + rx * slotX - frame.fx * m.slotZ
   let fzp = frame.cz + rz * slotX - frame.fz * m.slotZ
   let fyp = frame.cy + slotY
@@ -192,6 +195,7 @@ function placeAt(
     if (wp >= wn && wp > 0) { ringLeg = prev; ring = wp } else if (wn > 0) { ringLeg = next; ring = wn }
   }
   out.mood = leg.mood
+  out.fx = frame.fx; out.fz = frame.fz
   if (ringLeg && ring > 0) {
     ringCentre(plan, fam, ringLeg, tau, ringC)
     // Bring the ring centre into the formation's unwrapped frame.
@@ -207,6 +211,12 @@ function placeAt(
     fxp += (px - fxp) * ring
     fzp += (pz - fzp) * ring
     fyp += (ry - fyp) * ring
+    // Heading: the ring's tangent, the way it turns, blended with the formation's.
+    const turn = ringLeg.spin >= 0 ? 1 : -1
+    const hx = frame.fx + (-Math.sin(a) * turn - frame.fx) * ring
+    const hz = frame.fz + (Math.cos(a) * turn - frame.fz) * ring
+    const hl = Math.sqrt(hx * hx + hz * hz) || 1
+    out.fx = hx / hl; out.fz = hz / hl
   }
   out.x = fxp; out.y = fyp; out.z = fzp
   out.bank = 0
@@ -295,11 +305,65 @@ function curious(
   out.y += (Math.max(out.y - 10, ty) - out.y) * w
 }
 
-const p0 = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
-const qm = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
-const qp = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
-const pm = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
-const pp = { x: 0, y: 0, z: 0, mood: 'migrating' as WhaleSharkMood, bank: 0, pitch: 0 }
+const newPlaced = (): Placed => ({ x: 0, y: 0, z: 0, mood: 'migrating', bank: 0, pitch: 0, fx: 0, fz: 1 })
+const p0 = newPlaced(), qm = newPlaced(), qp = newPlaced(), pm = newPlaced(), pp = newPlaced()
+
+/**
+ * Every member of a family at one moment, kept clear of one another, cached: a frame evaluates
+ * each member at the same handful of moments, so each family is placed once per moment.
+ *
+ * Two bodies that would overlap side by side (closer along their shared heading than their
+ * half lengths together, and closer across it than their half widths and a margin) are eased
+ * apart across the heading, sideways and vertically alike, each by half, weighted smoothly by
+ * how much they overlap along it so no one jumps. Three passes over the family settle a crowd
+ * of three or more. A pure function of the pose's own inputs: every client separates alike.
+ */
+const familyCache = new Map<string, Placed[]>()
+const SEPARATION_PASSES = 3
+function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: number, interest: WhaleSharkInterest | null): Placed[] {
+  const key = `${plan.seed}|${fam.index}|${t}|${interest ? `${interest.x},${interest.y},${interest.z}` : '-'}`
+  let all = familyCache.get(key)
+  if (all) return all
+  if (familyCache.size > 512) familyCache.clear()
+  all = fam.members.map(() => newPlaced())
+  for (let mi = 0; mi < fam.members.length; mi++) placeAt(plan, fam, mi, tau, t, interest, all[mi])
+  const n = all.length
+  const shift = new Float64Array(n * 3)
+  for (let pass = 0; pass < SEPARATION_PASSES; pass++) {
+    shift.fill(0)
+    for (let i = 0; i < n; i++) {
+      const me = all[i], Li = fam.members[i].length
+      for (let j = i + 1; j < n; j++) {
+        const o = all[j], Lj = fam.members[j].length
+        const dx = wrapDelta(o.x, me.x, plan.size), dy = me.y - o.y, dz = wrapDelta(o.z, me.z, plan.size)
+        let hx = me.fx + o.fx, hz = me.fz + o.fz
+        const hl = Math.sqrt(hx * hx + hz * hz)
+        if (hl < 1e-6) { hx = me.fx; hz = me.fz } else { hx /= hl; hz /= hl }
+        const dot = dx * hx + dz * hz
+        const reach = 0.5 * (Li + Lj)
+        const w = smooth(reach * 1.1, reach * 0.7, Math.abs(dot))
+        if (w <= 0) continue
+        const sx = dx - dot * hx, sz = dz - dot * hz
+        const across = Math.sqrt(sx * sx + dy * dy + sz * sz)
+        const need = 0.13 * (Li + Lj) + 1.5
+        if (across >= need) continue
+        const push = 0.5 * (need - across) * w
+        let ux: number, uy: number, uz: number
+        if (across > 1e-6) { ux = sx / across; uy = dy / across; uz = sz / across } else { ux = 0; uy = 1; uz = 0 }
+        shift[i * 3] += ux * push; shift[i * 3 + 1] += uy * push; shift[i * 3 + 2] += uz * push
+        shift[j * 3] -= ux * push; shift[j * 3 + 1] -= uy * push; shift[j * 3 + 2] -= uz * push
+      }
+    }
+    for (let i = 0; i < n; i++) { all[i].x += shift[i * 3]; all[i].y += shift[i * 3 + 1]; all[i].z += shift[i * 3 + 2] }
+  }
+  familyCache.set(key, all)
+  return all
+}
+
+/** Member `mi` of its family at one moment, kept clear of the rest (`familyAt`). */
+function placeClear(plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number, interest: WhaleSharkInterest | null, out: Placed): void {
+  Object.assign(out, familyAt(plan, fam, tau, t, interest)[mi])
+}
 
 /**
  * Where member `mi` of family `fi` is at room time `t`, and how it moves. Writes `out` and
@@ -311,11 +375,11 @@ export function whaleSharkPose(
 ): WhaleSharkPose {
   const fam = plan.families[fi]
   const tau = cycleTime(plan, fam, t)
-  placeAt(plan, fam, mi, posMod(tau - H, plan.cycle), t - H, interest, pm)
-  placeAt(plan, fam, mi, posMod(tau + H, plan.cycle), t + H, interest, pp)
-  placeAt(plan, fam, mi, posMod(tau - HV, plan.cycle), t - HV, interest, qm)
-  placeAt(plan, fam, mi, posMod(tau + HV, plan.cycle), t + HV, interest, qp)
-  placeAt(plan, fam, mi, tau, t, interest, p0)
+  placeClear(plan, fam, mi, posMod(tau - H, plan.cycle), t - H, interest, pm)
+  placeClear(plan, fam, mi, posMod(tau + H, plan.cycle), t + H, interest, pp)
+  placeClear(plan, fam, mi, posMod(tau - HV, plan.cycle), t - HV, interest, qm)
+  placeClear(plan, fam, mi, posMod(tau + HV, plan.cycle), t + HV, interest, qp)
+  placeClear(plan, fam, mi, tau, t, interest, p0)
   const size = plan.size
   // Heading and turn over the long window, on the wrapping world.
   const ax = wrapDelta(p0.x, pm.x, size), az = wrapDelta(p0.z, pm.z, size)

@@ -157,7 +157,7 @@ export class WhaleSharks {
     const at: N = attribute('sharkAt', 'vec4') // x y z length
     const pose: N = attribute('sharkPose', 'vec4') // yaw pitch bank tail
     const swim: N = attribute('sharkSwim', 'vec4') // speed 0..1, turn, gaze, spot seed 0..1
-    const glow: N = attribute('sharkGlow', 'vec4') // glow seed 0..1, hook flare, young, unused
+    const glow: N = attribute('sharkGlow', 'vec4') // glow seed 0..1, hook flare, stroke size, activity 0..1.5
     const surf: N = attribute('sharkSurf', 'vec4') // along, around, part, span
     const a: N = surf.x
     // Body frame, the same as pose.ts anchorOf and bodies.ts rotationOf.
@@ -170,7 +170,8 @@ export class WhaleSharks {
     // The swimming wave: a slow beat travelling head to tail, growing toward the tail, larger
     // the faster the shark swims; the body curves into a turn; the head turns toward a gaze.
     const envelope = smoothstep(0.22, 1.0, a).mul(smoothstep(0.22, 1.0, a))
-    const stroke = float(0.05).add(swim.x.mul(0.035))
+    // Its own stroke size (glow.z), wider the faster it swims.
+    const stroke = float(0.05).add(swim.x.mul(0.035)).mul(glow.z)
     const wave = sin(pose.w.sub(a.mul(5.0))).mul(envelope).mul(stroke)
     const curve = swim.y.mul(0.6).mul(a.sub(0.3).mul(a.sub(0.3))).mul(smoothstep(0.3, 0.6, a).add(0.2))
     const gaze = swim.z.mul(0.09).mul(smoothstep(0.26, 0.0, a))
@@ -187,7 +188,9 @@ export class WhaleSharks {
 
     // Fragment: countershading, the spot pattern, and the spots as the glow.
     const sv: N = surf.toVarying('vSharkSurf')
-    const seeds: N = vec4(swim.w, glow.x, glow.y, glow.z).toVarying('vSharkSeeds')
+    // Spot seed, glow seed, hook flare, and young (from length: the young are under 9 m).
+    const seeds: N = vec4(swim.w, glow.x, glow.y, smoothstep(10, 8, at.w)).toVarying('vSharkSeeds')
+    const activity: N = glow.w.toVarying('vSharkActivity')
     const along: N = sv.x, around: N = sv.y
     const top: N = cos(around.mul(Math.PI * 2)) // 1 on the back, -1 on the belly
     const finTop = smoothstep(0.5, 1.0, sv.z)
@@ -217,8 +220,12 @@ export class WhaleSharks {
     mat.colorNode = mix(base, vec3(0.86, 0.9, 0.93), mark.mul(0.85))
     // Glow: a calm rest, an occasional slow swell travelling nose to tail (each animal its own
     // rhythm, #188), a single ripple outward from a hook. Brighter at night.
+    // The light lives: a slow breathing swell of its own (#188), a little brighter the busier the
+    // animal (speed, turning, a breach climb), and when busy a ripple running nose to tail at a
+    // pace that follows it. Never a flat constant.
     const swell: N = bioSwell(seeds.y, along.mul(0.8))
-    const level = float(0.22).add(swell.mul(0.78))
+    const busyRipple = smoothstep(0.55, 1.0, sin(along.mul(9).sub(time.mul(activity.mul(2.2).add(1.1))).add(seeds.y.mul(6.283))).mul(0.5).add(0.5))
+    const level = float(0.2).add(activity.mul(0.12)).add(swell.mul(0.7)).add(busyRipple.mul(activity).mul(0.35))
     const ripple = seeds.z.mul(smoothstep(0.6, 1, sin(along.mul(18).sub(time.mul(2.2))).mul(0.5).add(0.5)))
     const youngSoft = mix(float(1), float(0.7), seeds.w)
     const dayDim = mix(float(0.18), float(1), nightVisNode)
@@ -354,7 +361,9 @@ export class WhaleSharks {
         b.swim.set([Math.min(1, p.speed / Math.max(1, plan.cruise)), Math.max(-1, Math.min(1, p.turn)), gaze, unit01(m.spotSeed)], k * 4)
         const since = t - (this.hooked.get(`${fi}:${mi}`) ?? -Infinity)
         const flare = since >= 0 && since < 5 ? Math.sin(Math.PI * since / 5) : 0
-        b.glow.set([unit01(m.glowSeed), flare, m.adult ? 0 : 1, 0], k * 4)
+        // How busy it is: speed against cruise, turning, climbing or diving hard, a fresh hook.
+        const activity = Math.min(1.5, 0.35 * Math.min(2, p.speed / Math.max(1, plan.cruise)) + 1.2 * Math.min(1, Math.abs(p.turn)) + Math.min(1, Math.abs(p.vy) / 6) + flare)
+        b.glow.set([unit01(m.glowSeed), flare, m.stroke ?? 1, activity], k * 4)
         this.breachSplash(plan, fi, mi, p, t)
       }
       this.bubbleRings(plan, fi, t, eye)

@@ -275,3 +275,17 @@ describe('one body frame everywhere', () => {
     }
   })
 })
+
+describe('no two whale sharks move in step', () => {
+  it('gives every member of a family its own tail beat and sway', () => {
+    const plan = planFor('archipelago', 7)
+    for (const fam of plan.families) {
+      for (let i = 0; i < fam.members.length; i++) for (let j = i + 1; j < fam.members.length; j++) {
+        const a = fam.members[i], b = fam.members[j]
+        if (a.adult !== b.adult) continue
+        expect(Math.abs(a.beat - b.beat) / a.beat, 'beat').toBeGreaterThan(0.02)
+        expect(Math.abs(a.swayRate - b.swayRate) / a.swayRate, 'sway').toBeGreaterThan(0.02)
+      }
+    }
+  })
+})

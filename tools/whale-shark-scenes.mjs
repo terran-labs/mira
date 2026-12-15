@@ -26,7 +26,7 @@ import { chromium } from 'playwright-core'
 import { mkdir, writeFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 
-const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-717/scenes', which = 'tow,young,breach,laser,ram,curious,vents', ...flags] = process.argv.slice(2)
+const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-717/scenes', which = 'tow,young,breach,laser,ram,curious,vents,manta', ...flags] = process.argv.slice(2)
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
 const scenes = which.split(',')
 await mkdir(out, { recursive: true })
@@ -164,8 +164,10 @@ try {
         await ticks(90)
         const tied = await page.evaluate(() => Boolean(window.miraNet?.bungee?.mine?.mover))
         console.log(`${scene} ${size}: hook ${ok}, tied ${tied}`)
-        await film(scene === 'breach' ? 9 : 12, found.fi, found.mi, 'window.chase()')
-        if (scene === 'breach') await film(4, found.fi, found.mi, `window.followSide(${found.fi}, ${found.mi}, 26, 2, ${fov})`, 'breach-wide')
+        // Underwater, off the shark's flank and tracking it: the shark, the cord and the craft on
+        // the surface above in one frame. A breach is filmed wider, to hold the launch.
+        if (scene === 'breach') await film(10, found.fi, found.mi, `window.followSide(${found.fi}, ${found.mi}, 30, 3, ${fov + 10})`)
+        else await film(12, found.fi, found.mi, `window.followSide(${found.fi}, ${found.mi}, -20, 3, ${fov})`)
       } else if (scene === 'young') {
         found = await page.evaluate(() => window.findShark((p, fam, mi) => !fam.members[mi].adult && p.mood === 'migrating' && p.y > window.mira.whaleSharks.currentPlan().sea - 7))
         if (!found) throw new Error('young: nothing found')
@@ -238,6 +240,47 @@ try {
         await ticks(120)
         // From under the player, looking out toward the family, so the visitor comes to the camera.
         await film(14, found.fi, found.mi, `(() => { const s = window.mira, V = window.V3, v = s.player.body.translation(), p = s.whaleSharks.poseAt(${found.fi}, ${found.mi}, s.whaleSharks.clock.t); s.camera.setCinematicPose(new V(v.x, v.y - 5, v.z), new V(p.x, p.y, p.z), ${fov}) })()`)
+      } else if (scene === 'manta') {
+        // An adult beside a manta under the same night light (the art guide's gold standard).
+        await page.evaluate(() => window.mira.params.set('sun.timeOfDay', 22.6))
+        const spots = await page.evaluate(() => {
+          const ws = window.mira.whaleSharks, plan = ws.currentPlan(), out = []
+          plan.families.forEach((f, fi) => { for (let k = 0; k < plan.cycle && out.length < 40; k += 90) { const p = ws.poseAt(fi, 0, k - f.phase); if (p.mood === 'migrating') out.push([p.x, p.y, p.z]) } })
+          return out
+        })
+        let manta = null
+        for (const at of spots) {
+          await page.evaluate(at => {
+            const s = window.mira, V = window.V3
+            s.player.teleport(new V(at[0], s.whaleSharks.currentPlan().sea + 0.6, at[2]), 0)
+            s.camera.setCinematicPose(new V(at[0], at[1], at[2]), new V(at[0] + 10, at[1], at[2]), 60)
+          }, at)
+          await ticks(40)
+          manta = await page.evaluate(() => {
+            let m = null
+            window.mira.game.scene.traverse(o => {
+              if (m || o.name !== 'abyssal-mantas' || !o.geometry.instanceCount) return
+              const a = o.geometry.getAttribute('faunaAt').array
+              m = [a[0], a[1], a[2]]
+            })
+            return m
+          })
+          if (manta) break
+        }
+        if (!manta) throw new Error('manta: no manta near any shark route')
+        found = await page.evaluate(m => window.findShark((p, fam, mi) => fam.members[mi].adult && Math.hypot(p.x - m[0], p.y - m[1], p.z - m[2]) < 30, 2), manta)
+        if (!found) throw new Error('manta: no adult passes within 30 m of the manta')
+        await page.evaluate(({ f, m }) => {
+          const s = window.mira, V = window.V3, p = f.pose
+          s.whaleSharks.holdClock(f.t)
+          const cx = (p.x + m[0]) / 2, cy = (p.y + m[1]) / 2, cz = (p.z + m[2]) / 2
+          const dx = m[0] - p.x, dz = m[2] - p.z, d = Math.hypot(dx, dz) || 1
+          const span = Math.hypot(dx, m[1] - p.y, dz)
+          const back = Math.max(14, span * 0.9 + 8)
+          window.frameManta = () => s.camera.setCinematicPose(new V(cx - dz / d * back, cy + 2, cz + dx / d * back), new V(cx, cy, cz), 60)
+        }, { f: found, m: manta })
+        await ticks(240)
+        await film(1, found.fi, found.mi, 'window.frameManta()')
       } else if (scene === 'vents') {
         found = await page.evaluate(() => window.findShark((p, fam, mi) => p.mood === 'gathering', 10))
         if (!found) throw new Error('vents: nothing found')
