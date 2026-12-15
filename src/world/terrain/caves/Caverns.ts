@@ -31,6 +31,7 @@ import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, buildCavernVolume } from './cavernVolume'
 import { createCavernCrystalMaterial } from './cavernCrystals'
 import { CaveFindsObject, createCaveFindMaterial, planCaveFinds } from './caveFinds'
+import { SANCTUM_CONCEPT, buildSanctumConcept, createSanctumConceptMaterial } from './sanctumConcepts'
 import { createGrottoEasterEggMesh, grottoEasterEggPlacement } from './grottoEasterEggs'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry } from './rockMaterial'
@@ -161,6 +162,7 @@ export class Caverns implements System {
   private warmRevision = 0
   /** The Easter egg sanctums' crystal material (#705). */
   private crystalMat: THREE.MeshStandardNodeMaterial | null = null
+  private conceptMat: THREE.MeshStandardNodeMaterial | null = null
   /** The cave finds' material (#724). */
   private findMat: THREE.MeshStandardNodeMaterial | null = null
   private drawDistance = 1600
@@ -466,8 +468,23 @@ export class Caverns implements System {
     // reusing the shared `cavern-crystals` material with zero extra shader pipelines and zero collision traps.
     const eggSpec = grottoEasterEggPlacement(entry.placement)
     if (eggSpec) {
-      if (!this.crystalMat) this.crystalMat = createCavernCrystalMaterial()
-      const eggMesh = createGrottoEasterEggMesh(eggSpec, this.crystalMat, wx, wz, !this.lazyNear)
+      let eggMesh: THREE.InstancedMesh
+      if (SANCTUM_CONCEPT) {
+        // Concept frames (#724): one of three proposed sanctums in the current one's place.
+        if (!this.conceptMat) this.conceptMat = createSanctumConceptMaterial(SANCTUM_CONCEPT)
+        eggMesh = new THREE.InstancedMesh(buildSanctumConcept(SANCTUM_CONCEPT, eggSpec, volume.rock), this.conceptMat, 1)
+        eggMesh.name = `sanctum-concept-${SANCTUM_CONCEPT}`
+        eggMesh.setMatrixAt(0, new THREE.Matrix4())
+        eggMesh.frustumCulled = false
+        eggMesh.receiveShadow = true
+        eggMesh.visible = !this.lazyNear
+        eggMesh.position.set(wx, 0, wz)
+        eggMesh.updateMatrix()
+        eggMesh.updateMatrixWorld(true)
+      } else {
+        if (!this.crystalMat) this.crystalMat = createCavernCrystalMaterial()
+        eggMesh = createGrottoEasterEggMesh(eggSpec, this.crystalMat, wx, wz, !this.lazyNear)
+      }
       this.group.add(eggMesh)
       entry.easterEgg = eggMesh
       entry.unregisterEggSkip = registerPrePassSkip(this.scene, eggMesh)
