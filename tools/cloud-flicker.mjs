@@ -8,9 +8,10 @@
  * Without --takes: --set=matrix (default) is the reproduction across levels, sizes and renderers,
  * --set=isolate changes one setting at a time at the owner's pose. Every take is drawn on the same scripted
  * camera path twice: once as set, once with weather.cloudCoverage 0 (the reference, no cloud).
- * Two paths per take: `still` (camera fixed; only wind and the march's own noise move anything)
- * and `move` (sideways at 9.4 m/s and turning at 5 degrees a second, one step per drawn frame,
- * whatever the headless frame rate).
+ * Paths: `still` (camera fixed; only wind and the march's own noise move anything), `move`
+ * (sideways at 9.4 m/s and turning at 5 degrees a second, one step per drawn frame, whatever the
+ * headless frame rate), and pose `drive`: the Omega in a Zorb driven across the sea under the chase
+ * camera, recorded once per page, then replayed tilted up to the owner's 17.7 degrees.
  *
  * The page's clock advances 1/60 s per drawn frame (`maxDt` in the report is the real time).
  * The camera pose is written into the post chain's render call each frame, so both passes see
@@ -44,10 +45,11 @@ const OWNER_PARAMS = {
   'sky.rayleighR': 5.8045, 'sky.rayleighG': 13.5629, 'sky.rayleighB': 30.2659, 'sky.turbidity': 2,
   'sky.mieCoefficient': 0.005, 'sky.mieDirectionalG': 0.8,
 }
-const iso = (tag, params) => ({ size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag, params })
+const iso = (tag, params) => ({ size: 'desktop', backend: 'webgpu', level: 4, pose: tag === 'base' ? 'owner' : 'drive', tag, params })
 /** Which stage makes the flashing: one setting changed at a time at the owner's pose (`--set=isolate`). */
 const ISOLATE = [
   iso('base'),
+  iso('drive-base'),
   iso('no-history', { 'post.cloudTemporalBlend': 0 }),
   iso('clamp-2', { 'post.cloudClamp': 2 }),
   iso('clamp-4', { 'post.cloudClamp': 4 }),
@@ -103,9 +105,20 @@ const install = () => {
   const pc = game.postChain
   const render = pc.render.bind(pc)
   window.__path = null
+  const Q = cam.quaternion.constructor
   pc.render = (...args) => {
     const p = window.__path
-    if (p) {
+    // Recording a drive: the chase camera's own pose, untouched.
+    if (!p && window.__record) window.__record.push({ p: cam.position.toArray(), q: cam.quaternion.toArray(), fov: cam.fov })
+    if (p?.track) {
+      // Replaying a recorded drive, tilted up by a fixed angle as the owner was looking up.
+      const k = p.track[Math.min(p.index, p.track.length - 1)]
+      cam.position.fromArray(k.p); cam.quaternion.fromArray(k.q).multiply(new Q().setFromAxisAngle(new V(1, 0, 0), p.tilt))
+      cam.fov = k.fov; cam.updateProjectionMatrix(); cam.updateMatrixWorld()
+      const fwd = new V(0, 0, -1).applyQuaternion(cam.quaternion)
+      s.camera.setCinematicPose(cam.position.clone(), cam.position.clone().add(fwd.multiplyScalar(12)), k.fov)
+      p.mats.push({ rot: cam.matrixWorld.elements.slice(), tanV: Math.tan(k.fov * Math.PI / 360), aspect: cam.aspect })
+    } else if (p) {
       const i = p.index
       const heading = p.heading + p.turn * i
       const eye = new V(p.eye.x + p.right.x * p.slide * i, p.eye.y, p.eye.z + p.right.z * p.slide * i)
@@ -155,6 +168,29 @@ const install = () => {
     return { eye, heading: best.heading, elev: best.top + 0.17, ground: eye.y - 4, skyline: best.top }
   }
 
+  /** Drive the Omega in a Zorb across the sea near the owner's spot, throttle held, and record the chase camera. */
+  window.recordDrive = (frames) => new Promise(done => {
+    window.__record = []
+    const check = () => {
+      if (window.__record.length >= frames) { const track = window.__record; window.__record = null; window.__track = track; done(track.length) } else setTimeout(check, 50)
+    }
+    check()
+  })
+  window.startDrive = () => {
+    const sea = s.terrain.heightAt(185, 990)
+    s.camera.clearCinematicPose()
+    s.player.teleport({ x: 35, y: Math.max(sea, 0) + 3, z: 990 }, 0)
+    game.input.external.brakes = false
+  }
+  window.throttle = (on) => { game.input.external.y = on ? 1 : 0; game.input.external.x = 0; game.input.external.brakes = !on }
+  /** Mean speed (m/s at 60 frames a second) and mean view elevation (radians) of the recorded drive. */
+  window.trackStats = () => {
+    const t = window.__track, a = t[0].p, b = t.at(-1).p
+    let elev = 0
+    for (const k of t) { const f = new V(0, 0, -1).applyQuaternion(new Q().fromArray(k.q)); elev += Math.asin(Math.max(-1, Math.min(1, f.y))) }
+    return { frames: t.length, speed: Math.hypot(b[0] - a[0], b[2] - a[2]) / (t.length / 60), elev: elev / t.length, start: a, end: b }
+  }
+
   const luma = (d, i) => 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]
   let grab = null
   window.__afterFrame = () => { grab?.() }
@@ -166,7 +202,9 @@ const install = () => {
     const c2 = document.createElement('canvas'); c2.width = w; c2.height = h
     const ctx = c2.getContext('2d', { willReadFrequently: true })
     const right = { x: -Math.sin(start.heading), z: Math.cos(start.heading) }
-    const path = { index: 0, eye: start.eye, heading: start.heading, elev: start.elev, right, slide: kind === 'move' ? 9.4 / 60 : 0, turn: kind === 'move' ? (5 * Math.PI / 180) / 60 : 0, mats: [] }
+    const path = kind === 'drive'
+      ? { index: 0, track: window.__track, tilt: start.tilt, mats: [] }
+      : { index: 0, eye: start.eye, heading: start.heading, elev: start.elev, right, slide: kind === 'move' ? 9.4 / 60 : 0, turn: kind === 'move' ? (5 * Math.PI / 180) / 60 : 0, mats: [] }
     window.__path = path
     const kept = [], mats = [], dts = []
     const resets0 = pc.historyResets
@@ -320,14 +358,29 @@ try {
         window.hideUi()
       }, settings)
       await ticks(page, 10); await veil(page)
-      const start = await page.evaluate(pose => window.poseStart(pose), take.pose)
+      let start
+      if (take.pose === 'drive') {
+        // One recorded drive per page, reused by every take on it, so takes differ only in their settings.
+        if (!(await page.evaluate(() => !!window.__track))) {
+          await page.evaluate(() => window.startDrive())
+          await ticks(page, 60)
+          await page.keyboard.press('KeyZ')
+          await ticks(page, 90)
+          await page.evaluate(() => window.throttle(true))
+          await ticks(page, 300)
+          await page.evaluate(n => window.recordDrive(n), 120 + FRAMES)
+          await page.evaluate(() => window.throttle(false))
+        }
+        const stats = await page.evaluate(() => window.trackStats())
+        start = { tilt: Math.asin(0.304) - stats.elev, stats }
+      } else start = await page.evaluate(pose => window.poseStart(pose), take.pose)
       const info = await page.evaluate(() => {
         const { params } = window.mira
         const v = id => params.get(id)?.value ?? null
         return { level: window.mira.game.quality.governor.level, scale: v('post.cloudScale'), steps: v('post.cloudSteps'), look: v('post.cloudLook'), temporal: v('post.cloudTemporal'), blend: v('post.cloudTemporalBlend'), taau: v('post.taauScale'), clouds: v('post.clouds'), density: v('weather.cloudDensity') }
       })
       const row = { name, take, backend: actual, size, start, info, runs: {}, errors: [] }
-      for (const kind of ['still', 'move']) {
+      for (const kind of take.pose === 'drive' ? ['drive'] : ['still', 'move']) {
         // The reference: the same path without cloud. Then the take itself, the settle drawn on the path.
         const density = await page.evaluate(() => { const p = window.mira.params; const v = p.get('weather.cloudDensity').value; p.set('weather.cloudDensity', 0); return v })
         await ticks(page, 20)
