@@ -66,6 +66,15 @@ export const planeArea = subParam('planeArea', 'Plane size (x drawn)', 1, .25, 4
 export const planeLimit = subParam('planeLimit', 'Plane deflection limit (deg)', 25, 0, 45, 1)
 /** How fast the planes can turn, degrees per second. */
 export const planeRate = subParam('planeRate', 'Plane turn rate (deg/s)', 120, 10, 400, 5)
+/**
+ * How hard the flight computer may drive the planes in one physics step, as a share of the most
+ * its 60 Hz update can hold (#716). It schedules its gearing and lead on dynamic pressure, as a
+ * fly-by-wire jet does: in fast water the planes' authority is so large that the full gearing
+ * turned them past the right deflection every step, and the planes and the nose shook at 30 Hz
+ * with the mean pitch wandering wherever the shake left it. Over 1 it shakes again. In air and
+ * in slow water it never binds.
+ */
+export const planeLoop = subParam('planeLoop', 'Plane loop share of its step limit', .5, .1, 1.5, .05)
 /** Slow swell and eddies that rock the hull at rest and under way, peak water speed m/s. 0 is still water. */
 export const swell = subParam('swell', 'Water rocking strength (m/s)', 1, 0, 3, .05)
 export const swellPeriod = subParam('swellPeriod', 'Water rocking period (s)', 7, 2, 20, .5)
