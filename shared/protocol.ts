@@ -432,7 +432,9 @@ export type CordWire =
   | { s: 'hook'; o: [number, number, number]; d: [number, number, number]; t: number }
   // e: 'nose' when tied to the target vehicle's front grapple point (#579); absent, its rear tow receiver.
   // oe: 'nose' when leaving the puller's front grapple point (#657); absent, its rear tow receiver.
-  | { s: 'on'; to?: number; e?: 'nose'; oe?: 'nose'; at?: [number, number, number]; n?: [number, number, number]; r: number }
+  // sh, sn: tied to a moving creature (a whale shark, #717): its key and the hook point in its own
+  // frame. `at` is then where that point was as sent, so the room checks reach as for the ground.
+  | { s: 'on'; to?: number; e?: 'nose'; oe?: 'nose'; at?: [number, number, number]; n?: [number, number, number]; sh?: number; sn?: [number, number, number]; r: number }
   | { s: 'off' }
 
 /**

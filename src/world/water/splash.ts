@@ -17,6 +17,23 @@ export function setSplash(game: object, fn: Splasher | null): void {
   else splashers.delete(game)
 }
 
+type BodySplasher = (at: Vector3, velocity: Vector3, halfBeam: number, mass: number) => void
+const bodySplashers = new WeakMap<object, BodySplasher>()
+
+/** WaterEffects, for its game: register its water spray for big bodies (null to clear). */
+export function setBodySplash(game: object, fn: BodySplasher | null): void {
+  if (fn) bodySplashers.set(game, fn)
+  else bodySplashers.delete(game)
+}
+
+/**
+ * A big body that is not a vehicle crossing the water's surface (a breaching whale shark, #717):
+ * the same crown, sheet, mist and rings a vehicle of that mass and half-beam makes.
+ */
+export function bodySplash(game: object, at: Vector3, velocity: Vector3, halfBeam: number, mass: number): void {
+  bodySplashers.get(game)?.(at, velocity, halfBeam, mass)
+}
+
 /** A splash at `at` on `kind`, as an entry at `speed` m/s straight down would make. */
 export function splash(game: object, at: Vector3, kind: SplashKind, speed: number): void {
   splashers.get(game)?.(at, kind, speed)
