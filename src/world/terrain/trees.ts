@@ -448,10 +448,14 @@ export class Trees implements System {
             // Cut from its own drawn shape and bent on its joints; the instance stays as placed.
             const shape = this.chainFor(species)
             const chain = plantChain(shape, girth, s, halfYaw * 2)
-            const key = landChainKey(patch, k), root = { x, y: p.y, z }
+            const key = landChainKey(patch, k), rootY = p.y, root = { x, y: rootY, z }
             this.springs.register({ x, y: p.y, z, yaw: halfYaw * 2, radius: height + radius, chain, wake: height + radius + 16,
               visible: () => true, shapes: () => shrubShapes(height, radius),
-              draw: (_tilt, lean) => setLandChainLean(key, lean?.x ?? 0, lean?.z ?? 0, chain.neck, shape.neck, root) })
+              // The root at the patch's current image: a patch is moved a world's width across the seam.
+              draw: (_tilt, lean) => {
+                root.x = x + mesh.position.x; root.z = z + mesh.position.z
+                setLandChainLean(key, lean?.x ?? 0, lean?.z ?? 0, chain.neck, shape.neck, root)
+              } })
           } else {
             this.springs.register({ x, y: p.y, z, yaw: halfYaw * 2, radius: height + radius,
               visible: () => true, draw: instanceTilt(mesh, k, m),
