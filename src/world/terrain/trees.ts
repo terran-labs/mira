@@ -1,4 +1,6 @@
 import { SpringFlora, instanceTilt, shrubShapes } from './springFlora'
+import { clearLandChainPatch, landChainKey, landChainPatch, landChainPosition, setLandChainLean, stationaryHistory } from './chainSlots'
+import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
 /**
  * Draws the flora the generator planted (`data.trees`) as instanced low polygon plants.
@@ -299,6 +301,9 @@ export class Trees implements System {
     vertexColors: true, roughness: 0.35, metalness: 0, emissive: new THREE.Color(0x19d6c6), emissiveIntensity: 1.6,
   })
   private springs?: SpringFlora
+  /** Each springy species' chain, cut once from its drawn shape (issue 710). */
+  private readonly chains = new Map<number, ChainShape>()
+  private readonly chainPatches: number[] = []
   private readonly capsules = new Map<number, { collider: RAPIER.Collider; wx: number; wz: number }>()
   private readonly capsuleUp = new THREE.Vector3(0, 1, 0)
   private readonly capsuleAxis = new THREE.Vector3()
@@ -357,6 +362,10 @@ export class Trees implements System {
     }
     this.group.matrixAutoUpdate = false
     this.group.matrixWorldAutoUpdate = false
+    // Bushes and small cacti bend on their springs (issue 710): only meshes with a chain patch look
+    // their instances up; every other tree is placed as before and keeps its temporal history.
+    this.material.positionNode = landChainPosition()
+    Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(this.material, 'instance')
     applyCurve(this.glow, 'instance')
     scene.add(this.group)
@@ -414,6 +423,10 @@ export class Trees implements System {
       const species = b % SPECIES_COUNT
       const material = species === SPECIES.crystal ? this.glow : this.material
       const mesh = new THREE.InstancedMesh(this.geometryFor(species), material, list.length)
+      // A springy species on chains (issue 710): its instances are bent by key from the slots.
+      const chained = !!this.springs && plantChainContact.value > 0 && (species === SPECIES.bush || species === SPECIES.cactus)
+      const patch = chained ? landChainPatch() : -1
+      if (chained) { mesh.userData.chainPatch = patch; this.chainPatches.push(patch) }
       const box = new THREE.Box3()
       const sink = FOOT_SINK[species] ?? 0.4
       for (let k = 0; k < list.length; k++) {
@@ -431,9 +444,19 @@ export class Trees implements System {
           const isBush = species === SPECIES.bush
           const height = (isBush ? 1.5 : 5.4) * s
           const radius = (isBush ? 1.1 : 0.42) * girth
-          this.springs.register({ x, y: p.y, z, yaw: halfYaw * 2, radius: height + radius,
-            visible: () => true, draw: instanceTilt(mesh, k, m),
-            shapes: () => shrubShapes(height, radius) })
+          if (chained) {
+            // Cut from its own drawn shape and bent on its joints; the instance stays as placed.
+            const shape = this.chainFor(species)
+            const chain = plantChain(shape, girth, s, halfYaw * 2)
+            const key = landChainKey(patch, k), root = { x, y: p.y, z }
+            this.springs.register({ x, y: p.y, z, yaw: halfYaw * 2, radius: height + radius, chain, wake: height + radius + 16,
+              visible: () => true, shapes: () => shrubShapes(height, radius),
+              draw: (_tilt, lean) => setLandChainLean(key, lean?.x ?? 0, lean?.z ?? 0, chain.neck, shape.neck, root) })
+          } else {
+            this.springs.register({ x, y: p.y, z, yaw: halfYaw * 2, radius: height + radius,
+              visible: () => true, draw: instanceTilt(mesh, k, m),
+              shapes: () => shrubShapes(height, radius) })
+          }
         }
         const v = 0.78 + 0.4 * (((h >>> 16) & 255) * inv255)
         mesh.setColorAt(k, tint.setRGB(v, v * (0.95 + 0.1 * (((h >>> 24) & 255) * inv255)), v * 0.92))
@@ -698,9 +721,20 @@ export class Trees implements System {
     }
   }
 
+  private chainFor(species: number): ChainShape {
+    let c = this.chains.get(species)
+    if (!c) {
+      const { position, top } = geometryPoints(this.geometryFor(species))
+      this.chains.set(species, (c = chainShape(position, top)))
+    }
+    return c
+  }
+
   private clear(): void {
     this.springs?.dispose()
     this.springs = undefined
+    for (const patch of this.chainPatches) clearLandChainPatch(patch)
+    this.chainPatches.length = 0
     for (const p of this.patches) {
       this.group.remove(p)
       p.dispose()

@@ -33,10 +33,13 @@ const kind = flags.find(f => f.startsWith('--kind='))?.split('=')[1] ?? 'staghor
 /** Metres west of the root the Omega's line runs: 0 a straight hit, larger a side swipe, upper stalks only or a near miss. */
 const OFFSET = Number(flags.find(f => f.startsWith('--offset='))?.split('=')[1] ?? 1)
 const tag = flags.some(f => f.startsWith('--offset=')) ? `${kind}${OFFSET}` : kind
-const KIND_ID = { staghorn: 3, fan: 6, anemone: 9, kelp: -1, seaweed: -1, lantern: -1 }[kind]
+const LAND = ['bush', 'cactus', 'fern', 'paddle', 'rosette']
+const KIND_ID = { staghorn: 3, fan: 6, anemone: 9, kelp: -1, seaweed: -1, lantern: -1, bush: -1, cactus: -1, fern: -1, paddle: -1, rosette: -1 }[kind]
 if (KIND_ID === undefined) throw new Error(`unknown --kind=${kind}`)
 const chain = mode === 'before' ? '~world.plantChain=0' : ''
-const url = `${base}?autoplay=1&vehicle=omega&world=archipelago.8526${chain}&gfx=4&daydream=0${webgl ? '&webgl=1' : ''}`
+/** The world to film in, as a world link (`--world=mire.562949`); Archipelago 8526, the owner's, by default. */
+const world = flags.find(f => f.startsWith('--world='))?.split('=')[1] ?? 'archipelago.8526'
+const url = `${base}?autoplay=1&vehicle=omega&world=${world}${chain}&gfx=4&daydream=0${webgl ? '&webgl=1' : ''}`
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
@@ -67,23 +70,43 @@ try {
     await ticks(480)
     // The owner's staghorn, or the drawn form of the kind nearest his pose on level bed.
     // Kelp: the tall stalk (6 to 14 m) nearest the owner's pose with level bed round it.
-    const KELP = !['kelp', 'seaweed', 'lantern'].includes(kind) ? null : await page.evaluate((kind) => {
+    const KELP = !['kelp', 'seaweed', 'lantern', ...LAND].includes(kind) ? null : await page.evaluate(({ kind, land }) => {
       const s = window.mira, t = s.terrain
       let best = null
-      // Kelp from its own buckets; seaweed and lantern plumes from the seabed's shafts (seaShaft.ts).
-      const list = kind === 'kelp' ? (t.seabed?.kelpBuckets ?? []).flat()
-        : [...(t.seabed?.shafts?.cells?.values() ?? [])].flat().filter(sh => sh.kind === kind)
+      // Kelp from its own buckets; seaweed and lantern plumes from the seabed's shafts (seaShaft.ts);
+      // bushes and small cacti from the forest (species 2 and 3, five floats a tree); ferns from their
+      // stands' instances; succulent paddles and rosettes from the groves' items.
+      let list = []
+      if (kind === 'kelp') list = (t.seabed?.kelpBuckets ?? []).flat()
+      else if (kind === 'seaweed' || kind === 'lantern') list = [...(t.seabed?.shafts?.cells?.values() ?? [])].flat().filter(sh => sh.kind === kind)
+      else if (kind === 'bush' || kind === 'cactus') {
+        const tr = (t.sampler?.data ?? t.data).trees
+        for (let i = 0; i < tr.length; i += 5) {
+          const sp = tr[i + 4] | 0, sc = tr[i + 3]
+          if (kind === 'bush' ? sp === 2 : sp === 3 && sc < 1) list.push({ x: tr[i], y: tr[i + 1], z: tr[i + 2], height: (kind === 'bush' ? 1.5 : 5.4) * sc })
+        }
+      } else if (kind === 'fern') {
+        const m = new s.game.camera.matrix.constructor()
+        for (const st of t.cascadeFerns?.stands ?? []) {
+          const mesh = st.meshes[0]
+          for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); const e = m.elements; list.push({ x: e[12], y: e[13], z: e[14], height: 2 }) }
+        }
+      } else {
+        for (const it of t.succulents?.items ?? []) if (it.kind === (kind === 'paddle' ? 'paddles' : 'rosettes')) list.push({ x: it.x, y: it.y, z: it.z, height: Math.max(it.colliderHalfH * 2, it.minCanopyClearY ?? 0) })
+      }
+      const ref = land ? s.player.body.translation() : { x: 207.6, z: 650.8 }
       for (const k of list) {
-        if (kind === 'kelp' ? (k.height < 6 || k.height > 14) : k.height < 2.2) continue
+        if (kind === 'kelp' ? (k.height < 6 || k.height > 14) : !land && k.height < 2.2) continue
+        if (land && t.liquidKindAt?.(k.x - 1, k.z - 7)) continue
         let rough = 0
         // Level enough to drive (14 m south to 8 m north of it).
         for (let a = -14; a <= 8; a += 2) rough = Math.max(rough, Math.abs(t.heightAt(k.x - 1, k.z + a) - k.y))
         if (rough > 1.5) continue
-        const d = Math.hypot(k.x - 207.6, k.z - 650.8)
+        const d = Math.hypot(k.x - ref.x, k.z - ref.z)
         if (!best || d < best.d) best = { d, x: k.x, y: k.y, z: k.z, height: k.height }
       }
       return best
-    }, kind)
+    }, { kind, land: LAND.includes(kind) })
     const ROOT = KELP ?? (kind === 'staghorn' ? { x: 208.0, y: -60.0, z: 651.7 } : await page.evaluate((id) => {
       const s = window.mira, t = s.terrain
       let best = null
@@ -123,7 +146,7 @@ try {
       }
       window.frame = () => {
         if (root.kind === 'staghorn') s.camera.setCinematicPose(new V(217.6, -57.6, 651.2), new V(207.6, -58.9, 650.8), 55)
-        else if (['kelp', 'seaweed', 'lantern'].includes(root.kind)) {
+        else if (['kelp', 'seaweed', 'lantern', 'bush', 'cactus', 'fern', 'paddle', 'rosette'].includes(root.kind)) {
           // Above the highest bed between it and the kelp, so a rise does not hide the Omega.
           let top = root.y
           for (let a = 0; a <= 12; a += 1) top = Math.max(top, t.heightAt(root.x + a, root.z - 1))

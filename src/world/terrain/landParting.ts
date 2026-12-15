@@ -1,0 +1,203 @@
+/**
+ * Wide, low land foliage parts round a hull (issue 710, slice 3): giant ferns' fronds and the Mire
+ * rosettes' leaves.
+ *
+ * A fern rosette metres across or a succulent rosette's ring of long leaves cannot clear a hull by
+ * bending as one stalk (plantChain.ts): its leaves reach under and into the bodywork from every
+ * side. So their vertex stages push any leaf vertex that a hull's footprint covers, within the hull's
+ * height band, out past the hull's edge, the way grass is laid over. The push is along the line from
+ * the hull's nearest edge to the plant's root: a plant beside a hull is parted sideways, one ahead of
+ * its nose forward. It depends on the vertex's place alone and grows smoothly from nothing at the
+ * hull's edge, so leaves stay whole and none crosses the hull, and a leaf pushed out also sinks a
+ * little, as a bent leaf does.
+ *
+ * Uniforms only (slice 1 review: no further read of the instance matrix, no vertex input): up to 8
+ * hulls near the camera as capsules, and up to 32 plants near a hull with their roots, keyed by their
+ * mesh's patch and instance. A plant without a slot is drawn as placed.
+ */
+import * as THREE from 'three/webgpu'
+import { Fn, If, Loop, abs, clamp, float, instanceIndex, max, modelPosition, positionLocal, positionPrevious, renderGroup, sign, smoothstep, uniform, uniformArray, vec2, vec3 } from 'three/tsl'
+import type RAPIER from '@dimforge/rapier3d-compat'
+import { nearestImage } from '../../../shared/wrap'
+import { defineParam } from '../../../shared/params'
+import { hullOf } from './seaShaft'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+/** Metres kept between parted leaves and a hull's side. 0 turns parting off. */
+export const landPartGap = defineParam({
+  id: 'world.landPartGap', label: 'Ferns and rosettes: room kept round a hull (metres)', group: 'World', scope: 'client',
+  default: 0.2, min: 0, max: 1, step: 0.05,
+})
+
+export const LAND_HULLS = 8
+export const LAND_PART_PLANTS = 32
+/** (x, y, z world metres, half height; -1 when free). */
+const hullA = Array.from({ length: LAND_HULLS }, () => new THREE.Vector4(0, 0, 0, -1))
+/** (heading x, heading z, half length, half width). */
+const hullB = Array.from({ length: LAND_HULLS }, () => new THREE.Vector4(0, 1, 0, 0))
+/** (root x, root z world metres, key, 0); key -1 when free. */
+const plants = Array.from({ length: LAND_PART_PLANTS }, () => new THREE.Vector4(0, 0, -1, 0))
+const hullAU = (uniformArray(hullA, 'vec4') as N).setGroup(renderGroup)
+const hullBU = (uniformArray(hullB, 'vec4') as N).setGroup(renderGroup)
+const plantsU = (uniformArray(plants, 'vec4') as N).setGroup(renderGroup)
+const gapU = uniform(0.2).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, landPartGap.value))
+let hullCount = 0
+
+/** One mesh's plants: their roots (world metres, unwrapped) and their keys. */
+export interface PartingPlant { x: number; z: number; key: number; reach: number }
+const sources = new Set<() => readonly PartingPlant[]>()
+let nextPatch = 0
+/** A number for one mesh's instances. Up to 4096 instances a mesh. */
+export const landPartPatch = (): number => nextPatch++
+export const landPartKey = (patch: number, slot: number): number => patch * 4096 + slot
+/** A system's plants that may part; call the returned function to stop. */
+export function addPartingPlants(list: () => readonly PartingPlant[]): () => void {
+  sources.add(list)
+  return () => sources.delete(list)
+}
+
+const turn = { x: 0, y: 0, z: 0, w: 1 }
+/**
+ * Publish the hulls of `bodies` (the player's first) and the plants within reach of them, for this
+ * frame. `size` is the world's, for its wrap.
+ */
+export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: number): void {
+  hullCount = 0
+  for (const b of bodies) {
+    if (hullCount >= LAND_HULLS) break
+    if (!b.isValid()) continue
+    const p = b.translation(), r = b.rotation()
+    if (!Number.isFinite(p.x + p.y + p.z)) continue
+    const hull = hullOf(b)
+    // The nose: the body's -z, turned by its rotation, on the level.
+    Object.assign(turn, r)
+    const fx = -(2 * (turn.x * turn.z + turn.w * turn.y)), fz = -(1 - 2 * (turn.x * turn.x + turn.y * turn.y))
+    const f = Math.hypot(fx, fz)
+    hullA[hullCount].set(p.x, p.y, p.z, hull.halfHeight)
+    hullB[hullCount].set(f > 1e-4 ? fx / f : 0, f > 1e-4 ? fz / f : 1, hull.halfLength, hull.halfWidth)
+    hullCount++
+  }
+  for (let i = hullCount; i < LAND_HULLS; i++) hullA[i].w = -1
+  let n = 0
+  for (const source of sources) {
+    for (const plant of source()) {
+      if (n >= LAND_PART_PLANTS) break
+      for (let h = 0; h < hullCount; h++) {
+        const a = hullA[h], b = hullB[h]
+        const x = size > 0 ? nearestImage(plant.x, a.x, size) : plant.x
+        const z = size > 0 ? nearestImage(plant.z, a.z, size) : plant.z
+        const near = plant.reach + Math.max(b.z, b.w) + 1
+        if ((x - a.x) ** 2 + (z - a.z) ** 2 > near * near) continue
+        plants[n++].set(x, z, plant.key, 0)
+        break
+      }
+    }
+  }
+  for (let i = n; i < LAND_PART_PLANTS; i++) plants[i].z = -1
+}
+
+/** Forget every hull and plant (a new world). */
+export function clearLandHulls(): void {
+  for (const v of hullA) v.w = -1
+  for (const v of plants) v.z = -1
+  hullCount = 0
+}
+
+/** For tests: how many hulls are published. */
+export const landHullCount = (): number => hullCount
+
+/**
+ * The parted position of a leaf vertex of a material whose meshes carry `userData.partPatch`. Pair
+ * with `stationaryPositionHistory` as chainSlots.ts's `stationaryHistory`.
+ */
+export function landPartingPosition(): N {
+  const patch = (uniform(-1) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.partPatch as number | undefined) ?? -1)
+  return Fn((_: unknown[], builder: N) => {
+    const p = positionLocal.toVar()
+    If(patch.greaterThanEqual(0).and(gapU.greaterThan(0)), () => {
+      const key = patch.mul(4096).add(float(instanceIndex)).toVar()
+      const root = vec2(0).toVar(), found = float(0).toVar()
+      Loop(LAND_PART_PLANTS, ({ i }: { i: N }) => {
+        const s = plantsU.element(i)
+        If(s.z.equal(key), () => { root.assign(s.xy); found.assign(1) })
+      })
+      If(found.greaterThan(0.5), () => {
+        const wp = p.add(modelPosition).toVar()
+        Loop(LAND_HULLS, ({ i }: { i: N }) => {
+          const a = hullAU.element(i), b = hullBU.element(i)
+          If(a.w.greaterThan(0), () => {
+            const f = b.xy, side = vec2(f.y, f.x.negate())
+            const halfL = b.z.add(gapU), halfW = b.w.add(gapU)
+            // Within the hull's height band, a little below its floor to a little over its roof.
+            const band = smoothstep(a.y.sub(a.w).sub(0.6), a.y.sub(a.w).sub(0.2), wp.y).mul(float(1).sub(smoothstep(a.y.add(a.w), a.y.add(a.w).add(0.5), wp.y)))
+            const rel = wp.xz.sub(a.xz).toVar()
+            const along = rel.dot(f).toVar(), across = rel.dot(side).toVar()
+            // Away from the hull toward the plant's root: its along and across shares.
+            const rr = root.sub(a.xz).toVar()
+            const ra = rr.dot(f), rs = rr.dot(side)
+            const ca = clamp(ra, halfL.negate(), halfL), cs = clamp(rs, halfW.negate(), halfW)
+            const away = vec2(ra.sub(ca), rs.sub(cs)).toVar()
+            // A root inside the footprint: out through the nearer side.
+            If(away.dot(away).lessThan(1e-6), () => { away.assign(vec2(0, sign(rs).add(rs.equal(0).select(1, 0)))) })
+            const dir = away.normalize().toVar()
+            // How far along `dir` the vertex must go to leave the footprint through the nearer face.
+            const sa = sign(dir.x), ss = sign(dir.y)
+            const tA = abs(dir.x).greaterThan(1e-4).select(max(halfL.sub(along.mul(sa)), 0).div(max(abs(dir.x), 1e-4)), 1e9)
+            const tS = abs(dir.y).greaterThan(1e-4).select(max(halfW.sub(across.mul(ss)), 0).div(max(abs(dir.y), 1e-4)), 1e9)
+            const t = tA.min(tS)
+            // Only a vertex the footprint covers (with the gap) moves; the push fades in over its last 0.3 m.
+            const inA = float(1).sub(smoothstep(halfL, halfL.add(0.3), abs(along)))
+            const inS = float(1).sub(smoothstep(halfW, halfW.add(0.3), abs(across)))
+            // Nothing past the far face moves: dragging it back across the hull would put it inside.
+            const nearA = abs(dir.x).greaterThan(1e-4).select(along.mul(sa).greaterThanEqual(halfL.negate()).select(1, 0), 1)
+            const nearS = abs(dir.y).greaterThan(1e-4).select(across.mul(ss).greaterThanEqual(halfW.negate()).select(1, 0), 1)
+            const w = band.mul(inA).mul(inS).mul(nearA).mul(nearS).toVar()
+            const pa = dir.x.mul(t).mul(w), ps = dir.y.mul(t).mul(w)
+            const shift = f.mul(pa).add(side.mul(ps)).toVar()
+            p.assign(p.add(vec3(shift.x, shift.length().mul(-0.3), shift.y)))
+            wp.assign(p.add(modelPosition))
+          })
+        })
+      })
+    })
+    if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
+    return p
+  })()
+}
+
+/** A hull as `publishLandHulls` lays it out: centre, half height, level heading, half length and width. */
+export interface PartHull { x: number; y: number; z: number; halfHeight: number; fx: number; fz: number; halfLength: number; halfWidth: number }
+
+/**
+ * Where `landPartingPosition` draws a leaf vertex at world (x, y, z) of a plant rooted at (rx, rz),
+ * beside one hull, with `gap` metres kept: the same arithmetic, on the CPU, for tests. Written to `out`.
+ */
+export function partVertex(h: PartHull, rx: number, rz: number, x: number, y: number, z: number, gap: number, out = { x: 0, y: 0, z: 0 }): { x: number; y: number; z: number } {
+  out.x = x; out.y = y; out.z = z
+  if (!(gap > 0) || !(h.halfHeight > 0)) return out
+  const smooth = (e0: number, e1: number, v: number) => { const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
+  const fx = h.fx, fz = h.fz, sx = fz, sz = -fx
+  const halfL = h.halfLength + gap, halfW = h.halfWidth + gap
+  const band = smooth(h.y - h.halfHeight - 0.6, h.y - h.halfHeight - 0.2, y) * (1 - smooth(h.y + h.halfHeight, h.y + h.halfHeight + 0.5, y))
+  const ax = x - h.x, az = z - h.z
+  const along = ax * fx + az * fz, across = ax * sx + az * sz
+  const qx = rx - h.x, qz = rz - h.z
+  const ra = qx * fx + qz * fz, rs = qx * sx + qz * sz
+  let da = ra - Math.max(-halfL, Math.min(halfL, ra)), ds = rs - Math.max(-halfW, Math.min(halfW, rs))
+  if (da * da + ds * ds < 1e-6) { da = 0; ds = Math.sign(rs) + (rs === 0 ? 1 : 0) }
+  const len = Math.hypot(da, ds), dirA = da / len, dirS = ds / len
+  const sa = Math.sign(dirA), ss = Math.sign(dirS)
+  const tA = Math.abs(dirA) > 1e-4 ? Math.max(halfL - along * sa, 0) / Math.abs(dirA) : 1e9
+  const tS = Math.abs(dirS) > 1e-4 ? Math.max(halfW - across * ss, 0) / Math.abs(dirS) : 1e9
+  const t = Math.min(tA, tS)
+  const inA = 1 - smooth(halfL, halfL + 0.3, Math.abs(along)), inS = 1 - smooth(halfW, halfW + 0.3, Math.abs(across))
+  const nearA = Math.abs(dirA) > 1e-4 ? (along * sa >= -halfL ? 1 : 0) : 1
+  const nearS = Math.abs(dirS) > 1e-4 ? (across * ss >= -halfW ? 1 : 0) : 1
+  const w = band * inA * inS * nearA * nearS
+  const pa = dirA * t * w, ps = dirS * t * w
+  const shiftX = fx * pa + sx * ps, shiftZ = fz * pa + sz * ps
+  out.x = x + shiftX; out.z = z + shiftZ; out.y = y - Math.hypot(shiftX, shiftZ) * 0.3
+  return out
+}

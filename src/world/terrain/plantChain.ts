@@ -67,6 +67,12 @@ export const plantChainYield = defineParam({
   default: 1, min: 0, max: 3, step: 0.05,
 })
 
+/** How hard a soft plant (a sensor chain: a fern stand) drags a vehicle pushing through it. 0 not at all. */
+export const plantChainSoftDrag = defineParam({
+  id: 'world.plantChainSoftDrag', label: 'Soft large plants: drag on a vehicle pushing through', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+
 /** Height slices and wedges per slice. Physics, so the same on every graphics level and every client. */
 export const CHAIN_BANDS = 4
 export const CHAIN_SECTORS = 4
@@ -215,6 +221,21 @@ export function chainShape(position: ArrayLike<number>, top: number, bands = CHA
   }
   const { neck, bend } = neckOf(position, H, plantChainBend.value)
   return { top: H, bands: out, foot, volume, neck, bend }
+}
+
+/**
+ * A geometry's vertex positions as three floats a vertex, whatever its attribute's layout (an
+ * interleaved buffer's array holds other attributes too), and its height above the root.
+ */
+export function geometryPoints(geometry: THREE.BufferGeometry): { position: Float32Array; top: number } {
+  const attr = geometry.getAttribute('position')
+  const position = new Float32Array(attr.count * 3)
+  let top = 0
+  for (let i = 0; i < attr.count; i++) {
+    position[i * 3] = attr.getX(i); position[i * 3 + 1] = attr.getY(i); position[i * 3 + 2] = attr.getZ(i)
+    top = Math.max(top, position[i * 3 + 1])
+  }
+  return { position, top }
 }
 
 /** One plant's chain: its shape and how it stands. */

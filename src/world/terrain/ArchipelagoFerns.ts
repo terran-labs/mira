@@ -13,6 +13,12 @@ import { distanceToPolyline } from './raster'
 import type { HeightSampler } from './sampler'
 import { sampleGrid } from './surface'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
+import type { RAPIER } from '../../core/physics'
+import { scenerySpringPhysics } from '../../../shared/previewParams'
+import { SpringFlora } from './springFlora'
+import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
+import { stationaryHistory } from './chainSlots'
+import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
 
 /**
  * Procedural giant fern rosette geometry with two discrete LODs (#571).
@@ -133,15 +139,29 @@ export class ArchipelagoFerns implements System {
   private geometry?: readonly [THREE.BufferGeometry, THREE.BufferGeometry]
   private material?: THREE.MeshStandardNodeMaterial
   private readonly stands: Stand[] = []
+  /** Ferns on soft springs (issue 710): a drag on what drives through them, by their size. */
+  private springs?: SpringFlora
+  private chain?: ChainShape
+  /** Each fern's root and key, for its fronds to part round a hull (landParting.ts). */
+  private partList: PartingPlant[] = []
+  private readonly stopParting = addPartingPlants(() => this.partList)
 
-  constructor(private readonly scene: THREE.Scene, private readonly ground: HeightSampler, private readonly camera: THREE.Camera) {
+  constructor(private readonly scene: THREE.Scene, private readonly ground: HeightSampler, private readonly camera: THREE.Camera, private readonly world?: RAPIER.World) {
     this.group.name = 'archipelago-ferns'
     freezeMatrix(this.group)
     scene.add(this.group)
     this.rebuild()
   }
 
+  /** One physics step of the ferns' springs, for the player's body and every other vehicle. */
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]): void {
+    this.springs?.step(body, dt, extraBodies)
+  }
+
   private clear(): void {
+    this.springs?.dispose()
+    this.springs = undefined
+    this.partList = []
     for (const stand of this.stands) for (const mesh of stand.meshes) {
       this.group.remove(mesh)
       retire(mesh)
@@ -165,6 +185,9 @@ export class ArchipelagoFerns implements System {
       this.material.name = 'archipelago-ferns'
       if (mobile) this.material.userData.leanFog = 'fx'
       useAdaptiveRoughEnvironment(this.material, 0.78)
+      // Fronds part round a hull instead of standing in its bodywork (issue 710).
+      this.material.positionNode = landPartingPosition()
+      Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(this.material)
     } else if (mobile) {
       this.material.userData.leanFog = 'fx'
@@ -173,13 +196,31 @@ export class ArchipelagoFerns implements System {
     }
     const pose = new THREE.Object3D()
     const color = new THREE.Color()
+    if (this.world && scenerySpringPhysics.value > 0 && plantChainContact.value > 0) {
+      this.springs = new SpringFlora(this.world, this.ground.data.size)
+      if (!this.chain) {
+        const { position, top } = geometryPoints(geometry[0])
+        this.chain = chainShape(position, top)
+      }
+    }
+    // A fern's reach: its longest frond, at unit size.
+    let reach = 0
+    { const pos = geometryPoints(geometry[0]).position
+      for (let i = 0; i < pos.length; i += 3) reach = Math.max(reach, Math.hypot(pos[i], pos[i + 2])) }
     for (const sites of groups) {
       const { x, z } = sites[0]
       const meshes: Stand['meshes'] = [
         new THREE.InstancedMesh(geometry[0], this.material, sites.length),
         new THREE.InstancedMesh(geometry[1], this.material, sites.length),
       ]
+      const patches = meshes.map(mesh => { const patch = landPartPatch(); mesh.userData.partPatch = patch; return patch })
       for (const [i, p] of sites.entries()) {
+        for (const patch of patches) this.partList.push({ x: p.x, z: p.z, key: landPartKey(patch, i), reach: reach * p.scale })
+        if (this.springs && this.chain) {
+          const chain = plantChain(this.chain, p.scale, p.scale, p.yaw)
+          this.springs.register({ x: p.x, y: p.y - 0.08, z: p.z, yaw: p.yaw, radius: reach * p.scale, chain, wake: reach * p.scale + 16,
+            visible: () => true, shapes: () => [], draw: () => {} })
+        }
         pose.position.set(p.x - x, p.y - 0.08, p.z - z)
         pose.rotation.y = p.yaw
         pose.scale.setScalar(p.scale)
@@ -228,6 +269,7 @@ export class ArchipelagoFerns implements System {
 
   dispose(): void {
     this.clear()
+    this.stopParting()
     for (const geometry of this.geometry ?? []) geometry.dispose()
     this.geometry = undefined
     this.material?.dispose()
