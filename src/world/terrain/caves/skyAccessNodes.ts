@@ -17,7 +17,7 @@
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping } from 'three/webgpu'
 import { Fn, If, exp, float, max, min, mix, renderGroup, texture, uniform, vec2 } from 'three/tsl'
 import { wrapDelta } from '../../../../shared/wrap'
-import { ACCESS_CELL, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
@@ -253,7 +253,10 @@ export const caveSkyAccess = (world: N): N => Fn(() => {
 const minRadianceValue = new Vector3()
 export const caveMinimumRadiance: N = uniform(minRadianceValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   const exposure = Math.max((frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure ?? 1, 0.02)
-  const k = Math.max(0, caveMinimum.value) / exposure
+  // The radiance that shows as light.caveMinimum on screen for rock seen edge-on, through the tone map and
+  // this world's grade (Volcanic's strong S curve keeps a fifth of a dark value), and through the
+  // edge-on share of the facing term the shaders apply.
+  const k = exposedForShown(Math.max(0, caveMinimum.value), liveGrade) / (CAVE_MIN_EDGE * exposure)
   return minRadianceValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 /**

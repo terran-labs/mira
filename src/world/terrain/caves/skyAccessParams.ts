@@ -30,32 +30,70 @@ export const caveFillFollowsAccess = defineParam({
 })
 
 /**
- * The least light a cave's rock ever shows (#715). The owner, 15 December 2026: "you also need to
- * ensure that the walls never go 100% black under any circumstances." A faint cool light on cave
- * rock that scales with neither the night level nor sky access, and not with the rock's own colour
- * either, so black obsidian and basalt keep it too: its displayed brightness is this value through
- * the tone map whatever the exposure, so the shape of a passage always reads, on a phone too. It is
- * strongest where the rock faces the eye, so it shows form rather than a flat glow. 0 turns it off.
+ * The least a cave's rock ever shows on screen (#715). The owner, 15 December 2026: "you also need to
+ * ensure that the walls never go 100% black under any circumstances." The value is what reaches the
+ * screen for cave rock seen edge-on (0 to 1 of the display's range: 0.05 is about 13 of 255), after the
+ * tone map and the world's own colour grade, at any hour, night level, depth or exposure, and whatever
+ * the rock's own colour, so black obsidian and basalt keep it too. Rock facing the eye shows more, so
+ * the passage keeps its shape rather than a flat glow. A faint cool light, never warm like a lamp.
+ * 0 turns it off. It applies to cave rock, the ground inside a cave and the fog inside a cave.
  */
 export const caveMinimum = defineParam({
-  id: 'light.caveMinimum', label: 'Cave walls never go black: least light on cave rock', group: 'Light', scope: 'client',
-  default: 0.012, min: 0, max: 0.08, step: 0.001,
+  id: 'light.caveMinimum', label: 'Cave walls never go black: least brightness on screen', group: 'Light', scope: 'client',
+  default: 0.05, min: 0, max: 0.2, step: 0.005,
 })
-/** Cool tint of the minimum (unit luminance): moonlit rather than warm, so it never reads as a lamp. */
+/** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */
 export const CAVE_MIN_TINT: readonly [number, number, number] = [0.86, 0.98, 1.16]
-/** Share of the minimum on rock seen edge-on; rock facing the eye gets all of it. */
+/** Share of the facing-on minimum that rock seen edge-on gets, as radiance; edge-on is the one held to the setting. */
 export const CAVE_MIN_EDGE = 0.55
 
 /**
- * The minimum's displayed radiance before the tone map (what the screen gets is this through the tone
- * map), as the shader computes it: `minimum * (CAVE_MIN_EDGE + (1 - CAVE_MIN_EDGE) * facing)`, where
- * facing is the cosine between the rock's normal and the view, 0 to 1. The shader adds it as emission
- * divided by the live exposure, so exposure cancels and this is what is shown. Independent of the
- * night level, of sky access and of the rock's albedo by construction.
+ * The display grade the post chain applies after the tone map (src/fx/post/looks.ts gradeFor), as a
+ * grey sees it: luminance-weighted gain and shadow lift, and the S-curve's contrast. PostChain writes
+ * it whenever the grade changes; with post processing off it stays at no grade.
  */
-export function caveMinimumShown(minimum: number, facing: number): number {
-  const f = facing < 0 ? 0 : facing > 1 ? 1 : facing
-  return Math.max(0, minimum) * (CAVE_MIN_EDGE + (1 - CAVE_MIN_EDGE) * f)
+export const liveGrade = { gain: 1, lift: 0, contrast: 0 }
+
+/** ACES filmic (three's fit, as PostChain and shaderF16 apply it) then the sRGB curve, for a grey radiance already times the exposure. */
+export function acesDisplay(exposed: number): number {
+  const m = Math.min(200, Math.max(0, exposed / 0.6))
+  const r = (m * (m + 0.0245786) - 0.000090537) / (m * (0.983729 * m + 0.432951) + 0.238081)
+  const lin = Math.min(1, Math.max(0, r))
+  return lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055
+}
+
+/** The post chain's display grade for a grey value (gain, shadow lift, S curve), as its shader does it. */
+export function gradeDisplay(v: number, g: { gain: number; lift: number; contrast: number }): number {
+  const c0 = Math.min(1, Math.max(0, v)) * g.gain
+  const inv = 1 - c0
+  const c1 = c0 + g.lift * inv * inv
+  const sCurve = c1 * c1 * (3 - 2 * c1)
+  return c1 + (sCurve - c1) * g.contrast
+}
+
+/** What the screen shows for a grey radiance already times the exposure, after tone map and grade. */
+export function shownFor(exposed: number, g: { gain: number; lift: number; contrast: number }): number {
+  return gradeDisplay(acesDisplay(exposed), g)
+}
+
+/**
+ * The exposed grey radiance the screen shows as `target` under grade `g`: the inverse of `shownFor`,
+ * by bisection (both curves rise monotonically from black). 0 when the grade's own lift already shows
+ * the target, or the target is 0.
+ */
+export function exposedForShown(target: number, g: { gain: number; lift: number; contrast: number }): number {
+  if (!(target > 0) || shownFor(0, g) >= target) return 0
+  let lo = 0, hi = 4
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2
+    if (shownFor(mid, g) < target) lo = mid; else hi = mid
+  }
+  return hi
+}
+
+/** What edge-on cave rock shows with nothing but the minimum lighting it, for the invariant test. */
+export function caveMinimumShown(minimum: number, g: { gain: number; lift: number; contrast: number } = liveGrade): number {
+  return shownFor(exposedForShown(minimum, g), g)
 }
 
 /** Sky access at passage distance `d`: exactly 1 at or outside an opening, never rising with `d`. */

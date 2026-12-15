@@ -28,9 +28,8 @@ import { centreline, chamberCentreS, floorAt, hasChamber, toWorld } from '../../
 import { cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
-import { caveFalloff, caveFloor, caveMinimum, caveMinimumShown } from '../../src/world/terrain/caves/skyAccessParams'
-import { skyStarlightBrightness } from '../../shared/previewParams'
-import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
+import { caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
+import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
 
 afterEach(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(terrainCaves.def.id, terrainCaves.def.default) })
@@ -184,33 +183,52 @@ describe('emissive output keeps its light', () => {
 
 describe('cave walls never go fully black (#715, the owner 15 December 2026)', () => {
   // "you also need to ensure that the walls never go 100% black under any circumstances."
-  // The darkest rock in the game is volcanic glass and basalt: a few percent reflectance.
-  const DARKEST_ROCK = 0.015
-  it('keeps a non-emissive wall above the minimum at the deepest point of every enclosed space, at the darkest night level', () => {
-    const minimumNight = skyStarlightBrightness.def.min ?? 0.05
-    const floor = caveMinimumShown(caveMinimum.def.default, 0)
-    expect(floor, 'the shipped minimum shows on rock seen edge-on').toBeGreaterThan(0)
-    // Scales with neither the night level nor sky access: its only inputs are the setting and the view.
-    expect(caveMinimumShown(caveMinimum.def.default, 1)).toBeGreaterThanOrEqual(floor)
+  const grades = () => {
+    const out: [string, { gain: number; lift: number; contrast: number }][] = [['no grade', { gain: 1, lift: 0, contrast: 0 }]]
+    const sliders = { contrast: 0, saturation: 1, warmth: 0 }
+    const looks: [string, Look][] = [...Object.entries(BIOME_LOOKS), ...Object.entries(LOOKS)]
+    for (const [name, look] of looks) {
+      const g = gradeFor(look, 1, sliders)
+      const lum = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+      out.push([name, { gain: lum(g.gain), lift: lum(g.lift), contrast: g.contrast }])
+    }
+    return out
+  }
+  it('shows the minimum on screen at its setting through every world\'s tone map and grade', () => {
+    const target = caveMinimum.def.default
+    expect(target, 'the shipped minimum is visible').toBeGreaterThan(8 / 255)
+    for (const [name, g] of grades()) {
+      const shown = caveMinimumShown(target, g)
+      // Within half an 8-bit step of the setting, or above it where a grade's own lift already is.
+      expect(shown, `${name} grade`).toBeGreaterThanOrEqual(target - 0.5 / 255)
+      expect(shown, `${name} grade`).toBeLessThanOrEqual(Math.max(target + 0.5 / 255, shownFor(0, g)))
+    }
+  })
+  it('is held whatever the exposure, at the deepest point of every enclosed space, at the darkest night level', () => {
+    const target = caveMinimum.def.default
+    // The shader adds exposedForShown(target) / exposure as radiance; the screen multiplies it back by the
+    // exposure, so the exposure cancels: hold that for exposures from a noon (0.3) to the night's adapted (3).
+    for (const exposure of [0.3, 1, 2.3, 3]) {
+      for (const [name, g] of grades()) {
+        const radiance = exposedForShown(target, g) / exposure
+        expect(shownFor(radiance * exposure, g), `${name} at exposure ${exposure}`).toBeGreaterThanOrEqual(target - 0.5 / 255)
+      }
+    }
+    // Every enclosed space the game builds reaches the minimum: the sky's light at the deepest point only adds to it.
     const kinds = new Set<string>()
     for (const [planet, seed] of [['alpine', 1], ['volcanic', 3], ['archipelago', 1], ['obsidian', 3], ['moon', 1]] as const) {
       const data = world(planet, seed)
       const grids = buildAccessGrids(data)
       const caverns = data.caverns ?? []
       grids.forEach((g, k) => {
-        const kind = k < caverns.length ? (caverns[k].kind ?? 'cavern') : 'spring hood'
-        kinds.add(kind)
+        kinds.add(k < caverns.length ? (caverns[k].kind ?? 'cavern') : 'spring hood')
         let deepest = 0
         for (let i = 0; i < g.d.length; i++) deepest = Math.max(deepest, g.d[i])
         const access = skyAccess(deepest, caveFalloff.def.default, caveFloor.def.default)
-        // What the sky still gives the darkest rock there at the darkest night level, as shown...
-        const sky = DARKEST_ROCK * STARLIGHT_EXPOSED_TARGET * minimumNight * access
-        // ...plus the minimum, which the shader adds as emission divided by the live exposure.
-        const shown = sky + caveMinimumShown(caveMinimum.def.default, 0)
-        expect(shown, `${planet} ${seed} ${kind} at ${deepest.toFixed(0)} m`).toBeGreaterThanOrEqual(floor)
+        // The minimum applies wherever a point is inside a cave: all of it a short way past an opening.
+        expect(Math.min(1, Math.max(0, (1 - access) * 10)), `${planet} ${seed} deepest at ${deepest.toFixed(0)} m`).toBe(1)
       })
     }
-    // The worlds above hold every kind the game builds today; a new kind must be added here when it lands.
-    expect([...kinds].sort().join(',')).toMatch(/cavern/)
+    expect([...kinds].length).toBeGreaterThan(1)
   }, 120_000)
 })
