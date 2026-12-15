@@ -9,6 +9,7 @@ import {
   MIN_PRODUCTION_TIMEOUT_S,
   REQUIRED_PRODUCTION_CHECKS,
   TIER_TIMEOUT_DEFAULTS,
+  failureExcerpt,
   formatSummary,
   parseBrowserChecks,
   parseGlErrorProbe,
@@ -24,6 +25,18 @@ import {
   resolveTierTimeout,
   validateProductionReceipt,
 } from './release-tiers.mjs'
+
+test('failureExcerpt keeps every Vitest failure name and the output tail', () => {
+  const first = ' FAIL  tests/first.test.ts > first failure'
+  const second = ' FAIL  tests/second.test.ts > second failure'
+  const stack = Array.from({ length: 30 }, (_, i) => `stack frame ${i}`)
+  const output = ['routine output', `\x1b[31m${first}\x1b[0m`, ...stack, second, 'exit 1'].join('\n')
+  const excerpt = failureExcerpt(output)
+  assert.equal(excerpt[0], first)
+  assert.equal(excerpt.filter(line => line === second).length, 1)
+  assert.equal(excerpt.at(-1), 'exit 1')
+  assert.ok(!excerpt.includes('routine output'))
+})
 
 test('resolveTierTimeout enforces defaults and rejects short production limits', () => {
   assert.deepEqual(resolveTierTimeout('branch', {}), { ok: true, timeoutS: TIER_TIMEOUT_DEFAULTS.branch, source: 'default' })

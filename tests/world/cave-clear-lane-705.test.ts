@@ -29,7 +29,7 @@ import {
   CLEAR_LANE_HALF, CLEAR_LANE_TOP, TURN_ROOM_RADIUS, type CavernPlacement, centreline, chamberTurnRoom, chamberCentreS, floorAt, hasChamber, toLocal, toWorld, tunnelEndS,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { buildCavernCrystalData, createCrystalClusterGeometry } from '../../src/world/terrain/caves/cavernCrystals'
+import { buildFindGeometry, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
 import { buildGrottoEasterEggGeometry, grottoEasterEggPlacement } from '../../src/world/terrain/caves/grottoEasterEggs'
 import { plantBankStones } from '../../src/world/terrain/LavaBankRocks'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
@@ -69,8 +69,6 @@ const LANE_TOP = LEV_ROOF + 0.3
  */
 const LEV_SHOULDER = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.belt[1])) + LEVIATHAN_DRAWING_GROUND + 0.3
 const CABIN_HALF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[0])) + SIDE_MARGIN
-
-const CRYSTAL_VERTS = createCrystalClusterGeometry().getAttribute('position').array as Float32Array
 
 /**
  * Where the lane runs in the cave's own (s) coordinate: from the outer end of the entry apron to
@@ -186,15 +184,11 @@ function placedObstacles(data: TerrainData, ground: HeightSampler, sea: number):
 function caveObstacles(data: TerrainData, c: CavernPlacement, volume: ReturnType<typeof buildCavernVolume>): Obstacle[] {
   const out: Obstacle[] = []
   if (c.hasCrystals) {
-    // Each cluster's drawn vertices through its instance matrix: a tip that leans into the lane counts.
-    const cry = buildCavernCrystalData(data, c, volume)
-    const m4 = new THREE.Matrix4(), p = new THREE.Vector3()
-    for (let i = 0; i < cry.count; i++) {
-      m4.fromArray(cry.matrices, i * 16)
-      for (let k = 0; k < CRYSTAL_VERTS.length; k += 3) {
-        p.set(CRYSTAL_VERTS[k], CRYSTAL_VERTS[k + 1], CRYSTAL_VERTS[k + 2]).applyMatrix4(m4)
-        out.push({ x: p.x + c.centreX, y: p.y, z: p.z + c.centreZ, top: p.y, radius: 0, what: `cave crystal ${i}` })
-      }
+    // Every drawn vertex of the cave's mineral finds at full detail: a tip that leans into the lane counts (#724).
+    const g = buildFindGeometry(planCaveFinds(data, c, volume), 0)
+    for (let k = 0; k < g.positions.length; k += 3) {
+      const x = g.positions[k] + c.centreX, y = g.positions[k + 1], z = g.positions[k + 2] + c.centreZ
+      out.push({ x, y, z, top: y, radius: 0, what: 'cave mineral find' })
     }
   }
   const egg = grottoEasterEggPlacement(c)

@@ -379,15 +379,43 @@ async function get(url, { headers = {}, pool } = {}) {
  * Every archived version: its page in both spellings, marked with its version, and a repeat
  * visit by ETag; those pages come from R2, so this proves R2 is serving them. Then an unknown
  * version and the plain address. Every file fetched is hashed, CONCURRENCY at a time. Returns
- * { problems, stats }; an empty problems list is a pass. `newOnly` checks the new release alone,
- * for a copy served locally, where there is no R2 to serve the others from.
+ * { problems, findings, stats }; an empty problems list is a pass. `newOnly` checks the new release
+ * alone, for a copy served locally, where there is no R2 to serve the others from.
+ *
+ * Each finding names the route, the HTTP status, the version the response was marked with, the
+ * build id it carried (for a build.json), its CF-Ray and the time, and a kind (#723):
+ *  - 'missing': one of the new release's own routes answered 404;
+ *  - 'stale':   one of the new release's own routes was answered by another generation (a
+ *               build.json of another build, or marked with another version);
+ *  - 'hard':    anything else. Only missing and stale can be an edge still switching deployments.
+ * The kinds change nothing here: every finding is a problem and fails the check.
  */
 export async function check(base, copy, { concurrency = CONCURRENCY, archive = archiveDir(), newOnly = false } = {}) {
   const root = join(copy, 'dist')
   const problems = []
   const origin = new URL(base).origin
   const stats = { versions: 0, files: 0, requests: 0 }
-  const current = bareVersion(JSON.parse(readFileSync(join(root, 'build.json'), 'utf8')).version)
+  const own = JSON.parse(readFileSync(join(root, 'build.json'), 'utf8'))
+  const current = bareVersion(own.version)
+  const findings = []
+  const idOf = (body) => { try { return JSON.parse(body.toString()).id ?? null } catch { return null } }
+  /** How a wrong answer on one of the new release's own routes came about (see above). */
+  const generation = (got, version, manifest) => {
+    if (got.status === 404) return 'missing'
+    if (manifest && got.status === 200) { const id = idOf(got.body); if (id && id !== own.id) return 'stale' }
+    const served = got.headers?.get('x-syn3h-version')
+    return served && served !== version ? 'stale' : 'hard'
+  }
+  const fail = (text, kind, route, got, manifest = false) => {
+    problems.push(text)
+    findings.push({
+      text, kind, route, status: got?.status ?? null,
+      served: got?.headers?.get('x-syn3h-version') ?? null,
+      buildId: manifest && got ? idOf(got.body) : null,
+      ray: got?.headers?.get('cf-ray') ?? null,
+      at: new Date().toISOString(),
+    })
+  }
   const versions = newOnly ? [current] : [...new Set([...archivedVersions(archive), current])].sort(compare)
   const pageOf = (v) => readFileSync(v === current ? join(root, 'index.html') : join(archive, v, 'index.html'))
   const pool = backoff()
@@ -399,13 +427,14 @@ export async function check(base, copy, { concurrency = CONCURRENCY, archive = a
       const got = await request(origin + address)
       // A beta host serves each page with its own origin for mira.cc's (tools/lib/served.mjs).
       const page = sha(expectedServed(pageOf(v), base, got.headers.get('content-type')))
-      if (got.status !== 200 || sha(got.body) !== page) problems.push(`${address} does not serve the frozen ${v} page (HTTP ${got.status})`)
-      if (got.headers.get('x-syn3h-version') !== v) problems.push(`${address} is not marked x-syn3h-version: ${v}`)
+      const kind = () => v === current ? generation(got, v, false) : 'hard'
+      if (got.status !== 200 || sha(got.body) !== page) fail(`${address} does not serve the frozen ${v} page (HTTP ${got.status})`, kind(), address, got)
+      if (got.headers.get('x-syn3h-version') !== v) fail(`${address} is not marked x-syn3h-version: ${v}`, kind(), address, got)
       // A repeat visit revalidates with the ETag. A 404 here once broke frozen pages.
       const etag = got.headers.get('etag')
       if (etag && address === `/?v=${v}`) {
         const again = await request(origin + address, { headers: { 'If-None-Match': etag } })
-        if (again.status !== 200 && again.status !== 304) problems.push(`${address} answers a repeat visit with HTTP ${again.status}`)
+        if (again.status !== 200 && again.status !== 304) fail(`${address} answers a repeat visit with HTTP ${again.status}`, 'hard', `${address} (If-None-Match)`, again)
       }
     }
   })
@@ -416,21 +445,52 @@ export async function check(base, copy, { concurrency = CONCURRENCY, archive = a
     const got = await request(`${origin}/${file}`, { headers: { Referer: `${origin}/?v=${current}` } })
     const want = expectedServed(readFileSync(join(root, file)), base, got.headers.get('content-type'))
     if (got.status === 200 && sha(got.body) === sha(want)) return
-    problems.push(`/${file} asked by the ${current} page is not that release's file (HTTP ${got.status}, ${got.body.length} bytes, want ${want.length})`)
+    const manifest = file === 'build.json'
+    fail(`/${file} asked by the ${current} page is not that release's file (HTTP ${got.status}, ${got.body.length} bytes, want ${want.length})`, generation(got, current, manifest), `/${file} (Referer ?v=${current})`, got, manifest)
   })
   // Its own /v/ address (a pinned page asks for models, licences and pictures this way).
   const direct = await request(`${origin}/v/${current}/build.json`)
-  if (direct.status !== 200 || sha(direct.body) !== sha(readFileSync(join(root, 'build.json')))) problems.push(`/v/${current}/build.json is not this release's build.json (HTTP ${direct.status})`)
+  if (direct.status !== 200 || sha(direct.body) !== sha(readFileSync(join(root, 'build.json')))) fail(`/v/${current}/build.json is not this release's build.json (HTTP ${direct.status})`, generation(direct, current, true), `/v/${current}/build.json`, direct, true)
   const listed = await request(`${origin}/v/versions.json`)
   let list = []
   try { list = JSON.parse(listed.body.toString()).versions ?? [] } catch { /* reported below */ }
-  if (!list.includes(current)) problems.push(`/v/versions.json does not list ${current} (HTTP ${listed.status})`)
+  if (!list.includes(current)) fail(`/v/versions.json does not list ${current} (HTTP ${listed.status})`, 'hard', '/v/versions.json', listed)
 
   const unknown = await request(`${origin}/?v=0.0.0`)
-  if (unknown.status !== 404) problems.push(`an unknown version answers HTTP ${unknown.status}, not 404`)
-  if ((await request(`${origin}/`)).status !== 200) problems.push('the plain address does not answer 200')
+  if (unknown.status !== 404) fail(`an unknown version answers HTTP ${unknown.status}, not 404`, 'hard', '/?v=0.0.0', unknown)
+  const plain = await request(`${origin}/`)
+  if (plain.status !== 200) fail('the plain address does not answer 200', 'hard', '/', plain)
   problems.sort()
-  return { problems, stats: { versions: versions.length, files: files.length, requests: stats.requests } }
+  findings.sort((a, b) => a.text.localeCompare(b.text))
+  return { problems, findings, stats: { versions: versions.length, files: files.length, requests: stats.requests } }
+}
+
+/** One line for a finding: what was wrong, and which layer answered (#723). */
+export function describeFinding(f) {
+  return `MISMATCH ${f.kind}: route ${f.route}, HTTP ${f.status ?? 'none'}, build ${f.buildId ?? 'not a build.json'}, marked ${f.served ?? 'unmarked'}, cf-ray ${f.ray ?? 'none'}, at ${f.at}`
+}
+
+/**
+ * One settle pass of the full frozen check (#723): 'pass' when it is clean; 'retry' when every
+ * finding is the new release's own route missing or answered by another generation, which is an
+ * edge still switching deployments; 'fail' on anything else, which waiting cannot mend.
+ * @param {{ problems: string[], findings: { kind: string }[] }} result
+ */
+export function settleVerdict({ problems, findings }) {
+  if (!problems.length) return 'pass'
+  return findings.length === problems.length && findings.every((f) => f.kind === 'missing' || f.kind === 'stale') ? 'retry' : 'fail'
+}
+
+/** The deployment answering a plain /build.json right now, for the log: its build id and CF-Ray. */
+async function servingBuild(base) {
+  try {
+    const got = await get(new URL('/build.json', base).href)
+    let id = null
+    try { id = JSON.parse(got.body.toString()).id ?? null } catch { /* reported as unreadable */ }
+    return `serving build ${id ?? 'unreadable'} (HTTP ${got.status}), cf-ray ${got.headers.get('cf-ray') ?? 'none'}, at ${new Date().toISOString()}`
+  } catch (error) {
+    return `serving build unreadable (${String(error.message).split('\n')[0]}), at ${new Date().toISOString()}`
+  }
 }
 
 /** Print an upload or verification report; returns true when nothing was refused or mismatched. */
@@ -484,11 +544,25 @@ async function main(argv) {
     case 'check': {
       if (!a || !b) throw new Error('Usage: frozen-versions.mjs check <base-url> <frozen-copy> [--new-only]')
       const started = Date.now()
-      const { problems, stats } = await check(a, resolve(b), { newOnly: argv.includes('--new-only') })
+      const { problems, findings, stats } = await check(a, resolve(b), { newOnly: argv.includes('--new-only') })
       for (const problem of problems) console.log(`FAIL: ${problem}`)
+      for (const finding of findings) console.log(describeFinding(finding))
       console.log(`Checked ${stats.versions} version pages and ${stats.files} files of the new one in ${stats.requests} requests, ${((Date.now() - started) / 1000).toFixed(1)} s`)
       console.log(problems.length ? `FROZEN VERSIONS FAILED at ${a}` : `FROZEN VERSIONS OK at ${a}`)
       return problems.length ? 1 : 0
+    }
+    case 'settle-pass': {
+      // One pass of the settle gate (tools/settle-gate.mjs, #723): exit 0 clean, 75 when only
+      // the new release's own routes are missing or stale (retry), 1 on anything else.
+      if (!a || !b) throw new Error('Usage: frozen-versions.mjs settle-pass <base-url> <frozen-copy> [--new-only]')
+      const started = Date.now()
+      const result = await check(a, resolve(b), { newOnly: argv.includes('--new-only') })
+      for (const problem of result.problems) console.log(`FAIL: ${problem}`)
+      for (const finding of result.findings) console.log(describeFinding(finding))
+      const verdict = settleVerdict(result)
+      if (verdict !== 'pass') console.log(await servingBuild(a))
+      console.log(`FROZEN SETTLE PASS ${verdict === 'pass' ? 'OK' : verdict === 'retry' ? 'RETRY' : 'FAILED'}: ${result.problems.length} problem(s), ${result.stats.requests} requests, ${((Date.now() - started) / 1000).toFixed(1)} s`)
+      return verdict === 'pass' ? 0 : verdict === 'retry' ? 75 : 1
     }
     case 'r2-upload': {
       const wanted = pick('Usage: frozen-versions.mjs r2-upload --all | <version>...')

@@ -207,7 +207,8 @@ export class Torpedo {
     }
     const unfold = stage(fold, .4, .8)
     const planeY = lerp(-90, -10, unfold) * RAD
-    const planeX = trim * 8 * RAD * this.wet
+    // Bow planes turn against the stern planes (`trim`, radians, #716): both pitch the nose the same way.
+    const planeX = -trim * this.wet
     for (let i = 0; i < this.planes.length; i++) {
       const plane = this.planes[i]
       plane.visible = unfold > 0

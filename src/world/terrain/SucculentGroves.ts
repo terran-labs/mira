@@ -22,6 +22,8 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
+import { stationaryHistory } from './chainSlots'
+import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
 import type { TerrainData } from './generate'
 import { buildGrottoLayout } from './Grottos'
 import { nearCavern } from './caves/cavernLayout'
@@ -569,6 +571,9 @@ export class SucculentGroves implements System {
   private syncZ = NaN
   private readonly syncPos = { x: 0, y: 0, z: 0 }
   private readonly moverCoords: number[] = []
+  /** The rosettes' roots and keys, for their leaves to part round a hull (issue 710, landParting.ts). */
+  private partList: PartingPlant[] = []
+  private readonly stopParting = addPartingPlants(() => this.partList)
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -594,6 +599,11 @@ export class SucculentGroves implements System {
     if (isMobile) this.material.userData.leanFog = 'fx'
     useAdaptiveRoughEnvironment(this.material, 0.56)
     this.material.colorNode = skipInNormalsPrePass(attribute('color', 'vec3'), vec3(0.5))
+    // Rosette leaves part round a hull instead of standing in its bodywork (issue 710). Paddle
+    // meshes carry no patch and are placed exactly as before: their trunks stop a hull under a
+    // canopy it drives beneath (#568).
+    this.material.positionNode = landPartingPosition()
+    Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(this.material)
 
     this.paddleGeos = buildSucculentGeometries('paddles')
@@ -717,6 +727,11 @@ export class SucculentGroves implements System {
       if (bucket.rosettes.length) {
         const m0 = buildInstanced(this.rosetteGeos.lod0, bucket.rosettes, center.x, center.z, 'mire-succulent-rosettes', 0)
         const m1 = buildInstanced(this.rosetteGeos.lod1, bucket.rosettes, center.x, center.z, 'mire-succulent-rosettes', 1)
+        for (const mesh of [m0, m1]) {
+          const patch = landPartPatch()
+          mesh.userData.partPatch = patch
+          bucket.rosettes.forEach((r, i) => this.partList.push({ x: r.x, y: r.y, z: r.z, key: landPartKey(patch, i), reach: r.canopyRadius }))
+        }
         m1.visible = false
         root.add(m0, m1)
         lod0.push(m0)
@@ -892,6 +907,7 @@ export class SucculentGroves implements System {
   }
 
   private clear(): void {
+    this.partList = []
     if (this.world) {
       for (let i = 0; i < this.colliderSpecs.length; i++) {
         const c = this.colliderSpecs[i].collider
@@ -915,6 +931,7 @@ export class SucculentGroves implements System {
 
   dispose(): void {
     this.clear()
+    this.stopParting()
     this.paddleGeos.lod0.dispose()
     this.paddleGeos.lod1.dispose()
     this.rosetteGeos.lod0.dispose()

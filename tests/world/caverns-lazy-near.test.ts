@@ -25,6 +25,11 @@ import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { caveBounce } from '../../src/world/terrain/caves/caveBounce'
 import { horizonSky } from '../../src/world/sky/horizonSky'
 
+/** The cave level meshes precompileMeshes() yields, without the one-triangle finds warm mesh (#724). */
+function caveLevelMeshes(caverns: { precompileMeshes(): Iterable<THREE.Mesh> }): THREE.Mesh[] {
+  return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm')
+}
+
 beforeAll(initPhysics)
 
 afterEach(() => {
@@ -53,7 +58,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       expect(caverns.stats.far).toBeGreaterThan(0)
       expect(caverns.stats.collider).toBeGreaterThan(0)
       expect(physics.colliders.len()).toBe(cavernCount)
-      expect([...caverns.precompileMeshes()]).toHaveLength(cavernCount * 4)
+      expect(caveLevelMeshes(caverns)).toHaveLength(cavernCount * 4)
       caverns.dispose()
       expect(physics.colliders.len()).toBe(0)
     } finally {
@@ -91,7 +96,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       expect(physics.colliders.len()).toBe(0)
 
       // Only the 2 m far meshes exist at boot, warming both materials.
-      const bootMeshes = [...caverns.precompileMeshes()]
+      const bootMeshes = caveLevelMeshes(caverns)
       expect(bootMeshes).toHaveLength(2)
       expect(bootMeshes.map(m => m.name)).toEqual(['cavern-ground-2m', 'cavern-rock-2m'])
 
@@ -126,7 +131,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       expect(caverns.stats.near).toBeGreaterThan(0)
       expect(caverns.stats.collider).toBeGreaterThan(0)
 
-      const allMeshes = [...caverns.precompileMeshes()]
+      const allMeshes = caveLevelMeshes(caverns)
       expect(allMeshes).toHaveLength(4)
       const nearGround = allMeshes.find(m => m.name === 'cavern-ground-1m')!
       const nearRock = allMeshes.find(m => m.name === 'cavern-rock-1m')!
@@ -156,11 +161,11 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       cam.position.set(farX, 20, farZ)
       caverns.rebuild()
       expect(physics.colliders.len()).toBe(0)
-      expect([...caverns.precompileMeshes()]).toHaveLength(2)
+      expect(caveLevelMeshes(caverns)).toHaveLength(2)
 
       caverns.syncColliders(c.centreX + 30, c.centreZ)
       expect(physics.colliders.len()).toBe(1)
-      expect([...caverns.precompileMeshes()]).toHaveLength(4)
+      expect(caveLevelMeshes(caverns)).toHaveLength(4)
 
       // Dispose leaves zero colliders and zero scene children.
       caverns.dispose()

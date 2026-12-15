@@ -36,4 +36,19 @@ describe('visual day clock after a pause', () => {
     expect(clock.hour).toBeCloseTo(hour)
     expect(clock.catchingUp).toBe(true)
   })
+
+  it('draws the current room time immediately after a background-only return', () => {
+    const clock = new VisualDayClock()
+    clock.update(100, 21, 0, 1)
+    clock.resume()
+    clock.update(150, 23, 0.1, 1)
+    expect(clock.catchingUp).toBe(true)
+
+    // Switching away during a catch-up must not bring that stale sky back.
+    clock.resume(false)
+    clock.update(220, 1, 0, 1)
+    expect(clock.now).toBe(220)
+    expect(clock.hour).toBe(1)
+    expect(clock.catchingUp).toBe(false)
+  })
 })

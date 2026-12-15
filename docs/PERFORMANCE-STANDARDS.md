@@ -239,6 +239,8 @@ Cloud history over open sky (issue #709, 15 December 2026; `src/fx/post/cloudTem
 
 When the governor sheds every post effect on a level that draws the cloud volume, the volume stays (issue #433, 8 December 2026): a quarter resolution, twelve steps, no temporal pass and no full-resolution high layers, in the shed graph the level already prepares. Inside cloud the march stops at 2 percent transmission, leaves out the far shadow tap where under a quarter of the light still reaches the eye, and uses one tap in the thinnest wisps. Its frame cost, in cloud and out, has not been measured: the attempt on 8 December 2026 ran beside other lanes' jobs and read 60 to 85 ms a frame on both the old build and the new.
 
+On desktop the reduced pass smooths clouds over open sky (`post.cloudUpsample`, #709). The cubic filter adds four bilinear cloud reads and twelve outer depth checks where the inner footprint contains cloud over sky. It uses the existing composite and targets. The march also fades fine detail as a cloud pixel grows with distance (`post.cloudDetailFootprint`). The phone presets leave both controls at zero. Frame cost has not been measured.
+
 A shed of the post effects keeps the level's anti-aliasing and render scale (issue #445, 8 December 2026; `antialiasFor` in `src/fx/post/gate.ts`). They used to go with the effects: a level drawing its scene at 0.75 of the canvas through the upscaler went, on the shed meant to relieve it, to the whole canvas with no anti-aliasing, 78% more pixels shaded. A shed never shades more scene pixels than the graph it sheds from. The shed graph is the one the covered shed preset describes, so it is prepared under cover.
 
 Automatic level drops use the warmed paths on WebGPU and WebGL 2 (#408, 12 December 2026). The parked Jet Ride look is prepared in advance, and manual vehicle shading edits use the covered pipeline transition (#151, 12 December 2026).
@@ -368,6 +370,16 @@ nearby cavern per frame, and measures again only after the sun has moved by a de
 During play, caverns prepare their far meshes with the world and build their near meshes and
 colliders when the camera or a moving body approaches. Calls without a camera build eagerly
 (`#151`, 13 December 2026; `Caverns.ts`).
+
+Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
+five crystal clusters a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline
+(`cave-finds`, warmed with the cave materials through `Caverns.precompileMeshes`), built with the
+cave's near detail. Two discrete levels chosen by graphics level: LOD0 on desktop profiles, LOD1 on
+the mobile profile. Measured on 40 caves of Alpine 373048, Volcanic 3, Desert 1, Archipelago 7 and
+Moon 1 (15 December 2026, script count of generated geometry): 774 triangles a cave at LOD0 and
+300 at LOD1 on average, 248 / 96 a cluster, against 10,566 for the shard scatter before. Volcano
+chambers on cold worlds bake no glow, and on hot worlds the wall glow is limited to the ground near
+a magma pool; neither adds a draw.
 
 **Mars pebbles (issue 486 Phase 2, 9 December 2026; `terrain.marsPebbles`, graduated to default 9 December 2026; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
 triangles for cells within 16 m and a far shape of 20 out to the reach; one geometry each blends

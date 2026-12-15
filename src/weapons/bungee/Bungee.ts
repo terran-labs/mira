@@ -19,6 +19,7 @@
  * another player pulls both vehicles: each client pulls the end it simulates.
  */
 import { readGamepads } from '../../../shared/gamepad'
+import { whaleSharkTowPull, whaleSharkTowStiffness } from '../../../shared/whaleSharkParams'
 import { worldGravity, zorbMaglevBank, zorbMaglevLevel } from '../../../shared/params'
 import * as THREE from 'three/webgpu'
 import type { CordWire } from '../../../shared/protocol'
@@ -82,7 +83,25 @@ export interface BungeeVehicle {
   ): void
 }
 
+/**
+ * Moving things the hook may hold that are neither ground nor a vehicle: whale sharks (#717).
+ * Each keeps its own course; nothing the cord does moves it, so its end pulls with infinite
+ * mass and the cord moves only the player who holds it.
+ */
+export interface BungeeMovers {
+  /** True when the hook must pass through this collider as if it were water (a young whale shark). */
+  refuses(colliderHandle: number): boolean
+  /** The mover a collider belongs to and the touched point in its own frame, or null if it is not one. */
+  catch(colliderHandle: number, at: THREE.Vector3): { key: number; local: Vec3 } | null
+  /** Where point `local` of mover `key` is now and how fast it moves; false when it is gone from this world. */
+  anchor(key: number, local: Vec3, pos: THREE.Vector3, vel: THREE.Vector3): boolean
+  /** A cord took hold of mover `key`, or let go: for the animal's calm acknowledgement only. */
+  held?(key: number, on: boolean): void
+}
+
 export interface BungeeHooks {
+  /** Whale sharks and any other moving creature the hook may hold (#717). */
+  movers?(): BungeeMovers | undefined
   /** Local visual surface only; never changes the anchor or spring force. */
   surface?: CordSurface
   /** World terrain, for springy flora grapple anchors and live tension bending. */
@@ -165,6 +184,8 @@ interface Cord {
   /** Optional springy flora body handle and rest-frame attachment offset when grappled to a plant. */
   floraHandle?: number
   floraLocal?: { x: number; y: number; z: number }
+  /** Tied to a moving creature (#717): its key and the hook point in its own frame. `at` follows it. */
+  mover?: { key: number; local: Vec3 }
   normal: THREE.Vector3
   rest: number
   since: number
@@ -458,6 +479,16 @@ export class Bungee implements System {
   private sinPiTable = new Float32Array(0)
 
   private readonly shortScratch: CordTuning = { omega: 0, zeta: 0, maxAccel: 0 }
+  private readonly sharkTuningScratch: CordTuning = { omega: 0, zeta: 0, maxAccel: 0 }
+  /** A cord tied to a whale shark (#717): stiffer and stronger than the cord's own, so a breach yanks. */
+  private sharkTuning(): CordTuning {
+    const t = this.tuning()
+    this.sharkTuningScratch.omega = Math.max(t.omega, whaleSharkTowStiffness.value)
+    this.sharkTuningScratch.zeta = t.zeta
+    this.sharkTuningScratch.maxAccel = Math.max(t.maxAccel, whaleSharkTowPull.value * EARTH_G)
+    return this.sharkTuningScratch
+  }
+
   private tuning(): CordTuning {
     this.tuningScratch.omega = bungeeStiffness.value
     this.tuningScratch.zeta = bungeeDamping.value
@@ -623,6 +654,9 @@ export class Bungee implements System {
     c.toEnd = wire.e === 'nose' ? 'nose' : 'hitch'
     c.fromEnd = wire.to !== undefined ? (wire.oe === 'nose' ? 'nose' : 'hitch') : 'nose'
     c.at = wire.at ? new THREE.Vector3(...wire.at) : null
+    const wasMover = c.mover?.key
+    c.mover = wire.to === undefined && wire.sh !== undefined && wire.sn ? { key: wire.sh, local: [wire.sn[0], wire.sn[1], wire.sn[2]] } : undefined
+    if (c.mover && wasMover !== c.mover.key) this.hooks.movers?.()?.held?.(c.mover.key, true)
     c.floraHandle = undefined
     c.floraLocal = undefined
     if (wire.n) c.normal.set(...wire.n)
@@ -645,6 +679,7 @@ export class Bungee implements System {
     if (!Number.isFinite(wire.r) || wire.r < 0 || wire.r > longest + 1) return false
     if (wire.n && !wire.n.every(Number.isFinite)) return false
     if (wire.to !== undefined) return Number.isFinite(wire.to)
+    if (wire.sh !== undefined && (!Number.isInteger(wire.sh) || !wire.sn || !wire.sn.every(v => Number.isFinite(v) && Math.abs(v) < 40))) return false
     if (!wire.at || !wire.at.every(Number.isFinite)) return false
     const owner = this.hooks.vehicleOf(from)
     // Not here yet: nothing to measure from, and nothing is pulled or drawn until it is.
@@ -801,7 +836,9 @@ export class Bungee implements System {
 
     const timeout = bungeeTimeout.value
     if (timeout > 0 && this.game.time - c.since > timeout) this.letGo('timedOut')
-    else if (length > bungeeLength.value * bungeeSnap.value) this.letGo('snapped')
+    // A cord tied to a whale shark never snaps (#717): a breach launch is the point of it, and
+    // the player lets go when they choose (owner, 15 December 2026).
+    else if (!c.mover && length > bungeeLength.value * bungeeSnap.value) this.letGo('snapped')
   }
 
   private startHook(owner: number, o: THREE.Vector3, vel: THREE.Vector3): Cord {
@@ -826,6 +863,7 @@ export class Bungee implements System {
   private remove(owner: number): void {
     const c = this.cords.get(owner)
     if (!c) return
+    if (c.mover) this.hooks.movers?.()?.held?.(c.mover.key, false)
     this.look.freeCord(c.slot)
     this.cords.delete(owner)
   }
@@ -859,6 +897,9 @@ export class Bungee implements System {
       return
     }
     h.pos.copy(hit.point)
+    // A whale shark (#717): tie to the animal itself, which carries on with its own course.
+    const mover = this.hooks.movers?.()?.catch(hit.collider, h.pos) ?? null
+    if (mover) { this.tieToMover(c, mover, hit.normal); return }
     const victim = hit.handle !== null ? this.hooks.idOfBody(hit.handle) : null
     // A loose physics body that is not a vehicle anchors where it was touched, like ground.
     if (victim !== null && !bungeeVehicles.value) { this.letGo('released'); return }
@@ -868,6 +909,7 @@ export class Bungee implements System {
     c.toEnd = targetVehicle ? this.endFacing(targetVehicle, owner) : 'hitch'
     c.fromEnd = targetVehicle ? this.endFacing(owner, targetVehicle) : 'nose'
     c.at = victim === null ? this.canonical3(h.pos) : null
+    c.mover = undefined
     c.floraHandle = undefined
     c.floraLocal = undefined
     if (victim === null && hit.handle !== null) {
@@ -890,14 +932,37 @@ export class Bungee implements System {
     this.send(c, true)
   }
 
+  /** Tie an attached cord to a moving creature (#717), as an attach to the ground but following it. */
+  private tieToMover(c: Cord, mover: { key: number; local: Vec3 }, normal: THREE.Vector3): void {
+    const h = c.hook!
+    c.hook = null
+    c.to = null
+    c.toEnd = 'hitch'
+    c.fromEnd = 'nose'
+    c.at = this.canonical3(h.pos)
+    c.floraHandle = undefined
+    c.floraLocal = undefined
+    c.mover = { key: mover.key, local: [mover.local[0], mover.local[1], mover.local[2]] }
+    c.normal.copy(normal)
+    c.rest = Math.min(bungeeLength.value, Math.max(bungeeMinLength.value, this.attachedLength(c)))
+    c.since = this.game.time
+    c.twang = 1
+    this.stats.attachedGround++
+    this.hooks.movers?.()?.held?.(mover.key, true)
+    this.hooks.cue?.('bungeeAttach', h.pos)
+    this.send(c, true)
+  }
+
   private readonly ctrlCom = new THREE.Vector3()
   private readonly flyDir = new THREE.Vector3()
   private readonly castOrigin = new THREE.Vector3()
   private readonly castSkipped = new Set<number>()
-  private readonly castHit = { point: new THREE.Vector3(), normal: new THREE.Vector3(), handle: null as number | null }
+  private readonly castHit = { point: new THREE.Vector3(), normal: new THREE.Vector3(), handle: null as number | null, collider: -1 }
   private castSelf = 0
   private castActiveSkipped: Set<number> = this.castSkipped
   private readonly castFilter = (col: RAPIER.Collider): boolean => {
+    // A young whale shark (#717): the hook passes through as if it were water.
+    if (this.hooks.movers?.()?.refuses(col.handle)) return false
     const p = col.parent()
     if (col.isSensor()) return Boolean(p && this.hooks.terrain?.()?.hasFloraBody?.(p.handle))
     if (!p) return true
@@ -942,6 +1007,7 @@ export class Bungee implements System {
       res.point.copy(origin).addScaledVector(dir, hit.timeOfImpact)
       res.normal.set(hit.normal.x, hit.normal.y, hit.normal.z)
       res.handle = handle
+      res.collider = hit.collider.handle
       return res
     }
     return null
@@ -971,6 +1037,19 @@ export class Bungee implements System {
     const out = this.pullEnds
     out.ma = ma
     if (c.to === null) {
+      if (c.mover) {
+        // A whale shark (#717): its own place and true velocity, and infinite mass.
+        if (!this.hooks.movers?.()?.anchor(c.mover.key, c.mover.local, this.pullB, this.pullVb)) return null
+        const size = this.hooks.wrapSize()
+        if (size > 0) {
+          this.pullB.x = nearestImage(this.pullB.x, a.x, size)
+          this.pullB.z = nearestImage(this.pullB.z, a.z, size)
+        }
+        c.at = this.canonical3(this.pullB)
+        out.mb = Infinity
+        if (shell && owner.zorb && owner.zorb.radius > 0) zorbShellPoint(a, this.pullB, owner.zorb.radius, a)
+        return out
+      }
       if (c.floraHandle !== undefined && c.floraLocal && this.hooks.terrain?.()?.floraAnchorWorld?.(c.floraHandle, c.floraLocal, this.pullB)) {
         const size = this.hooks.wrapSize()
         if (size > 0) {
@@ -1009,6 +1088,11 @@ export class Bungee implements System {
       if (c.owner === this.hooks.self()) this.letGo('released')
       return
     }
+    // A creature that is gone from this world (a new world, or none drawn): the cord lets go.
+    if (c.mover && !this.hooks.movers?.()?.anchor(c.mover.key, c.mover.local, this.pullB, this.pullVb)) {
+      if (c.owner === this.hooks.self()) this.letGo('released')
+      return
+    }
     const ownsA = this.hooks.owns(c.owner)
     const ownsB = c.to !== null && this.hooks.owns(c.to)
     const e = this.ends(c, true)
@@ -1031,7 +1115,7 @@ export class Bungee implements System {
     const rate = dir.x * (e.vb.x - e.va.x) + dir.y * (e.vb.y - e.va.y) + dir.z * (e.vb.z - e.va.z)
     const mu = reducedMass(e.ma, e.mb)
     // A short cord (issue 530) is damped past critical and pulls more gently: no bounce against the anchor.
-    const f = cordPull(length, c.rest, rate, mu, shortCordTuning(c.rest, this.tuning(), this.shortScratch))
+    const f = cordPull(length, c.rest, rate, mu, shortCordTuning(c.rest, c.mover ? this.sharkTuning() : this.tuning(), this.shortScratch))
     c.pull = f
     c.mass = mu
     // Notify wakeboarding craft (e.g. Rey on hoverboard behind a Hovercraft, #459) of live tow craft pose & velocity.
@@ -1107,6 +1191,10 @@ export class Bungee implements System {
       if (size > 0) { out.x = ref.x + wrapDelta(ref.x, out.x, size); out.z = ref.z + wrapDelta(ref.z, out.z, size) }
       return out
     }
+    if (c.mover && this.hooks.movers?.()?.anchor(c.mover.key, c.mover.local, out, this.moverVel)) {
+      if (size > 0) { out.x = nearestImage(out.x, ref.x, size); out.z = nearestImage(out.z, ref.z, size) }
+      return out
+    }
     if (c.floraHandle !== undefined && c.floraLocal && this.hooks.terrain?.()?.floraAnchorWorld?.(c.floraHandle, c.floraLocal, out)) {
       if (size > 0) { out.x = nearestImage(out.x, ref.x, size); out.z = nearestImage(out.z, ref.z, size) }
       return out
@@ -1114,6 +1202,8 @@ export class Bungee implements System {
     if (c.at) return this.nearestTo(c.at, ref, out)
     return null
   }
+
+  private readonly moverVel = new THREE.Vector3()
 
   private attachedLength(c: Cord): number {
     const owner = this.hooks.vehicleOf(c.owner)
@@ -1149,7 +1239,11 @@ export class Bungee implements System {
           ...(c.fromEnd === 'nose' ? { oe: 'nose' as const } : {}),
           r: round(c.rest),
         }
-      : { s: 'on', at: c.at ? [round(c.at.x), round(c.at.y), round(c.at.z)] : [0, 0, 0], n: [round(c.normal.x), round(c.normal.y), round(c.normal.z)], r: round(c.rest) }
+      : {
+          s: 'on', at: c.at ? [round(c.at.x), round(c.at.y), round(c.at.z)] : [0, 0, 0], n: [round(c.normal.x), round(c.normal.y), round(c.normal.z)],
+          ...(c.mover ? { sh: c.mover.key, sn: [round(c.mover.local[0]), round(c.mover.local[1]), round(c.mover.local[2])] as Vec3 } : {}),
+          r: round(c.rest),
+        }
     this.hooks.send(wire)
   }
 
@@ -1269,6 +1363,8 @@ export class Bungee implements System {
       if (!other) { look.hideCord(c.slot); return }
       this.drawnTargetEnd(other, c.toEnd, b)
       if (size > 0) { b.x = refA.x + wrapDelta(refA.x, b.x, size); b.z = refA.z + wrapDelta(refA.z, b.z, size) }
+    } else if (c.mover && this.hooks.movers?.()?.anchor(c.mover.key, c.mover.local, b, this.moverVel)) {
+      if (size > 0) { b.x = nearestImage(b.x, refA.x, size); b.z = nearestImage(b.z, refA.z, size) }
     } else if (c.floraHandle !== undefined && c.floraLocal && this.hooks.terrain?.()?.floraAnchorWorld?.(c.floraHandle, c.floraLocal, b)) {
       if (size > 0) { b.x = nearestImage(b.x, refA.x, size); b.z = nearestImage(b.z, refA.z, size) }
     } else if (c.at) {

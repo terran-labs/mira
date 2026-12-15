@@ -315,11 +315,16 @@ export class HoverBody {
     colors.wingTip.emissive.copy(this.aqua).multiplyScalar(.55 * tip)
   }
 
+  /** `trim`: stern plane deflection, radians (#716): the swept wings turn as all-moving stern planes. */
   setSubPose(fold: number, trim: number): void {
     if (!this.torpedo || (fold === this.fold && trim === this.trim)) return
     const foldChanged = fold !== this.fold
     this.fold = fold
     this.trim = trim
+    // The wings pitch about their roots with the plane command, in full once they have swept back.
+    const incidence = trim * stage(fold, .55, 1)
+    const wingsPitch = this.wingGroups
+    for (let i = 0; i < wingsPitch.length; i++) wingsPitch[i].group.rotation.x = incidence
     if (foldChanged) {
       const sweep = stage(fold, .3, .75) * (26 * Math.PI / 180)
       const retract = stage(fold, .05, .35) * .14

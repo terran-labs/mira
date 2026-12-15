@@ -1136,8 +1136,10 @@ function staghornCoral(b: SolidBuilder, d: Dice, pal: ReefPalette): void {
     }
   }
   grow([0, -1.6, 0], unit([d.f(-0.1, 0.1), 1, d.f(-0.1, 0.1)]), 1.9, 0.44, 0)
+  // A side limb leaves the trunk's own flank just above the bed. (It used to rise from the sand
+  // 0.45 m beside the trunk, and read as a broken-off piece lying by it: issue 710 review.)
   const a = d.f(0, TAU)
-  grow([Math.cos(a) * 0.45, -1.5, Math.sin(a) * 0.45], unit([Math.cos(a) * 0.45, 1, Math.sin(a) * 0.45]), 1.35, 0.32, 1)
+  grow([Math.cos(a) * 0.12, -0.35, Math.sin(a) * 0.12], unit([Math.cos(a) * 0.85, 1, Math.sin(a) * 0.85]), 1.35, 0.3, 1)
 }
 
 /**

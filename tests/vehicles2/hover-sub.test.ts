@@ -2,12 +2,13 @@ import { afterEach, beforeAll, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { hoverSubMode } from '../../shared/previewParams'
 import { params } from '../../shared/params'
+import { swell } from '../../shared/hoverSubParams'
 import { initPhysics } from '../../src/core/physics'
 import { Hovercraft } from '../../src/vehicles/Hovercraft'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
-afterEach(() => params.set(hoverSubMode.def.id, hoverSubMode.def.default))
+afterEach(() => { params.set(hoverSubMode.def.id, hoverSubMode.def.default); params.set(swell.def.id, swell.def.default) })
 
 function scene(position: Vector3) {
   const h = harness()
@@ -170,6 +171,8 @@ it('uses the legacy liquid path when a deployed craft touches lava', () => {
 
 it('holds depth when stationary and unpowered in still water', () => {
   params.set(hoverSubMode.def.id, 1)
+  // Still water: no rocking swell (#716).
+  params.set(swell.def.id, 0)
   const h = scene(new Vector3(5, 5, 0))
   try {
     h.step(h.v)

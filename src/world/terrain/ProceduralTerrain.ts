@@ -2,6 +2,7 @@
  * The procedural world as a `Terrain`: generation, the Rapier heightfield, the chunked
  * mesh, and in-place regeneration when the seed or a terrain parameter changes.
  */
+import { publishLandHulls } from './landParting'
 import * as THREE from 'three/webgpu'
 import { params, worldSeed } from '../../../shared/params'
 import { seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
@@ -217,6 +218,8 @@ export class ProceduralTerrain implements Terrain {
   /** Mushroom grottos on land (#37). Off unless world.grottos is set: it builds nothing at 0. */
   private readonly grottos: Grottos
   /** Giant Mire succulent groves: mixed jade paddles and spiral rosettes (#568). */
+  /** The bodies whose hulls part the land's foliage this step (issue 710). */
+  private readonly partBodies: RAPIER.RigidBody[] = []
   readonly succulents: SucculentGroves
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
   private readonly marsRocks: MarsRocks
@@ -380,7 +383,7 @@ export class ProceduralTerrain implements Terrain {
     this.caverns = game.add(new Caverns(game.scene, game.world, this.sampler, game.camera, this.look, this.caveRock, Boolean(game.camera), true), 'Caverns')
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
-    this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera), 'Cascade ferns')
+    this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
     this.grottos = game.add(new Grottos(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true), 'Grottos')
     this.succulents = game.add(new SucculentGroves(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, () => this.grottos.layout()), 'Succulent groves')
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
@@ -558,8 +561,14 @@ export class ProceduralTerrain implements Terrain {
     this.grottos.syncColliders(px, pz, otherBodies)
     this.succulents.syncColliders(px, pz, otherBodies)
     this.marsRocks.syncColliders(px, pz, otherBodies)
+    // Every hull near the camera, for the ferns' and rosettes' leaves to part round (issue 710).
+    this.partBodies.length = 0
+    this.partBodies.push(f.player.body, ...otherBodies)
+    publishLandHulls(this.partBodies, this.sampler.data.size)
     if (scenerySpringPhysics.value > 0) {
       this.trees.interact(f.player.body, dt, otherBodies)
+      // Giant ferns on soft springs: a drag by their size, drivable jungle (#571, issue 710).
+      this.cascadeFerns.stepSprings(f.player.body, dt, otherBodies)
       this.grottos.interact(f.player.body, dt, otherBodies, this.wheelsOf)
       this.seabed.interact(f.player.body, dt)
       this.benthic.interact(f.player.body, dt)

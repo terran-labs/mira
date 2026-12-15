@@ -250,8 +250,9 @@ export class SkyEnvironmentMap {
     }
   }
 
-  update(dt: number, quality: number) {
+  update(dt: number, quality: number, immediate = false) {
     if (this.disposed) return
+    if (immediate) this.dirty = true
     this.elapsed += dt
     if (this.ready && !this.dirty && dt <= 0) return // Another draw of the same simulation frame.
     if (this.nextLod < 0 && this.ready && !this.dirty) {
@@ -291,7 +292,7 @@ export class SkyEnvironmentMap {
         this.elapsed = 0
         this.dirty = false
         this.nextLod = 0
-        if (this.ready) return
+        if (this.ready && !immediate) return
       }
       // Before first presentation, initialize every mip and warm the one reusable filter
       // pipeline. Subsequent draws change only uniforms and never expose an unfilled mip.
@@ -303,7 +304,7 @@ export class SkyEnvironmentMap {
         this.filterCamera.activeMipmapLevel = lod
         this.filterCamera.update(renderer, this.filter)
         this.nextLod++
-      } while (!this.ready && this.nextLod <= LAST_LOD)
+      } while ((immediate || !this.ready) && this.nextLod <= LAST_LOD)
       if (this.nextLod > LAST_LOD) {
         this.nextLod = -1
         if (!this.ready) this.scene.environment = this.target.texture
