@@ -487,36 +487,70 @@ function reachesLane(c: CavernPlacement, g: FindGeometryData): boolean {
 }
 
 /**
- * The rock's surface round a slab as heights along its normal on its bedding axes (CaveFind.surface):
- * at each grid point, the four nearest rock vertices in the plane, weighted by inverse distance.
+ * The rock's surface round a slab as heights along its normal on its bedding axes (CaveFind.surface).
+ * Each grid point casts along the normal onto the rock's own triangles that face the seam, taking
+ * the outermost hit, so the seam follows the drawn faces and not a blend of their corners (#724
+ * frames: on the 1 m mesh a vertex blend sat 10 to 20 cm off the faces, burying all but a strip).
+ * A point no triangle covers keeps the inverse-distance blend of the nearest facing vertices.
  */
 function sampleSurface(rock: CavernVolume['rock'], f: CaveFind): { ext: number; h: Float32Array } {
   const { t, s, n } = slabAxes(f.nx, f.ny, f.nz, f.twist)
   const ext = f.size * 1.05
+  const P = rock.positions, I = rock.indices
+  const reach = (ext + 2) * (ext + 2)
+  // Rock vertices in the slab's frame (u, w, along), or null when far away.
+  const frame = new Map<number, [number, number, number] | null>()
+  const at = (v: number): [number, number, number] | null => {
+    let q = frame.get(v)
+    if (q !== undefined) return q
+    const dx = P[v * 3] - f.x, dy = P[v * 3 + 1] - f.y, dz = P[v * 3 + 2] - f.z
+    q = dx * dx + dy * dy + dz * dz > reach ? null
+      : [dx * t.x + dy * t.y + dz * t.z, dx * s.x + dy * s.y + dz * s.z, dx * n.x + dy * n.y + dz * n.z]
+    frame.set(v, q)
+    return q
+  }
+  // Triangles of the seam's own wall: facing the way the seam does, within 0.8 m of its plane.
+  const tris: [number, number, number][][] = []
+  for (let i = 0; i < I.length; i += 3) {
+    const a = at(I[i]), b = at(I[i + 1]), c = at(I[i + 2])
+    if (!a || !b || !c) continue
+    if (Math.max(Math.abs(a[2]), Math.abs(b[2]), Math.abs(c[2])) > 0.8) continue
+    // Faces within 60 degrees of the seam's plane; the outermost hit below picks the near side.
+    const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
+    const fl = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, area)
+    if (fl === 0 || Math.abs(area) / fl < 0.5) continue
+    tris.push([a, b, c])
+  }
   const near: [number, number, number][] = []
-  const P = rock.positions
-  for (let i = 0; i < P.length; i += 3) {
-    const dx = P[i] - f.x, dy = P[i + 1] - f.y, dz = P[i + 2] - f.z
-    if (dx * dx + dy * dy + dz * dz > (ext + 2) * (ext + 2)) continue
-    const along = dx * n.x + dy * n.y + dz * n.z
-    // Only the seam's own wall: rock facing the same way within 0.6 m of its plane (#724 frames:
-    // the floor and an opposite wall in the sample warped seams off the rock).
-    if (Math.abs(along) > 0.6) continue
-    if (rock.normals[i] * n.x + rock.normals[i + 1] * n.y + rock.normals[i + 2] * n.z < 0.6 * Math.hypot(rock.normals[i], rock.normals[i + 1], rock.normals[i + 2])) continue
-    near.push([dx * t.x + dy * t.y + dz * t.z, dx * s.x + dy * s.y + dz * s.z, along])
+  for (const [v, q] of frame) {
+    if (!q || Math.abs(q[2]) > 0.6) continue
+    const N = rock.normals, k = v * 3
+    if (N[k] * n.x + N[k + 1] * n.y + N[k + 2] * n.z < 0.6 * Math.hypot(N[k], N[k + 1], N[k + 2])) continue
+    near.push(q)
   }
   const h = new Float32Array(SURFACE_N * SURFACE_N)
   for (let j = 0; j < SURFACE_N; j++) {
     for (let i = 0; i < SURFACE_N; i++) {
       const u = (i / (SURFACE_N - 1) * 2 - 1) * ext, w = (j / (SURFACE_N - 1) * 2 - 1) * ext
+      let hit = -Infinity
+      for (const [a, b, c] of tris) {
+        const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        const l1 = ((b[1] - c[1]) * (u - c[0]) + (c[0] - b[0]) * (w - c[1])) / d
+        const l2 = ((c[1] - a[1]) * (u - c[0]) + (a[0] - c[0]) * (w - c[1])) / d
+        const l3 = 1 - l1 - l2
+        if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue
+        hit = Math.max(hit, l1 * a[2] + l2 * b[2] + l3 * c[2])
+      }
+      if (hit > -Infinity) { h[j * SURFACE_N + i] = hit; continue }
       const best: [number, number][] = []
       for (const q of near) {
-        const d = Math.hypot(q[0] - u, q[1] - w)
-        if (best.length < 4) best.push([d, q[2]])
-        else { let worst = 0; for (let k = 1; k < 4; k++) if (best[k][0] > best[worst][0]) worst = k; if (d < best[worst][0]) best[worst] = [d, q[2]] }
+        const dd = Math.hypot(q[0] - u, q[1] - w)
+        if (best.length < 4) best.push([dd, q[2]])
+        else { let worst = 0; for (let k = 1; k < 4; k++) if (best[k][0] > best[worst][0]) worst = k; if (dd < best[worst][0]) best[worst] = [dd, q[2]] }
       }
       let num = 0, den = 0
-      for (const [d, z] of best) { const wgt = 1 / Math.max(0.05, d) ** 2; num += z * wgt; den += wgt }
+      for (const [dd, z] of best) { const wgt = 1 / Math.max(0.05, dd) ** 2; num += z * wgt; den += wgt }
       h[j * SURFACE_N + i] = den > 0 ? num / den : 0
     }
   }
