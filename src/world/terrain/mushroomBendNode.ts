@@ -13,6 +13,7 @@ const upColumn = Fn((_: unknown[], builder: N) => {
 })()
 const up = vec3(0, 1, 0)
 const restRoot = batchCurvePivot('instance', mat4()) as N
+const restRootLocal = restRoot
 
 /** Rodrigues' rotation carrying vertical into a unit tangent. Negative axis undoes it. */
 function swing(v: N, axis: N, tangentY: N): N {
@@ -62,11 +63,15 @@ export function mushroomBendNode(bio: N, enabled: N): N {
  * `unitHeight` the unscaled shape's height, so `t * unitHeight * scale` is its rest height. The
  * vertex's section is swung, not sheared, onto the curve `sampleMushroomBend` describes and the
  * colliders follow: a plant bent this way keeps its thickness everywhere. The normal turns with it
- * unless `bendNormal` is false (a material that derives its own normal, issue 710). Upright, it
- * changes nothing.
+ * unless `bendNormal` is false. `frame` gives the bend's tip direction (scaled by the instance's
+ * height scale) and root from nodes the material already has, and whether the instance is drawn
+ * with its tilt; without it this reads the tilt from the instance matrix itself, as mushrooms are
+ * drawn. Upright, it changes nothing.
  */
-export function curveOntoSpring(p: N, t: N, unitHeight: N, bendNormal = true): void {
-  const column = vec3(upColumn).toVar()
+export function curveOntoSpring(p: N, t: N, unitHeight: N, bendNormal = true, frame?: { column: N; root: N; tilted?: boolean }): void {
+  const restRoot = frame ? frame.root : restRootLocal
+  const tilted = frame?.tilted ?? true
+  const column = vec3(frame ? frame.column : upColumn).toVar()
   If(dot(column.xz, column.xz).greaterThan(0.0000000001), () => {
     const height = column.length().mul(unitHeight).toVar()
     const tip = normalize(column).toVar()
@@ -74,10 +79,12 @@ export function curveOntoSpring(p: N, t: N, unitHeight: N, bendNormal = true): v
     const y = height.mul(t).toVar()
     const tangent = normalize(up.add(delta.mul(t))).toVar()
     const undo = cross(tip, up).toVar(), bend = cross(up, tangent).toVar()
-    const section = swing(p.sub(restRoot), undo, tip.y).sub(up.mul(y)).toVar()
+    // An instance drawn with its tilt (`tilted`) is first swung back upright; one drawn upright is not.
+    const rel = p.sub(restRoot)
+    const section = (tilted ? swing(rel, undo, tip.y) : rel).sub(up.mul(y)).toVar()
     // C(t) = h * (t·up + ½ t²·(tip - up)); see sampleMushroomBend.
     const centre = up.mul(y).add(delta.mul(y.mul(t).mul(.5)))
     p.assign(restRoot.add(centre).add(swing(section, bend, tangent.y)))
-    if (bendNormal) normalLocal.assign(swing(swing(normalLocal, undo, tip.y), bend, tangent.y))
+    if (bendNormal) normalLocal.assign(swing(tilted ? swing(normalLocal, undo, tip.y) : normalLocal, bend, tangent.y))
   })
 }

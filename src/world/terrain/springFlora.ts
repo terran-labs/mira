@@ -27,7 +27,8 @@ export interface FloraPlant {
   /** Metres from a vehicle, level, inside which it has a body; 65 when not given. A dense stand keeps it near. */
   wake?: number
   shapes(): RAPIER.ColliderDesc[]
-  draw(tilt: THREE.Quaternion): void
+  /** Pose the drawing: its tilt about the root, and the same as a lean (x, z radians) for a drawing that bends itself. */
+  draw(tilt: THREE.Quaternion, lean?: Readonly<{ x: number; z: number }>): void
   visible(): boolean
 }
 interface Active {
@@ -49,6 +50,7 @@ interface Active {
   cap?: { bounds: CapBounds; end: number }
 }
 const MAX_LEAN_VEL = 18
+const NO_LEAN = Object.freeze({ x: 0, z: 0 })
 /** A wheel counts as on a cap within this much of its tread: a suspension ray's hit lands within it. */
 const WHEEL_SLACK = 0.08
 const hub = new THREE.Vector3(), bodyPose = new THREE.Quaternion(), capCentre = new THREE.Vector3(), wheelPoint = new THREE.Vector3(), down = new THREE.Vector3(), capPoint = new THREE.Vector3()
@@ -776,7 +778,7 @@ export class SpringFlora {
         lean.vx = lean.vz = 0
         const angle = setTiltQuat(lean, tilt)
         bendChainColliders(hinge, chain!, lean.x, lean.z, angle)
-        plant.draw(tilt)
+        plant.draw(tilt, lean)
         continue
       }
       if (!entry.yielding && entry.touchingBodies.size === 0) entry.pressed = 0
@@ -795,13 +797,13 @@ export class SpringFlora {
         rotation.set(tilt.x * yc - tilt.z * ys, tilt.w * ys, tilt.z * yc + tilt.x * ys, tilt.w * yc)
         hinge.setNextKinematicRotation(rotation)
       }
-      plant.draw(tilt)
+      plant.draw(tilt, lean)
     }
   }
   private removeAt(idx: number) {
     const list = this.activeList
     const entry = list[idx]
-    entry.plant.draw(tilt.identity())
+    entry.plant.draw(tilt.identity(), NO_LEAN)
     this.byHandle.delete(entry.hinge.handle)
     this.world.removeRigidBody(entry.hinge)
     this.active.delete(entry.plant)
@@ -813,7 +815,7 @@ export class SpringFlora {
     const idx = this.activeList.indexOf(entry)
     if (idx >= 0) this.removeAt(idx)
     else {
-      entry.plant.draw(tilt.identity())
+      entry.plant.draw(tilt.identity(), NO_LEAN)
       this.byHandle.delete(entry.hinge.handle)
       this.world.removeRigidBody(entry.hinge)
       this.active.delete(entry.plant)

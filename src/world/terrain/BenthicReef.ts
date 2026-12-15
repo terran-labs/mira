@@ -19,7 +19,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraPosition, float, instanceIndex, max, min, mix, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, positionGeometry,
+  Fn, If, Loop, abs, attribute, cameraPosition, cos, float, instanceIndex, max, min, mix, modelPosition, renderGroup, uniformArray, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, positionGeometry,
   positionLocal, positionPrevious, positionView, positionViewDirection, positionWorld, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -45,7 +45,7 @@ import { seaWake, wakeNode } from './seaWake'
 import { KEEL_LEAN_FROM, keelBowNode, keelUniform } from '../seabed/keelBend'
 import { crystalTranslucency, scenerySpringPhysics, waterChimneyContact, waterPlantWake } from '../../../shared/previewParams'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
-import { SpringFlora, instanceTilt, type FloraWheels } from './springFlora'
+import { SpringFlora, type FloraWheels } from './springFlora'
 import { chainShape, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { curveOntoSpring } from './mushroomBendNode'
 import { defineParam } from '../../../shared/params'
@@ -123,6 +123,8 @@ const reefFirmness = (kind: number): number =>
 /** What one draw of the polyp material is told about its kind (`onObjectUpdate`). */
 interface ReefFlex {
   kind: number; invTop: number; v: THREE.Vector4; chained: boolean
+  /** The patch's number, for its forms' keys in the chain slots. */
+  patch?: number
   /** A chained form's neck at unit size (plantChain.ts): it bends below it, the rest rides its tangent. */
   neck?: number
 }
@@ -142,6 +144,36 @@ function reefFlexOf(object: THREE.Object3D | undefined): THREE.Vector4 {
   return f.v.set(Number.isFinite(bend) ? bend : 0, f.invTop, Number.isFinite(sway) ? sway : 0, f.chained ? Math.max(0.05, f.neck ?? 1) : 0)
 }
 
+/**
+ * The soft reef forms bent on their springs right now (issue 710), for the shader: (lean x, lean z,
+ * neck in metres, key), the key a patch's number times 4096 plus the instance's slot, -1 when free.
+ * A handful are bent at once (a body only near a vehicle); a form past the sixteenth bent at the
+ * same moment is drawn upright while its colliders bend. Uniforms, not the instance matrix: a
+ * further read of that pushed the reef's shared stone shader past WebGPU's 16 vertex inputs.
+ */
+const CHAIN_SLOTS = 16
+const chainSlots = Array.from({ length: CHAIN_SLOTS }, () => new THREE.Vector4(0, 0, 0, -1))
+const chainSlotOf = new Map<number, number>()
+const chainSlotsU = (uniformArray(chainSlots, 'vec4') as N).setGroup(renderGroup)
+/** Publish a form's lean for its key, or free its slot when it stands upright. */
+function setChainLean(key: number, x: number, z: number, neck: number): void {
+  let slot = chainSlotOf.get(key)
+  if (!(x * x + z * z > 1e-10) || !Number.isFinite(x + z + neck)) {
+    if (slot !== undefined) { chainSlots[slot].set(0, 0, 0, -1); chainSlotOf.delete(key) }
+    return
+  }
+  if (slot === undefined) {
+    slot = chainSlots.findIndex(v => v.w < 0)
+    if (slot < 0) return
+    chainSlotOf.set(key, slot)
+  }
+  chainSlots[slot].set(x, z, neck, key)
+}
+function clearChainLeans(): void {
+  for (const v of chainSlots) v.set(0, 0, 0, -1)
+  chainSlotOf.clear()
+}
+
 /** A soft form a vehicle can brush, for the drag. */
 interface SoftForm {
   mesh: THREE.InstancedMesh; slot: number; x: number; y: number; z: number; height: number; reach: number; firm: number
@@ -157,7 +189,7 @@ interface SoftForm {
  * it moves: the root stays planted, the tips go furthest. A push far above or below the form
  * leaves it alone. Stony kinds get zero from their object uniform and skip all of it.
  */
-function reefFlexNode(flex: N): N {
+function reefFlexNode(flex: N, patch: N): N {
   const foot = batchCurvePivot('instance') as N
   return Fn((_: unknown[], builder: N) => {
     const p = positionLocal.toVar()
@@ -166,9 +198,27 @@ function reefFlexNode(flex: N): N {
       // A chained form (issue 710): its spring's tilt is in the instance. Swing each section onto
       // the spring's curve, as the colliders are posed, before the current's sway goes on top.
       // Below the neck it is on the curve; above it, rigid on the neck's tangent (t held at 1).
-      // The stone shader builds its own normal from normalLocal; rewriting it here, in a branch an
-      // upright form skips, drew black and white blocks on untouched corals (issue 710 review).
-      If(flex.w.greaterThan(0.001), () => { curveOntoSpring(p, positionGeometry.y.div(flex.w).clamp(0, 1), flex.w, false) })
+      // The stone shader builds its own normal from normalLocal, so it is left alone here.
+      // A chained form bent on its spring (issue 710): its lean is in the slots, under its key.
+      // Below the neck it is on the curve; above it, rigid on the neck's tangent (t held at 1).
+      If(flex.w.greaterThan(0.001), () => {
+        const key = patch.mul(4096).add(float(instanceIndex)).toVar()
+        const found = vec4(0, 0, 0, -1).toVar()
+        Loop(CHAIN_SLOTS, ({ i }: { i: N }) => {
+          const slot = chainSlotsU.element(i)
+          If(slot.w.equal(key), () => { found.assign(slot) })
+        })
+        If(found.z.greaterThan(0), () => {
+          const angle = found.xy.length().toVar()
+          const dir = found.xy.div(max(angle, 1e-6)).toVar()
+          // The neck's tip direction, at the instance's height scale (neck metres over unit neck).
+          const column = vec3(dir.x.mul(sin(angle)), cos(angle), dir.y.mul(sin(angle))).mul(found.z.div(flex.w))
+          // The root is `foot`, the node this stage already reads, less the patch's own wrap shift (a
+          // uniform): any further read of the instance matrix set up vertex inputs of its own, and in
+          // this crowded shader that drew black and white blocks on every coral.
+          curveOntoSpring(p, positionGeometry.y.div(flex.w).clamp(0, 1), flex.w, true, { column, root: foot.sub(modelPosition), tilted: false })
+        })
+      })
       If(share.greaterThan(0.001), () => {
         const above = max(p.y.sub(foot.y), 0).toVar()
         // Height above the foot over share of the height is the drawn form's whole height.
@@ -609,7 +659,8 @@ export function createOpaqueStoneMaterial(opts: {
   // Soft growth flexes (issue 465): one object uniform, so rock, stony coral, cobbles and soft
   // coral patches all share one material pipeline (stony/rock/cobble get NO_FLEX = 0 and skip it).
   const flex = (uniform(new THREE.Vector4()) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => reefFlexOf(object))
-  mat.positionNode = reefFlexNode(flex)
+  const patch = (uniform(-1) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.reefFlex as ReefFlex | undefined)?.patch ?? -1)
+  mat.positionNode = reefFlexNode(flex, patch)
   Object.assign(mat, { stationaryPositionHistory: flex.x.add(flex.z).add(flex.w).greaterThan(0) })
   const viewDist = positionView.length().toVar()
   const vReefVert = vec3(
@@ -978,6 +1029,7 @@ export class BenthicReef implements System {
     this.clearWarmMeshes()
     this.springs?.dispose()
     this.springs = undefined
+    clearChainLeans()
     this.soft = []
     this.softCount = 0
     for (const p of this.patches) {
@@ -1113,7 +1165,7 @@ export class BenthicReef implements System {
       if (softKind) {
         const flex: ReefFlex = {
           kind: kindIdx, invTop: 1 / Math.max(0.5, this.shapeFor(kindIdx).top), v: new THREE.Vector4(),
-          chained: !!this.springs, neck: this.springs ? this.chainFor(kindIdx).neck : undefined,
+          chained: !!this.springs, neck: this.springs ? this.chainFor(kindIdx).neck : undefined, patch: this.patches.length,
         }
         mesh.userData.reefFlex = flex
       }
@@ -1138,10 +1190,13 @@ export class BenthicReef implements System {
             // Issue 710: the form on jointed springs, cut from its own drawn shape. It has a body
             // only while a vehicle is within its reach and a hull's length or so.
             const chain = plantChain(this.chainFor(kindIdx), girth, s, yaw)
+            const key = this.patches.length * 4096 + slot
             solid = !chain.soft
             this.springs.register({
               x, y, z, yaw, radius: reach + chain.height * 0.25, chain, wake: reach + 16,
-              visible: () => slot < mesh.count, draw: instanceTilt(mesh, slot, m), shapes: () => [],
+              visible: () => slot < mesh.count, shapes: () => [],
+              // The instance stays as placed; the shader bends it from its lean (setChainLean).
+              draw: (_tilt, lean) => setChainLean(key, lean?.x ?? 0, lean?.z ?? 0, chain.neck),
             })
           }
           softList.push({ mesh, slot, x, y, z, height: this.shapeFor(kindIdx).top * s, reach, firm: reefFirmness(kindIdx), solid })

@@ -141,6 +141,7 @@ try {
       await ticks(360)
       for (let k = 0; k < 3; k++) { await shoot('still', 'still'); await ticks(30) }
       console.log(`${kind} still ${size}: ${frames.map(f => f.path).join(' ')}; errors ${errors.length}`)
+      for (const e of errors.slice(0, 5)) console.log('  ' + e.slice(0, 400))
       await page.close()
       continue
     }
