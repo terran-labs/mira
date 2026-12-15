@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
+import { Matrix4, Vector2, Vector3 } from 'three/webgpu'
 import { CloudCheckerboard } from '../../src/fx/post/cloudCheckerboard'
-import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudHistoryWeight, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
+import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudHistoryWeight, cloudLatticeCells, cloudPreviousDisplacement, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
 import { visitHighLayers } from '../../src/fx/post/cloudHighLayers'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from '../../src/fx/post/cloudOrbit'
 
@@ -32,6 +33,21 @@ function scalar(n: any): number {
     default: throw Error('Unexpected shader expression ' + (n.method ?? n.op))
   }
 }
+
+it('finds the same cloud noise coordinate through a turn without applying camera translation twice', () => {
+  const old = new Vector2(0.0012, -0.0003)
+  const clouds = { scale: 0.00017, worldSize: 2048, offset: new Vector2(0.0011, -0.00025) }
+  const camera = new Matrix4().makeRotationY(1.4).multiply(new Matrix4().makeRotationX(0.5)).setPosition(100, 5, -440)
+  const view = new Vector3()
+  cloudPreviousDisplacement(view, clouds, old, camera.elements)
+  const world = view.clone().applyMatrix4(camera).sub(new Vector3().setFromMatrixPosition(camera))
+  const frequency = cloudLatticeCells(clouds) / clouds.worldSize
+  expect(world.y).toBeCloseTo(0)
+  expect(world.x * frequency + old.x * 1000).toBeCloseTo(clouds.offset.x * 1000)
+  expect(world.z * frequency + old.y * 1000).toBeCloseTo(clouds.offset.y * 1000)
+  cloudPreviousDisplacement(view, clouds, clouds.offset, camera.elements)
+  expect(view.length()).toBe(0)
+})
 
 it('refreshes every cloud ray over four active draws including an odd last row and column', () => {
   const grid = new CloudCheckerboard()

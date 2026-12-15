@@ -286,6 +286,28 @@ No new pass or separate reconstruction target is needed. Frame cost is unmeasure
 | Phone full | 0 | 0 | 0 | 0 | 0.06 | 0.12 |
 | Phone reduced with history | 0 | 0 | 0 | 0 | 0.06 | 0.06 |
 
+`post.cloudMotion` (#709) defaults off and only runs with cloud history. One R16F
+attachment stores the opacity weighted distance to the low deck for each ray marched
+this frame. The resolve computes the previous position from this distance, camera
+motion and wind drift. It estimates distance for skipped pixels from nearby rays
+that pass the depth check. Rays without a deck sample use the slab approximation.
+There is no velocity texture or second distance buffer. The wind model approximates
+translation in the local tangent plane and omits changes in cloud shape.
+
+Estimated extra MiB per active graph at the drawing buffer sizes above, before padding.
+The spatial fallback adds zero. Frame cost is unmeasured.
+
+| Fresh distance when enabled | Minimal | Low | Medium | High | Cinematic | Ultra |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Desktop full, four phases | 0 | 0 | 0 | 0.29 | 0.59 | 0.59 |
+| Desktop reduced, four phases | 0 | 0 | 0 | 0.15 | 0.15 | 0.15 |
+| Phone full, four phases | 0 | 0 | 0 | 0 | 0.02 | 0.03 |
+| Phone reduced, four phases | 0 | 0 | 0 | 0 | 0.02 | 0.02 |
+| Desktop full, every ray | 0 | 0 | 0 | 1.16 | 2.37 | 2.37 |
+| Desktop reduced, every ray | 0 | 0 | 0 | 0.59 | 0.59 | 0.59 |
+| Phone full, every ray | 0 | 0 | 0 | 0 | 0.06 | 0.12 |
+| Phone reduced, every ray | 0 | 0 | 0 | 0 | 0.06 | 0.06 |
+
 A shed of the post effects keeps the level's anti-aliasing and render scale (issue #445, 8 December 2026; `antialiasFor` in `src/fx/post/gate.ts`). They used to go with the effects: a level drawing its scene at 0.75 of the canvas through the upscaler went, on the shed meant to relieve it, to the whole canvas with no anti-aliasing, 78% more pixels shaded. A shed never shades more scene pixels than the graph it sheds from. The shed graph is the one the covered shed preset describes, so it is prepared under cover.
 
 Automatic level drops use the warmed paths on WebGPU and WebGL 2 (#408, 12 December 2026). The parked Jet Ride look is prepared in advance, and manual vehicle shading edits use the covered pipeline transition (#151, 12 December 2026).

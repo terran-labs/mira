@@ -247,6 +247,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.cloudReducedHistory': [false, false, false, D, D, D],
   'post.cloudSampleCount': [false, false, false, D, D, D],
   'post.cloudCheckerboard': [false, false, false, D, D, D],
+  'post.cloudMotion': [false, false, false, D, D, D],
   // Far cloud's new sample through the balanced 3x3 mean (issue 709). Desktop keeps the raw sample: at
   // 0.35 and 0.5 scale its history leaves no visible march pattern and far edges stay crisp (#556).
   'post.cloudFarSmooth': [D, D, D, D, D, D],
@@ -345,6 +346,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.cloudReducedHistory': [false, false, false, false, false, false],
   'post.cloudSampleCount': [false, false, false, false, false, false],
   'post.cloudCheckerboard': [false, false, false, false, false, false],
+  'post.cloudMotion': [false, false, false, false, false, false],
   // Issue 709: the phone marches cloud coarsely (Cinematic a quarter resolution and twelve steps, Ultra
   // 0.35 and sixteen), where the raw 2x2 phases crawled across every cloud. With the mean, thin-cloud
   // flashes fell from 0.33% to 0.002% at Cinematic and 0.12% to 0.015% at Ultra (emulated phone, 15 December).

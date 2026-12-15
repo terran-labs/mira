@@ -7,7 +7,9 @@
  * A take is { size: desktop|phone, backend: webgpu|webgl, level, pose: owner|ridge, tag, params }.
  * Without --takes: --set=matrix (default) is the reproduction across levels, sizes and renderers,
  * --set=isolate changes one setting at a time at the owner's pose. Every take is drawn on the same scripted
- * camera path twice: once as set, once with weather.cloudCoverage 0 (the reference, no cloud).
+ * camera path twice: once as set, once with weather.cloudDensity 0 (the reference, no cloud).
+ * For the canyon, drift is a signed x lookup offset per second, anchored at the owner's
+ * pose on the first kept frame. The same path runs through preroll on both graphs.
  * Paths: `still` (camera fixed; only wind and the march's own noise move anything), `move`
  * (sideways at 9.4 m/s and turning at 5 degrees a second, one step per drawn frame, whatever the
  * headless frame rate), and pose `drive`: the Omega in a Zorb driven across the sea under the chase
@@ -52,13 +54,15 @@ const CANYON = [
   { tag: 'shed-history', budget: 0, params: { 'post.cloudReducedHistory': true } },
   { tag: 'shed-counted', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudSampleCount': true } },
   { tag: 'shed-packed', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudCheckerboard': true } },
+  { tag: 'shed-motion', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudCheckerboard': true, 'post.cloudMotion': true } },
   { tag: 'full', budget: 1 },
   { tag: 'full-counted', budget: 1, params: { 'post.cloudSampleCount': true } },
   { tag: 'full-packed', budget: 1, params: { 'post.cloudCheckerboard': true } },
+  { tag: 'full-motion', budget: 1, params: { 'post.cloudCheckerboard': true, 'post.cloudMotion': true } },
   { tag: 'long-history', budget: 1, params: { 'post.cloudTemporalBlend': 0.95 } },
 ].map(take => ({
   size: flag('size') ?? 'desktop', backend: flag('backend') ?? 'webgpu', level: Number(flag('level') ?? 4), pose: 'canyon',
-  kinds: [flag('path') ?? 'still'], turnRate: 90, ...take,
+  kinds: [flag('path') ?? 'still'], turnRate: 90, drift: Number(flag('drift') ?? 0), ...take,
 }))
 // The owner's scene on #709 (beta v26.12.1409): the weather and sky he had, Archipelago seed 8526.
 const OWNER_PARAMS = {
@@ -146,6 +150,7 @@ const install = () => {
       p.mats.push({ rot: cam.matrixWorld.elements.slice(), tanV: Math.tan(k.fov * Math.PI / 360), aspect: cam.aspect })
     } else if (p) {
       const i = p.index
+      if (p.drift) window.__cloudOffset.set(i * p.drift / 60, 0)
       const heading = p.heading + p.turn * i
       const eye = new V(p.eye.x + p.right.x * p.slide * i, p.eye.y, p.eye.z + p.right.z * p.slide * i)
       const fwd = new V(Math.cos(p.elev) * Math.cos(heading), Math.sin(p.elev), Math.cos(p.elev) * Math.sin(heading))
@@ -246,7 +251,7 @@ const install = () => {
     const path = kind === 'drive'
       ? { index: 0, track: window.__track, tilt: start.tilt, look: start.look, mats: [] }
       : { index: start.speed ? -preroll : 0, eye: start.eye, heading: start.heading, elev: start.elev, right,
-          fov: start.fov ?? 60, slide: kind === 'still' || kind === 'spin' ? 0 : (start.speed ?? 9.4) / 60,
+          fov: start.fov ?? 60, drift: start.drift, slide: kind === 'still' || kind === 'spin' ? 0 : (start.speed ?? 9.4) / 60,
           turn: (kind === 'move' ? 5 : kind === 'turn' || kind === 'spin' ? start.turnRate ?? 45 : 0) * Math.PI / 10800, mats: [] }
     window.__path = path
     const kept = [], mats = [], dts = []
@@ -282,6 +287,7 @@ const install = () => {
       kept.push(img)
       mats.push(mat); dts.push(dt)
       if (kept.length >= frames) {
+        if (scene && path.drift) scene.finalOffset = window.__cloudOffset.toArray()
         grab = null
         window.__path = null
         window.__kept = { kept, mats, dts, w, h, resets: pc.historyResets - resets0 }
@@ -478,7 +484,7 @@ try {
         if (canyon) {
           const sky = window.mira.game.scene.children.find(o => o.cloudOffset)
           if (!sky) throw Error('Missing canyon sky')
-          sky.cloudOffset.value.set(0, 0)
+          window.__cloudOffset = sky.cloudOffset.value.set(0, 0)
         }
         window.hideUi()
       }, { settings, budget: take.budget, canyon })
@@ -511,7 +517,7 @@ try {
         }
         const stats = await page.evaluate(() => window.trackStats())
         start = { tilt: Math.asin(0.304) - stats.elev, look: take.look ?? 0, stats }
-      } else start = { ...(await page.evaluate(pose => window.poseStart(pose), take.pose)), turnRate: take.turnRate }
+      } else start = { ...(await page.evaluate(pose => window.poseStart(pose), take.pose)), turnRate: take.turnRate, drift: canyon ? take.drift : 0 }
       await page.evaluate(varied => { window.__varied = varied }, [...new Set(takes.flatMap(t => Object.keys(t.params ?? {})))])
       const info = await page.evaluate(() => {
         const { params } = window.mira
@@ -523,12 +529,14 @@ try {
         const drawn = await page.evaluate(() => {
           const { game } = window.mira, g = game.postChain.built
           const counts = g.cloudHistory?.targets.map(t => t.textures[1] ? [t.width, t.height] : null) ?? []
-          return { tier: game.drawnPostTier, active: g.clouds, history: !!g.cloudHistory, counts, key: g.key, buffer: [game.canvas.width, game.canvas.height] }
+          const distance = !!g.cloudPasses[0]?.renderTarget.textures[1]
+          return { tier: game.drawnPostTier, active: g.clouds, history: !!g.cloudHistory, counts, distance, key: g.key, buffer: [game.canvas.width, game.canvas.height] }
         })
         console.log(name, drawn)
         const expectHistory = info.temporal && (!!take.budget || !!take.params?.['post.cloudReducedHistory'])
         const expectCounts = expectHistory && !!(take.params?.['post.cloudSampleCount'] || take.params?.['post.cloudCheckerboard'])
         if (drawn.counts.some(size => !!size !== expectCounts)) throw Error('Unexpected count attachments')
+        if (drawn.distance !== (expectHistory && !!take.params?.['post.cloudMotion'])) throw Error('Unexpected distance attachment')
         if (!drawn.active || drawn.history !== expectHistory || (drawn.tier === 'base') !== !take.budget ||
             actual !== backend || size === 'desktop' && drawn.buffer.join() !== '2936,1694') throw Error('Unexpected canyon graph or buffer')
         info.drawn = drawn
@@ -542,6 +550,7 @@ try {
         await page.evaluate(v => window.mira.params.set('weather.cloudDensity', v), density)
         await ticks(page, 20)
         const run = await page.evaluate(a => window.runPath(a), { start, kind, frames: FRAMES, preroll: 120 })
+        if (start.drift && run.scene.finalOffset[0] !== (FRAMES - 1) * start.drift / 60) throw Error('Unexpected cloud drift')
         if (canyon && info.drawn.history && take.params?.['post.cloudCheckerboard']) {
           const { logical, packed, phases } = run.scene.march
           if (info.drawn.counts.some(size => size.join() !== logical.join()) ||

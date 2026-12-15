@@ -17,7 +17,27 @@ import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postClo
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
-type HistoryOptions = { reduced?: boolean; countSamples?: boolean; checker?: CloudCheckerboard }
+type HistoryOptions = { reduced?: boolean; countSamples?: boolean; checker?: CloudCheckerboard; distances?: N }
+
+export function cloudLatticeCells(clouds: Pick<CloudInputs, 'scale' | 'worldSize'>): number {
+  return Math.max(1, Math.round(clouds.worldSize * clouds.scale * (1 / 0.024)))
+}
+
+/** Translate the current cloud point back to the previous lookup in view space.
+ * The march adds offset * 1000 to the field coordinate. Matching that coordinate
+ * in the old field therefore adds the new offset minus the old one. Both the
+ * atlas and lattice use the same number of cells across a world. */
+export function cloudPreviousDisplacement(
+  out: Vector3, clouds: Pick<CloudInputs, 'scale' | 'worldSize' | 'offset'>,
+  previous: Vector2, cameraWorld: ArrayLike<number>,
+): void {
+  const meters = 1000 * Math.max(1, clouds.worldSize) / cloudLatticeCells(clouds)
+  const x = (clouds.offset.x - previous.x) * meters
+  const z = (clouds.offset.y - previous.y) * meters
+  // Transpose the camera rotation. Its translation is already in prevClipFromView.
+  out.set(cameraWorld[0] * x + cameraWorld[2] * z, cameraWorld[4] * x + cameraWorld[6] * z,
+    cameraWorld[8] * x + cameraWorld[10] * z)
+}
 
 // One observation cannot carry more weight than the next one. Once enough
 // samples have accumulated, the player's existing blend limit takes over.
@@ -181,6 +201,8 @@ export class CloudTemporal extends Node {
   private readonly history: N
   private readonly historyDepth: N
   private readonly historyCount: N
+  private readonly wind: N
+  private readonly previousOffset = new Vector2()
   private state = {}
   enabled = true
   private read = 0
@@ -205,6 +227,7 @@ export class CloudTemporal extends Node {
       }
     }
     this.history = texture(this.targets[0].texture)
+    this.wind = options.distances ? uniform(new Vector3()) : null
     this.historyCount = options.countSamples ? texture(this.targets[0].textures[1]) : null
     this.historyDepth = texture(this.targets[0].depthTexture!)
     this.outputTexture = passTexture(this as never, this.targets[1].texture)
@@ -233,6 +256,10 @@ export class CloudTemporal extends Node {
     this.altitude.value = base + thick * 0.5
     ;(this.slab.value as Vector3).set(base, base + thick, curveFactor())
     this.valid.value = Number(this.initialized)
+    if (this.wind) {
+      if (this.initialized) cloudPreviousDisplacement(this.wind.value, this.clouds, this.previousOffset, this.camera.camWorld.value.elements)
+      else this.wind.value.set(0, 0, 0)
+    }
     this.weight.value = postCloudTemporalBlend.value
     this.gamma.value = postCloudClamp.value
     this.skyHistory.value = postCloudSkyHistory.value
@@ -248,6 +275,7 @@ export class CloudTemporal extends Node {
       renderer.setRenderTarget(next)
       this.quad.render(renderer)
       this.outputTexture.value = next.texture
+      if (this.wind) this.previousOffset.set(this.clouds.offset.x, this.clouds.offset.y)
       this.read = 1 - this.read
       this.initialized = true
     } finally { RendererUtils.restoreRendererState(renderer, this.state as never) }
@@ -262,7 +290,7 @@ export class CloudTemporal extends Node {
       const dp = this.depthProj
       return clamp(dp.x.mul(cz).add(dp.z).negate().div(dp.y.mul(cz).add(dp.w)), 0, depthRange)
     }
-    const checker = this.options.checker
+    const { checker, distances } = this.options
     const smoothing = this.options.reduced ? uniform(0).onRenderUpdate(() => postCloudUpsample.value) : null
     const sampleDepthFn = (at: N) => {
       const tap = smoothing ? cloudDepthUV(at, checker?.size ?? vec2(this.current.size()), this.depth, smoothing) : at
@@ -311,6 +339,7 @@ export class CloudTemporal extends Node {
         const sum: N = checker ? vec4(0).toVar() : now.mul(4).toVar()
         const squares: N = checker ? vec4(0).toVar() : now.mul(now).mul(4).toVar()
         const count = float(checker ? 0 : 4).toVar()
+        const distanceSum = checker && distances ? vec2(0).toVar() : null
         Loop(checker ? 9 : 8, ({ i }) => {
           let tapUv: N, depthUv: N, w: N
           if (checker) {
@@ -345,6 +374,12 @@ export class CloudTemporal extends Node {
             sum.addAssign(tap.mul(w))
             squares.addAssign(tap.mul(tap).mul(w))
             count.addAssign(w)
+            if (distanceSum) {
+              // Skipped rays borrow distance only from depth compatible deck taps.
+              const d = distances.sample(tapUv).level(0).r.toVar()
+              const share = select(d.greaterThan(0), tap.a.mul(w), float(0))
+              distanceSum.addAssign(vec2(d, 1).mul(share))
+            }
           })
         })
         const invCount = float(1).div(checker ? max(count, 0.25) : count).toVar()
@@ -382,7 +417,17 @@ export class CloudTemporal extends Node {
           // A fresh observation starts a new history. Interpolation counts for zero.
           if (samples) samples.assign(checker ? select(fresh, float(1), float(0)) : float(1))
           If(this.valid.greaterThan(0).and(this.weight.greaterThan(0)), () => {
-          const clip = this.camera.prevClipFromView.mul(vec4(viewRay.mul(distance), 1)).toVar()
+          let previousPoint = viewRay.mul(distance)
+          if (distances) {
+            let meters = distances.sample(center).level(0).r
+            if (distanceSum) meters = select(fresh, meters, distanceSum.x.div(distanceSum.y.max(1e-5)))
+            const measured = meters.greaterThan(0).toVar()
+            const moved = viewRay.mul(min(rayLimit, meters)).add(this.wind)
+            previousPoint = select(measured, moved, previousPoint)
+            // Wind only moves the deck. Compare terrain depth at the original point.
+            If(measured, () => { reusedScenePos.assign(0) })
+          }
+          const clip = this.camera.prevClipFromView.mul(vec4(previousPoint, 1)).toVar()
           const prevUv = getScreenPositionFromClip(clip).toVar()
           const validUv = prevUv.x.greaterThanEqual(0).and(prevUv.y.greaterThanEqual(0))
             .and(prevUv.x.lessThanEqual(1)).and(prevUv.y.lessThanEqual(1))

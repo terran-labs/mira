@@ -95,7 +95,7 @@ describe('#508 froxel headlight stability and underwater beam clipping', () => {
 
 describe('#509 cloud silhouettes and dense-atmosphere capping', () => {
   for (const [lang, Builder] of [['wgsl', THREE.WGSLNodeBuilder], ['glsl', THREE.GLSLNodeBuilder]] as const) {
-    it.each(['dense', 'counted', 'packed'])(`compiles CloudTemporal and sampleCompositeCloud in ${lang} with %s history`, mode => {
+    it.each(['dense', 'counted', 'packed', 'motion'])(`compiles CloudTemporal and sampleCompositeCloud in ${lang} with %s history`, mode => {
       const dummyTex = new THREE.DataTexture(new Uint8Array(16), 2, 2)
       const depthTex = new THREE.DepthTexture(2, 2)
       const currentNode = texture(dummyTex)
@@ -108,7 +108,11 @@ describe('#509 cloud silhouettes and dense-atmosphere capping', () => {
       }
       const temporal = new CloudTemporal(currentNode, depthNode, camNodes, 0.5, {
         coverage: 0.5, density: 0.8, speed: 1, atmosphere: 1, elevation: 0.5, offset: new THREE.Vector2(), scale: 1, worldSize: 2048,
-      }, { countSamples: mode !== 'dense', reduced: mode !== 'dense', checker: mode === 'packed' ? new CloudCheckerboard() : undefined })
+      }, {
+        countSamples: mode !== 'dense', reduced: mode !== 'dense',
+        checker: mode === 'packed' || mode === 'motion' ? new CloudCheckerboard() : undefined,
+        distances: mode === 'motion' ? texture(dummyTex) : undefined,
+      })
       try {
         const compMat = new THREE.NodeMaterial()
         compMat.fragmentNode = sampleCompositeCloud(currentNode, depthNode, camNodes.projInv, float(1))

@@ -525,6 +525,7 @@ describe('covered post graphs', () => {
       [P.postCloudTemporal, true], [P.postCloudReducedHistory, false],
       [P.postCloudSampleCount, false],
       [P.postCloudCheckerboard, false],
+      [P.postCloudMotion, false],
     ]
     const saved = settings.map(([p]) => p.value)
     const preset = (reduced: boolean): PostGraphPreset => ({
@@ -550,6 +551,10 @@ describe('covered post graphs', () => {
         const packed = describe()
         expect(packed.key !== countedKey).toBe(reduced)
         expect(packed.cloudSampleCount).toBe(reduced)
+        const packedKey = packed.key
+        P.postCloudMotion.value = true
+        expect(describe().key !== packedKey).toBe(reduced)
+        P.postCloudMotion.value = false
         P.postCloudCheckerboard.value = false
         expect(chain['describeGraph'](renderer, scene, 'full').cloudTemporal).toBe(true)
       }

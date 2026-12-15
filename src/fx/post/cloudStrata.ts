@@ -27,14 +27,14 @@
  *
  * No textures are downloaded. Everything adjustable is on the registry (params.ts).
  */
-import { Vector2, Vector3, Vector4 } from 'three/webgpu'
+import { NearestFilter, RedFormat, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
-  int, inverseSqrt, length, max, min, mix, pow, renderGroup, rtt,
+  int, inverseSqrt, length, max, min, mix, outputStruct, pow, property, renderGroup, rtt,
   screenCoordinate, screenSize, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { shellDetail, thinShellIntersection } from './cloudHighLayers'
-import { cloudDepthUV, cloudMarchJitter } from './cloudTemporal'
+import { cloudDepthUV, cloudLatticeCells, cloudMarchJitter } from './cloudTemporal'
 import type { CloudCheckerboard } from './cloudCheckerboard'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudOpacityNode, cloudVisibilityNode, thinLayerAboveNode, thinLayerNearNode } from './cloudOrbit'
 import { curveFactor } from '../../world/curve'
@@ -355,7 +355,7 @@ export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; checker?: CloudCheckerboard },
+  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; checker?: CloudCheckerboard; motion?: boolean },
   inlineDeck?: N,
   sharedView?: CloudSharedView,
 ): N {
@@ -406,7 +406,7 @@ export function cloudVolumeStrata(
     s.invThickness = 1 / Math.max(1e-6, s.thickness)
     strataAltitudes(s.base + s.thickness, postCloudMidHeight.value, postCloudCirrusHeight.value, s.altitude)
     s.invTileSize = 1 / Math.max(1, clouds.worldSize)
-    s.cells = Math.max(1, Math.round(clouds.worldSize * clouds.scale * (1 / 0.024)))
+    s.cells = cloudLatticeCells(clouds)
     if (s.cells !== s.lastCells) {
       s.lastCells = s.cells
       s.invCells = 1 / s.cells
@@ -1139,8 +1139,10 @@ export function cloudVolumeStrata(
   // behind it. Each stands for the stretch up to half way to its neighbours (issue 433).
   const taps: readonly (readonly [number, number])[] = options.lightTaps >= 3 ? [[0.25, 0.575], [0.9, 0.975], [2.2, 1.45]] : [[0.6, 1.2], [2.1, 1.8]]
 
+  const deckDistance = options.motion && !inlineDeck ? property('float') : null
   const buildVolume = () => {
     const out = vec4(0, 0, 0, 0).toVar()
+    if (deckDistance) deckDistance.assign(0)
     If(planetCover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
       if (inlineDeck) {
         If(inlineDeck.a.greaterThan(0), () => { out.assign(inlineDeck) })
@@ -1546,9 +1548,17 @@ export function cloudVolumeStrata(
                 })
               }
               radiance.addAssign(shaded.mul(alpha).mul(transmission))
+              if (deckDistance) deckDistance.addAssign(distance.mul(alpha).mul(transmission))
               transmission.mulAssign(float(1).sub(alpha))
             })
           })
+          if (deckDistance) {
+            // Normalize with the same transmittance used by the march, before
+            // opacity remapping. Leave shell-only pixels at zero for fallback.
+            const opacity = frontTransmission.sub(transmission).toVar()
+            const meters = deckDistance.div(opacity.max(1e-5)).min(65504)
+            deckDistance.assign(select(opacity.greaterThan(1e-5), meters, float(0)))
+          }
           // Close the early-out floor (< 0.02) smoothly to 0 so thick cumulus cores reach true
           // opacity 1.0 instead of permanently leaking ~2% of background sun/sky radiance (#699).
           const deckTauRaw = transmission.div(frontTransmission.max(1e-6)).clamp(0, 1).toVar()
@@ -1619,7 +1629,16 @@ export function cloudVolumeStrata(
   }
   if (inlineDeck) return sharedView ? buildVolume() : Fn(buildVolume)()
   const initial = options.checker ? 1 : null
-  const target = rtt(Fn(buildVolume)(), initial, initial, { depthBuffer: false })
+  const volume = Fn(buildVolume)()
+  const result = deckDistance ? outputStruct(volume, deckDistance) : volume
+  const target = rtt(result, initial, initial, { depthBuffer: false, count: deckDistance ? 2 : 1 })
+  if (deckDistance) {
+    const distance = target.renderTarget!.textures[1]
+    distance.name = 'Cloud deck distance'
+    distance.format = RedFormat
+    distance.minFilter = distance.magFilter = NearestFilter
+    distance.generateMipmaps = false
+  }
   if (options.checker) options.checker.attach(target, options.scale)
   else target.setResolutionScale(options.scale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
