@@ -44,6 +44,32 @@ const PILLAR_CLEAR = 7
 const endSOf = (b: CavernBranch) => b.startS + b.dirS * b.length
 const endTOf = (b: CavernBranch) => b.startT + b.dirT * b.length
 
+/** Steepest average climb from any point of a burrow's approach lane up to its floor. */
+const APPROACH_GRADE = 0.44
+/** How far out from the mouth the approach lane is checked (m), and how often (m). */
+const APPROACH_REACH = 24
+const APPROACH_STEP = 2
+
+/**
+ * True when every vehicle can drive up to a mouth at (x, z), facing into the hill along
+ * (dirX, dirZ), with its floor at `floor`: no point of the approach lane (the centre line and 2 m
+ * either side, every 2 m out to 24 m) lies lower than the floor minus APPROACH_GRADE times its
+ * distance. That catches ground that falls away and a trough that dips and climbs back alike: a
+ * Volcanic 1 burrow's approach dipped 2.9 m below its floor 4 m out and stopped every truck, which
+ * the 8 and 16 m checks below could not see (#705). The carve only lowers ground, so neither can
+ * be repaired there; the finder goes on to its next candidate.
+ */
+function approachDrivable(s: HeightSampler, x: number, z: number, dirX: number, dirZ: number, floor: number): boolean {
+  for (let a = APPROACH_STEP; a <= APPROACH_REACH; a += APPROACH_STEP) {
+    const lowest = floor - APPROACH_GRADE * a
+    for (let k = -1; k <= 1; k++) {
+      const lat = k * 2
+      if (s.heightAt(x - dirX * a - dirZ * lat, z - dirZ * a + dirX * lat) < lowest) return false
+    }
+  }
+  return true
+}
+
 const EMPTY_F32 = new Float32Array(0)
 const RING8_COS = new Float64Array(9)
 const RING8_SIN = new Float64Array(9)
@@ -525,6 +551,7 @@ function findSingleHillsideBurrow(
       const slope = Math.sqrt(slopeSq)
       const dirX = gx / slope, dirZ = gz / slope
 
+      if (!approachDrivable(s, x, z, dirX, dirZ, g - 0.3)) continue
       cand.x = x; cand.z = z; cand.y = g - 0.3; cand.dirX = dirX; cand.dirZ = dirZ
 
       // Drivable gentle entrance approach apron (<= 24 deg grade, dry, no mound in front).
@@ -685,6 +712,7 @@ function findThroughHillBurrow(
       const sideR = s.heightAt(x + dirZ * 8, z - dirX * 8)
       if (Math.abs(sideL - gA) > 7.5 || Math.abs(sideR - gA) > 7.5) continue
 
+      if (!approachDrivable(s, x, z, dirX, dirZ, gA - 0.3)) continue
       cand.x = x; cand.z = z; cand.y = gA - 0.3; cand.dirX = dirX; cand.dirZ = dirZ
 
       for (let L = spec.minLen; L <= spec.maxLen; L += 10) {
@@ -706,6 +734,8 @@ function findThroughHillBurrow(
         if (Math.abs(gB - 0.3 - out16) / 16 > MAX_BURROW_ENTRY_GRADE) continue
 
         cand.length = L
+        // The exit mouth faces back along -dir: its approach lies beyond it.
+        if (!approachDrivable(s, exX, exZ, -dirX, -dirZ, gB - 0.3)) continue
         cand.exitY = gB - 0.3
         cand.chamberS = L * 0.5
 
