@@ -13,9 +13,13 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { params, type ParamValue } from '../../shared/params'
-import { levelsForProfile, presetFor, qualityProfile, type QualityLevel, type QualityProfile } from '../../src/core/quality'
+import { float, uniform } from 'three/tsl'
+import { GLASS_FLAT, GLASS_LIQUID, glassStyle, params, type ParamValue } from '../../shared/params'
+import { autoQuality, levelsForProfile, presetFor, qualityProfile, type QualityLevel, type QualityProfile } from '../../src/core/quality'
 import { PostChain, type PostGraphPreset } from '../../src/fx/post/PostChain'
+import { antialiasFor, drawsEffects } from '../../src/fx/post/gate'
+import type { GlassPost } from '../../src/fx/post/GlassPost'
+import type { FogLayers } from '../../src/world/weather/fog'
 import { FastBloomNode } from '../../src/fx/post/FastBloomNode'
 import { PreparedGTAONode } from '../../src/fx/post/PreparedGTAONode'
 import { BilateralAONode } from '../../src/fx/post/aoFilter'
@@ -121,6 +125,25 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     const tier = levelsForProfile(profile)[level].postTier
     return { level, tier, shed, value: (id) => values[id] }
   }
+  /** Derive the expected live TAAU render scale dynamically from quality.ts + gate.ts (zero hardcoded float pins). */
+  const expectedTaauScale = (level: QualityLevel, profile: QualityProfile): number => {
+    const values = presetFor(level, profile)
+    const val = (id: string) => values[id] ?? params.get(id)?.def.default
+    const tier = levelsForProfile(profile)[level].postTier
+    const aa = antialiasFor({
+      effects: drawsEffects(tier),
+      shedOfEffects: false,
+      debug: 0,
+      aaMode: Number(val('post.aaMode') ?? 0),
+      temporal: Boolean(val('post.temporal')),
+      taauPreset: Boolean(val('post.taauPreset')),
+      taauScale: Number(val('post.taauScale') ?? 1),
+    })
+    if (aa.temporalOn) return aa.taauScale
+    return Boolean(val('post.taauPreset'))
+      ? Math.max(0.5, Math.min(1, Math.round(Number(val('post.taauScale') ?? 1) * 20) / 20))
+      : 1
+  }
 
   afterEach(() => {
     for (const [id, value] of savedParams) params.set(id, value)
@@ -165,8 +188,8 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       const cinBuilt = priv.built!
       const cinKey = cinBuilt.key
       expect(chain.builds).toBe(1)
-      expect(cinBuilt.scenePass.getResolutionScale()).toBeCloseTo(1, 4)
-      expect(cinBuilt.temporalNode?.getRenderScale()).toBeCloseTo(1, 4)
+      expect(cinBuilt.scenePass.getResolutionScale()).toBeCloseTo(expectedTaauScale(4, 'desktop'), 4)
+      expect(cinBuilt.temporalNode?.getRenderScale()).toBeCloseTo(expectedTaauScale(4, 'desktop'), 4)
       expect(cinBuilt.aoNode).toBeTruthy()
       expect(cinBuilt.aoFilterNode).toBeTruthy()
       expect(cinBuilt.froxelFog).toBeTruthy()
@@ -186,7 +209,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(rawRenderSpy).toHaveBeenCalledTimes(2)
       rawRenderSpy.mockClear()
 
-      // Level 4 -> 3 (Desktop High): 0 rebuilds, AO + Froxels sleep, TAAU drops 1.0 -> 0.75, clouds stay active.
+      // Level 4 -> 3 (Desktop High): 0 rebuilds, AO + Froxels sleep, TAAU updates live, clouds stay active.
       level = 3
       applyPreset(3, 'desktop')
       expect(chain.needsLiveBuild()).toBe(false)
@@ -194,8 +217,8 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(chain.builds).toBe(1)
       expect(priv.built).toBe(cinBuilt)
       expect(chain.activeGraphKey).toBe(cinKey)
-      expect(cinBuilt.scenePass.getResolutionScale()).toBeCloseTo(0.75, 4)
-      expect(cinBuilt.temporalNode?.getRenderScale()).toBeCloseTo(0.75, 4)
+      expect(cinBuilt.scenePass.getResolutionScale()).toBeCloseTo(expectedTaauScale(3, 'desktop'), 4)
+      expect(cinBuilt.temporalNode?.getRenderScale()).toBeCloseTo(expectedTaauScale(3, 'desktop'), 4)
       expect(priv.u.aoActive.value).toBe(0)
       expect(priv.u.bloomAnamorphic.value).toBe(0)
       expect(priv.prePassWanted).toBe(false)
@@ -253,7 +276,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(cinBuilt.raysFirstTex?.autoUpdate).toBe(false)
       expect(cinBuilt.raysTex?.autoUpdate).toBe(false)
       expect(cinBuilt.sunSeenTex?.autoUpdate).toBe(false)
-      expect(cinBuilt.scenePass.getResolutionScale()).toBeCloseTo(0.75, 4)
+      expect(cinBuilt.scenePass.getResolutionScale()).toBeCloseTo(expectedTaauScale(1, 'desktop'), 4)
     } finally {
       chain.dispose()
       renderSpy.mockRestore()
@@ -296,7 +319,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       const startBuilt = priv4.built!
       const startKey = startBuilt.key
       expect(chain4.builds).toBe(1)
-      expect(startBuilt.scenePass.getResolutionScale()).toBeCloseTo(0.85, 4)
+      expect(startBuilt.scenePass.getResolutionScale()).toBeCloseTo(expectedTaauScale(4, 'mobile'), 4)
       expect(volumetricCloudsActive).toBe(true)
       expect(startBuilt.froxelFog).toBeTruthy()
       expect(startBuilt.focusTex).toBeTruthy()
@@ -317,9 +340,9 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(startBuilt.focusTex!.autoUpdate).toBe(false)
       expect(priv4.u.bloom.value).toBeGreaterThan(0)
       expect(priv4.u.shafts.value).toBeGreaterThan(0)
-      expect(startBuilt.scenePass.getResolutionScale()).toBeCloseTo(0.85, 4)
+      expect(startBuilt.scenePass.getResolutionScale()).toBeCloseTo(expectedTaauScale(3, 'mobile'), 4)
 
-      // 3 -> 2 (Mobile Medium): shafts, bloom, flare, heat sleep; sunSeen stays on for glare; TAAU drops 0.85 -> 0.75; 0 rebuilds.
+      // 3 -> 2 (Mobile Medium): shafts, bloom, flare, heat sleep; sunSeen stays on for glare; TAAU updates live; 0 rebuilds.
       level = 2
       applyPreset(2, 'mobile')
       expect(chain4.needsLiveBuild()).toBe(false)
@@ -334,10 +357,10 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(startBuilt.raysFirstTex?.autoUpdate).toBe(false)
       expect(startBuilt.raysTex?.autoUpdate).toBe(false)
       expect(startBuilt.sunSeenTex?.autoUpdate).toBe(true)
-      expect(startBuilt.scenePass.getResolutionScale()).toBeCloseTo(0.75, 4)
-      expect(startBuilt.temporalNode?.getRenderScale()).toBeCloseTo(0.75, 4)
+      expect(startBuilt.scenePass.getResolutionScale()).toBeCloseTo(expectedTaauScale(2, 'mobile'), 4)
+      expect(startBuilt.temporalNode?.getRenderScale()).toBeCloseTo(expectedTaauScale(2, 'mobile'), 4)
 
-      // 2 -> 1 (Mobile Low): sunSeen and sharpen also sleep; TAAU drops 0.75 -> 0.70; 0 rebuilds.
+      // 2 -> 1 (Mobile Low): sunSeen and sharpen also sleep; TAAU updates live; 0 rebuilds.
       level = 1
       applyPreset(1, 'mobile')
       expect(chain4.needsLiveBuild()).toBe(false)
@@ -347,8 +370,8 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(priv4.u.glare.value).toBe(0)
       expect(priv4.u.sharpen.value).toBe(0)
       expect(startBuilt.sunSeenTex?.autoUpdate).toBe(false)
-      expect(startBuilt.scenePass.getResolutionScale()).toBeCloseTo(0.7, 4)
-      expect(startBuilt.temporalNode?.getRenderScale()).toBeCloseTo(0.7, 4)
+      expect(startBuilt.scenePass.getResolutionScale()).toBeCloseTo(expectedTaauScale(1, 'mobile'), 4)
+      expect(startBuilt.temporalNode?.getRenderScale()).toBeCloseTo(expectedTaauScale(1, 'mobile'), 4)
     } finally {
       chain4.dispose()
     }
@@ -586,6 +609,340 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
           expect(sunSeenShaders.f16.fragment).toContain('0.55')
           expect(maskShaders.f16.fragment).toContain('else')
         } finally {
+          chain.dispose()
+        }
+      }
+    } finally {
+      geom.dispose()
+      renderSpy.mockRestore()
+    }
+  })
+
+  it('bypasses downward latch on manual Settings drops (gfx.auto off or pinned) while keeping Auto and diagnostic sweep drops latched (#408)', () => {
+    const renderer = makeRenderer(1280, 720)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    const sun = new THREE.DirectionalLight()
+    sun.castShadow = true
+    scene.add(sun)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+
+    let level: QualityLevel = 4
+    let auto = true
+    let pinned = false
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level, auto, pinned }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+    )
+    try {
+      setParam(autoQuality.def.id, true)
+      applyPreset(4, 'desktop')
+      chain.render(renderer, scene, camera)
+      const lvl4Key = chain.activeGraphKey
+      expect(chain.builds).toBe(1)
+
+      // Diagnostic sweep (gfx.auto stays true, governor.auto false, pinned false): still latches (0 rebuilds).
+      auto = false
+      pinned = false
+      level = 3
+      applyPreset(3, 'desktop')
+      expect(chain.needsLiveBuild()).toBe(false)
+      chain.render(renderer, scene, camera)
+      expect(chain.builds).toBe(1)
+      expect(chain.activeGraphKey).toBe(lvl4Key)
+
+      // Manual Settings level pick (pinned = true, even with gfx.auto true): bypasses latch and builds lean level 2.
+      pinned = true
+      level = 2
+      applyPreset(2, 'desktop')
+      expect(chain.needsLiveBuild()).toBe(true)
+      chain.render(renderer, scene, camera)
+      expect(chain.builds).toBe(2)
+      expect(chain.activeGraphKey).not.toBe(lvl4Key)
+      const lvl2Key = chain.activeGraphKey
+
+      // Turning gfx.auto off manually (autoQuality = false, pinned = false): also bypasses latch and builds lean level 1.
+      pinned = false
+      setParam(autoQuality.def.id, false)
+      level = 1
+      applyPreset(1, 'desktop')
+      expect(chain.needsLiveBuild()).toBe(true)
+      chain.render(renderer, scene, camera)
+      expect(chain.builds).toBe(3)
+      expect(chain.activeGraphKey).not.toBe(lvl2Key)
+    } finally {
+      chain.dispose()
+      renderSpy.mockRestore()
+    }
+  })
+
+  it('resets the PostChain downward latch when gfx.profile switches between desktop and mobile (#408)', () => {
+    const renderer = makeRenderer(800, 450)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 800 / 450, 0.1, 2000)
+    const sun = new THREE.DirectionalLight()
+    sun.castShadow = true
+    scene.add(sun)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+
+    let profile: QualityProfile = 'desktop'
+    let level: QualityLevel = 4
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile(profile)[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level, auto: true, pinned: false }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+    )
+    try {
+      setParam(autoQuality.def.id, true)
+      applyPreset(4, 'desktop')
+      chain.render(renderer, scene, camera)
+      const desktopKey = chain.activeGraphKey
+      expect(chain.builds).toBe(1)
+
+      // Switch gfx.profile desktop -> mobile at level 3: latch must reset instead of reusing desktop's graph.
+      profile = 'mobile'
+      level = 3
+      applyPreset(3, 'mobile')
+      expect(chain.needsLiveBuild()).toBe(true)
+      chain.render(renderer, scene, camera)
+      expect(chain.builds).toBe(2)
+      expect(chain.activeGraphKey).not.toBe(desktopKey)
+      expect(chain.activeGraphKey).toBe(chain.coveredVariantKey(presetObj(3, 'mobile')))
+
+      // Subsequent Mobile Auto drop 3 -> 2 latches onto Mobile 3 cleanly.
+      level = 2
+      applyPreset(2, 'mobile')
+      expect(chain.needsLiveBuild()).toBe(false)
+      chain.render(renderer, scene, camera)
+      expect(chain.builds).toBe(2)
+    } finally {
+      chain.dispose()
+      renderSpy.mockRestore()
+    }
+  })
+
+  it('records Low quality glass release only when level < 2 without per-frame spam or misleading WebGL Medium+ reasons (#408)', () => {
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 800 / 450, 0.1, 2000)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+
+    const releaseCalls: Array<string | undefined> = []
+    const mockGlass = {
+      covered: true,
+      build: () => ({
+        flatMode: false,
+        blur: { update: vi.fn(), passes: [] },
+      }),
+      render: vi.fn(),
+      renderPlain: vi.fn(),
+      release: vi.fn((reason?: string) => { releaseCalls.push(reason) }),
+      dispose: vi.fn(),
+    } as unknown as GlassPost
+
+    // 1. WebGL Medium with Flat style (glassShaderSelected === false): must never call release('Low quality') or spam release.
+    const webglRenderer = makeRenderer(800, 450)
+    delete (webglRenderer.backend as { device?: unknown }).device
+    const chainWebgl = new PostChain(
+      {
+        quality: {
+          postTier: levelsForProfile('desktop')[2].postTier,
+          postBudget: 1,
+          getQualityState: () => ({ level: 2, auto: true, pinned: false }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+      mockGlass,
+    )
+    // 2. WebGPU Liquid glass latched from High (3) down to Low (1): releases once with 'Low quality', not every frame;
+    //    switching to Flat at High (3) releases once with 'glass shader inactive', never 'Low quality'.
+    const webgpuRenderer = makeRenderer(800, 450)
+    let level: QualityLevel = 3
+    const chainWebgpu = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level, auto: true, pinned: false }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+      mockGlass,
+    )
+    try {
+      setParam(autoQuality.def.id, true)
+      setParam(glassStyle.def.id, GLASS_FLAT)
+      applyPreset(2, 'desktop')
+      chainWebgl.render(webglRenderer, scene, camera)
+      chainWebgl.render(webglRenderer, scene, camera)
+      expect(releaseCalls).toEqual([])
+
+      // WebGPU Liquid glass active at level 3
+      setParam(glassStyle.def.id, GLASS_LIQUID)
+      applyPreset(3, 'desktop')
+      chainWebgpu.render(webgpuRenderer, scene, camera)
+      expect(releaseCalls).toEqual([])
+
+      // Switch to Flat style while still at level 3: must release once with 'glass shader inactive', never 'Low quality'.
+      setParam(glassStyle.def.id, GLASS_FLAT)
+      chainWebgpu.render(webgpuRenderer, scene, camera)
+      chainWebgpu.render(webgpuRenderer, scene, camera)
+      expect(releaseCalls).toEqual(['glass shader inactive'])
+
+      // Re-enable Liquid at level 3, then Auto-drop to Low (level 1): releases once with 'Low quality', no per-frame spam.
+      releaseCalls.length = 0
+      setParam(glassStyle.def.id, GLASS_LIQUID)
+      chainWebgpu.render(webgpuRenderer, scene, camera)
+      level = 1
+      applyPreset(1, 'desktop')
+      chainWebgpu.render(webgpuRenderer, scene, camera)
+      chainWebgpu.render(webgpuRenderer, scene, camera)
+      expect(releaseCalls).toEqual(['Low quality'])
+    } finally {
+      chainWebgl.dispose()
+      chainWebgpu.dispose()
+      renderSpy.mockRestore()
+    }
+  })
+
+  it('releases the liquid glass surface again at Low after a covered warm-up draws a glass graph (#408)', async () => {
+    // Bug caught: a covered warm-up (entry or quality preparation warming a Medium or higher graph)
+    // draws glass, which marks GlassPost ready, while a player already sits at Low with the release
+    // recorded. The next Low frame skipped the release, so the drive glass surface stayed on with
+    // no glass drawn. The mock keeps GlassPost's own readiness: render sets it, release clears it.
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 800 / 450, 0.1, 2000)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    let ready = false
+    const coveredDraws: boolean[] = []
+    const mockGlass = {
+      covered: false,
+      build: () => ({ flatMode: false, blur: { update: vi.fn(), passes: [] } }),
+      render: vi.fn((_graph: unknown, _plain: unknown, covered?: boolean) => { if (covered) coveredDraws.push(true); ready = true }),
+      renderPlain: vi.fn(),
+      release: vi.fn(() => { ready = false }),
+      dispose: vi.fn(),
+    } as unknown as GlassPost
+    const renderer = makeRenderer(800, 450)
+    let level: QualityLevel = 3
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level, auto: true, pinned: false }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+      mockGlass,
+    )
+    try {
+      setParam(autoQuality.def.id, true)
+      setParam(glassStyle.def.id, GLASS_LIQUID)
+      applyPreset(3, 'desktop')
+      // Entry: glass graphs are built under cover, then play draws them.
+      const warm = { draw: () => chain.render(renderer, scene, camera), yieldFrame: async () => {} }
+      await chain.warmCovered(warm, presetObj(3, 'desktop'))
+      chain.render(renderer, scene, camera)
+      expect(ready).toBe(true)
+      coveredDraws.length = 0
+
+      level = 1
+      applyPreset(1, 'desktop')
+      chain.render(renderer, scene, camera)
+      expect(ready).toBe(false)
+
+      // A covered warm-up of the High graph draws glass while the player stays at Low.
+      await chain.warmCovered(warm, presetObj(3, 'desktop'))
+      expect(coveredDraws.length).toBeGreaterThan(0)
+      expect(ready).toBe(true)
+
+      // Back in play at Low: the surface must be released again, not left on with no glass drawn.
+      chain.render(renderer, scene, camera)
+      expect(ready).toBe(false)
+    } finally {
+      chain.dispose()
+      renderSpy.mockRestore()
+    }
+  })
+
+  it('short-circuits bankOnSky on depth (d0 >= 0.99995) before view-ray normalization on lite/base tiers with 0 shaderScopeErrors (#445)', () => {
+    const geom = new THREE.PlaneGeometry(2, 2)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const fogLayers: FogLayers = {
+      color: uniform(new THREE.Color(0.5, 0.6, 0.7)),
+      factor: float(0),
+      hazeColor: uniform(new THREE.Color(0.5, 0.6, 0.7)),
+      hazeFactor: float(0),
+      bankColor: uniform(new THREE.Color(0.6, 0.65, 0.7)),
+      bankFactor: float(0),
+      openBank: {
+        depth: () => float(0.25),
+        sea: uniform(0),
+        input: {
+          weights: uniform(new THREE.Vector2(0.8, 0.2)),
+          detail: uniform(1),
+        } as unknown as NonNullable<FogLayers['openBank']>['input'],
+      },
+    }
+    try {
+      // Mobile Medium (base) and Mobile High (lite) have inlineCloud === null and openBank active.
+      for (const [profile, level] of [['mobile', 2], ['mobile', 3], ['desktop', 3]] as const) {
+        applyPreset(level, profile)
+        // Force clouds off on desktop 3 as well to exercise bankOnSky on full tier too.
+        if (profile === 'desktop') setParam('post.clouds', 0)
+        const renderer = makeRenderer(551, 1144)
+        const scene = new THREE.Scene()
+        const camera = new THREE.PerspectiveCamera(60, 551 / 1144, 0.1, 2000)
+        const sun = new THREE.DirectionalLight()
+        sun.castShadow = true
+        scene.add(sun)
+        const chain = new PostChain(
+          {
+            quality: {
+              postTier: levelsForProfile(profile)[level].postTier,
+              postBudget: 1,
+              getQualityState: () => ({ level, auto: true, pinned: false }),
+            },
+          },
+          { sunDirection: new THREE.Vector3(0.4, 0.5, 0.7).normalize(), fogLayers },
+        )
+        const mF16 = new THREE.NodeMaterial()
+        const mF32 = new THREE.NodeMaterial()
+        const mGlsl = new THREE.NodeMaterial()
+        try {
+          chain.render(renderer, scene, camera)
+          const outputNode = ((chain as unknown as ChainPriv).built!.pipeline as unknown as { outputNode: THREE.Node }).outputNode
+          mF16.fragmentNode = outputNode
+          mF32.fragmentNode = outputNode
+          mGlsl.fragmentNode = outputNode
+          const f16 = buildWgslF16(new THREE.Mesh(geom, mF16))
+          const f32 = buildStages(new THREE.Mesh(geom, mF32), THREE.WGSLNodeBuilder)
+          const glsl = buildStages(new THREE.Mesh(geom, mGlsl), THREE.GLSLNodeBuilder)
+          expect(shaderScopeErrors(f16.vertex, f16.fragment, 'wgsl')).toEqual([])
+          expect(shaderScopeErrors(f32.vertex, f32.fragment, 'wgsl')).toEqual([])
+          expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
+          if (profile === 'mobile') {
+            // Depth guard (0.99995) must precede vPostWorldRay normalize() inside bankOnSky on lite/base tiers.
+            const depthIdx = f16.fragment.indexOf('0.99995')
+            const rayIdx = f16.fragment.indexOf('normalize( vPostWorldRay')
+            expect(depthIdx).toBeGreaterThan(-1)
+            expect(rayIdx).toBeGreaterThan(depthIdx)
+          }
+        } finally {
+          mF16.dispose()
+          mF32.dispose()
+          mGlsl.dispose()
           chain.dispose()
         }
       }

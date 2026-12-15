@@ -105,9 +105,14 @@ export function createTerrainCollider(
     longFrames.event('terrain.collider.create')
     const sx = Math.round(centreX / data.cell)
     const sz = Math.round(centreZ / data.cell)
-    // Safe to reuse module-level scratch buffer: `world.createCollider` synchronously copies the
-    // heightfield into Rapier WASM memory before returning and retains no JS Float32Array reference.
-    return world.createCollider(buildHeightfieldDesc(data, COLLIDER_MARGIN, sx, sz, true).setTranslation(sx * data.cell, 0, sz * data.cell))
+    // `world.createCollider` synchronously copies `scratchCols` into Rapier WASM memory, but caches
+    // `desc.shape` (which references `scratchCols`) on the JS Collider wrapper. Clear that cache so
+    // `collider.shape` reconstructs cleanly from WASM and never aliases a later recenter's buffer.
+    const collider = world.createCollider(
+      buildHeightfieldDesc(data, COLLIDER_MARGIN, sx, sz, true).setTranslation(sx * data.cell, 0, sz * data.cell),
+    )
+    collider.clearShapeCache()
+    return collider
   } finally {
     longFrames.end('terrain.collider.create', spanStart)
   }

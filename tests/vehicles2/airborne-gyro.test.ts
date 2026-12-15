@@ -7,6 +7,7 @@ import type { Game } from '../../src/core/Game'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { AIR_GYRO_GRACE } from '../../src/vehicles/chassis/BrushDrivetrain'
 import type { Terrain } from '../../src/world/Terrain'
+import { armAirControl } from './harness'
 
 beforeAll(initPhysics)
 beforeEach(() => {
@@ -48,6 +49,7 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513, #
 
   it('pitches nose UP on forward throttle and nose DOWN on braking/reverse progressively on real jumps', () => {
     const { world: wUp, buggy: bUp } = makeAirborneBuggy(0, 0, -20, 15)
+    armAirControl(bUp)
     bUp.input.y = 1
     // First 14 steps (~0.23 s, just past grace) build gently; full jump (42 steps = 0.70 s) builds strongly.
     for (let i = 0; i < 14; i++) {
@@ -68,6 +70,7 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513, #
     expect(noseUp.y).toBeGreaterThan(0.08)
 
     const { world: wBrake, buggy: bBrake } = makeAirborneBuggy(0, 0, -20, 22)
+    armAirControl(bBrake)
     bBrake.input.brakes = true
     for (let i = 0; i < 42; i++) {
       bBrake.fixedUpdate(FIXED_DT)
@@ -79,6 +82,7 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513, #
     expect(noseBrake.y).toBeLessThan(-0.08)
 
     const { world: wRev, buggy: bRev } = makeAirborneBuggy(0, 0, -20, 10)
+    armAirControl(bRev)
     bRev.input.y = -1
     for (let i = 0; i < 42; i++) {
       bRev.fixedUpdate(FIXED_DT)

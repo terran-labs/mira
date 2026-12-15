@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
 import { spawnPointAt } from '../../src/world/terrain/spawn'
@@ -16,7 +16,7 @@ describe('variety across seeds', () => {
     const rivers = new Set<number>()
     const n = { x: 0, y: 0, z: 0 }
     for (const seed of seeds) {
-      const d = generateTerrain(seed, settings)
+      const d = sharedTerrain(seed, settings)
       const s = new HeightSampler(d)
       const v = d.layout.volcano
       // Which way the gentle flank (and so the road and pad 0) faces, to 30 degrees.

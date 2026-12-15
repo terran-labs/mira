@@ -19,7 +19,7 @@ import { omegaSealLookahead, omegaTireScale } from '../../shared/omegaParams'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
 import { secondsToSubmerge } from '../../src/vehicles/omega/omegaSeal'
-import { harness } from './harness'
+import { armAirControl, harness } from './harness'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -291,6 +291,7 @@ describe('the Omega in the air (#513)', () => {
       if (beta) betaOmega()
       else legacyOmega()
       const { h, v, input, pitchRate } = truck(0, { y: 12 })
+      armAirControl(v)
       Object.assign(input.state, controls)
       h.step(v, 30)
       expect(v.wheelsGrounded).toBe(0)

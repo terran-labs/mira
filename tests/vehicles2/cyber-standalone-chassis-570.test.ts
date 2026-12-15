@@ -25,6 +25,7 @@ import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Cyber, CYBER_COCKPIT, LEVIATHAN_COCKPIT } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { AIR_GYRO_GRACE } from '../../src/vehicles/chassis/BrushDrivetrain'
+import { armAirControl } from './harness'
 
 beforeAll(initPhysics)
 afterEach(() => {
@@ -194,6 +195,7 @@ describe('#570 Stage 2: standalone Cyber extends Vehicle on shared chassis', () 
     // In open air: silent inside AIR_GYRO_GRACE, then responsive past grace + spool.
     const air = makeWorld(() => -50)
     const levi = new Cyber(air.game, air.terrain, new THREE.Vector3(0, 25, 0), 0, undefined, CYBER_CONFIG.leviathan)
+    armAirControl(levi)
     air.input.state.y = 1
     const graceSteps = Math.max(1, Math.floor(AIR_GYRO_GRACE / FIXED_DT) - 1)
     air.step(levi, graceSteps)

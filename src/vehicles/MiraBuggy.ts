@@ -39,8 +39,8 @@ import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWh
 import { RayCaster, ShapeCaster } from './rayCast'
 import { zorbMorph } from './zorb'
 import {
-  AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, airborneGyro, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, resetAirGyroState, stepAirGyroState,
-  type AirGyroInput, type AirGyroOut, type BrakeSteerOut,
+  AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, airborneGyro, armedAirInput, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, resetAirGyroState, stepAirArming, stepAirGyroState,
+  type AirArmInput, type AirGyroInput, type AirGyroOut, type AirGyroState, type BrakeSteerOut,
 } from './chassis/BrushDrivetrain'
 import { finStability, type FinOut, type FinState, type FinTune } from './chassis/ChassisStability'
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
@@ -382,6 +382,8 @@ const TYRE_K = TYRE_OMEGA * TYRE_OMEGA
 const TYRE_BRUSH = { k: TYRE_K, damp: TYRE_DAMP }
 const BUGGY_GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0, wheelAccel: 0, steerAngle: 0, airTime: 0, spool: 0, pitchRate: 0, rollRate: 0 }
 const BUGGY_GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
+const BUGGY_ARM_IN: AirArmInput = { throttle: 0, brakes: false }
+const BUGGY_ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
 const BUGGY_FIN_TUNE: FinTune = { finCoeff: 0, yawStability: 0, aeroMax: 35, assistFrom: 6, assistTo: 18 }
 const BUGGY_FIN_STATE: FinState = { sideSpeed: 0, yawRate: 0, speed: 0, finZ: 1.8, steer: 0, strength: 0, mass: 30, yawInertia: 1 }
 const BUGGY_FIN_OUT: FinOut = { side: 0, yawTorque: 0 }
@@ -711,6 +713,7 @@ export class MiraBuggy extends Vehicle {
   private wingTime = 0
   /** Shared ECU contact grace and drivetrain spin-up envelope for airborne gyro (#570). */
   private readonly airGyro = createAirGyroState()
+  override get airAttitude(): AirGyroState { return this.airGyro }
 
 
   /** The driver's eye, for the ride camera (see RIDE_HEIGHT). */
@@ -1649,10 +1652,17 @@ export class MiraBuggy extends Vehicle {
       ? rawThrottle
       : smoothed.y
     const gyroAirborne = grounded === 0 && !creepBlocked && !roofGrounded && this.wingState < 0.5 && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
-    const gyroCommand = this.brakes || this.handbrake || Math.abs(gyroThrottle) > THROTTLE_DEADZONE
+    // Arming (#712): the raw pedals decide what is held; only an input released and pressed again
+    // in this flight reaches the gyro. Held from takeoff, it reads as coasting.
+    BUGGY_ARM_IN.throttle = rawThrottle
+    BUGGY_ARM_IN.brakes = this.brakes || this.handbrake
+    stepAirArming(this.airGyro, gyroAirborne, dt, BUGGY_ARM_IN)
+    const armed = armedAirInput(this.airGyro, BUGGY_ARM_IN, BUGGY_ARM_OUT)
+    const armedThrottle = armed.throttle !== 0 ? gyroThrottle : 0
+    const gyroCommand = armed.brakes || Math.abs(armedThrottle) > THROTTLE_DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
     if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
-      this.applyAirborneGyro(dt, smoothed, gyroThrottle, prevMotorSpeed, wv, getClearance)
+      this.applyAirborneGyro(dt, smoothed, armedThrottle, armed.brakes, prevMotorSpeed, wv, getClearance)
     }
     if (this.shouldWingsBeOpen) this.fly(dt, myVelocity, smoothed, grounded, onLiquidSurface)
     else if (nextGen) {
@@ -1765,7 +1775,7 @@ export class MiraBuggy extends Vehicle {
    * routed through shared BrushDrivetrain.airborneGyro with airtime grace gating so brief bump
    * unloading never pops wheelies while real jumps retain crisp pitch and roll authority.
    */
-  private applyAirborneGyro(dt: number, smoothed: THREE.Vector4, gyroThrottle: number, prevMotorSpeed: number, wv: THREE.Vector3, getClearance: () => number): void {
+  private applyAirborneGyro(dt: number, smoothed: THREE.Vector4, gyroThrottle: number, gyroBrakes: boolean, prevMotorSpeed: number, wv: THREE.Vector3, getClearance: () => number): void {
     const pitchGain = buggyAirGyroPitch.value
     const rollGain = buggyAirGyroRoll.value
     const airRollGain = buggyAirRoll.value
@@ -1779,7 +1789,7 @@ export class MiraBuggy extends Vehicle {
     // but holding brakes on already-stopped wheels must not invent continuous pitch torque and
     // front-flip an airborne buggy onto its roof (reverse throttle S drives active nose-down pitch).
     const wheelsSpinning = Math.abs(prevMotorSpeed) > 1 || Math.abs(this.motorSpeed) > 1
-    BUGGY_GYRO_IN.brakes = (this.brakes || this.handbrake) && wheelsSpinning
+    BUGGY_GYRO_IN.brakes = gyroBrakes && wheelsSpinning
     BUGGY_GYRO_IN.steerRate = 0
     BUGGY_GYRO_IN.steerAngle = this.steerFront
     BUGGY_GYRO_IN.wheelSpin = this.motorSpeed * invRadius
@@ -1794,6 +1804,7 @@ export class MiraBuggy extends Vehicle {
     BUGGY_GYRO_IN.airRollStrength = airRollGain
     BUGGY_GYRO_IN.groundClearance = airRollGain > 0 ? getClearance() : undefined
     const g = airborneGyro(BUGGY_GYRO_IN, pitchGain * (0.65 + 0.35 * cosSteer), BUGGY_GYRO_OUT, rollGain, AIR_GYRO_MAX_RATE)
+    this.airGyro.pitch = g.pitch
     if (g.pitch !== 0 || g.roll !== 0) {
       // Pitch reaction torque (+g.pitch = nose UP about local +X; Unity addRelativeTorqueAcceleration negates X).
       ub.addRelativeTorqueAcceleration(-g.pitch, 0, g.roll, dt)

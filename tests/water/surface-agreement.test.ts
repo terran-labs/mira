@@ -18,6 +18,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from '../world/sharedTerrain'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { drapedRivers, receivingWater, riverPieces } from '../../src/world/water/falls'
 import { buildRiverSurface, buildStillSurface } from '../../src/world/water/surface'
@@ -36,7 +37,9 @@ function world(planet: string, seed: number, planetSize = 1, fresh = false) {
   params.set('terrain.planetSize', planetSize)
   const key = `${planet}|${seed}|${planetSize}`
   if (!fresh && built.has(key)) return built.get(key)!
-  const data = generateTerrain(seed, currentTerrainSettings()); sealSeam(data)
+  const data = fresh
+    ? (() => { const d = generateTerrain(seed, currentTerrainSettings()); sealSeam(d); return d })()
+    : sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const out = { data, ground: new HeightSampler(data) }
   built.set(key, out)
   return out
