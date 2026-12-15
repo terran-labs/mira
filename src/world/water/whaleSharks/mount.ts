@@ -55,6 +55,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     plan: current,
     roomTime: () => waterTime(),
     eye: out => hooks.vehicle(out),
+    view: out => out.copy(game.camera.position),
     people: () => {
       people.length = 0
       const me = hooks.vehicle(at)

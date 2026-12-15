@@ -85,8 +85,10 @@ export interface WhaleSharkHooks {
   plan(): WhaleSharkPlan
   /** Room clock, seconds (`waterTime()`). */
   roomTime(): number
-  /** This player's vehicle or camera position, for levels of detail, bodies and gaze. */
+  /** This player's vehicle position: physics bodies are placed for the sharks near it. */
   eye(out: THREE.Vector3): THREE.Vector3
+  /** The camera position: levels of detail, culling, gaze and bubbles are measured from it. Defaults to `eye`. */
+  view?(out: THREE.Vector3): THREE.Vector3
   /** People in the room with their positions, own player included; ids are room ids. */
   people(): readonly { id: number; x: number; y: number; z: number }[]
   /** True while this player is towed by a shark: the draw clock then never jumps. */
@@ -302,7 +304,8 @@ export class WhaleSharks {
     this.hueU.value.set(hue[0], hue[1], hue[2])
     let t = this.clock.step(dt, this.hooks.roomTime(), this.hooks.towed())
     if (this.held !== null) { this.clock.t = this.held; this.clock.rate = 1; t = this.held }
-    const eye = this.hooks.eye(this.eyeAt)
+    // Drawing follows the camera (photo mode, a spectator, a film), bodies follow the vehicle.
+    const eye = this.hooks.view ? this.hooks.view(this.eyeAt) : this.hooks.eye(this.eyeAt)
     const families = Math.min(plan.families.length, Math.round(whaleSharkDrawn.value))
     for (const m of this.lods) m.geometry.instanceCount = 0
     this.bubbles.geometry.instanceCount = 0
