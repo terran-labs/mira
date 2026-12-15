@@ -202,8 +202,10 @@ export function chainShape(position: ArrayLike<number>, top: number, bands = CHA
     }
     const pieces: ChainPiece[] = []
     const near = widest * AXIS_SHARE
-    const step = (Math.PI * 2) / sectors
-    for (let s = 0; s < sectors; s++) {
+    // A sparse band (a low-poly bush) is one piece: wedges of it would hold too few points to wrap.
+    const wedges = inBand.length < sectors * 8 ? 1 : sectors
+    const step = (Math.PI * 2) / wedges
+    for (let s = 0; s < wedges; s++) {
       const a0 = -Math.PI + s * step
       const pts: Vector3[] = []
       for (const i of inBand) {
@@ -212,13 +214,15 @@ export function chainShape(position: ArrayLike<number>, top: number, bands = CHA
         let a = Math.atan2(z, x) - a0
         a -= Math.floor(a / (Math.PI * 2)) * Math.PI * 2
         // Its own wedge, a sliver of the next on each side so wedges meet, and the middle for all.
-        if (r <= near || a <= step * 1.08 || a >= Math.PI * 2 - step * 0.08) pts.push(new Vector3(x, y - pivot, z))
+        if (wedges === 1 || r <= near || a <= step * 1.08 || a >= Math.PI * 2 - step * 0.08) pts.push(new Vector3(x, y - pivot, z))
       }
       const piece = hull(pts)
       if (piece) { pieces.push(piece); volume += hullVolume(piece.vertices, piece.indices) }
     }
     if (pieces.length) out.push({ at, pieces })
   }
+  // A shape too sparse for every band to wrap (a low-poly bush) is cut into fewer, down to one.
+  if (out.length < bands && bands > 1) return chainShape(position, top, bands - 1, sectors)
   const { neck, bend } = neckOf(position, H, plantChainBend.value)
   return { top: H, bands: out, foot, volume, neck, bend }
 }

@@ -8,8 +8,8 @@
  * height band, out past the hull's edge, the way grass is laid over. The push is along the line from
  * the hull's nearest edge to the plant's root: a plant beside a hull is parted sideways, one ahead of
  * its nose forward. It depends on the vertex's place alone and grows smoothly from nothing at the
- * hull's edge, so leaves stay whole and none crosses the hull, and a leaf pushed out also sinks a
- * little, as a bent leaf does.
+ * hull's edge, so leaves stay whole and none crosses the hull. A leaf long enough to cross the
+ * whole hull is not pulled back from beyond its far side, and stretches at that face.
  *
  * Uniforms only (slice 1 review: no further read of the instance matrix, no vertex input): up to 8
  * hulls near the camera as capsules, and up to 32 plants near a hull with their roots, keyed by their
@@ -156,7 +156,8 @@ export function landPartingPosition(): N {
             const w = band.mul(inA).mul(inS).mul(nearA).mul(nearS).toVar()
             const pa = dir.x.mul(t).mul(w), ps = dir.y.mul(t).mul(w)
             const shift = f.mul(pa).add(side.mul(ps)).toVar()
-            p.assign(p.add(vec3(shift.x, shift.length().mul(-0.3), shift.y)))
+            // Sideways only: a leaf above the roof or below the floor is never moved into the hull.
+            p.assign(p.add(vec3(shift.x, 0, shift.y)))
             wp.assign(p.add(modelPosition))
           })
         })
@@ -198,6 +199,6 @@ export function partVertex(h: PartHull, rx: number, rz: number, x: number, y: nu
   const w = band * inA * inS * nearA * nearS
   const pa = dirA * t * w, ps = dirS * t * w
   const shiftX = fx * pa + sx * ps, shiftZ = fz * pa + sz * ps
-  out.x = x + shiftX; out.z = z + shiftZ; out.y = y - Math.hypot(shiftX, shiftZ) * 0.3
+  out.x = x + shiftX; out.z = z + shiftZ
   return out
 }
