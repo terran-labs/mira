@@ -26,6 +26,64 @@ export interface GroundPatch {
 /** Archetype of a carved hillside cavern or through-mountain tunnel (#288, #662). */
 export type CavernArchetype = 'cavern' | 'tight-tunnel' | 'grand-cathedral'
 
+/** Seed-selected geological opening cross-section profile (#705). */
+export type OpeningProfile = 'arch' | 'cleft' | 'karst-ledge' | 'terrace' | 'catenary' | 'burrow'
+
+/** Semantic role of a carved cavern placement (#705). */
+export type CavernKind = 'cavern' | 'through-tunnel' | 'spring-outlet'
+
+export const OPENING_PROFILES: readonly OpeningProfile[] = ['arch', 'cleft', 'karst-ledge', 'terrace', 'catenary', 'burrow']
+
+export interface OpeningStyleParams {
+  profile: OpeningProfile
+  asymmetry: number
+  strataAngle: number
+  lipStep: number
+  fractureRibs: number
+}
+
+/**
+ * Deterministically derive a distinct geological opening profile and structural asymmetry
+ * from `(seed, kind, look)` so every cavern mouth and spring opening has a unique silhouette
+ * aligned with its host biome geology (#705).
+ */
+export function deriveOpeningParams(seed: number, kind: CavernKind, look: number): OpeningStyleParams {
+  const s = seed >>> 0
+  let pool: readonly OpeningProfile[]
+  if (kind === 'spring-outlet') {
+    // Carved cliff spring outlets retire uniform round arches completely: strictly geological clefts, ledges, terraces, catenaries.
+    pool = look === 0 || look === 5 || look === 9
+      ? ['cleft', 'catenary', 'terrace', 'karst-ledge']
+      : ['cleft', 'karst-ledge', 'terrace', 'catenary']
+  } else if (kind === 'through-tunnel') {
+    pool = look === 0 || look === 5 || look === 9
+      ? ['catenary', 'cleft', 'terrace', 'karst-ledge']
+      : look === 2 || look === 4
+        ? ['cleft', 'terrace', 'catenary', 'karst-ledge']
+        : ['karst-ledge', 'terrace', 'cleft', 'catenary', 'arch']
+  } else {
+    pool = look === 0 || look === 5 || look === 9
+      ? ['catenary', 'cleft', 'terrace', 'karst-ledge']
+      : look === 2 || look === 4
+        ? ['cleft', 'karst-ledge', 'terrace', 'catenary']
+        : ['karst-ledge', 'burrow', 'cleft', 'terrace', 'arch']
+  }
+  const profile = pool[(s + (s >>> 7)) % pool.length]
+  const sign = (s & 1) ? 1 : -1
+  const asymMag = 0.16 + (((s >>> 3) & 31) / 31) * 0.24
+  const strataSign = ((s >>> 8) & 1) ? 1 : -1
+  const strataAngle = strataSign * (0.08 + (((s >>> 9) & 31) / 31) * 0.24)
+  const lipStep = 0.8 + (((s >>> 14) & 31) / 31) * 1.4
+  const fractureRibs = 0.3 + (((s >>> 19) & 31) / 31) * 0.65
+  return {
+    profile,
+    asymmetry: sign * asymMag,
+    strataAngle,
+    lipStep,
+    fractureRibs,
+  }
+}
+
 export interface CavernPlacement {
   /** The entry mouth: where the tunnel's axis meets the slope, in canonical tile metres. */
   x: number
@@ -55,8 +113,20 @@ export interface CavernPlacement {
   centreZ: number
   clearRadius: number
   seed: number
-  /** Inward grade for the surveyed Alpine 373048 cliff spring outlet (#572), rising toward its headwater. */
+  /** Surveyed Alpine 373048 cliff spring outlet (#572); exclusively set on that surveyed pilot. */
   outletPilot?: true
+  /** Semantic role of this carved placement (`'cavern'` when omitted, #705). */
+  kind?: CavernKind
+  /** Seed-selected geological mouth and gallery cross-section profile (`'arch'` when omitted, #705). */
+  profile?: OpeningProfile
+  /** Signed structural asymmetry (-1..1): leans cleft apexes, skews portal brows, shifts fracture ribs (#705). */
+  asymmetry?: number
+  /** Bedding/strata tilt angle in radians (-0.38..0.38) for stratified rock benches and overhang lintels (#705). */
+  strataAngle?: number
+  /** Stratified overhang / terrace step height in metres at the portal brow (#705). */
+  lipStep?: number
+  /** Intensity of vertical tectonic fracture ribs framing the portal cheeks (0..1, #705). */
+  fractureRibs?: number
   /** The ground as it was before the carve, under and around the cavern. */
   ground: GroundPatch
   /** Archetype discriminator (`'cavern'` when omitted). */
@@ -75,6 +145,11 @@ export interface CavernPlacement {
   hasCrystals?: boolean
   /** Deterministic mineral palette index (0..3) for interior crystal clusters. */
   crystalTheme?: number
+}
+
+/** True when this cavern is a cliff-carved spring outlet (either the #572 pilot or planet-wide #705). */
+export function isSpringOutlet(c: CavernPlacement): boolean {
+  return Boolean(c.outletPilot || c.kind === 'spring-outlet')
 }
 
 /** Outside this plan distance from the cavity the ground is untouched. */
@@ -164,7 +239,7 @@ export function floorAt(c: CavernPlacement, s: number): number {
     const grade = (c.exitY - c.y) / Math.max(1, c.length)
     return c.y + grade * along
   }
-  return c.y + (c.outletPilot ? 0.025 : -0.02) * along
+  return c.y + (isSpringOutlet(c) ? 0.025 : -0.02) * along
 }
 
 /** Tunnel half-width at `s`: flared a quarter wider at each open mouth. */
@@ -227,6 +302,113 @@ export interface RockSample {
 }
 
 /**
+ * Evaluate the cross-section SDF for a profiled tunnel opening above `tubeBase` (#705).
+ * Shared verbatim by `rockField()` and `rockFieldColumn()` so Surface Nets meshing and per-vertex
+ * skin/normal queries match to floating-point precision.
+ */
+function profiledTubeAbove(
+  profile: OpeningProfile | undefined,
+  asym: number,
+  strataSin: number,
+  lipStep: number,
+  ds: number,
+  dt: number,
+  across: number,
+  half: number,
+  dy: number,
+  tubeH: number,
+  tubeScale: number,
+): number {
+  const v = dy / tubeH
+  if (!profile || profile === 'arch') {
+    if (asym === 0) {
+      const ea = across / half
+      return (Math.sqrt(ea * ea + v * v) - 1) * tubeScale
+    }
+    const dtEff = dt - asym * 0.22 * smoothstep(0.2, 1.0, v) * half
+    const ea = Math.sqrt(ds * ds + dtEff * dtEff) / half
+    return (Math.sqrt(ea * ea + v * v) - 1) * tubeScale
+  }
+  if (profile === 'cleft') {
+    // Angular tilted cliff fissure: keeps lower vehicle corridor wide while tapering upward into an off-centre apex.
+    const shear = asym * 0.44 * smoothstep(0.32, 1.0, v) * half
+    const dtEff = dt - shear
+    const ea = Math.sqrt(ds * ds + dtEff * dtEff) / half
+    const apexBoost = 1 + Math.min(0.14, 0.85 / Math.max(1, tubeH)) * (1 - smoothstep(0, 0.72, Math.abs(dtEff) / half))
+    const ey = dy / (tubeH * apexBoost)
+    return (Math.pow(Math.pow(ea, 1.72) + Math.pow(ey, 1.72), 1 / 1.72) - 1) * tubeScale
+  }
+  if (profile === 'karst-ledge') {
+    // Stratified flat-lintel overhang: square-shouldered horizontal limestone slab tilted gently by strataAngle.
+    const ea = across / half
+    const uClamped = Math.max(-1, Math.min(1, dt / half))
+    const tilt = 1 + strataSin * 0.14 * uClamped
+    const ey = dy / (tubeH * tilt)
+    return (Math.pow(Math.pow(ea, 3.4) + Math.pow(ey, 3.4), 1 / 3.4) - 1) * tubeScale
+  }
+  if (profile === 'terrace') {
+    // Stepped bedrock shelf: asymmetric cantilevered capstone on one cheek, lower undercut ledge on the other.
+    const ea = across / half
+    const side = asym >= 0 ? 1 : -1
+    const step = 1 + Math.min(0.18, lipStep * 0.08) * smoothstep(-0.25, 0.45, (dt / half) * side)
+    const ey = dy / (tubeH * step)
+    return (Math.pow(Math.pow(ea, 2.75) + Math.pow(ey, 2.75), 1 / 2.75) - 1) * tubeScale
+  }
+  if (profile === 'catenary') {
+    // Tall basalt/lava-tube pointed vault with wide stable base and subtly leaned gothic crest.
+    const dtEff = dt - asym * 0.22 * smoothstep(0.25, 1.0, v) * half
+    const ea = Math.sqrt(ds * ds + dtEff * dtEff) / half
+    const crownH = tubeH + Math.min(0.8, tubeH * 0.08)
+    const ey = dy / crownH
+    return (Math.pow(Math.pow(ea, 1.85) + Math.pow(ey, 1.42), 1 / 1.62) - 1) * tubeScale
+  }
+  // 'burrow': organic wider-haunched hillside hollow with scalloped asymmetric brow.
+  const uClamped = Math.max(-1, Math.min(1, dt / half))
+  const haunch = 1 + 0.09 * Math.sin(Math.PI * Math.min(1, v))
+  const ea = across / (half * haunch)
+  const ey = dy / (tubeH * (1 + asym * 0.14 * uClamped))
+  return (Math.pow(Math.pow(ea, 2.35) + Math.pow(ey, 2.35), 1 / 2.35) - 1) * tubeScale
+}
+
+/**
+ * Stratified bedding planes and portal-cheek fracture ribs added to cavern walls above the floor (#705).
+ * Returns 0 for legacy placements that omit `profile`/`strataAngle`/`fractureRibs`.
+ */
+function geologicalWallRelief(
+  c: CavernPlacement,
+  s: number,
+  t: number,
+  y: number,
+  strataCos: number,
+  strataSin: number,
+  ribStrength: number,
+  portalProx: number,
+): number {
+  if (!c.profile && !c.fractureRibs && !c.strataAngle) return 0
+  // Tilted horizontal strata ledges (subtle stepped sedimentary/granite bands).
+  const strataCoord = (y * strataCos + t * strataSin) * 0.42
+  const strataWave = Math.sin(strataCoord * Math.PI * 2 + (c.seed & 63) * 0.1)
+  const strataAmp = c.profile === 'karst-ledge' || c.profile === 'terrace' ? 0.34 : 0.2
+  // Vertical tectonic fracture ribs framing the portal cheeks.
+  const ribWave = ribStrength > 0 && portalProx > 0
+    ? ribStrength * portalProx * 0.42 * Math.sin(t * 0.72 + s * 0.22 + (c.seed & 31) * 0.2)
+    : 0
+  return strataAmp * strataWave + ribWave
+}
+
+/** Portal collar band at `(s, dt)` with seeded asymmetric brow skew so portals never read as stamped hoops. */
+function portalCollarBand(c: CavernPlacement, s: number, dt: number, asym: number, lipStep: number): number {
+  if (isSpringOutlet(c)) return -4
+  const skew = asym * 0.42 * Math.max(-c.tunnelHalf, Math.min(c.tunnelHalf, dt))
+  const browBias = (lipStep - 1.2) * 0.35
+  const bandEntry = 2.2 - Math.abs(s - (c.portal - 1.5 + skew + browBias)) * 0.75
+  const bandExit = c.through && c.exitPortal !== undefined
+    ? 2.2 - Math.abs(s - (c.exitPortal + 1.5 - skew - browBias)) * 0.75
+    : -4
+  return bandEntry > bandExit ? bandEntry : bandExit
+}
+
+/**
  * The rock field at a world position. `ground` is the hill's surface height there (already
  * lowered wherever the caller wants the skin to dive under the terrain). The hill, thickened
  * by a collar of rock round the portal, with the tunnel, chamber and their relief cut out and
@@ -237,7 +419,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   // High in the air nothing below can reach the surface.
   if (hill < -6) { out.value = hill; out.skin = 0; return out }
 
-  // Tunnel: an arch on the floor, with upright walls below floor level and round ends.
+  // Tunnel: profiled opening on the floor, with upright walls below floor level and round ends.
   const endS = tunnelEndS(c)
   const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
   const ds = s - sc
@@ -245,12 +427,18 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   const across = Math.sqrt(ds * ds + dt * dt)
   const half = tunnelHalfAt(c, sc)
   const floor = floorAt(c, sc)
-  let tube: number
+  const asym = c.asymmetry ?? 0
+  const strataAngle = c.strataAngle ?? 0
+  const strataCos = Math.cos(strataAngle)
+  const strataSin = Math.sin(strataAngle)
+  const lipStep = c.lipStep ?? 1.2
+  const ribStrength = c.fractureRibs ?? 0
   const tubeBase = floor - bottomAt(c, sc)
-  if (y >= tubeBase) {
-    const ea = across / half, ey = (y - tubeBase) / (c.tunnelHeight + floor - tubeBase)
-    tube = (Math.sqrt(ea * ea + ey * ey) - 1) * Math.min(half, c.tunnelHeight)
-  } else tube = across - half
+  const tubeH = c.tunnelHeight + floor - tubeBase
+  const tubeScale = Math.min(half, c.tunnelHeight)
+  const tube = y >= tubeBase
+    ? profiledTubeAbove(c.profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeBase, tubeH, tubeScale)
+    : across - half
 
   // Chamber: half an ellipsoid on the floor (present for single-mouth caverns and grand cathedrals;
   // omitted for tight exploratory through-bores).
@@ -276,11 +464,20 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   if (under > cavity) cavity = under
   // Deep in the rock the surface is out of reach: skip the relief.
   if (cavity > 6 && hill > 6) { out.value = cavity < hill ? cavity : hill; out.skin = 0; return out }
-  // Relief: broad scallops and hand-sized pitting, the same field for walls and roof. Only
+  // Relief: broad scallops, strata ledges, portal fracture ribs and hand-sized pitting. Only
   // where it can move the surface: it is most of the cost of a sample.
   // It fades out at the floor, which stays the level plane the wheels are on.
   const lift = smoothstep(0.2, 2.6, y - floor)
-  if (lift > 0 && cavity < 4.5 && cavity > -4.5) cavity += lift * (1.15 * fbm3(s * 0.085, y * 0.11, t * 0.085, c.seed, 3) + 0.3 * noise3(s * 0.31, y * 0.31, t * 0.31, c.seed + 977))
+  if (lift > 0 && cavity < 4.5 && cavity > -4.5) {
+    const entryProx = 1 - smoothstep(2, 14, Math.abs(s - c.portal))
+    const exitProx = c.through && c.exitPortal !== undefined ? 1 - smoothstep(2, 14, Math.abs(s - c.exitPortal)) : 0
+    const portalProx = entryProx > exitProx ? entryProx : exitProx
+    cavity += lift * (
+      1.15 * fbm3(s * 0.085, y * 0.11, t * 0.085, c.seed, 3)
+      + 0.3 * noise3(s * 0.31, y * 0.31, t * 0.31, c.seed + 977)
+      + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
+    )
+  }
 
   // Natural rock pillar(s) left standing inside the chamber, offset cleanly away from the driving centreline.
   if (withChamber) {
@@ -314,9 +511,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   }
 
   // The collar: a band of rock round the tunnel where it leaves the hill, the portal's brow (at both mouths for through-tunnels).
-  const bandEntry = c.outletPilot ? -4 : 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
-  const bandExit = c.through && c.exitPortal !== undefined ? 2.2 - Math.abs(s - (c.exitPortal + 1.5)) * 0.75 : -4
-  const band = bandEntry > bandExit ? bandEntry : bandExit
+  const band = portalCollarBand(c, s, dt, asym, lipStep)
   const shell = 2.1 - Math.abs(tube)
   let collar = shell < band ? shell : band
   if (y < floor - 0.5) collar = -4
@@ -346,11 +541,16 @@ export function rockFieldColumn(
   const half = tunnelHalfAt(c, sc)
   const floor = floorAt(c, sc)
   const tubeBase = floor - bottomAt(c, sc)
-  const ea = across / half
-  const ea2 = ea * ea
-  const invTubeH = 1 / (c.tunnelHeight + floor - tubeBase)
+  const tubeH = c.tunnelHeight + floor - tubeBase
   const tubeScale = Math.min(half, c.tunnelHeight)
   const tubeBelow = across - half
+  const asym = c.asymmetry ?? 0
+  const strataAngle = c.strataAngle ?? 0
+  const strataCos = Math.cos(strataAngle)
+  const strataSin = Math.sin(strataAngle)
+  const lipStep = c.lipStep ?? 1.2
+  const ribStrength = c.fractureRibs ?? 0
+  const profile = c.profile
 
   const withChamber = hasChamber(c)
   const cs = chamberCentreS(c)
@@ -378,9 +578,10 @@ export function rockFieldColumn(
   const nearPillar2 = hasSecondPillar && pr2b < 81
   const prB = nearPillar2 ? Math.sqrt(pr2b) : 0
 
-  const bandEntry = c.outletPilot ? -4 : 2.2 - Math.abs(s - (c.portal - 1.5)) * 0.75
-  const bandExit = c.through && c.exitPortal !== undefined ? 2.2 - Math.abs(s - (c.exitPortal + 1.5)) * 0.75 : -4
-  const band = bandEntry > bandExit ? bandEntry : bandExit
+  const band = portalCollarBand(c, s, dt, asym, lipStep)
+  const entryProx = 1 - smoothstep(2, 14, Math.abs(s - c.portal))
+  const exitProx = c.through && c.exitPortal !== undefined ? 1 - smoothstep(2, 14, Math.abs(s - c.exitPortal)) : 0
+  const portalProx = entryProx > exitProx ? entryProx : exitProx
   const floorLow = floor - 0.5
   const s085 = s * 0.085, t085 = t * 0.085
   const s31 = s * 0.31, t31 = t * 0.31
@@ -396,11 +597,9 @@ export function rockFieldColumn(
       for (; j < ny; j++, fi += stride) out[fi] = ground - (y0 + j * voxel)
       break
     }
-    let tube: number
-    if (y >= tubeBase) {
-      const ey = (y - tubeBase) * invTubeH
-      tube = (Math.sqrt(ea2 + ey * ey) - 1) * tubeScale
-    } else tube = tubeBelow
+    const tube = y >= tubeBase
+      ? profiledTubeAbove(profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeBase, tubeH, tubeScale)
+      : tubeBelow
     let cavity = tube
     if (withChamber) {
       let chamber: number
@@ -415,7 +614,11 @@ export function rockFieldColumn(
     if (cavity > 6 && hill > 6) { out[fi] = cavity < hill ? cavity : hill; continue }
     if (y > floorRelief && cavity < 4.5 && cavity > -4.5) {
       const lift = smoothstep(0.2, 2.6, y - floor)
-      cavity += lift * (1.15 * fbm3(s085, y * 0.11, t085, c.seed, 3) + 0.3 * noise3(s31, y * 0.31, t31, c.seed + 977))
+      cavity += lift * (
+        1.15 * fbm3(s085, y * 0.11, t085, c.seed, 3)
+        + 0.3 * noise3(s31, y * 0.31, t31, c.seed + 977)
+        + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
+      )
     }
     if (nearPillar) {
       let pu = (y - floor) * invChamberH

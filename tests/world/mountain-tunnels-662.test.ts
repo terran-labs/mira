@@ -381,9 +381,9 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
       expect(again.caverns!.length).toBe(caverns.length)
     }
 
-    // Alpine 373048 preserves #572 carved cliff spring outlet untouched.
+    // Alpine 373048 preserves #572 carved cliff spring outlet at index 0 alongside mountain caverns (#705).
     const a373 = buildWorld('alpine', 373048, 1).data
-    expect(a373.caverns).toHaveLength(1)
+    expect(a373.caverns?.length ?? 0).toBeGreaterThanOrEqual(1)
     expect(a373.caverns![0].outletPilot).toBe(true)
 
     // Verify unobstructed Rapier drive-through bore + solid exterior mountain roof + zero hanging

@@ -24,7 +24,7 @@ import { AO_LEAST, CAVITY_FULL_SLOPE, CAVITY_RADII } from '../cavity'
 import { smoothstep } from '../noise'
 import {
   CAVERN_REACH, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
-  centreline, floorAt, hasChamber, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
+  centreline, floorAt, hasChamber, isSpringOutlet, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { fieldGradient, surfaceNets } from './surfaceNets'
 
@@ -323,6 +323,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   const under = new Uint8Array(count)
   /** 1 for a vertex of the rock's floor inside: drawn, but not collided with (the heightfield is the floor). */
   const floorVertex = new Uint8Array(count)
+  const isOutlet = isSpringOutlet(c)
   const grad = { x: 0, y: 0, z: 0 }, nb = { x: 0, y: 0, z: 0 }
   for (let v = 0; v < count; v++) {
     const v3 = v * 3
@@ -361,10 +362,10 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     fieldGradient(field, nx, ny, nz, gx, gy, gz, grad)
     // Out of the rock, turned from the cavern's frame into the world's.
     let nX = -(grad.x * c.dirX - grad.z * c.dirZ), nY = -grad.y, nZ = -(grad.x * c.dirZ + grad.z * c.dirX)
-    if (hillSkin > 0 || (c.outletPilot && !onFloor && !underFloor && y > original - 1.8)) {
+    if (hillSkin > 0 || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
       normalBefore(world.x, world.z, nb)
       const aligned = nX * nb.x + nY * nb.y + nZ * nb.z
-      const surfaceFade = c.outletPilot && !onFloor && !underFloor
+      const surfaceFade = isOutlet && !onFloor && !underFloor
         ? (1 - smoothstep(0.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
         : 0
       // At the opening's exterior, rock keeps the cliff's band and snow colour even where
@@ -379,9 +380,9 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
     if (hillSkin > 0.999) {
       const skinY = ground - (coveredAt(world.x, world.z) ? UNDERLAP : 0)
       // The sampled cliff can change by several metres across one voxel. Keep
-      // steep pilot skin vertices near their field intersections at the throat.
+      // steep outlet skin vertices near their field intersections at the throat.
       const delta = skinY - y
-      y += c.outletPilot ? Math.max(-voxel, Math.min(voxel, delta)) : delta
+      y += isOutlet ? Math.max(-voxel, Math.min(voxel, delta)) : delta
     }
     vPos[v3] = world.x - c.centreX; vPos[v3 + 1] = y; vPos[v3 + 2] = world.z - c.centreZ
     vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
@@ -435,7 +436,7 @@ export function buildCavernVolume(data: TerrainData, c: CavernPlacement, voxel =
   for (let iz = 0; iz < cellsZ; iz++) {
     for (let ix = 0; ix < cellsX; ix++) {
       if (!covered[iz * cellsX + ix]) continue
-      if (c.outletPilot) {
+      if (isOutlet) {
         const i = iz * gNx + ix, whole = (iz + g.iz0) * data.resolution + ix + g.ix0
         const nextRow = whole + data.resolution
         const changed = Math.max(g.heights[i] - data.heights[whole], g.heights[i + 1] - data.heights[whole + 1],

@@ -39,6 +39,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
+import { isSpringOutlet } from './caves/cavernShape'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { waterUnderwater } from '../water/underwater'
 import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
@@ -1011,7 +1012,7 @@ export class Volcanics implements System {
       const pendingRivers: PendingWaterRiver[] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
-      const outlet = data.caverns?.find(c => c.outletPilot)
+      const outlets = (data.caverns ?? []).filter(isSpringOutlet)
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
@@ -1031,9 +1032,9 @@ export class Volcanics implements System {
         const rawLine = confluence && r.cascade ? blendCascadeShelves(confluence, lava) : confluence ?? pieces.points
         const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
         if (riverLine.length < 2) continue
-        // The carved Alpine outlet's sides are real cliff banks. Raising the water vertices
-        // to their height makes spikes above the waterline at the carved throat (#572).
-        const carvedHead = !!(outlet && r.source && Math.hypot(r.source.x - outlet.centreX, r.source.z - outlet.centreZ) < outlet.clearRadius)
+        // Carved cliff spring outlet sides are real cliff banks. Raising the water vertices
+        // to their height makes spikes above the waterline at the carved throat (#572, #705).
+        const carvedHead = !!(r.source && outlets.some(o => Math.hypot(r.source!.x - o.centreX, r.source!.z - o.centreZ) < o.clearRadius))
         if (defer) {
           pendingRivers.push({ river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead })
         } else {
