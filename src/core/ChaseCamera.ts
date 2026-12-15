@@ -359,6 +359,8 @@ export function clipCameraAgainstWorld(
   margin: number,
   out: THREE.Vector3 = new THREE.Vector3(),
   excludeBody?: RAPIER.RigidBody,
+  /** Which colliders count; all of GROUP_TERRAIN when omitted. */
+  filter?: (collider: RAPIER.Collider) => boolean,
 ): boolean {
   out.copy(desired)
   if (!world || typeof world.castShape !== 'function') return false
@@ -390,6 +392,7 @@ export function clipCameraAgainstWorld(
     WORLD_CLIP_GROUPS,
     undefined,
     excludeBody,
+    filter,
   )
   if (hit && hit.time_of_impact > 1e-4) {
     const pull = Math.max(0.35, hit.time_of_impact - 0.05)
@@ -409,6 +412,7 @@ export function clipCameraAgainstWorld(
       WORLD_CLIP_GROUPS,
       undefined,
       excludeBody,
+      filter,
     )
     if (rayHit && rayHit.timeOfImpact > 1e-4) {
       const pull = Math.max(0.35, rayHit.timeOfImpact - r)
@@ -420,6 +424,12 @@ export function clipCameraAgainstWorld(
   }
   return false
 }
+/**
+ * Issue 713. 1 holds the chase and orbit lens and its near plane out of rock (caves, arches,
+ * structures). 0 is the camera exactly as it was before #713. Neither touches open ground: every
+ * part of the hold ignores the terrain's heightfield, which the camera's lifts already handle.
+ */
+export const camRockHold = number('rockHold', 'Hold the lens out of rock', 1, 0, 1, 1)
 /**
  * Issue 713. How close (m) the near plane may come to rock: the gap left between rock and the
  * sphere that bounds the near plane's rectangle, after every lift, in every third-person mode.
@@ -486,7 +496,7 @@ function sweepLensLeg(
     if (pass === 1 && !(fallback < radius)) return false
     const hit = world.castShape(
       lensFrom, WORLD_CLIP_ROT, lensDir, lensBall(r), 0, dist, true,
-      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WORLD_CLIP_GROUPS, undefined, excludeBody,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WORLD_CLIP_GROUPS, undefined, excludeBody, NOT_HEIGHTFIELD,
     )
     if (!hit) return false
     const toi = hit.time_of_impact
@@ -504,7 +514,7 @@ const lensRot = { x: 0, y: 0, z: 0, w: 1 }
 function lensInRock(world: RAPIER.World, p: THREE.Vector3, radius: number, excludeBody?: RAPIER.RigidBody): boolean {
   if (typeof world.intersectionWithShape !== 'function') return true
   lensPoint.x = p.x; lensPoint.y = p.y; lensPoint.z = p.z
-  return world.intersectionWithShape(lensPoint, lensRot, lensBall(radius), RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WORLD_CLIP_GROUPS, undefined, excludeBody) !== null
+  return world.intersectionWithShape(lensPoint, lensRot, lensBall(radius), RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WORLD_CLIP_GROUPS, undefined, excludeBody, NOT_HEIGHTFIELD) !== null
 }
 
 /** What `holdLensInOpen` did: whether it moved the lens, and the near plane that fits where it is. */
@@ -558,7 +568,7 @@ export function holdLensInOpen(
   }
   if (nearWanted > nearMin && typeof world.projectPoint === 'function') {
     lensPoint.x = lens.x; lensPoint.y = lens.y; lensPoint.z = lens.z
-    const proj = world.projectPoint(lensPoint, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WORLD_CLIP_GROUPS, undefined, excludeBody)
+    const proj = world.projectPoint(lensPoint, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WORLD_CLIP_GROUPS, undefined, excludeBody, NOT_HEIGHTFIELD)
     if (proj) {
       const px = proj.point.x - lens.x, py = proj.point.y - lens.y, pz = proj.point.z - lens.z
       const room = Math.sqrt(px * px + py * py + pz * pz) - skin
@@ -1074,7 +1084,7 @@ export class ChaseCamera implements System {
       this.rockLens.set(0, 0, distance).applyQuaternion(this.aheadRotation).add(this.rockPivot)
       this.rockLens.y += this.lift
       const full = this.rockPivot.distanceTo(this.rockLens)
-      if (full > 1e-3 && clipCameraAgainstWorld(world, this.rockPivot, this.rockLens, radius, this.rockOut, vehicle?.body)) {
+      if (full > 1e-3 && clipCameraAgainstWorld(world, this.rockPivot, this.rockLens, radius, this.rockOut, vehicle?.body, NOT_HEIGHTFIELD)) {
         least = Math.min(least, this.rockOut.distanceTo(this.rockPivot) / full)
       }
     }
@@ -1165,7 +1175,7 @@ export class ChaseCamera implements System {
     }
     camera.fov = camFov.value
     camera.near = Math.min(0.5, clearance / 2)
-    this.holdLens(target, vehicle)
+    if (camRockHold.value > 0) this.holdLens(target, vehicle)
     if (camera.fov !== this.lastProjFov || camera.near !== this.lastProjNear || camera.far !== this.lastProjFar || camera.aspect !== this.lastProjAspect) {
       this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
       camera.updateProjectionMatrix()
@@ -1728,6 +1738,8 @@ export class ChaseCamera implements System {
     }
     let worldClipped = false
     let narrowPillar = false
+    /** Share of the placed arm that the rock-only early probe leaves clear (#713); 1 with no rock near. */
+    let rockShare = 1
     if (first) {
       // Cockpit/Ride stays locked to the driver's seat at and above the ground (including across
       // waterlines and wave crests, #507), without terrain-clearance or liquid-surface push-off.
@@ -1743,8 +1755,7 @@ export class ChaseCamera implements System {
       camera.position.copy(constrainCamera(this.terrain, mode === 4 ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === 4 ? 0 : from, this.constrained, subLava))
       if (mode !== 4) {
         // 3D Rapier collision against GROUP_TERRAIN (cavern walls, ceilings, pillars & arches, #516, #554).
-        // Wider than the lens by camRockLookahead, so the arm draws in before rock reaches the lens (#713).
-        const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35)) + Math.max(0, camRockLookahead.value)
+        const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35))
         if (unified) {
           const right = this.camRightScratch.set(1, 0, 0).applyQuaternion(this.rotation)
           const clip = clipCameraSmart(this.game.world, this.pivot, camera.position, probeRadius, right, this.worldClipOut, vehicle?.body, this.smartClipOut)
@@ -1754,6 +1765,14 @@ export class ChaseCamera implements System {
         } else {
           worldClipped = clipCameraAgainstWorld(this.game.world, this.pivot, camera.position, probeRadius, this.worldClipOut, vehicle?.body)
           if (worldClipped) camera.position.copy(this.worldClipOut)
+        }
+        // Issue 713: rock only (never the open ground's heightfield, which the lifts above already
+        // handle), wider than the lens by camRockLookahead, so the arm draws in before rock
+        // reaches the lens. Nothing here changes the camera unless rock is actually near.
+        const rockRadius = probeRadius + Math.max(0, camRockLookahead.value)
+        if (camRockHold.value > 0 && camRockLookahead.value > 0 && clipCameraAgainstWorld(this.game.world, this.pivot, camera.position, rockRadius, this.rockOut, vehicle?.body, NOT_HEIGHTFIELD)) {
+          const reach = this.pivot.distanceTo(camera.position)
+          rockShare = reach > 1e-3 ? this.rockOut.distanceTo(this.pivot) / reach : 1
         }
       }
     }
@@ -1765,13 +1784,15 @@ export class ChaseCamera implements System {
       const full = this.pivot.distanceTo(this.desired), ratio = full > 1e-3 ? camera.position.distanceTo(this.pivot) / full : 1
       // Where the orbit and the vehicle are taking the arm (#713): a wall that the arm is about to
       // swing into starts drawing it in now, so it is in by the time the wall arrives.
-      const ahead = reset ? 1 : this.rockAhead(dt, distance, vehicle)
-      const targetArm = Math.min(1, ratio, ahead)
-      const rockNear = worldClipped || ahead < 1
-      this.rockTrace[0] = ahead; this.rockTrace[1] = ratio; this.rockTrace[2] = worldClipped ? 1 : 0
+      const ahead = reset || !(camRockHold.value > 0) ? 1 : this.rockAhead(dt, distance, vehicle)
+      const rockNear = rockShare < 1 || ahead < 1
+      // With no rock near this is exactly the camera before #713.
+      const targetArm = rockNear ? Math.min(1, ratio, ratio * rockShare, ahead) : Math.min(1, ratio)
+      this.rockTrace[0] = ahead; this.rockTrace[1] = ratio; this.rockTrace[2] = rockShare
       if (reset) {
         this.arm = targetArm
         this.narrowHoldTime = 0
+        this.armRate[0] = 0
       } else if (unified && worldClipped && narrowPillar) {
         this.narrowHoldTime += dt
         const inRate = this.narrowHoldTime < 0.22
@@ -1786,7 +1807,8 @@ export class ChaseCamera implements System {
           this.arm = Math.max(targetArm, Math.min(1, this.damp(this.arm, targetArm, this.armRate, 0, camRockPullTime.value, dt, false)))
         } else {
           this.armRate[0] = 0
-          if (this.arm !== targetArm) this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, targetArm < this.arm ? 10 : (unified ? 2.8 : 2)))
+          if (worldClipped && targetArm < this.arm) this.arm = targetArm
+          else if (this.arm !== targetArm) this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, ratio < this.arm ? 10 : (unified ? 2.8 : 2)))
         }
       }
       camera.position.lerpVectors(this.pivot, this.desired, this.arm)
@@ -1890,7 +1912,7 @@ export class ChaseCamera implements System {
       }
       camera.position.y += correction
     }
-    if (!first && mode !== 4) this.holdLens(target, vehicle, unified && !reset && worldClipped && narrowPillar && this.narrowHoldTime < 0.22)
+    if (!first && mode !== 4 && camRockHold.value > 0) this.holdLens(target, vehicle, unified && !reset && worldClipped && narrowPillar && this.narrowHoldTime < 0.22)
     if (camera.fov !== this.lastProjFov || camera.near !== this.lastProjNear || camera.far !== this.lastProjFar || camera.aspect !== this.lastProjAspect) {
       this.lastProjFov = camera.fov; this.lastProjNear = camera.near; this.lastProjFar = camera.far; this.lastProjAspect = camera.aspect
       camera.updateProjectionMatrix()
