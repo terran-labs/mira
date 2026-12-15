@@ -49,13 +49,13 @@ export const whaleSharkGlow = defineParam<number>({
 export const whaleSharkSpots = defineParam<number>({
   ...C, id: 'water.whaleSharkSpots', label: 'Whale shark spot density', default: 1, min: 0.4, max: 2, step: 0.05,
 })
-/** Glow colour: 0 the sea life's cyan, 1 moonlight white, 2 tinted to the planet's sea. */
+/** Glow colour: 0 the sea life's cyan, 1 moonlight white, 2 tinted to the planet's sea (owner's choice, 15 December 2026). */
 export const whaleSharkHue = defineParam<number>({
-  ...C, id: 'water.whaleSharkHue', label: 'Whale shark glow colour (0 cyan, 1 white, 2 sea tint)', default: 0, min: 0, max: 2, step: 1,
+  ...C, id: 'water.whaleSharkHue', label: 'Whale shark glow colour (0 cyan, 1 white, 2 sea tint)', default: 2, min: 0, max: 2, step: 1,
 })
-/** Body proportions: 0 true to life, 1 long and elegant, 2 heavy. Look only: the colliders keep the true shape. */
+/** Body proportions: 0 true to life, 1 long and elegant, 2 heavy (owner's choice, 15 December 2026). Look only: the colliders keep the true shape. */
 export const whaleSharkBuild = defineParam<number>({
-  ...C, id: 'water.whaleSharkBuild', label: 'Whale shark build (0 true, 1 elegant, 2 heavy)', default: 0, min: 0, max: 2, step: 1,
+  ...C, id: 'water.whaleSharkBuild', label: 'Whale shark build (0 true, 1 elegant, 2 heavy)', default: 2, min: 0, max: 2, step: 1,
 })
 /** Bubble rings blown in pods. 0 none. */
 export const whaleSharkBubbles = defineParam<number>({

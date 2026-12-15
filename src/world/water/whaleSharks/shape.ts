@@ -40,7 +40,7 @@ export const SHARK_LOD_TRIANGLE_BUDGET = [2600, 700, 140] as const
 export function bodySection(a: number, build = 0): { w: number; h: number; lift: number } {
   // Builds: 0 true to life, 1 long and elegant, 2 heavy.
   const headW = build === 1 ? 0.092 : build === 2 ? 0.165 : 0.125
-  const bodyH = build === 1 ? 0.052 : build === 2 ? 0.092 : 0.07
+  const bodyH = build === 1 ? 0.052 : build === 2 ? 0.086 : 0.07
   const nose = Math.min(1, a / 0.045)
   const round = Math.sqrt(Math.max(0, nose * (2 - nose)))
   // Width: the broad head carries right back to the gills, then the body tapers to a slim peduncle.
@@ -111,7 +111,9 @@ function addBody(b: Builder, lod: SharkLod, build: number): void {
       const sx = -Math.sin(th), sy = Math.cos(th)
       const ridge = 1 + ridges(around, a, build)
       // Flat head: squash the top and belly near the front; the mouth line runs across the front.
-      const flat = 1 - 0.25 * (1 - smooth01(a / 0.2)) * Math.abs(sy)
+      // The broad, flat head: flattest on the heavy build, carried a little further back.
+      const flatHead = build === 2 ? 0.36 : build === 1 ? 0.2 : 0.25
+      const flat = 1 - flatHead * (1 - smooth01(a / (build === 2 ? 0.24 : 0.2))) * Math.abs(sy)
       let y = sy * s.h * ridge * flat + s.lift
       const x = sx * s.w * ridge
       // The wide terminal mouth: a shallow crease across the lower front.

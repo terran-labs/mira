@@ -225,7 +225,11 @@ export class WhaleSharks {
     // pace that follows it. Never a flat constant.
     const swell: N = bioSwell(seeds.y, along.mul(0.8))
     const busyRipple = smoothstep(0.55, 1.0, sin(along.mul(9).sub(time.mul(activity.mul(2.2).add(1.1))).add(seeds.y.mul(6.283))).mul(0.5).add(0.5))
-    const level = float(0.2).add(activity.mul(0.12)).add(swell.mul(0.7)).add(busyRipple.mul(activity).mul(0.35))
+    // Its own breath, unlike the jellies' pulse: a slow nine to fourteen second rise and fall
+    // that travels from the head to the tail, so the spot rows light in sequence.
+    const breathRate = float(6.283185).div(seeds.y.mul(5).add(9))
+    const breath = sin(time.mul(breathRate).sub(along.mul(2.4)).add(seeds.x.mul(6.283))).mul(0.5).add(0.5)
+    const level = float(0.14).add(breath.mul(breath).mul(0.32)).add(activity.mul(0.1)).add(swell.mul(0.5)).add(busyRipple.mul(activity).mul(0.3))
     const ripple = seeds.z.mul(smoothstep(0.6, 1, sin(along.mul(18).sub(time.mul(2.2))).mul(0.5).add(0.5)))
     const youngSoft = mix(float(1), float(0.7), seeds.w)
     const dayDim = mix(float(0.18), float(1), nightVisNode)

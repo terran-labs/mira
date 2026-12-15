@@ -46,8 +46,11 @@ export function newPose(): WhaleSharkPose {
 /** A point a curious adult visits, or null to roam a lazy lobe instead. */
 export interface WhaleSharkInterest { x: number; y: number; z: number }
 
-/** Seconds either side for heading and turn: long enough to smooth a route's corners into a turn. */
-const H = 1.0
+/**
+ * Seconds either side for heading and turn: long enough that a giant comes round a corner with
+ * its weight, never snapping to a new heading.
+ */
+const H = 1.6
 /**
  * Seconds either side for velocity: short enough to follow a breach's launch (which climbs in
  * under two seconds), so the cord's damping and the drawn pitch see the true speed.
@@ -406,7 +409,8 @@ export function whaleSharkPose(
   // d(yaw)/dt for yaw = atan2(vx, vz).
   out.turn = hs > 0.3 ? (sz * accx - sx * accz) / (hs * hs) : 0
   out.pitch = Math.max(-1.35, Math.min(1.35, Math.atan2(vy, Math.max(hv, 0.5)) + p0.pitch))
-  out.bank = Math.max(-0.5, Math.min(0.5, out.turn * hs * 0.12)) + p0.bank
+  // A visible roll into every turn, as a heavy body leans on the water.
+  out.bank = Math.max(-0.6, Math.min(0.6, out.turn * hs * 0.25)) + p0.bank
   const m = fam.members[mi]
   // Beat rate is the animal's own; the stroke's size follows speed in the shader.
   out.tail = TAU * m.beat * t + (m.spotSeed & 1023) / 163

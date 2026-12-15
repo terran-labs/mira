@@ -676,7 +676,8 @@ function planMembers(seed: number, f: number, adultLength: number): WhaleSharkMe
       // Bigger animals beat slower; real whale sharks take several seconds a stroke.
       // Each its own beat, a fifth either side of the family's, so no two adults stroke in step.
       // Spread by the golden ratio from a seeded start, so within a family no two are alike.
-      beat: (adult ? 0.18 : 0.32) * (0.8 + 0.4 * ((draw(seed, f, 22) + m * 0.6180339887) % 1)),
+      // Giants beat slowly: about seven seconds a stroke for an adult, the young quicker.
+      beat: (adult ? 0.14 : 0.28) * (0.8 + 0.4 * ((draw(seed, f, 22) + m * 0.6180339887) % 1)),
       slotX, slotZ, slotY,
       // Ring slots: adults spread evenly round the outer ring, young round an inner one.
       ringAt: adult ? m / adults : (m - adults + 0.5) / young,
