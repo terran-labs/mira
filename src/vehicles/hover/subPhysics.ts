@@ -267,10 +267,7 @@ export class HoverSubPhysics {
     // The flight computer reads the flow at the centre of mass. The water's oscillating swell and
     // wave orbit are left out of the lift model (they enter below, through the linear water
     // terms), so they rock the hull without rectifying into a mean push off station (#716).
-    let comWet = 0
     {
-      const depth = waterSurface(terrain, com.x, com.z) - com.y
-      comWet = MathUtils.smoothstep(depth, -.15, .15)
       flow.copy(velocity)
       const along = flow.dot(forward), normal = flow.dot(up)
       const alpha = Math.atan2(-normal, along)
