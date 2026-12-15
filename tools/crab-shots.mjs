@@ -173,6 +173,22 @@ try {
       for (let v = 0; v < pos.count; v++) if (ids.includes(Math.round(part.getX(v)))) pos.setXYZ(v, 0, -5, 0)
       pos.needsUpdate = true
     }, take.collapse)
+    // Diagnosis: zero the flex weight of the named parts, which every gait and pose term multiplies by.
+    if (take.flexZero?.length) await page.evaluate(ids => {
+      const part = window.crabSystem().mesh.geometry.getAttribute('crabPart')
+      for (let v = 0; v < part.count; v++) if (ids.includes(Math.round(part.getX(v)))) part.setW(v, 0)
+      part.needsUpdate = true
+    }, take.flexZero)
+    // Diagnosis: the vertex and fragment code three actually compiled for the crab mesh.
+    if (take.dumpShader) {
+      const code = await page.evaluate(async () => {
+        const g = window.mira.game, m = window.crabSystem().mesh
+        const sh = await g.renderer.debug.getShaderAsync(g.scene, g.camera, m)
+        return { vertex: sh.vertexShader, fragment: sh.fragmentShader }
+      })
+      await writeFile(`${out}/${name}-vertex.wgsl`, code.vertex)
+      await writeFile(`${out}/${name}-fragment.wgsl`, code.fragment)
+    }
     const crab = await page.evaluate(([d, h]) => window.pickCrab(d, h), [take.dist ?? 5, take.height ?? 1.6])
     await ticks(page, 120)
     console.log(JSON.stringify({ debug: await page.evaluate(() => window.crabDebug()) }))
