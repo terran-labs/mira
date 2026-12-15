@@ -696,11 +696,20 @@ export class SpringFlora {
           if (chain && !chain.soft) {
             const yieldStrength = plantChainYield.value
             const limit = plantChainBend.value * 0.95
+            let ox = entry.x - bpx, oz = entry.z - bpz
+            if (size > 0 && (ox > half || ox < -half)) ox = wrapDelta(bpx, entry.x, size)
+            if (size > 0 && (oz > half || oz < -half)) oz = wrapDelta(bpz, entry.z, size)
+            let od = Math.hypot(ox, oz)
+            // Right under the body's middle: away is the way it is going.
+            if (od < 0.05) { ox = v.x; oz = v.z; od = Math.hypot(ox, oz) }
+            if (entry.yielding && yieldStrength > 0 && od > 1e-3) {
+              // Given way, and the body still in it: held over at its limit, away from the body,
+              // so it lies out from under the hull rather than standing up through it.
+              const k = Math.min(1, 8 * dt), tx = ox / od * limit, tz = oz / od * limit
+              lean.x += (tx - lean.x) * k; lean.z += (tz - lean.z) * k
+              lean.vx *= 1 - k; lean.vz *= 1 - k
+            }
             if (!entry.yielding && yieldStrength > 0) {
-              let ox = entry.x - bpx, oz = entry.z - bpz
-              if (size > 0 && (ox > half || ox < -half)) ox = wrapDelta(bpx, entry.x, size)
-              if (size > 0 && (oz > half || oz < -half)) oz = wrapDelta(bpz, entry.z, size)
-              const od = Math.hypot(ox, oz)
               if (od > 1e-3 && lean.x * ox + lean.z * oz < limit * od) {
                 if (bodyMass < 0) bodyMass = b.mass()
                 // Against the plant's own spring (as the recovery below): at 1, a body of the weight

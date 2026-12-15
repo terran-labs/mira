@@ -1,15 +1,16 @@
 /**
  * Issue 710: the owner's staghorn on Archipelago seed 8526 (root 208.0, -60.0, 651.7), with an
- * Omega driven into it. A capture for review, not a check.
+ * Omega driven into it as the owner's was, north along +z with the coral by its right front wheel.
+ * A capture for review, not a check.
  *
  *   tools/heavy.sh node tools/reef-chain-shots.mjs http://127.0.0.1:5613/ /tmp/out [after|before] [--phone|--desktop] [--webgl]
  *
  * `before` is the same build with `world.plantChain=0`: the soft reef as on beta v26.12.1409, drawn
  * by the sea wake and pressed to the keel. `after` is the jointed springs. Both: the Omega starts
- * 16 m east, already rolling west at about 2 m/s before the first frame (the filming rule: nothing
+ * 14 m south, already rolling north at about 2 m/s before the first frame (the filming rule: nothing
  * starts on frame one), drives into the coral, holds against it, then backs away. Frames are taken
- * from the owner's camera offset (10 m east, 1.3 m up of the Omega, as in his screenshot), with the
- * game paused for each. Writes frames, a clip (clip-<size>.mp4 at 15 frames a second of game time)
+ * from the owner's own camera (217.6, -57.6, 651.2, looking at his Omega's place), with the game
+ * paused for each. Writes frames, a clip (clip-<size>.mp4 at 15 frames a second of game time)
  * and trace-<size>.json: per frame the Omega's position and speed and the coral's spring lean.
  */
 import { chromium } from 'playwright-core'
@@ -58,8 +59,9 @@ try {
     await page.evaluate(root => {
       const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor
       window.V3 = V
-      const x = root.x + 16, z = root.z - 0.6
-      s.player.teleport(new V(x, t.heightAt(x, z) + 1.2, z), Math.PI / 2)
+      // His Omega stood at 207.6, 650.8 with the coral by its right front wheel: the same line, 14 m back.
+      const x = 207.0, z = root.z - 14
+      s.player.teleport(new V(x, t.heightAt(x, z) + 1.2, z), Math.PI)
       window.trace = []
       window.springLean = () => {
         const springs = t.benthic?.springs
@@ -76,8 +78,7 @@ try {
         window.trace.push({ label, tick: s.game.tick, x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), speed: +Math.hypot(v.x, v.z).toFixed(2), lean: window.springLean() })
       }
       window.frame = () => {
-        const p = s.player.body.translation()
-        s.camera.setCinematicPose(new V(p.x + 10, p.y + 1.3, p.z + 0.4), new V(p.x - 1, p.y - 0.3, p.z), 55)
+        s.camera.setCinematicPose(new V(217.6, -57.6, 651.2), new V(207.6, -58.9, 650.8), 55)
       }
       /** Throttle toward `speed` m/s; negative backs up. */
       window.drive = (speed) => {
@@ -92,7 +93,7 @@ try {
     }, ROOT)
     await ticks(120)
     const at = await page.evaluate(() => { const p = window.mira.player.body.translation(); return [p.x, p.y, p.z] })
-    if (Math.hypot(at[0] - (ROOT.x + 16), at[2] - (ROOT.z - 0.6)) > 3) throw new Error(`not at the start: ${at}`)
+    if (Math.hypot(at[0] - 207.0, at[2] - (ROOT.z - 14)) > 3) throw new Error(`not at the start: ${at}`)
     // Rolling before anything is recorded.
     await page.evaluate(() => window.drive(2))
     await ticks(150)
@@ -124,7 +125,7 @@ try {
     for (const f of frames) if (!f.keep) await rm(f.path)
     await rm(list)
     const leans = trace.map(t => t.lean ?? 0)
-    console.log(`${mode} ${size}: ${frames.length} frames, peak lean ${Math.max(...leans)}, last lean ${leans.at(-1)}, closest x ${Math.min(...trace.map(t => t.x))}, errors ${errors.length}`)
+    console.log(`${mode} ${size}: ${frames.length} frames, peak lean ${Math.max(...leans)}, last lean ${leans.at(-1)}, furthest z ${Math.max(...trace.map(t => t.z))}, errors ${errors.length}`)
     for (const e of errors.slice(0, 5)) console.log('  ' + e)
     await page.close()
   }

@@ -117,14 +117,13 @@ describe('every vehicle against the owner\'s staghorn on its springs', () => {
         // It moved: a vehicle meeting it pushes it over at least about 3 degrees.
         expect(run.peak).toBeGreaterThan(0.05)
         expect(run.peak).toBeLessThanOrEqual(plantChainBend.value + 1e-6)
-        // Back away and leave it: it returns to rest by its own spring.
+        // Leave it: the vehicle lifted 12 m clear of the plant (wherever it ended, in front of it or
+        // past it), and the plant returns to rest by its own spring.
         const input = (run.h.game as unknown as { input: { state: { y: number } } }).input.state
-        input.y = -1
-        for (let i = 0; i < Math.round(2 / FIXED_DT); i++) {
-          if (run.carried) { const lv = run.v.body.linvel(); run.v.body.setLinvel({ x: lv.x, y: lv.y, z: 4 }, true) }
-          run.step()
-        }
         input.y = 0
+        const p = run.v.body.translation()
+        run.v.body.setTranslation({ x: p.x + 12, y: p.y, z: p.z }, true)
+        run.v.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
         for (let i = 0; i < Math.round(6 / FIXED_DT); i++) run.step()
         expect(run.leans[0]).toBeLessThan(0.02)
       } finally { run.flora.dispose(); run.v.dispose(); run.h.world.free() }
@@ -186,5 +185,35 @@ describe('the game\'s soft reef is on the springs', () => {
       const after = f.mesh.instanceMatrix.array.slice(f.slot * 16, f.slot * 16 + 16)
       after.forEach((v, k) => expect(v).toBeCloseTo(rest[k], 2))
     } finally { reef.dispose(); world.free(); applyPlanet('volcanic', 1) }
+  })
+})
+
+describe('a yielded plant under a parked vehicle', () => {
+  // Bug this catches: a plant standing up through a cabin the moment it gives way (the "ghost" seen
+  // in the first drive of this change), or one left lying down after the vehicle has gone.
+  it('stays bent while a vehicle stands in it, and stands back up once it has gone', () => {
+    const h = harness()
+    const v = createVehicle(h.game, h.terrain, 'omega', new THREE.Vector3(0, 1.5, 0))
+    v.isLocal = true
+    const flora = new SpringFlora(h.world, 1000)
+    const c = chainOf(OWNER_STAGHORN.kind, OWNER_STAGHORN.scale, OWNER_STAGHORN.girth, OWNER_STAGHORN.yaw)
+    let lean = 0
+    flora.register({ x: 0.8, y: 0, z: -6, yaw: 0.8, radius: c.height, chain: c, wake: 24,
+      visible: () => true, shapes: () => [], draw: q => { lean = 2 * Math.acos(Math.min(1, Math.abs(q.w))) } })
+    const input = (h.game as unknown as { input: { state: { y: number } } }).input.state
+    const step = () => { flora.step(v.body, FIXED_DT); h.step(v) }
+    try {
+      for (let i = 0; i < 50; i++) step()
+      // Drive onto it, the root under the hull's edge as in the owner's screenshot, and stop there.
+      for (let i = 0; i < Math.round(4 / FIXED_DT) && v.body.translation().z > -6; i++) { input.y = -v.body.linvel().z < 3 ? 1 : 0; step() }
+      input.y = 0
+      for (let i = 0; i < Math.round(2 / FIXED_DT); i++) step()
+      const hull = v.body.translation()
+      expect(Math.abs(hull.z - -6), 'parked over the root').toBeLessThan(2.5)
+      expect(lean, 'held over while the hull is on it').toBeGreaterThan(plantChainBend.value * 0.6)
+      v.body.setTranslation({ x: hull.x + 12, y: hull.y, z: hull.z }, true)
+      for (let i = 0; i < Math.round(6 / FIXED_DT); i++) step()
+      expect(lean, 'up again once it has gone').toBeLessThan(0.02)
+    } finally { flora.dispose(); v.dispose(); h.world.free() }
   })
 })
