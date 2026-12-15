@@ -1563,7 +1563,14 @@ export class PostChain {
       this.setGraphEffectsActive(graph.clouds, graph.froxelFog)
       this.rideOverlay.uniforms.active.value = 0
       graph.pipeline.render()
-      if (graph.glass) this.glass!.render(graph.glass, graph.pipeline, true)
+      if (graph.glass) {
+        this.glass!.render(graph.glass, graph.pipeline, true)
+        // The covered draw marks GlassPost ready, as a live draw does. Record it the same way so
+        // the next play frame that draws no glass (Low quality, shader inactive) releases it
+        // again rather than skipping a release it thinks already happened (#408).
+        this.glassActive = true
+        this.glassReleasedReason = null
+      }
       this.coveredDraws++
       drew = true
     } finally {

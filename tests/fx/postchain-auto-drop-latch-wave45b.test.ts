@@ -815,6 +815,67 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     }
   })
 
+  it('releases the liquid glass surface again at Low after a covered warm-up draws a glass graph (#408)', async () => {
+    // Bug caught: a covered warm-up (entry or quality preparation warming a Medium or higher graph)
+    // draws glass, which marks GlassPost ready, while a player already sits at Low with the release
+    // recorded. The next Low frame skipped the release, so the drive glass surface stayed on with
+    // no glass drawn. The mock keeps GlassPost's own readiness: render sets it, release clears it.
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 800 / 450, 0.1, 2000)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    let ready = false
+    const coveredDraws: boolean[] = []
+    const mockGlass = {
+      covered: false,
+      build: () => ({ flatMode: false, blur: { update: vi.fn(), passes: [] } }),
+      render: vi.fn((_graph: unknown, _plain: unknown, covered?: boolean) => { if (covered) coveredDraws.push(true); ready = true }),
+      renderPlain: vi.fn(),
+      release: vi.fn(() => { ready = false }),
+      dispose: vi.fn(),
+    } as unknown as GlassPost
+    const renderer = makeRenderer(800, 450)
+    let level: QualityLevel = 3
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level, auto: true, pinned: false }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+      mockGlass,
+    )
+    try {
+      setParam(autoQuality.def.id, true)
+      setParam(glassStyle.def.id, GLASS_LIQUID)
+      applyPreset(3, 'desktop')
+      // Entry: glass graphs are built under cover, then play draws them.
+      const warm = { draw: () => chain.render(renderer, scene, camera), yieldFrame: async () => {} }
+      await chain.warmCovered(warm, presetObj(3, 'desktop'))
+      chain.render(renderer, scene, camera)
+      expect(ready).toBe(true)
+      coveredDraws.length = 0
+
+      level = 1
+      applyPreset(1, 'desktop')
+      chain.render(renderer, scene, camera)
+      expect(ready).toBe(false)
+
+      // A covered warm-up of the High graph draws glass while the player stays at Low.
+      await chain.warmCovered(warm, presetObj(3, 'desktop'))
+      expect(coveredDraws.length).toBeGreaterThan(0)
+      expect(ready).toBe(true)
+
+      // Back in play at Low: the surface must be released again, not left on with no glass drawn.
+      chain.render(renderer, scene, camera)
+      expect(ready).toBe(false)
+    } finally {
+      chain.dispose()
+      renderSpy.mockRestore()
+    }
+  })
+
   it('short-circuits bankOnSky on depth (d0 >= 0.99995) before view-ray normalization on lite/base tiers with 0 shaderScopeErrors (#445)', () => {
     const geom = new THREE.PlaneGeometry(2, 2)
     const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
