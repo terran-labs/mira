@@ -10,7 +10,7 @@ import {
   mushroomCapBounds, mushroomRestPoint, smallMushroom, type CapBounds, type MushroomContact,
 } from './mushroomContact'
 import { SceneryOccupancy } from './sceneryOccupancy'
-import { bendChainColliders, chainColliders, plantChainBend, plantChainYield, type PlantChain } from './plantChain'
+import { bendChainColliders, chainColliders, plantChainYield, type PlantChain } from './plantChain'
 import { newLean, recover, type Lean } from './sceneryContact'
 import type { FloraPick } from '../Terrain'
 
@@ -39,7 +39,9 @@ interface Active {
   pressed: number
   /** Its bend at the last press, radians, to see whether it is still going over. */
   lastBend: number
-  /** A solid chain gone soft under a vehicle that pushed it as far as it bends (issue 710). */
+  /** Given way: the lean it is held at, away from the body in it (its limit, along the push). */
+  holdX: number; holdZ: number
+  /** A solid chain given way to a vehicle that pushed it as far as it bends: held over at its limit (issue 710). */
   yielding: boolean
   /** The curve its bent points follow: the mushroom's, or a chain's over its whole height. */
   curve?: MushroomContact
@@ -459,8 +461,8 @@ export class SpringFlora {
       }
       const entry: Active = {
         plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(),
-        touchingBodies: new Set(), mushroom, popArmed: true, chain, pressed: 0, lastBend: 0, yielding: false,
-        curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.height } : undefined),
+        touchingBodies: new Set(), mushroom, popArmed: true, chain, pressed: 0, lastBend: 0, holdX: 0, holdZ: 0, yielding: false,
+        curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.neck } : undefined),
         cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
       }
       this.active.set(plant, entry)
@@ -687,60 +689,49 @@ export class SpringFlora {
             }
           }
           // A solid chain a body is in (issue 710). Contact itself presses it over, away from the
-          // body, by the body's mass against the plant's resistance: a vehicle stopped dead by a
-          // kinematic plant still bends it, as a truck leaning on a coral would. Held at its bend
-          // limit for a quarter second, or as far as a light body can bend it for 0.4 s, with the
-          // body still in it, it yields: its pieces go soft
-          // while the body passes and the body takes a drag by the plant's size instead. No plant
-          // is a wall and none goes flat: it stays bent at its full volume and stands back up.
+          // body, by the body's mass against the plant's own spring and resistance: a vehicle
+          // stopped dead by a kinematic plant still bends it, as a truck leaning on a coral would.
+          // Held at its bend limit for a quarter second, or as far as a light body can bend it for
+          // 0.4 s, it gives way: it goes over to its limit, away from the body, and stays there while
+          // the body is in it. It stays solid throughout: a body never passes through it. Where
+          // even its limit does not clear the hull (a root under the bodywork), the body rests
+          // against it, as against a mushroom.
           if (chain && !chain.soft) {
             const yieldStrength = plantChainYield.value
-            const limit = plantChainBend.value * 0.95
-            let ox = entry.x - bpx, oz = entry.z - bpz
-            if (size > 0 && (ox > half || ox < -half)) ox = wrapDelta(bpx, entry.x, size)
-            if (size > 0 && (oz > half || oz < -half)) oz = wrapDelta(bpz, entry.z, size)
+            const limit = chain.bend * 0.95
+            // Away from the hull where it touches: from the contact on the body's surface to the
+            // root, so a plant against a flank goes over sideways, out of the way, not ahead of it.
+            const cx = hit.point1.x, cz = hit.point1.z
+            let ox = entry.x - cx, oz = entry.z - cz
+            if (size > 0 && (ox > half || ox < -half)) ox = wrapDelta(cx, entry.x, size)
+            if (size > 0 && (oz > half || oz < -half)) oz = wrapDelta(cz, entry.z, size)
             let od = Math.hypot(ox, oz)
-            // Right under the body's middle: away is the way it is going.
+            // The contact right over the root: away from the body's middle, else the way it is going.
+            if (od < 0.05) { ox = entry.x - bpx; oz = entry.z - bpz; od = Math.hypot(ox, oz) }
             if (od < 0.05) { ox = v.x; oz = v.z; od = Math.hypot(ox, oz) }
-            if (entry.yielding && yieldStrength > 0 && od > 1e-3) {
-              // Given way, and the body still in it: held over at its limit, away from the body,
-              // so it lies out from under the hull rather than standing up through it.
-              const k = Math.min(1, 8 * dt), tx = ox / od * limit, tz = oz / od * limit
-              lean.x += (tx - lean.x) * k; lean.z += (tz - lean.z) * k
-              lean.vx *= 1 - k; lean.vz *= 1 - k
-            }
             if (!entry.yielding && yieldStrength > 0) {
               if (od > 1e-3 && lean.x * ox + lean.z * oz < limit * od) {
                 if (bodyMass < 0) bodyMass = b.mass()
                 // Against the plant's own spring (as the recovery below): at 1, a body of the weight
                 // scale's unit holds a plant of unit resistance just past its limit.
                 const stiffness = (17 * sceneryStemStrength.value + 1) / Math.pow(Math.max(1, chain.height / 4), 0.75)
-                const press = 1.4 * yieldStrength * stiffness * plantChainBend.value
+                const press = 1.4 * yieldStrength * stiffness * chain.bend
                   * Math.pow(Math.max(10, bodyMass) / 30, 0.3) / Math.sqrt(this.inertiaOf(entry)) * dt
                 this.addLeanVel(lean, ox / od * press, oz / od * press)
               }
-              // Held: at its limit, or bent as far as this body can bend it (it has stopped moving
-              // and so has the body). Either way the body is still in it, pressing.
-              const atLimit = lean.x * lean.x + lean.z * lean.z >= limit * limit
-              // (The spring and the press trade velocity every step, so it is the bend itself that is watched.)
+              // Held: at its limit, or bent as far as this body can bend it (it has stopped going
+              // over and the body has stopped). It is the bend that is watched: the spring and the
+              // press trade velocity every step.
               const bend = Math.hypot(lean.x, lean.z)
+              const atLimit = bend >= limit
               const held = Math.abs(bend - entry.lastBend) < 0.2 * dt && Math.hypot(v.x, v.z) < 1 && bend > 0.3
               entry.lastBend = bend
               if (atLimit || held) {
                 entry.pressed += dt
-                if (entry.pressed >= (atLimit ? 0.25 : 0.4)) {
-                  entry.yielding = true
-                  for (const col of entry.colliders) if (col.isValid()) col.setSensor(true)
-                }
+                if (entry.pressed >= (atLimit ? 0.25 : 0.4)) entry.yielding = true
               }
             }
-            if (entry.yielding && yieldStrength > 0) {
-              // Only ever slows the body, level, a share by the plant's size, at most a tenth a step.
-              const take = Math.min(0.1, 0.35 * yieldStrength * Math.sqrt(this.inertiaOf(entry)) * dt)
-              if (bodyMass < 0) bodyMass = b.mass()
-              impulse.set(-v.x * take * bodyMass, 0, -v.z * take * bodyMass)
-              if (Number.isFinite(impulse.x + impulse.z)) b.applyImpulse(impulse, true)
-            }
+            if (entry.yielding && od > 1e-3) { entry.holdX = ox / od * limit; entry.holdZ = oz / od * limit }
           }
           entry.touchingBodies.add(handle)
         } else {
@@ -777,9 +768,16 @@ export class SpringFlora {
       const entry = list[k]
       const { plant, hinge, lean, mushroom, chain } = entry
       // A yielded chain is solid again once nothing is in it and it has risen past half its bend.
-      if (entry.yielding && entry.touchingBodies.size === 0 && Math.hypot(lean.x, lean.z) < plantChainBend.value * 0.5) {
-        entry.yielding = false
-        for (const col of entry.colliders) if (col.isValid()) col.setSensor(chain!.soft)
+      if (entry.yielding && entry.touchingBodies.size === 0) entry.yielding = false
+      if (entry.yielding) {
+        // Given way with a body still in it: held over, eased to its hold, its spring not pulling back.
+        const k = Math.min(1, 3 * dt)
+        lean.x += (entry.holdX - lean.x) * k; lean.z += (entry.holdZ - lean.z) * k
+        lean.vx = lean.vz = 0
+        const angle = setTiltQuat(lean, tilt)
+        bendChainColliders(hinge, chain!, lean.x, lean.z, angle)
+        plant.draw(tilt)
+        continue
       }
       if (!entry.yielding && entry.touchingBodies.size === 0) entry.pressed = 0
       if (!(lean.vx || lean.vz || lean.x || lean.z)) continue
@@ -788,7 +786,7 @@ export class SpringFlora {
       const heightScale = mushroom ? Math.max(1, mushroom.scale) : chain ? Math.max(1, chain.height / 4) : 1
       const stiffness = mushroom || chain ? stemK / Math.pow(heightScale, 0.75) : stemK
       const damping = mushroom || chain ? 4 / Math.pow(heightScale, 0.45) : 4
-      recover(lean, dt, stiffness, damping, chain ? plantChainBend.value : maxBend)
+      recover(lean, dt, stiffness, damping, chain ? chain.bend : maxBend)
       const angle = setTiltQuat(lean, tilt)
       if (mushroom) bendMushroomColliders(hinge, mushroom, lean.x, lean.z, angle)
       else if (chain) bendChainColliders(hinge, chain, lean.x, lean.z, angle)

@@ -58,11 +58,12 @@ export const plantChainSolidGirth = defineParam({
 })
 
 /**
- * How a solid plant pushed as far as it bends gives way: 0 never (it is a wall at its limit), 1 it
- * goes soft under the vehicle still pressing it and drags it back by its size instead.
+ * How readily a solid plant gives way to a vehicle pressing it: 0 never past where its spring
+ * balances the push, 1 it is pressed over by the vehicle's weight and, once held, goes over to its
+ * limit away from the vehicle. It stays solid either way.
  */
 export const plantChainYield = defineParam({
-  id: 'world.plantChainYield', label: 'Large plants: give way when bent fully (drag strength)', group: 'World', scope: 'world',
+  id: 'world.plantChainYield', label: 'Large plants: how readily they give way to a vehicle', group: 'World', scope: 'world',
   default: 1, min: 0, max: 3, step: 0.05,
 })
 
@@ -90,6 +91,42 @@ export interface ChainShape {
   foot: number
   /** Volume of all its pieces at unit size, cubic metres. */
   volume: number
+  /**
+   * Height of its neck at unit size: it bends on the curve below it, and everything above rides
+   * the neck's tangent as one, as a mushroom's cap does. Chosen from its shape so that nothing
+   * below the neck is squeezed to less than half its length on the inside of a full bend.
+   */
+  neck: number
+  /** The most it may bend at the neck, radians: below `plantChainBend` for a plant too wide low down to bend further without squeezing. */
+  bend: number
+}
+
+/** The most a vertex on the inside of a full bend may be squeezed: to half its length. */
+const SQUEEZE_MOST = 0.5
+
+/**
+ * The neck and bend limit of a shape: the neck the least squeezed anything below it is at the
+ * setting's bend, and then the bend held to what keeps that within SQUEEZE_MOST. A vertex `r` from
+ * the axis on a curve of length `neck` turned through `bend` is squeezed by about r * bend / neck.
+ */
+function neckOf(position: ArrayLike<number>, H: number, setting: number): { neck: number; bend: number } {
+  const n = Math.floor(position.length / 3)
+  const STEPS = 32
+  const widest = new Float64Array(STEPS + 1)
+  for (let i = 0; i < n; i++) {
+    const y = position[i * 3 + 1]
+    if (y < 0) continue
+    const k = Math.min(STEPS, Math.ceil((y / H) * STEPS))
+    widest[k] = Math.max(widest[k], Math.hypot(position[i * 3], position[i * 3 + 2]))
+  }
+  for (let k = 1; k <= STEPS; k++) widest[k] = Math.max(widest[k], widest[k - 1])
+  let neck = H, squeeze = Infinity
+  for (let k = Math.ceil(STEPS * 0.2); k <= STEPS; k++) {
+    const h = (k / STEPS) * H, q = widest[k] * setting / h
+    if (q < squeeze - 1e-9) { squeeze = q; neck = h }
+  }
+  const bend = squeeze > SQUEEZE_MOST ? setting * SQUEEZE_MOST / squeeze : setting
+  return { neck, bend }
 }
 
 const hullVolume = (v: Float32Array, idx: Uint32Array): number => {
@@ -176,7 +213,8 @@ export function chainShape(position: ArrayLike<number>, top: number, bands = CHA
     }
     if (pieces.length) out.push({ at, pieces })
   }
-  return { top: H, bands: out, foot, volume }
+  const { neck, bend } = neckOf(position, H, plantChainBend.value)
+  return { top: H, bands: out, foot, volume, neck, bend }
 }
 
 /** One plant's chain: its shape and how it stands. */
@@ -192,13 +230,17 @@ export interface PlantChain {
   soft: boolean
   /** Inertia against a push, 1 for a plant of a cubic metre or less. */
   resistance: number
+  /** Metres from the root to its neck as drawn; see ChainShape.neck. */
+  neck: number
+  /** The most it bends, radians (ChainShape.bend). */
+  bend: number
 }
 
 /** A plant's chain from its drawn shape, girth, height scale and yaw. Size alone decides how it answers. */
 export function plantChain(shape: ChainShape, girth: number, scale: number, yaw: number): PlantChain {
   const volume = shape.volume * girth * girth * scale
   return {
-    shape, girth, scale, yaw, height: shape.top * scale,
+    shape, girth, scale, yaw, height: shape.top * scale, neck: shape.neck * scale, bend: shape.bend,
     soft: shape.foot * girth < plantChainSolidGirth.value,
     // As a mushroom's (mushroomResistance, then its 0.85 power in SpringFlora): a grown 3.6 m
     // mushroom resists 2.5, and resistance grows as the square of size. A slight plant (less
@@ -252,10 +294,13 @@ export function bendChainColliders(body: RAPIER.RigidBody, c: PlantChain, x: num
   let k = 0
   const count = body.numColliders()
   for (const band of c.shape.bands) {
-    sampleMushroomBend(c.height, angle, band.at, sample)
-    centre.set(dx * sample.offset, sample.height, dz * sample.offset)
+    // The band's joint on the curve below the neck, or carried rigidly on the neck's tangent above it.
+    const y = band.at * c.height, yc = Math.min(y, c.neck)
+    sampleMushroomBend(c.neck, angle, c.neck > 1e-4 ? yc / c.neck : 0, sample)
     if (angle > 0) turn.setFromAxisAngle(axis, sample.angle)
     else turn.identity()
+    a.set(0, y - yc, 0).applyQuaternion(turn)
+    centre.set(dx * sample.offset + a.x, sample.height + a.y, dz * sample.offset + a.z)
     for (let p = 0; p < band.pieces.length && k < count; p++, k++) {
       const col = body.collider(k)
       col.setTranslationWrtParent(centre)
@@ -264,14 +309,22 @@ export function bendChainColliders(body: RAPIER.RigidBody, c: PlantChain, x: num
   }
 }
 
-/** A point of the plant's frame at height `y` above the root, swung onto the bent curve. For tests and anchors. */
+/**
+ * Where the drawing puts a vertex of the plant, given its rest place in the plant's frame (root at
+ * the origin, the instance's girth, height and yaw applied) and a lean of (leanX, leanZ) radians:
+ * the same arithmetic as `curveOntoSpring` (mushroomBendNode.ts) runs per vertex. Its rest height,
+ * held to the neck's, picks the point and tangent of the curve; the rest of it (its section, and
+ * all of it above the neck) is swung by that tangent. A function of the rest place alone, so vertices that meet at rest meet
+ * bent, and the skin stays closed at any bend.
+ */
 export function chainBentPoint(c: PlantChain, leanX: number, leanZ: number, local: { x: number; y: number; z: number }, out: THREE.Vector3): THREE.Vector3 {
   const angle = Math.hypot(leanX, leanZ)
   if (!(angle > 1e-6)) return out.set(local.x, local.y, local.z)
   const dx = leanX / angle, dz = leanZ / angle
   axis.set(dz, 0, -dx)
-  const t = c.height > 1e-4 ? Math.max(0, Math.min(1, local.y / c.height)) : 0
-  sampleMushroomBend(c.height, angle, t, sample)
-  a.set(local.x, Math.max(0, local.y - c.height), local.z).applyQuaternion(turn.setFromAxisAngle(axis, sample.angle))
+  const y = Math.max(0, Math.min(c.neck, local.y))
+  const t = c.neck > 1e-4 ? y / c.neck : 0
+  sampleMushroomBend(c.neck, angle, t, sample)
+  a.set(local.x, local.y - y, local.z).applyQuaternion(turn.setFromAxisAngle(axis, sample.angle))
   return out.set(a.x + dx * sample.offset, a.y + sample.height, a.z + dz * sample.offset)
 }

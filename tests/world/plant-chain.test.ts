@@ -12,7 +12,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { initPhysics, FIXED_DT } from '../../src/core/physics'
+import { initPhysics, FIXED_DT, RAPIER } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { createVehicle, VEHICLE_KINDS } from '../../src/vehicles'
 import { SpringFlora } from '../../src/world/terrain/springFlora'
@@ -28,6 +28,12 @@ afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.defau
 const SOFT_KINDS = Array.from({ length: REEF_KIND_COUNT }, (_, k) => k).filter(benthicSoft)
 /** The staghorn in the owner's screenshot: seed 8526's reef layout, scale 1.12, girth 0.96. */
 const OWNER_STAGHORN = { kind: REEF_KIND.staghornCoral, scale: 1.12, girth: 0.96, yaw: 0.8 }
+/**
+ * Metres a plant piece may sink into a hull for a step or two while the solver pushes them apart.
+ * A trunk standing through bodywork (the owner's v26.12.1409 frames, the first cut of this change)
+ * is metres in.
+ */
+const PIERCE_MOST = 0.25
 
 function chainOf(kind: number, scale: number, girth: number, yaw: number): PlantChain {
   const shape = buildReefShape(kind, 8526)
@@ -62,13 +68,13 @@ describe('a soft reef form cut into a chain', () => {
   it('never lies down as a sheet: bent as far as it goes it still stands over half its height', () => {
     for (const kind of SOFT_KINDS) {
       const c = chainOf(kind, 1.12, 0.96, 0.8)
-      expect(standing(c, plantChainBend.value), `kind ${kind}`).toBeGreaterThan(c.height * 0.5)
+      expect(standing(c, c.bend), `kind ${kind}`).toBeGreaterThan(c.height * 0.5)
     }
   })
 })
 
 /** A plant in a fresh world, a vehicle pushed at it, and what the plant and the vehicle did. */
-type Layout = (halfWidth: number, reach: number) => { x: number; z: number }[]
+type Layout = (halfWidth: number, reach: number, foot: number) => { x: number; z: number }[]
 function pushInto(kind: (typeof VEHICLE_KINDS)[number]['kind'], layout: Layout, seconds: number) {
   const h = harness()
   const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 1.5, 0))
@@ -80,7 +86,12 @@ function pushInto(kind: (typeof VEHICLE_KINDS)[number]['kind'], layout: Layout, 
   for (const band of c.shape.bands) for (const piece of band.pieces) for (let i = 0; i < piece.vertices.length; i += 3) {
     reach = Math.max(reach, Math.hypot(piece.vertices[i], piece.vertices[i + 2]) * c.girth)
   }
-  const plants = layout(hullOf(v.body).halfWidth, reach)
+  // Its foot: how far its lowest band reaches from the axis. No bend moves that.
+  let foot = 0
+  for (const piece of c.shape.bands[0].pieces) for (let i = 0; i < piece.vertices.length; i += 3) {
+    foot = Math.max(foot, Math.hypot(piece.vertices[i], piece.vertices[i + 2]) * c.girth)
+  }
+  const plants = layout(hullOf(v.body).halfWidth, reach, foot)
   const leans = plants.map(() => 0)
   plants.forEach((p, i) => flora.register({
     x: p.x, y: 0, z: p.z, yaw: OWNER_STAGHORN.yaw, radius: c.height, chain: c, wake: 24,
@@ -90,6 +101,11 @@ function pushInto(kind: (typeof VEHICLE_KINDS)[number]['kind'], layout: Layout, 
   // Settle on the ground first: nothing starts inside the push.
   for (let i = 0; i < 50; i++) step()
   let peak = 0, finite = true
+  // The deepest any plant piece sinks into the vehicle's own solid colliders, metres (negative is in).
+  let deepest = Infinity
+  const chassis: RAPIER.Collider[] = []
+  for (let i = 0; i < v.body.numColliders(); i++) if (!v.body.collider(i).isSensor()) chassis.push(v.body.collider(i))
+  const active = (flora as unknown as { activeList: { colliders: RAPIER.Collider[] }[] }).activeList
   const input = (h.game as unknown as { input: { state: { y: number } } }).input.state
   const startZ = v.body.translation().z
   // A craft whose drive throttle does not move it along the ground (a jet hovers on another axis)
@@ -101,11 +117,15 @@ function pushInto(kind: (typeof VEHICLE_KINDS)[number]['kind'], layout: Layout, 
     // Its own throttle, held toward 8 m/s along its nose (-z). A plant in the way takes it back.
     else input.y = -v.body.linvel().z < 8 ? 1 : 0
     step()
+    for (const e of active) for (const col of e.colliders) for (const ch of chassis) {
+      const hit = ch.contactCollider(col, 0)
+      if (hit) deepest = Math.min(deepest, hit.distance)
+    }
     peak = Math.max(peak, ...leans)
     const p = v.body.translation()
     if (!Number.isFinite(p.x + p.y + p.z) || leans.some(l => !Number.isFinite(l))) finite = false
   }
-  return { h, v, flora, leans, peak, finite, step, carried }
+  return { h, v, flora, leans, peak, finite, step, carried, deepest }
 }
 
 describe('every vehicle against the owner\'s staghorn on its springs', () => {
@@ -117,6 +137,8 @@ describe('every vehicle against the owner\'s staghorn on its springs', () => {
         // It moved: a vehicle meeting it pushes it over at least about 3 degrees.
         expect(run.peak).toBeGreaterThan(0.05)
         expect(run.peak).toBeLessThanOrEqual(plantChainBend.value + 1e-6)
+        // Solid all the way: no piece of it is ever drawn far into the bodywork.
+        expect(run.deepest, 'deepest a plant piece went into the hull').toBeGreaterThan(-PIERCE_MOST)
         // Leave it: the vehicle lifted 12 m clear of the plant (wherever it ended, in front of it or
         // past it), and the plant returns to rest by its own spring.
         const input = (run.h.game as unknown as { input: { state: { y: number } } }).input.state
@@ -129,16 +151,18 @@ describe('every vehicle against the owner\'s staghorn on its springs', () => {
       } finally { run.flora.dispose(); run.v.dispose(); run.h.world.free() }
     })
 
-    it(`${kind}: drives down a grove of them, brushing both sides, and comes out past it`, () => {
-      // Plants either side of its line, their crowns reaching a third of their reach into its path:
-      // a hull of any width brushes them, its body fits between.
-      const grove: Layout = (halfWidth, reach) => {
-        const x = halfWidth + reach * 0.67
+    it(`${kind}: drives down a grove of them standing just clear of its hull, and comes out past it`, () => {
+      // Plants either side of its line, standing just clear of the hull at their widest low down
+      // (no bend moves a plant's foot), their crowns no more than 0.15 m short of its path: a
+      // vehicle that drifts or is nudged brushes them, and its body fits between.
+      const grove: Layout = (halfWidth, reach, foot) => {
+        const x = halfWidth + Math.max(foot + 0.05, reach - 0.15)
         return [-8, -16, -24].flatMap(z => [{ x: -x, z }, { x, z }])
       }
       const run = pushInto(kind, grove, 9)
       try {
         expect(run.finite).toBe(true)
+        expect(run.deepest, 'deepest a plant piece went into the hull').toBeGreaterThan(-PIERCE_MOST)
         expect(run.v.body.translation().z).toBeLessThan(-27)
       } finally { run.flora.dispose(); run.v.dispose(); run.h.world.free() }
     })
@@ -188,32 +212,103 @@ describe('the game\'s soft reef is on the springs', () => {
   })
 })
 
-describe('a yielded plant under a parked vehicle', () => {
-  // Bug this catches: a plant standing up through a cabin the moment it gives way (the "ghost" seen
-  // in the first drive of this change), or one left lying down after the vehicle has gone.
-  it('stays bent while a vehicle stands in it, and stands back up once it has gone', () => {
+describe('a plant under a vehicle that stops on it', () => {
+  // Bug this catches: a trunk standing up through bodywork (the first cut of this change, where a
+  // plant that gave way went soft), or a plant left lying down after the vehicle has gone.
+  it('the vehicle rests against it, pressed over, never through it, and it stands up once it has gone', () => {
     const h = harness()
     const v = createVehicle(h.game, h.terrain, 'omega', new THREE.Vector3(0, 1.5, 0))
     v.isLocal = true
     const flora = new SpringFlora(h.world, 1000)
     const c = chainOf(OWNER_STAGHORN.kind, OWNER_STAGHORN.scale, OWNER_STAGHORN.girth, OWNER_STAGHORN.yaw)
     let lean = 0
-    flora.register({ x: 0.8, y: 0, z: -6, yaw: 0.8, radius: c.height, chain: c, wake: 24,
+    // The root 1 m off the Omega's line, under its front wing, as in the owner's screenshot.
+    flora.register({ x: 1, y: 0, z: -6, yaw: 0.8, radius: c.height, chain: c, wake: 24,
       visible: () => true, shapes: () => [], draw: q => { lean = 2 * Math.acos(Math.min(1, Math.abs(q.w))) } })
     const input = (h.game as unknown as { input: { state: { y: number } } }).input.state
-    const step = () => { flora.step(v.body, FIXED_DT); h.step(v) }
+    const chassis: RAPIER.Collider[] = []
+    for (let i = 0; i < v.body.numColliders(); i++) if (!v.body.collider(i).isSensor()) chassis.push(v.body.collider(i))
+    const active = (flora as unknown as { activeList: { colliders: RAPIER.Collider[] }[] }).activeList
+    let deepest = Infinity, pressed = 0
+    const step = () => {
+      flora.step(v.body, FIXED_DT); h.step(v)
+      for (const e of active) for (const col of e.colliders) for (const ch of chassis) {
+        const hit = ch.contactCollider(col, 0)
+        if (hit) deepest = Math.min(deepest, hit.distance)
+      }
+    }
     try {
       for (let i = 0; i < 50; i++) step()
-      // Drive onto it, the root under the hull's edge as in the owner's screenshot, and stop there.
-      for (let i = 0; i < Math.round(4 / FIXED_DT) && v.body.translation().z > -6; i++) { input.y = -v.body.linvel().z < 3 ? 1 : 0; step() }
+      // Drive on at a walk for four seconds, then let go of the throttle.
+      for (let i = 0; i < Math.round(4 / FIXED_DT); i++) { input.y = -v.body.linvel().z < 3 ? 1 : 0; step(); pressed = Math.max(pressed, lean) }
       input.y = 0
       for (let i = 0; i < Math.round(2 / FIXED_DT); i++) step()
+      expect(pressed, 'pressed over by the hull').toBeGreaterThan(0.3)
+      expect(deepest, 'deepest a plant piece went into the hull').toBeGreaterThan(-PIERCE_MOST)
       const hull = v.body.translation()
-      expect(Math.abs(hull.z - -6), 'parked over the root').toBeLessThan(2.5)
-      expect(lean, 'held over while the hull is on it').toBeGreaterThan(plantChainBend.value * 0.6)
-      v.body.setTranslation({ x: hull.x + 12, y: hull.y, z: hull.z }, true)
+      v.body.setTranslation({ x: hull.x - 12, y: hull.y, z: hull.z + 12 }, true)
+      v.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
       for (let i = 0; i < Math.round(6 / FIXED_DT); i++) step()
       expect(lean, 'up again once it has gone').toBeLessThan(0.02)
     } finally { flora.dispose(); v.dispose(); h.world.free() }
+  })
+})
+
+describe('a bent plant stays one body', () => {
+  // Bug this catches: a joint that opens, so a branch hangs apart from its trunk or a step shows
+  // where two sections meet. The drawing bends each vertex by its rest place alone (curveOntoSpring,
+  // mirrored by chainBentPoint), so every vertex the mesh shares stays shared and no edge tears.
+  it('keeps every edge of every soft form within a factor of two of its rest length, bent fully any way', () => {
+    for (const kind of SOFT_KINDS) {
+      const shape = buildReefShape(kind, 8526)
+      const c = plantChain(chainShape(shape.position, shape.top), OWNER_STAGHORN.girth, OWNER_STAGHORN.scale, 0.8)
+      const cos = Math.cos(c.yaw), sin = Math.sin(c.yaw)
+      const n = shape.position.length / 3
+      const rest = new Float32Array(n * 3)
+      for (let i = 0; i < n; i++) {
+        const x = shape.position[i * 3] * c.girth, z = shape.position[i * 3 + 2] * c.girth
+        rest[i * 3] = x * cos + z * sin; rest[i * 3 + 1] = shape.position[i * 3 + 1] * c.scale; rest[i * 3 + 2] = -x * sin + z * cos
+      }
+      const out = new THREE.Vector3(), bent = new Float32Array(n * 3)
+      for (const dir of [0, Math.PI / 2, Math.PI, 4]) {
+        const lx = Math.cos(dir) * c.bend, lz = Math.sin(dir) * c.bend
+        for (let i = 0; i < n; i++) {
+          chainBentPoint(c, lx, lz, { x: rest[i * 3], y: rest[i * 3 + 1], z: rest[i * 3 + 2] }, out)
+          bent[i * 3] = out.x; bent[i * 3 + 1] = out.y; bent[i * 3 + 2] = out.z
+          expect(Number.isFinite(out.x + out.y + out.z)).toBe(true)
+        }
+        let worst = 1
+        const len = (arr: Float32Array, i: number, j: number) => Math.hypot(arr[i * 3] - arr[j * 3], arr[i * 3 + 1] - arr[j * 3 + 1], arr[i * 3 + 2] - arr[j * 3 + 2])
+        for (let t = 0; t < shape.index.length; t += 3) for (const [i, j] of [[0, 1], [1, 2], [2, 0]]) {
+          const a = shape.index[t + i], b = shape.index[t + j], r = len(rest, a, b)
+          if (r < 1e-4) continue
+          const k = len(bent, a, b) / r
+          worst = Math.max(worst, k, 1 / k)
+        }
+        expect(worst, `kind ${kind}, lean toward ${dir.toFixed(2)} rad`).toBeLessThan(2)
+      }
+    }
+  })
+
+  it('keeps each band of its colliders touching the next, bent fully', async () => {
+    const { createWorld } = await import('../../src/core/physics')
+    const { bendChainColliders, chainColliders } = await import('../../src/world/terrain/plantChain')
+    for (const kind of SOFT_KINDS) {
+      const world = createWorld(9.81)
+      try {
+        const c = chainOf(kind, OWNER_STAGHORN.scale, OWNER_STAGHORN.girth, 0.8)
+        const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased())
+        const cols = chainColliders(c).map(d => world.createCollider(d, body))
+        bendChainColliders(body, c, c.bend, 0, c.bend)
+        const bands: RAPIER.Collider[][] = []
+        let k = 0
+        for (const band of c.shape.bands) bands.push(cols.slice(k, (k += band.pieces.length)))
+        for (let b = 0; b + 1 < bands.length; b++) {
+          let gap = Infinity
+          for (const p of bands[b]) for (const q of bands[b + 1]) { const hit = p.contactCollider(q, 1); if (hit) gap = Math.min(gap, hit.distance) }
+          expect(gap, `kind ${kind}, bands ${b} and ${b + 1}`).toBeLessThanOrEqual(0.01)
+        }
+      } finally { world.free() }
+    }
   })
 })

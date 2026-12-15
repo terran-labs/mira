@@ -121,10 +121,15 @@ const reefFirmness = (kind: number): number =>
   kind === REEF_KIND.staghornCoral ? 1 : kind === REEF_KIND.fanCoral ? 0.75 : 0.55
 
 /** What one draw of the polyp material is told about its kind (`onObjectUpdate`). */
-interface ReefFlex { kind: number; invTop: number; v: THREE.Vector4; chained: boolean }
+interface ReefFlex {
+  kind: number; invTop: number; v: THREE.Vector4; chained: boolean
+  /** A chained form's neck at unit size (plantChain.ts): it bends below it, the rest rides its tangent. */
+  neck?: number
+}
 const NO_FLEX = new THREE.Vector4(0, 0, 0, 0)
 /**
- * (bend, 1 / the shape's top, sway, chained) for a soft patch; all zero for anything stony.
+ * (bend, 1 / the shape's top, sway, neck) for a soft patch; all zero for anything stony. The neck,
+ * a chained form's at unit size, is 0 for a form that is not chained.
  * A chained patch (issue 710) is bent by its springs through its instances, not by the wake.
  */
 function reefFlexOf(object: THREE.Object3D | undefined): THREE.Vector4 {
@@ -134,7 +139,7 @@ function reefFlexOf(object: THREE.Object3D | undefined): THREE.Vector4 {
   const supple = waterPlantWake.value > 0 ? Math.max(0, Math.min(1.5, suppleOf(f.kind))) : 0
   const bend = f.chained ? 0 : Math.max(0, Math.min(2, reefBend.value)) * supple
   const sway = Math.max(0, Math.min(3, reefSway.value)) * supple
-  return f.v.set(Number.isFinite(bend) ? bend : 0, f.invTop, Number.isFinite(sway) ? sway : 0, f.chained ? 1 : 0)
+  return f.v.set(Number.isFinite(bend) ? bend : 0, f.invTop, Number.isFinite(sway) ? sway : 0, f.chained ? Math.max(0.05, f.neck ?? 1) : 0)
 }
 
 /** A soft form a vehicle can brush, for the drag. */
@@ -160,7 +165,8 @@ function reefFlexNode(flex: N): N {
       const share = positionGeometry.y.mul(flex.y).clamp(0, 1).toVar()
       // A chained form (issue 710): its spring's tilt is in the instance. Swing each section onto
       // the spring's curve, as the colliders are posed, before the current's sway goes on top.
-      If(flex.w.greaterThan(0.5), () => { curveOntoSpring(p, share, float(1).div(max(flex.y, 1e-3))) })
+      // Below the neck it is on the curve; above it, rigid on the neck's tangent (t held at 1).
+      If(flex.w.greaterThan(0.001), () => { curveOntoSpring(p, positionGeometry.y.div(flex.w).clamp(0, 1), flex.w) })
       If(share.greaterThan(0.001), () => {
         const above = max(p.y.sub(foot.y), 0).toVar()
         // Height above the foot over share of the height is the drawn form's whole height.
@@ -189,7 +195,7 @@ function reefFlexNode(flex: N): N {
         // Under a hull the form bows to its keel instead of standing through it (issue 533,
         // keelBend.ts): an anemone's arms or a fan lie down beneath a truck and rise behind it.
         // A chained form never: it stands in the hull's way and bends on its own joints instead.
-        If(flex.w.lessThan(0.5).and(keelUniform.x.greaterThan(0.001)).and(wake.xy.dot(wake.xy).mul(reach.mul(reach)).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
+        If(flex.w.lessThan(0.001).and(keelUniform.x.greaterThan(0.001)).and(wake.xy.dot(wake.xy).mul(reach.mul(reach)).greaterThan(KEEL_LEAN_FROM * KEEL_LEAN_FROM)), () => {
           const asideNow = off.length().toVar()
           const standing = above.sub(drop).toVar()
           const bow = keelBowNode(vec4(wake.xy.mul(reach), wake.z, wake.w), foot.y, above, asideNow, standing).toVar()
@@ -1103,7 +1109,10 @@ export class BenthicReef implements System {
       const mesh = new THREE.InstancedMesh(split ? this.halfFor(kindIdx, ROCK_HALF) : this.geometryFor(kindIdx), this.materials[family], list.length)
       const softKind = benthicSoft(kindIdx)
       if (softKind) {
-        const flex: ReefFlex = { kind: kindIdx, invTop: 1 / Math.max(0.5, this.shapeFor(kindIdx).top), v: new THREE.Vector4(), chained: !!this.springs }
+        const flex: ReefFlex = {
+          kind: kindIdx, invTop: 1 / Math.max(0.5, this.shapeFor(kindIdx).top), v: new THREE.Vector4(),
+          chained: !!this.springs, neck: this.springs ? this.chainFor(kindIdx).neck : undefined,
+        }
         mesh.userData.reefFlex = flex
       }
       const softList = this.soft[Math.floor(b / BENTHIC_KIND_COUNT)]
