@@ -14,7 +14,7 @@
  * Plain arithmetic: no three.js, no allocation once a vehicle's arrays exist.
  */
 import { defineParam } from '../../../shared/params'
-import type { Footprint } from '../terrain/swish'
+import { SWISH_CELL, type Footprint } from '../terrain/swish'
 
 /**
  * Preview: ground cover is pressed by each wheel's contact patch and laid along the travel, and a
@@ -29,6 +29,24 @@ export const coverTrackTurn = defineParam({
   id: 'cover.trackTurn', label: 'Laid grass turns to a new pass, radians a second', group: 'Graphics', scope: 'client',
   default: 0.6, min: 0, max: 6, step: 0.05,
 })
+
+/**
+ * How wide a strip of ground cover each wheel or pod lays over, metres (issue 708). The track map
+ * holds one bend per 0.5 m cell and presses a cell only when its centre falls inside the patch, so
+ * a patch as wide as a 0.34 m tyre missed the map about half the time and the grass stood up under
+ * the wheels. A tyre also pushes over the plants beside its tread. A pod or tyre wider than this
+ * presses its own width.
+ */
+export const coverWheelPatch = defineParam({
+  id: 'cover.wheelPatch', label: 'Grass laid over by each wheel, metres across', group: 'Graphics', scope: 'client',
+  default: 1, min: 0.8, max: 2.5, step: 0.05,
+})
+
+/**
+ * The least half width a wheel's patch may have: a little over half a cell's diagonal, so the cell
+ * under any contact point always has its centre inside the patch, whatever the setting.
+ */
+export const WHEEL_PATCH_MIN_HALF = SWISH_CELL * Math.SQRT1_2 * 1.06
 
 /** A wheel or pod in the body's frame (x right, y up, z back), as `Vehicle.getWaterWheels` gives it. */
 export interface PrintWheel { x: number; y: number; z: number; radius: number; width: number }
@@ -55,7 +73,9 @@ export function wheelFootprints(
   pos: { x: number; y: number; z: number }, quat: { x: number; y: number; z: number; w: number },
   wheels: readonly PrintWheel[], groundAt: (x: number, z: number) => number,
   travelX: number, travelZ: number, trail: WheelTrail, out: Footprint[], at: number, turnRate: number,
+  patch = coverWheelPatch.value,
 ): number {
+  const patchHalf = Math.max(WHEEL_PATCH_MIN_HALF, patch * 0.5)
   const qx = quat.x, qy = quat.y, qz = quat.z, qw = quat.w
   if (!Number.isFinite(pos.x + pos.y + pos.z + qx + qy + qz + qw + travelX + travelZ)) return 0
   // Heading on the ground: the body's forward (-z), flattened.
@@ -79,12 +99,12 @@ export function wheelFootprints(
     const w = gap <= WHEEL_LIFT_FULL ? 1 : gap >= WHEEL_LIFT_NONE ? 0 : (WHEEL_LIFT_NONE - gap) / (WHEEL_LIFT_NONE - WHEEL_LIFT_FULL)
     if (!(w > 0)) continue
     const p = out[at + written] ?? (out[at + written] = { x: 0, z: 0, px: 0, pz: 0, fx: 0, fz: -1, halfLength: 0, halfWidth: 0, w: 0 })
-    const halfWidth = Math.max(0.1, wh.width * 0.5)
+    const halfWidth = Math.max(patchHalf, wh.width * 0.5)
     p.x = cx; p.z = cz
     p.px = Number.isFinite(px) ? px : cx; p.pz = Number.isFinite(pz) ? pz : cz
     p.fx = fx; p.fz = fz
     p.travelX = travelX; p.travelZ = travelZ
-    // The contact patch: as wide as the tread, a little longer than wide; the sweep from last frame does the rest.
+    // The contact patch: the tread and the plants it pushes aside, a little longer than wide; the sweep from last frame does the rest.
     p.halfWidth = halfWidth
     p.halfLength = Math.max(halfWidth, Math.max(0, wh.radius) * 0.4)
     p.w = w
