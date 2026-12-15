@@ -31,7 +31,7 @@ import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
   int, inverseSqrt, length, max, min, mix, pow, renderGroup, rtt,
-  screenCoordinate, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
+  screenCoordinate, screenSize, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { shellDetail, thinShellIntersection } from './cloudHighLayers'
 import { cloudMarchJitter } from './cloudTemporal'
@@ -52,7 +52,7 @@ import {
   ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
 } from './cloudLook'
 import {
-  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudFill, postCloudMid,
+  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrus, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudMid, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLayerApproach, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudOutflow, postCloudPowder, postCloudSilver, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
 } from './params'
 
@@ -260,6 +260,17 @@ function cloudAtlasDirectNode(
   })()
 }
 
+// A quarter resolution texel can land exactly between two scene pixels.
+// Interpolated UVs and reconstructed taps then round in opposite directions,
+// letting a sky sample through on rock. Start from the same integer cloud
+// texel in all three passes and read the center of its chosen depth pixel.
+export function cloudDepthUV(at: N, size: N, depth: N, smoothing: N): N {
+  if (!smoothing) return at
+  const full = vec2(depth.size())
+  const pixel = floor(floor(at.mul(size)).add(0.5).mul(full).div(size))
+  return select(smoothing.greaterThan(0), pixel.add(0.5).div(full), at)
+}
+
 /**
  * Depth-aware 3x3 average of the cloud volume at its own resolution (premultiplied rgba).
  * The march's nine start offsets tile every 3x3 block, so this average gives each pixel all
@@ -274,7 +285,8 @@ function cloudAtlasDirectNode(
  * twice, its four neighbours once): where cloud changes from pixel to pixel the nine offsets do
  * not cancel exactly, and what is left alternates from one pixel to the next, which this removes.
  */
-export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number, kernel: 'box' | 'cross' = 'box'): N {
+export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number, kernel: 'box' | 'cross' = 'box', reduced = false): N {
+  const smoothing = reduced ? uniform(0).onRenderUpdate(() => postCloudUpsample.value) : null
   const target = rtt(Fn(() => {
     const p = uv()
     const texel = vec2(1).div(vec2(volume.size())).toVar()
@@ -299,11 +311,12 @@ export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number
     // Empty ground/terrain and clear-sky blocks (~75-85% of screen) skip all depth reads,
     // getViewPosition mat4 multiplies, lengths, and bilateral smoothsteps.
     If(peak.greaterThan(0.0001), () => {
-      const d0 = depth.sample(p).level(float(0)).r.toVar()
+      const read = (at: N) => depth.sample(cloudDepthUV(at, vec2(volume.size()), depth, smoothing)).level(float(0)).r
+      const d0 = read(p).toVar()
       const tds: N[] = []
       let minTd: N = d0
       for (const n of neighbours) {
-        const td = depth.sample(n.tap).level(float(0)).r.toVar()
+        const td = read(n.tap).toVar()
         tds.push(td)
         minTd = min(minTd, td)
       }
@@ -352,7 +365,7 @@ export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean },
+  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean },
   inlineDeck?: N,
   sharedView?: CloudSharedView,
 ): N {
@@ -756,6 +769,8 @@ export function cloudVolumeStrata(
   const atlasMoistScale = frameNumber(f => f.atlasMoistScale)
   const under2 = frameVec(f => f.under2)
   const detailAmount = live(() => Math.max(0, Math.min(1, postCloudDetail.value)))
+  const footprint = live(() => options.reduced ? postCloudDetailFootprint.value : 0)
+  const smoothing = options.reduced ? live(() => postCloudUpsample.value) : null
   const weatherAmount = live(() => Math.max(0, Math.min(1, postCloudWeather.value)))
   const octave = live(() => octaveShare(postCloudMultiScatter.value))
   const evShape = evolve.mul(0.004)
@@ -1242,7 +1257,8 @@ export function cloudVolumeStrata(
         return
       }
       const p = uv()
-      const view = getViewPosition(p, depth.sample(p).level(float(0)).r, camera.projInv).toVar()
+      const depthUV = cloudDepthUV(p, screenSize, depth, smoothing)
+      const view = getViewPosition(p, depth.sample(depthUV).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-10).toVar()
       const invViewLen = inverseSqrt(viewLenSq).toVar()
       const viewLen = viewLenSq.mul(invViewLen)
@@ -1423,6 +1439,9 @@ export function cloudVolumeStrata(
           const invEnd = float(1).div(end.max(1)).toVar()
           // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
           const stepBlur = clamp(step.sub(30).mul(1 / 400), 0, 0.2).toVar()
+          // Height of one march pixel at unit distance. screenSize follows the
+          // actual cloud target, including resizes and fractional render scales.
+          const pixelAngle = camera.projInv.element(1).y.mul(2).div(screenSize.y).toVar()
           // The horizon's haze lies under the deck: none of it is in the way from above.
           const underDeck = invHermite(origin.y, base, invThickness)
           const deckHazeWeight = band.mul(underDeck).toVar()
@@ -1444,7 +1463,10 @@ export function cloudVolumeStrata(
             stepIndex.addAssign(1)
             const distance = along.add(select(along.greaterThan(gapStart), gap, float(0))).toVar()
             const point = origin.add(direction.mul(distance)).toVar()
-            const sample = sampleDensityFull(point, stepBlur).toVar()
+            // Fade erosion as the pixel grows across the fine wisps. The larger
+            // of the two widths wins so grazing rays aren't softened twice.
+            const across = clamp(distance.mul(pixelAngle).sub(4).mul(1 / 60), 0, 0.2).mul(footprint)
+            const sample = sampleDensityFull(point, max(stepBlur, across)).toVar()
             const rho = sample.x
             If(rho.greaterThan(0.001), () => {
               const h = sample.y

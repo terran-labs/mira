@@ -38,7 +38,7 @@ import { bodySplash } from '../splash'
 import { WhaleSharkBodies, whaleSharkOf } from './bodies'
 import { emptyPlan, safeAt, type WhaleSharkPlan } from './plan'
 import {
-  WhaleSharkClock, activeCurious, anchorOf, bodyPointOf, curiousPick, newPose, whaleSharkPose,
+  WhaleSharkClock, activeCurious, anchorOf, bodyPointOf, curiousPick, familyPositions, newPose, whaleSharkPose,
   type WhaleSharkInterest, type WhaleSharkPose,
 } from './pose'
 import { SHARK_LODS, buildSharkGeometry } from './shape'
@@ -297,6 +297,10 @@ export class WhaleSharks {
   /** The plan being drawn. */
   currentPlan(): WhaleSharkPlan {
     return this.lastPlan
+  }
+  /** All members, even beyond the draw distance. Keep curious visits on the same course as the mesh. */
+  mapPositions(fi: number) {
+    return familyPositions(this.lastPlan, fi, this.clock.t, this.curiousAt.get(fi) ?? null)
   }
   /** A copy of member `mi` of family `fi`'s pose at room time `t`, for captures and checks. */
   poseAt(fi: number, mi: number, t: number): WhaleSharkPose {
