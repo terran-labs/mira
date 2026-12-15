@@ -55,6 +55,8 @@ describe('dust takes its colour from the ground it rises from (#725)', () => {
       params.set(terrainMarsRealism.def.id, mars)
       for (let look = 0; look < LOOK_COUNT; look++) {
         for (const kind of SURFACE_KINDS) {
+          // A surface that gives no dust has no colour to hold (ice, bare rock).
+          if (!(DUST_AMOUNTS[kind] > 0)) continue
           const src = dustSourceAt(ground(look, kind), 10, 0, 20)
           if (src.surface !== kind) { faults.push(`look ${look} ${kind}: decided ${src.surface}`); continue }
           const ref = dustGroundColour(look, kind, 10, 20, SIZE, [0, 0, 0] as RGB)
