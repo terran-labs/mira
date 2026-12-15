@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
+import { CloudCheckerboard } from '../../src/fx/post/cloudCheckerboard'
 import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudHistoryWeight, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
 import { visitHighLayers } from '../../src/fx/post/cloudHighLayers'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from '../../src/fx/post/cloudOrbit'
@@ -31,6 +32,33 @@ function scalar(n: any): number {
     default: throw Error('Unexpected shader expression ' + (n.method ?? n.op))
   }
 }
+
+it('refreshes every cloud ray over four active draws including an odd last row and column', () => {
+  const grid = new CloudCheckerboard()
+  const renderTarget = { width: 1, height: 1 }
+  const target = {
+    renderTarget, autoUpdate: true, textureNeedsUpdate: false,
+    setSize(width: number, height: number) { Object.assign(renderTarget, { width, height }) },
+    updateBefore(_frame: unknown) {},
+  }
+  grid.attach(target, 0.5)
+  for (const [width, height] of [[5, 7], [8, 4], [1, 1]]) {
+    const frame = { renderer: { getDrawingBufferSize(v: { set(x: number, y: number): void }) { v.set(width * 2, height * 2) } } }
+    const seen = new Set<number>()
+    for (let draw = 0; draw < 4; draw++) {
+      target.autoUpdate = false
+      target.updateBefore(frame)
+      target.autoUpdate = true
+      target.updateBefore(frame)
+      expect(grid.size.value.toArray()).toEqual([width, height])
+      const phase = grid.phase.value
+      for (let y = 0; y < renderTarget.height; y++) for (let x = 0; x < renderTarget.width; x++) {
+        seen.add(Math.min(2 * y + phase.y, height - 1) * width + Math.min(2 * x + phase.x, width - 1))
+      }
+    }
+    expect(seen.size).toBe(width * height)
+  }
+})
 
 it('gives no weight to empty history and never lets a single old observation dominate a turn', () => {
   for (const limit of [0, 0.2, 0.8, 1]) {

@@ -11,12 +11,13 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { curveFactor } from '../../world/curve'
 import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
+import type { CloudCheckerboard } from './cloudCheckerboard'
 import { cloudDeckRayLimit } from './cloudOrbit'
 import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudFarSmooth, postCloudFreshSmooth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend, postCloudUpsample } from './params'
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
-type HistoryOptions = { reduced?: boolean; countSamples?: boolean }
+type HistoryOptions = { reduced?: boolean; countSamples?: boolean; checker?: CloudCheckerboard }
 
 // One observation cannot carry more weight than the next one. Once enough
 // samples have accumulated, the player's existing blend limit takes over.
@@ -261,9 +262,10 @@ export class CloudTemporal extends Node {
       const dp = this.depthProj
       return clamp(dp.x.mul(cz).add(dp.z).negate().div(dp.y.mul(cz).add(dp.w)), 0, depthRange)
     }
+    const checker = this.options.checker
     const smoothing = this.options.reduced ? uniform(0).onRenderUpdate(() => postCloudUpsample.value) : null
     const sampleDepthFn = (at: N) => {
-      const tap = smoothing ? cloudDepthUV(at, vec2(this.current.size()), this.depth, smoothing) : at
+      const tap = smoothing ? cloudDepthUV(at, checker?.size ?? vec2(this.current.size()), this.depth, smoothing) : at
       return this.depth.sample(tap).level(0).r
     }
     // Keep depthNode and fragmentNode self-contained (never call .toVar() in outer Node.setup()):
@@ -275,42 +277,63 @@ export class CloudTemporal extends Node {
       const useF16 = useShaderF16(fragBuilder)
       if (useF16) enableF16(fragBuilder)
       const p = uv().toVar()
-      const now = this.current.sample(p).level(0).toVar()
-      const result = now.toVar()
+      const packedSize: N = checker ? vec2(this.current.size()).toVar() : null
+      const pixel: N = checker ? floor(p.mul(checker.size)).toVar() : null
+      const tile: N = checker ? floor(pixel.mul(0.5)).toVar() : null
+      const center: N = checker ? tile.add(0.5).div(packedSize).toVar() : p
+      const ray: N = checker ? checker.ray(tile).toVar() : null
+      const fresh: N = checker ? ray.x.equal(pixel.x).and(ray.y.equal(pixel.y)).toVar() : null
+      const now = this.current.sample(center).level(0).toVar()
+      // The packed tile's own ray can be on the far side of a silhouette.
+      const result: N = checker ? vec4(0).toVar() : now.toVar()
       // Clear air cannot lend weight to a cloud that moves into it.
       if (samples) samples.assign(0)
       // 4 half-texel bilinear taps cover all 9 texels of the 3x3 neighborhood with weight >= 0.25 each.
       // Because premultiplied cloud RGBA is strictly non-negative, a zero peak guarantees all 9 texels
       // are empty (~75-85% of screen: foreground terrain and clear sky), skipping depth reads,
       // getViewPosition, cloudReprojectDistance, prevClipFromView, historyDepth, and all 3x3 taps.
-      const step = this.invSize.toVar()
+      const step: N = checker ? vec2(1).div(packedSize).toVar() : this.invSize.toVar()
       const half = step.mul(0.5).toVar()
-      const q00 = this.current.sample(p.add(vec2(half.x.negate(), half.y.negate()))).level(0)
-      const q10 = this.current.sample(p.add(vec2(half.x, half.y.negate()))).level(0)
-      const q01 = this.current.sample(p.add(vec2(half.x.negate(), half.y))).level(0)
-      const q11 = this.current.sample(p.add(vec2(half.x, half.y))).level(0)
+      const q00 = this.current.sample(center.add(vec2(half.x.negate(), half.y.negate()))).level(0)
+      const q10 = this.current.sample(center.add(vec2(half.x, half.y.negate()))).level(0)
+      const q01 = this.current.sample(center.add(vec2(half.x.negate(), half.y))).level(0)
+      const q11 = this.current.sample(center.add(vec2(half.x, half.y))).level(0)
       const qPeak: N = max(max(q00, q10), max(q01, q11)).toVar()
       If(max(qPeak.a, max(qPeak.r, max(qPeak.g, qPeak.b))).greaterThan(0.00001), () => {
         const centerRawD = sampleDepthFn(p).toVar()
         const centerLin = linearDepth(centerRawD).toVar()
         const centerSky = centerRawD.greaterThanEqual(0.99995).toVar()
         const slopeTol = max(4, centerLin.mul(0.15)).toVar()
-        const uLo = p.x.sub(step.x).toVar(), uHi = p.x.add(step.x).toVar()
-        const vLo = p.y.sub(step.y).toVar(), vHi = p.y.add(step.y).toVar()
-        // Separable [1,2,1]x[1,2,1] tent weights (centre 4, sides 2, corners 1): zero gain at the horizontal,
-        // vertical and diagonal checkerboard frequencies the 2x2 jitter leaves, and sharper edges than a box
-        // (#556). Taken every frame, history or not; near cloud uses it, far cloud keeps its own pixel (below).
-        const sum = now.mul(4).toVar(), squares = now.mul(now).mul(4).toVar(), count = float(4).toVar()
-        // Depth-gate the 3x3 neighborhood through one Loop body: strictly reject sky vs terrain across
-        // silhouettes while permitting continuous slopes (#509).
-        Loop(8, ({ i }) => {
-          const isMidX = i.equal(1).or(i.equal(6))
-          const isMidY = i.equal(3).or(i.equal(4))
-          const tx = select(i.equal(0).or(i.equal(3)).or(i.equal(5)), uLo, select(isMidX, p.x, uHi))
-          const ty = select(i.lessThan(3), vLo, select(i.lessThan(5), p.y, vHi))
-          const w = select(isMidX.or(isMidY), float(2), float(1)).toVar()
-          const tapUv = vec2(tx, ty).toVar()
-          const tapD = sampleDepthFn(tapUv).toVar()
+        const lo = checker ? null : p.sub(step).toVar()
+        const hi = checker ? null : p.add(step).toVar()
+        // The dense march always has a valid center tap. The packed march
+        // must depth check all nine, including the tile that owns this ray.
+        const sum: N = checker ? vec4(0).toVar() : now.mul(4).toVar()
+        const squares: N = checker ? vec4(0).toVar() : now.mul(now).mul(4).toVar()
+        const count = float(checker ? 0 : 4).toVar()
+        Loop(checker ? 9 : 8, ({ i }) => {
+          let tapUv: N, depthUv: N, w: N
+          if (checker) {
+            // The last tile can be one pixel wide. Measure spacing in the
+            // original grid and match depth to the ray the march drew.
+            const row = floor(float(i).div(3))
+            const offset = vec2(float(i).sub(row.mul(3)), row).sub(1)
+            const neighbor = clamp(tile.add(offset), vec2(0), packedSize.sub(1)).toVar()
+            const source = checker.ray(neighbor).toVar()
+            const tent = vec2(4).sub(abs(source.sub(pixel))).toVar()
+            w = tent.x.mul(tent.y).mul(0.25).toVar()
+            tapUv = neighbor.add(0.5).div(packedSize)
+            depthUv = source.add(0.5).div(checker.size)
+          } else {
+            // The separable [1,2,1] tent cancels the dense march's 2x2 jitter.
+            const isMidX = i.equal(1).or(i.equal(6))
+            const isMidY = i.equal(3).or(i.equal(4))
+            const tx = select(i.equal(0).or(i.equal(3)).or(i.equal(5)), lo!.x, select(isMidX, p.x, hi!.x))
+            const ty = select(i.lessThan(3), lo!.y, select(i.lessThan(5), p.y, hi!.y))
+            w = select(isMidX.or(isMidY), float(2), float(1)).toVar()
+            tapUv = depthUv = vec2(tx, ty).toVar()
+          }
+          const tapD = sampleDepthFn(depthUv).toVar()
           const tapSky = tapD.greaterThanEqual(0.99995).toVar()
           const accept = centerSky.and(tapSky).toVar()
           If(centerSky.not().and(tapSky.not()), () => {
@@ -324,7 +347,7 @@ export class CloudTemporal extends Node {
             count.addAssign(w)
           })
         })
-        const invCount = float(1).div(count).toVar()
+        const invCount = float(1).div(checker ? max(count, 0.25) : count).toVar()
         const mean = sum.mul(invCount).toVar()
         result.assign(mean)
         If(max(sum.a, max(sum.r, max(sum.g, sum.b))).greaterThan(0.0001), () => {
@@ -350,13 +373,14 @@ export class CloudTemporal extends Node {
           // post.cloudFarSmooth (issue 709): far cloud's new sample can take the tent mean too. Where the
           // march is coarse (a quarter resolution and twelve steps on a phone) its raw 2x2 phases differ by
           // more than the history can average, and the pattern crawled across every cloud.
-          const spatial = mix(now, mean, max(near.mul(CLOUD_NEAR_SMOOTH), this.farSmooth)).toVar()
+          const local = checker ? select(fresh, now, mean) : now
+          const spatial = mix(local, mean, max(near.mul(CLOUD_NEAR_SMOOTH), this.farSmooth)).toVar()
           // Without history (below), this frame is shown as it is. Its raw march carries the 2x2 phase
           // stipple, which the tent mean cancels exactly: sky newly in view, at the edge of the screen or
           // behind something that moved, shows the mean instead (issue 709).
           result.assign(mix(spatial, mean, this.freshSmooth))
-          // Reset, offscreen and rejected rays all start with this observation.
-          if (samples) samples.assign(1)
+          // A fresh observation starts a new history. Interpolation counts for zero.
+          if (samples) samples.assign(checker ? select(fresh, float(1), float(0)) : float(1))
           If(this.valid.greaterThan(0).and(this.weight.greaterThan(0)), () => {
           const clip = this.camera.prevClipFromView.mul(vec4(viewRay.mul(distance), 1)).toVar()
           const prevUv = getScreenPositionFromClip(clip).toVar()
@@ -382,21 +406,29 @@ export class CloudTemporal extends Node {
             If(keep, () => {
               let weight: N = this.weight
               let current = spatial
+              let proximity: N = near
               if (samples) {
                 const prior = floor(this.historyCount.sample(prevUv).level(0).r.mul(255).add(0.5)).toVar()
-                samples.assign(min(prior.add(1), 255))
+                samples.assign(min(prior.add(samples), 255))
                 weight = cloudHistoryWeight(prior, this.weight)
                 current = select(prior.greaterThan(0), spatial, result)
+                if (checker) {
+                  // Carry clamped history through skipped frames. A neighboring
+                  // ray is a fallback, never an independent observation.
+                  const carry = fresh.not().and(prior.greaterThan(0))
+                  weight = select(carry, float(1), weight)
+                  proximity = select(carry, float(0), near)
+                }
               }
               const histSample = this.history.sample(prevUv).level(0)
               if (useF16) {
                 result.assign(cloudTemporalResolveF16({
                   spatialIn: current, sumIn: sum, sqIn: squares, countIn: count,
-                  histIn: histSample, nearIn: near, weightIn: weight, gammaIn: this.gamma,
+                  histIn: histSample, nearIn: proximity, weightIn: weight, gammaIn: this.gamma,
                 }))
               } else {
                 const history = clipCloudHistory(histSample, mean, squares.mul(invCount), this.gamma)
-                result.assign(mix(current, history, weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
+                result.assign(mix(current, history, weight.mul(float(1).sub(proximity.mul(1 - CLOUD_NEAR_KEEP)))))
               }
             })
           })

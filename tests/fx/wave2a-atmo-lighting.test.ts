@@ -15,6 +15,7 @@ import { FROXEL_NO_WATER_CEIL, froxelGrid, lampShare } from '../../src/fx/post/f
 import { beginFroxelLamps, froxelLampsNow } from '../../src/fx/post/froxelLamps'
 import { FroxelFogNode } from '../../src/fx/post/froxelFog'
 import { CloudTemporal } from '../../src/fx/post/cloudTemporal'
+import { CloudCheckerboard } from '../../src/fx/post/cloudCheckerboard'
 import { sampleCompositeCloud } from '../../src/fx/post/clouds'
 import { froxelLampDryShare, writeVehicleFroxelLamps } from '../../src/vehicles/effects/cones'
 import { lampPoseFor } from '../../src/vehicles/effects/lamps'
@@ -94,7 +95,7 @@ describe('#508 froxel headlight stability and underwater beam clipping', () => {
 
 describe('#509 cloud silhouettes and dense-atmosphere capping', () => {
   for (const [lang, Builder] of [['wgsl', THREE.WGSLNodeBuilder], ['glsl', THREE.GLSLNodeBuilder]] as const) {
-    it.each([false, true])(`compiles CloudTemporal and sampleCompositeCloud in ${lang} with sample counting %s`, countSamples => {
+    it.each(['dense', 'counted', 'packed'])(`compiles CloudTemporal and sampleCompositeCloud in ${lang} with %s history`, mode => {
       const dummyTex = new THREE.DataTexture(new Uint8Array(16), 2, 2)
       const depthTex = new THREE.DepthTexture(2, 2)
       const currentNode = texture(dummyTex)
@@ -107,7 +108,7 @@ describe('#509 cloud silhouettes and dense-atmosphere capping', () => {
       }
       const temporal = new CloudTemporal(currentNode, depthNode, camNodes, 0.5, {
         coverage: 0.5, density: 0.8, speed: 1, atmosphere: 1, elevation: 0.5, offset: new THREE.Vector2(), scale: 1, worldSize: 2048,
-      }, { countSamples, reduced: countSamples })
+      }, { countSamples: mode !== 'dense', reduced: mode !== 'dense', checker: mode === 'packed' ? new CloudCheckerboard() : undefined })
       try {
         const compMat = new THREE.NodeMaterial()
         compMat.fragmentNode = sampleCompositeCloud(currentNode, depthNode, camNodes.projInv, float(1))

@@ -73,6 +73,7 @@ import { CurvedVelocity } from './CurvedVelocity'
 import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSkip'
 import { cloudVolume, compositeHighLayers, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
+import { CloudCheckerboard } from './cloudCheckerboard'
 import { filterCloudVolume } from './cloudStrata'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
@@ -459,6 +460,7 @@ interface GraphSpec {
   cloudHighRes: boolean
   cloudTemporal: boolean
   cloudSampleCount: boolean
+  cloudCheckerboard: boolean
   cloudLightTaps: number
   /** Volumetric fog march steps (0 is off) and its resolution scale. */
   fogSteps: number
@@ -547,7 +549,7 @@ export class PostChain {
     glassOnly: false, key: '', tier: 'off', glowOn: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
     aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
     debug: 0, giOn: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0,
-    cloudHighRes: false, cloudTemporal: false, cloudSampleCount: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
+    cloudHighRes: false, cloudTemporal: false, cloudSampleCount: false, cloudCheckerboard: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
   }
   private scope: GraphScope | null = null
@@ -1331,7 +1333,8 @@ export class PostChain {
     const cloudHighRes = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
     const cloudTemporal = !!cloudLook && postValue(P.postCloudTemporal, preset)
       && (!cloudsKept || postValue(P.postCloudReducedHistory, preset))
-    const cloudSampleCount = cloudTemporal && postValue(P.postCloudSampleCount, preset)
+    const cloudCheckerboard = cloudTemporal && postValue(P.postCloudCheckerboard, preset)
+    const cloudSampleCount = cloudTemporal && (cloudCheckerboard || postValue(P.postCloudSampleCount, preset))
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     // The froxel volume (issue 403): the level gives the slices (PRESET_TABLE: 0 below Cinematic); post.froxelFog is the preview switch.
     const vFroxelFog = preset ? postValue(P.postFroxelFog, preset) : P.postFroxelFog.value
@@ -1369,13 +1372,13 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudSampleCount ? 'c' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudCheckerboard ? 'q' : cloudSampleCount ? 'c' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}`
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
       s.flareOn = flareOn; s.flareRework = flareRework; s.aoOn = aoOn; s.aoStub = aoStub; s.aoScale = aoScale; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
       s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
-      s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudSampleCount = cloudSampleCount
+      s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudSampleCount = cloudSampleCount; s.cloudCheckerboard = cloudCheckerboard
       s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn
       if (this.canReuseLatchedDrop(s, activeLevel, flatGlass, renderer.outputColorSpace)) {
@@ -1390,7 +1393,7 @@ export class PostChain {
       }
       return s
     }
-    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudSampleCount, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn }
+    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudSampleCount, cloudCheckerboard, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn }
   }
 
   /**
@@ -1438,7 +1441,7 @@ export class PostChain {
       if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook) return false
       if (raw.cloudScale > latched.cloudScale + 1e-4 || raw.cloudSteps > latched.cloudSteps || raw.cloudLightTaps > latched.cloudLightTaps) return false
       if ((raw.cloudHighRes && !latched.cloudHighRes) || (raw.cloudTemporal && !latched.cloudTemporal)) return false
-      if (raw.cloudTemporal && raw.cloudSampleCount !== latched.cloudSampleCount) return false
+      if (raw.cloudTemporal && (raw.cloudSampleCount !== latched.cloudSampleCount || raw.cloudCheckerboard !== latched.cloudCheckerboard)) return false
     }
     if (raw.fogSteps > latched.fogSteps || (raw.fogSteps > 0 && raw.fogScale > latched.fogScale + 1e-4)) return false
     if (raw.froxelSlices > latched.froxelSlices || (raw.froxelSun && !latched.froxelSun)) return false
@@ -1904,7 +1907,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudSampleCount, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudSampleCount, cloudCheckerboard, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
     if (aoOn && !giOn) this.aoStubEverOn = true
     if (light) this.contactStubEverOn = true
     if (velocityMrt) this.velocityMrtEverOn = true
@@ -2195,14 +2198,15 @@ export class PostChain {
     let cloudHistory: CloudTemporal | undefined
     let inlineCloud: { volume: N } | null = null
     if (cloudsOn) {
-      const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base' })
+      const checker = cloudCheckerboard ? new CloudCheckerboard() : undefined
+      const marched: N = cloudVolume(depth, u, this.sun as SunSource & { clouds: CloudInputs }, { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base', checker })
       // The strata preview averages the march's per-pixel offsets over neighbours, at the
       // volume's own resolution, so the offsets leave no pattern (cloudStrata.ts).
       cloudPasses.push(marched)
       let volume: N = marched
       if (cloudTemporal) {
         cloudHistory = new CloudTemporal(marched, depth, u, cloudScale, this.sun.clouds!, {
-          reduced: tier === 'base', countSamples: cloudSampleCount,
+          reduced: tier === 'base', countSamples: cloudSampleCount, checker,
         })
         volume = cloudHistory.outputTexture
         disposables.push(marched, cloudHistory)

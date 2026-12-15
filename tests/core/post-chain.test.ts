@@ -524,6 +524,7 @@ describe('covered post graphs', () => {
       [P.postOn, true], [P.postClouds, 1], [P.postCloudLook, 1],
       [P.postCloudTemporal, true], [P.postCloudReducedHistory, false],
       [P.postCloudSampleCount, false],
+      [P.postCloudCheckerboard, false],
     ]
     const saved = settings.map(([p]) => p.value)
     const preset = (reduced: boolean): PostGraphPreset => ({
@@ -543,7 +544,13 @@ describe('covered post graphs', () => {
         P.postCloudSampleCount.value = true
         // A spatial fallback must never allocate a second history attachment.
         expect(describe().key !== warm.key).toBe(reduced)
+        const countedKey = describe().key
         P.postCloudSampleCount.value = false
+        P.postCloudCheckerboard.value = true
+        const packed = describe()
+        expect(packed.key !== countedKey).toBe(reduced)
+        expect(packed.cloudSampleCount).toBe(reduced)
+        P.postCloudCheckerboard.value = false
         expect(chain['describeGraph'](renderer, scene, 'full').cloudTemporal).toBe(true)
       }
       P.postCloudTemporal.value = false

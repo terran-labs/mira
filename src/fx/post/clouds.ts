@@ -20,6 +20,7 @@ import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds, postCloudUpsample } from './params'
 import { cloudVolumeStrata, type CloudSharedView } from './cloudStrata'
 import { cloudDepthUV } from './cloudTemporal'
+import type { CloudCheckerboard } from './cloudCheckerboard'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from './cloudOrbit'
 import { cloudCompositeHdr } from './sunGlare'
 import { fastPeriodicNoise3 } from '../../core/shaderF16'
@@ -177,7 +178,7 @@ export function cloudVolume(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale?: number; steps?: number; look?: number; lightTaps?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean } = {},
+  options: { scale?: number; steps?: number; look?: number; lightTaps?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; checker?: CloudCheckerboard } = {},
 ): N {
   const marchSteps = Math.max(8, Math.min(32, Math.round(options.steps ?? CLOUD_STEPS)))
   const resScale = Math.max(0.25, Math.min(0.5, options.scale ?? 0.5))

@@ -136,6 +136,7 @@ export const postCloudHighRes = defineParam({ id: 'post.cloudHighRes', label: 'F
 export const postCloudTemporal = defineParam({ id: 'post.cloudTemporal', label: 'Accumulate cloud history', group: g, scope: c, default: true, deferred: true })
 export const postCloudReducedHistory = defineParam({ id: 'post.cloudReducedHistory', label: 'Keep cloud history when effects are reduced', group: g, scope: c, default: false, deferred: true })
 export const postCloudSampleCount = defineParam({ id: 'post.cloudSampleCount', label: 'Build up cloud history from fresh samples', group: g, scope: c, default: false, deferred: true })
+export const postCloudCheckerboard = defineParam({ id: 'post.cloudCheckerboard', label: 'Refresh clouds over four frames', group: g, scope: c, default: false, deferred: true })
 export const postCloudTemporalBlend = defineParam({ id: 'post.cloudTemporalBlend', label: 'Cloud history weight', group: g, scope: c, default: 0.88, min: 0, max: 0.95, step: 0.02 })
 /** Issue 709: how far cloud history may stray from this frame's neighbourhood, in standard deviations of it. */
 export const postCloudClamp = defineParam({ id: 'post.cloudClamp', label: 'Cloud history clamp width', group: g, scope: c, default: 1, min: 0.5, max: 4, step: 0.25 })

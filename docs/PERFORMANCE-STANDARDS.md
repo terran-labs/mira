@@ -272,6 +272,20 @@ buffer sizes, excluding padding and any other parked graphs, follow. Frame cost 
 | Phone full | 0 | 0 | 0 | 0 | 0.06 | 0.12 |
 | Phone reduced with history | 0 | 0 | 0 | 0 | 0.06 | 0.06 |
 
+`post.cloudCheckerboard` (#709) defaults off. It requires history and enables the sample
+counts above. The march writes one ray per two by two tile. Each axis of the existing
+RGBA16F march target shrinks to half the cloud grid dimension, rounded up. The resolve
+still covers the whole cloud grid and checks all nine candidate rays against scene depth.
+The table estimates the compact march target alone in MiB at the same drawing buffer sizes.
+No new pass or separate reconstruction target is needed. Frame cost is unmeasured.
+
+| Compact march when enabled | Minimal | Low | Medium | High | Cinematic | Ultra |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Desktop full | 0 | 0 | 0 | 1.16 | 2.37 | 2.37 |
+| Desktop reduced with history | 0 | 0 | 0 | 0.59 | 0.59 | 0.59 |
+| Phone full | 0 | 0 | 0 | 0 | 0.06 | 0.12 |
+| Phone reduced with history | 0 | 0 | 0 | 0 | 0.06 | 0.06 |
+
 A shed of the post effects keeps the level's anti-aliasing and render scale (issue #445, 8 December 2026; `antialiasFor` in `src/fx/post/gate.ts`). They used to go with the effects: a level drawing its scene at 0.75 of the canvas through the upscaler went, on the shed meant to relieve it, to the whole canvas with no anti-aliasing, 78% more pixels shaded. A shed never shades more scene pixels than the graph it sheds from. The shed graph is the one the covered shed preset describes, so it is prepared under cover.
 
 Automatic level drops use the warmed paths on WebGPU and WebGL 2 (#408, 12 December 2026). The parked Jet Ride look is prepared in advance, and manual vehicle shading edits use the covered pipeline transition (#151, 12 December 2026).

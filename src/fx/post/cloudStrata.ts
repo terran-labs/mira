@@ -35,6 +35,7 @@ import {
 } from 'three/tsl'
 import { shellDetail, thinShellIntersection } from './cloudHighLayers'
 import { cloudDepthUV, cloudMarchJitter } from './cloudTemporal'
+import type { CloudCheckerboard } from './cloudCheckerboard'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudOpacityNode, cloudVisibilityNode, thinLayerAboveNode, thinLayerNearNode } from './cloudOrbit'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
@@ -354,7 +355,7 @@ export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean },
+  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; checker?: CloudCheckerboard },
   inlineDeck?: N,
   sharedView?: CloudSharedView,
 ): N {
@@ -1245,8 +1246,8 @@ export function cloudVolumeStrata(
         })
         return
       }
-      const p = uv()
-      const depthUV = cloudDepthUV(p, screenSize, depth, smoothing)
+      const p = options.checker ? options.checker.rayUV(uv(), screenSize).toVar() : uv()
+      const depthUV = cloudDepthUV(p, options.checker?.size ?? screenSize, depth, smoothing)
       const view = getViewPosition(p, depth.sample(depthUV).level(float(0)).r, camera.projInv).toVar()
       const viewLenSq = dot(view, view).max(1e-10).toVar()
       const invViewLen = inverseSqrt(viewLenSq).toVar()
@@ -1428,9 +1429,9 @@ export function cloudVolumeStrata(
           const invEnd = float(1).div(end.max(1)).toVar()
           // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
           const stepBlur = clamp(step.sub(30).mul(1 / 400), 0, 0.2).toVar()
-          // Height of one march pixel at unit distance. screenSize follows the
-          // actual cloud target, including resizes and fractional render scales.
-          const pixelAngle = camera.projInv.element(1).y.mul(2).div(screenSize.y).toVar()
+          // Detail follows the reconstructed grid even when a draw only
+          // visits one ray per tile.
+          const pixelAngle = camera.projInv.element(1).y.mul(2).div((options.checker?.size ?? screenSize).y).toVar()
           // The horizon's haze lies under the deck: none of it is in the way from above.
           const underDeck = invHermite(origin.y, base, invThickness)
           const deckHazeWeight = band.mul(underDeck).toVar()
@@ -1617,7 +1618,10 @@ export function cloudVolumeStrata(
     return out
   }
   if (inlineDeck) return sharedView ? buildVolume() : Fn(buildVolume)()
-  const target = rtt(Fn(buildVolume)(), null, null, { depthBuffer: false }).setResolutionScale(options.scale)
+  const initial = options.checker ? 1 : null
+  const target = rtt(Fn(buildVolume)(), initial, initial, { depthBuffer: false })
+  if (options.checker) options.checker.attach(target, options.scale)
+  else target.setResolutionScale(options.scale)
   target.renderTarget!.texture.name = 'Cloud radiance and opacity'
   return target
 }

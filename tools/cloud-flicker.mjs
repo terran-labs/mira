@@ -51,8 +51,10 @@ const CANYON = [
   { tag: 'shed', budget: 0 },
   { tag: 'shed-history', budget: 0, params: { 'post.cloudReducedHistory': true } },
   { tag: 'shed-counted', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudSampleCount': true } },
+  { tag: 'shed-packed', budget: 0, params: { 'post.cloudReducedHistory': true, 'post.cloudCheckerboard': true } },
   { tag: 'full', budget: 1 },
   { tag: 'full-counted', budget: 1, params: { 'post.cloudSampleCount': true } },
+  { tag: 'full-packed', budget: 1, params: { 'post.cloudCheckerboard': true } },
   { tag: 'long-history', budget: 1, params: { 'post.cloudTemporalBlend': 0.95 } },
 ].map(take => ({
   size: flag('size') ?? 'desktop', backend: flag('backend') ?? 'webgpu', level: Number(flag('level') ?? 4), pose: 'canyon',
@@ -267,6 +269,13 @@ const install = () => {
         }
         scene = { eye: cam.position.toArray(), rotation: cam.rotation.toArray(), fov: cam.fov,
           hour: window.__solar.value, sunY: window.sunBearing()[2], graph: pc.built.key, offset: [x, y] }
+      }
+      const grid = pc.built.cloudHistory?.options.checker
+      if (scene && grid && pc.built.clouds) {
+        const { width, height } = pc.built.cloudPasses[0].renderTarget
+        scene.march ??= { logical: grid.size.value.toArray(), packed: [width, height], phases: [] }
+        const { x, y } = grid.phase.value
+        scene.march.phases.push(x + 2 * y)
       }
       ctx.drawImage(canvas, 0, 0, w, h)
       const img = ctx.getImageData(0, 0, w, h).data
@@ -518,7 +527,7 @@ try {
         })
         console.log(name, drawn)
         const expectHistory = info.temporal && (!!take.budget || !!take.params?.['post.cloudReducedHistory'])
-        const expectCounts = expectHistory && !!take.params?.['post.cloudSampleCount']
+        const expectCounts = expectHistory && !!(take.params?.['post.cloudSampleCount'] || take.params?.['post.cloudCheckerboard'])
         if (drawn.counts.some(size => !!size !== expectCounts)) throw Error('Unexpected count attachments')
         if (!drawn.active || drawn.history !== expectHistory || (drawn.tier === 'base') !== !take.budget ||
             actual !== backend || size === 'desktop' && drawn.buffer.join() !== '2936,1694') throw Error('Unexpected canyon graph or buffer')
@@ -533,6 +542,14 @@ try {
         await page.evaluate(v => window.mira.params.set('weather.cloudDensity', v), density)
         await ticks(page, 20)
         const run = await page.evaluate(a => window.runPath(a), { start, kind, frames: FRAMES, preroll: 120 })
+        if (canyon && info.drawn.history && take.params?.['post.cloudCheckerboard']) {
+          const { logical, packed, phases } = run.scene.march
+          if (info.drawn.counts.some(size => size.join() !== logical.join()) ||
+              logical.some((n, i) => Math.ceil(n / 2) !== packed[i])) throw Error('Unexpected cloud grid dimensions')
+          if (phases.length !== FRAMES || phases.some((phase, i) => phase !== (phases[0] + i) % 4)) {
+            throw Error('Missing or repeated cloud phase')
+          }
+        }
         const wantClip = clips.has(take.tag) || clips.has(name) || clips.has('all')
         const m = await page.evaluate(o => window.measure(o), { heatmap: true })
         await writeDataUrl(`${out}/${name}-${kind}-heat.png`, m.heatmap); delete m.heatmap
