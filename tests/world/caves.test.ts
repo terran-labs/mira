@@ -34,6 +34,11 @@ import { buildSpringHood } from '../../src/world/terrain/caves/hoodVolume'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { surfaceNets } from '../../src/world/terrain/caves/surfaceNets'
 
+/** The cave level meshes precompileMeshes() yields, without the one-triangle finds warm mesh (#724). */
+function caveLevelMeshes(caverns: { precompileMeshes(): Iterable<THREE.Mesh> }): THREE.Mesh[] {
+  return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm')
+}
+
 beforeAll(initPhysics)
 afterEach(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(terrainCaves.def.id, terrainCaves.def.default) })
 
@@ -310,7 +315,7 @@ describe('rebuilds', () => {
     expect(cavernCount).toBeGreaterThanOrEqual(1)
     expect(first.colliders).toBe(before + cavernCount + (data.caves?.length ?? 0))
     expect(caverns.stats).toMatchObject({ count: cavernCount })
-    expect([...caverns.precompileMeshes()]).toHaveLength(cavernCount * 4)
+    expect(caveLevelMeshes(caverns)).toHaveLength(cavernCount * 4)
     for (let i = 0; i < 3; i++) { caverns.rebuild(); springs.rebuild() }
     expect(count()).toEqual(first)
     caverns.dispose(); springs.dispose()
@@ -371,7 +376,7 @@ describe('the cavity fill', () => {
     const look = createTerrainMaterial(), rock = createCaveRock(look)
     const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
     caverns.rebuild()
-    const meshes = [...caverns.precompileMeshes()]
+    const meshes = caveLevelMeshes(caverns)
     const was = caveMouthSky.value
     try {
       horizonSky.valid = true; horizonSky.toward = [1, 0.6, 0.3]; horizonSky.away = [0.2, 0.3, 0.6]; horizonSky.side = [0.5, 0.5, 0.5]
@@ -392,7 +397,7 @@ describe('the cavity fill', () => {
     const look = createTerrainMaterial(), rock = createCaveRock(look)
     const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
     caverns.rebuild()
-    const meshes = [...caverns.precompileMeshes()]
+    const meshes = caveLevelMeshes(caverns)
     const was = caveBounce.value
     try {
       params.set(caveBounce.def.id, 0)

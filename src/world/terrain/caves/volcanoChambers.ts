@@ -284,9 +284,9 @@ function findSingleVolcanoChamber(
 
   const opening = deriveOpeningParams(seed, spec.kind, data.settings.look)
   const isHotVolcano = data.settings.kind === KIND_VOLCANIC && !dry
-  const volcanicGlow = isHotVolcano
-    ? (spec.kind === 'volcano-chamber' ? 1.0 : 0.85)
-    : (spec.kind === 'volcano-chamber' ? 0.36 : 0.26)
+  // A cold world's chamber has no heat to show and no glow (#724: on Alpine its baked glow lit a
+  // whole chamber orange from nothing); on a hot world the light comes from its fissures and pool.
+  const volcanicGlow = isHotVolcano ? (spec.kind === 'volcano-chamber' ? 1.0 : 0.85) : 0
 
   const cand: CavernPlacement = {
     x: 0, z: 0, y: 0, dirX: 0, dirZ: 0,

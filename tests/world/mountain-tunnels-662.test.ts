@@ -1,6 +1,6 @@
 /**
  * Issue #662: Valley-to-valley through-mountain tunnels, interior cathedral caverns,
- * and procedural instanced crystal formations.
+ * and a few procedural mineral finds (#724).
  *
  * Verifies:
  *  - Both through-tunnel archetypes (`grand-cathedral` + `tight-tunnel`) place cleanly alongside
@@ -10,7 +10,7 @@
  *    exterior mountain-roof trimesh collider above the ridge (vehicles driving over the mountain
  *    stay on the roof, never snapping to the tunnel floor below).
  *  - Dual-portal lighting (`vFill` / `vMouth`) and dual-portal shelter (`nearCavern`).
- *  - Procedural instanced crystal formations anchored strictly to interior rock walls/vaults
+ *  - A few mineral finds (clusters, geodes, quartz slabs) anchored strictly to interior rock walls/vaults
  *    (<= 8 WebGPU vertex buffers, WGSL f16 + WGSL f32 + GLSL ES 3.00 clean compile).
  *  - Lazy streaming (#151), toroidal seam-wrap `matrixWorld` updates for ground/rock/crystals,
  *    LOD culling of crystals outside the cavern, mobile `receiveShadow` gating, and clean teardown.
@@ -35,9 +35,8 @@ import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { centreline, chamberCentreS, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import {
-  buildCavernCrystalData, createCavernCrystalMaterial, createCavernCrystalMesh,
-  createCrystalClusterGeometry,
-} from '../../src/world/terrain/caves/cavernCrystals'
+  CaveFindsObject, FIND_FAMILIES_PLACED, FIND_SPACING, FINDS_PER_CAVE, buildFindGeometry, createCaveFindMaterial, planCaveFinds,
+} from '../../src/world/terrain/caves/caveFinds'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { uniform } from 'three/tsl'
@@ -207,77 +206,51 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
     }
   })
 
-  it('anchors procedural instanced crystal formations strictly inside caverns and compiles cleanly across WGSL f16/f32 and GLSL ES 3.00', () => {
+  it('places a few deliberate mineral finds of distinct families inside caverns, and compiles cleanly across WGSL f16/f32 and GLSL ES 3.00 (#724)', () => {
     const { data } = buildWorld('volcanic', 6, 1)
     const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral')!
     const vol = buildCavernVolume(data, grand, 1)
-    const cryData = buildCavernCrystalData(data, grand, vol)
-    expect(cryData.count, 'grand cathedral places abundant crystal formations').toBeGreaterThanOrEqual(40)
-    expect(cryData.matrices.every(Number.isFinite)).toBe(true)
-    expect(cryData.colors.every(Number.isFinite)).toBe(true)
+    const finds = planCaveFinds(data, grand, vol)
+    // The owner, 15 December 2026: vastly fewer, far more varied. A grand cathedral holds its stated few.
+    expect(finds.length, 'grand cathedral finds').toBe(FINDS_PER_CAVE.grandCathedral)
+    expect(new Set(finds.map(f => f.family)).size, 'distinct families').toBeGreaterThanOrEqual(Math.min(2, FIND_FAMILIES_PLACED.length))
 
-    // Every crystal instance sits strictly inside the portals and above the driving floor.
+    // Every find stands inside the portals, above the driving floor, apart from the others.
     const loc = { s: 0, t: 0 }
-    for (let i = 0; i < cryData.count; i++) {
-      const lx = cryData.matrices[i * 16 + 12]
-      const ly = cryData.matrices[i * 16 + 13]
-      const lz = cryData.matrices[i * 16 + 14]
-      toLocal(grand, lx + grand.centreX, lz + grand.centreZ, loc)
+    for (const f of finds) {
+      toLocal(grand, f.x + grand.centreX, f.z + grand.centreZ, loc)
       expect(loc.s).toBeGreaterThan(grand.portal + 4)
       expect(loc.s).toBeLessThan(grand.exitPortal! - 4)
-      const fl = floorAt(grand, Math.max(0, Math.min(grand.length, loc.s)))
-      expect(ly).toBeGreaterThan(fl + 0.5)
+      expect(f.y).toBeGreaterThan(floorAt(grand, Math.max(0, Math.min(grand.length, loc.s))) + 0.5)
+      for (const g of finds) if (g !== f) expect(Math.hypot(f.x - g.x, f.y - g.y, f.z - g.z)).toBeGreaterThanOrEqual(FIND_SPACING)
     }
 
-    const geo = createCrystalClusterGeometry()
-    const mat = createCavernCrystalMaterial()
-    const inst = createCavernCrystalMesh(geo, mat, cryData, grand.centreX, grand.centreZ, true)
+    const lod0 = buildFindGeometry(finds, 0), lod1 = buildFindGeometry(finds, 1)
+    for (const g of [lod0, lod1]) {
+      expect(g.positions.every(Number.isFinite) && g.normals.every(Number.isFinite) && g.attrs.every(Number.isFinite)).toBe(true)
+    }
+    expect(lod1.triangles, 'LOD1 lighter than LOD0').toBeLessThan(lod0.triangles)
+
+    const mat = createCaveFindMaterial()
+    const obj = new CaveFindsObject(finds, mat, grand.centreX, grand.centreZ, true)
     try {
-      // Every flat crystal prism & collar triangle must have outward-facing winding (positive enclosed volume).
-      const gPos = geo.getAttribute('position') as THREE.BufferAttribute
-      const gNor = geo.getAttribute('normal') as THREE.BufferAttribute
-      const gAttr = geo.getAttribute('crystalAttr') as THREE.BufferAttribute
-      const gIdx = geo.getIndex()!
-      let spireSignedVol = 0
-      let collarSignedVol = 0
-      for (let i = 0; i < gIdx.count; i += 3) {
-        const a = gIdx.getX(i), b = gIdx.getX(i + 1), c0 = gIdx.getX(i + 2)
-        const ax = gPos.getX(a), ay = gPos.getY(a), az = gPos.getZ(a)
-        const bx = gPos.getX(b), by = gPos.getY(b), bz = gPos.getZ(b)
-        const cx = gPos.getX(c0), cy = gPos.getY(c0), cz = gPos.getZ(c0)
-        const e1x = bx - ax, e1y = by - ay, e1z = bz - az
-        const e2x = cx - ax, e2y = cy - ay, e2z = cz - az
-        const fnx = e1y * e2z - e1z * e2y
-        const fny = e1z * e2x - e1x * e2z
-        const fnz = e1x * e2y - e1y * e2x
-        const dotN = fnx * gNor.getX(a) + fny * gNor.getY(a) + fnz * gNor.getZ(a)
-        expect(dotN, `crystal triangle ${i / 3} normal matches winding`).toBeGreaterThan(0)
-        const vol6 = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)
-        if (gAttr.getZ(a) > 0.5) collarSignedVol += vol6
-        else spireSignedVol += vol6
-      }
-      expect(spireSignedVol, 'crystal spires have positive outward enclosed volume').toBeGreaterThan(0.5)
-      expect(collarSignedVol, 'geode collar has positive outward enclosed volume').toBeGreaterThan(0.1)
-
-      // Geometry attributes (4) + instanceMatrix + instanceColor <= 8 WebGPU vertex buffers.
-      const totalBuffers = Object.keys(geo.attributes).length + 2
-      expect(totalBuffers).toBeLessThanOrEqual(8)
-
+      const mesh = obj.levelMeshes[0]
+      // Four geometry attributes, well inside the eight WebGPU vertex buffers.
+      expect(Object.keys(mesh.geometry.attributes).length).toBeLessThanOrEqual(8)
       for (const f16 of [true, false]) {
         shaderF16Enabled.value = f16
-        const stages = buildStages(inst, THREE.WGSLNodeBuilder)
+        const stages = buildStages(mesh, THREE.WGSLNodeBuilder)
         expect(stages.vertex.length, `WGSL f16=${f16} vertex`).toBeGreaterThan(100)
         expect(stages.fragment.length, `WGSL f16=${f16} fragment`).toBeGreaterThan(100)
         expect(shaderScopeErrors(stages.vertex, stages.fragment, 'wgsl'), `WGSL f16=${f16} scope`).toEqual([])
       }
       shaderF16Enabled.value = false
-      const glsl = buildStages(inst, THREE.GLSLNodeBuilder)
+      const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
       expect(glsl.vertex.length, 'GLSL vertex').toBeGreaterThan(100)
       expect(glsl.fragment.length, 'GLSL fragment').toBeGreaterThan(100)
       expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), 'GLSL scope').toEqual([])
     } finally {
-      inst.dispose()
-      geo.dispose()
+      obj.dispose()
       mat.dispose()
     }
   })
@@ -337,7 +310,7 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
       cam.position.set(grand.centreX, grand.y + 8, grand.centreZ)
       caverns.update()
       for (const m of caverns.precompileMeshes()) expect(m.receiveShadow).toBe(false)
-      for (const m of caverns.crystalMeshes()) expect(m.receiveShadow).toBe(false)
+      for (const o of caverns.crystalMeshes()) for (const m of o.levelMeshes) expect(m.receiveShadow).toBe(false)
 
       caverns.dispose()
       expect(physics.colliders.len()).toBe(0)
@@ -377,9 +350,10 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
         }
         // Distinct biome-matched interior crystals anchored strictly inside interior rock.
         const vol = buildCavernVolume(data, tun, 1)
-        const cry = buildCavernCrystalData(data, tun, vol)
-        expect(cry.count, `${planet} ${tun.archetype} interior crystal clusters`).toBeGreaterThanOrEqual(6)
-        expect(cry.colors.every(Number.isFinite)).toBe(true)
+        const finds = planCaveFinds(data, tun, vol)
+        expect(finds.length, `${planet} ${tun.archetype} interior mineral finds`).toBeGreaterThanOrEqual(1)
+        expect(finds.length).toBeLessThanOrEqual(FINDS_PER_CAVE.maxChamber)
+        expect(finds.every(f => Number.isFinite(f.colour.r + f.colour.g + f.colour.b))).toBe(true)
       }
 
       // Deterministic across rebuilds.
