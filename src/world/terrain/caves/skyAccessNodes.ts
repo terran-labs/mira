@@ -209,8 +209,12 @@ const INV_CELL = 1 / ACCESS_CELL
 /**
  * Sky access at a world position (flat world, before curve.ts bends it), 0 to 1. Exactly 1 with no
  * cavern near the camera or anywhere outside a cave.
+ *
+ * Inlined in each shader, never a shader function with a layout: three generates a layout function's
+ * body once and reuses it in later materials, with the uniform and texture names of the first, which
+ * the later ones never declare (WebGPU "struct member not found", WebGL a name clash with a matrix).
  */
-export const caveSkyAccess = Fn(([world]: [N]) => {
+export const caveSkyAccess = (world: N): N => Fn(() => {
   const out = float(1).toVar()
   If(countU.greaterThan(0.5), () => {
     for (let k = 0; k < ACCESS_SLOTS; k++) {
@@ -236,7 +240,7 @@ export const caveSkyAccess = Fn(([world]: [N]) => {
     }
   })
   return out
-}, { world: 'vec3', return: 'float' })
+})()
 
 /**
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
