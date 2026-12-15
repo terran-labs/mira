@@ -1,18 +1,27 @@
 /**
- * Wave 45C bit-exact acceleration of terrain clipmap packing, collider heightfield transpose,
- * relief exclusions, and forest pass (#151).
+ * Wave 45C / 46D bit-exact acceleration of terrain clipmap packing, collider heightfield
+ * transpose, relief exclusions, and forest pass (#151).
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
+import { alpineValleyActive } from '../../src/world/terrain/alpineValley'
+import { archPierPositions } from '../../src/world/terrain/archLayout'
+import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { ClipmapField, SMOOTH_FLAG, packClipmap } from '../../src/world/terrain/clipmapField'
 import { MICRO_FLAG, reliefExclusions } from '../../src/world/terrain/clipmapMicro'
 import { COLLIDER_MARGIN, createTerrainCollider, heightfieldDesc } from '../../src/world/terrain/collider'
-import { forestPass } from '../../src/world/terrain/forest'
-import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, forestPass } from '../../src/world/terrain/forest'
+import { SPAWN_BLEND_RADIUS, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { fbm, hash2, smoothstep, subSeed } from '../../src/world/terrain/noise'
+import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
+import { PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
+import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+import { KIND_ALPINE, KIND_DESERT, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { PAD_SURFACE_RADIUS } from '../../src/world/terrain/roadConstants'
-import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 function referenceHeightfieldCols(data: TerrainData, margin: number, shiftX: number, shiftZ: number): Float32Array {
   const n = data.resolution
@@ -108,7 +117,180 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
   return { rgba, relief: top }
 }
 
-describe('Wave 45C clipmap, collider, and forest bit-exact acceleration (#151)', () => {
+/** Exact pre-45C reference forestPass for side-by-side bit-exact parity testing. */
+function referenceForestPass(data: TerrainData): Float32Array {
+  const SPACING = 9
+  const D = 0.7071067811865476
+  const DIRS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
+  const unit = (bits: number) => (bits & 1023) / 1023
+  const nearSea = (s: HeightSampler, x: number, z: number, r: number): boolean => {
+    const halfR = r * 0.5
+    for (let i = 0; i < DIRS.length; i++) {
+      const dir = DIRS[i], dx = dir[0], dz = dir[1]
+      if (s.heightAt(x + dx * r, z + dz * r) < 0.5) return true
+      if (s.heightAt(x + dx * halfR, z + dz * halfR) < 0.5) return true
+    }
+    return false
+  }
+  const riverEdgeDistance = (x: number, z: number, within: number): number => {
+    let best = Infinity
+    const rivers = data.lava.rivers
+    for (let i = 0; i < rivers.length; i++) {
+      const r = rivers[i], b = r.bounds
+      if (x < b.minX - within || x > b.maxX + within || z < b.minZ - within || z > b.maxZ + within) continue
+      const halfW = r.width * 0.5
+      const cap = (best < within ? best : within) + halfW
+      const d = distanceToPolylineCapped(r.points, false, x, z, cap) - halfW
+      if (d < best) best = d
+    }
+    return best
+  }
+  const cover = data.settings.treeCover
+  const look = Math.round(data.settings.look)
+  if (alpineValleyActive(data) || !(cover > 0) || look === 7 || look === 9) return new Float32Array(0)
+  const kind = data.settings.kind
+  const occupancy = structuralOccupancy(data)
+  const L = data.layout
+  const s = new HeightSampler(data)
+  const seed = subSeed(data.seed, 70)
+  const maskSeed = subSeed(data.seed, 71)
+  const worldSize = data.size, half = worldSize * 0.5, invCell = 1 / data.cell
+  const treeLine = L.summitHeight * 0.3, treeLineLow = treeLine * 0.7
+  const lake = data.lava.lake, monument = data.monument
+  const monR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
+  const lakeSurfacePad = lake ? lake.surface + 0.8 : 0
+  const lakeOasisR2 = lake ? (lake.radius + 45) * (lake.radius + 45) : 0
+  const lakeEdgeR2 = lake ? (lake.radius + 5) * (lake.radius + 5) : 0
+  const caves = (data.caves ?? []).map(c => ({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius }))
+  for (const sb of data.spaceBases ?? []) {
+    const sr = sb.footprintRadius + 6
+    caves.push({ x: sb.x, z: sb.z, r2: sr * sr })
+  }
+  const archPiers: { x: number; z: number; pr2: number }[] = []
+  for (const a of data.arches ?? []) {
+    const pr2 = (a.pierRadius + 4) * (a.pierRadius + 4)
+    for (const pier of archPierPositions(a)) archPiers.push({ x: pier.x, z: pier.z, pr2 })
+  }
+  const n = { x: 0, y: 0, z: 0 }
+  const out: number[] = []
+  const cells = Math.floor(worldSize / SPACING)
+  const reachSq = (L.islandRadius * 1.25) ** 2
+  const edge0 = 0.62 - cover * 1.1
+  const sparse = cover * 2
+  const desertOasisRoll = 0.5 * sparse, desertPalmRoll = 0.55 * sparse, desertCactusPick = 0.03 * sparse
+  const volcRiverRoll = 0.35 * sparse, volcShoreRoll = 0.22 * sparse, volcSnagPick = 0.02 * sparse
+  const padR2 = Math.max(SPAWN_BLEND_RADIUS * 0.6, PAD_VEGETATION_CLEAR + 6) ** 2
+  const spawns = L.spawns
+  const pools = data.lava.pools.map(p => ({ x: p.x, z: p.z, r2: (p.radius + 4) ** 2 }))
+
+  for (let cz = 0; cz < cells && out.length < MAX_TREES * TREE_STRIDE; cz++) {
+    for (let cx = 0; cx < cells; cx++) {
+      const h = hash2(cx, cz, seed)
+      const x = -half + (cx + 0.15 + 0.7 * unit(h)) * SPACING
+      const z = -half + (cz + 0.15 + 0.7 * unit(h >>> 10)) * SPACING
+      if (x * x + z * z > reachSq) continue
+      const y = s.heightAt(x, z)
+      if (y < MIN_PLANT_HEIGHT) continue
+      if (kind === KIND_ALPINE && y > treeLine) continue
+      if (monument) {
+        let mdx = x - monument.x
+        if (mdx > half) mdx -= worldSize; else if (mdx < -half) mdx += worldSize
+        let mdz = z - monument.z
+        if (mdz > half) mdz -= worldSize; else if (mdz < -half) mdz += worldSize
+        if (mdx * mdx + mdz * mdz < monR2) continue
+      }
+      if (nearCavern(data, x, z, 17)) continue
+      let inCave = false
+      for (let ci = 0; ci < caves.length; ci++) {
+        const c = caves[ci]
+        let cdx = x - c.x
+        if (cdx > half) cdx -= worldSize; else if (cdx < -half) cdx += worldSize
+        let cdz = z - c.z
+        if (cdz > half) cdz -= worldSize; else if (cdz < -half) cdz += worldSize
+        if (cdx * cdx + cdz * cdz < c.r2) { inCave = true; break }
+      }
+      if (inCave) continue
+      let inPier = false
+      for (let pi = 0; pi < archPiers.length; pi++) {
+        const pier = archPiers[pi]
+        let adx = x - pier.x
+        if (adx > half) adx -= worldSize; else if (adx < -half) adx += worldSize
+        let adz = z - pier.z
+        if (adz > half) adz -= worldSize; else if (adz < -half) adz += worldSize
+        if (adx * adx + adz * adz < pier.pr2) { inPier = true; break }
+      }
+      if (inPier) continue
+      const h2 = hash2(cx, cz, seed + 1)
+      const roll = unit(h >>> 20)
+      const pick = unit(h2 >>> 10)
+      let species = -1, minNormal = 0.86, respectVolcanic = true
+      if (kind === KIND_ALPINE) {
+        const yFactor = smoothstep(treeLine, treeLineLow, y)
+        if (roll >= yFactor && pick >= 0.07) continue
+        const m = fbm(x * 0.0035, z * 0.0035, maskSeed, 2)
+        const chance = smoothstep(edge0, edge0 + 0.22, m) * yFactor
+        if (roll < chance) {
+          const lowland = y < 28 && pick < 0.75 && nearSea(s, x, z, 110)
+          species = lowland ? SPECIES.broadleaf : SPECIES.conifer
+        } else if (pick < 0.07 * (1 - chance)) {
+          species = SPECIES.bush
+          minNormal = 0.8
+        } else continue
+      } else if (kind === KIND_DESERT) {
+        const oasis = lake !== null && y > lakeSurfacePad &&
+          (x - lake.x) * (x - lake.x) + (z - lake.z) * (z - lake.z) < lakeOasisR2
+        if (oasis) {
+          if (roll >= desertOasisRoll) continue
+          species = SPECIES.palm
+        } else {
+          if (y > treeLine) continue
+          if (y < 22 && roll < desertPalmRoll && fbm(x * 0.012, z * 0.012, maskSeed, 2) > 0.05 && nearSea(s, x, z, 60)) species = SPECIES.palm
+          else if (pick < desertCactusPick) species = SPECIES.cactus
+          else continue
+        }
+      } else {
+        if (roll >= volcRiverRoll && !(y < treeLine && pick < volcSnagPick)) continue
+        const river = riverEdgeDistance(x, z, 20)
+        if (river < 3) continue
+        if (river < 18 && roll < volcRiverRoll) {
+          species = SPECIES.crystal; respectVolcanic = false; minNormal = 0.8
+        } else if (y < 14 && roll < volcShoreRoll && nearSea(s, x, z, 36)) {
+          species = SPECIES.crystal; minNormal = 0.8
+        } else if (y < treeLine && pick < volcSnagPick) {
+          species = SPECIES.snag
+        } else continue
+      }
+      if (s.normalAt(x, z, n).y < minNormal) continue
+      const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
+      if (data.roadDist[i] < ROAD_CLEARANCE) continue
+      if (respectVolcanic && data.volcanic[i] > 0.75) continue
+      if (lake && y < lakeSurfacePad && (x - lake.x) ** 2 + (z - lake.z) ** 2 < lakeEdgeR2) continue
+      let clear = true
+      for (let si = 0; si < spawns.length; si++) {
+        const p = spawns[si]
+        let dx = x - p.x
+        if (dx > half) dx -= worldSize; else if (dx < -half) dx += worldSize
+        let dz = z - p.z
+        if (dz > half) dz -= worldSize; else if (dz < -half) dz += worldSize
+        if (dx * dx + dz * dz < padR2) { clear = false; break }
+      }
+      if (!clear) continue
+      for (let pi = 0; pi < pools.length; pi++) {
+        const p = pools[pi]
+        if ((x - p.x) ** 2 + (z - p.z) ** 2 < p.r2) { clear = false; break }
+      }
+      if (!clear) continue
+      if (species !== SPECIES.crystal && riverEdgeDistance(x, z, 6) < 4) continue
+      const scale = 0.6 + unit(h2)
+      if (occupancy.overlaps(x, z, scale * SceneryCatalog.tree.radius, SceneryCatalog.tree.clearance)) continue
+      out.push(x, y, z, scale, species)
+      if (out.length >= MAX_TREES * TREE_STRIDE) break
+    }
+  }
+  return new Float32Array(out)
+}
+
+describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#151)', () => {
   const saved = params.snapshot('all')
 
   afterEach(() => {
@@ -116,7 +298,7 @@ describe('Wave 45C clipmap, collider, and forest bit-exact acceleration (#151)',
     applyPlanet('archipelago', 4)
   })
 
-  it('produces bit-exact heightfieldDesc transpose and zero scratch aliasing in createTerrainCollider', async () => {
+  it('produces bit-exact heightfieldDesc transpose and zero WASM or JS shape aliasing in createTerrainCollider', async () => {
     await initPhysics()
     applyPlanet('volcanic', 4)
     const data = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 129 })
@@ -137,7 +319,7 @@ describe('Wave 45C clipmap, collider, and forest bit-exact acceleration (#151)',
     expect(hA).toEqual(snapA)
     expect((dB.shape as RAPIER.Heightfield).heights).not.toBe(hA)
 
-    // createTerrainCollider safely reuses scratchCols because world.createCollider copies into WASM synchronously.
+    // createTerrainCollider calls clearShapeCache() so neither WASM nor collider.shape.heights aliases scratchCols.
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     try {
       const flatLow = { ...data, heights: new Float32Array(data.heights.length).fill(10) }
@@ -152,12 +334,18 @@ describe('Wave 45C clipmap, collider, and forest bit-exact acceleration (#151)',
       expect(hitHigh).not.toBeNull()
       expect(100 - hitLow!.timeOfImpact).toBeCloseTo(10, 3)
       expect(100 - hitHigh!.timeOfImpact).toBeCloseTo(42, 3)
+
+      const lowHeights = (colLow.shape as RAPIER.Heightfield).heights
+      const highHeights = (colHigh.shape as RAPIER.Heightfield).heights
+      expect(lowHeights[0]).toBe(10)
+      expect(highHeights[0]).toBe(42)
+      expect(lowHeights).not.toBe(highHeights)
     } finally {
       world.free()
     }
   })
 
-  it('produces bit-exact reliefExclusions, packClipmap, and fused ClipmapField.relief across river worlds and unsealed seam maxima', () => {
+  it('produces bit-exact reliefExclusions, packClipmap, and fused ClipmapField.relief across river worlds, non-pow2 grids, and unsealed seam maxima', () => {
     for (const planet of ['archipelago', 'volcanic', 'alpine'] as const) {
       applyPlanet(planet, 4)
       const data = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 129 })
@@ -176,6 +364,21 @@ describe('Wave 45C clipmap, collider, and forest bit-exact acceleration (#151)',
       }
     }
 
+    // Non-power-of-two grid (resolution: 51 -> n = 50) exercises the non-pow2 modulo branches.
+    applyPlanet('volcanic', 4)
+    const nonPow2 = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 51 })
+    expect(nonPow2.resolution - 1).toBe(50)
+    expect(reliefExclusions(nonPow2), 'non-pow2 reliefExclusions').toEqual(referenceReliefExclusions(nonPow2))
+    const expectedNonPow2 = referencePackClipmapNoCavity(nonPow2)
+    expect(packClipmap(nonPow2, false), 'non-pow2 packClipmap').toEqual(expectedNonPow2.rgba)
+    const nonPow2Field = new ClipmapField()
+    try {
+      nonPow2Field.update(nonPow2)
+      expect(nonPow2Field.relief).toBe(expectedNonPow2.relief)
+    } finally {
+      nonPow2Field.dispose()
+    }
+
     // Verify fused relief scan still catches an unsealed seam maximum on row n or col n.
     applyPlanet('archipelago', 4)
     const unsealed = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 65 })
@@ -189,13 +392,14 @@ describe('Wave 45C clipmap, collider, and forest bit-exact acceleration (#151)',
     }
   })
 
-  it('produces deterministic, non-empty forestPass outputs across Alpine, Desert, and Volcanic biomes', () => {
+  it('matches pre-45C referenceForestPass bit-for-bit across Alpine, Desert, and Volcanic biomes', () => {
     for (const planet of ['archipelago', 'desert', 'volcanic', 'obsidian'] as const) {
       applyPlanet(planet, 4)
       const data = generateTerrain(4, { ...currentTerrainSettings(), treeCover: 0.5 }, { resolution: 129 })
-      const first = data.trees.slice()
+      const expected = referenceForestPass(data)
+      data.trees = new Float32Array(0)
       forestPass.run(data)
-      expect(data.trees, `${planet} deterministic rerun`).toEqual(first)
+      expect(data.trees, `${planet} forestPass vs reference`).toEqual(expected)
       expect(data.trees.length % 5).toBe(0)
       expect(data.trees.length, `${planet} trees`).toBeGreaterThan(0)
     }
