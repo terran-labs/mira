@@ -63,6 +63,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
       return people
     },
     towed: () => hooks.towed(),
+    look: () => Math.round(hooks.data()?.settings.look ?? 3),
     game,
   }, game.world)
   setActiveWhaleSharks(sharks)

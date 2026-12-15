@@ -31,6 +31,7 @@ import {
 import { wrapDelta } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { applyCurve } from '../../curve'
+import { paletteFor } from '../../terrain/palettes'
 import { bioSwell, nightBloomNode, nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../acrossSurface'
 import { bodySplash } from '../splash'
@@ -60,11 +61,24 @@ const GAZE_REACH = 40
 /** A curious visit seeks its chosen player only within this many metres of the family. */
 const CURIOUS_SEEK = 200
 
+/** Glow treatments: the sea life's cyan (AbyssalFauna's first hue) and a warm moonlight white. The third, the sea's own tint, is computed per planet (`seaTint`). */
 const GLOW_HUES: readonly [number, number, number][] = [
   [0.16, 0.82, 1.0],
-  [0.78, 0.88, 1.0],
-  [0.3, 0.95, 0.78],
+  [1.0, 0.95, 0.84],
 ]
+
+/**
+ * The planet's shallow sea colour as a glow: normalised to full brightness and its saturation
+ * deepened, so a turquoise sea glows turquoise and a murky green one emerald.
+ */
+export function seaTint(look: number): [number, number, number] {
+  const c = paletteFor(look).seaShallow
+  let r = ((c >> 16) & 255) / 255, g = ((c >> 8) & 255) / 255, b = (c & 255) / 255
+  const lo = Math.min(r, g, b)
+  r -= lo * 0.7; g -= lo * 0.7; b -= lo * 0.7
+  const hi = Math.max(r, g, b, 1e-3)
+  return [r / hi, g / hi, b / hi]
+}
 
 export interface WhaleSharkHooks {
   /** The current plan: the system draws whatever it is given (rebuilt by the owner on a new world or a settled sea). */
@@ -79,6 +93,8 @@ export interface WhaleSharkHooks {
   towed(): boolean
   /** The game, for splashes. */
   game: object
+  /** The planet's look (`terrain.look`), for the sea-tinted glow. */
+  look?(): number
 }
 
 interface Drawn {
@@ -281,7 +297,8 @@ export class WhaleSharks {
     }
     this.glowU.value = whaleSharkGlow.value
     this.spotsU.value = whaleSharkSpots.value
-    const hue = GLOW_HUES[Math.max(0, Math.min(2, Math.round(whaleSharkHue.value)))]
+    const pick = Math.max(0, Math.min(2, Math.round(whaleSharkHue.value)))
+    const hue = pick === 2 ? seaTint(this.hooks.look?.() ?? 3) : GLOW_HUES[pick]
     this.hueU.value.set(hue[0], hue[1], hue[2])
     let t = this.clock.step(dt, this.hooks.roomTime(), this.hooks.towed())
     if (this.held !== null) { this.clock.t = this.held; this.clock.rate = 1; t = this.held }

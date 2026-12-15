@@ -83,7 +83,7 @@ try {
             for (const side of [1, -1]) for (const dist of phone ? [14, 16, 18] : [10, 12, 14]) {
               // Phone: well ahead and a little aside, so a portrait frame holds the whole body foreshortened.
               const c = phone
-                ? { x: p.x + fx * dist * 0.85 + rx * side * dist * 0.5, y: p.y + 1.5, z: p.z + fz * dist * 0.85 + rz * side * dist * 0.5 }
+                ? { x: p.x + fx * dist * 0.6 + rx * side * dist * 0.8, y: p.y + 1.5, z: p.z + fz * dist * 0.6 + rz * side * dist * 0.8 }
                 : { x: p.x + rx * side * dist, y: p.y + 1.5, z: p.z + rz * side * dist }
               // Room: from the camera to every other member, and from the line of sight to them.
               let room = Infinity
@@ -120,8 +120,9 @@ try {
       const ax = p.x - cam.x, az = p.z - cam.z, al = Math.hypot(ax, az) || 1
       s.player.teleport(new V(p.x + ax / al * 3, sea + 0.6, p.z + az / al * 3), p.yaw)
       // Tilted up a little so the surface, and the craft on it, sit in the top of the frame.
-      const look = new V(p.x, p.y + (phone ? 1.2 : 3.2), p.z)
-      window.frameShark = () => s.camera.setCinematicPose(cam, look, phone ? 62 : 55)
+      // Phone: aim a little ahead of the body's centre so the head stays in the portrait frame.
+      const look = phone ? new V(p.x + fx * 1.8, p.y + 1.2, p.z + fz * 1.8) : new V(p.x, p.y + 3.2, p.z)
+      window.frameShark = () => s.camera.setCinematicPose(cam, look, phone ? 70 : 55)
     }, { pick: scene.pick, sea: scene.sea, phone })
     // Let the camera ease into its pose before anything is shot.
     await page.evaluate(() => window.frameShark())
@@ -169,9 +170,11 @@ try {
       await page.evaluate(pod => {
         const s = window.mira, V = window.V3
         if (!pod) { window.frameClip = window.frameShark; return }
-        const cam = new V(pod.x + pod.r + 14, pod.y + 3, pod.z)
-        const look = new V(pod.x, pod.y, pod.z)
-        window.frameClip = () => s.camera.setCinematicPose(cam, look, 60)
+        // Just outside the ring and a little above it, looking across it: near members large,
+        // the far side of the ring still inside the water's clarity.
+        const cam = new V(pod.x + pod.r + 7, pod.y + 2.5, pod.z + 3)
+        const look = new V(pod.x, pod.y - 0.5, pod.z)
+        window.frameClip = () => s.camera.setCinematicPose(cam, look, 62)
       }, pod ?? null)
       const frames = []
       for (let k = 0; k < 120; k++) {
@@ -195,7 +198,8 @@ try {
     if (want.has('clips')) {
       // Swim past: the fixed camera, the adult 4 s before the held pose, so it crosses the frame.
       await clip('swim', DUSK, scene.pick.t - 4, null)
-      if (scene.pod) await clip('pod', DUSK, scene.pod.t, scene.pod)
+      // The pod by day: the ring and its bubbles read best in sunlight under the surface.
+      if (scene.pod) await clip('pod', DAY, scene.pod.t, scene.pod)
     }
     summary.errors[size] = errors
     console.log(`${size}: ${summary.files.filter(f => f.includes(`-${size}`)).length} files, errors ${errors.length}`)
