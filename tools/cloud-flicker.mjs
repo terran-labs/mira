@@ -40,9 +40,18 @@ import { chromium } from 'playwright-core'
 
 const [out = '/tmp/mira709-flicker', ...flags] = process.argv.slice(2)
 const flag = (name) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
-const FRAMES = Number(flag('frames') ?? 72)
+// The owner's second report was on the reduced graph. Keep the same viewport and native
+// buffer, and compare with the full graph and the history change in isolation.
+const canyon = flag('set') === 'canyon'
+const FRAMES = Number(flag('frames') ?? (canyon ? 12 : 72))
 const clips = new Set((flag('clips') ?? '').split(',').filter(Boolean))
 const VIEW = { desktop: { width: 1280, height: 720 }, phone: { width: 390, height: 844 } }
+if (canyon) VIEW.desktop = { width: 1835, height: 1059 }
+const CANYON = ['shed', 'full', 'long-history'].map(tag => ({
+  size: flag('size') ?? 'desktop', backend: 'webgpu', level: 4, pose: 'canyon', tag,
+  kinds: [flag('path') ?? 'still'], turnRate: 90, budget: tag === 'shed' ? 0 : 1,
+  params: tag === 'long-history' ? { 'post.cloudTemporalBlend': 0.95 } : {},
+}))
 // The owner's scene on #709 (beta v26.12.1409): the weather and sky he had, Archipelago seed 8526.
 const OWNER_PARAMS = {
   'weather.cloudCoverage': 0.3, 'weather.fogDensity': 0.00016, 'weather.fogBanks': 0.2, 'weather.fogBankHeight': 30,
@@ -75,7 +84,7 @@ const MATRIX = [
   { size: 'phone', backend: 'webgpu', level: 3, pose: 'owner', tag: 'base' },
   { size: 'desktop', backend: 'webgl', level: 4, pose: 'owner', tag: 'base' },
 ]
-const DEFAULT_TAKES = flag('set') === 'isolate' ? ISOLATE : MATRIX
+const DEFAULT_TAKES = canyon ? CANYON.filter(t => !flag('tag') || t.tag === flag('tag')) : flag('set') === 'isolate' ? ISOLATE : MATRIX
 const takes = JSON.parse(flag('takes') ?? 'null') ?? DEFAULT_TAKES
 // A hung page must not hold a heavy slot.
 setTimeout(() => { console.log('cloud-flicker: deadline reached, giving up'); process.exit(2) }, 50 * 60 * 1000).unref()
@@ -133,9 +142,9 @@ const install = () => {
       const eye = new V(p.eye.x + p.right.x * p.slide * i, p.eye.y, p.eye.z + p.right.z * p.slide * i)
       const fwd = new V(Math.cos(p.elev) * Math.cos(heading), Math.sin(p.elev), Math.cos(p.elev) * Math.sin(heading))
       cam.position.copy(eye); cam.up.set(0, 1, 0); cam.lookAt(eye.clone().add(fwd))
-      cam.fov = 60; cam.updateProjectionMatrix(); cam.updateMatrixWorld()
-      s.camera.setCinematicPose(eye, eye.clone().add(fwd.clone().multiplyScalar(12)), 60)
-      p.mats.push({ rot: cam.matrixWorld.elements.slice(), tanV: Math.tan(Math.PI / 6), aspect: cam.aspect })
+      cam.fov = p.fov; cam.updateProjectionMatrix(); cam.updateMatrixWorld()
+      s.camera.setCinematicPose(eye, eye.clone().add(fwd.clone().multiplyScalar(12)), p.fov)
+      p.mats.push({ rot: cam.matrixWorld.elements.slice(), tanV: Math.tan(p.fov * Math.PI / 360), aspect: cam.aspect })
     }
     window.__drawn++
     return render(...args)
@@ -153,6 +162,13 @@ const install = () => {
   /** The start of a pose: eye, heading (radians from +x toward +z), elevation, and the sideways unit vector. */
   window.poseStart = (pose) => {
     const t = s.terrain
+    if (pose === 'canyon') {
+      // Shell records the camera's Euler components, not a compass bearing and elevation.
+      const eye = { x: -471.6, y: 31, z: -463.1 }
+      const angles = cam.rotation.clone().set(1.11, 0.71, 0)
+      const dir = new V(0, 0, -1).applyEuler(angles)
+      return { eye, heading: Math.atan2(dir.z, dir.x), elev: Math.asin(dir.y), fov: 80, speed: 22.8 }
+    }
     if (pose === 'owner') {
       // Diagnostics on #709: XYZ 185.0, 6.3, 990.1; camera.rotation x 1.69, y -1.26 (forward 0.952, 0.304, 0.036).
       const eye = { x: 185.0, y: 6.3, z: 990.1 }
@@ -212,15 +228,21 @@ const install = () => {
   /** Draw `frames` frames on a path and keep them. Returns when done. */
   window.runPath = ({ start, kind, frames, preroll }) => new Promise(done => {
     const canvas = game.renderer.domElement
-    const w = canvas.width, h = canvas.height
+    // Keep long clips within browser memory. This only resizes the readback,
+    // after the renderer drew the full buffer. The stills stay native.
+    const divisor = window.__solar && frames > 24 ? 2 : 1
+    const w = Math.floor(canvas.width / divisor), h = Math.floor(canvas.height / divisor)
     const c2 = document.createElement('canvas'); c2.width = w; c2.height = h
     const ctx = c2.getContext('2d', { willReadFrequently: true })
     const right = { x: -Math.sin(start.heading), z: Math.cos(start.heading) }
     const path = kind === 'drive'
       ? { index: 0, track: window.__track, tilt: start.tilt, look: start.look, mats: [] }
-      : { index: 0, eye: start.eye, heading: start.heading, elev: start.elev, right, slide: kind === 'still' || kind === 'spin' ? 0 : 9.4 / 60, turn: kind === 'move' ? (5 * Math.PI / 180) / 60 : kind === 'turn' || kind === 'spin' ? ((start.turnRate ?? 45) * Math.PI / 180) / 60 : 0, mats: [] }
+      : { index: start.speed ? -preroll : 0, eye: start.eye, heading: start.heading, elev: start.elev, right,
+          fov: start.fov ?? 60, slide: kind === 'still' || kind === 'spin' ? 0 : (start.speed ?? 9.4) / 60,
+          turn: (kind === 'move' ? 5 : kind === 'turn' || kind === 'spin' ? start.turnRate ?? 45 : 0) * Math.PI / 10800, mats: [] }
     window.__path = path
     const kept = [], mats = [], dts = []
+    let scene
     const resets0 = pc.historyResets
     let last = window.__realNow(), n = 0
     grab = () => {
@@ -229,7 +251,11 @@ const install = () => {
       path.index++
       n++
       if (n <= preroll) return
-      ctx.drawImage(canvas, 0, 0)
+      if (n === preroll + 1 && window.__solar) {
+        scene = { eye: cam.position.toArray(), rotation: cam.rotation.toArray(), fov: cam.fov,
+          hour: window.__solar.value, sunY: window.sunBearing()[2], graph: pc.built.key }
+      }
+      ctx.drawImage(canvas, 0, 0, w, h)
       const img = ctx.getImageData(0, 0, w, h).data
       kept.push(img)
       mats.push(mat); dts.push(dt)
@@ -237,7 +263,7 @@ const install = () => {
         grab = null
         window.__path = null
         window.__kept = { kept, mats, dts, w, h, resets: pc.historyResets - resets0 }
-        done({ w, h, frames: kept.length, maxDt: Math.max(...dts), meanDt: dts.reduce((a, b) => a + b, 0) / dts.length, resets: pc.historyResets - resets0, meanLuma: (() => { let s2 = 0; for (let i = 0; i < img.length; i += 4 * 97) s2 += luma(img, i); return s2 / (img.length / (4 * 97)) })() })
+        done({ w, h, frames: kept.length, scene, maxDt: Math.max(...dts), meanDt: dts.reduce((a, b) => a + b, 0) / dts.length, resets: pc.historyResets - resets0, meanLuma: (() => { let s2 = 0; for (let i = 0; i < img.length; i += 4 * 97) s2 += luma(img, i); return s2 / (img.length / (4 * 97)) })() })
       }
     }
   })
@@ -342,21 +368,57 @@ const ticks = async (page, n) => {
 const veil = (page) => page.waitForFunction(() => !document.querySelector('.quality-change-veil'), null, { timeout: 120000 })
 const writeDataUrl = (file, url) => writeFile(file, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'))
 
+// Compare the same open-sky patch at the first recorded canyon pose. Average
+// four by four buffer pixels to suppress display dither, then measure the bend
+// across adjacent blocks along the less steep axis. A straight ramp gives zero.
+async function canyonGrid(path) {
+  const sharp = (await import('sharp')).default
+  const { data, info: { width, height } } = await sharp(path).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  if (width !== 2936 || height !== 1694) return null
+  const n = 88, rows = 140
+  const grid = new Float32Array(n * rows)
+  for (let y = 0; y < rows * 4; y++) for (let x = 0; x < n * 4; x++) {
+    const i = ((480 + y) * width + 1220 + x) * 4
+    grid[(y >> 2) * n + (x >> 2)] += (0.2126 * data[i] + 0.7152 * data[i+1] + 0.0722 * data[i+2]) / 16
+  }
+  let sum = 0, count = 0, gradient = 0
+  for (let y = 1; y < rows - 1; y++) for (let x = 1; x < n - 1; x++) {
+    const i = y*n + x
+    const dx = grid[i+1] - grid[i-1], dy = grid[i+n] - grid[i-n]
+    const step = Math.abs(dx) > Math.abs(dy) ? n : 1
+    sum += (grid[i] - (grid[i-step] + grid[i+step]) * 0.5) ** 2
+    gradient += dx*dx + dy*dy
+    count++
+  }
+  return { bendRms: Math.sqrt(sum / count), gradientRms: Math.sqrt(gradient / count) }
+}
+
 const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   const groups = Map.groupBy(takes, t => `${t.backend}|${t.size}`)
   for (const [key, list] of groups) {
     const [backend, size] = key.split('|')
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: canyon || size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error' && !/WebSocket connection to .* failed/.test(m.text())) errors.push(m.text()) })
     await page.addInitScript(initHook)
-    await page.goto(`${base}?planet=archipelago&seed=8526&autoplay=1&vehicle=omega&daydream=0&room=flicker-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+    if (canyon) await page.addInitScript(() => {
+      const epoch = Date.parse('2026-12-15T17:30:18.222Z')
+      Date.now = () => epoch
+    })
+    const world = canyon ? 'planet=alpine&seed=373048&vehicle=hovercraft' : 'planet=archipelago&seed=8526&vehicle=omega'
+    await page.goto(`${base}?${world}&autoplay=1&daydream=0&room=flicker-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.postChain, null, { timeout: 180000 })
     const actual = await page.evaluate(() => window.mira.game.backend)
     await page.evaluate(install)
+    if (canyon) await page.evaluate(async size => {
+      const { game } = window.mira
+      if (size === 'desktop') game.quality.setResolution(0.8)
+      Object.defineProperty(game.quality, 'postBudget', { configurable: true, get: () => window.__budget ?? 1 })
+      window.__solar = (await import('/src/world/sky/localHour.ts')).localSolarHour
+    }, size)
     if (size === 'phone') {
       // Browser emulation reads as a desktop device: take the mobile preset table (gfx.profile 1), applied
       // on the next level change, so the phone runs its own levels (Cinematic at 0.25 scale and 12 steps).
@@ -379,15 +441,18 @@ try {
         for (const id of varied) { const p = params.get(id); if (p) params.set(id, id in preset ? preset[id] : p.def.default) }
       }, { varied, level: take.level })
       await ticks(page, 10); await veil(page)
-      const settings = { ...OWNER_PARAMS, ...(take.params ?? {}) }
-      await page.evaluate(settings => {
+      const settings = { ...(canyon ? { 'weather.cloudCoverage': 0.45, 'weather.cloudSpeed': 0 } : OWNER_PARAMS), ...(take.params ?? {}) }
+      await page.evaluate(({ settings, budget, canyon }) => {
         const { params } = window.mira
-        params.set('sun.dayLength', 0); params.set('sun.spatialScale', 0); params.set('sun.timeOfDay', 11.42)
+        window.__budget = budget
+        params.set('sun.dayLength', 0)
+        if (!canyon) params.set('sun.spatialScale', 0)
+        params.set('sun.timeOfDay', canyon ? 21.39 : 11.42)
         params.set('bots.keepCount', true); params.set('bots.count', 0)
         window.mira.game.input.external.brakes = true
         for (const [id, value] of Object.entries(settings)) params.set(id, value)
         window.hideUi()
-      }, settings)
+      }, { settings, budget: take.budget, canyon })
       await ticks(page, 10); await veil(page)
       let start
       if (take.pose === 'drive' || take.pose === 'zorb') {
@@ -425,6 +490,16 @@ try {
         return { varied: Object.fromEntries(window.__varied.map(id => [id, v(id)])), profile: v('gfx.profile'), level: window.mira.game.quality.governor.level, scale: v('post.cloudScale'), steps: v('post.cloudSteps'), look: v('post.cloudLook'), temporal: v('post.cloudTemporal'), blend: v('post.cloudTemporalBlend'), taau: v('post.taauScale'), clouds: v('post.clouds'), density: v('weather.cloudDensity') }
       })
       const row = { name, take, backend: actual, size, start, info, runs: {}, errors: [] }
+      if (canyon) {
+        const drawn = await page.evaluate(() => {
+          const { game } = window.mira, g = game.postChain.built
+          return { tier: game.drawnPostTier, active: g.clouds, history: !!g.cloudHistory, key: g.key, buffer: [game.canvas.width, game.canvas.height] }
+        })
+        console.log(name, drawn)
+        if (!drawn.active || drawn.history !== !!take.budget || (drawn.tier === 'base') !== !take.budget ||
+            actual !== backend || size === 'desktop' && drawn.buffer.join() !== '2936,1694') throw Error('Unexpected canyon graph or buffer')
+        info.drawn = drawn
+      }
       for (const kind of take.kinds ?? (take.pose === 'drive' || take.pose === 'zorb' ? ['drive'] : ['still', 'move'])) {
         // The reference: the same path without cloud. Then the take itself, the settle drawn on the path.
         const density = await page.evaluate(() => { const p = window.mira.params; const v = p.get('weather.cloudDensity').value; p.set('weather.cloudDensity', 0); return v })
@@ -451,9 +526,12 @@ try {
           const urls = await page.evaluate(() => window.framesPng(0, 1))
           await writeDataUrl(`${out}/${name}-${kind}-first.png`, urls[0])
         }
+        if (canyon && kind === 'still' && size === 'desktop') {
+          m.edge = await canyonGrid(wantClip ? `${out}/${name}-${kind}/f000.png` : `${out}/${name}-${kind}-first.png`)
+        }
         await page.evaluate(() => window.dropFrames())
         row.runs[kind] = { ref: refRun, run, ...m }
-        console.log(JSON.stringify({ name, kind, run, thin: m.thin.flicker, body: m.body.flicker, sky: m.sky.flicker, hard: m.hard.flicker }))
+        console.log(JSON.stringify({ name, kind, run, edge: m.edge, thin: m.thin.flicker, body: m.body.flicker, sky: m.sky.flicker, hard: m.hard.flicker }))
       }
       row.errors.push(...errors.splice(0))
       report.push(row)

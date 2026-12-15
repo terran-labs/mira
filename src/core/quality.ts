@@ -247,6 +247,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Far cloud's new sample through the balanced 3x3 mean (issue 709). Desktop keeps the raw sample: at
   // 0.35 and 0.5 scale its history leaves no visible march pattern and far edges stay crisp (#556).
   'post.cloudFarSmooth': [D, D, D, D, D, D],
+  // When Auto reduces post effects, smooth the quarter-resolution clouds (#709).
+  'post.cloudUpsample': [0, 0, 0, 1, 1, 1],
+  'post.cloudDetailFootprint': [0, 0, 0, 1, 1, 1],
   // Cloud shadows on the ground (issue 386) follow the volumetric clouds they are cut from.
   'weather.cloudShadows': highOn,
   'post.flare': highOn,
@@ -340,6 +343,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // 0.35 and sixteen), where the raw 2x2 phases crawled across every cloud. With the mean, thin-cloud
   // flashes fell from 0.33% to 0.002% at Cinematic and 0.12% to 0.015% at Ultra (emulated phone, 15 December).
   'post.cloudFarSmooth': [D, D, D, D, 1, 1],
+  // Keep the current phone filters until measured on the reference device.
+  'post.cloudUpsample': [0, 0, 0, 0, 0, 0],
+  'post.cloudDetailFootprint': [0, 0, 0, 0, 0, 0],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
   // Underwater murk focus: off on Mobile High so High drops 3 focus passes and shares
