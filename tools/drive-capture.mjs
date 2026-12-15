@@ -12,7 +12,7 @@
  * (m/s) launches the vehicle along it and drop (m/s) downward (a fast water entry from the sea). landmark:"dune" finds a
  * deterministic local crest and places the car on its approach; inspect the trace to
  * confirm this vehicle actually leaves the ground. This is not a guaranteed jump.
- * Other landmarks: pad (optional index), summit (rim), lava or "lava lake", sea,
+ * Other landmarks: ramp (optional index and approach metres: a launch ramp's run-up), pad (optional index), summit (rim), lava or "lava lake", sea,
  * and slope (one quarter up the summit road). Unavailable landmarks are errors.
  * roadFollow:true drives a bounded road-following controller for volcano chase QA.
  * Input events use browser timers independent of screenshot latency. Trace timestamps
@@ -36,7 +36,7 @@ const scenario = JSON.parse(await readFile(options.scenario ?? 'tools/scenarios/
 const interval = Number(options.interval ?? scenario.captureEveryMs ?? 500)
 if (!(interval >= 50) || !(scenario.durationMs > 0) || scenario.durationMs > 120000) throw new Error('Interval must be >=50ms and duration <=120000ms')
 for (const event of scenario.events) if (!(event.atMs >= 0 && event.atMs <= scenario.durationMs)) throw new Error('Event outside scenario duration')
-for (const event of scenario.events) if (event.teleport?.landmark != null && !['dune','slope','sea','lava','lava lake','summit','pad'].includes(event.teleport.landmark)) throw new Error(`Unknown capture landmark: ${event.teleport.landmark}`)
+for (const event of scenario.events) if (event.teleport?.landmark != null && !['dune','slope','sea','lava','lava lake','summit','pad','ramp'].includes(event.teleport.landmark)) throw new Error(`Unknown capture landmark: ${event.teleport.landmark}`)
 const output = resolve(options.out ?? '/tmp/syn3h-drive')
 await mkdir(output, { recursive: true })
 const kinds = options.compare ? options.compare.split(',') : [options.vehicle ?? 'current']
@@ -126,7 +126,7 @@ try {
         const pitch = Math.asin(-Math.max(-1, Math.min(1, m23)))
         const yaw = Math.abs(m23) < 0.9999999 ? Math.atan2(m13, m33) : Math.atan2(-m31, m11)
         const roll = Math.abs(m23) < 0.9999999 ? Math.atan2(m21, m22) : 0
-        return { actualMs: performance.now() - window.driveCapture.start, tick: s.game.tick, simulatedSeconds: s.game.time, position: { ...p }, speedMps: Math.hypot(v.x, v.y, v.z), quaternion: { ...q }, orientationDegrees: { pitch: pitch * 180 / Math.PI, yaw: yaw * 180 / Math.PI, roll: roll * 180 / Math.PI }, heightAboveTerrain: p.y - s.terrain.heightAt(p.x, p.z), wheelsGrounded: s.player.wheelsGrounded ?? null, camera: { position: s.game.camera.position.toArray(), clearance: s.game.camera.position.y - s.terrain.heightAt(s.game.camera.position.x, s.game.camera.position.z), distance: s.game.camera.position.distanceTo(s.player.object.position), fov: s.game.camera.fov }, backend: s.game.backend, bots: s.bots?.vehicles.map(bot => { const b = bot.body.translation(), v = bot.body.linvel(); return { id: bot.id, position: { ...b }, speedMps: Math.hypot(v.x, v.y, v.z), distance: Math.hypot(b.x-p.x, b.y-p.y, b.z-p.z), wheelsGrounded: bot.wheelsGrounded } }) ?? [] }
+        return { actualMs: performance.now() - window.driveCapture.start, tick: s.game.tick, simulatedSeconds: s.game.time, position: { ...p }, speedMps: Math.hypot(v.x, v.y, v.z), quaternion: { ...q }, orientationDegrees: { pitch: pitch * 180 / Math.PI, yaw: yaw * 180 / Math.PI, roll: roll * 180 / Math.PI }, heightAboveTerrain: p.y - s.terrain.heightAt(p.x, p.z), wheelsGrounded: s.player.wheelsGrounded ?? null, airAttitude: s.player.airAttitude ? { pitch: s.player.airAttitude.pitch, forwardArmed: s.player.airAttitude.forwardArmed, airTime: s.player.airAttitude.airTime } : null, camera: { position: s.game.camera.position.toArray(), clearance: s.game.camera.position.y - s.terrain.heightAt(s.game.camera.position.x, s.game.camera.position.z), distance: s.game.camera.position.distanceTo(s.player.object.position), fov: s.game.camera.fov }, backend: s.game.backend, bots: s.bots?.vehicles.map(bot => { const b = bot.body.translation(), v = bot.body.linvel(); return { id: bot.id, position: { ...b }, speedMps: Math.hypot(v.x, v.y, v.z), distance: Math.hypot(b.x-p.x, b.y-p.y, b.z-p.z), wheelsGrounded: bot.wheelsGrounded } }) ?? [] }
       })
       if (![...Object.values(trace.position), trace.speedMps, ...Object.values(trace.quaternion)].every(Number.isFinite)) throw new Error(`Non-finite vehicle state at ${requestedMs}ms`)
       const name = `${kind}-${String(frames.length).padStart(3, '0')}.png`

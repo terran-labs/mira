@@ -4,6 +4,7 @@ import { createPilot } from '../../../src/bots/pilot'
 import { FIXED_DT, initPhysics } from '../../../src/core/physics'
 import { MiraBuggy } from '../../../src/vehicles/MiraBuggy'
 import { testWorld } from './world'
+import { armAirControl } from '../../vehicles2/harness'
 
 beforeAll(initPhysics)
 
@@ -78,6 +79,11 @@ it.each([false, true])('keeps countering pitch through rebound after a hard cont
     if (slidingBack) expect(v.input.y).toBeGreaterThan(0)
     else expect(v.input.y).toBe(0)
     v.wheelsGrounded = 0
+    // The pilot obeys the arming rule (#712): until the vehicle has seen the pedal released in
+    // this flight it lets go, and once armed it counters the pitch.
+    pilot.drive(goal, v.input, FIXED_DT)
+    expect(v.input.y).toBe(0)
+    armAirControl(v)
     pilot.drive(goal, v.input, FIXED_DT)
     expect(v.input.y).toBeLessThan(0)
   } finally { w.free() }

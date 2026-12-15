@@ -1,6 +1,7 @@
-import { botFlipBoldness, buggyAirGyroPitch, buggyAirGyroRoll } from '../../../shared/params'
+import { botFlipBoldness, buggyAirGyroPitch, buggyAirGyroRoll, vehicleAirArmFlight } from '../../../shared/params'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
+import { airThrottleArmed } from '../../vehicles/chassis/BrushDrivetrain'
 import type { Terrain } from '../../world/Terrain'
 import type { PilotPose } from './types'
 
@@ -87,6 +88,14 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
     rebound = Math.max(rebound, 0.65 + 0.65 * impactSpeed / Math.max(1, -vehicle.worldGravityY))
     settled = 0
     stunt = 0
+  }
+
+  // A bot obeys the driver's arming rule (#712): a pedal held from takeoff, or not yet released in
+  // this flight, does nothing to the attitude, so the pilot lets go until the vehicle has seen the
+  // release and then presses, the same release and retap a player makes.
+  function pedal(y: number) {
+    const arm = vehicle.airAttitude
+    return arm && !airThrottleArmed(arm, y) ? 0 : y
   }
 
   return {
@@ -205,7 +214,9 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
           if ((draw & 3) < 2) {
             const dir = (draw & 1) === 0 ? 1 : -1
             const finish = grade + dir * TURN
-            if (timeLeft > rotationTime((finish - pitch) * dir, rate * dir, drive, stopAuthority(dir)) + LANDING_RESERVE * spend + impactReserve(dir)) {
+            // The pedals only act once the flight is confirmed and the pilot has released and pressed (#712).
+            const armWait = Math.max(0, vehicleAirArmFlight.value - age) + 0.05
+            if (timeLeft > armWait + rotationTime((finish - pitch) * dir, rate * dir, drive, stopAuthority(dir)) + LANDING_RESERVE * spend + impactReserve(dir)) {
               stunt = dir
               target = finish
             }
@@ -230,7 +241,7 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
         const tooShort = canTurnBack && timeLeft < rotationTime(remaining, rate * stunt, drive, stuntBrake) + 0.15 * spend + impactReserve(stunt)
         if (remaining <= 0.18 || tooShort || !reachable || Math.abs(rightY) > 0.65) stunt = 0
         else {
-          input.y = remaining > stopping ? stunt : -stunt
+          input.y = pedal(remaining > stopping ? stunt : -stunt)
           return true
         }
       }
@@ -239,7 +250,7 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
       const landingPitch = grade + TURN * Math.round((stopPitch - grade) / TURN)
       const error = landingPitch - pitch
       const wantRate = clamp(error * 3.6, Math.sqrt(2 * brake * Math.abs(error)))
-      input.y = clamp((wantRate - rate) * 3.2 / gain, 1)
+      input.y = pedal(clamp((wantRate - rate) * 3.2 / gain, 1))
       return true
     },
   }

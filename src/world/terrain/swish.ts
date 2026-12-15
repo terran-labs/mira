@@ -7,7 +7,7 @@
  * memory of where it has been, so this is a small map of the ground round the camera: one
  * cell every SWISH_CELL metres, SWISH_N across, holding how bent each cell is and which way.
  *
- * Each cell's bend is set to full where a vehicle's footprint covers it, held for HOLD
+ * Each cell's bend is set to full where a vehicle's footprint covers it, held for `cover.swishHold`
  * seconds, then falls linearly to nothing over `cover.swishRise` seconds (4 by default). The shader eases
  * that with a smoothstep, so a plant starts rising gently, never moves faster than about
  * 1.5 times the average rate, and settles into the wind with zero speed: no overshoot, no pop.
@@ -32,9 +32,9 @@ const ROW_BYTES = SWISH_N * 4
 /** Most clean rows between two changed runs that are written anyway, to make one write of the two. */
 const ROW_GAP = 2
 
-/** Seconds a track stays fully bent before it starts to rise. */
-const HOLD = 0.5
 
+/** Seconds a track stays fully bent before it starts to rise (issue 708: on the registry beside the rise). */
+export const coverSwishHold = defineParam({ id: 'cover.swishHold', label: 'Grass stays down after wheels, seconds', group: 'Graphics', scope: 'client', default: 0.5, min: 0, max: 5, step: 0.05 })
 export const coverSwishRise = defineParam({ id: 'cover.swishRise', label: 'Grass rises back after wheels, seconds', group: 'Graphics', scope: 'client', default: 4, min: 0.5, max: 10, step: 0.1 })
 /** 1 lays plants in a track over by 80 degrees; the shader caps the lean just short of flat. */
 export const coverSwishBend = defineParam({ id: 'cover.swishBend', label: 'How far wheels lay the grass over', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 1.1, step: 0.05 })
@@ -80,7 +80,7 @@ export class SwishField {
   /** RGBA: the push direction (x, z) as signed bytes about 128, and the bend scaled to 0..255. */
   readonly data = new Uint8Array(SWISH_N * SWISH_N * 4)
   readonly texture = new THREE.DataTexture(this.data, SWISH_N, SWISH_N, THREE.RGBAFormat, THREE.UnsignedByteType)
-  /** Bend per cell: 1 + HOLD / rise when just pressed, falling to 0. Kept in floats so slow decay is exact. */
+  /** Bend per cell: 1 + hold / rise when just pressed, falling to 0. Kept in floats so slow decay is exact. */
   private readonly bend = new Float32Array(SWISH_N * SWISH_N)
   private readonly dirX = new Float32Array(SWISH_N * SWISH_N)
   private readonly dirZ = new Float32Array(SWISH_N * SWISH_N)
@@ -184,11 +184,11 @@ export class SwishField {
   }
 
   /** Follow the camera, let bent cells rise, then press the footprints in. */
-  update(dt: number, camX: number, camZ: number, prints: readonly Footprint[], count: number, rise: number): void {
+  update(dt: number, camX: number, camZ: number, prints: readonly Footprint[], count: number, rise: number, hold = coverSwishHold.value): void {
     this.follow(camX, camZ)
     this.frame = (this.frame + 1) >>> 0 || 1
     const invRise = 1 / Math.max(0.1, rise)
-    const top = 1 + HOLD * invRise
+    const top = 1 + Math.max(0, hold) * invRise
     let changed = false
     if (this.activeCount > 0 && dt > 0) {
       const fall = dt * invRise, b = this.bend, d = this.data, dX = this.dirX, dZ = this.dirZ, invTop255 = 255 / top
@@ -200,7 +200,7 @@ export class SwishField {
         b[i] = v
         const o = i * 4
         let wrote = false
-        // During the HOLD window (prev >= 1 && v >= 1) direction bytes stay at full push (w == 1).
+        // During the hold window (prev >= 1 && v >= 1) direction bytes stay at full push (w == 1).
         if (v < 1 || prev < 1) {
           const w = v < 1 ? v : 1
           const nx = (128.5 + 127 * dX[i] * w) | 0
