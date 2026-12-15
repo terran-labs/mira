@@ -110,6 +110,22 @@ const install = () => {
     for (let i = 0; i < Math.min(m.count, 6); i++) list.push([e[i * 16 + 12], e[i * 16 + 13], e[i * 16 + 14]].map(v => +v.toFixed(2)))
     return { count: m.count, visible: m.visible, inScene: !!m.parent, camera: [cam.x, cam.y, cam.z].map(v => +v.toFixed(2)), crab: [c.x, c.y, c.z].map(v => +v.toFixed(2)), ground: +s.terrain.heightAt(c.x, c.z).toFixed(2), instances: list, eye: window.__crab.eye.toArray().map(v => +v.toFixed(2)) }
   }
+  /** Every drawn slot's instance data this frame: translation, scale, crabState, and which slot is our crab. */
+  window.crabSlots = () => {
+    const sys = window.crabSystem(), m = sys.mesh, c = sys.crabs[window.__crab.index]
+    const e = m.instanceMatrix.array, st = sys.stateArray ?? m.geometry.getAttribute('crabState').array
+    const slots = []
+    let ours = -1
+    for (let i = 0; i < m.count; i++) {
+      const o = i * 16, tx = e[o + 12], ty = e[o + 13], tz = e[o + 14]
+      const sx = Math.hypot(e[o], e[o + 1], e[o + 2]), sy = Math.hypot(e[o + 4], e[o + 5], e[o + 6]), sz = Math.hypot(e[o + 8], e[o + 9], e[o + 10])
+      const state = Array.from(st.slice(i * 4, i * 4 + 4)).map(v => +v.toFixed(3))
+      if (Math.abs(tx - c.x) < 0.01 && Math.abs(tz - c.z) < 0.01) ours = i
+      const bad = ![tx, ty, tz, sx, sy, sz, ...state].every(Number.isFinite) || sx > 2 || sy > 2 || sz > 2 || Math.abs(state[1]) > 2 || Math.abs(state[2]) > 1.01 || Math.abs(state[3]) > 1.01
+      slots.push({ i, t: [tx, ty, tz].map(v => +v.toFixed(2)), s: [sx, sy, sz].map(v => +v.toFixed(3)), state, bad })
+    }
+    return { count: m.count, ours, slots }
+  }
   window.crabNow = () => {
     const c = window.crabSystem().crabs[window.__crab.index], p = window.__phantom ? window.__phantom() : { x: NaN, z: NaN }
     return { state: c.state, burrow: +c.burrowProgress.toFixed(3), peek: +c.peekAmount.toFixed(3), x: +c.x.toFixed(2), z: +c.z.toFixed(2), vehicleDist: +Math.hypot(p.x - c.x, p.z - c.z).toFixed(2) }
@@ -161,7 +177,7 @@ try {
       await ticks(page, 1)
       if (f % EVERY !== 0) continue
       await page.evaluate(() => { window.__hold = true })
-      const st = await page.evaluate(() => window.crabNow())
+      const st = await page.evaluate(() => ({ ...window.crabNow(), slots: window.crabSlots() }))
       const file = `${dir}/f${String(f).padStart(3, '0')}.png`
       await page.screenshot({ path: file })
       await page.evaluate(() => { window.__hold = false })
