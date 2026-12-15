@@ -88,5 +88,5 @@ export const whaleSharkTowPull = defineParam<number>({
 })
 /** Stiffness of a cord tied to a whale shark (rad/s), at least the cord's own: a breach yanks rather than stretches. */
 export const whaleSharkTowStiffness = defineParam<number>({
-  ...W, id: 'water.whaleSharkTowStiffness', label: 'Whale shark tow: cord stiffness (rad/s)', default: 2.2, min: 0.5, max: 4, step: 0.05,
+  ...W, id: 'water.whaleSharkTowStiffness', label: 'Whale shark tow: cord stiffness (rad/s)', default: 3, min: 0.5, max: 4, step: 0.05,
 })

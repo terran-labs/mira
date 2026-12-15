@@ -176,8 +176,9 @@ try {
           return b.mine ? 'launched' : 'refused'
         }, found)
         await ticks(90)
-        // Breach: reeled in short, as a player holding the reel would be, for the vertical yank.
-        if (scene === 'breach') await page.evaluate(() => { const c = window.miraNet?.bungee?.mine; if (c?.mover) c.rest = 6 })
+        // Breach: reeled in short, as a player holding the reel would be, so the shark climbs
+        // past the craft from beside it: the vertical yank.
+        if (scene === 'breach') await page.evaluate(() => { const c = window.miraNet?.bungee?.mine; if (c?.mover) c.rest = 2 })
         await ticks(scene === 'breach' ? 60 : 0)
         const tied = await page.evaluate(() => Boolean(window.miraNet?.bungee?.mine?.mover))
         console.log(`${scene} ${size}: hook ${ok}, tied ${tied}`)
@@ -262,7 +263,7 @@ try {
         await page.evaluate(() => window.mira.params.set('sun.timeOfDay', 22.6))
         const spots = await page.evaluate(() => {
           const ws = window.mira.whaleSharks, plan = ws.currentPlan(), out = []
-          plan.families.forEach((f, fi) => { for (let k = 0; k < plan.cycle && out.length < 40; k += 90) { const p = ws.poseAt(fi, 0, k - f.phase); if (p.mood === 'migrating') out.push([p.x, p.y, p.z]) } })
+          plan.families.forEach((f, fi) => { for (let k = 0; k < plan.cycle && out.length < 120; k += 40) { const p = ws.poseAt(fi, 0, k - f.phase); if (p.mood === 'migrating') out.push([p.x, p.y, p.z]) } })
           return out
         })
         let manta = null
@@ -283,7 +284,7 @@ try {
             return out
           })
           for (const m of mantas) {
-            found = await page.evaluate(m => window.findShark((p, fam, mi) => fam.members[mi].adult && Math.hypot(p.x - m[0], p.y - m[1], p.z - m[2]) < 45, 2), m)
+            found = await page.evaluate(m => window.findShark((p, fam, mi) => fam.members[mi].adult && Math.hypot(p.x - m[0], p.y - m[1], p.z - m[2]) < 22, 2), m)
             if (found) { manta = m; break }
           }
           if (manta) break
@@ -295,7 +296,7 @@ try {
           const cx = (p.x + m[0]) / 2, cy = (p.y + m[1]) / 2, cz = (p.z + m[2]) / 2
           const dx = m[0] - p.x, dz = m[2] - p.z, d = Math.hypot(dx, dz) || 1
           const span = Math.hypot(dx, m[1] - p.y, dz)
-          const back = Math.max(14, span * 0.9 + 8)
+          const back = Math.max(12, span * 0.75 + 6)
           window.frameManta = () => s.camera.setCinematicPose(new V(cx - dz / d * back, cy + 2, cz + dx / d * back), new V(cx, cy, cz), 60)
         }, { f: found, m: manta })
         await ticks(240)
