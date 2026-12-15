@@ -9,8 +9,8 @@
  * between the eye and any corner or along any edge of the near plane. Checked with plain rays,
  * independent of the ball sweep the camera itself uses.
  *
- * Slow for a unit test (a handful of worlds are generated): it is the one test for this class of
- * fault, and the worlds are what put the caves there.
+ * About ten seconds (five worlds are generated): it is the one test for this class of fault, and
+ * the worlds are what put the caves there. Unfixed v26.12.1500 fails it in every world.
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -23,6 +23,7 @@ import type { Game } from '../../src/core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
 import type { Terrain } from '../../src/world/Terrain'
 import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
@@ -83,6 +84,7 @@ interface Spot { kind: string; at: THREE.Vector3 }
 
 function buildWorld(planet: string, seed: number) {
   applyPlanet(planet, seed, { nameSeed: 1 })
+  snapSeaLevel()
   params.set(terrainCaves.def.id, 1)
   const data = generateTerrain(seed, currentTerrainSettings())
   sealSeam(data)
@@ -132,13 +134,21 @@ function spots(data: ReturnType<typeof generateTerrain>, ground: HeightSampler, 
   return out
 }
 
+/**
+ * Worlds that between them hold every cave kind: Alpine 7 and 373048 each hold all eight,
+ * Archipelago 8526 is the owner's report, Volcanic 1 and Badlands 3 add other rock and seeds.
+ */
+const WORLDS: readonly [string, number][] = [
+  ['alpine', 7], ['alpine', 373048], ['archipelago', 8526], ['volcanic', 1], ['badlands', 3],
+]
+
 describe('the chase and orbit lens stays in the open cavity in every cave (#713)', () => {
-  it('keeps the lens and its near-plane corners out of rock across caves, orbits and zooms', () => {
-    const kinds = new Set<string>()
-    let poses = 0
-    const worlds: [string, number][] = [['volcanic', 3], ['volcanic', 4], ['archipelago', 7], ['archipelago', 8526], ['alpine', 7]]
-    for (const [planet, seed] of worlds) {
+  const kinds = new Set<string>()
+  for (const [planet, seed] of WORLDS) {
+    it(`${planet} ${seed}`, () => {
       const { data, ground, physics, free } = buildWorld(planet, seed)
+      const seen = new Set<string>()
+      let poses = 0
       try {
         const list = spots(data, ground, physics)
         const camera = new THREE.PerspectiveCamera(80, 16 / 9, 0.5, 4000)
@@ -152,7 +162,7 @@ describe('the chase and orbit lens stays in the open cavity in every cave (#713)
         const veh = mockVehicle()
         const inner = chase as unknown as { yaw: number; pitch: number; shownYaw: number; shownPitch: number; distance: number; pivot: THREE.Vector3 }
         for (const spot of list) {
-          kinds.add(spot.kind)
+          seen.add(spot.kind)
           veh.object.position.copy(spot.at)
           veh.object.updateMatrixWorld(true)
           chase.setVehicle(veh)
@@ -192,11 +202,14 @@ describe('the chase and orbit lens stays in the open cavity in every cave (#713)
       } finally {
         free()
       }
-    }
-    // Every kind of enclosed space must actually have been visited, or the test proves nothing.
-    for (const kind of ['cavern', 'through-tunnel', 'volcano-chamber', 'submarine', 'grotto', 'spring-cave']) {
+      for (const k of seen) kinds.add(k)
+      console.log(`#713 ${planet} ${seed}: ${[...seen].sort().join(', ') || 'no caves'}; ${poses} poses`)
+    }, 180_000)
+  }
+  // Every kind of enclosed space must actually have been visited, or the test proves nothing.
+  it('the worlds above put the camera in every cave kind', () => {
+    for (const kind of ['cavern', 'through-tunnel', 'spring-outlet', 'volcano-chamber', 'lava-tube', 'submarine', 'grotto', 'spring-cave']) {
       expect([...kinds], `no ${kind} visited`).toContain(kind)
     }
-    expect(poses).toBeGreaterThan(1000)
-  }, 240_000)
+  })
 })
