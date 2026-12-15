@@ -87,6 +87,16 @@ describe('sky access in real caves', () => {
             deepest = Math.min(deepest, a)
           }
         }
+        // A side gallery's dead-end pocket (#705 phase 4) is never brighter than where it leaves the bore.
+        type Branch = { startS: number; startT: number; dirS: number; dirT: number; length: number; pocketRadius?: number }
+        for (const b of (c as { branches?: Branch[] }).branches ?? []) {
+          const point = (along: number) => {
+            const sv = b.startS + b.dirS * along, tv = b.startT + b.dirT * along
+            toWorld(c, sv, tv, w)
+            return skyAccessAt([grids[k]], w.x, floorAt(c, sv) + 1, w.z, L, FLOOR)
+          }
+          expect(point(b.length + (b.pocketRadius ?? 0) * 0.5)).toBeLessThanOrEqual(point(0) + 0.02)
+        }
         if (c.through && c.exitPortal !== undefined) {
           const middle = (c.portal + c.exitPortal) / 2
           walk(-c.apron, middle)

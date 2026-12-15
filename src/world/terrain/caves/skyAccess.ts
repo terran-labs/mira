@@ -171,14 +171,31 @@ export function buildEnclosureGrid(e: Enclosure): AccessGrid {
   return out.grid!
 }
 
+/** The part of a phase 4 branch (#705, CavernBranch) the grid's extent needs. */
+interface BranchExtent { startS: number; startT: number; dirS: number; dirT: number; length: number; halfWidth: number; pocketRadius?: number }
+
 /** A cavern placement (data.caverns: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos, volcano chambers, lava tubes). */
 export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosure {
   const endS = Math.max(tunnelEndS(c), hasChamber(c) ? chamberCentreS(c) + c.chamberLong : 0)
   let tHalf = c.tunnelHalf * 1.25 + Math.abs(c.bend)
   if (hasChamber(c)) tHalf = Math.max(tHalf, Math.abs(centreline(c, chamberCentreS(c))) + c.chamberWide)
-  tHalf += ROCK_MARGIN
+  let sMin = -c.apron - 2, sMax = endS + 4, tMin = -tHalf, tMax = tHalf
+  // Side galleries and their dead-end pockets (#705 phase 4, c.branches): straight bores from
+  // (startS, startT) along (dirS, dirT). planDistance already counts them as passage, so the flood
+  // reaches a pocket only by walking the branch from the bore, and it ends up darker than the bore.
+  // The grid only has to be wide enough to hold them.
+  for (const b of (c as { branches?: readonly BranchExtent[] }).branches ?? []) {
+    const reach = b.length + (b.pocketRadius ?? 0)
+    const r = Math.max(b.halfWidth, b.pocketRadius ?? 0)
+    for (const along of [0, reach]) {
+      const bs = b.startS + b.dirS * along, bt = b.startT + b.dirT * along
+      sMin = Math.min(sMin, bs - r); sMax = Math.max(sMax, bs + r)
+      tMin = Math.min(tMin, bt - r); tMax = Math.max(tMax, bt + r)
+    }
+  }
+  tMin -= ROCK_MARGIN; tMax += ROCK_MARGIN
   return {
-    x: c.x, z: c.z, dirX: c.dirX, dirZ: c.dirZ, sMin: -c.apron - 2, sMax: endS + 4, tMin: -tHalf, tMax: tHalf, baseY: c.y,
+    x: c.x, z: c.z, dirX: c.dirX, dirZ: c.dirZ, sMin, sMax, tMin, tMax, baseY: c.y,
     column(s, t, wx, wz, out) {
       // The hill as it was before the carve: the cavity lies under it.
       const top = cavernRoofAt(data, c, wx, wz)
