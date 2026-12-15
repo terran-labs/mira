@@ -32,7 +32,7 @@ export const caveFillFollowsAccess = defineParam({
 /**
  * The least a cave's rock ever shows on screen (#715). The owner, 15 December 2026: "you also need to
  * ensure that the walls never go 100% black under any circumstances." The value is what reaches the
- * screen for cave rock seen edge-on (0 to 1 of the display's range: 0.05 is about 13 of 255), after the
+ * screen for cave rock seen edge-on (0 to 1 of the display's range: 0.03 is about 8 of 255), after the
  * tone map and the world's own colour grade, at any hour, night level, depth or exposure, and whatever
  * the rock's own colour, so black obsidian and basalt keep it too. Rock facing the eye shows more, so
  * the passage keeps its shape rather than a flat glow. A faint cool light, never warm like a lamp.
@@ -40,7 +40,10 @@ export const caveFillFollowsAccess = defineParam({
  */
 export const caveMinimum = defineParam({
   id: 'light.caveMinimum', label: 'Cave walls never go black: least brightness on screen', group: 'Light', scope: 'client',
-  default: 0.05, min: 0, max: 0.2, step: 0.005,
+  // 0.03 keeps every wall block visibly above black on every world while a deep cave stays darker than
+  // the open night outside at the shipped night level (measured on #715, 15 December 2026); at 0.05 a
+  // deep cave read brighter than the night outside, against the owner's "darker still in caves".
+  default: 0.03, min: 0, max: 0.2, step: 0.005,
 })
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */
 export const CAVE_MIN_TINT: readonly [number, number, number] = [0.86, 0.98, 1.16]

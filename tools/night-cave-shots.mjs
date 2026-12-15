@@ -98,7 +98,7 @@ const cavePath = ({ pick, near }) => {
     const floor = (sv) => {
       const along = rise(sv) - rise(sv - c.length)
       if (c.through && c.exitY !== undefined) return c.y + (c.exitY - c.y) / Math.max(1, c.length) * along
-      const slope = c.kind === 'spring-outlet' ? 0.025 : c.kind === 'volcano-chamber' ? -0.015 : -0.02
+      const slope = c.kind === 'spring-outlet' ? 0.025 : c.kind === 'volcano-chamber' ? -0.015 : c.kind === 'burrow' ? -0.012 : -0.02
       return c.y + slope * along
     }
     const line = (sv) => {
@@ -256,14 +256,15 @@ try {
       walks.push({ job: 'sea', world: 'archipelago.1', pick: 'sea', curves: [null, 10] })
       walks.push({ job: 'volcano', world: 'volcanic.3', pick: 'volcano-chamber', curves: [null, 10] })
     }
-    // The walls' minimum, measured: the deepest stop at midnight at the shipped look, the buggy kept away
-    // so no headlight reaches the rock, with light.caveMinimum off (before) and at its default (after).
+    // The walls' minimum, measured: the open-air stop in front of the mouth and the deepest stop, at midnight
+    // at the shipped look, the buggy kept away so no headlight reaches the rock, with light.caveMinimum off
+    // (before) and at its default (after). The open-air stop is what "darker still in caves" is judged against.
     if (only.includes('minimum')) {
       const runs = [{ tag: 'before', hour: OWNER.hour, ...SHIPPED, minimum: 0 }, { tag: 'after', hour: OWNER.hour, ...SHIPPED }]
-      walks.push({ job: 'minimum-archipelago', world: OWNER.world, pick: 'near', near: [OWNER.buggy[0], OWNER.buggy[2]], runs, stops: [4], car: false })
-      walks.push({ job: 'minimum-obsidian', world: 'obsidian.3', pick: 'longest', runs, stops: [4], car: false })
-      walks.push({ job: 'minimum-volcanic', world: 'volcanic.3', pick: 'longest', runs, stops: [4], car: false })
-      walks.push({ job: 'minimum-moon', world: 'moon.1', pick: 'tube', runs, stops: [4], car: false })
+      walks.push({ job: 'minimum-archipelago', world: OWNER.world, pick: 'near', near: [OWNER.buggy[0], OWNER.buggy[2]], runs, stops: [0, 4], car: false })
+      walks.push({ job: 'minimum-obsidian', world: 'obsidian.3', pick: 'longest', runs, stops: [0, 4], car: false })
+      walks.push({ job: 'minimum-volcanic', world: 'volcanic.3', pick: 'longest', runs, stops: [0, 4], car: false })
+      walks.push({ job: 'minimum-moon', world: 'moon.1', pick: 'tube', runs, stops: [0, 4], car: false })
     }
     // The final look, at the owner's choices: his tunnel at noon and midnight, a sea cave, a volcano
     // chamber and a Moon tube, all five stops.
