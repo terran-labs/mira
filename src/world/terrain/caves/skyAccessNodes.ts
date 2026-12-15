@@ -14,10 +14,10 @@
  * Evaluated once per pixel and shared by the sky light, the sky reflection, the night key and the
  * fog (terminatorNodes.ts caches it per shader build).
  */
-import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGFormat, Vector2, Vector4, ClampToEdgeWrapping } from 'three/webgpu'
+import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping } from 'three/webgpu'
 import { Fn, If, exp, float, max, min, mix, renderGroup, texture, uniform, vec2 } from 'three/tsl'
 import { wrapDelta } from '../../../../shared/wrap'
-import { ACCESS_CELL, ROOF_SKIN, caveFalloff, caveFloor, type AccessGrid } from './skyAccessParams'
+import { ACCESS_CELL, CAVE_MIN_TINT, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
@@ -244,6 +244,23 @@ export const caveSkyAccess = (world: N): N => Fn(() => {
   })
   return out
 })()
+
+/**
+ * The walls' minimum (#715, light.caveMinimum) as radiance before exposure: the cool tint times the
+ * setting divided by the live exposure, so the tone map receives the same value at any hour and night
+ * level. Shared by the cave rock's emission and the fog inside caves.
+ */
+const minRadianceValue = new Vector3()
+export const caveMinimumRadiance: N = uniform(minRadianceValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+  const exposure = Math.max((frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure ?? 1, 0.02)
+  const k = Math.max(0, caveMinimum.value) / exposure
+  return minRadianceValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
+})
+/**
+ * How much a point is inside a cave, for the walls' minimum: 0 in open air, all of it a short way past
+ * an opening and then constant, so the minimum does not fall with depth as the sky's light does.
+ */
+export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0, 1)
 
 /**
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather

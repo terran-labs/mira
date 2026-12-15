@@ -22,7 +22,7 @@ import {
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 import { landShadeHere } from '../weather/terrainShade'
-import { caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
+import { caveInside, caveMinimumRadiance, caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 
 type N = any // TSL node
 
@@ -325,6 +325,22 @@ class SharedFogScaleNode extends ThreeNode {
 /** What the fog's colour at a flat world position is multiplied by: the place's share of the camera's sky light. */
 export function fogScaleAt(world: N): N {
   return nodeObject(new SharedFogScaleNode(world))
+}
+
+class CaveFogFloorNode extends ThreeNode {
+  constructor(private readonly world: N) { super() }
+  override getNodeType(): string { return 'vec3' }
+  override setup(builder: NodeBuilder): ThreeNode {
+    return (caveMinimumRadiance as N).mul(caveInside(caveAccessHere(builder, this.world))) as ThreeNode
+  }
+}
+/**
+ * The least the fog's colour is inside a cave (#715): the walls' minimum (light.caveMinimum). The fog
+ * there scatters only the sky light that reaches it, which deep in a cave is nearly none, so without a
+ * floor thick haze (Volcanic's ash) drew distant walls into black.
+ */
+export function caveFogFloorAt(world: N): N {
+  return nodeObject(new CaveFogFloorNode(world))
 }
 
 /**

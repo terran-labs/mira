@@ -194,6 +194,8 @@ export interface FogSun {
   place?: N
   /** Lazy builder for `place` so evalInScope skips fogScaleAt on zero-haze / airless fragments. */
   placeFn?: (world?: N) => N
+  /** Lazy builder for a colour added to the fog's colour at a point: the cave minimum's floor (#715). */
+  floorFn?: (world?: N) => N
   /** Optional single-scope horizon colour builder reusing apply()'s view dir and distance. */
   baseColorFn?: (dir: N, dist: N) => N
   /** Optional single-scope airLit builder reusing apply()'s distance. */
@@ -1147,7 +1149,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const skyHorizonCol = vec3(0).toVar() as N
     If(hasAir, () => {
       const rawSkyCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL) : (color as N)).toVar() as N
-      const baseCol = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol).toVar() as N
+      const placed = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol) as N
+      const baseCol = (sun?.floorFn ? placed.max(sun.floorFn(at?.world)) : placed).toVar() as N
       skyHorizonCol.assign(baseCol)
       If((tintAmountU as N).greaterThan(0.001), () => {
         const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N
