@@ -50,24 +50,33 @@ try {
   }
   await ticks(480)
 
-  // Open water: a start and heading whose bed stays at least 45 m down for 800 m.
+  // Open water: a start and heading whose bed stays at least 35 m down (25 m of sub plus room
+  // under the keel) for 760 m, the furthest 30 s at top speed carries it. The deepest point seen
+  // is reported when no lane is found.
   const lane = await page.evaluate(() => {
     const t = window.mira.terrain
     const depthAt = (x, z) => (t.liquidKindAt?.(x, z) === 'water' ? t.liquidHeightAt(x, z) - t.heightAt(x, z) : -1)
-    const half = (t.size ?? 2000) / 2 - 900
-    for (let r = 0; r < 40; r++) for (let k = 0; k < 64; k++) {
+    const half = Number.isFinite(t.size) ? t.size / 2 - 50 : 4000
+    let deepest = { depth: -1 }
+    for (let r = 0; r < 100; r++) for (let k = 0; k < 64; k++) {
       const x = Math.cos(k * 2.4) * r * 40, z = Math.sin(k * 2.4) * r * 40
-      if (Math.abs(x) > half || Math.abs(z) > half || depthAt(x, z) < 45) continue
-      for (let h = 0; h < 8; h++) {
-        const a = h * Math.PI / 4, dx = -Math.sin(a), dz = -Math.cos(a)
+      if (Math.abs(x) > half || Math.abs(z) > half) continue
+      const here = depthAt(x, z)
+      if (here > deepest.depth) deepest = { depth: here, x, z }
+      if (here < 35) continue
+      for (let h = 0; h < 16; h++) {
+        const a = h * Math.PI / 8, dx = -Math.sin(a), dz = -Math.cos(a)
         let ok = true
-        for (let d = 0; d <= 800 && ok; d += 20) ok = depthAt(x + dx * d, z + dz * d) >= 45
+        for (let d = 0; d <= 760 && ok; d += 20) {
+          const px = x + dx * d, pz = z + dz * d
+          ok = Math.abs(px) < half && Math.abs(pz) < half && depthAt(px, pz) >= 35
+        }
         if (ok) return { x, z, heading: a, surface: t.liquidHeightAt(x, z) }
       }
     }
-    return null
+    return { deepest, size: t.size }
   })
-  if (!lane) throw new Error('no open water lane found')
+  if (!lane || !Number.isFinite(lane.heading)) throw new Error(`no open water lane found: ${JSON.stringify(lane)}`)
   console.log(`lane ${JSON.stringify(lane)}`)
 
   await page.evaluate(() => {
@@ -125,6 +134,29 @@ try {
     console.log(summary(depth, throttle, tr.steps, tr.frames))
   }
   await writeFile(`${out}/trace-${label}.json`, JSON.stringify({ url, build, lane, errors, columns: { steps: ['tick', 'pitch', 'pitchRate', 'depth', 'along', 'accel', 'plane', 'drive', 'tank', 'sub'], frames: ['tick', 'ms', 'drawnPitch', 'camX', 'camY', 'camZ', 'camPitch'] }, runs }))
+
+  // What the owner approved, on the same build: E and Q from rest rise and sink near level; the
+  // same under way carries the nose along the climb or dive; full throttle with E from 6 m down
+  // porpoises out of the water and back. Per manoeuvre: peak nose up and down, height gained.
+  const approved = []
+  const manoeuvre = async (name, depth, throttle, trim, seconds, spinUp) => {
+    await page.evaluate(({ lane, depth }) => window.place(lane, depth), { lane, depth })
+    await ticks(180)
+    if (spinUp) { await page.evaluate(t => window.hold(t), throttle); await ticks(spinUp * 60) }
+    await page.evaluate(({ throttle, trim }) => { window.tr.steps = []; window.tr.frames = []; window.tr.on = true; window.hold(throttle); window.trim = setInterval(() => { window.mira.game.input.external.z = trim }, 100) }, { throttle, trim })
+    await ticks(seconds * 60)
+    const steps = await page.evaluate(() => { window.tr.on = false; clearInterval(window.driver); clearInterval(window.trim); Object.assign(window.mira.game.input.external, { y: 0, z: 0 }); return window.tr.steps })
+    const pitch = steps.map(r => r[1]), depthM = steps.map(r => r[3])
+    const row = { name, peakUp: Math.max(...pitch), peakDown: Math.min(...pitch), rise: +(depthM[0] - Math.min(...depthM)).toFixed(2), sink: +(Math.max(...depthM) - depthM[0]).toFixed(2), aboveSurface: +Math.max(0, -Math.min(...depthM)).toFixed(2), steps }
+    approved.push(row)
+    console.log(`${name}: nose up to ${row.peakUp.toFixed(1)} deg, down to ${row.peakDown.toFixed(1)} deg, rose ${row.rise} m, sank ${row.sink} m, highest ${row.aboveSurface} m above the surface`)
+  }
+  await manoeuvre('rise from rest (E)', 25, 0, 1, 5, 0)
+  await manoeuvre('sink from rest (Q)', 15, 0, -1, 5, 0)
+  await manoeuvre('rise under way (E, throttle 0.6)', 25, .6, 1, 5, 12)
+  await manoeuvre('dive under way (Q, throttle 0.6)', 15, .6, -1, 5, 12)
+  await manoeuvre('porpoise (E, full throttle, from 6 m)', 6, 1, 1, 8, 12)
+  await writeFile(`${out}/approved-${label}.json`, JSON.stringify(approved))
 
   if (clip) {
     // Full throttle, 25 m down, under way at speed before the first frame (the filming rule).
