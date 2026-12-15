@@ -1,9 +1,14 @@
 import { wrapDelta } from '../../shared/wrap'
 import { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier } from '../../shared/mapParams'
-import type { Terrain } from '../world/Terrain'
+import type { Terrain, TerrainLandmark } from '../world/Terrain'
+import type { MapSurface } from '../world/terrain/mapColours'
+import { params } from '../../shared/params'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
 import { whaleSharkDrawn } from '../../shared/whaleSharkParams'
-import { mapSurfBreaks, mapWhaleSharks } from './inspector/params'
+import {
+  mapBots, mapFlares, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf,
+  mapSurfBreaks, mapTag, mapWhaleSharks, mapZorb, showLandmark, surfaceIds, surfaceSelection,
+} from './minimapLayers'
 import { WhaleSharkMarks } from './whaleSharkMarks'
 
 export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier }
@@ -21,6 +26,7 @@ export interface MapEntity {
   kind?: MapKind
   /** Landmark subtype for 3-tier vector iconography and rim hierarchy (#557). */
   landmark?: LandmarkKind
+  feature?: TerrainLandmark['feature']
   /** A flare's remaining life, 1 new to 0 gone. */
   fade?: number
   /** Whoever is "it" in Tag. */
@@ -28,6 +34,18 @@ export interface MapEntity {
   zorbed?: boolean
   self?: boolean
 }
+/** Only filters the marker list the room already permits. */
+function markerVisible(kind: MapKind, landmark: LandmarkKind, feature?: TerrainLandmark['feature']): boolean {
+  switch (kind) {
+    case 'person': return mapPlayers.value
+    case 'bot': return mapBots.value
+    case 'zone': return mapHill.value
+    case 'flare': return mapFlares.value
+    case 'landmark': return showLandmark(landmark, feature)
+    case 'surf': return mapSurfBreaks.value
+  }
+}
+
 export function mapPoint(x: number, z: number, size: number, pixels: number): [number, number] {
   return [(x / size + .5) * pixels, (z / size + .5) * pixels]
 }
@@ -44,7 +62,7 @@ type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'mapColourAt' | 'liquidKin
  * (flat liquids shaded gently), fitted into MAP_LUMA. Without it, the brown relief map,
  * with water and lava where the terrain says they are.
  */
-export function heightPixels(terrain: MapTerrain, pixels: number): Uint8ClampedArray {
+export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSurface): Uint8ClampedArray {
   const total = pixels * pixels
   const heights = new Float32Array(total)
   const hasMapColour = typeof terrain.mapColourAt === 'function'
@@ -87,7 +105,7 @@ export function heightPixels(terrain: MapTerrain, pixels: number): Uint8ClampedA
       const i = row + x, height = (heights[i] - min) * invSpan
       const dx = heights[row + (x < maxIdx ? x + 1 : maxIdx)] - heights[row + (x > 0 ? x - 1 : 0)]
       const dz = heights[nextRow + x] - heights[prevRow + x]
-      const relief = (dx + dz) * invRelief, wx = ((x + .5) * invPixels - .5) * size
+      const relief = layers?.terrain === false ? 0 : (dx + dz) * invRelief, wx = ((x + .5) * invPixels - .5) * size
       const liqCode = liquids ? liquids[i] : 0
       let r: number, g: number, b: number
       if (hasMapColour) {
@@ -103,13 +121,13 @@ export function heightPixels(terrain: MapTerrain, pixels: number): Uint8ClampedA
         )
         const steepLand = liqCode === 0 && ((dx < 0 ? -dx : dx) + (dz < 0 ? -dz : dz) > gradThresh)
         if (shoreline || steepLand) {
-          const c0 = terrain.mapColourAt!(wx - q, wz - q), c1 = terrain.mapColourAt!(wx + q, wz - q)
-          const c2 = terrain.mapColourAt!(wx - q, wz + q), c3 = terrain.mapColourAt!(wx + q, wz + q)
+          const c0 = terrain.mapColourAt!(wx - q, wz - q, layers), c1 = terrain.mapColourAt!(wx + q, wz - q, layers)
+          const c2 = terrain.mapColourAt!(wx - q, wz + q, layers), c3 = terrain.mapColourAt!(wx + q, wz + q, layers)
           r = (((c0 >> 16) & 255) + ((c1 >> 16) & 255) + ((c2 >> 16) & 255) + ((c3 >> 16) & 255)) * 0.25
           g = (((c0 >> 8) & 255) + ((c1 >> 8) & 255) + ((c2 >> 8) & 255) + ((c3 >> 8) & 255)) * 0.25
           b = ((c0 & 255) + (c1 & 255) + (c2 & 255) + (c3 & 255)) * 0.25
         } else {
-          const c = terrain.mapColourAt!(wx, wz)
+          const c = terrain.mapColourAt!(wx, wz, layers)
           r = (c >> 16) & 255
           g = (c >> 8) & 255
           b = c & 255
@@ -371,6 +389,7 @@ export function markColor(hex: string | undefined): string {
 /** Pooled per-entity state; filled at the network rate, read at the draw rate. */
 interface Slot {
   x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean
+  feature?: TerrainLandmark['feature']
   landmark: LandmarkKind; tier: LandmarkTier
   color: string; shades: readonly string[]; accent: string
   rawColor: string; rawAccent: string | undefined; rawKind: MapKind | undefined; rawLandmark: LandmarkKind | undefined
@@ -442,6 +461,7 @@ export class Minimap {
   /** The rim ring and its east, south and west ticks, which turn with a heading-up map (hud-column.css). */
   private readonly ring = document.createElement('i')
   private readonly pixels = 160
+  private readonly stopWatchingLayers: () => void
   private readonly unsubscribe?: () => void
   private readonly resize?: ResizeObserver
   private slots: Slot[] = []
@@ -541,6 +561,14 @@ export class Minimap {
     // Defer the initial terrain bake until warmTerrain() (entry async pipeline wait) or the first
     // visible draw so cold lobby boot pays zero height/mapColour sampling while the map is hidden.
     this.terrainDirty = true
+    this.element.dataset.ring = mapRing.value ? 'on' : 'off'
+    this.stopWatchingLayers = params.onChange(id => {
+      if (!id.startsWith('hud.map')) return
+      if (surfaceIds.has(id)) this.terrainDirty = true
+      this.describe()
+      if (id === mapRing.def.id) this.element.dataset.ring = mapRing.value ? 'on' : 'off'
+      this.lastDraw = -Infinity
+    })
     this.unsubscribe = terrain.onRegenerate?.(() => { this.terrainDirty = true; this.lastDraw = -Infinity })
   }
   private lastRx = NaN
@@ -560,7 +588,7 @@ export class Minimap {
     this.pole = this.terrain.summit?.() ?? null
     this.lastRx = NaN; this.lastRz = NaN
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
-    data.data.set(heightPixels(this.terrain, this.pixels)); ctx.putImageData(data, 0, 0)
+    data.data.set(heightPixels(this.terrain, this.pixels, surfaceSelection())); ctx.putImageData(data, 0, 0)
     this.element.dataset.revision = String(Number(this.element.dataset.revision || 0) + 1)
   }
   private regenerate(): void {
@@ -581,6 +609,7 @@ export class Minimap {
       const kind = entity.kind ?? 'person'
       const landmark: LandmarkKind = entity.landmark ?? 'monument'
       slot.x = entity.x; slot.z = entity.z; slot.heading = entity.heading; slot.zorbed = zorbed
+      slot.feature = entity.feature
       slot.kind = kind; slot.it = Boolean(entity.it); slot.self = false
       if (slot.rawKind !== kind || slot.rawColor !== entity.color || slot.rawAccent !== entity.accent || slot.rawLandmark !== entity.landmark) {
         slot.rawKind = kind; slot.rawColor = entity.color; slot.rawAccent = entity.accent; slot.rawLandmark = entity.landmark
@@ -630,7 +659,13 @@ export class Minimap {
     this.lastDraw = -Infinity
   }
   private describe(): void {
-    this.canvas.setAttribute('aria-label', `Terrain map, centred on your vehicle. White dart is you (a white circle while Zorb is active); people are larger folded darts, bots small flat plates, and vehicles in Zorb mode show as circles in their own colour. Glowing ticks on the ring point to vehicles beyond it, fainter and shorter the farther away. ${this.northUp ? 'North is up.' : 'The map turns with the camera, so up is the way you are looking.'} N marks compass north on the ring and the North Pole when it comes into view.`)
+    const labels = ['Minimap centred on your vehicle.', this.northUp ? 'North is up.' : 'The map turns with the camera.']
+    if (mapSelf.value) labels.push('Your marker is white.')
+    if (mapZorb.value) labels.push('Circles mark vehicles in Zorb mode.')
+    if (mapRim.value) labels.push('Indicators at the edge point to distant markers.')
+    if (mapNorth.value) labels.push('N on the ring marks north.')
+    if (mapPole.value) labels.push('N inside the map marks the North Pole.')
+    this.canvas.setAttribute('aria-label', labels.join(' '))
   }
   update(knownNow?: number): void {
     const now = knownNow ?? performance.now()
@@ -668,7 +703,7 @@ export class Minimap {
     const ctx = this.canvasCtx ?? (this.canvasCtx = this.canvas.getContext('2d')!), n = this.pixels, size = this.terrain.size
     const me = this.self
     const cx = me && Number.isFinite(me.x) ? me.x : 0, cz = me && Number.isFinite(me.z) ? me.z : 0
-    placePole(cx, cz, size, me ? this.pole : null, this.polePlace)
+    placePole(cx, cz, size, me && mapPole.value ? this.pole : null, this.polePlace)
     this.placeNorth(true)
     const k = this.width > 0 ? UNITS / this.width : 0
     turnOffset(0, -1, this.drawnTurn, this.offset)
@@ -728,7 +763,7 @@ export class Minimap {
     if (redraw) {
       // Cross-fade at the rim. Interpolating positions could sweep through the centre
       // during the handoff when the summit is on the opposite bearing from compass north.
-      this.northLabel.style.opacity = pole.blend.toFixed(3)
+      this.northLabel.style.opacity = mapNorth.value ? pole.blend.toFixed(3) : '0'
       this.poleLabel.style.opacity = (1 - pole.blend).toFixed(3)
     }
     if (!redraw && !turned) return
@@ -761,12 +796,16 @@ export class Minimap {
     let anyRim = false
     for (let i = 0; i < this.count; i++) {
       const s = this.slots[i]
-      if (s.kind === 'surf' && !mapSurfBreaks.value) { s.shown = false; continue }
+      if (!markerVisible(s.kind, s.landmark, s.feature)) { s.shown = false; continue }
       // Wrap first (the nearest image round the planet), then turn: turning keeps distances.
       let wdx = s.x - cx, wdz = s.z - cz
       if (wdx > halfSize || wdx < -halfSize) wdx = wrapDelta(cx, s.x, size)
       if (wdz > halfSize || wdz < -halfSize) wdz = wrapDelta(cz, s.z, size)
       placeMark(wdx * cosT - wdz * sinT, wdx * sinT + wdz * cosT, unitsPerMetre, 0, s.place)
+      if (!mapRim.value) {
+        if (s.place.distance > rimDistance) { s.shown = false; continue }
+        s.place.blend = 0
+      }
       s.fade = s.kind === 'landmark'
         ? landmarkRimFade(s.tier, s.place.distance, rimDistance, farthest)
         : s.kind === 'zone' || s.kind === 'flare' || s.kind === 'surf'
@@ -811,14 +850,14 @@ export class Minimap {
     }
     for (let a = order.length - 1; a >= 0; a--) { const s = this.slots[order[a]]; if (s.shown) this.drawMark(ctx, s, m, now) }
     const me = this.self
-    if (me && Number.isFinite(me.x) && Number.isFinite(me.z) && Number.isFinite(me.heading)) {
-      if (me.zorbed) {
+    if (mapSelf.value && me && Number.isFinite(me.x) && Number.isFinite(me.z) && Number.isFinite(me.heading)) {
+      if (me.zorbed && mapZorb.value) {
         this.dot(ctx, 0, 0, ZORB_DOT.self * m, '#ffffff', 1, 1)
-        if (me.it) this.itMark(ctx, 0, 0, (ZORB_DOT.self + 5) * m, 1)
+        if (me.it && mapTag.value) this.itMark(ctx, 0, 0, (ZORB_DOT.self + 5) * m, 1)
       } else {
         // Your dart shows your heading against the camera's: straight up when you drive the way it looks.
         this.solid(ctx, FORMS[Minimap.markStyle], 0, 0, me.heading - this.turn, ARROW.self * m, this.selfShades, '#ffffff', 1, 1)
-        if (me.it) this.itMark(ctx, 0, 0, (ARROW.self + 5) * m, 1)
+        if (me.it && mapTag.value) this.itMark(ctx, 0, 0, (ARROW.self + 5) * m, 1)
       }
     }
   }
@@ -877,7 +916,7 @@ export class Minimap {
   }
   /** True if the glyph touches a higher-priority glyph or the N label. */
   private collides(index: number, s: Slot): boolean {
-    if (this.northR > 0 && this.polePlace.blend > 0) {
+    if (mapNorth.value && this.northR > 0 && this.polePlace.blend > 0) {
       const gap = s.look.radius + this.northR, dx = s.place.x - this.northX, dy = s.place.y - this.northY
       if (dx * dx + dy * dy < gap * gap) return true
     }
@@ -1038,7 +1077,7 @@ export class Minimap {
       ctx.beginPath(); ctx.moveTo(dx * (base + length * .12), dy * (base + length * .12)); ctx.lineTo(dx * (base + length * reach), dy * (base + length * reach)); ctx.stroke()
     }
     ctx.globalAlpha = 1
-    if (s.it) this.itMark(ctx, midX, midY, length * .75 + 2 * m, alpha)
+    if (s.it && mapTag.value) this.itMark(ctx, midX, midY, length * .75 + 2 * m, alpha)
   }
   /**
    * 3-tier procedural landmark icons inside the minimap (#557), strictly zero allocations:
@@ -1473,22 +1512,23 @@ export class Minimap {
       ctx.globalAlpha = 1; return
     }
     const person = s.kind === 'person'
+    const zorbed = s.zorbed && mapZorb.value
     if (inside > .01) {
       if (person) {
         // A subtle halo in the vehicle's own paint, where the ring used to be.
-        const glow = this.glow(s.color), r = (s.zorbed ? ZORB_DOT.person * 2.4 : ARROW.person * 1.7) * m
+        const glow = this.glow(s.color), r = (zorbed ? ZORB_DOT.person * 2.4 : ARROW.person * 1.7) * m
         ctx.globalAlpha = inside * .45; ctx.drawImage(glow, x - r, y - r, r * 2, r * 2)
       }
-      if (s.zorbed) {
+      if (zorbed) {
         const r = (person ? ZORB_DOT.person : ZORB_DOT.bot) * m
         this.dot(ctx, x, y, r, s.shades[4], inside * (person ? 1 : .85), person ? 1 : .7)
-        if (s.it) this.itMark(ctx, x, y, r + 5 * m, inside)
+        if (s.it && mapTag.value) this.itMark(ctx, x, y, r + 5 * m, inside)
       } else {
         this.solid(ctx, person ? FORMS[Minimap.markStyle] : FORMS.bot, x, y, s.heading - this.turn, (person ? ARROW.person : ARROW.bot) * m, s.shades, s.accent, inside * (person ? 1 : .85), person ? 1 : .7)
-        if (s.it) this.itMark(ctx, x, y, (person ? ARROW.person + 5 : ARROW.bot + 5) * m, inside)
+        if (s.it && mapTag.value) this.itMark(ctx, x, y, (person ? ARROW.person + 5 : ARROW.bot + 5) * m, inside)
       }
     }
     if (outside > .01) this.rimGlyph(ctx, s, outside, m)
   }
-  dispose(): void { this.unsubscribe?.(); this.resize?.disconnect(); this.unwatchRatio?.(); this.element.remove() }
+  dispose(): void { this.stopWatchingLayers(); this.unsubscribe?.(); this.resize?.disconnect(); this.unwatchRatio?.(); this.element.remove() }
 }

@@ -25,6 +25,7 @@ import {
   landmarkRimFade,
   type MapEntity,
 } from '../../src/ui/Minimap'
+import { mapLandmarks as personal, mapRim, mapSelf, mapSurface, mapVisible } from '../../src/ui/minimapLayers'
 import { DESCRIPTIONS } from '../../src/ui/inspector/descriptions'
 import { buildTree, type PropertyDef } from '../../src/ui/inspector/model'
 import { hasCreatorAccess, setCreatorSession } from '../../src/vehicles/available'
@@ -165,6 +166,62 @@ describe('minimap 3-tier landmark classification and rim clamping (#557)', () =>
     expect(t3Local).toBeLessThan(0.75)
     expect(t3Cutoff).toBe(0)
     expect(t3Far).toBe(0)
+  })
+
+  it('applies personal filters to both the map and rim without hiding a sibling with the same icon', () => {
+    const { minimap, marksOps, cleanup } = createMinimapHarness()
+    const saved = [mapSelf, mapRim, personal.arch, personal.monument, personal.cavern, personal.sea, mapSurface.roads]
+    const previous = saved.map(p => p.value)
+    try {
+      params.set(mapSelf.def.id, false)
+      params.set(mapRim.def.id, true)
+      params.set(personal.monument.def.id, true)
+      params.set(personal.arch.def.id, false)
+      let now = 0
+      const draws = (x: number, landmark: LandmarkKind, feature?: MapEntity['feature']) => {
+        marksOps.length = 0
+        minimap.setEntities([{ x, z: 0, heading: 0, color: '#ffffff', kind: 'landmark', landmark, feature }])
+        minimap.update(now += 200)
+        return marksOps.length > 0
+      }
+      for (const x of [0, 490]) {
+        expect(draws(x, 'monument', 'arch')).toBe(false)
+        expect(draws(x, 'monument')).toBe(true)
+      }
+      params.set(mapRim.def.id, false)
+      expect(draws(490, 'monument')).toBe(false)
+      expect(draws(0, 'monument')).toBe(true)
+      params.set(personal.cavern.def.id, false)
+      params.set(personal.sea.def.id, true)
+      expect(draws(0, 'cavern', 'sea')).toBe(false)
+      params.set(personal.cavern.def.id, true)
+      expect(draws(0, 'cavern', 'sea')).toBe(true)
+      const revision = minimap.element.dataset.revision
+      params.set(personal.sea.def.id, false)
+      expect(draws(0, 'cavern', 'sea')).toBe(false)
+      expect(minimap.element.dataset.revision).toBe(revision)
+      params.set(mapSurface.roads.def.id, !mapSurface.roads.value)
+      expect(minimap.needsTerrainBake).toBe(true)
+    } finally {
+      saved.forEach((p, i) => params.set(p.def.id, previous[i]))
+      cleanup()
+    }
+  })
+
+  it('keeps personal switches in Settings and out of room snapshots', () => {
+    const defs = params.all().map(p => p.def as PropertyDef)
+    const settings = buildTree(defs).find(s => s.id === 'performance')!
+    const part = settings.parts.find(p => p.title === 'Minimap')!
+    const ids = part.groups.flatMap(g => g.properties.map(p => p.id))
+    const client = params.snapshot('client')
+    const world = params.snapshot('world')
+    expect(ids).toContain(mapVisible.def.id)
+    for (const def of defs.filter(d => d.id.startsWith('hud.map'))) {
+      expect(ids).toContain(def.id)
+      expect(client[def.id]).toBeDefined()
+      expect(world[def.id]).toBeUndefined()
+    }
+    expect(ids).not.toContain(mapShow.def.id)
   })
 
   it('draws distinct vector glyphs per subtype inside the rim and distinct rim pointers outside', () => {

@@ -51,7 +51,7 @@ import type { Game, System } from '../core/Game'
 import { createVehicle, type VehicleKind } from '../vehicles'
 import { VehicleHidden, type Vehicle, type VehicleObjectEvents } from '../vehicles/Vehicle'
 import { RoundCull } from '../vehicles/roundCull'
-import type { Terrain } from '../world/Terrain'
+import type { Terrain, TerrainLandmark } from '../world/Terrain'
 import type { BotGearHooks as BotDecisionHooks } from '../bots/gear'
 import { BotGear, botGearOptions } from '../weapons/BotGear'
 import { Lasers } from '../weapons/Lasers'
@@ -275,6 +275,7 @@ export interface MapMarker {
   kind?: 'person' | 'bot' | 'zone' | 'flare' | 'landmark' | 'surf'
   /** Landmark subtype for 3-tier vector iconography and layer filtering (#557). */
   landmark?: LandmarkKind
+  feature?: TerrainLandmark['feature']
   /** A flare's remaining life, 1 new to 0 gone. */
   fade?: number
   zorbed?: boolean
@@ -1489,6 +1490,7 @@ export class NetClient implements System {
             color: lm.color ?? LANDMARK_DEFAULT_COLORS[subtype],
             kind: 'landmark',
             landmark: subtype,
+            feature: lm.feature,
           })
         }
       }
