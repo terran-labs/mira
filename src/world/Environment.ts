@@ -69,7 +69,7 @@ import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
 import { atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sunDogFrequency } from './weather/params'
-import { AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
+import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
 import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
@@ -506,6 +506,13 @@ export function createEnvironment(
     game.camera.updateProjectionMatrix()
   }
   const sky = new AlienSkyMesh()
+  // Manual Settings level picks pin the governor level while leaving gfx.auto true; diagnostic
+  // sweeps leave pinned=false and gfx.auto=true so Auto-drop latching still runs during sweeps (#408).
+  const qInit = game.quality?.getQualityState?.()
+  if (qInit) sky.setAutoDropAllowed(!qInit.pinned)
+  const unsubSkyQuality = game.quality?.subscribeQuality?.((state) => {
+    sky.setAutoDropAllowed(!state.pinned)
+  })
   // The box corners must stay inside the camera far plane (20 km).
   sky.scale.setScalar(10000)
   scene.add(sky)
@@ -1269,14 +1276,20 @@ export function createEnvironment(
     }
     // The quiet treatments (sky/aurora.ts): which one, and how much of it is out now.
     const auroraNight = nightNumber(days)
+    const auroraAllowed = Math.round(qualityLevel.value) >= AURORA_MIN_LEVEL
     const aurora = auroraStyleFor(lookIdx, skyAuroraStyle.value, qualityLevel.value, worldSeed.value, auroraNight, auroraResult)
     sky.aurora.style.value = aurora.style
     // In the ionosphere's shell: with the planet's air on, and where this device's level draws it.
-    const ionoOn = planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
+    // Minimal (0) and Low (1) omit all aurora consistently across cold entry and Auto drops (#408).
+    const ionoOn = auroraAllowed && planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
     // The old curtains have no pole of their own; in the shell their sheets run across its bearing.
     if (!confluence && ionoOn && aurora.style === 0) turnPole(dt)
     const starlightOn = skyStarlightNight.value > 0
-    if (confluence) {
+    if (!auroraAllowed) {
+      auroraOut = 0
+      auroraLit = 0
+      sky.aurora.gate.value = 0
+    } else if (confluence) {
       const activity = skyAuroraActivity.value < 0
         ? spaceWeather(now, worldSeed.value, auroraFrequency.value) : skyAuroraActivity.value
       const polarLimit = Math.abs(P.sunTilt.value) / RAD_TO_DEG
@@ -1934,6 +1947,7 @@ export function createEnvironment(
     prepareWorldCapture: prepareReflections,
     dispose() {
       envDisposed = true
+      unsubSkyQuality?.()
       unskipSkyPrePass()
       unlisten()
       unbindDay()
