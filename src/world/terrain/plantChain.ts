@@ -57,6 +57,15 @@ export const plantChainSolidGirth = defineParam({
   default: 0.12, min: 0, max: 1, step: 0.01,
 })
 
+/**
+ * How a solid plant pushed as far as it bends gives way: 0 never (it is a wall at its limit), 1 it
+ * goes soft under the vehicle still pressing it and drags it back by its size instead.
+ */
+export const plantChainYield = defineParam({
+  id: 'world.plantChainYield', label: 'Large plants: give way when bent fully (drag strength)', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.05,
+})
+
 /** Height slices and wedges per slice. Physics, so the same on every graphics level and every client. */
 export const CHAIN_BANDS = 4
 export const CHAIN_SECTORS = 4
@@ -191,8 +200,11 @@ export function plantChain(shape: ChainShape, girth: number, scale: number, yaw:
   return {
     shape, girth, scale, yaw, height: shape.top * scale,
     soft: shape.foot * girth < plantChainSolidGirth.value,
-    // As a mushroom's: a bigger plant turns less for the same strike, about as its cross-section grows.
-    resistance: Math.max(0.6, plantChainResistance.value * Math.pow(Math.max(volume, 1e-3), 2 / 3)),
+    // As a mushroom's (mushroomResistance, then its 0.85 power in SpringFlora): a grown 3.6 m
+    // mushroom resists 2.5, and resistance grows as the square of size. A slight plant (less
+    // than a cubic metre for each metre of height) gives a little more.
+    resistance: Math.pow(Math.max(0.5, plantChainResistance.value * 2.5 * (shape.top * scale / 3.6) ** 2
+      * Math.min(1, Math.sqrt(volume / Math.max(0.1, shape.top * scale)))), 0.85),
   }
 }
 

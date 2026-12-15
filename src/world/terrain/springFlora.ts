@@ -10,7 +10,7 @@ import {
   mushroomCapBounds, mushroomRestPoint, smallMushroom, type CapBounds, type MushroomContact,
 } from './mushroomContact'
 import { SceneryOccupancy } from './sceneryOccupancy'
-import { bendChainColliders, chainColliders, plantChainBend, type PlantChain } from './plantChain'
+import { bendChainColliders, chainColliders, plantChainBend, plantChainYield, type PlantChain } from './plantChain'
 import { newLean, recover, type Lean } from './sceneryContact'
 import type { FloraPick } from '../Terrain'
 
@@ -35,6 +35,10 @@ interface Active {
   x: number; z: number; yawSin: number; yawCos: number; touchingBodies: Set<number>
   mushroom?: MushroomContact; popArmed: boolean
   chain?: PlantChain
+  /** Seconds a solid chain has been held at its bend limit by a body still touching it. */
+  pressed: number
+  /** A solid chain gone soft under a vehicle that pushed it as far as it bends (issue 710). */
+  yielding: boolean
   /** The curve its bent points follow: the mushroom's, or a chain's over its whole height. */
   curve?: MushroomContact
   /** A mushroom's cap: its pieces' bounding sphere and the index after its last piece. */
@@ -453,7 +457,7 @@ export class SpringFlora {
       }
       const entry: Active = {
         plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(),
-        touchingBodies: new Set(), mushroom, popArmed: true, chain,
+        touchingBodies: new Set(), mushroom, popArmed: true, chain, pressed: 0, yielding: false,
         curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.height } : undefined),
         cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
       }
@@ -680,6 +684,31 @@ export class SpringFlora {
               if (soft) { entry.popArmed = false; smallPopUsed = true }
             }
           }
+          // A solid chain pressed as far as it bends, or with a body stalled against it, for a
+          // quarter of a second while the body is still in it: it yields (issue 710). Its pieces go soft while the body passes, and the body
+          // takes a drag by the plant's size instead, so no plant is a wall and none goes flat:
+          // it stays bent at its full volume and stands back up once the body has gone.
+          if (chain && !chain.soft) {
+            const yieldStrength = plantChainYield.value
+            const limit = plantChainBend.value * 0.95
+            // Pressed: bent as far as it goes, or a body stalled against it (a kinematic plant
+            // stops a vehicle dead, and a stopped vehicle no longer bends it).
+            const stalled = Math.hypot(v.x, v.z) < 1
+            if (!entry.yielding && yieldStrength > 0 && (stalled || lean.x * lean.x + lean.z * lean.z >= limit * limit)) {
+              entry.pressed += dt
+              if (entry.pressed >= 0.25) {
+                entry.yielding = true
+                for (const col of entry.colliders) if (col.isValid()) col.setSensor(true)
+              }
+            }
+            if (entry.yielding && yieldStrength > 0) {
+              // Only ever slows the body, level, a share by the plant's size, at most a tenth a step.
+              const take = Math.min(0.1, 0.35 * yieldStrength * Math.sqrt(this.inertiaOf(entry)) * dt)
+              if (bodyMass < 0) bodyMass = b.mass()
+              impulse.set(-v.x * take * bodyMass, 0, -v.z * take * bodyMass)
+              if (Number.isFinite(impulse.x + impulse.z)) b.applyImpulse(impulse, true)
+            }
+          }
           entry.touchingBodies.add(handle)
         } else {
           if (wasTouching) entry.touchingBodies.delete(handle)
@@ -714,6 +743,12 @@ export class SpringFlora {
     for (let k = 0; k < list.length; k++) {
       const entry = list[k]
       const { plant, hinge, lean, mushroom, chain } = entry
+      // A yielded chain is solid again once nothing is in it and it has risen past half its bend.
+      if (entry.yielding && entry.touchingBodies.size === 0 && Math.hypot(lean.x, lean.z) < plantChainBend.value * 0.5) {
+        entry.yielding = false
+        for (const col of entry.colliders) if (col.isValid()) col.setSensor(chain!.soft)
+      }
+      if (!entry.yielding && entry.touchingBodies.size === 0) entry.pressed = 0
       if (!(lean.vx || lean.vz || lean.x || lean.z)) continue
       // Taller mushrooms have lower natural frequency (deep, resonant sway), never stiffer. A chain
       // goes the same way by its height against a grown mushroom's few metres.

@@ -20,6 +20,7 @@ import { benthicSoft } from '../../src/world/terrain/benthic'
 import { REEF_KIND, REEF_KIND_COUNT, buildReefShape } from '../../src/world/terrain/reefShapes'
 import { chainBentPoint, chainShape, plantChain, plantChainBend, type PlantChain } from '../../src/world/terrain/plantChain'
 import { harness } from '../vehicles2/harness'
+import { hullOf } from '../../src/world/terrain/seaShaft'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -67,12 +68,19 @@ describe('a soft reef form cut into a chain', () => {
 })
 
 /** A plant in a fresh world, a vehicle pushed at it, and what the plant and the vehicle did. */
-function pushInto(kind: (typeof VEHICLE_KINDS)[number]['kind'], plants: { x: number; z: number }[], seconds: number) {
+type Layout = (halfWidth: number, reach: number) => { x: number; z: number }[]
+function pushInto(kind: (typeof VEHICLE_KINDS)[number]['kind'], layout: Layout, seconds: number) {
   const h = harness()
   const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 1.5, 0))
   v.isLocal = true
   const flora = new SpringFlora(h.world, 1000)
   const c = chainOf(OWNER_STAGHORN.kind, OWNER_STAGHORN.scale, OWNER_STAGHORN.girth, OWNER_STAGHORN.yaw)
+  // The plant's reach (its widest piece from the axis) and the vehicle's own half width.
+  let reach = 0
+  for (const band of c.shape.bands) for (const piece of band.pieces) for (let i = 0; i < piece.vertices.length; i += 3) {
+    reach = Math.max(reach, Math.hypot(piece.vertices[i], piece.vertices[i + 2]) * c.girth)
+  }
+  const plants = layout(hullOf(v.body).halfWidth, reach)
   const leans = plants.map(() => 0)
   plants.forEach((p, i) => flora.register({
     x: p.x, y: 0, z: p.z, yaw: OWNER_STAGHORN.yaw, radius: c.height, chain: c, wake: 24,
@@ -82,43 +90,54 @@ function pushInto(kind: (typeof VEHICLE_KINDS)[number]['kind'], plants: { x: num
   // Settle on the ground first: nothing starts inside the push.
   for (let i = 0; i < 50; i++) step()
   let peak = 0, finite = true
-  const mass = v.body.mass()
+  const input = (h.game as unknown as { input: { state: { y: number } } }).input.state
+  const startZ = v.body.translation().z
+  // A craft whose drive throttle does not move it along the ground (a jet hovers on another axis)
+  // is carried at a walk instead: it still meets the plant through its own colliders.
+  let carried = false
   for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
-    // An engine: up to 6 m/s² toward -z, until 8 m/s. A plant in the way takes it back.
-    const vz = v.body.linvel().z
-    if (vz > -8) v.body.applyImpulse({ x: 0, y: 0, z: -Math.min(6 * FIXED_DT, 8 + vz) * mass }, true)
+    if (i === Math.round(1 / FIXED_DT) && startZ - v.body.translation().z < 1) carried = true
+    if (carried) { const lv = v.body.linvel(); v.body.setLinvel({ x: lv.x, y: lv.y, z: -4 }, true) }
+    // Its own throttle, held toward 8 m/s along its nose (-z). A plant in the way takes it back.
+    else input.y = -v.body.linvel().z < 8 ? 1 : 0
     step()
     peak = Math.max(peak, ...leans)
     const p = v.body.translation()
     if (!Number.isFinite(p.x + p.y + p.z) || leans.some(l => !Number.isFinite(l))) finite = false
   }
-  return { h, v, flora, leans, peak, finite, step }
+  return { h, v, flora, leans, peak, finite, step, carried }
 }
 
 describe('every vehicle against the owner\'s staghorn on its springs', () => {
   for (const { kind } of VEHICLE_KINDS) {
     it(`${kind}: bends it, stays finite, and the plant stands back up`, () => {
-      const run = pushInto(kind, [{ x: 0.4, z: -7 }], 3)
+      const run = pushInto(kind, () => [{ x: 0.4, z: -7 }], 3)
       try {
         expect(run.finite).toBe(true)
         // It moved: a vehicle meeting it pushes it over at least about 3 degrees.
         expect(run.peak).toBeGreaterThan(0.05)
         expect(run.peak).toBeLessThanOrEqual(plantChainBend.value + 1e-6)
         // Back away and leave it: it returns to rest by its own spring.
-        run.v.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
-        for (let i = 0; i < Math.round(1.5 / FIXED_DT); i++) {
-          run.v.body.applyImpulse({ x: 0, y: 0, z: Math.max(0, 6 - run.v.body.linvel().z) * FIXED_DT * run.v.body.mass() }, true)
+        const input = (run.h.game as unknown as { input: { state: { y: number } } }).input.state
+        input.y = -1
+        for (let i = 0; i < Math.round(2 / FIXED_DT); i++) {
+          if (run.carried) { const lv = run.v.body.linvel(); run.v.body.setLinvel({ x: lv.x, y: lv.y, z: 4 }, true) }
           run.step()
         }
+        input.y = 0
         for (let i = 0; i < Math.round(6 / FIXED_DT); i++) run.step()
         expect(run.leans[0]).toBeLessThan(0.02)
       } finally { run.flora.dispose(); run.v.dispose(); run.h.world.free() }
     })
 
     it(`${kind}: drives down a grove of them, brushing both sides, and comes out past it`, () => {
-      // Plants 3 m either side of its line: a hull brushes their crowns, its body fits between.
-      const grove = [-8, -16, -24].flatMap(z => [{ x: -3, z }, { x: 3, z }])
-      const run = pushInto(kind, grove, 6)
+      // Plants either side of its line, their crowns reaching a third of their reach into its path:
+      // a hull of any width brushes them, its body fits between.
+      const grove: Layout = (halfWidth, reach) => {
+        const x = halfWidth + reach * 0.67
+        return [-8, -16, -24].flatMap(z => [{ x: -x, z }, { x, z }])
+      }
+      const run = pushInto(kind, grove, 9)
       try {
         expect(run.finite).toBe(true)
         expect(run.v.body.translation().z).toBeLessThan(-27)
