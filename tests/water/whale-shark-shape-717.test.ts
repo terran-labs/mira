@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { SHARK_LODS, SHARK_LOD_TRIANGLE_BUDGET, buildSharkGeometry, triangleCount } from '../../src/world/water/whaleSharks/shape'
+import { SHARK_LODS, SHARK_LOD_TRIANGLE_BUDGET, bodySection, buildSharkGeometry, triangleCount } from '../../src/world/water/whaleSharks/shape'
 
 describe('whale shark bodies', () => {
   for (const build of [0, 1, 2]) {
@@ -39,8 +39,8 @@ describe('whale shark bodies', () => {
       if (s.getZ(i) !== 0) continue
       const a = s.getX(i)
       if (a < 0.1 || a > 0.8) continue
-      // Outward: away from the body's axis in its cross-section.
-      const out = new THREE.Vector2(p.getX(i), p.getY(i))
+      // Outward: away from the body's axis (lifted over the hump) in its cross-section.
+      const out = new THREE.Vector2(p.getX(i), p.getY(i) - bodySection(a, 0).lift)
       if (out.length() < 1e-4) continue
       expect(out.x * n.getX(i) + out.y * n.getY(i)).toBeGreaterThan(0)
       checked++
