@@ -47,6 +47,8 @@ export interface BankGround {
   heightAt(x: number, z: number): number
   /** Metres to the nearest road at a place, large when none is near. */
   roadDistanceAt(x: number, z: number): number
+  /** True where no stone may lie, such as in a cave's mouth or lane (#705). */
+  blocked?(x: number, z: number): boolean
 }
 
 /** One stone: where it stands, how it is turned and sized, and its rank (it draws while rank < share). */
@@ -91,6 +93,7 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
     }
     const bx = x + nx * contact, bz = z + nz * contact
     if (ground.roadDistanceAt(bx, bz) < ROAD_CLEAR) return
+    if (ground.blocked?.(bx, bz)) return
     // A bank steeper than a scree slope carries nothing: the lava runs against a wall there.
     const rise = ground.heightAt(bx + nx * 1.2, bz + nz * 1.2) - ground.heightAt(bx, bz)
     if (rise > 1.5) return

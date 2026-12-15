@@ -5,7 +5,8 @@ import {createVehicle,type VehicleKind} from '../../src/vehicles'
 import type {Vehicle} from '../../src/vehicles/Vehicle'
 import {harness} from './harness'
 import {params} from '../../shared/params'
-import {WeatherSystem,storminess,type WindVehicle} from '../../src/world/weather'
+import {WeatherSystem,storminess,setWeatherClock,type WindVehicle} from '../../src/world/weather'
+import {FIXED_DT} from '../../src/core/physics'
 beforeAll(initPhysics)
 const TILE=400
 type H=ReturnType<typeof harness>
@@ -47,6 +48,8 @@ function expectUndisturbed(name:string,r:ReturnType<typeof cross>,dx:number,dz:n
  expect(a.guard,`${name} ground guard`).toBe(b.guard)
 }
 const SEAMS:[string,number,number][]=[['east',-TILE,0],['west',TILE,0],['south',0,-TILE],['north',0,TILE],['corner',-TILE,-TILE]]
+/** Room-clock second the gale runs start at: any value works once both runs share it. */
+const GALE_CLOCK=1000
 const make=(h:H,kind:VehicleKind,y=2)=>{const v=createVehicle(h.game,h.terrain,kind,new T.Vector3(0,y,0),0);v.isLocal=false;return v}
 
 describe('a whole tile shift at a seam leaves a vehicle undisturbed',()=>{
@@ -87,12 +90,19 @@ describe('a whole tile shift at a seam leaves a vehicle undisturbed',()=>{
  for(const zorb of [false,true])it(`a ${zorb?'zorbed ':''}buggy crossing in a gale is carried across as cleanly as in still air`,()=>{
   // Wind is on by default in play. It is a force added at the end of the vehicle step, so a
   // tile shift, which only moves positions, must leave it and its effect alone.
+  // The shifted run and its unshifted control must meet the same gusts. The weather clock
+  // defaults to wall time, so unpinned the two runs saw different wind whenever the machine
+  // was slow, drove different paths and landed with different wheel counts (#718).
+  // Each run starts the clock at the same second and advances it one physics step at a time.
+  let seconds=0
+  setWeatherClock(()=>seconds)
   params.set(storminess.def.id,1)
   const run=(shift:boolean)=>{
+  seconds=GALE_CLOCK
   const base=harness(),v=make(base,'buggy');v.input.zorb=zorb
   const weather=new WeatherSystem(()=>base.terrain,()=>[v as unknown as WindVehicle])
   let strongest=0
-  const h={...base,step(vehicle:Vehicle,n=1){for(let i=0;i<n;i++){weather.fixedUpdate();strongest=Math.max(strongest,vehicle.wind.length());base.step(vehicle)}}}
+  const h={...base,step(vehicle:Vehicle,n=1){for(let i=0;i<n;i++){seconds+=FIXED_DT;weather.fixedUpdate();strongest=Math.max(strongest,vehicle.wind.length());base.step(vehicle)}}}
   try{
    const r=cross(h,v,-TILE,0,zorb?250:150,undefined,20,shift)
    expect(strongest,'the gale reached the vehicle').toBeGreaterThan(.002)
@@ -102,6 +112,6 @@ describe('a whole tile shift at a seam leaves a vehicle undisturbed',()=>{
   try{
    const shifted=run(true), unshifted=run(false)
    expectUndisturbed(`gale ${zorb?'zorb':'buggy'}`,shifted,-TILE,0,unshifted.after.wheels)
-  }finally{params.set(storminess.def.id,storminess.def.default)}
+  }finally{setWeatherClock(()=>Date.now()/1000);params.set(storminess.def.id,storminess.def.default)}
  })
 })

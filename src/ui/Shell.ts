@@ -39,7 +39,7 @@ import type { NetClient } from '../net'
 import { botCount, botsKeepCount, botsSpawnNearPlayer } from '../bots/params'
 import { vehicleDetail, type Vehicle } from '../vehicles/Vehicle'
 import type { Terrain } from '../world/Terrain'
-import { MAX_WORLD_BOTS, params, sunPortal, worldNameSeed, worldSeed } from '../../shared/params'
+import { MAX_WORLD_BOTS, params, sunPortal, worldNameSeed, worldSeed, type Param } from '../../shared/params'
 import { GameAudio } from '../audio'
 // Registers the audio settings the lobby's Sound card shows.
 import '../audio/params'
@@ -86,7 +86,8 @@ import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam
 import { CockpitZoomHud } from './CockpitZoomHud'
 import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset } from '../core/ChaseCamera'
 import { arrivalPath } from '../core/arrival'
-import { applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, planetById, randomSeed } from '../world/planets'
+import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, planetById, randomSeed } from '../world/planets'
+import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
 import { InviteView, inviteUrl } from './InviteView'
@@ -1795,9 +1796,11 @@ export class Shell implements System {
     this.game.holdDraws = true
     this.dropping = true; root.classList.add('is-descending'); this.overlay.inert = true
     setNativeGameState(true, 'content')
-    // Overlap non-GPU entry fleet fetches (Omega/Cyber GLBs + tread modules) with the galaxy dive.
-    // Runs strictly after Play is clicked, never in the lobby.
+    // Overlap non-GPU entry fleet fetches (Omega/Cyber GLBs + tread modules) and off-thread
+    // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
+    // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
+    this.prepareDescentTerrain(galaxyId)
     const skipping = new AbortController()
     let covered = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
@@ -3851,6 +3854,28 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
+  private prepareDescentTerrain(galaxyId: string): void {
+    const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings): Promise<void> } | undefined)?.prepare
+    if (typeof prepare !== 'function') return
+    const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
+    if (!world || world.forming) return
+    const targetSeed = world.seed
+    if (typeof targetSeed !== 'number' || !Number.isFinite(targetSeed)) return
+    const targetId = galaxyId.split('~')[0]
+    if (targetId === currentPlanet().id && targetSeed === worldSeed.value) return
+    const recipe = planetById(targetId)
+    if (!recipe) return
+    const target = { ...currentTerrainSettings() } as Record<keyof TerrainSettings, number>
+    for (const [field, param] of Object.entries(TERRAIN_PARAMS) as [keyof TerrainSettings, Param<number>][]) {
+      const id = param.def.id
+      if (recipeKeys.has(id)) {
+        const value = recipe.values[id]
+        target[field] = typeof value === 'number' ? value : param.def.default
+      }
+    }
+    void prepare.call(this.ground, targetSeed, target as TerrainSettings)
+  }
+
   /**
    * Make a galaxy world the world: its recipe, and the seed and name its sphere and label
    * showed, so what the player saw is where they land.

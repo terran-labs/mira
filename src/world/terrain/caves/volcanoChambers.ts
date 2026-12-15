@@ -15,7 +15,7 @@ import { HeightSampler } from '../sampler'
 import { KIND_VOLCANIC } from '../settings'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
-  CAVERN_REACH, type CavernKind, type CavernPlacement,
+  CAVERN_REACH, CLEAR_LANE_HALF, type CavernKind, type CavernPlacement,
   centreline, deriveOpeningParams, floorAt, planDistance, toLocal, toWorld,
 } from './cavernShape'
 
@@ -446,8 +446,9 @@ function findSingleVolcanoChamber(
             if (spec.withMagmaPool && isHotVolcano && copy.chamberWide >= 14) {
               const sideSign = Math.sign(copy.bend || 1)
               const mpS = copy.length + copy.chamberLong * 0.14
-              const mpT = copy.bend + sideSign * (copy.chamberWide * 0.28)
               const mpRadius = Math.min(4.8, copy.chamberWide * 0.25)
+              // The pool's edge stays out of the clear drive lane down the chamber's centre (#705).
+              const mpT = copy.bend + sideSign * Math.max(copy.chamberWide * 0.28, CLEAR_LANE_HALF + mpRadius + 0.6)
               const mpWorld = { x: 0, z: 0 }
               toWorld(copy, mpS, mpT, mpWorld)
               if (planDistance(copy, mpS, mpT) < -(mpRadius + 2.6)) {

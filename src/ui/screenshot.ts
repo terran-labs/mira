@@ -18,7 +18,7 @@ export type PausedKeyAction = 'shot' | 'resume' | null
 export const DRIVE_KEYS: ReadonlySet<string> = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
 export const SHOT_KEY = 'KeyS'
 export const BUGSHOT_KEY = 'KeyB'
-export const PAUSE_KEY = 'KeyZ'
+export const PAUSE_KEY = 'KeyX'
 
 export interface BugshotKeyState {
   code: string
@@ -46,7 +46,7 @@ export interface PauseKeyState {
 }
 
 /**
- * Instant Pause toggle shortcut (Z, #506). Works in live play (including while pointer-locked)
+ * Instant Pause toggle shortcut (X since #711, Z in #506). Works in live play (including while pointer-locked)
  * and while paused to resume, ignoring typing fields, modifier chords, repeats, and open modals.
  */
 export function shouldTriggerPauseKey(state: PauseKeyState): boolean {

@@ -214,14 +214,24 @@ describe('Omega airborne motor spool and inverter whine (#555)', () => {
     expect(truck.airSpool).toBe(0)
     expect(truck.unloadedWheelSpeed).toBe(0)
 
-    // Launch high into air with full throttle: 0 during grace, ramps up cleanly after grace.
+    // Launch high into air with full throttle already held: the traction computer does not spin
+    // the motors up for a throttle held from takeoff (#712), so there is no spool and no whine.
     truck.body.setTranslation({ x: 0, y: 60, z: 0 }, true)
     truck.body.setLinvel({ x: 0, y: 12, z: -10 }, true)
     truck.input.y = 1
     step(8) // 0.133 s < 0.18 s grace
     expect(truck.wheelsGrounded).toBe(0)
     expect(truck.airSpool).toBe(0)
-    step(30) // 0.633 s total -> well into/past spool
+    step(30) // 0.633 s held from takeoff
+    expect(truck.wheelsGrounded).toBe(0)
+    expect(truck.airSpool).toBe(0)
+
+    // Release and press again in the air: the drivetrain spools up cleanly and the whine comes in.
+    truck.input.y = 0
+    step(6)
+    truck.input.y = 1
+    step(30)
+    expect(truck.wheelsGrounded).toBe(0)
     expect(truck.airSpool).toBeGreaterThan(0.8)
     expect(truck.unloadedWheelSpeed).toBeGreaterThan(20)
 
