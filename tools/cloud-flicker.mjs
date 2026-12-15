@@ -1,0 +1,356 @@
+/**
+ * Cloud flicker captures (#709): how much thin cloud and cloud edges flash from frame to frame,
+ * against hard structure in the same frames. A capture and a report, not a check.
+ *
+ *   tools/heavy.sh node tools/cloud-flicker.mjs /tmp/out [--takes='[...]'] [--frames=72] [--clips=tag,tag]
+ *
+ * A take is { size: desktop|phone, backend: webgpu|webgl, level, pose: owner|ridge, tag, params }.
+ * The default takes are the #709 reproduction matrix. Every take is drawn on the same scripted
+ * camera path twice: once as set, once with weather.cloudCoverage 0 (the reference, no cloud).
+ * Two paths per take: `still` (camera fixed; only wind and the march's own noise move anything)
+ * and `move` (sideways at 9.4 m/s and turning at 5 degrees a second, one step per drawn frame,
+ * whatever the headless frame rate).
+ *
+ * The page's clock advances 1/60 s per drawn frame (`maxDt` in the report is the real time).
+ * The camera pose is written into the post chain's render call each frame, so both passes see
+ * exactly the same view per frame index. Frames are read back from the canvas in the same task.
+ *
+ * Classes, per pixel and frame:
+ *   cloud thin/edge  reference is smooth open sky above the horizon and the frame differs from it
+ *                    by 6 to 40 (RGB distance, 0 to 255 scale)
+ *   cloud body       the same, differing by 40 or more
+ *   hard structure   reference luma gradient of 40 or more and the frame equal to it within 3
+ *                    (terrain, vehicles, the skyline; nothing a cloud or its shadow changed)
+ * Flicker at a pixel is |L(t) - 2 L(t-1) + L(t-2)| / 2 on luma (0 to 255), the earlier frames
+ * sampled where the camera's rotation carried the pixel, so steady motion cancels and a flash
+ * does not. `step` is |L(t) - L(t-1)| on the same tracks. Reported: mean, p95, p99 and the share
+ * of samples over 8 ("flashes").
+ */
+import { mkdir, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { chromium } from 'playwright-core'
+
+const [out = '/tmp/mira709-flicker', ...flags] = process.argv.slice(2)
+const flag = (name) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3)
+const FRAMES = Number(flag('frames') ?? 72)
+const clips = new Set((flag('clips') ?? '').split(',').filter(Boolean))
+const VIEW = { desktop: { width: 1280, height: 720 }, phone: { width: 390, height: 844 } }
+// The owner's scene on #709 (beta v26.12.1409): the weather and sky he had, Archipelago seed 8526.
+const OWNER_PARAMS = {
+  'weather.cloudCoverage': 0.3, 'weather.fogDensity': 0.00016, 'weather.fogBanks': 0.2, 'weather.fogBankHeight': 30,
+  'weather.fogValley': 0.5, 'weather.hazeDensity': 0.0024, 'weather.hazeHeight': 26, 'weather.hazeTintR': 0.8,
+  'weather.hazeTintG': 0.9, 'weather.hazeTintB': 0.95, 'weather.hazeTintAmount': 0.25,
+  'sky.rayleighR': 5.8045, 'sky.rayleighG': 13.5629, 'sky.rayleighB': 30.2659, 'sky.turbidity': 2,
+  'sky.mieCoefficient': 0.005, 'sky.mieDirectionalG': 0.8,
+}
+const DEFAULT_TAKES = [
+  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'base' },
+  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'ridge', tag: 'base' },
+  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'no-history', params: { 'post.cloudTemporalBlend': 0 } },
+  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'static-offsets', params: { 'post.cloudTemporal': false } },
+  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'no-detail', params: { 'post.cloudDetail': 0 } },
+  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'no-shells', params: { 'post.cloudMid': 0, 'post.cloudCirrus': 0 } },
+  { size: 'desktop', backend: 'webgpu', level: 4, pose: 'owner', tag: 'full-res', params: { 'capture.cloudScale': 1 } },
+  { size: 'desktop', backend: 'webgpu', level: 3, pose: 'owner', tag: 'base' },
+  { size: 'phone', backend: 'webgpu', level: 4, pose: 'owner', tag: 'base' },
+  { size: 'phone', backend: 'webgpu', level: 3, pose: 'owner', tag: 'base' },
+  { size: 'desktop', backend: 'webgl', level: 4, pose: 'owner', tag: 'base' },
+]
+const takes = JSON.parse(flag('takes') ?? 'null') ?? DEFAULT_TAKES
+// A hung page must not hold a heavy slot.
+setTimeout(() => { console.log('cloud-flicker: deadline reached, giving up'); process.exit(2) }, 50 * 60 * 1000).unref()
+await mkdir(out, { recursive: true })
+
+const { createServer } = await import('vite')
+const server = await createServer({ server: { port: 0, host: '127.0.0.1', strictPort: false, allowedHosts: ['beta.localhost'] }, logLevel: 'warn' })
+await server.listen()
+const port = server.httpServer.address().port
+const base = `http://beta.localhost:${port}/`
+
+/** Runs in the page before its scripts: a hook after each animation frame callback that drew a frame. */
+const initHook = () => {
+  window.__drawn = 0
+  let seen = 0
+  // A clock that moves 1/60 s per animation frame: headless frames with a readback take 100 to 400 ms,
+  // and the post chain takes a frame over 250 ms for a camera jump and drops every history. Everything
+  // that reads performance.now or a frame's timestamp sees steady 60 fps play instead.
+  const realNow = performance.now.bind(performance)
+  let virtual = realNow(), lastReal = -1
+  performance.now = () => virtual
+  window.__realNow = realNow
+  const raf = window.requestAnimationFrame.bind(window)
+  window.requestAnimationFrame = cb => raf(t => {
+    if (t !== lastReal) { lastReal = t; virtual += 1000 / 60 }
+    cb(virtual)
+    if (window.__drawn !== seen) { seen = window.__drawn; window.__afterFrame?.() }
+  })
+}
+
+/** Installed once the game runs: the scripted camera, the frame grab and the metrics. */
+const install = () => {
+  const s = window.mira, game = s.game, cam = game.camera, V = cam.position.constructor
+  const pc = game.postChain
+  const render = pc.render.bind(pc)
+  window.__path = null
+  pc.render = (...args) => {
+    const p = window.__path
+    if (p) {
+      const i = p.index
+      const heading = p.heading + p.turn * i
+      const eye = new V(p.eye.x + p.right.x * p.slide * i, p.eye.y, p.eye.z + p.right.z * p.slide * i)
+      const fwd = new V(Math.cos(p.elev) * Math.cos(heading), Math.sin(p.elev), Math.cos(p.elev) * Math.sin(heading))
+      cam.position.copy(eye); cam.up.set(0, 1, 0); cam.lookAt(eye.clone().add(fwd))
+      cam.fov = 60; cam.updateProjectionMatrix(); cam.updateMatrixWorld()
+      s.camera.setCinematicPose(eye, eye.clone().add(fwd.clone().multiplyScalar(12)), 60)
+      p.mats.push({ rot: cam.matrixWorld.elements.slice(), tanV: Math.tan(Math.PI / 6), aspect: cam.aspect })
+    }
+    window.__drawn++
+    return render(...args)
+  }
+  window.hideUi = () => {
+    const canvas = game.renderer.domElement
+    for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
+  }
+  window.sunBearing = () => {
+    let sky = null
+    game.scene.traverse(o => { if (o.sunDirection?.value && o.cloudCoverage) sky = o })
+    const d = sky.sunDirection.value, l = Math.hypot(d.x, d.z) || 1
+    return [d.x / l, d.z / l, d.y]
+  }
+  /** The start of a pose: eye, heading (radians from +x toward +z), elevation, and the sideways unit vector. */
+  window.poseStart = (pose) => {
+    const t = s.terrain
+    if (pose === 'owner') {
+      // Diagnostics on #709: XYZ 185.0, 6.3, 990.1; camera.rotation x 1.69, y -1.26 (forward 0.952, 0.304, 0.036).
+      const eye = { x: 185.0, y: 6.3, z: 990.1 }
+      return { eye, heading: Math.atan2(0.036, 0.952), elev: Math.asin(0.304), ground: t.heightAt(eye.x, eye.z) }
+    }
+    // A ridge: from beside spawn pad 0, the bearing whose skyline stands 3 to 12 degrees up, land in front.
+    const pad = t.spawnPoint(0).position
+    const eye = { x: pad.x + 25, y: 0, z: pad.z + 25 }
+    eye.y = t.heightAt(eye.x, eye.z) + 4
+    let best = null
+    for (let b = 0; b < 32; b++) {
+      const h = b / 32 * Math.PI * 2
+      let top = -1, land = 0
+      for (let d = 60; d <= 2400; d += 30) {
+        const y = t.heightAt(eye.x + Math.cos(h) * d, eye.z + Math.sin(h) * d)
+        top = Math.max(top, Math.atan2(y - eye.y, d))
+        if (d < 400 && y > 0.5) land++
+      }
+      const score = (top > 0.05 && top < 0.21 ? 1 : 0) * 10 + land
+      if (!best || score > best.score) best = { score, heading: h, top }
+    }
+    return { eye, heading: best.heading, elev: best.top + 0.17, ground: eye.y - 4, skyline: best.top }
+  }
+
+  const luma = (d, i) => 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]
+  let grab = null
+  window.__afterFrame = () => { grab?.() }
+
+  /** Draw `frames` frames on a path and keep them. Returns when done. */
+  window.runPath = ({ start, kind, frames, preroll }) => new Promise(done => {
+    const canvas = game.renderer.domElement
+    const w = canvas.width, h = canvas.height
+    const c2 = document.createElement('canvas'); c2.width = w; c2.height = h
+    const ctx = c2.getContext('2d', { willReadFrequently: true })
+    const right = { x: -Math.sin(start.heading), z: Math.cos(start.heading) }
+    const path = { index: 0, eye: start.eye, heading: start.heading, elev: start.elev, right, slide: kind === 'move' ? 9.4 / 60 : 0, turn: kind === 'move' ? (5 * Math.PI / 180) / 60 : 0, mats: [] }
+    window.__path = path
+    const kept = [], mats = [], dts = []
+    const resets0 = pc.historyResets
+    let last = window.__realNow(), n = 0
+    grab = () => {
+      const now = window.__realNow(); const dt = (now - last) / 1000; last = now
+      const mat = path.mats.at(-1)
+      path.index++
+      n++
+      if (n <= preroll) return
+      ctx.drawImage(canvas, 0, 0)
+      const img = ctx.getImageData(0, 0, w, h).data
+      kept.push(img)
+      mats.push(mat); dts.push(dt)
+      if (kept.length >= frames) {
+        grab = null
+        window.__path = null
+        window.__kept = { kept, mats, dts, w, h, resets: pc.historyResets - resets0 }
+        done({ w, h, frames: kept.length, maxDt: Math.max(...dts), meanDt: dts.reduce((a, b) => a + b, 0) / dts.length, resets: pc.historyResets - resets0, meanLuma: (() => { let s2 = 0; for (let i = 0; i < img.length; i += 4 * 97) s2 += luma(img, i); return s2 / (img.length / (4 * 97)) })() })
+      }
+    }
+  })
+  /** Move the kept frames aside as the reference (no cloud) for the next run on the same path. */
+  window.keepAsReference = () => { window.__ref = window.__kept; window.__kept = null }
+
+  /** The flicker report for the last run against the reference. */
+  window.measure = ({ heatmap }) => {
+    const run = window.__kept, ref = window.__ref
+    const { w, h, kept, mats } = run
+    const N = kept.length
+    const toLuma = d => { const o = new Float32Array(w * h); for (let p = 0, i = 0; p < w * h; p++, i += 4) o[p] = luma(d, i); return o }
+    // Three frames of luma at a time, not the whole run: a phone run is over a million pixels a frame.
+    const L = [toLuma(kept[0]), toLuma(kept[1])]
+    // Where a pixel of frame t was in frame u: through the rotation only (sky and far land).
+    const warp = (t, u, x, y) => {
+      const a = mats[t], b = mats[u]
+      const tanV = a.tanV, tanH = tanV * a.aspect
+      const vx = ((x + 0.5) / w * 2 - 1) * tanH, vy = (1 - (y + 0.5) / h * 2) * tanV, vz = -1
+      const r = a.rot, q = b.rot
+      // World direction from frame t's camera, then into frame u's camera (inverse rotation = transpose).
+      const dx = r[0] * vx + r[4] * vy + r[8] * vz, dy = r[1] * vx + r[5] * vy + r[9] * vz, dz = r[2] * vx + r[6] * vy + r[10] * vz
+      const ux = q[0] * dx + q[1] * dy + q[2] * dz, uy = q[4] * dx + q[5] * dy + q[6] * dz, uz = q[8] * dx + q[9] * dy + q[10] * dz
+      if (uz >= 0) return null
+      const sx = ((ux / -uz) / tanH + 1) * 0.5 * w - 0.5, sy = (1 - (uy / -uz) / tanV) * 0.5 * h - 0.5
+      return sx >= 0 && sy >= 0 && sx < w - 1 && sy < h - 1 ? [sx, sy] : null
+    }
+    const bilinear = (img, sx, sy) => {
+      const x0 = Math.floor(sx), y0 = Math.floor(sy), fx = sx - x0, fy = sy - y0, i = y0 * w + x0
+      return (img[i] * (1 - fx) + img[i + 1] * fx) * (1 - fy) + (img[i + w] * (1 - fx) + img[i + w + 1] * fx) * fy
+    }
+    const classes = { thin: [], body: [], hard: [] }
+    const steps = { thin: [], body: [], hard: [] }
+    const heat = heatmap ? new Float32Array(w * h) : null, heatN = heatmap ? new Uint16Array(w * h) : null
+    const stride = w * h > 1.2e6 ? 2 : 1
+    for (let t = 2; t < N; t++) {
+      const F = kept[t], R = ref.kept[t]
+      L[t] = toLuma(F); if (t >= 3) L[t - 3] = null
+      for (let y = 1; y < h - 1; y += stride) for (let x = 1; x < w - 1; x += stride) {
+        const p = y * w + x, i = p * 4
+        const dr = F[i] - R[i], dg = F[i + 1] - R[i + 1], db = F[i + 2] - R[i + 2]
+        const C = Math.sqrt(dr * dr + dg * dg + db * db)
+        const rl = luma(R, i)
+        const gx = luma(R, i + 4) - luma(R, i - 4), gy = luma(R, i + 4 * w) - luma(R, i - 4 * w)
+        const grad = Math.abs(gx) + Math.abs(gy)
+        const blue = (R[i + 2] - R[i]) / Math.max(R[i + 2], 1)
+        let cls = null
+        if (blue > 0.12 && grad < 6 && rl > 40) cls = C >= 40 ? 'body' : C >= 6 ? 'thin' : null
+        else if (grad >= 40 && C < 3) cls = 'hard'
+        if (!cls) continue
+        const a = warp(t, t - 1, x, y), b = warp(t, t - 2, x, y)
+        if (!a || !b) continue
+        const l0 = L[t][p], l1 = bilinear(L[t - 1], a[0], a[1]), l2 = bilinear(L[t - 2], b[0], b[1])
+        const f = Math.abs(l0 - 2 * l1 + l2) / 2
+        classes[cls].push(f); steps[cls].push(Math.abs(l0 - l1))
+        if (heat && cls !== 'hard') { heat[p] += f; heatN[p]++ }
+      }
+    }
+    const summary = (arr) => {
+      if (!arr.length) return null
+      const s3 = Float32Array.from(arr).sort()
+      let sum = 0, over = 0
+      for (const v of s3) { sum += v; if (v > 8) over++ }
+      const q = k => +s3[Math.min(s3.length - 1, Math.floor(k * s3.length))].toFixed(2)
+      return { samples: s3.length, mean: +(sum / s3.length).toFixed(3), p95: q(0.95), p99: q(0.99), max: +s3[s3.length - 1].toFixed(1), flashes: +(over / s3.length).toFixed(5) }
+    }
+    const result = {}
+    for (const k of Object.keys(classes)) result[k] = { flicker: summary(classes[k]), step: summary(steps[k]) }
+    if (heat) {
+      // Mean flicker per pixel over the run, 0 black to 16 or more white, written over the last frame dimmed.
+      const c2 = document.createElement('canvas'); c2.width = w; c2.height = h
+      const ctx = c2.getContext('2d'); const im = ctx.createImageData(w, h); const last = kept[N - 1]
+      for (let p = 0, i = 0; p < w * h; p++, i += 4) {
+        const v = heatN[p] ? Math.min(1, heat[p] / heatN[p] / 16) : 0
+        im.data[i] = last[i] * 0.35 + 255 * v; im.data[i + 1] = last[i + 1] * 0.35 + 140 * v; im.data[i + 2] = last[i + 2] * 0.35; im.data[i + 3] = 255
+      }
+      ctx.putImageData(im, 0, 0)
+      result.heatmap = c2.toDataURL('image/png')
+    }
+    return result
+  }
+  /** Frames of the last run as PNG data URLs, `from` to `to`. */
+  window.framesPng = (from, to) => {
+    const { kept, w, h } = window.__kept
+    const c2 = document.createElement('canvas'); c2.width = w; c2.height = h
+    const ctx = c2.getContext('2d')
+    const outUrls = []
+    for (let k = from; k < Math.min(to, kept.length); k++) { ctx.putImageData(new ImageData(kept[k], w, h), 0, 0); outUrls.push(c2.toDataURL('image/png')) }
+    return outUrls
+  }
+  window.dropFrames = () => { window.__kept = null; window.__ref = null }
+}
+
+const ticks = async (page, n) => {
+  const from = await page.evaluate(() => window.__drawn)
+  await page.waitForFunction(({ from, n }) => window.__drawn >= from + n, { from, n }, { timeout: 120000 })
+}
+const veil = (page) => page.waitForFunction(() => !document.querySelector('.quality-change-veil'), null, { timeout: 120000 })
+const writeDataUrl = (file, url) => writeFile(file, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'))
+
+const report = []
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+try {
+  const groups = Map.groupBy(takes, t => `${t.backend}|${t.size}`)
+  for (const [key, list] of groups) {
+    const [backend, size] = key.split('|')
+    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message))
+    page.on('console', m => { if (m.type() === 'error' && !/WebSocket connection to .* failed/.test(m.text())) errors.push(m.text()) })
+    await page.addInitScript(initHook)
+    await page.goto(`${base}?planet=archipelago&seed=8526&autoplay=1&vehicle=omega&daydream=0&room=flicker-${backend}-${size}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+    await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.postChain, null, { timeout: 180000 })
+    const actual = await page.evaluate(() => window.mira.game.backend)
+    await page.evaluate(install)
+    for (const take of list) {
+      const name = `${take.pose}-${size}-${actual}-L${take.level}-${take.tag}`
+      await page.evaluate(level => { const { game } = window.mira; game.quality.setAuto(false); game.quality.setLevel(level) }, take.level)
+      await page.waitForFunction(level => window.mira.game.quality.governor.level === level, take.level, { timeout: 120000 })
+      await veil(page)
+      const settings = { ...OWNER_PARAMS, ...(take.params ?? {}) }
+      await page.evaluate(settings => {
+        const { params } = window.mira
+        params.set('sun.dayLength', 0); params.set('sun.spatialScale', 0); params.set('sun.timeOfDay', 11.42)
+        params.set('bots.keepCount', true); params.set('bots.count', 0)
+        window.mira.game.input.external.brakes = true
+        for (const [id, value] of Object.entries(settings)) params.set(id, value)
+        window.hideUi()
+      }, settings)
+      await ticks(page, 10); await veil(page)
+      const start = await page.evaluate(pose => window.poseStart(pose), take.pose)
+      const info = await page.evaluate(() => {
+        const { params } = window.mira
+        const v = id => params.get(id)?.value ?? null
+        return { level: window.mira.game.quality.governor.level, scale: v('post.cloudScale'), steps: v('post.cloudSteps'), look: v('post.cloudLook'), temporal: v('post.cloudTemporal'), blend: v('post.cloudTemporalBlend'), taau: v('post.taauScale'), clouds: v('post.clouds'), density: v('weather.cloudDensity') }
+      })
+      const row = { name, take, backend: actual, size, start, info, runs: {}, errors: [] }
+      for (const kind of ['still', 'move']) {
+        // The reference: the same path without cloud. Then the take itself, the settle drawn on the path.
+        const density = await page.evaluate(() => { const p = window.mira.params; const v = p.get('weather.cloudDensity').value; p.set('weather.cloudDensity', 0); return v })
+        await ticks(page, 20)
+        const refRun = await page.evaluate(a => window.runPath(a), { start, kind, frames: FRAMES, preroll: 120 })
+        await page.evaluate(() => window.keepAsReference())
+        await page.evaluate(v => window.mira.params.set('weather.cloudDensity', v), density)
+        await ticks(page, 20)
+        const run = await page.evaluate(a => window.runPath(a), { start, kind, frames: FRAMES, preroll: 120 })
+        const wantClip = clips.has(take.tag) || clips.has(name) || clips.has('all')
+        const m = await page.evaluate(o => window.measure(o), { heatmap: true })
+        await writeDataUrl(`${out}/${name}-${kind}-heat.png`, m.heatmap); delete m.heatmap
+        if (wantClip) {
+          const dir = `${out}/${name}-${kind}`
+          await mkdir(dir, { recursive: true })
+          for (let k = 0; k < FRAMES; k += 12) {
+            const urls = await page.evaluate(([a, b]) => window.framesPng(a, b), [k, k + 12])
+            for (let j = 0; j < urls.length; j++) await writeDataUrl(`${dir}/f${String(k + j).padStart(3, '0')}.png`, urls[j])
+          }
+          try {
+            execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '30', '-i', `${dir}/f%03d.png`, '-c:v', 'libx264', '-crf', '14', '-pix_fmt', 'yuv420p', `${out}/${name}-${kind}.mp4`])
+          } catch (e) { row.errors.push(`ffmpeg: ${e.message}`) }
+        } else {
+          const urls = await page.evaluate(() => window.framesPng(0, 1))
+          await writeDataUrl(`${out}/${name}-${kind}-first.png`, urls[0])
+        }
+        await page.evaluate(() => window.dropFrames())
+        row.runs[kind] = { ref: refRun, run, ...m }
+        console.log(JSON.stringify({ name, kind, run, thin: m.thin.flicker, body: m.body.flicker, hard: m.hard.flicker }))
+      }
+      row.errors.push(...errors.splice(0))
+      report.push(row)
+      await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
+    }
+    await page.close()
+  }
+} finally {
+  await browser.close()
+  await server.close()
+}
+console.log(`cloud-flicker: ${report.length} takes written to ${out}/report.json`)
+process.exit(0)

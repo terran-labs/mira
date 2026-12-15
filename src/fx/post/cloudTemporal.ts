@@ -12,7 +12,7 @@ import { curveFactor } from '../../world/curve'
 import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
 import { cloudDeckRayLimit } from './cloudOrbit'
-import { postCloudBase, postCloudBillow, postCloudDepth, postCloudTemporalBlend } from './params'
+import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudJitterTurn, postCloudTemporalBlend } from './params'
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
@@ -29,8 +29,10 @@ export function cloudMarchJitter(): N {
   // four phases equally, so no dot pattern is left on a still or a panning frame; interleaved-gradient noise
   // left an ordered diagonal stipple on bright cloud edges at High.
   const cell = floor(screenCoordinate.xy)
-  return fract(cell.x.mul(0.5).add(cell.y.mul(0.75)).add(float(frameId.mod(4096)).mul(0.61803398875)))
+  return fract(cell.x.mul(0.5).add(cell.y.mul(0.75)).add(float(frameId.mod(4096)).mul(0.61803398875).mul(jitterTurn)))
 }
+/** post.cloudJitterTurn: 1 turns the march offset by the golden ratio each frame, 0 holds it. */
+const jitterTurn = uniform(1).onRenderUpdate(() => postCloudJitterTurn.value)
 
 // Store linear eye depth in the history depth attachment. Saturation denotes distant sky.
 const depthRange = 32000
@@ -105,8 +107,8 @@ export function cloudReprojectDistance(camY: N, dirY: N, base: N, top: N, invR: 
   })()
 }
 
-export function clipCloudHistory(history: N, mean: N, secondMoment: N): N {
-  const sigma = max(secondMoment.sub(mean.mul(mean)), 0).sqrt().toVar()
+export function clipCloudHistory(history: N, mean: N, secondMoment: N, gamma: N = float(1)): N {
+  const sigma = max(secondMoment.sub(mean.mul(mean)), 0).sqrt().mul(gamma).toVar()
   return clamp(history, mean.sub(sigma), mean.add(sigma))
 }
 
@@ -114,12 +116,12 @@ export function clipCloudHistory(history: N, mean: N, secondMoment: N): N {
 const cloudTemporalResolveF16 = wgslFn(`
 fn cloudTemporalResolveF16(
   spatialIn: vec4<f32>, sumIn: vec4<f32>, sqIn: vec4<f32>, countIn: f32,
-  histIn: vec4<f32>, nearIn: f32, weightIn: f32
+  histIn: vec4<f32>, nearIn: f32, weightIn: f32, gammaIn: f32
 ) -> vec4<f32> {
   let invCount = 1.0 / countIn;
   let mean32 = sumIn * invCount;
   let var32 = max(sqIn * invCount - mean32 * mean32, vec4<f32>(0.0));
-  let sigma = vec4<f16>(sqrt(var32));
+  let sigma = vec4<f16>(sqrt(var32) * gammaIn);
   let mean = vec4<f16>(mean32);
   let hist = clamp(vec4<f16>(histIn), mean - sigma, mean + sigma);
   let near = f16(nearIn);
@@ -138,6 +140,7 @@ export class CloudTemporal extends Node {
   private readonly size = new Vector2()
   private readonly valid = uniform(0)
   private readonly weight = uniform(0)
+  private readonly gamma = uniform(1)
   private readonly altitude = uniform(0)
   /** The deck's base and top heights, and 1 / the drawn planet's radius (0 flat). */
   private readonly slab: N = uniform(new Vector3())
@@ -187,6 +190,7 @@ export class CloudTemporal extends Node {
     ;(this.slab.value as Vector3).set(base, base + thick, curveFactor())
     this.valid.value = Number(this.initialized)
     this.weight.value = postCloudTemporalBlend.value
+    this.gamma.value = postCloudClamp.value
     const pe = (this.camera.projInv.value as { elements: ArrayLike<number> }).elements
     ;(this.depthProj.value as Vector4).set(pe[10], pe[11], pe[14], pe[15])
     this.history.value = previous.texture
@@ -309,10 +313,10 @@ export class CloudTemporal extends Node {
               if (useF16) {
                 result.assign(cloudTemporalResolveF16({
                   spatialIn: spatial, sumIn: sum, sqIn: squares, countIn: count,
-                  histIn: histSample, nearIn: near, weightIn: this.weight,
+                  histIn: histSample, nearIn: near, weightIn: this.weight, gammaIn: this.gamma,
                 }))
               } else {
-                const history = clipCloudHistory(histSample, mean, squares.mul(invCount))
+                const history = clipCloudHistory(histSample, mean, squares.mul(invCount), this.gamma)
                 result.assign(mix(spatial, history, this.weight.mul(float(1).sub(near.mul(1 - CLOUD_NEAR_KEEP)))))
               }
             })
