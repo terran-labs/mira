@@ -12,7 +12,7 @@ import { curveFactor } from '../../world/curve'
 import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
 import { cloudDeckRayLimit } from './cloudOrbit'
-import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudJitterTurn, postCloudTemporalBlend } from './params'
+import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend } from './params'
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
@@ -141,6 +141,7 @@ export class CloudTemporal extends Node {
   private readonly valid = uniform(0)
   private readonly weight = uniform(0)
   private readonly gamma = uniform(1)
+  private readonly skyHistory = uniform(1)
   private readonly altitude = uniform(0)
   /** The deck's base and top heights, and 1 / the drawn planet's radius (0 flat). */
   private readonly slab: N = uniform(new Vector3())
@@ -191,6 +192,7 @@ export class CloudTemporal extends Node {
     this.valid.value = Number(this.initialized)
     this.weight.value = postCloudTemporalBlend.value
     this.gamma.value = postCloudClamp.value
+    this.skyHistory.value = postCloudSkyHistory.value
     const pe = (this.camera.projInv.value as { elements: ArrayLike<number> }).elements
     ;(this.depthProj.value as Vector4).set(pe[10], pe[11], pe[14], pe[15])
     this.history.value = previous.texture
@@ -307,8 +309,17 @@ export class CloudTemporal extends Node {
             If(reusedScenePos.lessThan(0.5), () => {
               expected.assign(min(this.camera.prevClipFromView.mul(vec4(viewPos, 1)).w, depthRange))
             })
-            const previous = this.historyDepth.sample(prevUv).level(0).r.mul(depthRange)
-            If(compatibleCloudDepth(previous, expected), () => {
+            const previous = this.historyDepth.sample(prevUv).level(0).r.mul(depthRange).toVar()
+            // Open sky now and open sky then: the history is the same sky, however the camera turned
+            // (issue 709). The planar test below compares the far plane's depth with the depth of the
+            // same far point along last frame's axis, which differs by about tan(angle off axis) times
+            // the turn: past 2.5 % (a turn of about 1.4 degrees a frame at the sides of the screen,
+            // less in the corners) the sky's cloud history was thrown away and the raw march shown.
+            const skyKept = this.skyHistory.greaterThan(0.5).and(centerSky).toVar()
+            const farPlane = linearDepth(float(1)).toVar()
+            const keep = skyKept.and(previous.greaterThanEqual(farPlane.mul(0.98)))
+              .or(skyKept.not().and(compatibleCloudDepth(previous, expected)))
+            If(keep, () => {
               const histSample = this.history.sample(prevUv).level(0)
               if (useF16) {
                 result.assign(cloudTemporalResolveF16({
