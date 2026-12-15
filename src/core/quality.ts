@@ -240,6 +240,14 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Far cloud's new sample through the balanced 3x3 mean (issue 709). Desktop keeps the raw sample: at
   // 0.35 and 0.5 scale its history leaves no visible march pattern and far edges stay crisp (#556).
   'post.cloudFarSmooth': [D, D, D, D, D, D],
+  // Issue 709 rebuild phase 1: the 0.88 history left about a tenth of the march's 2x2 offset pattern on
+  // bright cloud edges (stair steps a few pixels across) and let it change every frame. At 0.95 the
+  // leftover halves and its frame-to-frame change falls by about 2.5 times (CPU model; frames on #709).
+  'post.cloudTemporalBlend': [D, D, D, 0.95, 0.95, 0.95],
+  // Over open sky the cloud is enlarged by a cubic filter instead of bilinear (2 the smooth B-spline).
+  'post.cloudUpsample': [0, 0, 0, 2, 2, 2],
+  // Cloud detail finer than a cloud pixel fades out rather than crawling at range.
+  'post.cloudDetailFootprint': [0, 0, 0, 1, 1, 1],
   // Cloud shadows on the ground (issue 386) follow the volumetric clouds they are cut from.
   'weather.cloudShadows': highOn,
   'post.flare': highOn,
@@ -328,6 +336,11 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // 0.35 and sixteen), where the raw 2x2 phases crawled across every cloud. With the mean, thin-cloud
   // flashes fell from 0.33% to 0.002% at Cinematic and 0.12% to 0.015% at Ultra (emulated phone, 15 December).
   'post.cloudFarSmooth': [D, D, D, D, 1, 1],
+  // Issue 709 rebuild phase 1 leaves phones as they were until a real phone has shown it: the history
+  // weight, the bilinear enlargement and detail fading by step length only.
+  'post.cloudTemporalBlend': [D, D, D, D, D, D],
+  'post.cloudUpsample': [0, 0, 0, 0, 0, 0],
+  'post.cloudDetailFootprint': [0, 0, 0, 0, 0, 0],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
   // Underwater murk focus: off on Mobile High so High drops 3 focus passes and shares
