@@ -79,11 +79,13 @@ export function enclosureFrame(e: Enclosure): GridFrame {
   }
 }
 
+/** Column queries between yields: a column costs tens of microseconds, so this stays near a millisecond. */
+const COLUMN_STEP = 32
 /** Heap pops between yields in the flood: about a millisecond on a phone. */
 const FLOOD_STEP = 1500
 
 /**
- * Build one enclosure's grid in steps (#715): it yields after each row of column queries and every
+ * Build one enclosure's grid in steps (#715): it yields every `COLUMN_STEP` column queries and every
  * `FLOOD_STEP` cells of the flood, so `runSliced` can spread it over frames. The grid lands in
  * `out.grid` when the iterator finishes.
  */
@@ -103,6 +105,8 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
       const k = j * ns + i
       kind[k] = col.kind
       roof[k] = col.roof - e.baseY
+      // A long burrow's row is hundreds of column queries: yield inside it, not only between rows.
+      if ((i & (COLUMN_STEP - 1)) === COLUMN_STEP - 1) yield
     }
     yield
   }
