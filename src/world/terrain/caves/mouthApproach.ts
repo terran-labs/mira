@@ -51,6 +51,15 @@ export function reachableMouthFloor(s: HeightSampler, x: number, z: number, dirX
   return floor - f > MAX_MOUTH_LOWER ? null : f
 }
 
+/**
+ * True where the approach to a mouth with its floor at `floor` already meets the rule, so the
+ * mouth needs no lowering. Hillside burrows use this alone and refuse a site that fails it (#705):
+ * a Volcanic 1 burrow's approach dipped 2.9 m below its floor 4 m out and stopped every truck.
+ */
+export function approachDrivable(s: HeightSampler, x: number, z: number, dirX: number, dirZ: number, floor: number): boolean {
+  return reachableFloor(s, x, z, dirX, dirZ, floor, floor - 1e-6) >= floor - 1e-6
+}
+
 /** Grid points (x, z) refused for their approach since the last reset: where a finer search looks. */
 export const approachRefusedAt: [number, number][] = []
 

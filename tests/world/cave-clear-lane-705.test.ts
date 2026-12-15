@@ -26,7 +26,7 @@ import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/se
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LEVIATHAN_DRAWING_GROUND, LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import {
-  CLEAR_LANE_HALF, CLEAR_LANE_TOP, type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, toLocal, toWorld, tunnelEndS,
+  CLEAR_LANE_HALF, CLEAR_LANE_TOP, TURN_ROOM_RADIUS, type CavernPlacement, centreline, chamberTurnRoom, chamberCentreS, floorAt, hasChamber, toLocal, toWorld, tunnelEndS,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { buildCavernCrystalData, createCrystalClusterGeometry } from '../../src/world/terrain/caves/cavernCrystals'
@@ -62,6 +62,13 @@ const UNDER_GAP = 0.45
 const LANE_HALF = LEV_HALF_W + SIDE_MARGIN
 /** Top of the lane above the floor: the roof plus a margin for bounce over the floor's relief. */
 const LANE_TOP = LEV_ROOF + 0.3
+/**
+ * The body narrows above its belt: full width up to its highest belt line, then the cabin, whose
+ * half width (top[0]) is under the belt's, up to the roof. Both from LEVIATHAN_SHAPE, above the
+ * ground, with margins; the cabin box still spans the belt's width with 0.23 m to spare.
+ */
+const LEV_SHOULDER = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.belt[1])) + LEVIATHAN_DRAWING_GROUND + 0.3
+const CABIN_HALF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[0])) + SIDE_MARGIN
 
 const CRYSTAL_VERTS = createCrystalClusterGeometry().getAttribute('position').array as Float32Array
 
@@ -72,15 +79,52 @@ const CRYSTAL_VERTS = createCrystalClusterGeometry().getAttribute('position').ar
  */
 function laneSpan(c: CavernPlacement): [number, number] {
   if (c.through) return [-c.apron, tunnelEndS(c)]
-  return [-c.apron, hasChamber(c) ? chamberCentreS(c) + 0.6 * c.chamberLong : c.length]
+  return [-c.apron, hasChamber(c) ? chamberCentreS(c) : c.length]
 }
 
-/** Plan distance (m) from (s, t) to the lane's centre line. */
-function laneDistance(c: CavernPlacement, s: number, t: number): number {
+/** A lane as a polyline in the cave's own (s, t) plane, one point a metre. */
+type Lane = { s: number; t: number }[]
+
+/** Every lane in a cave: its main bore, and each side gallery from its fork to its pocket's centre. */
+function lanesOf(c: CavernPlacement): Lane[] {
   const [s0, s1] = laneSpan(c)
-  const sc = s < s0 ? s0 : s > s1 ? s1 : s
-  return Math.hypot(s - sc, t - centreline(c, sc))
+  const main: Lane = []
+  for (let s = s0; s <= s1 + 1e-6; s += 1) main.push({ s, t: centreline(c, s) })
+  const lanes = [main]
+  for (const b of c.branches ?? []) {
+    const lane: Lane = []
+    for (let u = 0; u <= b.length + 1e-6; u += 1) lane.push({ s: b.startS + u * b.dirS, t: b.startT + u * b.dirT })
+    lanes.push(lane)
+  }
+  return lanes
 }
+
+/** Plan distance (m) from (s, t) to the nearest lane's centre line; inside a turnaround room, under LANE_HALF. */
+function laneDistance(c: CavernPlacement, lanes: readonly Lane[], s: number, t: number): number {
+  const room = chamberTurnRoom(c)
+  let best = room ? Math.hypot(s - room.s, t - room.t) - TURN_ROOM_RADIUS + LANE_HALF : Infinity
+  for (const lane of lanes) {
+    for (let i = 0; i + 1 < lane.length; i++) {
+      const p = lane[i], q = lane[i + 1]
+      const ds = q.s - p.s, dt = q.t - p.t, len2 = ds * ds + dt * dt
+      const k = len2 > 0 ? Math.max(0, Math.min(1, ((s - p.s) * ds + (t - p.t) * dt) / len2)) : 0
+      const d = Math.hypot(s - p.s - k * ds, t - p.t - k * dt)
+      if (d < best) best = d
+    }
+  }
+  return best
+}
+
+/**
+ * Leviathan steering (src/vehicles/cyber/Cyber.ts, LEVIATHAN_WHEELS and its build): front axle
+ * at z = -2.061 steering 27 degrees, trailing rear axle at z = +2.8325 steering 9 degrees the
+ * other way. The body turns about a point on its axis (PIVOT_Z) at TURN_RADIUS from the centre.
+ */
+const FRONT_AXLE_Z = -2.061, REAR_AXLE_Z = 2.8325, FRONT_STEER = 27, REAR_STEER = 9
+const TURN_RADIUS = (REAR_AXLE_Z - FRONT_AXLE_Z) / (Math.tan(FRONT_STEER * Math.PI / 180) + Math.tan(REAR_STEER * Math.PI / 180))
+const PIVOT_Z = FRONT_AXLE_Z + TURN_RADIUS * Math.tan(FRONT_STEER * Math.PI / 180)
+/** Body centre ahead of the pivot (m): the drawn body runs z = -3.2 (nose) to +4.0. */
+const BODY_AHEAD = PIVOT_Z - (LEVIATHAN_SHAPE.stations[0].z + LEVIATHAN_SHAPE.stations[LEVIATHAN_SHAPE.stations.length - 1].z) / 2
 
 interface Obstacle { x: number; z: number; y: number; top: number; radius: number; what: string }
 
@@ -177,13 +221,14 @@ function kindOf(c: CavernPlacement): string {
   return c.kind ?? (c.through ? 'through-tunnel' : 'cavern')
 }
 
-/** Every blocked point along one cave's lane, as readable strings. */
-function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement, placed: readonly Obstacle[]): string[] {
+/** Every blocked point along one cave's lanes, and every room it cannot turn in, as readable strings. */
+function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement, placed: readonly Obstacle[], turnRooms: string[]): string[] {
   const faults: string[] = []
   const volume = buildCavernVolume(data, c, 1)
   const label = `${kindOf(c)} at (${c.x.toFixed(0)}, ${c.z.toFixed(0)})`
+  const lanes = lanesOf(c)
+  const obstacles = [...placed, ...caveObstacles(data, c, volume)]
 
-  // 1. The carved rock: a Leviathan box at every metre of the lane touches no collider triangle.
   const physics = createWorld(9.81)
   try {
     physics.createCollider(
@@ -192,52 +237,208 @@ function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement
         .setTranslation(c.centreX, 0, c.centreZ),
     )
     physics.step()
-    const box = new RAPIER.Cuboid(LANE_HALF, (LANE_TOP - UNDER_GAP) / 2, LEV_HALF_L)
+    // Two boxes: the full-width body up to its shoulder, and the cabin up to its roof.
+    const body = new RAPIER.Cuboid(LANE_HALF, (LEV_SHOULDER - UNDER_GAP) / 2, LEV_HALF_L)
+    const cabin = new RAPIER.Cuboid(CABIN_HALF, (LANE_TOP - LEV_SHOULDER) / 2 + 0.01, LEV_HALF_L)
     const filter = groups(GROUP_ALL, GROUP_TERRAIN)
-    const [s0, s1] = laneSpan(c)
     const a = { x: 0, z: 0 }, b = { x: 0, z: 0 }, m = { x: 0, z: 0 }
-    // The body's centre runs from one half length inside each end of the lane.
-    for (let s = s0 + LEV_HALF_L; s <= s1 - LEV_HALF_L + 1e-6; s += 1) {
-      toWorld(c, s - LEV_HALF_L, centreline(c, s - LEV_HALF_L), a)
-      toWorld(c, s + LEV_HALF_L, centreline(c, s + LEV_HALF_L), b)
-      toWorld(c, s, centreline(c, s), m)
+    /** True where a Leviathan-sized box centred at world (x, z), heading yaw, touches carved rock. */
+    const blockedAt = (x: number, z: number, yaw: number): boolean => {
+      const fx = Math.sin(yaw), fz = Math.cos(yaw)
       // The body rides on the highest of its ends and middle, so a crest or dip does not read as rock.
-      const floor = Math.max(ground.heightAt(a.x, a.z), ground.heightAt(b.x, b.z), ground.heightAt(m.x, m.z))
-      const yaw = Math.atan2(b.x - a.x, b.z - a.z)
+      const floor = Math.max(ground.heightAt(x - fx * LEV_HALF_L, z - fz * LEV_HALF_L), ground.heightAt(x + fx * LEV_HALF_L, z + fz * LEV_HALF_L), ground.heightAt(x, z))
       const rot = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }
-      const pos = { x: (a.x + b.x) / 2, y: floor + (LANE_TOP + UNDER_GAP) / 2, z: (a.z + b.z) / 2 }
-      if (physics.intersectionWithShape(pos, rot, box, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)) {
-        faults.push(`${label}: carved rock in the lane at s=${s.toFixed(0)}`)
+      return Boolean(physics.intersectionWithShape({ x, y: floor + (LEV_SHOULDER + UNDER_GAP) / 2, z }, rot, body, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter))
+        || Boolean(physics.intersectionWithShape({ x, y: floor + (LANE_TOP + LEV_SHOULDER) / 2, z }, rot, cabin, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter))
+    }
+
+    // 1. The carved rock: a Leviathan box at every metre of every lane touches no collider triangle.
+    const half = Math.ceil(LEV_HALF_L)
+    lanes.forEach((lane, li) => {
+      // A branch is entered from its parent's bore: its body starts at the fork, not before it.
+      for (let i = half; i + half < lane.length; i++) {
+        const p = lane[i - half], q = lane[i + half], o = lane[i]
+        toWorld(c, p.s, p.t, a); toWorld(c, q.s, q.t, b); toWorld(c, o.s, o.t, m)
+        if (blockedAt(m.x, m.z, Math.atan2(b.x - a.x, b.z - a.z))) {
+          faults.push(`${label}: carved rock in ${li ? `branch ${li}` : 'the lane'} at s=${o.s.toFixed(0)} t=${o.t.toFixed(0)}`)
+        }
       }
+    })
+
+    // 2. Room to turn: the Leviathan turns round in every dead-end chamber and branch pocket in a
+    // few full-lock moves, forward and back, without touching rock or anything placed. Submerged, it
+    // drives the bed; the Hovercraft sub, which swims there too, turns on its own axis.
+    const rooms: { s: number; t: number; dirS: number; dirT: number; what: string; held: boolean }[] = []
+    if (hasChamber(c) && !c.through) {
+      const cs = chamberCentreS(c)
+      rooms.push({ s: cs, t: centreline(c, cs), dirS: 1, dirT: 0, what: 'chamber', held: true })
+    }
+    for (const [bi, br] of (c.branches ?? []).entries()) {
+      rooms.push({ s: br.startS + br.dirS * br.length, t: br.startT + br.dirT * br.length, dirS: br.dirS, dirT: br.dirT, what: `branch ${bi + 1} pocket`, held: true })
+    }
+    for (const room of rooms) {
+      toWorld(c, room.s, room.t, a)
+      toWorld(c, room.s + room.dirS, room.t + room.dirT, b)
+      const turned = turnsRound(a.x, a.z, Math.atan2(b.x - a.x, b.z - a.z), blockedAt, obstacles, ground)
+      const line = `${label}: ${room.what} ${turned ? 'turns round' : `has no room to turn (stopped by ${turnBlocker.what})`}`
+      turnRooms.push(line)
+      if (!turned && room.held) faults.push(line)
+    }
+    // 3. The forks: from the main bore the Leviathan turns at full lock into each branch, and from
+    // its pocket turns back out toward the mouth, starting the turn wherever it fits.
+    for (const [bi, br] of (c.branches ?? []).entries()) {
+      const yawOf = (ds: number, dt: number) => {
+        toWorld(c, br.startS, br.startT, a); toWorld(c, br.startS + ds, br.startT + dt, b)
+        return Math.atan2(b.x - a.x, b.z - a.z)
+      }
+      const local = { s: 0, t: 0 }
+      // Into the branch: from the bore a body length and more before the fork, heading down the bore.
+      const s0 = br.startS - 2 * LEV_HALF_L - 6
+      toWorld(c, s0, centreline(c, s0), a); toWorld(c, s0 + 1, centreline(c, s0 + 1), b)
+      const inTo = forkDrive(a.x, a.z, Math.atan2(b.x - a.x, b.z - a.z), yawOf(br.dirS, br.dirT), blockedAt, (x, z) => {
+        toLocal(c, x, z, local)
+        const u = (local.s - br.startS) * br.dirS + (local.t - br.startT) * br.dirT
+        const v = -(local.s - br.startS) * br.dirT + (local.t - br.startT) * br.dirS
+        return u >= LEV_HALF_L + 2 && u <= br.length && Math.abs(v) < br.halfWidth - LANE_HALF
+      })
+      // Back out: from the pocket's centre, heading back up the gallery, until heading for the mouth.
+      const ex = br.startS + br.dirS * br.length, et = br.startT + br.dirT * br.length
+      toWorld(c, ex, et, a); toWorld(c, ex - br.dirS, et - br.dirT, b)
+      const outOf = forkDrive(a.x, a.z, Math.atan2(b.x - a.x, b.z - a.z), yawOf(-1, 0), blockedAt, (x, z) => {
+        toLocal(c, x, z, local)
+        return local.s < br.startS - LEV_HALF_L && Math.abs(local.t - centreline(c, local.s)) < c.tunnelHalf - LANE_HALF
+      })
+      if (!inTo) faults.push(`${label}: no full-lock turn into branch ${bi + 1} from the bore`)
+      if (!outOf) faults.push(`${label}: no full-lock turn out of branch ${bi + 1} toward the mouth`)
     }
   } finally {
     physics.free()
   }
 
-  // 2. Placed objects: none reaches into the lane's plan footprint between its floor and top.
+  // 4. Placed objects: none reaches into a lane's plan footprint between its floor and top.
   const local = { s: 0, t: 0 }
   const reach = c.clearRadius + 30
-  for (const o of [...placed, ...caveObstacles(data, c, volume)]) {
+  for (const o of obstacles) {
     const dx = o.x - c.centreX, dz = o.z - c.centreZ
     if (dx * dx + dz * dz > reach * reach) continue
     toLocal(c, o.x, o.z, local)
-    const d = laneDistance(c, local.s, local.t)
-    if (d >= LANE_HALF + o.radius) continue
-    const [s0, s1] = laneSpan(c)
-    const floor = floorAt(c, Math.max(s0, Math.min(s1, local.s)))
-    const laneFloor = Math.min(floor, ground.heightAt(o.x, o.z))
-    if (o.top < laneFloor + UNDER_GAP || o.y >= Math.max(floor, ground.heightAt(o.x, o.z)) + LANE_TOP) continue
+    if (laneDistance(c, lanes, local.s, local.t) >= LANE_HALF + o.radius) continue
+    const g = ground.heightAt(o.x, o.z)
+    if (o.top < g + UNDER_GAP || o.y >= g + LANE_TOP) continue
     if (faults.some(f => f.startsWith(`${label}: ${o.what} in`))) continue
-    faults.push(`${label}: ${o.what} in the lane at s=${local.s.toFixed(1)} t=${(local.t - centreline(c, local.s)).toFixed(1)} r=${o.radius.toFixed(1)}`)
+    faults.push(`${label}: ${o.what} in a lane at s=${local.s.toFixed(1)} t=${local.t.toFixed(1)} r=${o.radius.toFixed(1)}`)
   }
   return faults
 }
 
-/** Worlds that between them hold every cave kind phases 1 to 3 place, Mars and Badlands included. */
+/**
+ * Drive forward: straight for some distance, then at full lock (either way) until heading `target`,
+ * then straight until `arrived` says the body is where it should be. Tries every turning point a
+ * half metre apart along the first straight; true if any path never touches rock.
+ */
+function forkDrive(
+  x: number, z: number, yaw: number, target: number,
+  blockedAt: (x: number, z: number, yaw: number) => boolean,
+  arrived: (x: number, z: number) => boolean,
+): boolean {
+  const STEP = 0.25
+  // How far the first straight run gets before rock stops it: no turn can start beyond that.
+  let reach = 0
+  while (reach < 40 && !blockedAt(x + Math.sin(yaw) * reach, z + Math.cos(yaw) * reach, yaw)) reach += STEP
+  if (reach === 0) return false
+  for (let first = 0; first < reach; first += 0.5) {
+    for (const side of [1, -1]) {
+      let bx = x + Math.sin(yaw) * first, bz = z + Math.cos(yaw) * first, h = yaw
+      let ok = true
+      // The turn, about the pivot, until the heading reaches the target.
+      let px = bx - Math.sin(h) * BODY_AHEAD, pz = bz - Math.cos(h) * BODY_AHEAD
+      let turned = 0
+      const diff = () => Math.atan2(Math.sin(target - h), Math.cos(target - h))
+      while (ok && Math.abs(diff()) > STEP / TURN_RADIUS && turned < Math.PI * 1.1) {
+        if (Math.sign(diff()) !== side) { ok = false; break }
+        const cx = px + Math.cos(h) * TURN_RADIUS * side, cz = pz - Math.sin(h) * TURN_RADIUS * side
+        const nh = h + (STEP / TURN_RADIUS) * side
+        px = cx - Math.cos(nh) * TURN_RADIUS * side; pz = cz + Math.sin(nh) * TURN_RADIUS * side; h = nh
+        turned += STEP / TURN_RADIUS
+        bx = px + Math.sin(h) * BODY_AHEAD; bz = pz + Math.cos(h) * BODY_AHEAD
+        if (blockedAt(bx, bz, h)) ok = false
+      }
+      if (!ok) continue
+      // The straight run out of the turn, until the body is home.
+      for (let d = 0; d <= 30; d += STEP) {
+        const qx = bx + Math.sin(h) * d, qz = bz + Math.cos(h) * d
+        if (blockedAt(qx, qz, h)) break
+        if (arrived(qx, qz)) return true
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * A three-point turn, and as many more moves as it takes up to eight, inside the turnaround room
+ * (TURN_ROOM_RADIUS round the start): full lock forward one way, then back the other, each move
+ * until the room's edge, rock or a placed object stops it. True once the heading has come round
+ * by 170 degrees or more.
+ */
+/** What stopped the last move of the last turn tried, for the failure message. */
+const turnBlocker = { what: '' }
+
+function turnsRound(
+  x: number, z: number, yaw: number,
+  blockedAt: (x: number, z: number, yaw: number) => boolean,
+  obstacles: readonly Obstacle[], ground: HeightSampler,
+): boolean {
+  const near = obstacles.filter(o => Math.hypot(o.x - x, o.z - z) < 30)
+  const hits = (bx: number, bz: number, h: number): boolean => {
+    const fx = Math.sin(h), fz = Math.cos(h)
+    // The whole body stays inside the room the chamber reserves for turning.
+    for (const a of [-LEV_HALF_L, LEV_HALF_L]) {
+      for (const b of [-LANE_HALF, LANE_HALF]) {
+        if (Math.hypot(bx + fx * a + fz * b - x, bz + fz * a - fx * b - z) > TURN_ROOM_RADIUS) { turnBlocker.what = 'the room\'s edge'; return true }
+      }
+    }
+    if (blockedAt(bx, bz, h)) { turnBlocker.what = 'rock'; return true }
+    for (const o of near) {
+      const dx = o.x - bx, dz = o.z - bz
+      const along = dx * fx + dz * fz, across = dx * fz - dz * fx
+      if (Math.abs(along) > LEV_HALF_L + o.radius || Math.abs(across) > LANE_HALF + o.radius) continue
+      const g = ground.heightAt(o.x, o.z)
+      if (o.top >= g + UNDER_GAP && o.y < g + LANE_TOP) { turnBlocker.what = o.what; return true }
+    }
+    return false
+  }
+  // Pivot position from the body centre: the pivot sits BODY_AHEAD behind it along the heading.
+  let px = x - Math.sin(yaw) * BODY_AHEAD, pz = z - Math.cos(yaw) * BODY_AHEAD, h = yaw
+  if (hits(x, z, h)) return false
+  const start = yaw
+  const STEP = 0.25
+  for (let move = 0; move < 8; move++) {
+    const dir = move % 2 === 0 ? 1 : -1 // forward on even moves, back on odd
+    const side = dir // forward turning left, backing turning right: both turn the heading the same way
+    let moved = 0
+    for (let k = 0; k < 400; k++) {
+      const dh = (STEP / TURN_RADIUS) * side
+      // The pivot runs on a circle of TURN_RADIUS about the turn centre beside it.
+      const cx = px + Math.cos(h) * TURN_RADIUS * side, cz = pz - Math.sin(h) * TURN_RADIUS * side
+      const nh = h + dh * dir
+      const npx = cx - Math.cos(nh) * TURN_RADIUS * side, npz = cz + Math.sin(nh) * TURN_RADIUS * side
+      const bx = npx + Math.sin(nh) * BODY_AHEAD, bz = npz + Math.cos(nh) * BODY_AHEAD
+      if (hits(bx, bz, nh)) break
+      px = npx; pz = npz; h = nh; moved++
+      const turnedBy = Math.abs(Math.atan2(Math.sin(h - start), Math.cos(h - start)))
+      if (turnedBy >= (170 * Math.PI) / 180) return true
+    }
+    if (moved === 0 && move > 0) return false
+  }
+  return false
+}
+
+/** Worlds that between them hold every cave kind phases 1 to 4 place, the Moon's lava tubes included. */
 const WORLDS: readonly [string, number][] = [
   ['archipelago', 7], ['archipelago', 8526], ['alpine', 7], ['alpine', 373048],
   ['volcanic', 1], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
-  ['ice', 7], ['desert', 7], ['swamp', 7], ['ares', 1], ['badlands', 3],
+  ['ice', 7], ['desert', 7], ['swamp', 7], ['moon', 1], ['ares', 1], ['badlands', 3],
 ]
 
 describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
@@ -255,16 +456,18 @@ describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
       sealSeam(data)
       const ground = new HeightSampler(data)
       const placed = placedObstacles(data, ground, seaLevel())
-      const faults: string[] = []
+      const faults: string[] = [], turnRooms: string[] = []
       for (const c of data.caverns ?? []) {
         kinds.add(kindOf(c))
-        faults.push(...laneFaults(data, ground, c, placed))
+        if (c.branches?.length) kinds.add('branch')
+        faults.push(...laneFaults(data, ground, c, placed, turnRooms))
       }
+      console.log(`${planet} ${seed} turning:\n  ${turnRooms.join('\n  ')}`)
       expect(faults, faults.join('\n')).toEqual([])
     }, 120_000)
   }
   it('the worlds above hold every cave kind', () => {
-    for (const k of ['cavern', 'through-tunnel', 'spring-outlet', 'submarine cave', 'coastal grotto', 'volcano-chamber']) {
+    for (const k of ['cavern', 'through-tunnel', 'spring-outlet', 'submarine cave', 'coastal grotto', 'volcano-chamber', 'burrow', 'branch']) {
       expect([...kinds], k).toContain(k)
     }
   })

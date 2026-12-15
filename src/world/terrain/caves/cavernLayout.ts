@@ -27,6 +27,7 @@ import {
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
+import { attachCavernBranches, findHillsideBurrows } from './hillsideBurrows'
 
 /**
  * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
@@ -35,6 +36,8 @@ import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApp
  * via `groundColourPair` while keeping dry-portal and water-clearance invariants on ocean/river worlds.
  */
 export const CAVERN_LOOKS: readonly number[] = [0, 1, 2, 3, 4, 5, 6, 8, 9]
+/** All 10 biome looks (including airless Moon = 7 regolith lava-tubes) eligible for hillside burrows (#705 Phase 4). */
+export const BURROW_LOOKS: readonly number[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 /** Sizes of the prototype, in metres. */
 const SHAPE = {
@@ -660,26 +663,38 @@ export const cavernPass: TerrainPass = {
   name: 'caverns',
   run(data: TerrainData): void {
     // Preserve any cliff-carved spring outlets placed upstream by springCavesPass (#572, #705)
-    // and still place mountain caverns and valley-to-valley through-tunnels cleanly clear of them.
+    // and still place mountain caverns, volcano chambers, branches, and hillside burrows cleanly clear of them.
     const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
-    if (!data.settings.caves || !CAVERN_LOOKS.includes(data.settings.look)) {
+    if (!data.settings.caves) {
       data.caverns = placed
       return
     }
-    const site = findCavernSite(data, placed)
-    if (site) {
-      carveCavern(data, site)
-      placed.push(site)
+    const sampler = new HeightSampler(data)
+    if (CAVERN_LOOKS.includes(data.settings.look)) {
+      const site = findCavernSite(data, placed)
+      if (site) {
+        attachCavernBranches(data, sampler, site, placed)
+        carveCavern(data, site)
+        placed.push(site)
+      }
+      const tunnels = findMountainTunnels(data, placed)
+      for (const t of tunnels) {
+        carveCavern(data, t)
+        placed.push(t)
+      }
+      const volcanoChambers = findVolcanoChambers(data, placed)
+      for (const vc of volcanoChambers) {
+        attachCavernBranches(data, sampler, vc, placed)
+        carveCavern(data, vc)
+        placed.push(vc)
+      }
     }
-    const tunnels = findMountainTunnels(data, placed)
-    for (const t of tunnels) {
-      carveCavern(data, t)
-      placed.push(t)
-    }
-    const volcanoChambers = findVolcanoChambers(data, placed)
-    for (const vc of volcanoChambers) {
-      carveCavern(data, vc)
-      placed.push(vc)
+    if (BURROW_LOOKS.includes(data.settings.look)) {
+      const burrows = findHillsideBurrows(data, placed)
+      for (const b of burrows) {
+        carveCavern(data, b)
+        placed.push(b)
+      }
     }
     data.caverns = placed
   },

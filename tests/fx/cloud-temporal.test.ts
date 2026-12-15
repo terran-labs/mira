@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { float } from 'three/tsl'
-import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudReprojectDistanceCpu, compatibleCloudDepth } from '../../src/fx/post/cloudTemporal'
+import { CLOUD_INSIDE_REACH, CLOUD_NEAR_FROM, CLOUD_NEAR_KEEP, CLOUD_NEAR_TO, CLOUD_NO_HIT, clipCloudHistory, cloudReprojectDistanceCpu, compatibleCloudDepth, sameSkyHistory } from '../../src/fx/post/cloudTemporal'
 import { visitHighLayers } from '../../src/fx/post/cloudHighLayers'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from '../../src/fx/post/cloudOrbit'
 
@@ -36,6 +36,19 @@ it('rejects history when a ridge uncovers the sky or a vehicle enters the view',
   expect(accepts(180, 6000)).toBe(0)
   expect(accepts(6000, 12)).toBe(0)
   expect(accepts(180, 181)).toBe(1)
+})
+
+it('keeps open-sky cloud history through a fast turn, and still drops sky that was just uncovered', () => {
+  // Issue 709: the far plane at 20 km, a pixel 40 degrees off axis, the camera turned 2 degrees in a frame.
+  // The planar test sees the same far point 3 % nearer along last frame's axis and throws the history
+  // away: that frame showed the raw march, a flash on every thin cloud while the camera swung round.
+  const far = 20000, off = 40 * Math.PI / 180, turn = 2 * Math.PI / 180
+  const expected = far * (Math.cos(turn) - Math.tan(off) * Math.sin(turn))
+  expect(scalar(compatibleCloudDepth(float(far), float(expected)))).toBe(0)
+  // Sky now and sky then keeps it; terrain or a vehicle there last frame does not.
+  expect(scalar(sameSkyHistory(float(far), float(far)))).toBe(1)
+  expect(scalar(sameSkyHistory(float(180), float(far)))).toBe(0)
+  expect(scalar(sameSkyHistory(float(6000), float(far)))).toBe(0)
 })
 
 it('cannot leave a bright trail in clear sky or a dark hole in a uniform cloud', () => {
