@@ -432,8 +432,17 @@ export const camRockNearMin = number('rockNearMin', 'Closest near plane by rock 
  * before rock reaches the lens and never has to jump. 0 makes every pull-in immediate.
  */
 export const camRockLookahead = number('rockLookahead', 'Early pull-in margin (m)', 0.6, 0, 2, 0.05)
-/** Issue 713. Rate at which the arm draws in toward rock seen by the early probe. */
-export const camRockPullIn = number('rockPullIn', 'Pull-in rate near rock', 9, 1, 30, 0.5)
+/**
+ * Issue 713. Seconds ahead the arm looks along the orbit's own turn and the vehicle's travel for
+ * rock, so a fast orbit past a wall draws the arm in before the wall arrives. 0 turns it off.
+ */
+export const camRockAnticipation = number('rockAnticipation', 'Look ahead for rock (s)', 0.45, 0, 1, 0.05)
+/**
+ * Issue 713. Smoothing time (s) of the arm drawing in toward rock: a critically damped spring,
+ * so the lens speeds up and settles with no jolt. Shorter than camRockAnticipation, so the arm
+ * is in before the rock it saw arrives.
+ */
+export const camRockPullTime = number('rockPullTime', 'Pull-in smoothing near rock (s)', 0.18, 0.02, 0.5, 0.01)
 
 /**
  * The distance from the eye to each corner of the near plane, per metre of near distance. The
@@ -446,6 +455,8 @@ export function nearCornerFactor(fovDeg: number, aspect: number): number {
   return Math.sqrt(1 + t * t * (1 + a * a))
 }
 
+/** How many points along the coming orbit and travel the arm probes for rock each frame (#713). */
+const ROCK_AHEAD_SAMPLES = 5
 const lensBalls = new Map<number, RAPIER.Ball>()
 function lensBall(radius: number): RAPIER.Ball {
   const key = Math.max(1, Math.round(radius * 100))
@@ -1005,6 +1016,55 @@ export class ChaseCamera implements System {
   }
 
   private readonly lensAnchor = new THREE.Vector3()
+  private readonly aheadRotation = new THREE.Quaternion()
+  private readonly aheadEuler = new THREE.Euler(0, 0, 0, 'YXZ')
+  private readonly rockPivot = new THREE.Vector3()
+  private readonly rockLens = new THREE.Vector3()
+  private readonly rockOut = new THREE.Vector3()
+  /** Last frame's look-ahead share, swept share and whether the sweep hit, then whether the hold moved the lens: for traces. */
+  readonly rockTrace = [1, 1, 0, 0]
+  /** Rate of the arm's rock pull-in spring, share of the arm per second. */
+  private readonly armRate = [0]
+  private lastAheadYaw = NaN
+  private lastAheadPitch = NaN
+  private yawRate = 0
+  private pitchRate = 0
+  /**
+   * Issue 713. The shortest share of the arm that stays clear of rock over the next
+   * `camRockAnticipation` seconds, from the orbit's yaw and pitch rates and the vehicle's travel,
+   * sampled at ROCK_AHEAD_SAMPLES even steps over that time. 1 when nothing is in the way.
+   */
+  private rockAhead(dt: number, distance: number, vehicle: CameraVehicle | null): number {
+    const world = this.game.world
+    const look = Math.max(0, camRockAnticipation.value)
+    if (Number.isFinite(this.lastAheadYaw) && dt > 1e-4) {
+      let dy = this.shownYaw - this.lastAheadYaw
+      dy -= Math.round(dy / (Math.PI * 2)) * Math.PI * 2
+      const k = ease(dt, 12)
+      this.yawRate += (dy / dt - this.yawRate) * k
+      this.pitchRate += ((this.shownPitch - this.lastAheadPitch) / dt - this.pitchRate) * k
+    }
+    this.lastAheadYaw = this.shownYaw; this.lastAheadPitch = this.shownPitch
+    if (!world || !(look > 0)) return 1
+    const turning = Math.abs(this.yawRate) + Math.abs(this.pitchRate) > 0.05
+    const moving = this.steady.lengthSq() > 0.25
+    if (!turning && !moving) return 1
+    const radius = Math.min(0.35, Math.max(0.18, camClearance.value * 0.35)) + Math.max(0, camRockLookahead.value)
+    let least = 1
+    for (let i = 1; i <= ROCK_AHEAD_SAMPLES; i++) {
+      const t = look * i / ROCK_AHEAD_SAMPLES
+      const pitch = clamp(this.shownPitch + this.pitchRate * t, -Math.PI * 0.49, Math.PI * 0.49)
+      this.aheadRotation.setFromEuler(this.aheadEuler.set(pitch, this.shownYaw + this.yawRate * t, this.shownRoll))
+      this.rockPivot.copy(this.pivot).addScaledVector(this.steady, t)
+      this.rockLens.set(0, 0, distance).applyQuaternion(this.aheadRotation).add(this.rockPivot)
+      this.rockLens.y += this.lift
+      const full = this.rockPivot.distanceTo(this.rockLens)
+      if (full > 1e-3 && clipCameraAgainstWorld(world, this.rockPivot, this.rockLens, radius, this.rockOut, vehicle?.body)) {
+        least = Math.min(least, this.rockOut.distanceTo(this.rockPivot) / full)
+      }
+    }
+    return least
+  }
   private readonly lensPivot = new THREE.Vector3()
   private readonly lensHold: LensHold = { moved: false, near: 0.5 }
   /**
@@ -1020,6 +1080,7 @@ export class ChaseCamera implements System {
     this.lensAnchor.y += 0.3
     const hold = holdLensInOpen(world, this.lensAnchor, this.pivot, camera.position, camera.near, camera.fov, camera.aspect, vehicle?.body, this.lensHold, this.lensPivot)
     camera.near = hold.near
+    this.rockTrace[3] = hold.moved ? 1 : 0
     if (hold.moved) {
       const full = this.pivot.distanceTo(this.desired)
       if (full > 1e-3) this.arm = Math.min(this.arm, camera.position.distanceTo(this.pivot) / full)
@@ -1687,7 +1748,12 @@ export class ChaseCamera implements System {
       // cavern ceiling hit, clamp inward immediately so the lens never clips outside the rock;
       // thin columns/railings ease smoothly while passing (#554).
       const full = this.pivot.distanceTo(this.desired), ratio = full > 1e-3 ? camera.position.distanceTo(this.pivot) / full : 1
-      const targetArm = Math.min(1, ratio)
+      // Where the orbit and the vehicle are taking the arm (#713): a wall that the arm is about to
+      // swing into starts drawing it in now, so it is in by the time the wall arrives.
+      const ahead = reset ? 1 : this.rockAhead(dt, distance, vehicle)
+      const targetArm = Math.min(1, ratio, ahead)
+      const rockNear = worldClipped || ahead < 1
+      this.rockTrace[0] = ahead; this.rockTrace[1] = ratio; this.rockTrace[2] = worldClipped ? 1 : 0
       if (reset) {
         this.arm = targetArm
         this.narrowHoldTime = 0
@@ -1701,8 +1767,12 @@ export class ChaseCamera implements System {
         this.narrowHoldTime = 0
         // Rock ahead of the lens draws the arm in quickly but smoothly; holdLensInOpen, below, is
         // the hard limit for whatever the easing has not yet reached (#713).
-        if (worldClipped && targetArm < this.arm) this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, camRockPullIn.value))
-        else if (this.arm !== targetArm) this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, ratio < this.arm ? 10 : (unified ? 2.8 : 2)))
+        if (rockNear && targetArm < this.arm) {
+          this.arm = Math.max(targetArm, Math.min(1, this.damp(this.arm, targetArm, this.armRate, 0, camRockPullTime.value, dt, false)))
+        } else {
+          this.armRate[0] = 0
+          if (this.arm !== targetArm) this.arm = THREE.MathUtils.lerp(this.arm, targetArm, ease(dt, targetArm < this.arm ? 10 : (unified ? 2.8 : 2)))
+        }
       }
       camera.position.lerpVectors(this.pivot, this.desired, this.arm)
     }
