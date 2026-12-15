@@ -37,6 +37,8 @@ interface Active {
   chain?: PlantChain
   /** Seconds a solid chain has been held at its bend limit by a body still touching it. */
   pressed: number
+  /** Its bend at the last press, radians, to see whether it is still going over. */
+  lastBend: number
   /** A solid chain gone soft under a vehicle that pushed it as far as it bends (issue 710). */
   yielding: boolean
   /** The curve its bent points follow: the mushroom's, or a chain's over its whole height. */
@@ -457,7 +459,7 @@ export class SpringFlora {
       }
       const entry: Active = {
         plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(),
-        touchingBodies: new Set(), mushroom, popArmed: true, chain, pressed: 0, yielding: false,
+        touchingBodies: new Set(), mushroom, popArmed: true, chain, pressed: 0, lastBend: 0, yielding: false,
         curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.height } : undefined),
         cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
       }
@@ -684,21 +686,43 @@ export class SpringFlora {
               if (soft) { entry.popArmed = false; smallPopUsed = true }
             }
           }
-          // A solid chain pressed as far as it bends, or with a body stalled against it, for a
-          // quarter of a second while the body is still in it: it yields (issue 710). Its pieces go soft while the body passes, and the body
-          // takes a drag by the plant's size instead, so no plant is a wall and none goes flat:
-          // it stays bent at its full volume and stands back up once the body has gone.
+          // A solid chain a body is in (issue 710). Contact itself presses it over, away from the
+          // body, by the body's mass against the plant's resistance: a vehicle stopped dead by a
+          // kinematic plant still bends it, as a truck leaning on a coral would. Held at its bend
+          // limit for a quarter second, or as far as a light body can bend it for 0.4 s, with the
+          // body still in it, it yields: its pieces go soft
+          // while the body passes and the body takes a drag by the plant's size instead. No plant
+          // is a wall and none goes flat: it stays bent at its full volume and stands back up.
           if (chain && !chain.soft) {
             const yieldStrength = plantChainYield.value
             const limit = plantChainBend.value * 0.95
-            // Pressed: bent as far as it goes, or a body stalled against it (a kinematic plant
-            // stops a vehicle dead, and a stopped vehicle no longer bends it).
-            const stalled = Math.hypot(v.x, v.z) < 1
-            if (!entry.yielding && yieldStrength > 0 && (stalled || lean.x * lean.x + lean.z * lean.z >= limit * limit)) {
-              entry.pressed += dt
-              if (entry.pressed >= 0.25) {
-                entry.yielding = true
-                for (const col of entry.colliders) if (col.isValid()) col.setSensor(true)
+            if (!entry.yielding && yieldStrength > 0) {
+              let ox = entry.x - bpx, oz = entry.z - bpz
+              if (size > 0 && (ox > half || ox < -half)) ox = wrapDelta(bpx, entry.x, size)
+              if (size > 0 && (oz > half || oz < -half)) oz = wrapDelta(bpz, entry.z, size)
+              const od = Math.hypot(ox, oz)
+              if (od > 1e-3 && lean.x * ox + lean.z * oz < limit * od) {
+                if (bodyMass < 0) bodyMass = b.mass()
+                // Against the plant's own spring (as the recovery below): at 1, a body of the weight
+                // scale's unit holds a plant of unit resistance just past its limit.
+                const stiffness = (17 * sceneryStemStrength.value + 1) / Math.pow(Math.max(1, chain.height / 4), 0.75)
+                const press = 1.4 * yieldStrength * stiffness * plantChainBend.value
+                  * Math.pow(Math.max(10, bodyMass) / 30, 0.3) / Math.sqrt(this.inertiaOf(entry)) * dt
+                this.addLeanVel(lean, ox / od * press, oz / od * press)
+              }
+              // Held: at its limit, or bent as far as this body can bend it (it has stopped moving
+              // and so has the body). Either way the body is still in it, pressing.
+              const atLimit = lean.x * lean.x + lean.z * lean.z >= limit * limit
+              // (The spring and the press trade velocity every step, so it is the bend itself that is watched.)
+              const bend = Math.hypot(lean.x, lean.z)
+              const held = Math.abs(bend - entry.lastBend) < 0.2 * dt && Math.hypot(v.x, v.z) < 1 && bend > 0.3
+              entry.lastBend = bend
+              if (atLimit || held) {
+                entry.pressed += dt
+                if (entry.pressed >= (atLimit ? 0.25 : 0.4)) {
+                  entry.yielding = true
+                  for (const col of entry.colliders) if (col.isValid()) col.setSensor(true)
+                }
               }
             }
             if (entry.yielding && yieldStrength > 0) {

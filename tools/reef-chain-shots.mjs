@@ -25,7 +25,7 @@ setTimeout(() => { console.log('reef-chain-shots: deadline reached, giving up');
 
 const ROOT = { x: 208.0, y: -60.0, z: 651.7 }
 const chain = mode === 'before' ? '~world.plantChain=0' : ''
-const url = `${base}?autoplay=1&vehicle=omega&world=archipelago.8526${chain}&gfx=4${webgl ? '&webgl=1' : ''}`
+const url = `${base}?autoplay=1&vehicle=omega&world=archipelago.8526${chain}&gfx=4&daydream=0${webgl ? '&webgl=1' : ''}`
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
@@ -34,12 +34,15 @@ try {
     const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
     const errors = []
     page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
-    page.on('console', m => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
+    // The static server answers no POST (the game's own reports home): not the page's fault.
+    page.on('console', m => { if (m.type() === 'error' && !/status of 405/.test(m.text())) errors.push(`console: ${m.text()}`) })
     await page.routeWebSocket(/\/ws/, socket => socket.close())
     await page.goto(url)
-    await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 240000 })
+    // Entry done (the veil lifted and the arrival over): a pose set before it is put back at the pad.
+    await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
     await page.evaluate(() => {
       const s = window.mira
+      s.game.quality.setAuto(false)
       s.params.set('bots.count', 0); s.params.set('daydream.seconds', 0)
       s.params.set('sun.dayLength', 0); s.params.set('sun.spatialScale', 0); s.params.set('sun.timeOfDay', 13.9)
       s.params.set('weather.storminess', 0)
@@ -88,6 +91,8 @@ try {
       }
     }, ROOT)
     await ticks(120)
+    const at = await page.evaluate(() => { const p = window.mira.player.body.translation(); return [p.x, p.y, p.z] })
+    if (Math.hypot(at[0] - (ROOT.x + 16), at[2] - (ROOT.z - 0.6)) > 3) throw new Error(`not at the start: ${at}`)
     // Rolling before anything is recorded.
     await page.evaluate(() => window.drive(2))
     await ticks(150)
