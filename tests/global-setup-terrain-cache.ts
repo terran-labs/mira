@@ -1,6 +1,6 @@
 /**
  * Vitest globalSetup: compute a single content hash over every source root that can shape
- * generated terrain (all of `src/world`, all of `shared`, and `tests/world/sharedTerrain.ts`)
+ * generated terrain (all of `src/world`, all of `shared`, `tests/world/sharedTerrain.ts` and `package-lock.json`)
  * once per `vitest run` so `tests/world/sharedTerrain.ts` can safely reuse generated `TerrainData`
  * across isolated per-file workers via `v8.serialize` / `v8.deserialize` (#706).
  *

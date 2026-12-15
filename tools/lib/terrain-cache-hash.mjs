@@ -1,6 +1,7 @@
 /**
  * Deterministic content hash over every source directory that can shape generated terrain
- * (all of `src/world`, all of `shared`, and `tests/world/sharedTerrain.ts`, #706).
+ * (all of `src/world`, all of `shared`, `tests/world/sharedTerrain.ts`, and `package-lock.json`
+ * so a dependency upgrade invalidates it too, #706).
  *
  * Hashing whole roots rather than a hand-maintained allow-list guarantees that editing
  * `src/world/planetRecipes.ts` or adding a new world/shared module automatically invalidates
@@ -15,6 +16,7 @@ export const TERRAIN_CACHE_ROOTS = Object.freeze([
   'src/world',
   'shared',
   'tests/world/sharedTerrain.ts',
+  'package-lock.json',
 ])
 
 const SOURCE_FILE = /\.(?:ts|tsx|js|mjs|mts|cjs|json)$/

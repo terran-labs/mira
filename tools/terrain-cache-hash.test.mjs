@@ -11,6 +11,7 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 test('terrain cache hash covers all of src/world and shared and invalidates on planetRecipes or new file edits (#706)', () => {
   assert.ok(TERRAIN_CACHE_ROOTS.includes('src/world'))
   assert.ok(TERRAIN_CACHE_ROOTS.includes('shared'))
+  assert.ok(TERRAIN_CACHE_ROOTS.includes('package-lock.json'))
 
   const repoHashA = computeTerrainCacheHash(REPO)
   const repoHashB = computeTerrainCacheHash(REPO)
@@ -22,6 +23,7 @@ test('terrain cache hash covers all of src/world and shared and invalidates on p
     cpSync(join(REPO, 'src/world'), join(fixture, 'src/world'), { recursive: true })
     cpSync(join(REPO, 'shared'), join(fixture, 'shared'), { recursive: true })
     cpSync(join(REPO, 'tests/world/sharedTerrain.ts'), join(fixture, 'tests/world/sharedTerrain.ts'))
+    cpSync(join(REPO, 'package-lock.json'), join(fixture, 'package-lock.json'))
 
     const baseline = computeTerrainCacheHash(fixture)
     assert.equal(baseline, repoHashA)
@@ -48,6 +50,16 @@ test('terrain cache hash covers all of src/world and shared and invalidates on p
     const origParams = readFileSync(paramsPath, 'utf8')
     writeFileSync(paramsPath, origParams + '\n// shared param tweak\n')
     assert.notEqual(computeTerrainCacheHash(fixture), baseline, 'editing shared/params.ts must invalidate the cache key')
+    writeFileSync(paramsPath, origParams)
+    assert.equal(computeTerrainCacheHash(fixture), baseline)
+
+    // A dependency upgrade (package-lock.json changes) MUST change the key: terrain generation
+    // runs on installed packages the source roots do not show.
+    const lockPath = join(fixture, 'package-lock.json')
+    const lock = JSON.parse(readFileSync(lockPath, 'utf8'))
+    lock.packages[''].version = `${lock.packages[''].version ?? '0.0.0'}-upgrade`
+    writeFileSync(lockPath, JSON.stringify(lock, null, 2) + '\n')
+    assert.notEqual(computeTerrainCacheHash(fixture), baseline, 'a dependency upgrade must invalidate the cache key')
   } finally {
     rmSync(fixture, { recursive: true, force: true })
   }
