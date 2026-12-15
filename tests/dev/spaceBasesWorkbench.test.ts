@@ -99,6 +99,7 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
       biome: 'alpine',
       seed: 42,
       vehicle: 'buggy',
+      config: 0,
       mode: 'preview',
       lod: 0,
       lighting: 'day',
@@ -112,10 +113,16 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
       biome: 'swamp',
       seed: 123,
       vehicle: 'rey',
+      config: 0,
       mode: 'drive',
       lod: 2,
       lighting: 'night',
     })
+
+    // The Leviathan is kept for the vehicles that offer it, and dropped for one that does not.
+    expect(parseSpaceBasesState(new URLSearchParams('vehicle=omega&config=3')).config).toBe(3)
+    expect(parseSpaceBasesState(new URLSearchParams('vehicle=cyber&config=3')).config).toBe(3)
+    expect(parseSpaceBasesState(new URLSearchParams('vehicle=buggy&config=3')).config).toBe(0)
 
     const entry = new URL('https://beta.mira.cc/v/26.12.1307/assets/creation-build/lab.html?room=secret&webgl=1&gfx=3')
     const url = spaceBaseWorldPlaytestURL(parsed, entry)

@@ -167,6 +167,8 @@ export interface SpaceBaseWorkbenchState {
   biome: RecipeId
   seed: number
   vehicle: SpaceBaseVehicleId
+  /** Vehicle configuration: 3 is the six-wheel Leviathan, offered by Omega and Cyber; else 0. */
+  config: number
   mode: SpaceBaseMode
   lod: SpaceBaseLod
   lighting: SpaceBaseLightingId
@@ -174,6 +176,11 @@ export interface SpaceBaseWorkbenchState {
 
 export function designById(id: SpaceBaseDesignId): SpaceBaseDesignOption {
   return SPACE_BASE_DESIGNS.find(d => d.id === id) ?? SPACE_BASE_DESIGNS[0]
+}
+
+/** Vehicles the lab offers in their Leviathan configuration (config 3), which every base must carry. */
+export function hasLeviathan(id: SpaceBaseVehicleId): boolean {
+  return id === 'omega' || id === 'cyber'
 }
 
 export function vehicleOptionById(id: SpaceBaseVehicleId): SpaceBaseVehicleOption {
@@ -203,6 +210,8 @@ export function parseSpaceBasesState(query: URLSearchParams): SpaceBaseWorkbench
       ? (rawVehicle as SpaceBaseVehicleId)
       : 'buggy'
 
+  const config = query.get('config') === '3' && hasLeviathan(vehicle) ? 3 : 0
+
   const mode: SpaceBaseMode = query.get('mode') === 'drive' ? 'drive' : 'preview'
 
   const rawLod = Number(query.get('lod'))
@@ -214,7 +223,7 @@ export function parseSpaceBasesState(query: URLSearchParams): SpaceBaseWorkbench
       ? (rawLighting as SpaceBaseLightingId)
       : 'day'
 
-  return { archetype, biome, seed, vehicle, mode, lod, lighting }
+  return { archetype, biome, seed, vehicle, config, mode, lod, lighting }
 }
 
 export interface SpaceBaseSpawnPose {

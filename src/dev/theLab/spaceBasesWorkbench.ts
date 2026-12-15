@@ -53,6 +53,7 @@ import {
   spaceBaseSpawnPose,
   spaceBaseWorldPlaytestURL,
   vehicleOptionById,
+  hasLeviathan,
   type SpaceBaseDesignId,
   type SpaceBaseLightingId,
   type SpaceBaseMode,
@@ -200,7 +201,6 @@ export async function mountSpaceBases(
   const configRow = find<HTMLElement>('sb-config-row')
   const configStandardBtn = find<HTMLButtonElement>('sb-config-standard')
   const configLeviathanBtn = find<HTMLButtonElement>('sb-config-leviathan')
-  let vehicleConfig = 0
   const biomeSelect = find<HTMLSelectElement>('sb-biome')
   const seedInput = find<HTMLInputElement>('sb-seed')
   const randSeedBtn = find<HTMLButtonElement>('sb-rand-seed')
@@ -263,6 +263,8 @@ export async function mountSpaceBases(
     q.set('biome', state.biome)
     q.set('seed', String(state.seed))
     q.set('vehicle', state.vehicle)
+    if (state.config) q.set('config', String(state.config))
+    else q.delete('config')
     q.set('mode', state.mode)
     q.set('lod', String(state.lod))
     q.set('lighting', state.lighting)
@@ -486,7 +488,7 @@ export async function mountSpaceBases(
     vehFwd.y = 0
     if (vehFwd.lengthSq() < 1e-4) vehFwd.set(0, 0, -1)
     else vehFwd.normalize()
-    const back = state.vehicle === 'omega' || state.vehicle === 'cyber' ? 13 : state.vehicle === 'rey' ? 6.8 : 10
+    const back = (state.vehicle === 'omega' || state.vehicle === 'cyber' ? 13 : state.vehicle === 'rey' ? 6.8 : 10) + (state.config === 3 ? 3 : 0)
     const up = state.vehicle === 'omega' || state.vehicle === 'cyber' ? 5.4 : state.vehicle === 'rey' ? 3.0 : 4.4
     chasePos.copy(vehPos).addScaledVector(vehFwd, -back).add(new T.Vector3(0, up, 0))
     chaseLook.copy(vehPos).addScaledVector(vehFwd, 6).add(new T.Vector3(0, 0.9, 0))
@@ -525,9 +527,10 @@ export async function mountSpaceBases(
     input.releaseAll()
     input.hoverStrafeEnabled = kind === 'hovercraft'
     syncTouchExternal()
-    const hasLeviathan = kind === 'omega' || kind === 'cyber'
-    configRow.hidden = !hasLeviathan
-    const effectiveConfig = hasLeviathan ? vehicleConfig : 0
+    const offersLeviathan = hasLeviathan(kind)
+    configRow.hidden = !offersLeviathan
+    if (!offersLeviathan) state.config = 0
+    const effectiveConfig = state.config
     configStandardBtn.setAttribute('aria-pressed', String(effectiveConfig === 0))
     configLeviathanBtn.setAttribute('aria-pressed', String(effectiveConfig !== 0))
     const pose = currentBase?.spawn ?? { x: 0, y: 0, z: 36, heading: 0 }
@@ -685,12 +688,14 @@ export async function mountSpaceBases(
     }, { signal })
   }
   configStandardBtn.addEventListener('click', () => {
-    vehicleConfig = 0
+    state.config = 0
     spawnVehicle(state.vehicle)
+    syncUrlAndWorldLink()
   }, { signal })
   configLeviathanBtn.addEventListener('click', () => {
-    vehicleConfig = 3
+    state.config = 3
     spawnVehicle(state.vehicle)
+    syncUrlAndWorldLink()
   }, { signal })
 
   biomeSelect.addEventListener('change', () => {
@@ -841,7 +846,7 @@ export async function mountSpaceBases(
       if (vehFwd.lengthSq() < 1e-4) vehFwd.set(0, 0, -1)
       else vehFwd.normalize()
 
-      const back = state.vehicle === 'omega' || state.vehicle === 'cyber' ? 13 : state.vehicle === 'rey' ? 6.8 : 10
+      const back = (state.vehicle === 'omega' || state.vehicle === 'cyber' ? 13 : state.vehicle === 'rey' ? 6.8 : 10) + (state.config === 3 ? 3 : 0)
       const up = state.vehicle === 'omega' || state.vehicle === 'cyber' ? 5.4 : state.vehicle === 'rey' ? 3.0 : 4.4
       chaseGoal.copy(vehPos).addScaledVector(vehFwd, -back)
       chaseGoal.y = Math.max(1.8, vehPos.y + up)
@@ -869,7 +874,43 @@ export async function mountSpaceBases(
   }
   raf = requestAnimationFrame(stepFrame)
 
+  // Scripted review hook, as `window.vehicleLab` is for the vehicle lab: fixed camera poses for
+  // matched frames, one placement of the vehicle at a route's start, and its pose for a drive's
+  // trace (#542). Driving itself stays on the keyboard. Inert until a script calls it.
+  const reviewHook = {
+    ready: true,
+    plan: () => currentBase?.plan ?? null,
+    look(p: readonly [number, number, number], t: readonly [number, number, number]): void {
+      camera.position.set(p[0], p[1], p[2])
+      orbit.target.set(t[0], t[1], t[2])
+      orbit.update()
+    },
+    place(x: number, y: number, z: number, yaw: number): void {
+      if (!activeVehicle) return
+      const at = new T.Vector3(x, y, z)
+      // Each vehicle has its own forward at heading 0; turn it so it faces along yaw (atan2(dx, dz)).
+      activeVehicle.teleport(at, 0)
+      const q = activeVehicle.body.rotation()
+      const f = new T.Vector3(0, 0, -1).applyQuaternion(new T.Quaternion(q.x, q.y, q.z, q.w))
+      activeVehicle.teleport(at, yaw - Math.atan2(f.x, f.z))
+      snapChaseCamera()
+    },
+    pose() {
+      if (!activeVehicle) return null
+      const tr = activeVehicle.body.translation(), lv = activeVehicle.body.linvel(), q = activeVehicle.body.rotation()
+      const f = new T.Vector3(0, 0, -1).applyQuaternion(new T.Quaternion(q.x, q.y, q.z, q.w))
+      return { x: tr.x, y: tr.y, z: tr.z, vx: lv.x, vy: lv.y, vz: lv.z, fx: f.x, fz: f.z, up: new T.Vector3(0, 1, 0).applyQuaternion(new T.Quaternion(q.x, q.y, q.z, q.w)).y }
+    },
+    frames: (n: number) => new Promise<void>(resolve => {
+      let left = n
+      const tick = () => { if (--left <= 0 || signal.aborted) resolve(); else requestAnimationFrame(tick) }
+      requestAnimationFrame(tick)
+    }),
+  }
+  ;(window as unknown as { spaceBasesLab?: typeof reviewHook }).spaceBasesLab = reviewHook
+
   signal.addEventListener('abort', () => {
+    delete (window as unknown as { spaceBasesLab?: typeof reviewHook }).spaceBasesLab
     cancelAnimationFrame(raf)
     ro.disconnect()
     input.releaseAll()
