@@ -131,7 +131,8 @@ export const forestPass: TerrainPass = {
     const rawSpaceBases = data.spaceBases ?? []
     for (let bi = 0; bi < rawSpaceBases.length; bi++) {
       const sb = rawSpaceBases[bi]
-      const sr = sb.footprintRadius + 6
+      // Clear of the base and its graded approach lanes (#542).
+      const sr = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 6
       caves.push({ x: sb.x, z: sb.z, r2: sr * sr })
     }
     const arches = data.arches ?? []

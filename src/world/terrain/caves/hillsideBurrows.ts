@@ -122,7 +122,7 @@ function clearOfWorldHazards(
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 54)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 54)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 54)) return false
-  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, sb.footprintRadius + 50)) return false
+  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 50)) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 30)) return false
   return true
 }

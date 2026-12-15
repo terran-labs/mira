@@ -1439,7 +1439,8 @@ class Layer {
     if (spaceBases && spaceBases.length) {
       for (let i = 0; i < spaceBases.length; i++) {
         const sb = spaceBases[i]
-        const clearR = sb.plinthRadius + 4
+        // No boulders on the pad or its graded approach lanes (#542).
+        const clearR = Math.max(sb.plinthRadius + 4, sb.gradeRadius ?? 0)
         const cr = treadRad + clearR
         let dx = cx - sb.x
         if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize

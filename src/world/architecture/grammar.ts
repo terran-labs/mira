@@ -701,6 +701,9 @@ function pointToSegmentDist2D(
 }
 
 /** True when `(x, z)` sits at least `clearance` metres clear of every ramp, overpass, and skybridge roadway. */
+/** Open ground (m) kept clear beyond each ground-entry ramp's toe for its approach. */
+export const RAMP_APPROACH = 30
+
 export function isClearOfDrivables(
   x: number,
   z: number,
@@ -718,6 +721,13 @@ export function isClearOfDrivables(
       for (let k = 0; k < count; k++) {
         const a = pts[k], b = pts[(k + 1) % pts.length]
         if (pointToSegmentDist2D(x, z, a[0], a[2], b[0], b[2]) < minD) return false
+      }
+      // A ground-entry ramp is reached across open ground: its approach lane, straight out from
+      // the toe, is a route too (#542; a companion terrace stood on one on the Moon).
+      if (p.kind === 'ramp' && !p.openTip && pts.length >= 2 && pts[0][1] <= 1.5) {
+        const a = pts[0], b = pts[1], l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1
+        const ex = a[0] + (a[0] - b[0]) / l * RAMP_APPROACH, ez = a[2] + (a[2] - b[2]) / l * RAMP_APPROACH
+        if (pointToSegmentDist2D(x, z, a[0], a[2], ex, ez) < minD) return false
       }
     } else if (p.kind === 'skybridge') {
       const minD = p.halfWidth + clearance
@@ -743,6 +753,37 @@ export function arcAvoids(from: number, to: number, avoid: readonly number[], ma
     for (const b of avoid) if (Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < margin) return false
   }
   return true
+}
+
+type RampLike = { readonly points: readonly (readonly [number, number, number])[]; readonly halfWidth: number }
+
+/** A ground-entry ramp's approach lane: open ground straight out from its toe, at y 0. */
+function approachOf(r: RampLike): (readonly [number, number, number])[] {
+  const a = r.points[0], b = r.points[1]
+  if (!b || a[1] > 1.5) return []
+  const l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1
+  const out: [number, number, number][] = []
+  for (let u = 2; u <= RAMP_APPROACH; u += 2) out.push([a[0] + (a[0] - b[0]) / l * u, 0, a[2] + (a[2] - b[2]) / l * u])
+  return out
+}
+
+/**
+ * True when a ramp and any of the others come within a lane of each other below 4 m (where one
+ * would stand across the other), counting each ground ramp's approach lane as part of it (#542).
+ */
+export function rampsConflict(ramp: RampLike, others: readonly RampLike[]): boolean {
+  const mine = [...ramp.points, ...approachOf(ramp)]
+  for (const o of others) {
+    const theirs = [...o.points, ...approachOf(o)]
+    for (const p of mine) {
+      if (p[1] > 4) continue
+      for (const q of theirs) {
+        if (q[1] > 4) continue
+        if (Math.hypot(p[0] - q[0], p[2] - q[2]) < ramp.halfWidth + o.halfWidth + 1) return true
+      }
+    }
+  }
+  return false
 }
 
 /**

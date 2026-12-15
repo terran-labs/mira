@@ -7,7 +7,7 @@
  * the Geodesic Overpass and the Spiral Skydeck for every vehicle. Rather than placing gaps by hand
  * per design, this pass finds every such join from the plan itself and adds a rail gap there.
  */
-import type { ArchPrimitive, RailGap, SpaceBasePlan } from './grammar'
+import { RAMP_APPROACH, type ArchPrimitive, type RailGap, type SpaceBasePlan } from './grammar'
 
 type V3 = readonly [number, number, number]
 
@@ -105,6 +105,31 @@ export function withRouteRailGaps(plan: SpaceBasePlan): SpaceBasePlan {
       }
     }
   })
+  // A ribbon's rail that stands on another route's surface at its own level (a ramp landing laid
+  // over an overpass) opens too: it stood across the overpass, and the Rey caught it (#542).
+  plan.primitives.forEach((p, k) => {
+    if (p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'skybridge') return
+    if (p.kind === 'skybridge' ? p.guardRails === false : !p.guardRails) return
+    const line = p.kind === 'skybridge' ? sampleLine([p.from as V3, p.to as V3], 1) : sampleLine(p.points as V3[], 1, p.kind === 'overpass' && p.closed)
+    for (let i = 0; i < line.length; i++) {
+      const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)]
+      const l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1
+      const rx = -(b[2] - a[2]) / l, rz = (b[0] - a[0]) / l
+      for (const side of [-1, 1]) {
+        const x = line[i][0] + rx * side * p.halfWidth, z = line[i][2] + rz * side * p.halfWidth
+        for (const route of routes) {
+          if (route.index === k) continue
+          const n = nearestOnLine(route.points, x, z)
+          if (n.d < route.halfWidth - 0.3 && Math.abs(n.y - line[i][1]) < 0.6) {
+            const gaps = added.get(k) ?? []
+            gaps.push({ x, z, radius: 1.2 })
+            added.set(k, gaps)
+            break
+          }
+        }
+      }
+    }
+  })
   if (added.size === 0) return plan
   const primitives = plan.primitives.map((p, k) => {
     const gaps = added.get(k)
@@ -119,7 +144,17 @@ export function withRouteRailGaps(plan: SpaceBasePlan): SpaceBasePlan {
 export interface RouteLane { readonly points: readonly V3[]; readonly halfWidth: number }
 
 export function routeLanes(plan: SpaceBasePlan): RouteLane[] {
-  return routesOf(plan).map(r => ({ points: r.points, halfWidth: r.halfWidth }))
+  const lanes: RouteLane[] = routesOf(plan).map(r => ({ points: r.points, halfWidth: r.halfWidth }))
+  // A ground-entry ramp is reached across open ground: its approach lane, straight out from the
+  // toe at ground level, is kept clear of supports too (a satellite deck's column stood in one).
+  for (const p of plan.primitives) {
+    if (p.kind !== 'ramp' || p.openTip || p.points.length < 2 || p.points[0][1] > 1.5) continue
+    const a = p.points[0], b = p.points[1], l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1
+    const pts: V3[] = []
+    for (let u = 1; u <= RAMP_APPROACH; u += 1) pts.push([a[0] + (a[0] - b[0]) / l * u, 0, a[2] + (a[2] - b[2]) / l * u])
+    lanes.push({ points: pts, halfWidth: p.halfWidth })
+  }
+  return lanes
 }
 
 /**

@@ -30,6 +30,7 @@ import {
   buildLandingArcRampPoints,
   buildStraightRampPoints,
   arcAvoids,
+  rampsConflict,
   findClearSpot,
   isClearOfDrivables,
   placeClear,
@@ -370,29 +371,68 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
   })
 
   // Sweeping approach ramps climbing strictly outside the overpass before landing flush through its rail gaps.
+  const usedArcs: [number, number][] = []
+  const placedRamps: { points: readonly (readonly [number, number, number])[]; halfWidth: number }[] = []
   for (let i = 0; i < rampCount; i++) {
     const aJoin = rampAngles[i]
     const joinY = loopY + Math.sin(aJoin * 2) * 1.05
     // Sweep the climb away from both satellite skybridges: a ramp arcing round beneath a bridge
     // left the Leviathan no headroom and stopped every vehicle under it (#542). The arc may come no
     // closer than 0.5 rad to a satellite's bearing (its deck, bridge and the ramp's own width).
-    const aStart = arcAvoids(aJoin - 0.96, aJoin, satAngles, 0.5) ? aJoin - 0.96 : aJoin + 0.96
+    // It must also keep 0.3 rad from the ramps already placed: flipping one alone put its toe 8 m
+    // from its neighbour's on some seeds, two ramps across each other.
+    const taken = usedArcs.flatMap(([f, t]) => Array.from({ length: 21 }, (_, k) => f + (t - f) * (k / 20)))
+    // The full 0.96 rad sweep where it fits either way; where neither way is clear (three ramps
+    // and two satellites on one ring), the shortest shortening that fits, down to 0.65 rad (about
+    // 24 degrees at the steepest).
     // The level landing lies across the overpass, so it follows the overpass's own wave there;
     // held flat at the join height it stood up to 0.3 m proud of the loop beside it, a ledge
     // across the overpass lane (#542).
-    const climb = buildLandingArcRampPoints({
-      cx: 0, cz: 0,
-      rStart: loopR + 17.5,
-      rClear: loopR + 7.2,
-      rLand: loopR + 1.2,
-      yStart: 0.15,
-      yEnd: joinY + 0.02,
-      aStart,
-      aEnd: aJoin,
-      steps: 18,
-    })
-    const landed = climb.map(([x, y, z]): [number, number, number] =>
-      y >= joinY + 0.02 - 1e-6 ? [x, loopY + Math.sin(Math.atan2(z, x) * 2) * 1.05 + 0.02, z] : [x, y, z])
+    const build = (from: number): [number, number, number][] => {
+      const climb = buildLandingArcRampPoints({
+        cx: 0, cz: 0,
+        rStart: loopR + 17.5,
+        rClear: loopR + 7.2,
+        rLand: loopR + 1.2,
+        yStart: 0.15,
+        yEnd: joinY + 0.02,
+        aStart: from,
+        aEnd: aJoin,
+        steps: 18,
+      }).map(([x, y, z]): [number, number, number] =>
+        y >= joinY + 0.02 - 1e-6 ? [x, loopY + Math.sin(Math.atan2(z, x) * 2) * 1.05 + 0.02, z] : [x, y, z])
+      // A level lead-in, a quarter turn of LEAD_R, so the toe faces straight out from the base:
+      // the climb starts along the ring, and a toe facing along it sent each ramp's approach
+      // across its neighbour's low end on three-ramp rings (#542).
+      const LEAD_R = 12
+      const [p0, p1] = climb
+      const l = Math.hypot(p1[0] - p0[0], p1[2] - p0[2]) || 1
+      const tx = (p1[0] - p0[0]) / l, tz = (p1[2] - p0[2]) / l
+      const r0 = Math.hypot(p0[0], p0[2]) || 1
+      const ux = p0[0] / r0, uz = p0[2] / r0
+      const lead: [number, number, number][] = []
+      for (let k = 4; k >= 1; k--) {
+        const phi = (k / 4) * Math.PI * 0.5
+        lead.push([
+          p0[0] + ux * LEAD_R - (ux * Math.cos(phi) + tx * Math.sin(phi)) * LEAD_R,
+          p0[1],
+          p0[2] + uz * LEAD_R - (uz * Math.cos(phi) + tz * Math.sin(phi)) * LEAD_R,
+        ])
+      }
+      return [...lead, ...climb]
+    }
+    // Clear too of the ramps already placed, approach lanes included: one ramp's straight approach
+    // crossed its neighbour's low end on real terrain and stopped every vehicle (#542).
+    const clear = (f: number) => arcAvoids(f, aJoin, satAngles, 0.5) && arcAvoids(f, aJoin, taken, 0.3)
+      && !rampsConflict({ points: build(f), halfWidth: 4.6 }, placedRamps)
+    let aStart = aJoin - 0.96
+    for (const span of [0.96, 0.85, 0.75, 0.65]) {
+      if (clear(aJoin - span)) { aStart = aJoin - span; break }
+      if (clear(aJoin + span)) { aStart = aJoin + span; break }
+    }
+    usedArcs.push([aStart, aJoin])
+    const landed = build(aStart)
+    placedRamps.push({ points: landed, halfWidth: 4.6 })
     primitives.push({
       kind: 'ramp',
       points: landed,
@@ -411,7 +451,7 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
   }
 
   // Twin linked satellite Buckminster Biosphere Dome observatories connected by railed skybridges!
-  let maxExtent = loopR + 18
+  let maxExtent = loopR + 36 // ramp lead-ins reach loopR + 17.5 + 12 (#542)
   for (let sIdx = 0; sIdx < 2; sIdx++) {
     const podA = satAngles[sIdx]
     const satDomeR = sIdx === 0 ? range(next, 7.6, 9.0) : range(next, 6.2, 7.4)
