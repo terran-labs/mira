@@ -21,7 +21,7 @@
  *   cloud thin/edge  reference is smooth open sky, half a degree or more above the horizon, and the frame differs from it
  *                    by 6 to 40 (RGB distance, 0 to 255 scale)
  *   cloud body       the same, differing by 40 or more
- *   hard structure   reference luma gradient of 40 or more and the frame equal to it within 3
+ *   hard structure   reference luma gradient of 16 or more and the frame equal to it within 3
  *                    (terrain, vehicles, the skyline; nothing a cloud or its shadow changed)
  * Flicker at a pixel is |L(t) - 2 L(t-1) + L(t-2)| / 2 on luma (0 to 255), the earlier frames
  * sampled where the camera's rotation carried the pixel, so steady motion cancels and a flash
@@ -48,8 +48,8 @@ const OWNER_PARAMS = {
 const iso = (tag, params) => ({ size: 'desktop', backend: 'webgpu', level: 4, pose: tag === 'base' ? 'owner' : 'drive', tag, params })
 /** Which stage makes the flashing: one setting changed at a time at the owner's pose (`--set=isolate`). */
 const ISOLATE = [
-  iso('base'),
   iso('drive-base'),
+  iso('shells-in-volume', { 'post.cloudHighRes': false }),
   iso('no-history', { 'post.cloudTemporalBlend': 0 }),
   iso('clamp-2', { 'post.cloudClamp': 2 }),
   iso('clamp-4', { 'post.cloudClamp': 4 }),
@@ -276,7 +276,7 @@ const install = () => {
         const up = m.rot[1] * ((x + 0.5) / w * 2 - 1) * tanH + m.rot[5] * (1 - (y + 0.5) / h * 2) * tanV - m.rot[9]
         const len = Math.hypot(((x + 0.5) / w * 2 - 1) * tanH, (1 - (y + 0.5) / h * 2) * tanV, 1)
         if (up / len > 0.0087 && blue > 0.12 && grad < 6 && rl > 40) cls = C >= 40 ? 'body' : C >= 6 ? 'thin' : null
-        else if (grad >= 40 && C < 3) cls = 'hard'
+        else if (grad >= 16 && C < 3) cls = 'hard'
         if (!cls) continue
         const a = warp(t, t - 1, x, y), b = warp(t, t - 2, x, y)
         if (!a || !b) continue
