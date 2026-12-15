@@ -159,7 +159,7 @@ describe('emissive output keeps its light', () => {
       for (const name of readdirSync(dir)) {
         const p = join(dir, name)
         if (statSync(p).isDirectory()) walk(p)
-        else if (p.endsWith('.ts') && /caveSkyAccess\s*\(|caveAccessHere\s*\(/.test(readFileSync(p, 'utf8'))) users.push(relative(root, p))
+        else if (p.endsWith('.ts') && /caveSkyAccess\s*\(|caveAccessHere\s*\(|caveAccessAt\s*\(/.test(readFileSync(p, 'utf8'))) users.push(relative(root, p))
       }
     }
     walk(root)
@@ -170,6 +170,7 @@ describe('emissive output keeps its light', () => {
       'fx/softDepth.ts',
       'world/sky/terminatorNodes.ts',
       'world/terrain/caves/rockMaterial.ts',
+      'world/terrain/material.ts',
       'world/water/mist.ts',
       'world/water/spray.ts',
       'world/water/surface.ts',

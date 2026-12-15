@@ -327,6 +327,19 @@ export function fogScaleAt(world: N): N {
   return nodeObject(new SharedFogScaleNode(world))
 }
 
+class CaveAccessNode extends ThreeNode {
+  constructor(private readonly world: N) { super() }
+  override getNodeType(): string { return 'float' }
+  override setup(builder: NodeBuilder): ThreeNode { return caveAccessHere(builder, this.world) as ThreeNode }
+}
+/**
+ * Sky access at a point, from the same per-shader value the sky light and fog read (#715): a material
+ * that needs it too (the terrain's cave floor minimum) reuses that lookup rather than doing its own.
+ */
+export function caveAccessAt(world: N): N {
+  return nodeObject(new CaveAccessNode(world))
+}
+
 class CaveFogFloorNode extends ThreeNode {
   constructor(private readonly world: N) { super() }
   override getNodeType(): string { return 'vec3' }
