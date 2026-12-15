@@ -324,9 +324,10 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.cloudSteps': [12, 12, 12, 12, 12, 16],
   'post.cloudLightTaps': [2, 2, 2, 2, 2, 3],
   'post.cloudHighRes': [false, false, false, false, false, D],
-  // Issue 709: Mobile Cinematic marches at a quarter resolution and twelve steps, where the raw 2x2
-  // phases crawled across every cloud. The mean took thin-cloud flashes from 0.18% to 0.003% (emulated).
-  'post.cloudFarSmooth': [D, D, D, D, 1, D],
+  // Issue 709: the phone marches cloud coarsely (Cinematic a quarter resolution and twelve steps, Ultra
+  // 0.35 and sixteen), where the raw 2x2 phases crawled across every cloud. With the mean, thin-cloud
+  // flashes fell from 0.33% to 0.002% at Cinematic and 0.12% to 0.015% at Ultra (emulated phone, 15 December).
+  'post.cloudFarSmooth': [D, D, D, D, 1, 1],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
   // Underwater murk focus: off on Mobile High so High drops 3 focus passes and shares
