@@ -45,6 +45,18 @@ export function resolveCaptureTeleport(terrain, request) {
     }
     if (!best) throw new Error('No suitable dune approach for this terrain seed')
     t = best
+  } else if (landmark === 'ramp') {
+    // A launch ramp's run-up (#712): `index` picks the nth launch ramp by distance from the first
+    // pad; `approach` is metres of run-up before the deck starts (default 40). The site's (x, z)
+    // is the deck's middle and it faces (dirX, dirZ); the deck is at most 17.5 m long each side
+    // of it before `scale` (launchRampProfile.ts).
+    const spawn = terrain.spawnPoint(0).position
+    const ramps = (terrain.data?.architectures ?? []).filter(a => a.kind === 'launch-ramp')
+      .sort((a, b) => Math.hypot(a.x - spawn.x, a.z - spawn.z) - Math.hypot(b.x - spawn.x, b.z - spawn.z))
+    const site = ramps[request.index ?? 0]
+    if (!site) throw new Error('No launch ramp on this terrain seed')
+    const back = 17.5 * site.scale + (request.approach ?? 40)
+    t = { x: site.x - site.dirX * back, z: site.z - site.dirZ * back, heading: Math.atan2(-site.dirX, -site.dirZ) }
   } else if (landmark != null) throw new Error(`Unknown capture landmark: ${landmark}`)
   if (!finite(t.x) || !finite(t.z)) throw new Error('Teleport needs finite x and z')
   const result = { x: t.x, y: t.y ?? terrain.heightAt(t.x, t.z) + (request.clearance ?? 2), z: t.z, heading: request.heading ?? t.heading ?? 0 }

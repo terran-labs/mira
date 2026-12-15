@@ -31,7 +31,7 @@ import {
 import {
   AIR_GYRO_GRACE, AIR_ROLL_CLEARANCE_HI, AIR_ROLL_CLEARANCE_LO, DEFAULT_BRUSH, DEFAULT_MOTOR, DEFAULT_ROLL_ASSIST, DEFAULT_SHOULDER,
   airborneGyro, brushForce, createAirGyroState, frictionCircle, lateralPriorityBrake, motorForce, resetAirGyroState,
-  rollAssist, shoulderCatch, stepAirGyroState,
+  rollAssist, shoulderCatch, stepAirGyroState, armedAirInput, stepAirArming, type AirArmInput, type AirGyroState,
   type AirGyroInput, type AirGyroOut, type BrakeSteerOut, type RollAssistInput, type RollAssistState, type RollAssistTune,
   type ShoulderContact, type ShoulderOut,
 } from '../chassis/BrushDrivetrain'
@@ -358,6 +358,8 @@ const FIN_TUNE: FinTune = { finCoeff: FIN_COEFF, yawStability: YAW_STABILITY, ae
 const FIN_OUT: FinOut = { side: 0, yawTorque: 0 }
 const GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0, airTime: 0, spool: 0 }
 const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
+const ARM_IN: AirArmInput = { throttle: 0, brakes: false }
+const ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
 const THRUST_IN: ThrusterInput = { x: 0, y: 0, w: 0, space: false }
 const SHOULDER_IN: ShoulderContact = { depth: 0, vN: 0, throttle: 0, share: 0, g: G0, grip: 1.6 }
 const SHOULDER_OUT: ShoulderOut = { normal: 0, drive: 0 }
@@ -429,6 +431,7 @@ export class Cyber extends Vehicle {
   private inLiquid = false
   /** Shared ECU contact gate and drivetrain spin-up envelope for airborne gyro (#570). */
   private readonly airGyro = createAirGyroState()
+  override get airAttitude(): AirGyroState { return this.airGyro }
 
   /** Seconds since a wheel last touched or left near-ground band (0 while grounded/near). */
   private airTime = 0
@@ -1244,11 +1247,20 @@ export class Cyber extends Vehicle {
       }
     }
     const gyroAirborne = grounded === 0 && !this.creep && !this.inLiquid && !roofGrounded && !thrusterControlled && this.shoulderEase === 0 && this.rollState.charge === 0
-    const gyroCommand = brakes || Math.abs(rawThrottle !== 0 ? rawThrottle : throttle) > DEADZONE
+    // Arming (#712): input held from takeoff reads as coasting; only a release and press again in
+    // this flight reaches the gyro.
+    const heldThrottle = rawThrottle !== 0 ? rawThrottle : throttle
+    // The pedal itself decides held or released; the smoothed throttle lingers after a release.
+    ARM_IN.throttle = rawThrottle
+    ARM_IN.brakes = brakes
+    stepAirArming(this.airGyro, gyroAirborne, dt, ARM_IN)
+    const armed = armedAirInput(this.airGyro, ARM_IN, ARM_OUT)
+    const armedThrottle = armed.throttle !== 0 ? heldThrottle : 0
+    const gyroCommand = armed.brakes || Math.abs(armedThrottle) > DEADZONE
     stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
     if (gyroAirborne && this.airGyro.airTime > AIR_GYRO_GRACE) {
-      GYRO_IN.throttle = rawThrottle !== 0 ? rawThrottle : throttle
-      GYRO_IN.brakes = brakes
+      GYRO_IN.throttle = armedThrottle
+      GYRO_IN.brakes = armed.brakes
       GYRO_IN.steerRate = (this.steer[0] - this.lastSteer[0]) / dt
       GYRO_IN.wheelSpin = build.isTracks ? 0 : this.motorSpeed / Math.max(0.25, radius)
       GYRO_IN.airTime = this.airGyro.airTime
@@ -1272,6 +1284,7 @@ export class Cyber extends Vehicle {
         GYRO_IN.groundClearance = undefined
       }
       const g = airborneGyro(GYRO_IN, AIR_GYRO_STRENGTH, GYRO_OUT, undefined, 4.5)
+      this.airGyro.pitch = g.pitch
       if (g.pitch !== 0 || g.yaw !== 0 || g.roll !== 0) {
         const ix = this.inertia.x * g.pitch, iy = this.inertia.y * g.yaw, iz = this.inertia.z * g.roll
         tx += r00 * ix + r01 * iy + r02 * iz
